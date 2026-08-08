@@ -177,8 +177,8 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       using RoutingRuleTransformer for full feature parity with interpreted mode.
       \"\"\"
 
-      @rules_metadata #{inspect(extract_rules_metadata(rules), limit: :infinity)}
-      @sorted_rules_for_cascade #{inspect(sorted_rules |> Enum.map(&extract_rule_for_cascade/1), limit: :infinity)}
+      @rules_metadata #{code_literal(extract_rules_metadata(rules))}
+      @sorted_rules_for_cascade #{code_literal(Enum.map(sorted_rules, &extract_rule_for_cascade/1))}
 
       def rules_metadata, do: @rules_metadata
 
@@ -199,6 +199,13 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   # Helper to get compiler option supporting both atom and string keys
   defp get_compiler_option(opts, key, default) when is_atom(key) do
     Map.get(opts, key) || Map.get(opts, Atom.to_string(key), default)
+  end
+
+  # Render a value as an Elixir literal for inclusion in generated source.
+  # printable_limit must be :infinity: the default (4096) truncates long strings
+  # to `"..." <> ...`, which is not valid code and fails the whole compile.
+  defp code_literal(value) do
+    inspect(value, limit: :infinity, printable_limit: :infinity)
   end
 
   # Extract minimal rule data needed for cascade evaluation
@@ -504,7 +511,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       Enum.map(exact_patterns, fn pattern ->
         # Remove port from pattern for host-only matching
         host_only = extract_host_from_pattern(pattern)
-        "  def has_rules_for_host?(#{inspect(host_only)}), do: true"
+        "  def has_rules_for_host?(#{code_literal(host_only)}), do: true"
       end)
 
     # For wildcard/regex patterns, we need runtime regex matching
@@ -522,7 +529,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
         else
           # Store compiled regexes as a module attribute
           """
-            @host_pattern_regexes #{inspect(regex_patterns)}
+            @host_pattern_regexes #{code_literal(regex_patterns)}
 
             def has_rules_for_host?(host) when is_binary(host) do
               Enum.any?(@host_pattern_regexes, fn pattern ->

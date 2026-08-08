@@ -28,20 +28,53 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   - `:version` - Required. Version number for the compiled module
   - `:test_type` - Required. Either :mock or :spy (generates separate modules)
   - `:include_source` - Include source code in result (default: true)
+  - `:name` - Optional label for this compiled version (shown in version lists)
+  - `:include_disabled` - Include disabled tests in the module (default: true).
+    Disabled tests are compiled with a runtime enabled-check, so re-enabling a
+    test takes effect without a recompile. When false, disabled tests are left
+    out entirely and a later re-enable needs a recompile to take effect.
+  - `:test_ids` - Optional list of test ids to include. When given, only those
+    tests (of the matching test type) are compiled; an empty selection is an
+    error.
   """
   @spec compile_tests(binary(), [map()], keyword()) :: {:ok, map()} | {:error, term()}
   def compile_tests(tenant_id, tests, opts \\ []) do
     version = Keyword.fetch!(opts, :version)
     test_type = Keyword.fetch!(opts, :test_type)
     include_source = Keyword.get(opts, :include_source, true)
+    name = normalize_version_name(Keyword.get(opts, :name))
+    include_disabled = Keyword.get(opts, :include_disabled, true)
+    test_ids = Keyword.get(opts, :test_ids)
 
     start_time = System.monotonic_time(:microsecond)
 
+    with {:ok, selected_tests} <- select_tests(tests, test_type, include_disabled, test_ids) do
+      do_compile_tests(
+        tenant_id,
+        selected_tests,
+        version,
+        test_type,
+        include_source,
+        %{name: name, include_disabled: include_disabled, test_ids: test_ids},
+        start_time
+      )
+    end
+  end
+
+  defp do_compile_tests(
+         tenant_id,
+         tests,
+         version,
+         test_type,
+         include_source,
+         options,
+         start_time
+       ) do
     try do
       module_name = module_name_for_tenant(tenant_id, version, test_type)
       source_code = generate_optimized_module(module_name, tests, test_type)
 
-      case Code.compile_string(source_code, "#{module_name}.ex") do
+      case compile_source(source_code, module_name) do
         [{^module_name, bytecode}] ->
           compilation_time = System.monotonic_time(:microsecond) - start_time
 
@@ -50,6 +83,10 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
             version: version,
             test_type: test_type,
             tests_count: length(tests),
+            tests_hash: TestsStorage.calculate_tests_hash(tests),
+            name: options.name,
+            include_disabled: options.include_disabled,
+            test_ids: options.test_ids,
             compilation_time_us: compilation_time,
             compiled_at: DateTime.utc_now(),
             optimized: true
@@ -93,6 +130,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   ## Options
   - `:version` - Version number (auto-incremented if not provided)
   - `:test_type` - Required. Either :mock or :spy
+  - `:name`, `:include_disabled`, `:test_ids` - See `compile_tests/3`
   """
   @spec compile_and_store(binary(), [map()], keyword()) :: {:ok, map()} | {:error, term()}
   def compile_and_store(tenant_id, tests, opts \\ []) do
@@ -105,7 +143,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
     with {:ok, result} <- compile_tests(tenant_id, tests, opts),
          :ok <- store_result(tenant_id, version, result),
-         {:ok, _} <- record_compilation_by_type(tenant_id, test_type, version, result, tests) do
+         {:ok, _} <- record_compilation_by_type(tenant_id, test_type, version, result) do
       # Refresh derived streaming flags from the new test set (FR-029c).
       # Failure is logged but not fatal: compilation already succeeded.
       case TenantFlags.refresh_for_tenant(tenant_id) do
@@ -155,6 +193,74 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
   # Private functions
 
+  # Compiles generated source while capturing compiler diagnostics, so a failed
+  # compile raises with the actual errors instead of "errors have been logged"
+  # (which go to stderr and never reach the log files).
+  defp compile_source(source_code, module_name) do
+    {result, diagnostics} =
+      Code.with_diagnostics(fn ->
+        try do
+          {:ok, Code.compile_string(source_code, "#{module_name}.ex")}
+        rescue
+          error -> {:error, error}
+        end
+      end)
+
+    case result do
+      {:ok, modules} ->
+        modules
+
+      {:error, error} ->
+        errors =
+          diagnostics
+          |> Enum.filter(&(&1.severity == :error))
+          |> Enum.map_join("; ", fn d -> "#{inspect(d.position)}: #{d.message}" end)
+
+        raise CompileError,
+          file: "#{module_name}.ex",
+          description: "#{Exception.message(error)} — #{errors}"
+    end
+  end
+
+  defp normalize_version_name(nil), do: nil
+
+  defp normalize_version_name(name) when is_binary(name) do
+    case String.trim(name) do
+      "" -> nil
+      trimmed -> String.slice(trimmed, 0, 100)
+    end
+  end
+
+  # Narrow the input to the tests this module should contain: the requested
+  # type, optionally only enabled tests, optionally only an explicit selection.
+  defp select_tests(tests, test_type, include_disabled, test_ids) do
+    selected =
+      tests
+      |> Enum.filter(fn test ->
+        case test_type do
+          :mock -> mock_test?(test)
+          :spy -> spy_test?(test)
+          _ -> false
+        end
+      end)
+      |> then(fn selected ->
+        if include_disabled, do: selected, else: Enum.filter(selected, &test_enabled?/1)
+      end)
+
+    case test_ids do
+      nil ->
+        {:ok, selected}
+
+      ids when is_list(ids) ->
+        id_set = MapSet.new(ids, &to_string/1)
+
+        case Enum.filter(selected, &MapSet.member?(id_set, to_string(get_field(&1, "id")))) do
+          [] -> {:error, "Test selection matched no #{test_type} tests"}
+          picked -> {:ok, picked}
+        end
+    end
+  end
+
   defp get_next_version_by_type(tenant_id, test_type) do
     case TestsStorage.get_latest_version_by_type(tenant_id, test_type) do
       {:ok, nil} -> 1
@@ -174,16 +280,13 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     )
   end
 
-  defp record_compilation_by_type(tenant_id, test_type, version, result, tests) do
-    tests_hash = TestsStorage.calculate_tests_hash(tests)
-    compilation_time = result.metadata.compilation_time_us
-
+  defp record_compilation_by_type(tenant_id, test_type, version, result) do
     TestsStorage.record_successful_compilation_by_type(
       tenant_id,
       test_type,
       version,
-      tests_hash,
-      compilation_time
+      result.metadata.tests_hash,
+      result.metadata.compilation_time_us
     )
   end
 
@@ -218,7 +321,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
       require Logger
 
-      @tests_metadata #{inspect(extract_tests_metadata(filtered_tests), limit: :infinity)}
+      @tests_metadata #{code_literal(extract_tests_metadata(filtered_tests))}
 
       def tests_metadata, do: @tests_metadata
       def test_type, do: #{inspect(test_type)}
@@ -292,7 +395,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
         tests_by_host
         |> Enum.reject(fn {pattern, _} -> pattern == :any end)
         |> Enum.map_join("\n", fn {host, _} ->
-          "  def has_tests_for_host?(#{inspect(host)}), do: true"
+          "  def has_tests_for_host?(#{code_literal(host)}), do: true"
         end)
 
       if specific_hosts == "" do
@@ -520,7 +623,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   defp build_map_pattern_string(equals_list, var_name) do
     matches =
       Enum.map_join(equals_list, ", ", fn {field, value} ->
-        "#{inspect(field)} => #{inspect(value)}"
+        "#{code_literal(field)} => #{code_literal(value)}"
       end)
 
     "%{#{matches}} = #{var_name}"
@@ -535,11 +638,11 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   end
 
   defp build_path_pattern({:starts_with, prefix}) do
-    "<<#{inspect(prefix)}::binary, _rest::binary>> = path"
+    "<<#{code_literal(prefix)}::binary, _rest::binary>> = path"
   end
 
   defp build_path_pattern({:equals, exact_path}) do
-    "#{inspect(exact_path)} = path"
+    "#{code_literal(exact_path)} = path"
   end
 
   defp build_path_pattern({:any, _}) do
@@ -547,7 +650,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   end
 
   defp build_method_pattern({:exact, method}) do
-    "#{inspect(method)} = method"
+    "#{code_literal(method)} = method"
   end
 
   defp build_method_pattern({:list, _methods}) do
@@ -588,14 +691,14 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     comment = "# Test: #{safe_name}\n  # ID: #{safe_id} | Priority: #{priority} | #{enabled}"
 
     if runtime_checks == [] do
-      "#{comment}\n  {:match, #{inspect(test_data, limit: :infinity)}, %{match_type: :compiled}}"
+      "#{comment}\n  {:match, #{code_literal(test_data)}, %{match_type: :compiled}}"
     else
       check_code = Enum.join(runtime_checks, " and ")
 
       """
       #{comment}
         if #{check_code} do
-          {:match, #{inspect(test_data, limit: :infinity)}, %{match_type: :compiled}}
+          {:match, #{code_literal(test_data)}, %{match_type: :compiled}}
         else
           nil
         end
@@ -633,7 +736,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
             # Test: #{safe_name}
             # ID: #{safe_id} | Priority: #{priority} | #{enabled}
             #{condition_code} ->
-              {:match, #{inspect(test_data, limit: :infinity)}, %{match_type: :compiled}}
+              {:match, #{code_literal(test_data)}, %{match_type: :compiled}}
         """
       end)
 
@@ -658,26 +761,28 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     field = (get_in_map(condition, ["field"]) || "") |> String.downcase()
     value = get_in_map(condition, ["value"])
     operator = get_in_map(condition, ["operator"]) || "equals"
-    "match_header?(headers, #{inspect(field)}, #{inspect(value)}, #{inspect(operator)})"
+
+    "match_header?(headers, #{code_literal(field)}, #{code_literal(value)}, #{code_literal(operator)})"
   end
 
   defp build_runtime_condition_check(%{"type" => "query"} = condition) do
     field = get_in_map(condition, ["field"]) || ""
     value = get_in_map(condition, ["value"])
     operator = get_in_map(condition, ["operator"]) || "equals"
-    "match_query?(query_params, #{inspect(field)}, #{inspect(value)}, #{inspect(operator)})"
+
+    "match_query?(query_params, #{code_literal(field)}, #{code_literal(value)}, #{code_literal(operator)})"
   end
 
   defp build_runtime_condition_check(%{"type" => "request_body"} = condition) do
     value = get_in_map(condition, ["value"]) || ""
     operator = get_in_map(condition, ["operator"]) || "contains"
-    "match_body?(body, #{inspect(value)}, #{inspect(operator)})"
+    "match_body?(body, #{code_literal(value)}, #{code_literal(operator)})"
   end
 
   defp build_runtime_condition_check(%{"type" => "method", "value" => methods})
        when is_list(methods) do
     # Method is a list - need to check in runtime
-    methods_str = Enum.map_join(methods, ", ", &inspect(String.upcase(&1)))
+    methods_str = Enum.map_join(methods, ", ", &code_literal(String.upcase(&1)))
     "method in [#{methods_str}]"
   end
 
@@ -716,7 +821,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   end
 
   defp build_host_pattern(:any), do: "host"
-  defp build_host_pattern(host) when is_binary(host), do: "#{inspect(host)} = host"
+  defp build_host_pattern(host) when is_binary(host), do: "#{code_literal(host)} = host"
 
   defp build_inline_test_data(test, test_type) do
     base_data = %{
@@ -754,6 +859,13 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   end
 
   # Helper functions
+
+  # Render a value as an Elixir literal for inclusion in generated source.
+  # printable_limit must be :infinity: the default (4096) truncates long strings
+  # to `"..." <> ...`, which is not valid code and fails the whole compile.
+  defp code_literal(value) do
+    inspect(value, limit: :infinity, printable_limit: :infinity)
+  end
 
   # Sanitize user input for safe inclusion in generated code comments.
   # Removes newlines and other characters that could break out of comments

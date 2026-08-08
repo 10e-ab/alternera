@@ -135,9 +135,17 @@ defmodule ReactiveProxyWeb.TestsLive do
       # Compilation state - used by compilation controls in parent template
       |> assign(:compilation_status, nil)
       |> assign(:compiling, false)
-      |> assign(:available_versions, [])
-      |> assign(:active_version, nil)
-      |> assign(:selected_version, nil)
+      |> assign(:available_versions_by_type, %{mock: [], spy: []})
+      |> assign(:active_versions, %{mock: nil, spy: nil})
+      |> assign(:selected_versions, %{mock: nil, spy: nil})
+      |> assign(:version_names_by_type, %{mock: %{}, spy: %{}})
+      # Compile-options modal state
+      |> assign(:show_compile_modal, false)
+      |> assign(:compile_modal_type, nil)
+      |> assign(:compile_modal_tests, [])
+      |> assign(:compile_selected_ids, MapSet.new())
+      |> assign(:compile_test_filter, "")
+      |> assign(:compile_form, new_compile_form())
       |> assign(:current_page, 1)
       |> assign(:per_page, 20)
       |> assign(:sort_field, :priority)
@@ -210,10 +218,6 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:active_filter_count, active_filter_count)
       |> assign(:filters_collapsed, filters_collapsed)
       |> assign(:scenarios_action, scenarios_action)
-      |> then(fn s ->
-        # Reload compilation status for the new tab (shows type-specific versions)
-        if active_tab in ["mocks", "spies"], do: load_compilation_status(s), else: s
-      end)
 
     socket =
       if tab_changed do
@@ -1287,40 +1291,75 @@ defmodule ReactiveProxyWeb.TestsLive do
   # Test Compilation Event Handlers
 
   def handle_event("compile_mocks", _params, socket) do
-    if ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do
-      tenant_id = socket.assigns.tenant_id
-      current_user = socket.assigns.current_user
-
-      socket = assign(socket, :compiling, true)
-      liveview_pid = self()
-
-      Task.start(fn ->
-        result = do_compile_tests(tenant_id, :mock, current_user)
-        send(liveview_pid, {:compilation_complete, result})
-      end)
-
-      {:noreply, socket}
-    else
-      {:noreply, notify_error(socket, "Compilation requires a PRO license")}
-    end
+    open_compile_modal(socket, :mock)
   end
 
   def handle_event("compile_spies", _params, socket) do
-    if ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do
-      tenant_id = socket.assigns.tenant_id
-      current_user = socket.assigns.current_user
+    open_compile_modal(socket, :spy)
+  end
 
-      socket = assign(socket, :compiling, true)
-      liveview_pid = self()
+  def handle_event("close_compile_modal", _params, socket) do
+    {:noreply, reset_compile_modal(socket)}
+  end
 
-      Task.start(fn ->
-        result = do_compile_tests(tenant_id, :spy, current_user)
-        send(liveview_pid, {:compilation_complete, result})
-      end)
+  def handle_event("validate_compile_options", %{"compile" => params}, socket) do
+    # The filter input only renders in "Selected tests" scope, so fall back to
+    # the current filter when the param is absent.
+    filter = Map.get(params, "test_filter", socket.assigns.compile_test_filter)
 
-      {:noreply, socket}
-    else
-      {:noreply, notify_error(socket, "Compilation requires a PRO license")}
+    {:noreply,
+     socket
+     |> assign(:compile_form, to_form(params, as: :compile))
+     |> assign(:compile_test_filter, filter)}
+  end
+
+  def handle_event("toggle_compile_test", %{"id" => test_id}, socket) do
+    selected = socket.assigns.compile_selected_ids
+
+    selected =
+      if MapSet.member?(selected, test_id) do
+        MapSet.delete(selected, test_id)
+      else
+        MapSet.put(selected, test_id)
+      end
+
+    {:noreply, assign(socket, :compile_selected_ids, selected)}
+  end
+
+  # Select all / none act on the currently VISIBLE (filtered) tests only —
+  # selections of tests hidden by the filter are retained.
+  def handle_event("compile_modal_select_all", _params, socket) do
+    visible_ids = visible_compile_test_ids(socket)
+
+    {:noreply,
+     assign(
+       socket,
+       :compile_selected_ids,
+       MapSet.union(socket.assigns.compile_selected_ids, visible_ids)
+     )}
+  end
+
+  def handle_event("compile_modal_select_none", _params, socket) do
+    visible_ids = visible_compile_test_ids(socket)
+
+    {:noreply,
+     assign(
+       socket,
+       :compile_selected_ids,
+       MapSet.difference(socket.assigns.compile_selected_ids, visible_ids)
+     )}
+  end
+
+  def handle_event("submit_compile", %{"compile" => params}, socket) do
+    cond do
+      not ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) ->
+        {:noreply, notify_error(socket, "Compilation requires a PRO license")}
+
+      socket.assigns.compiling ->
+        {:noreply, socket}
+
+      true ->
+        start_compile_from_modal(socket, params)
     end
   end
 
@@ -1353,35 +1392,36 @@ defmodule ReactiveProxyWeb.TestsLive do
     end
   end
 
-  def handle_event("select_version", %{"version" => version_str}, socket) do
+  def handle_event("select_version", %{"version" => version_str, "type" => type_str}, socket) do
     # Just update UI state - doesn't activate the version
-    selected_version =
-      case version_str do
-        "" -> nil
-        nil -> nil
-        v when is_binary(v) and v != "" -> String.to_integer(v)
-      end
+    test_type = parse_test_type(type_str)
+    selected_version = parse_version(version_str)
 
-    {:noreply, assign(socket, :selected_version, selected_version)}
+    selected_versions = Map.put(socket.assigns.selected_versions, test_type, selected_version)
+
+    {:noreply, assign(socket, :selected_versions, selected_versions)}
   end
 
-  def handle_event("set_active_version", %{"version" => version_str}, socket) do
+  def handle_event(
+        "set_active_version",
+        %{"version" => version_str, "type" => type_str},
+        socket
+      ) do
     tenant_id = socket.assigns.tenant_id
-    test_type = get_test_type_from_tab(socket.assigns.active_tab)
+    test_type = parse_test_type(type_str)
     version = parse_version(version_str)
 
     maybe_load_module(tenant_id, test_type, version)
     handle_set_active_version_result(socket, tenant_id, test_type, version)
   end
 
-  def handle_event("delete_version", %{"version" => version_str}, socket) do
+  def handle_event("delete_version", %{"version" => version_str, "type" => type_str}, socket) do
     tenant_id = socket.assigns.tenant_id
-    active_tab = socket.assigns.active_tab
-    test_type = get_test_type_from_tab(active_tab)
+    test_type = parse_test_type(type_str)
     version = String.to_integer(version_str)
 
     # If deleting the active version, switch to interpreted mode first
-    if socket.assigns.active_version == version do
+    if Map.get(socket.assigns.active_versions, test_type) == version do
       TestsStorage.set_active_version_by_type(tenant_id, test_type, nil)
     end
 
@@ -1400,10 +1440,9 @@ defmodule ReactiveProxyWeb.TestsLive do
     end
   end
 
-  def handle_event("download_source", %{"version" => version_str}, socket) do
+  def handle_event("download_source", %{"version" => version_str, "type" => type_str}, socket) do
     tenant_id = socket.assigns.tenant_id
-    active_tab = socket.assigns.active_tab
-    test_type = get_test_type_from_tab(active_tab)
+    test_type = parse_test_type(type_str)
     version = String.to_integer(version_str)
 
     case TestsStorage.get_module_by_type(tenant_id, version, test_type) do
@@ -1513,7 +1552,8 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
-  # Helpers for set_active_version
+  # Helpers for set_active_version (test type strings are parsed by the shared
+  # parse_test_type/1 helper defined above)
   defp parse_version(""), do: nil
   defp parse_version("nil"), do: nil
   defp parse_version(v), do: String.to_integer(v)
@@ -2189,10 +2229,155 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   # Private functions
 
+  # Opens the compile-options modal for the given test type (licensing gated,
+  # same gate the direct compile used to enforce).
+  defp open_compile_modal(socket, test_type) do
+    if ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do
+      tests =
+        load_tests_for_compile_modal(
+          socket.assigns.tenant_id,
+          socket.assigns.current_user,
+          test_type
+        )
+
+      {:noreply,
+       socket
+       |> assign(:show_compile_modal, true)
+       |> assign(:compile_modal_type, test_type)
+       |> assign(:compile_modal_tests, tests)
+       # Nothing preselected — the user picks tests (directly or via
+       # filter + "Select filtered") when using the selected scope.
+       |> assign(:compile_selected_ids, MapSet.new())
+       |> assign(:compile_test_filter, "")
+       |> assign(:compile_form, new_compile_form())}
+    else
+      {:noreply, notify_error(socket, "Compilation requires a PRO license")}
+    end
+  end
+
+  defp reset_compile_modal(socket) do
+    socket
+    |> assign(:show_compile_modal, false)
+    |> assign(:compile_modal_type, nil)
+    |> assign(:compile_modal_tests, [])
+    |> assign(:compile_selected_ids, MapSet.new())
+    |> assign(:compile_test_filter, "")
+    |> assign(:compile_form, new_compile_form())
+  end
+
+  # Case-insensitive substring filter on the test name or its labels. Only
+  # affects which tests are VISIBLE in the modal list — selection state is
+  # kept for hidden tests.
+  defp filter_compile_tests(tests, filter) do
+    needle = filter |> to_string() |> String.trim() |> String.downcase()
+
+    if needle == "" do
+      tests
+    else
+      Enum.filter(tests, &compile_test_matches?(&1, needle))
+    end
+  end
+
+  # Matches the test name or any label. Labels are matched against their
+  # combined "key: value" rendering (the same string shown on the row), which
+  # also covers key-only and value-only queries. Values are stringified
+  # defensively — label values should be strings but are stored in a plain map.
+  defp compile_test_matches?(test, needle) do
+    String.contains?(String.downcase(test.name || ""), needle) or
+      Enum.any?(test.labels, fn {key, value} ->
+        String.contains?(String.downcase("#{key}: #{value}"), needle)
+      end)
+  end
+
+  defp visible_compile_test_ids(socket) do
+    socket.assigns.compile_modal_tests
+    |> filter_compile_tests(socket.assigns.compile_test_filter)
+    |> MapSet.new(& &1.id)
+  end
+
+  # Hover tooltip for a modal test row listing ALL its labels ("key: value,
+  # ..."); nil when the test has no labels so no empty title is rendered.
+  defp compile_test_labels_title(test) do
+    if map_size(test.labels) == 0 do
+      nil
+    else
+      test.labels
+      |> Enum.sort()
+      |> Enum.map_join(", ", fn {key, value} -> "#{key}: #{value}" end)
+    end
+  end
+
+  defp new_compile_form do
+    to_form(%{"name" => "", "include_disabled" => "true", "scope" => "all"}, as: :compile)
+  end
+
+  # Full per-type test list for the compile-options modal (name + enabled flag
+  # only). The visible table may be filtered/paginated, so we fetch the same
+  # way do_compile_tests reads tests.
+  defp load_tests_for_compile_modal(tenant_id, current_user, test_type) do
+    Test
+    |> Ash.Query.for_read(:list_by_priority, %{}, actor: current_user)
+    |> Ash.read(tenant: tenant_id)
+    |> case do
+      {:ok, tests} ->
+        tests
+        |> Enum.filter(&(&1.type == test_type))
+        |> Enum.map(&%{id: &1.id, name: &1.name, enabled: &1.enabled, labels: &1.labels || %{}})
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to load #{test_type} tests for compile modal (tenant #{tenant_id}): #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  # Parses the modal form params and kicks off the async compile.
+  defp start_compile_from_modal(socket, params) do
+    test_type = socket.assigns.compile_modal_type
+    scope = Map.get(params, "scope", "all")
+
+    test_ids =
+      if scope == "selected" do
+        MapSet.to_list(socket.assigns.compile_selected_ids)
+      else
+        nil
+      end
+
+    if test_ids == [] do
+      {:noreply, notify_error(socket, "Select at least one test to compile")}
+    else
+      tenant_id = socket.assigns.tenant_id
+      current_user = socket.assigns.current_user
+
+      compile_opts = [
+        name: Map.get(params, "name"),
+        include_disabled: Map.get(params, "include_disabled", "true") == "true",
+        test_ids: test_ids
+      ]
+
+      socket =
+        socket
+        |> reset_compile_modal()
+        |> assign(:compiling, true)
+
+      liveview_pid = self()
+
+      Task.start(fn ->
+        result = do_compile_tests(tenant_id, test_type, current_user, compile_opts)
+        send(liveview_pid, {:compilation_complete, result})
+      end)
+
+      {:noreply, socket}
+    end
+  end
+
   # Compile tests for a tenant (runs in Task)
   # test_type must be :mock or :spy
-  # Note: Compiles ALL tests (enabled and disabled) - enabled state is checked at runtime
-  defp do_compile_tests(tenant_id, test_type, current_user) when test_type in [:mock, :spy] do
+  # compile_opts: :name, :include_disabled, :test_ids (see TestsCompiler.compile_tests/3)
+  defp do_compile_tests(tenant_id, test_type, current_user, compile_opts)
+       when test_type in [:mock, :spy] do
     # Get ALL tests for the tenant (enabled and disabled)
     all_tests =
       Test
@@ -2225,10 +2410,13 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     type_label = "#{test_type}s"
 
+    opts =
+      [test_type: test_type] ++ Keyword.take(compile_opts, [:name, :include_disabled, :test_ids])
+
     if tests == [] do
       {:error, {:no_tests, type_label}}
     else
-      case TestsCompiler.compile_and_store(tenant_id, tests, test_type: test_type) do
+      case TestsCompiler.compile_and_store(tenant_id, tests, opts) do
         {:ok, result} ->
           # Don't auto-activate - user must explicitly click "Activate"
           {:ok, result}
@@ -2239,53 +2427,221 @@ defmodule ReactiveProxyWeb.TestsLive do
     end
   end
 
-  # Load compilation status for the tenant
+  # Load compilation status for the tenant. Version state (available, active,
+  # selected, names) is held per test type — the panel shows a mock and a spy
+  # selector side by side.
   defp load_compilation_status(socket) do
     tenant_id = socket.assigns.tenant_id
-    active_tab = socket.assigns[:active_tab] || "mocks_spies"
-    test_type = get_test_type_from_tab(active_tab)
 
     case TestsStorage.get_compilation_status(tenant_id) do
       {:ok, status} ->
-        # Get versions for current test type from the new maps
-        available_versions_by_type = status.available_versions_by_type || %{}
-        active_versions = status.active_versions || %{}
+        available_by_type = status.available_versions_by_type || %{}
+        active_by_type = status.active_versions || %{}
 
-        type_key = to_string(test_type)
-        current_available = Map.get(available_versions_by_type, type_key, [])
-        current_active = Map.get(active_versions, type_key)
+        active = %{
+          mock: Map.get(active_by_type, "mock"),
+          spy: Map.get(active_by_type, "spy")
+        }
 
         socket
         |> assign(:compilation_status, status)
-        |> assign(:available_versions, current_available)
-        |> assign(:active_version, current_active)
-        |> assign(:selected_version, current_active)
+        |> assign(:available_versions_by_type, %{
+          mock: Map.get(available_by_type, "mock", []),
+          spy: Map.get(available_by_type, "spy", [])
+        })
+        |> assign(:active_versions, active)
+        |> assign(:selected_versions, active)
+        |> assign(:version_names_by_type, %{
+          mock: load_version_names(tenant_id, :mock),
+          spy: load_version_names(tenant_id, :spy)
+        })
 
       {:error, :not_found} ->
-        socket
-        |> assign(:compilation_status, nil)
-        |> assign(:available_versions, [])
-        |> assign(:active_version, nil)
-        |> assign(:selected_version, nil)
+        assign_empty_version_state(socket)
 
       {:error, error} ->
         Logger.error("Failed to load compilation status: #{inspect(error)}")
-
-        socket
-        |> assign(:compilation_status, nil)
-        |> assign(:available_versions, [])
-        |> assign(:active_version, nil)
-        |> assign(:selected_version, nil)
+        assign_empty_version_state(socket)
     end
   end
 
-  defp get_test_type_from_tab(tab) do
-    case tab do
-      "mocks_spies" -> :mock
-      "mocks" -> :mock
-      "spies" -> :spy
-      _ -> :mock
+  defp assign_empty_version_state(socket) do
+    socket
+    |> assign(:compilation_status, nil)
+    |> assign(:available_versions_by_type, %{mock: [], spy: []})
+    |> assign(:active_versions, %{mock: nil, spy: nil})
+    |> assign(:selected_versions, %{mock: nil, spy: nil})
+    |> assign(:version_names_by_type, %{mock: %{}, spy: %{}})
+  end
+
+  # %{version => name-or-nil} lookup for the version dropdown labels. Falls
+  # back to an empty map (plain "Version N" labels) if the details read fails.
+  defp load_version_names(tenant_id, test_type) do
+    case TestsStorage.list_version_details_by_type(tenant_id, test_type) do
+      {:ok, details} ->
+        Map.new(details, fn detail -> {detail.version, detail.name} end)
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to load #{test_type} version details for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        %{}
     end
+  end
+
+  # Label for a version <option>: "Version N", plus the optional compile-time
+  # name and an active-version checkmark.
+  defp version_option_label(version, version_names, active_version) do
+    label =
+      case Map.get(version_names, version) do
+        nil -> "Version #{version}"
+        name -> "Version #{version} — #{name}"
+      end
+
+    if active_version == version, do: label <> " ✓", else: label
+  end
+
+  # One compile-panel row: Compile button + version selector + per-version
+  # controls for a single test type. The panel renders one row for :mock and
+  # one for :spy; fixed widths on the button and label keep the two rows'
+  # dropdowns vertically aligned.
+  attr :type, :atom, required: true, values: [:mock, :spy]
+  attr :compiling, :boolean, required: true
+  attr :available_versions, :list, required: true
+  attr :active_version, :any, required: true
+  attr :selected_version, :any, required: true
+  attr :version_names, :map, required: true
+
+  defp compile_type_row(assigns) do
+    {label, compile_event, button_id} =
+      case assigns.type do
+        :mock -> {"Mocks", "compile_mocks", "compile-mocks-button"}
+        :spy -> {"Spies", "compile_spies", "compile-spies-button"}
+      end
+
+    assigns =
+      assigns
+      |> assign(:type_str, to_string(assigns.type))
+      |> assign(:label, label)
+      |> assign(:compile_event, compile_event)
+      |> assign(:button_id, button_id)
+
+    ~H"""
+    <div id={"compile-row-#{@type_str}"} class="flex flex-wrap items-center gap-3">
+      <button
+        id={@button_id}
+        phx-click={@compile_event}
+        disabled={@compiling}
+        class={[
+          "inline-flex items-center justify-center gap-2 w-40 px-3 py-2 text-sm font-medium rounded-md shadow-sm transition-colors shrink-0",
+          if(@compiling,
+            do: "bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-400 cursor-wait",
+            else: "bg-green-600 hover:bg-green-700 text-white"
+          )
+        ]}
+      >
+        <%= if @compiling do %>
+          <.icon name="hero-arrow-path" class="w-4 h-4 animate-spin" /> Compiling...
+        <% else %>
+          <.icon name="hero-cpu-chip" class="w-4 h-4" /> Compile {@label}
+        <% end %>
+      </button>
+
+      <form
+        phx-change="select_version"
+        id={"version-selector-form-#{@type_str}"}
+        class="flex flex-wrap items-center gap-2"
+      >
+        <input type="hidden" name="type" value={@type_str} />
+        <label
+          for={"version-select-#{@type_str}"}
+          class="w-24 text-sm text-gray-600 dark:text-gray-400"
+        >
+          {if @type == :spy, do: "Spy version", else: "Mock version"}
+        </label>
+        <select
+          name="version"
+          id={"version-select-#{@type_str}"}
+          aria-label={"Select #{@type_str} version"}
+          disabled={@compiling}
+          class="block w-48 px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:text-white"
+        >
+          <option value="" selected={@selected_version == nil}>None (Interpreted)</option>
+          <%= for version <- @available_versions do %>
+            <option value={to_string(version)} selected={@selected_version == version}>
+              {version_option_label(version, @version_names, @active_version)}
+            </option>
+          <% end %>
+        </select>
+
+        <%!-- Activate Button (when selected differs from active) --%>
+        <%= if @selected_version != @active_version do %>
+          <button
+            type="button"
+            id={"activate-version-#{@type_str}"}
+            phx-click="set_active_version"
+            phx-value-version={if @selected_version, do: to_string(@selected_version), else: ""}
+            phx-value-type={@type_str}
+            class="inline-flex items-center px-3 py-2 border border-green-300 dark:border-green-600 text-sm leading-4 font-medium rounded-md text-green-700 dark:text-green-300 bg-white dark:bg-gray-700 hover:bg-green-50 dark:hover:bg-green-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
+            title={
+              if @selected_version,
+                do: "Activate #{@type_str} Version #{@selected_version}",
+                else: "Switch #{@type_str}s to Interpreted Mode"
+            }
+          >
+            <.icon name="hero-check" class="h-4 w-4 mr-1" /> Activate
+          </button>
+        <% end %>
+
+        <%!-- Download Source Button --%>
+        <%= if @selected_version do %>
+          <button
+            type="button"
+            id={"download-source-#{@type_str}"}
+            phx-click="download_source"
+            phx-value-version={@selected_version}
+            phx-value-type={@type_str}
+            class="inline-flex items-center px-3 py-2 border border-gray-300 dark:border-gray-600 text-sm leading-4 font-medium rounded-md text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+            title={"Download source code for #{@type_str} Version #{@selected_version}"}
+          >
+            <.icon name="hero-arrow-down-tray" class="h-4 w-4 mr-1" /> Source
+          </button>
+        <% end %>
+
+        <%!-- Delete Version Button --%>
+        <%= if @selected_version do %>
+          <button
+            type="button"
+            id={"delete-version-#{@type_str}"}
+            phx-click="delete_version"
+            phx-value-version={@selected_version}
+            phx-value-type={@type_str}
+            data-confirm={"Are you sure you want to delete #{@type_str} Version #{@selected_version}? This cannot be undone."}
+            class="inline-flex items-center p-2 border border-red-300 dark:border-red-600 text-sm leading-4 font-medium rounded-md text-red-700 dark:text-red-300 bg-white dark:bg-gray-700 hover:bg-red-50 dark:hover:bg-red-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+            title={"Delete #{@type_str} Version #{@selected_version}"}
+          >
+            <.icon name="hero-trash" class="h-4 w-4" />
+          </button>
+        <% end %>
+      </form>
+
+      <%!-- Per-type status --%>
+      <%= cond do %>
+        <% @selected_version && @selected_version == @active_version -> %>
+          <span
+            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
+            title={"This #{@type_str} version is currently active"}
+          >
+            <.icon name="hero-check-circle" class="h-3 w-3 mr-1" /> Active
+          </span>
+        <% @active_version -> %>
+          <span class="text-xs text-gray-400">v{@active_version} active</span>
+        <% true -> %>
+          <span class="text-xs text-gray-400">Not compiled</span>
+      <% end %>
+    </div>
+    """
   end
 
   # Private functions

@@ -463,6 +463,10 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   @spec record_successful_compilation(binary(), integer(), String.t() | nil, integer()) ::
           {:ok, TestCompilationStatus.t()} | {:error, term()}
   def record_successful_compilation(tenant_id, version, tests_hash, compilation_time_us) do
+    # Read fresh state for the read-modify-write of available_versions —
+    # a cached status here would drop versions recorded since it was cached
+    invalidate_cache(tenant_id)
+
     # Get current available versions and add the new one
     current_versions =
       case get_compilation_status(tenant_id) do
@@ -520,18 +524,24 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   @spec set_active_version(binary(), integer() | nil) ::
           {:ok, TestCompilationStatus.t()} | {:error, term()}
   def set_active_version(tenant_id, version) do
-    case get_compilation_status(tenant_id) do
-      {:ok, status} ->
-        status
-        |> Ash.Changeset.for_update(:set_active_version, %{active_version: version})
-        |> Ash.update(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+    invalidate_cache(tenant_id)
 
-      {:error, :not_found} ->
-        {:error, :not_found}
+    result =
+      case get_compilation_status(tenant_id) do
+        {:ok, status} ->
+          status
+          |> Ash.Changeset.for_update(:set_active_version, %{active_version: version})
+          |> Ash.update(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
 
-      {:error, error} ->
-        {:error, error}
-    end
+        {:error, :not_found} ->
+          {:error, :not_found}
+
+        {:error, error} ->
+          {:error, error}
+      end
+
+    invalidate_cache(tenant_id)
+    result
   end
 
   @doc """
@@ -571,21 +581,27 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   @spec set_compiled_enabled(binary(), boolean()) ::
           {:ok, TestCompilationStatus.t()} | {:error, term()}
   def set_compiled_enabled(tenant_id, enabled) do
-    case get_compilation_status(tenant_id) do
-      {:ok, status} ->
-        status
-        |> Ash.Changeset.for_update(:set_compiled_enabled, %{compiled_enabled: enabled})
-        |> Ash.update(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+    invalidate_cache(tenant_id)
 
-      {:error, :not_found} ->
-        # Create with the enabled setting
-        TestCompilationStatus
-        |> Ash.Changeset.for_create(:create, %{tenant_id: tenant_id, compiled_enabled: enabled})
-        |> Ash.create(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+    result =
+      case get_compilation_status(tenant_id) do
+        {:ok, status} ->
+          status
+          |> Ash.Changeset.for_update(:set_compiled_enabled, %{compiled_enabled: enabled})
+          |> Ash.update(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
 
-      {:error, error} ->
-        {:error, error}
-    end
+        {:error, :not_found} ->
+          # Create with the enabled setting
+          TestCompilationStatus
+          |> Ash.Changeset.for_create(:create, %{tenant_id: tenant_id, compiled_enabled: enabled})
+          |> Ash.create(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+
+        {:error, error} ->
+          {:error, error}
+      end
+
+    invalidate_cache(tenant_id)
+    result
   end
 
   @doc """
@@ -791,6 +807,52 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   end
 
   @doc """
+  Lists compiled versions for a tenant and test type with display details.
+
+  Returns one map per version (newest first) with `:version`, `:name` (the
+  optional label given at compile time), `:tests_count`, `:include_disabled`,
+  and `:inserted_at`. Bytecode and source are not loaded.
+  """
+  @spec list_version_details_by_type(binary(), atom()) :: {:ok, [map()]} | {:error, term()}
+  def list_version_details_by_type(tenant_id, test_type) do
+    query =
+      CompiledTestModule
+      |> Ash.Query.for_read(
+        :versions_by_tenant_and_type,
+        %{tenant_id: tenant_id, test_type: test_type},
+        actor: ReactiveProxy.SystemActor.new(),
+        tenant: tenant_id
+      )
+      |> Ash.Query.select([:version, :metadata, :inserted_at])
+
+    case Ash.read(query) do
+      {:ok, modules} ->
+        details =
+          Enum.map(modules, fn module ->
+            metadata = module.metadata || %{}
+
+            %{
+              version: module.version,
+              name: Map.get(metadata, "name") || Map.get(metadata, :name),
+              tests_count: Map.get(metadata, "tests_count") || Map.get(metadata, :tests_count),
+              include_disabled:
+                Map.get(metadata, "include_disabled", Map.get(metadata, :include_disabled, true)),
+              inserted_at: module.inserted_at
+            }
+          end)
+
+        {:ok, details}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to list #{test_type} version details for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc """
   Gets the latest version number for a tenant and test type.
 
   ## Returns
@@ -862,25 +924,33 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   @spec set_active_version_by_type(binary(), atom(), integer() | nil) ::
           {:ok, TestCompilationStatus.t()} | {:error, term()}
   def set_active_version_by_type(tenant_id, test_type, version) do
-    case get_or_create_compilation_status(tenant_id) do
-      {:ok, status} ->
-        current_active_versions = status.active_versions || %{}
-        type_key = to_string(test_type)
+    # Read fresh state for the read-modify-write of the active_versions map —
+    # a cached status here would clobber the other test type's activation
+    invalidate_cache(tenant_id)
 
-        new_active_versions =
-          if version do
-            Map.put(current_active_versions, type_key, version)
-          else
-            Map.delete(current_active_versions, type_key)
-          end
+    result =
+      case get_or_create_compilation_status(tenant_id) do
+        {:ok, status} ->
+          current_active_versions = status.active_versions || %{}
+          type_key = to_string(test_type)
 
-        status
-        |> Ash.Changeset.for_update(:update, %{active_versions: new_active_versions})
-        |> Ash.update(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+          new_active_versions =
+            if version do
+              Map.put(current_active_versions, type_key, version)
+            else
+              Map.delete(current_active_versions, type_key)
+            end
 
-      {:error, error} ->
-        {:error, error}
-    end
+          status
+          |> Ash.Changeset.for_update(:update, %{active_versions: new_active_versions})
+          |> Ash.update(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+
+        {:error, error} ->
+          {:error, error}
+      end
+
+    invalidate_cache(tenant_id)
+    result
   end
 
   @doc """
@@ -928,50 +998,66 @@ defmodule ReactiveProxy.Testing.TestsStorage do
         tests_hash,
         compilation_time_us
       ) do
-    case get_or_create_compilation_status(tenant_id) do
-      {:ok, status} ->
-        type_key = to_string(test_type)
+    # Read fresh state for the read-modify-write of available_versions_by_type —
+    # a cached status here would clobber the other test type's recorded versions
+    # (e.g. compiling mocks then spies dropped the new mock version)
+    invalidate_cache(tenant_id)
 
-        # Update available versions by type
-        current_versions_by_type = status.available_versions_by_type || %{}
-        current_type_versions = Map.get(current_versions_by_type, type_key, [])
-        new_type_versions = Enum.uniq([version | current_type_versions]) |> Enum.sort(:desc)
+    result =
+      case get_or_create_compilation_status(tenant_id) do
+        {:ok, status} ->
+          type_key = to_string(test_type)
 
-        new_versions_by_type = Map.put(current_versions_by_type, type_key, new_type_versions)
+          # Update available versions by type
+          current_versions_by_type = status.available_versions_by_type || %{}
+          current_type_versions = Map.get(current_versions_by_type, type_key, [])
+          new_type_versions = Enum.uniq([version | current_type_versions]) |> Enum.sort(:desc)
 
-        attrs = %{
-          status: "compiled",
-          compiled_at: DateTime.utc_now(),
-          compilation_time_us: compilation_time_us,
-          module_version: version,
-          tests_hash: tests_hash,
-          available_versions_by_type: new_versions_by_type,
-          error_message: nil
-        }
+          new_versions_by_type = Map.put(current_versions_by_type, type_key, new_type_versions)
 
-        status
-        |> Ash.Changeset.for_update(:update, attrs)
-        |> Ash.update(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+          attrs = %{
+            status: "compiled",
+            compiled_at: DateTime.utc_now(),
+            compilation_time_us: compilation_time_us,
+            module_version: version,
+            tests_hash: tests_hash,
+            available_versions_by_type: new_versions_by_type,
+            error_message: nil
+          }
 
-      {:error, error} ->
-        {:error, error}
-    end
+          status
+          |> Ash.Changeset.for_update(:update, attrs)
+          |> Ash.update(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+
+        {:error, error} ->
+          {:error, error}
+      end
+
+    invalidate_cache(tenant_id)
+    result
   end
 
   defp update_available_versions_by_type(tenant_id, test_type) do
     case list_versions_by_type(tenant_id, test_type) do
       {:ok, versions} ->
+        # Read fresh state for the read-modify-write of the per-type version map
+        invalidate_cache(tenant_id)
+
         case get_compilation_status(tenant_id) do
           {:ok, status} ->
             type_key = to_string(test_type)
             current_versions_by_type = status.available_versions_by_type || %{}
             new_versions_by_type = Map.put(current_versions_by_type, type_key, versions)
 
-            status
-            |> Ash.Changeset.for_update(:update, %{
-              available_versions_by_type: new_versions_by_type
-            })
-            |> Ash.update(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+            result =
+              status
+              |> Ash.Changeset.for_update(:update, %{
+                available_versions_by_type: new_versions_by_type
+              })
+              |> Ash.update(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+
+            invalidate_cache(tenant_id)
+            result
 
           _ ->
             :ok
