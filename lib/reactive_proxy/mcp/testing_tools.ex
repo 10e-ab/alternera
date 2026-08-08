@@ -11,9 +11,9 @@ defmodule ReactiveProxy.Mcp.TestingTools do
   alias ReactiveProxy.Testing.ScenarioExecutor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
-  alias TestsCompiler
-  alias TestsRuntime
-  alias TestsStorage
+  alias ReactiveProxy.Testing.TestsCompiler
+  alias ReactiveProxy.Testing.TestsRuntime
+  alias ReactiveProxy.Testing.TestsStorage
   require Ash.Query
   require Logger
 
@@ -1086,49 +1086,107 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       description """
       Compile tests for the current tenant into optimized BEAM bytecode.
 
-      This creates a new compiled version of all enabled tests. The compiled
-      tests use pattern matching for faster request matching.
+      Mocks and spies compile into separate modules; this compiles each type
+      that has tests. The compiled tests use pattern matching for faster
+      request matching. The new versions are NOT auto-activated — use
+      set_active_version to switch to them.
 
-      Returns the compilation status and version number.
+      Options:
+      - name: optional label for the compiled version(s), shown in version lists
+      - include_disabled: include disabled tests (default true; they carry a
+        runtime enabled-check, so toggling a test later needs no recompile)
+      - test_ids: compile only these test ids instead of all tests
+
+      Returns the compiled version per test type.
       """
 
-      run fn _input, context ->
+      argument :name, :string do
+        description "Optional label for the compiled version(s)"
+      end
+
+      argument :include_disabled, :boolean do
+        default true
+        description "Include disabled tests in the compiled module (default true)"
+      end
+
+      argument :test_ids, {:array, :string} do
+        description "Optional list of test ids to include; defaults to all tests"
+      end
+
+      run fn input, context ->
         try do
-          actor = Map.get(context, :actor)
           tenant_id = context.tenant
 
           unless tenant_id do
             throw({:error, "Tenant context required for compiling tests"})
           end
 
-          # Get all enabled tests for the tenant
+          compile_opts = [
+            name: input.arguments[:name],
+            include_disabled: Map.get(input.arguments, :include_disabled, true),
+            test_ids: input.arguments[:test_ids]
+          ]
+
+          # Get all tests for the tenant; enabled/disabled filtering and
+          # explicit selection are handled by the compile options
           tests =
             Test
-            |> Ash.Query.for_read(:list_enabled, %{}, actor: ReactiveProxy.SystemActor.new())
+            |> Ash.Query.for_read(:list_by_priority, %{}, actor: ReactiveProxy.SystemActor.new())
             |> Ash.read!(tenant: tenant_id)
             |> Enum.map(&test_to_map/1)
 
-          if tests == [] do
-            {:error, "No enabled tests to compile"}
+          # Only compile the types that still have tests after applying the
+          # selection options, so e.g. mock-only test_ids don't fail the spy pass
+          selected_ids = TestsCompiler.selected_id_set(compile_opts[:test_ids])
+
+          candidate_types =
+            Enum.filter([:mock, :spy], fn test_type ->
+              Enum.any?(
+                tests,
+                &(&1["type"] == to_string(test_type) and
+                    TestsCompiler.selectable?(&1, compile_opts[:include_disabled], selected_ids))
+              )
+            end)
+
+          if candidate_types == [] do
+            {:error, "No tests to compile with the given options"}
           else
-            case TestsCompiler.compile_and_store(tenant_id, tests) do
-              {:ok, result} ->
-                # Load the compiled module
-                version = result.metadata.version
-                TestsRuntime.load_module(tenant_id, version)
+            results =
+              for test_type <- candidate_types do
+                {test_type,
+                 TestsCompiler.compile_and_store(
+                   tenant_id,
+                   tests,
+                   [test_type: test_type] ++ compile_opts
+                 )}
+              end
 
-                {:ok,
-                 %{
-                   success: true,
-                   version: version,
-                   tests_count: result.metadata.tests_count,
-                   compilation_time_us: result.metadata.compilation_time_us,
-                   module_name: to_string(result.module_name)
-                 }}
+            {oks, errors} = Enum.split_with(results, fn {_type, r} -> match?({:ok, _}, r) end)
 
-              {:error, error} ->
-                Logger.error("Failed to compile tests: #{inspect(error)}")
-                {:error, "Failed to compile tests: #{inspect(error)}"}
+            if errors == [] do
+              {:ok,
+               %{
+                 success: true,
+                 compiled:
+                   Map.new(oks, fn {test_type, {:ok, result}} ->
+                     {test_type,
+                      %{
+                        version: result.metadata.version,
+                        name: result.metadata.name,
+                        tests_count: result.metadata.tests_count,
+                        compilation_time_us: result.metadata.compilation_time_us,
+                        module_name: to_string(result.module_name)
+                      }}
+                   end)
+               }}
+            else
+              messages =
+                Enum.map_join(errors, "; ", fn {test_type, {:error, error}} ->
+                  "#{test_type}: #{inspect(error)}"
+                end)
+
+              Logger.error("Failed to compile tests: #{messages}")
+              {:error, "Failed to compile tests: #{messages}"}
             end
           end
         rescue
@@ -1171,8 +1229,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                %{
                  status: "idle",
                  compiled_enabled: true,
-                 active_version: nil,
-                 available_versions: [],
+                 active_versions: %{},
+                 available_versions_by_type: %{},
                  compiled_at: nil,
                  compilation_time_us: nil,
                  error_message: nil
@@ -1243,11 +1301,16 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
     action :set_active_version, :map do
       description """
-      Set the active compiled test version.
+      Set the active compiled test version for a test type (mock or spy).
 
       Pass a version number to activate that compiled version, or null/nil
-      to disable compiled tests and use interpreted matching.
+      to disable compiled tests of that type and use interpreted matching.
       """
+
+      argument :test_type, :string do
+        allow_nil? false
+        description ~s(Test type to activate the version for: "mock" or "spy")
+      end
 
       argument :version, :integer do
         description "Version number to activate, or null to disable"
@@ -1255,18 +1318,29 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       run fn input, context ->
         try do
-          actor = Map.get(context, :actor)
           tenant_id = context.tenant
 
           unless tenant_id do
             throw({:error, "Tenant context required"})
           end
 
+          test_type =
+            case input.arguments[:test_type] do
+              "mock" ->
+                :mock
+
+              "spy" ->
+                :spy
+
+              other ->
+                throw({:error, ~s(Invalid test_type #{inspect(other)}: must be "mock" or "spy")})
+            end
+
           version = input.arguments[:version]
 
           # If setting a version, load the module first
           if version do
-            case TestsRuntime.load_module(tenant_id, version) do
+            case TestsRuntime.load_module(tenant_id, test_type, version) do
               :ok ->
                 :ok
 
@@ -1275,12 +1349,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             end
           end
 
-          case TestsStorage.set_active_version(tenant_id, version) do
+          case TestsStorage.set_active_version_by_type(tenant_id, test_type, version) do
             {:ok, status} ->
               {:ok,
                %{
                  success: true,
-                 active_version: status.active_version,
+                 active_versions: status.active_versions || %{},
                  compiled_enabled: status.compiled_enabled
                }}
 
@@ -1303,31 +1377,39 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
     action :list_compiled_versions, :map do
       description """
-      List all available compiled test versions for the tenant.
+      List all available compiled test versions for the tenant, per test type.
 
-      Returns version numbers with their compilation metadata.
+      Mocks and spies compile into separate modules with independent version
+      sequences, so versions are returned per type.
       """
 
       run fn _input, context ->
         try do
-          actor = Map.get(context, :actor)
           tenant_id = context.tenant
 
           unless tenant_id do
             throw({:error, "Tenant context required"})
           end
 
-          case TestsStorage.list_versions(tenant_id) do
-            {:ok, versions} ->
+          results =
+            for test_type <- [:mock, :spy] do
+              {test_type, TestsStorage.list_version_details_by_type(tenant_id, test_type)}
+            end
+
+          case Enum.find(results, fn {_type, r} -> match?({:error, _}, r) end) do
+            nil ->
+              versions =
+                Map.new(results, fn {test_type, {:ok, details}} -> {test_type, details} end)
+
               {:ok,
                %{
                  versions: versions,
-                 count: length(versions)
+                 count: versions |> Map.values() |> Enum.map(&length/1) |> Enum.sum()
                }}
 
-            {:error, error} ->
-              Logger.error("Failed to list versions: #{inspect(error)}")
-              {:error, "Failed to list versions: #{inspect(error)}"}
+            {test_type, {:error, error}} ->
+              Logger.error("Failed to list #{test_type} versions: #{inspect(error)}")
+              {:error, "Failed to list #{test_type} versions: #{inspect(error)}"}
           end
         rescue
           error ->
@@ -1403,6 +1485,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       "priority" => test.priority,
       "conditions" => test.conditions || %{},
       "assertions" => test.assertions || %{},
+      "status_code" => test.status_code,
+      "response_headers" => test.response_headers || %{},
+      "response_text_body" => test.response_text_body,
+      "response_binary_body" => test.response_binary_body,
+      "response_delay_ms" => test.response_delay_ms || 0,
+      "response_content_type" => test.response_content_type,
       "updated_at" => test.updated_at
     }
   end
@@ -1411,8 +1499,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
     %{
       status: status.status,
       compiled_enabled: status.compiled_enabled,
-      active_version: status.active_version,
-      available_versions: status.available_versions || [],
+      active_versions: status.active_versions || %{},
+      available_versions_by_type: status.available_versions_by_type || %{},
       module_version: status.module_version,
       compiled_at: status.compiled_at,
       compilation_time_us: status.compilation_time_us,
