@@ -4906,8 +4906,7 @@ defmodule ReactiveProxyWeb.SearchLive do
              path: path,
              count: length(group_exchanges),
              error_count: Enum.count(group_exchanges, &tree_error?/1),
-             children: build_exchange_tree_level(group_exchanges, rest, path, sort),
-             leaf?: rest == []
+             children: build_exchange_tree_level(group_exchanges, rest, path, sort)
            }}
       end
     end)
@@ -4968,7 +4967,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp tree_leaf_sort_key(:method, exchange),
     do: String.upcase(to_string(exchange.method || ""))
 
-  # Pending exchanges (nil status) sort last.
+  # Pending exchanges (nil status) sort as the maximum status value: last in
+  # the default ascending direction, first when the direction is flipped.
   defp tree_leaf_sort_key(:status, exchange), do: exchange.status_code || 1_000_000
 
   defp tree_error?(%{status_code: code}) when is_integer(code), do: code >= 400
