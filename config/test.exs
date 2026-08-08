@@ -64,6 +64,12 @@ config :reactive_proxy, ReactiveProxy.SearchRepo,
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2
 
+# Route SearchLive reads through the sandboxed main Repo in tests so search
+# queries can see rows inserted inside the test's sandbox transaction
+# (SearchRepo's separate sandbox connection cannot). Same escape hatch as
+# Timeline.repo/0 (Process :timeline_repo, set in DataCase).
+config :reactive_proxy, :search_repo, ReactiveProxy.Repo
+
 # ObanRepo for background jobs (keeps Oban queries out of app metrics)
 config :reactive_proxy, ReactiveProxy.ObanRepo,
   username: "postgres",

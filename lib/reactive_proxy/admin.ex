@@ -13,6 +13,13 @@ defmodule ReactiveProxy.Admin do
       # Compiled release, server stopped:
       bin/reactive_proxy eval "ReactiveProxy.Release.reset_admin_password()"
 
+  Each form takes an optional account email. It is required once an
+  installation has more than one super admin, where picking for the operator
+  means a coin flip between accounts:
+
+      mix reactive_proxy.reset_admin_password admin@example.com
+      bin/reactive_proxy rpc "ReactiveProxy.Admin.reset_admin_password(\\"admin@example.com\\")"
+
   Anyone with shell access to the server already owns the installation, so
   this adds no new exposure — it is the standard bootstrap-admin recovery
   model. The printed password may however be captured by log shipping
@@ -33,20 +40,52 @@ defmodule ReactiveProxy.Admin do
   """
   @spec super_admin() :: {:ok, User.t()} | {:error, term()}
   def super_admin do
-    User
-    |> Ash.Query.filter(is_super_admin == true and disabled != true)
-    |> Ash.Query.sort(inserted_at: :asc)
+    # Kept as its own limit(1) read rather than `hd(super_admins())`: this
+    # runs on every Free-mode sign-in attempt and every sign-in page mount,
+    # both reachable before authentication.
+    enabled_super_admins_query()
     |> Ash.Query.limit(1)
-    |> Ash.read(authorize?: false)
+    |> read_super_admins("the super-admin user")
     |> case do
-      {:ok, [user]} ->
-        {:ok, user}
+      {:ok, [user]} -> {:ok, user}
+      {:ok, []} -> {:error, :no_super_admin}
+      {:error, _error} = error -> error
+    end
+  end
 
-      {:ok, []} ->
-        {:error, :no_super_admin}
+  @doc """
+  Returns every ENABLED super admin, in the order `super_admin/0` resolves
+  them — the head is the account Free-mode `admin` signs in as. Seeded
+  installations can hold several super admins with an identical `inserted_at`
+  (same seed transaction), so the `id` tiebreak, not creation order, decides
+  which one wins: never assume a single obvious admin.
+  """
+  @spec super_admins() :: {:ok, [User.t()]} | {:error, term()}
+  def super_admins do
+    read_super_admins(enabled_super_admins_query(), "the enabled super admins")
+  end
+
+  defp all_super_admins do
+    read_super_admins(super_admins_query(), "the super-admin accounts")
+  end
+
+  defp super_admins_query do
+    User
+    |> Ash.Query.filter(is_super_admin == true)
+    |> Ash.Query.sort(inserted_at: :asc, id: :asc)
+  end
+
+  defp enabled_super_admins_query do
+    Ash.Query.filter(super_admins_query(), disabled != true)
+  end
+
+  defp read_super_admins(query, described_as) do
+    case Ash.read(query, authorize?: false) do
+      {:ok, users} ->
+        {:ok, users}
 
       {:error, error} ->
-        Logger.error("Failed to look up the super-admin user: #{inspect(error)}")
+        Logger.error("Failed to look up #{described_as}: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -66,52 +105,84 @@ defmodule ReactiveProxy.Admin do
   end
 
   @doc """
-  Resets the super admin's password to a freshly generated one and prints it.
+  Resets a super admin's password to a freshly generated one and prints it.
+
+  Pass the account's email to choose which super admin is reset. Without one,
+  the reset only proceeds when the installation has a single super admin —
+  with several there is no safe default (resetting the wrong one leaves the
+  operator unable to sign in and none the wiser), so the candidates are
+  printed and `{:error, :ambiguous_super_admin}` is returned. That guard
+  covers disabled accounts too: with no enabled super admin left, several
+  disabled ones still have to be named.
+
+  A named account that is disabled is re-enabled only when no enabled super
+  admin remains (the lockout escape hatch); otherwise the reset is refused
+  with `{:error, :super_admin_disabled}` rather than silently re-activating
+  an offboarded admin. An email matching no super admin returns
+  `{:error, :unknown_super_admin_email}`.
 
   All of the user's existing sessions and tokens are revoked — the
   `log_out_everywhere` add-on applies on every password change.
   """
-  @spec reset_admin_password() :: {:ok, User.t()} | {:error, term()}
-  def reset_admin_password do
-    case super_admin() do
-      {:ok, user} ->
+  @spec reset_admin_password(String.t() | nil) :: {:ok, User.t()} | {:error, term()}
+  def reset_admin_password(email \\ nil)
+
+  def reset_admin_password(nil) do
+    case super_admins() do
+      {:ok, [user]} ->
         do_reset(user)
 
-      {:error, :no_super_admin} ->
+      {:ok, []} ->
         rescue_disabled_super_admin()
+
+      {:ok, users} ->
+        report_ambiguous(users)
 
       {:error, _reason} = error ->
         error
     end
   end
 
+  def reset_admin_password(email) when is_binary(email) do
+    target = String.trim(email)
+
+    case find_super_admin(target) do
+      {:ok, %User{disabled: false} = user} ->
+        do_reset(user)
+
+      {:ok, %User{} = user} ->
+        reset_disabled(user)
+
+      {:error, :not_found} ->
+        report_unknown_email(target)
+
+      {:error, _error} = error ->
+        error
+    end
+  end
+
+  defp find_super_admin(target) do
+    super_admins_query()
+    |> Ash.Query.filter(email == ^target)
+    |> Ash.Query.limit(1)
+    |> read_super_admins("super admin #{target}")
+    |> case do
+      {:ok, [user]} -> {:ok, user}
+      {:ok, []} -> {:error, :not_found}
+      {:error, _error} = error -> error
+    end
+  end
+
   # Escape hatch: sign-in and the normal reset path only consider ENABLED
   # super admins, so a disabled sole admin (e.g. self-disabled through an
   # API integration) would otherwise be a permanent lockout. Shell access
-  # already owns the installation, so the console may re-enable.
+  # already owns the installation, so the console may re-enable. Reached only
+  # when no ENABLED super admin exists, and several disabled ones still need
+  # naming — re-enabling is an identity change, not a coin flip.
   defp rescue_disabled_super_admin do
-    User
-    |> Ash.Query.filter(is_super_admin == true)
-    |> Ash.Query.sort(inserted_at: :asc)
-    |> Ash.Query.limit(1)
-    |> Ash.read(authorize?: false)
-    |> case do
+    case all_super_admins() do
       {:ok, [user]} ->
-        Logger.warning("Console reset: re-enabling disabled super admin #{user.id}")
-
-        user
-        |> Ash.Changeset.for_update(:update_admin_status, %{disabled: false}, authorize?: false)
-        |> Ash.update()
-        |> case do
-          {:ok, user} ->
-            IO.puts("NOTE: the super-admin account was disabled; it has been re-enabled.")
-            do_reset(user)
-
-          {:error, error} ->
-            Logger.error("Failed to re-enable disabled super admin #{user.id}: #{inspect(error)}")
-            IO.puts("Failed to re-enable the disabled super-admin account: #{inspect(error)}")
-            {:error, error}
-        end
+        enable_and_reset(user)
 
       {:ok, []} ->
         Logger.error("Admin password reset failed: no super-admin user exists")
@@ -122,10 +193,123 @@ defmodule ReactiveProxy.Admin do
 
         {:error, :no_super_admin}
 
+      {:ok, users} ->
+        report_ambiguous(users)
+
+      {:error, _error} = error ->
+        error
+    end
+  end
+
+  # A named account that is disabled is only re-enabled when it is the way
+  # back in. While another super admin is still enabled the installation is
+  # not locked out, and re-activating an offboarded admin here would be a
+  # silent privilege change — worse, if its row sorts first it also takes
+  # over the Free-mode `admin` login from the account using it today.
+  defp reset_disabled(user) do
+    case super_admins() do
+      {:ok, []} ->
+        enable_and_reset(user)
+
+      {:ok, [_ | _] = enabled} ->
+        Logger.warning("Refused console reset of disabled super admin #{user.id}")
+
+        IO.puts("""
+
+        #{user.email} is a DISABLED super admin, and this installation still has
+        an enabled one, so the console will not re-activate it:
+
+        #{listing(enabled)}
+
+        Re-enable #{user.email} from the admin UI first, then reset it. No password
+        was changed.
+        """)
+
+        {:error, :super_admin_disabled}
+
+      {:error, _error} = error ->
+        error
+    end
+  end
+
+  defp enable_and_reset(user) do
+    Logger.warning("Console reset: re-enabling disabled super admin #{user.id}")
+
+    user
+    |> Ash.Changeset.for_update(:update_admin_status, %{disabled: false}, authorize?: false)
+    |> Ash.update()
+    |> case do
+      {:ok, user} ->
+        IO.puts("NOTE: the super-admin account was disabled; it has been re-enabled.")
+        do_reset(user)
+
       {:error, error} ->
-        Logger.error("Failed to look up a disabled super-admin user: #{inspect(error)}")
+        Logger.error("Failed to re-enable disabled super admin #{user.id}: #{inspect(error)}")
+        IO.puts("Failed to re-enable the disabled super-admin account: #{inspect(error)}")
         {:error, error}
     end
+  end
+
+  defp report_ambiguous([example | _rest] = users) do
+    Logger.warning("Admin password reset needs an email: #{length(users)} super admins exist")
+
+    IO.puts("""
+
+    This installation has #{length(users)} super-admin accounts, so there is no safe
+    default — re-run with the email of the account you sign in with:
+
+    #{listing(users)}
+
+      mix reactive_proxy.reset_admin_password #{example.email}
+      bin/reactive_proxy rpc "ReactiveProxy.Admin.reset_admin_password(\\"#{example.email}\\")"
+
+    No password was changed.
+    """)
+
+    {:error, :ambiguous_super_admin}
+  end
+
+  defp report_unknown_email(email) do
+    Logger.error("Admin password reset failed: no super admin with email #{email}")
+
+    # Lists DISABLED accounts too: an operator hunting for the right address
+    # after a typo is often looking for exactly the account that fell out of
+    # the enabled set.
+    known =
+      case all_super_admins() do
+        {:ok, [_ | _] = users} -> listing(users)
+        _other -> "  (none)"
+      end
+
+    IO.puts("""
+
+    No super-admin account with the email #{email}. Super admins:
+
+    #{known}
+
+    No password was changed.
+    """)
+
+    {:error, :unknown_super_admin_email}
+  end
+
+  defp listing(users) do
+    free_mode_admin_id =
+      case super_admin() do
+        {:ok, %User{id: id}} -> id
+        {:error, _reason} -> nil
+      end
+
+    Enum.map_join(users, "\n", fn user ->
+      marker =
+        cond do
+          user.id == free_mode_admin_id -> "  <- Free-mode \"admin\" signs in as this account"
+          user.disabled -> "  (disabled)"
+          true -> ""
+        end
+
+      "  #{user.email}#{marker}"
+    end)
   end
 
   defp do_reset(user) do
@@ -147,26 +331,43 @@ defmodule ReactiveProxy.Admin do
   end
 
   defp print_success(user, password) do
-    login =
-      if ReactiveProxy.Licensing.pro?() do
-        "Email:    #{user.email}"
-      else
-        "Username: admin"
-      end
-
     IO.puts("""
 
     =====================================
     Admin password reset!
 
     Sign in at /sign-in with:
-      #{login}
+    #{identity_lines(user)}
       Password: #{password}
 
     All existing sessions for this user have been signed out.
     A new password must be set at first sign-in.
     =====================================
     """)
+  end
+
+  # A console task cannot know which mode the SERVER runs in (its own env may
+  # differ, e.g. dev defaults REACTIVE_PROXY_PRO=true while the server was
+  # started free), so both login identifiers are printed rather than guessed.
+  # The Free-mode `admin` username is only claimed for the account it actually
+  # resolves to — with several super admins it resolves to exactly one, and
+  # promising it for the others sends the operator to a sign-in that cannot
+  # work.
+  defp identity_lines(user) do
+    case super_admin() do
+      {:ok, %User{id: id}} when id == user.id ->
+        "  Username: admin (Free mode) — or Email: #{user.email} (Pro)"
+
+      {:ok, %User{} = other} ->
+        """
+          Email: #{user.email}
+          NOTE: Free-mode "admin" signs in as #{other.email}, NOT this account.
+                In Free mode reset that account instead.\
+        """
+
+      {:error, _reason} ->
+        "  Email: #{user.email}"
+    end
   end
 
   defp generate_password do

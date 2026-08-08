@@ -85,9 +85,183 @@
       />
     <% end %>
 
+    <%!-- View Mode Toggle & Organize By (tree mode) --%>
+    <div class="flex items-center justify-between mb-3">
+      <%!-- Group-by key selector (tree view only) --%>
+      <div :if={@view_mode == :tree} class="flex items-center gap-2 flex-wrap">
+        <span class="text-sm text-gray-500 dark:text-gray-400">Organize by:</span>
+        <div id="search-group-by-keys" phx-hook="SortableGroupBy" class="flex items-center gap-2">
+          <div
+            :for={key <- @tree_group_keys}
+            class={[
+              "group-key-pill inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-blue-600 text-white",
+              length(@tree_group_keys) > 1 && "drag-handle cursor-grab"
+            ]}
+          >
+            <.icon
+              :if={length(@tree_group_keys) > 1}
+              name="hero-bars-2"
+              class="w-3 h-3 opacity-60"
+            />
+            {key}
+            <button
+              type="button"
+              id={"search-remove-group-key-#{key}"}
+              phx-click="remove_group_key"
+              phx-value-key={key}
+              class="hover:bg-blue-800 rounded-full p-0.5 cursor-pointer"
+              title={"Remove grouping by #{key}"}
+            >
+              <.icon name="hero-x-mark" class="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+        <% unused_keys =
+          Enum.reject(ReactiveProxyWeb.SearchLive.tree_dimensions(), fn k ->
+            k in @tree_group_keys
+          end) %>
+        <%= if unused_keys != [] do %>
+          <form id="search-add-group-key-form" phx-change="add_group_key" class="inline">
+            <select
+              name="key"
+              class="px-2.5 py-1.5 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <option value="">+ Add level</option>
+              <option :for={key <- unused_keys} value={key}>{key}</option>
+            </select>
+          </form>
+        <% end %>
+        <form
+          id="search-tree-sort-form"
+          phx-change="set_tree_sort"
+          class="inline-flex items-center gap-1.5 ml-2"
+        >
+          <span class="text-xs text-gray-500 dark:text-gray-400">Sort page by:</span>
+          <select
+            name="sort"
+            class="px-2.5 py-1.5 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          >
+            <option value="time" selected={@tree_sort == :time}>Time</option>
+            <option value="host" selected={@tree_sort == :host}>Host</option>
+            <option value="path" selected={@tree_sort == :path}>Path</option>
+            <option value="url" selected={@tree_sort == :url}>URL</option>
+            <option value="method" selected={@tree_sort == :method}>Method</option>
+            <option value="status" selected={@tree_sort == :status}>Status</option>
+          </select>
+          <button
+            type="button"
+            id="search-tree-sort-dir"
+            phx-click="toggle_tree_sort_dir"
+            title={
+              if @tree_sort_dir == :asc,
+                do: "Ascending — click for descending",
+                else: "Descending — click for ascending"
+            }
+            class="px-2 py-1.5 text-xs border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:hover:bg-gray-600"
+          >
+            <.icon
+              name={
+                if(@tree_sort_dir == :asc, do: "hero-bars-arrow-up", else: "hero-bars-arrow-down")
+              }
+              class="w-3.5 h-3.5"
+            />
+          </button>
+        </form>
+      </div>
+      <div :if={@view_mode != :tree}></div>
+
+      <div class="flex items-center gap-2">
+        <span class="text-xs text-gray-500 dark:text-gray-400">View:</span>
+        <div class="inline-flex rounded-md shadow-sm">
+          <button
+            type="button"
+            id="search-view-toggle-tree"
+            phx-click="set_view_mode"
+            phx-value-mode="tree"
+            class={[
+              "px-3 py-1.5 text-xs font-medium rounded-l-md border",
+              @view_mode == :tree &&
+                "bg-blue-600 text-white border-blue-600",
+              @view_mode != :tree &&
+                "bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600"
+            ]}
+          >
+            <.icon name="hero-bars-3-bottom-left" class="w-3.5 h-3.5 mr-1 inline" /> Tree
+          </button>
+          <button
+            type="button"
+            id="search-view-toggle-table"
+            phx-click="set_view_mode"
+            phx-value-mode="table"
+            class={[
+              "px-3 py-1.5 text-xs font-medium rounded-r-md border-t border-b border-r",
+              @view_mode == :table &&
+                "bg-blue-600 text-white border-blue-600",
+              @view_mode != :table &&
+                "bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600"
+            ]}
+          >
+            <.icon name="hero-table-cells" class="w-3.5 h-3.5 mr-1 inline" /> Table
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <%!-- Tree view --%>
+    <%!-- data-collapsed-groups drives detail sub-group visibility via CSS,
+          same as on the table container below --%>
+    <div
+      :if={@view_mode == :tree}
+      id="search-tree-view"
+      data-palette-section="Tree View"
+      data-collapsed-groups={Enum.join(@details_collapsed_groups, " ")}
+    >
+      <div id="search-tree" class="space-y-1">
+        <%= if @tree_nodes == [] do %>
+          <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4">
+            <.icon name="hero-magnifying-glass" class="mx-auto h-12 w-12 text-gray-400" />
+            <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
+              {@error_message || "No HTTP exchanges found"}
+            </h3>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+              Run a search to populate the tree view.
+            </p>
+          </div>
+        <% else %>
+          <.search_tree_nodes
+            nodes={@tree_nodes}
+            expanded={@tree_expanded}
+            expanded_exchanges={@tree_expanded_exchanges}
+            exchange_details={@tree_exchange_details}
+            depth={0}
+            timezone={@timezone}
+            masking_enabled={@masking_enabled}
+            mask_headers={@mask_headers}
+            mask_query_params={@mask_query_params}
+            tenant_id={@current_tenant_id}
+            recording_mode={@recording_mode}
+            probes_enabled={@probes_enabled}
+            return_to={@current_uri}
+            search_mode={@search_mode}
+          />
+        <% end %>
+      </div>
+
+      <%!-- Pagination Controls (tree pages at 1000/page) --%>
+      <.reactive_pagination
+        current_page={@current_page}
+        has_next_page={@has_more_pages}
+        displayed_count={@displayed_count}
+        prev_event="prev_page"
+        next_event="next_page"
+      />
+    </div>
+
     <%!-- Table component. data-collapsed-groups drives group visibility in
           expanded rows via CSS (see app.css); it must sit outside the stream. --%>
     <div
+      :if={@view_mode == :table}
+      id="search-table-view"
       data-palette-section="Tables"
       data-palette-table
       data-collapsed-groups={Enum.join(@details_collapsed_groups, " ")}

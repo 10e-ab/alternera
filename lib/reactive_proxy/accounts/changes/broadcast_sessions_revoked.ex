@@ -20,6 +20,13 @@ defmodule ReactiveProxy.Accounts.Changes.BroadcastSessionsRevoked do
   @impl true
   def change(changeset, _opts, _context) do
     Ash.Changeset.after_action(changeset, fn _changeset, user ->
+      broadcast_sessions_revoked(user)
+      {:ok, user}
+    end)
+  end
+
+  defp broadcast_sessions_revoked(user) do
+    if Process.whereis(ReactiveProxy.PubSub) do
       case Phoenix.PubSub.broadcast(
              ReactiveProxy.PubSub,
              "user_status:#{user.id}",
@@ -33,9 +40,19 @@ defmodule ReactiveProxy.Accounts.Changes.BroadcastSessionsRevoked do
             "Failed to broadcast session revocation for user #{user.id}: #{inspect(error)}"
           )
       end
-
-      {:ok, user}
-    end)
+    else
+      # Console contexts (mix reactive_proxy.reset_admin_password, releases'
+      # eval) start only the repo — there are no connected LiveViews to kick
+      # and the tokens are already revoked, so skipping is safe.
+      Logger.warning(
+        "PubSub not running; skipped session-revocation broadcast for user #{user.id}"
+      )
+    end
+  rescue
+    error ->
+      Logger.error(
+        "Failed to broadcast session revocation for user #{user.id}: #{inspect(error)}"
+      )
   end
 
   @impl true

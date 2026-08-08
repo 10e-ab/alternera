@@ -7,6 +7,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   alias ReactiveProxy.Proxy.Streaming.Recording
   alias ReactiveProxy.Settings.TenantFlags
 
+  setup do
+    # Real upstream dials get recorded; give the recorder's writers an owner.
+    ReactiveProxy.TestHelpers.checkout_traffic_repo!()
+  end
+
   # ── helpers ────────────────────────────────────────────────────────────
 
   # Spins up a tiny TCP "upstream HTTP/1.1 server" that responds to any

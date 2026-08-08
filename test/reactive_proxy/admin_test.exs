@@ -69,6 +69,151 @@ defmodule ReactiveProxy.AdminTest do
     assert user.id == disabled.id
   end
 
+  test "refuses to guess when several super admins exist" do
+    first = create_user(%{is_super_admin: true})
+    second = create_user(%{is_super_admin: true})
+
+    output =
+      capture_io(fn ->
+        assert {:error, :ambiguous_super_admin} = ReactiveProxy.Admin.reset_admin_password()
+      end)
+
+    assert output =~ "no safe"
+    assert output =~ to_string(first.email)
+    assert output =~ to_string(second.email)
+    assert output =~ "No password was changed."
+
+    # Nothing was reset: both accounts keep their original password.
+    assert {:ok, %User{}} = sign_in(to_string(first.email), @password)
+    assert {:ok, %User{}} = sign_in(to_string(second.email), @password)
+  end
+
+  test "resets the super admin named by email, not the one the sort picks" do
+    _first = create_user(%{is_super_admin: true})
+    second = create_user(%{is_super_admin: true})
+
+    output =
+      capture_io(fn ->
+        assert {:ok, %User{} = reset} =
+                 ReactiveProxy.Admin.reset_admin_password(to_string(second.email))
+
+        assert reset.id == second.id
+      end)
+
+    [_, new_password] = Regex.run(~r/Password: (\S+)/, output)
+    assert {:ok, %User{id: id}} = sign_in(to_string(second.email), new_password)
+    assert id == second.id
+  end
+
+  test "does not promise the Free-mode admin username for another account" do
+    free_mode_admin = create_user(%{is_super_admin: true})
+    other = create_user(%{is_super_admin: true})
+
+    output =
+      capture_io(fn ->
+        assert {:ok, %User{}} = ReactiveProxy.Admin.reset_admin_password(to_string(other.email))
+      end)
+
+    refute output =~ "Username: admin"
+    assert output =~ to_string(free_mode_admin.email)
+    assert output =~ "NOT this account"
+  end
+
+  test "email lookup is case-insensitive and tolerates surrounding whitespace" do
+    admin = create_user(%{is_super_admin: true})
+    identity = admin.email |> to_string() |> String.upcase()
+
+    capture_io(fn ->
+      assert {:ok, %User{id: id}} = ReactiveProxy.Admin.reset_admin_password("  #{identity}  ")
+      assert id == admin.id
+    end)
+  end
+
+  test "reports the known accounts when the email matches no super admin" do
+    admin = create_user(%{is_super_admin: true})
+    disabled = create_user(%{is_super_admin: true, disabled: true})
+
+    output =
+      capture_io(fn ->
+        assert {:error, :unknown_super_admin_email} =
+                 ReactiveProxy.Admin.reset_admin_password("nobody@example.com")
+      end)
+
+    assert output =~ "No super-admin account with the email nobody@example.com"
+    assert output =~ to_string(admin.email)
+    # The account an operator is hunting for is often the disabled one.
+    assert output =~ to_string(disabled.email)
+    assert output =~ "(disabled)"
+    assert {:ok, %User{}} = sign_in(to_string(admin.email), @password)
+  end
+
+  test "an email naming a non-admin user is refused" do
+    admin = create_user(%{is_super_admin: true})
+    regular = create_user(%{})
+
+    output =
+      capture_io(fn ->
+        assert {:error, :unknown_super_admin_email} =
+                 ReactiveProxy.Admin.reset_admin_password(to_string(regular.email))
+      end)
+
+    assert output =~ "No super-admin account"
+    assert {:ok, %User{}} = sign_in(to_string(regular.email), @password)
+    assert {:ok, %User{}} = sign_in(to_string(admin.email), @password)
+  end
+
+  test "refuses to guess when every super admin is disabled" do
+    first = create_user(%{is_super_admin: true, disabled: true})
+    second = create_user(%{is_super_admin: true, disabled: true})
+
+    output =
+      capture_io(fn ->
+        assert {:error, :ambiguous_super_admin} = ReactiveProxy.Admin.reset_admin_password()
+      end)
+
+    assert output =~ to_string(first.email)
+    assert output =~ to_string(second.email)
+    assert output =~ "No password was changed."
+
+    # Neither was re-enabled behind the operator's back.
+    assert {:ok, %User{disabled: true}} = Ash.get(User, first.id, authorize?: false)
+    assert {:ok, %User{disabled: true}} = Ash.get(User, second.id, authorize?: false)
+  end
+
+  test "refuses to re-enable a named disabled admin while another is enabled" do
+    enabled = create_user(%{is_super_admin: true})
+    disabled = create_user(%{is_super_admin: true, disabled: true})
+
+    output =
+      capture_io(fn ->
+        assert {:error, :super_admin_disabled} =
+                 ReactiveProxy.Admin.reset_admin_password(to_string(disabled.email))
+      end)
+
+    assert output =~ "DISABLED super admin"
+    assert output =~ to_string(enabled.email)
+
+    # Still disabled, still holding its old password, and the Free-mode
+    # `admin` login did not move to it.
+    assert {:ok, %User{disabled: true}} = Ash.get(User, disabled.id, authorize?: false)
+    assert {:ok, %User{id: id}} = ReactiveProxy.Admin.super_admin()
+    assert id == enabled.id
+  end
+
+  test "re-enables a named disabled admin when it is the only one left" do
+    disabled = create_user(%{is_super_admin: true, disabled: true})
+
+    output =
+      capture_io(fn ->
+        assert {:ok, %User{disabled: false}} =
+                 ReactiveProxy.Admin.reset_admin_password(to_string(disabled.email))
+      end)
+
+    assert output =~ "was disabled; it has been re-enabled"
+    [_, new_password] = Regex.run(~r/Password: (\S+)/, output)
+    assert {:ok, %User{}} = sign_in(to_string(disabled.email), new_password)
+  end
+
   test "console_reset_password refuses invocations that carry an actor" do
     admin = create_user(%{is_super_admin: true})
 

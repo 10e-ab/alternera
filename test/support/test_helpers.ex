@@ -313,6 +313,26 @@ defmodule ReactiveProxy.TestHelpers do
   end
 
   @doc """
+  Takes shared ownership of a `ReactiveProxy.TrafficRepo` sandbox connection
+  for the calling test, and releases it on exit.
+
+  For tests that drive real proxy connections (codecs, pools, listeners) with
+  plain `ExUnit.Case` rather than `ReactiveProxy.DataCase`. Those connections
+  are recorded by `ConnectionRecorder`, which writes from unlinked processes
+  spawned deep inside the connection handlers — they can't be allowed
+  individually, so without a shared owner every write raises
+  `DBConnection.OwnershipError` and the recorder logs the row as lost.
+
+  Shared mode is global, so this is for `async: false` tests only. DataCase
+  tests have the equivalent via the `:use_traffic_repo` tag.
+  """
+  def checkout_traffic_repo! do
+    owner = Ecto.Adapters.SQL.Sandbox.start_owner!(ReactiveProxy.TrafficRepo, shared: true)
+    ExUnit.Callbacks.on_exit(fn -> Ecto.Adapters.SQL.Sandbox.stop_owner(owner) end)
+    :ok
+  end
+
+  @doc """
   Log in a user for LiveView tests.
   """
   def log_in_user(conn, user) do

@@ -15,6 +15,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
   alias ReactiveProxy.Proxy.Streaming.H2HolderRegistry
 
   setup do
+    # Real upstream dials get recorded; give the recorder's writers an owner.
+    ReactiveProxy.TestHelpers.checkout_traffic_repo!()
+
     H2HolderRegistry
     |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
     |> Enum.each(fn pid ->
@@ -137,7 +140,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
 
     {client_sock, task} =
       start_forwarder(
-        tenant_id: "tenant-h1-bridge-#{:rand.uniform(1_000_000)}",
+        tenant_id: Ecto.UUID.generate(),
         upstream_scheme: :http
       )
 
@@ -175,7 +178,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
 
     {client_sock, task} =
       start_forwarder(
-        tenant_id: "tenant-h1-bridge-#{:rand.uniform(1_000_000)}",
+        tenant_id: Ecto.UUID.generate(),
         upstream_scheme: :http
       )
 
@@ -241,7 +244,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
 
     {client_sock, task} =
       start_forwarder(
-        tenant_id: "tenant-h1-bridge-#{:rand.uniform(1_000_000)}",
+        tenant_id: Ecto.UUID.generate(),
         upstream_scheme: :http
       )
 

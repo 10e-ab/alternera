@@ -14,6 +14,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
   alias ReactiveProxy.Proxy.Streaming.{H2FrameRouter, H2HolderRegistry, H2HpackCodecPair}
 
   setup do
+    # Real upstream dials get recorded; give the recorder's writers an owner.
+    ReactiveProxy.TestHelpers.checkout_traffic_repo!()
+
     # Drain registry between tests.
     H2HolderRegistry
     |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
@@ -167,7 +170,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
           request_line,
           h1_headers,
           {"127.0.0.1", upstream_port, :http},
-          tenant_id: "tenant-h1-to-h2",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: true,
           owner_pid: self()
         )
@@ -221,7 +224,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
           request_line,
           h1_headers,
           {"127.0.0.1", upstream_port, :http},
-          tenant_id: "tenant-h1-to-h2-post",
+          tenant_id: Ecto.UUID.generate(),
           request_body: "bridge-data!",
           request_end_stream?: true,
           owner_pid: self()
@@ -267,7 +270,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
           request_line,
           h1_headers,
           {"127.0.0.1", upstream_port, :http},
-          tenant_id: "tenant-h1-to-h2-head",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: true,
           owner_pid: self()
         )
@@ -310,6 +313,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
       request_line = {"GET", "/bridge-spy-abort", "HTTP/1.1"}
       h1_headers = [{"host", "127.0.0.1:#{upstream_port}"}, {"accept", "text/plain"}]
+      tenant_id = Ecto.UUID.generate()
 
       # A response-body assertion engages the spy buffer: the translator holds the
       # head, accumulates the body, then flushes head+body+terminator in one write
@@ -318,7 +322,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       spy_info = %{
         test_id: "spy-abort-test",
         test_name: "spy abort",
-        tenant_id: "tenant-h1-to-h2-spy-abort",
+        tenant_id: tenant_id,
         assertions: %{
           "assertions" => [
             %{
@@ -336,7 +340,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
           request_line,
           h1_headers,
           {"127.0.0.1", upstream_port, :http},
-          tenant_id: "tenant-h1-to-h2-spy-abort",
+          tenant_id: tenant_id,
           request_end_stream?: true,
           owner_pid: self(),
           request_seq: 1,
@@ -408,7 +412,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
           {"127.0.0.1", upstream_port, :http},
           # Unique tenant so the holder registry key can't collide with other
           # tests' holders for recycled ports.
-          tenant_id: "tenant-refused-retry-#{System.unique_integer([:positive])}",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: true,
           owner_pid: self()
         )
@@ -460,7 +464,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
           request_line,
           h1_headers,
           {"127.0.0.1", upstream_port, :http},
-          tenant_id: "tenant-refused-trailers-#{System.unique_integer([:positive])}",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false,
           owner_pid: self()
         )

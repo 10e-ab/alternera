@@ -47,13 +47,16 @@ defmodule ReactiveProxy.Release do
   end
 
   @doc """
-  Resets the super admin's password and prints the new one. For use with a
+  Resets a super admin's password and prints the new one. For use with a
   STOPPED release via `bin/reactive_proxy eval
   "ReactiveProxy.Release.reset_admin_password()"`. When the server is running,
   use `bin/reactive_proxy rpc "ReactiveProxy.Admin.reset_admin_password()"`
   instead.
+
+  Takes the same optional account email as `ReactiveProxy.Admin.reset_admin_password/1`,
+  which is required once more than one super admin exists.
   """
-  def reset_admin_password do
+  def reset_admin_password(email \\ nil) do
     load_app()
 
     {:ok, _} = Application.ensure_all_started(:postgrex)
@@ -67,7 +70,7 @@ defmodule ReactiveProxy.Release do
       end
     end
 
-    case ReactiveProxy.Admin.reset_admin_password() do
+    case ReactiveProxy.Admin.reset_admin_password(email) do
       {:ok, _user} ->
         :ok
 
