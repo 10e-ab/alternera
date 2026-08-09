@@ -1175,7 +1175,11 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                         name: result.metadata.name,
                         tests_count: result.metadata.tests_count,
                         compilation_time_us: result.metadata.compilation_time_us,
-                        module_name: to_string(result.module_name)
+                        module_name: to_string(result.module_name),
+                        # Tests with identical conditions to an earlier test —
+                        # compiled but unreachable while the shadowing test is
+                        # enabled.
+                        duplicate_warnings: Map.get(result.metadata, :duplicate_warnings, [])
                       }}
                    end)
                }}
@@ -1491,6 +1495,10 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       "response_binary_body" => test.response_binary_body,
       "response_delay_ms" => test.response_delay_ms || 0,
       "response_content_type" => test.response_content_type,
+      # environment_id drives runtime {{VARIABLE}} loading; inserted_at
+      # drives interpreted-order tie-breaking (see TestsCompiler).
+      "environment_id" => test.environment_id,
+      "inserted_at" => test.inserted_at,
       "updated_at" => test.updated_at
     }
   end

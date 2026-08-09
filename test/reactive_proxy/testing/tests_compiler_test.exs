@@ -19,7 +19,9 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
         "type" => "mock",
         "enabled" => true,
         "priority" => 100,
-        "conditions" => [],
+        # A test without conditions never matches (interpreted parity), so
+        # fixtures that assert a match need at least one condition.
+        "conditions" => [%{"type" => "path", "operator" => "starts_with", "pattern" => "/"}],
         "status_code" => 200,
         "response_headers" => %{},
         "response_text_body" => "ok"
@@ -50,7 +52,7 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
         "type" => "spy",
         "enabled" => true,
         "priority" => 100,
-        "conditions" => [],
+        "conditions" => [%{"type" => "path", "operator" => "starts_with", "pattern" => "/"}],
         "assertions" => %{"body" => %{"expected" => @long_string}}
       }
 
@@ -165,13 +167,23 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
       assert [%{"name" => "on"}] = result.module_name.tests_metadata()
     end
 
-    test "disabled tests are included by default with their enabled flag baked in" do
-      tests = [mock_test(%{"name" => "off", "enabled" => false})]
+    test "disabled tests are included by default and honor the runtime enabled state" do
+      test = mock_test(%{"name" => "off", "enabled" => false})
 
       assert {:ok, result} =
-               TestsCompiler.compile_tests(@tenant_id, tests, version: 13, test_type: :mock)
+               TestsCompiler.compile_tests(@tenant_id, [test], version: 13, test_type: :mock)
 
       assert result.metadata.tests_count == 1
+
+      # Compile-time disabled: the test is skipped at match time (it must not
+      # match — and must not block other tests either).
+      assert result.module_name.match_mock("GET", "/", "example.com", %{}, %{}, nil, "https") ==
+               nil
+
+      # Re-enabling via the runtime ETS state takes effect without recompiling.
+      alias ReactiveProxy.Testing.TestsRuntime
+      TestsRuntime.set_test_enabled(@tenant_id, test["id"], true)
+      on_exit(fn -> :ets.delete(:tests_enabled_state, {@tenant_id, test["id"]}) end)
 
       assert {:match, %{enabled: false}, _} =
                result.module_name.match_mock("GET", "/", "example.com", %{}, %{}, nil, "https")
@@ -201,6 +213,220 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
                )
 
       assert message =~ "matched no mock tests"
+    end
+  end
+
+  describe "duplicate condition detection" do
+    defp url_conditions(seq) do
+      [
+        %{"type" => "url", "operator" => "equals", "pattern" => "https://example.com/api/x"},
+        %{"type" => "header", "field" => "reactive-proxy-test-seq", "value" => seq}
+      ]
+    end
+
+    test "identical condition sets are grouped in interpreted order" do
+      older =
+        mock_test(%{
+          "name" => "older",
+          "conditions" => url_conditions("5"),
+          "inserted_at" => ~U[2026-01-01 00:00:00.000000Z]
+        })
+
+      newer =
+        mock_test(%{
+          "name" => "newer",
+          "conditions" => url_conditions("5"),
+          "inserted_at" => ~U[2026-02-01 00:00:00.000000Z]
+        })
+
+      unrelated = mock_test(%{"name" => "unrelated", "conditions" => url_conditions("6")})
+
+      assert [[%{name: "older"}, %{name: "newer"}]] =
+               TestsCompiler.duplicate_condition_groups([newer, unrelated, older])
+    end
+
+    test "normalization equates aliased and default forms" do
+      # single method vs list, header field casing, string vs integer port,
+      # missing operator vs explicit default operator
+      a =
+        mock_test(%{
+          "name" => "a",
+          "conditions" => [
+            %{"type" => "method", "value" => "get"},
+            %{"type" => "header", "field" => "X-Token", "operator" => "equals", "value" => "s"},
+            %{"type" => "port", "value" => 443},
+            %{"type" => "path", "pattern" => "/x"}
+          ]
+        })
+
+      b =
+        mock_test(%{
+          "name" => "b",
+          "conditions" => [
+            %{"type" => "method", "value" => ["GET"]},
+            %{"type" => "header", "name" => "x-token", "value" => "s"},
+            %{"type" => "port", "value" => "443"},
+            %{"type" => "path", "operator" => "equals", "value" => "/x"}
+          ]
+        })
+
+      assert [[_, _]] = TestsCompiler.duplicate_condition_groups([a, b])
+    end
+
+    test "different conditions and empty-condition tests are not grouped" do
+      a = mock_test(%{"conditions" => url_conditions("1")})
+      b = mock_test(%{"conditions" => url_conditions("2")})
+      no_conditions_1 = mock_test(%{"conditions" => %{}})
+      no_conditions_2 = mock_test(%{"conditions" => []})
+
+      assert TestsCompiler.duplicate_condition_groups([a, b, no_conditions_1, no_conditions_2]) ==
+               []
+    end
+
+    test "disabled conditions are ignored when fingerprinting" do
+      plain = mock_test(%{"conditions" => url_conditions("5")})
+
+      with_disabled_extra =
+        mock_test(%{
+          "conditions" =>
+            url_conditions("5") ++
+              [%{"type" => "client_ip", "value" => "1.2.3.4", "enabled" => false}]
+        })
+
+      assert [[_, _]] = TestsCompiler.duplicate_condition_groups([plain, with_disabled_extra])
+    end
+
+    test "compile result metadata carries duplicate warnings" do
+      winner =
+        mock_test(%{
+          "name" => "winner",
+          "conditions" => url_conditions("5"),
+          "inserted_at" => ~U[2026-01-01 00:00:00.000000Z]
+        })
+
+      shadowed =
+        mock_test(%{
+          "name" => "shadowed",
+          "conditions" => url_conditions("5"),
+          "inserted_at" => ~U[2026-02-01 00:00:00.000000Z]
+        })
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [shadowed, winner],
+                 version: 20,
+                 test_type: :mock
+               )
+
+      assert [warning] = result.metadata.duplicate_warnings
+      assert warning.test_id == shadowed["id"]
+      assert warning.test_name == "shadowed"
+      assert warning.shadowed_by_id == winner["id"]
+      assert warning.shadowed_by_name == "winner"
+    end
+
+    test "compile result has no warnings for distinct tests" do
+      a = mock_test(%{"conditions" => url_conditions("1")})
+      b = mock_test(%{"conditions" => url_conditions("2")})
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [a, b], version: 21, test_type: :mock)
+
+      assert result.metadata.duplicate_warnings == []
+    end
+
+    test "a disabled earlier test does not shadow an enabled later one" do
+      disabled_winner =
+        mock_test(%{
+          "name" => "disabled first",
+          "priority" => 1,
+          "enabled" => false,
+          "conditions" => url_conditions("5")
+        })
+
+      enabled_later =
+        mock_test(%{
+          "name" => "enabled second",
+          "priority" => 2,
+          "conditions" => url_conditions("5")
+        })
+
+      # The disabled test is skipped at match time, so the enabled one really
+      # serves — no false "unreachable" warning.
+      assert TestsCompiler.duplicate_condition_groups([disabled_winner, enabled_later]) == []
+    end
+
+    test "disabled duplicates are not reported as shadowed" do
+      enabled = mock_test(%{"name" => "enabled", "conditions" => url_conditions("5")})
+
+      disabled =
+        mock_test(%{
+          "name" => "disabled",
+          "enabled" => false,
+          "conditions" => url_conditions("5")
+        })
+
+      assert TestsCompiler.duplicate_condition_groups([enabled, disabled]) == []
+    end
+
+    test "only the enabled members of a mixed group are grouped" do
+      disabled_first =
+        mock_test(%{
+          "name" => "disabled first",
+          "priority" => 1,
+          "enabled" => false,
+          "conditions" => url_conditions("5")
+        })
+
+      enabled_winner =
+        mock_test(%{"name" => "winner", "priority" => 2, "conditions" => url_conditions("5")})
+
+      enabled_shadowed =
+        mock_test(%{"name" => "shadowed", "priority" => 3, "conditions" => url_conditions("5")})
+
+      assert [[%{name: "winner"}, %{name: "shadowed"}]] =
+               TestsCompiler.duplicate_condition_groups([
+                 enabled_shadowed,
+                 disabled_first,
+                 enabled_winner
+               ])
+    end
+
+    test "DateTime and NaiveDateTime timestamps order on a common scale" do
+      naive_newer =
+        mock_test(%{
+          "name" => "naive newer",
+          "conditions" => url_conditions("5"),
+          "inserted_at" => ~N[2026-03-01 00:00:00.000000]
+        })
+
+      utc_older =
+        mock_test(%{
+          "name" => "utc older",
+          "conditions" => url_conditions("5"),
+          "inserted_at" => ~U[2026-01-01 00:00:00.000000Z]
+        })
+
+      # The DateTime test is older and must win the tie-break even though the
+      # other test's timestamp is a NaiveDateTime.
+      assert [[%{name: "utc older"}, %{name: "naive newer"}]] =
+               TestsCompiler.duplicate_condition_groups([naive_newer, utc_older])
+    end
+
+    test "works with struct-like atom-key tests (compile modal input)" do
+      make = fn name ->
+        %{
+          id: Ecto.UUID.generate(),
+          name: name,
+          type: :mock,
+          enabled: true,
+          priority: 100,
+          conditions: %{
+            "0" => %{"type" => "url", "operator" => "equals", "pattern" => "https://e.com/x"}
+          }
+        }
+      end
+
+      assert [[_, _]] = TestsCompiler.duplicate_condition_groups([make.("a"), make.("b")])
     end
   end
 

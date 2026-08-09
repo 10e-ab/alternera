@@ -158,9 +158,23 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
       end
 
     try do
-      # Call the compiled module's evaluate function (measure time)
+      # Call the compiled module's evaluate function (measure time).
+      # Modules compiled since the parity rework expose evaluate_cascade/1,
+      # which interleaves request transformations between matches (like
+      # interpreted cascade evaluation) and returns the transformed request —
+      # re-applying transformations here would double-apply them.
       module_eval_start = System.monotonic_time(:microsecond)
-      eval_result = module_name.evaluate(request)
+
+      eval_result =
+        if function_exported?(module_name, :evaluate_cascade, 1) do
+          module_name.evaluate_cascade(request)
+        else
+          case module_name.evaluate(request) do
+            nil -> nil
+            rule_maps -> {:legacy, rule_maps}
+          end
+        end
+
       module_eval_time = System.monotonic_time(:microsecond) - module_eval_start
 
       case eval_result do
@@ -185,9 +199,9 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
 
           {:ok, tracked_request, []}
 
-        rule_maps when is_list(rule_maps) ->
-          # One or more rules matched - compiled module returns list of matched rules
-          # Apply transformations using RoutingRuleTransformer for full feature parity
+        {:legacy, rule_maps} when is_list(rule_maps) ->
+          # Older compiled module: returns matched rules without applying
+          # transformations - apply them here via RoutingRuleTransformer
           transform_start = System.monotonic_time(:microsecond)
           applied_rules = Enum.map(rule_maps, &normalize_compiled_rule/1)
           transformed_request = apply_transformations(request, applied_rules)
@@ -202,6 +216,27 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
           })
 
           # Always add tracking data for exchanges
+          tracked_request =
+            Map.merge(transformed_request, %{
+              compiled_rules_version: version,
+              rule_evaluation_time_us: evaluation_time,
+              rule_evaluation_mode: :compiled,
+              record_execution: record_execution
+            })
+
+          {:ok, tracked_request, applied_rules}
+
+        {transformed_request, rule_maps} when is_list(rule_maps) ->
+          # evaluate_cascade already applied request transformations
+          applied_rules = Enum.map(rule_maps, &normalize_compiled_rule/1)
+          evaluation_time = System.monotonic_time(:microsecond) - start_time
+
+          log_evaluation_detailed(:compiled, tenant_id, start_time, length(rule_maps), %{
+            module_eval_us: module_eval_time,
+            transform_us: 0,
+            version: version
+          })
+
           tracked_request =
             Map.merge(transformed_request, %{
               compiled_rules_version: version,
