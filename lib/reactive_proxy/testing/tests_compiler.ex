@@ -322,6 +322,10 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   the rest are shadowed while it stays enabled. Typical source: re-recorded
   auto-mocks for the same request.
 
+  Only enabled tests participate: a disabled test neither shadows others
+  (match time skips it, so the next duplicate really does serve) nor is
+  reported as shadowed (it cannot match regardless).
+
   Detection is syntactic over normalized conditions (operator defaults
   applied, key aliases resolved, header fields downcased, methods upcased,
   string ports parsed) — it will not recognize equivalences across different
@@ -337,6 +341,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   @spec duplicate_condition_groups([map()]) :: [[map()]]
   def duplicate_condition_groups(tests) do
     tests
+    |> Enum.filter(&test_enabled?/1)
     |> Enum.reject(&no_conditions?/1)
     |> sort_tests_for_matching()
     |> Enum.group_by(&conditions_fingerprint/1)
@@ -966,15 +971,24 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     end)
   end
 
+  # Both datetime branches must yield the same scale (Unix microseconds):
+  # these values feed one sort (and the cross-module sort_key comparison), so
+  # mixed-type inputs would otherwise order arbitrarily.
   defp get_inserted_at_us(test) do
     case get_in_map(test, ["inserted_at"]) || get_in_map(test, [:inserted_at]) ||
            get_in_map(test, ["created_at"]) || get_in_map(test, [:created_at]) do
       nil -> 0
       %DateTime{} = dt -> DateTime.to_unix(dt, :microsecond)
-      %NaiveDateTime{} = ndt -> ndt |> NaiveDateTime.to_gregorian_seconds() |> elem(0)
+      %NaiveDateTime{} = ndt -> naive_to_unix_us(ndt)
       ts when is_integer(ts) -> ts
       _ -> 0
     end
+  end
+
+  defp naive_to_unix_us(ndt) do
+    ndt
+    |> DateTime.from_naive!("Etc/UTC")
+    |> DateTime.to_unix(:microsecond)
   end
 
   defp build_inline_test_data(test, test_type) do

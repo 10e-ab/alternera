@@ -334,6 +334,84 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
       assert result.metadata.duplicate_warnings == []
     end
 
+    test "a disabled earlier test does not shadow an enabled later one" do
+      disabled_winner =
+        mock_test(%{
+          "name" => "disabled first",
+          "priority" => 1,
+          "enabled" => false,
+          "conditions" => url_conditions("5")
+        })
+
+      enabled_later =
+        mock_test(%{
+          "name" => "enabled second",
+          "priority" => 2,
+          "conditions" => url_conditions("5")
+        })
+
+      # The disabled test is skipped at match time, so the enabled one really
+      # serves — no false "unreachable" warning.
+      assert TestsCompiler.duplicate_condition_groups([disabled_winner, enabled_later]) == []
+    end
+
+    test "disabled duplicates are not reported as shadowed" do
+      enabled = mock_test(%{"name" => "enabled", "conditions" => url_conditions("5")})
+
+      disabled =
+        mock_test(%{
+          "name" => "disabled",
+          "enabled" => false,
+          "conditions" => url_conditions("5")
+        })
+
+      assert TestsCompiler.duplicate_condition_groups([enabled, disabled]) == []
+    end
+
+    test "only the enabled members of a mixed group are grouped" do
+      disabled_first =
+        mock_test(%{
+          "name" => "disabled first",
+          "priority" => 1,
+          "enabled" => false,
+          "conditions" => url_conditions("5")
+        })
+
+      enabled_winner =
+        mock_test(%{"name" => "winner", "priority" => 2, "conditions" => url_conditions("5")})
+
+      enabled_shadowed =
+        mock_test(%{"name" => "shadowed", "priority" => 3, "conditions" => url_conditions("5")})
+
+      assert [[%{name: "winner"}, %{name: "shadowed"}]] =
+               TestsCompiler.duplicate_condition_groups([
+                 enabled_shadowed,
+                 disabled_first,
+                 enabled_winner
+               ])
+    end
+
+    test "DateTime and NaiveDateTime timestamps order on a common scale" do
+      naive_newer =
+        mock_test(%{
+          "name" => "naive newer",
+          "conditions" => url_conditions("5"),
+          "inserted_at" => ~N[2026-03-01 00:00:00.000000]
+        })
+
+      utc_older =
+        mock_test(%{
+          "name" => "utc older",
+          "conditions" => url_conditions("5"),
+          "inserted_at" => ~U[2026-01-01 00:00:00.000000Z]
+        })
+
+      # The DateTime test is older and must win the tie-break even though the
+      # other test's timestamp is a NaiveDateTime.
+      assert [[%{name: "utc older"}, %{name: "naive newer"}]] =
+               TestsCompiler.duplicate_condition_groups([naive_newer, utc_older])
+    end
+
     test "works with struct-like atom-key tests (compile modal input)" do
       make = fn name ->
         %{
