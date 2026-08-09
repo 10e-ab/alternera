@@ -78,6 +78,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
        ) do
     module_name = module_name_for_tenant(tenant_id, version, test_type)
     source_code = generate_optimized_module(module_name, tenant_id, tests, test_type)
+    duplicate_warnings = duplicate_warnings(tenant_id, test_type, tests)
 
     case compile_source(source_code, module_name) do
       [{^module_name, bytecode}] ->
@@ -92,6 +93,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
           name: options.name,
           include_disabled: options.include_disabled,
           test_ids: options.test_ids,
+          duplicate_warnings: duplicate_warnings,
           compilation_time_us: compilation_time,
           compiled_at: DateTime.utc_now(),
           optimized: true
@@ -308,6 +310,181 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       result.metadata.compilation_time_us
     )
   end
+
+  # ---------------------------------------------------------------------------
+  # Duplicate-condition detection
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Groups tests whose enabled match conditions are semantically identical
+  (same normalized condition set). Within a group only the first test in
+  interpreted matching order (priority asc, inserted_at asc) can ever match;
+  the rest are shadowed while it stays enabled. Typical source: re-recorded
+  auto-mocks for the same request.
+
+  Detection is syntactic over normalized conditions (operator defaults
+  applied, key aliases resolved, header fields downcased, methods upcased,
+  string ports parsed) — it will not recognize equivalences across different
+  representations such as a `path equals` condition versus the same path
+  inside a `url equals` condition.
+
+  Accepts test maps (string or atom keys) or `Test` structs. Tests without
+  conditions are ignored (they can never match by conditions).
+
+  Returns a list of groups, each a list of `%{id, name, enabled, priority}`
+  in shadowing order (the first entry wins).
+  """
+  @spec duplicate_condition_groups([map()]) :: [[map()]]
+  def duplicate_condition_groups(tests) do
+    tests
+    |> Enum.reject(&no_conditions?/1)
+    |> sort_tests_for_matching()
+    |> Enum.group_by(&conditions_fingerprint/1)
+    |> Map.values()
+    |> Enum.filter(&(length(&1) > 1))
+    |> Enum.map(fn group ->
+      Enum.map(group, fn test ->
+        %{
+          id: get_field(test, "id"),
+          name: get_field(test, "name"),
+          enabled: test_enabled?(test),
+          priority: get_priority(test)
+        }
+      end)
+    end)
+    |> Enum.sort_by(fn [first | _] -> {first.priority, to_string(first.name)} end)
+  end
+
+  # Flattens duplicate groups into per-shadowed-test warning entries for the
+  # compile result metadata, and logs them (compiled matching is
+  # authoritative, so an unreachable test is worth a warning in the logs).
+  defp duplicate_warnings(tenant_id, test_type, tests) do
+    warnings =
+      tests
+      |> duplicate_condition_groups()
+      |> Enum.flat_map(fn [winner | shadowed] ->
+        Enum.map(shadowed, fn test ->
+          %{
+            test_id: test.id,
+            test_name: test.name,
+            shadowed_by_id: winner.id,
+            shadowed_by_name: winner.name
+          }
+        end)
+      end)
+
+    if warnings != [] do
+      described =
+        Enum.map_join(warnings, "; ", fn w ->
+          "#{w.test_name} (#{w.test_id}) shadowed by #{w.shadowed_by_name} (#{w.shadowed_by_id})"
+        end)
+
+      Logger.warning(
+        "Compiling #{test_type} tests for tenant #{tenant_id}: #{length(warnings)} test(s) " <>
+          "have identical match conditions to an earlier test and can never match: #{described}"
+      )
+    end
+
+    warnings
+  end
+
+  defp no_conditions?(test) do
+    raw = get_in_map(test, ["conditions"]) || get_in_map(test, [:conditions])
+    raw in [nil, %{}, []]
+  end
+
+  defp conditions_fingerprint(test) do
+    raw = get_in_map(test, ["conditions"]) || get_in_map(test, [:conditions]) || %{}
+
+    raw
+    |> ConditionEvaluator.enabled_conditions()
+    |> MapSet.new(&condition_fingerprint/1)
+  end
+
+  # Canonical, semantics-preserving form of a single condition, mirroring the
+  # defaults and key aliases ConditionEvaluator applies at evaluation time.
+  defp condition_fingerprint(%{"type" => "url"} = c) do
+    {:url, operator(c, "equals"), String.trim(to_string(Map.get(c, "pattern") || ""))}
+  end
+
+  defp condition_fingerprint(%{"type" => "host"} = c) do
+    {:host, operator(c, "equals"), Map.get(c, "value", "")}
+  end
+
+  defp condition_fingerprint(%{"type" => "path"} = c) do
+    {:path, operator(c, "equals"), Map.get(c, "pattern") || Map.get(c, "value", "")}
+  end
+
+  defp condition_fingerprint(%{"type" => "method", "value" => value} = _c) do
+    methods =
+      value
+      |> List.wrap()
+      |> Enum.map(&String.upcase(to_string(&1)))
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    {:method, methods}
+  end
+
+  defp condition_fingerprint(%{"type" => "header"} = c) do
+    field = String.downcase(to_string(Map.get(c, "field") || Map.get(c, "name") || ""))
+    {:header, operator(c, "equals"), field, Map.get(c, "value")}
+  end
+
+  defp condition_fingerprint(%{"type" => "query"} = c) do
+    field = Map.get(c, "field") || Map.get(c, "name") || ""
+    {:query, operator(c, "equals"), field, Map.get(c, "value")}
+  end
+
+  defp condition_fingerprint(%{"type" => "protocol", "value" => value}) do
+    {:protocol, String.downcase(to_string(value))}
+  end
+
+  defp condition_fingerprint(%{"type" => "port", "value" => value}) do
+    canonical =
+      with true <- is_binary(value),
+           {port, ""} <- Integer.parse(value) do
+        port
+      else
+        _ -> value
+      end
+
+    {:port, canonical}
+  end
+
+  defp condition_fingerprint(%{"type" => "client_ip"} = c) do
+    {:client_ip, operator(c, "equals"), Map.get(c, "pattern") || Map.get(c, "value", "")}
+  end
+
+  defp condition_fingerprint(%{"type" => "boolean", "field" => field, "value" => value}) do
+    {:boolean, field, value in [true, "true", 1, "1"]}
+  end
+
+  defp condition_fingerprint(%{"type" => "request_body"} = c) do
+    {:request_body, operator(c, "contains"), Map.get(c, "value", "")}
+  end
+
+  defp condition_fingerprint(%{"type" => "request_body_json"} = c) do
+    {:request_body_json, operator(c, "json_path"), Map.get(c, "json_path", "$"),
+     nilify_empty(Map.get(c, "expected_value"))}
+  end
+
+  defp condition_fingerprint(%{"type" => "request_body_xml"} = c) do
+    {:request_body_xml, operator(c, "xpath"), Map.get(c, "xpath", "//root"),
+     nilify_empty(Map.get(c, "expected_value"))}
+  end
+
+  # Unknown or malformed conditions (a type clause above with missing
+  # required keys falls through to here too): keep the raw map so only
+  # byte-identical conditions compare equal.
+  defp condition_fingerprint(c), do: {:other, c}
+
+  defp operator(condition, default) do
+    Map.get(condition, "operator") || default
+  end
+
+  defp nilify_empty(""), do: nil
+  defp nilify_empty(value), do: value
 
   # ---------------------------------------------------------------------------
   # Module generation

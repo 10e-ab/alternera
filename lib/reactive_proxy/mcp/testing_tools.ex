@@ -1175,7 +1175,11 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                         name: result.metadata.name,
                         tests_count: result.metadata.tests_count,
                         compilation_time_us: result.metadata.compilation_time_us,
-                        module_name: to_string(result.module_name)
+                        module_name: to_string(result.module_name),
+                        # Tests with identical conditions to an earlier test —
+                        # compiled but unreachable while the shadowing test is
+                        # enabled.
+                        duplicate_warnings: Map.get(result.metadata, :duplicate_warnings, [])
                       }}
                    end)
                }}

@@ -143,6 +143,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:show_compile_modal, false)
       |> assign(:compile_modal_type, nil)
       |> assign(:compile_modal_tests, [])
+      |> assign(:compile_duplicate_groups, [])
       |> assign(:compile_selected_ids, MapSet.new())
       |> assign(:compile_test_filter, "")
       |> assign(:compile_form, new_compile_form())
@@ -2185,6 +2186,7 @@ defmodule ReactiveProxyWeb.TestsLive do
             "#{type_label} compiled! Version #{compilation_result.metadata.version} " <>
               "(#{compilation_result.metadata.tests_count} tests)"
           )
+          |> notify_compile_duplicate_warnings(compilation_result.metadata)
 
         {:error, :no_tests} ->
           notify_warning(socket, "No tests to compile")
@@ -2233,7 +2235,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   # same gate the direct compile used to enforce).
   defp open_compile_modal(socket, test_type) do
     if ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do
-      tests =
+      {tests, duplicate_groups} =
         load_tests_for_compile_modal(
           socket.assigns.tenant_id,
           socket.assigns.current_user,
@@ -2245,6 +2247,7 @@ defmodule ReactiveProxyWeb.TestsLive do
        |> assign(:show_compile_modal, true)
        |> assign(:compile_modal_type, test_type)
        |> assign(:compile_modal_tests, tests)
+       |> assign(:compile_duplicate_groups, duplicate_groups)
        # Nothing preselected — the user picks tests (directly or via
        # filter + "Select filtered") when using the selected scope.
        |> assign(:compile_selected_ids, MapSet.new())
@@ -2260,6 +2263,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     |> assign(:show_compile_modal, false)
     |> assign(:compile_modal_type, nil)
     |> assign(:compile_modal_tests, [])
+    |> assign(:compile_duplicate_groups, [])
     |> assign(:compile_selected_ids, MapSet.new())
     |> assign(:compile_test_filter, "")
     |> assign(:compile_form, new_compile_form())
@@ -2311,25 +2315,48 @@ defmodule ReactiveProxyWeb.TestsLive do
     to_form(%{"name" => "", "include_disabled" => "true", "scope" => "all"}, as: :compile)
   end
 
+  # Surfaces the compiler's duplicate-condition findings after a compile: the
+  # shadowed tests are in the module but can never match while the test that
+  # shadows them stays enabled.
+  defp notify_compile_duplicate_warnings(socket, %{duplicate_warnings: [_ | _] = warnings}) do
+    count = length(warnings)
+    plural = if count == 1, do: "test is", else: "tests are"
+
+    notify_warning(
+      socket,
+      "#{count} compiled #{plural} unreachable: identical match conditions as an earlier test " <>
+        "(see the compile dialog or logs for details)"
+    )
+  end
+
+  defp notify_compile_duplicate_warnings(socket, _metadata), do: socket
+
   # Full per-type test list for the compile-options modal (name + enabled flag
-  # only). The visible table may be filtered/paginated, so we fetch the same
-  # way do_compile_tests reads tests.
+  # only) plus the duplicate-condition groups for the info banner. The visible
+  # table may be filtered/paginated, so we fetch the same way do_compile_tests
+  # reads tests.
   defp load_tests_for_compile_modal(tenant_id, current_user, test_type) do
     Test
     |> Ash.Query.for_read(:list_by_priority, %{}, actor: current_user)
     |> Ash.read(tenant: tenant_id)
     |> case do
       {:ok, tests} ->
-        tests
-        |> Enum.filter(&(&1.type == test_type))
-        |> Enum.map(&%{id: &1.id, name: &1.name, enabled: &1.enabled, labels: &1.labels || %{}})
+        typed_tests = Enum.filter(tests, &(&1.type == test_type))
+
+        slim =
+          Enum.map(
+            typed_tests,
+            &%{id: &1.id, name: &1.name, enabled: &1.enabled, labels: &1.labels || %{}}
+          )
+
+        {slim, TestsCompiler.duplicate_condition_groups(typed_tests)}
 
       {:error, error} ->
         Logger.error(
           "Failed to load #{test_type} tests for compile modal (tenant #{tenant_id}): #{inspect(error)}"
         )
 
-        []
+        {[], []}
     end
   end
 

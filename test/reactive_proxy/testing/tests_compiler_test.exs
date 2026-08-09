@@ -216,6 +216,142 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
     end
   end
 
+  describe "duplicate condition detection" do
+    defp url_conditions(seq) do
+      [
+        %{"type" => "url", "operator" => "equals", "pattern" => "https://example.com/api/x"},
+        %{"type" => "header", "field" => "reactive-proxy-test-seq", "value" => seq}
+      ]
+    end
+
+    test "identical condition sets are grouped in interpreted order" do
+      older =
+        mock_test(%{
+          "name" => "older",
+          "conditions" => url_conditions("5"),
+          "inserted_at" => ~U[2026-01-01 00:00:00.000000Z]
+        })
+
+      newer =
+        mock_test(%{
+          "name" => "newer",
+          "conditions" => url_conditions("5"),
+          "inserted_at" => ~U[2026-02-01 00:00:00.000000Z]
+        })
+
+      unrelated = mock_test(%{"name" => "unrelated", "conditions" => url_conditions("6")})
+
+      assert [[%{name: "older"}, %{name: "newer"}]] =
+               TestsCompiler.duplicate_condition_groups([newer, unrelated, older])
+    end
+
+    test "normalization equates aliased and default forms" do
+      # single method vs list, header field casing, string vs integer port,
+      # missing operator vs explicit default operator
+      a =
+        mock_test(%{
+          "name" => "a",
+          "conditions" => [
+            %{"type" => "method", "value" => "get"},
+            %{"type" => "header", "field" => "X-Token", "operator" => "equals", "value" => "s"},
+            %{"type" => "port", "value" => 443},
+            %{"type" => "path", "pattern" => "/x"}
+          ]
+        })
+
+      b =
+        mock_test(%{
+          "name" => "b",
+          "conditions" => [
+            %{"type" => "method", "value" => ["GET"]},
+            %{"type" => "header", "name" => "x-token", "value" => "s"},
+            %{"type" => "port", "value" => "443"},
+            %{"type" => "path", "operator" => "equals", "value" => "/x"}
+          ]
+        })
+
+      assert [[_, _]] = TestsCompiler.duplicate_condition_groups([a, b])
+    end
+
+    test "different conditions and empty-condition tests are not grouped" do
+      a = mock_test(%{"conditions" => url_conditions("1")})
+      b = mock_test(%{"conditions" => url_conditions("2")})
+      no_conditions_1 = mock_test(%{"conditions" => %{}})
+      no_conditions_2 = mock_test(%{"conditions" => []})
+
+      assert TestsCompiler.duplicate_condition_groups([a, b, no_conditions_1, no_conditions_2]) ==
+               []
+    end
+
+    test "disabled conditions are ignored when fingerprinting" do
+      plain = mock_test(%{"conditions" => url_conditions("5")})
+
+      with_disabled_extra =
+        mock_test(%{
+          "conditions" =>
+            url_conditions("5") ++
+              [%{"type" => "client_ip", "value" => "1.2.3.4", "enabled" => false}]
+        })
+
+      assert [[_, _]] = TestsCompiler.duplicate_condition_groups([plain, with_disabled_extra])
+    end
+
+    test "compile result metadata carries duplicate warnings" do
+      winner =
+        mock_test(%{
+          "name" => "winner",
+          "conditions" => url_conditions("5"),
+          "inserted_at" => ~U[2026-01-01 00:00:00.000000Z]
+        })
+
+      shadowed =
+        mock_test(%{
+          "name" => "shadowed",
+          "conditions" => url_conditions("5"),
+          "inserted_at" => ~U[2026-02-01 00:00:00.000000Z]
+        })
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [shadowed, winner],
+                 version: 20,
+                 test_type: :mock
+               )
+
+      assert [warning] = result.metadata.duplicate_warnings
+      assert warning.test_id == shadowed["id"]
+      assert warning.test_name == "shadowed"
+      assert warning.shadowed_by_id == winner["id"]
+      assert warning.shadowed_by_name == "winner"
+    end
+
+    test "compile result has no warnings for distinct tests" do
+      a = mock_test(%{"conditions" => url_conditions("1")})
+      b = mock_test(%{"conditions" => url_conditions("2")})
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [a, b], version: 21, test_type: :mock)
+
+      assert result.metadata.duplicate_warnings == []
+    end
+
+    test "works with struct-like atom-key tests (compile modal input)" do
+      make = fn name ->
+        %{
+          id: Ecto.UUID.generate(),
+          name: name,
+          type: :mock,
+          enabled: true,
+          priority: 100,
+          conditions: %{
+            "0" => %{"type" => "url", "operator" => "equals", "pattern" => "https://e.com/x"}
+          }
+        }
+      end
+
+      assert [[_, _]] = TestsCompiler.duplicate_condition_groups([make.("a"), make.("b")])
+    end
+  end
+
   describe "RulesCompiler with long strings" do
     test "rule with long condition values compiles" do
       rule = %{

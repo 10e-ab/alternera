@@ -210,6 +210,35 @@
     size="lg"
   >
     <:body>
+      <%= if @compile_duplicate_groups != [] do %>
+        <div
+          id="compile-duplicate-warning"
+          class="mb-4 rounded-md border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/20 p-3 text-left"
+        >
+          <p class="text-sm font-medium text-amber-800 dark:text-amber-300">
+            <.icon
+              name="hero-exclamation-triangle"
+              class="w-4 h-4 inline-block mr-1 align-text-bottom"
+            />
+            {length(@compile_duplicate_groups)} {if length(@compile_duplicate_groups) == 1,
+              do: "group",
+              else: "groups"} of tests share identical match conditions
+          </p>
+          <p class="mt-1 text-xs text-amber-700 dark:text-amber-400">
+            Only the first test of each group (priority, then creation order) can ever match;
+            the others are unreachable while it stays enabled — in compiled and interpreted
+            matching alike.
+          </p>
+          <ul class="mt-2 space-y-1 text-xs text-amber-800 dark:text-amber-300">
+            <li :for={group <- @compile_duplicate_groups} class="break-all">
+              <span class="font-medium">{hd(group).name}</span>
+              <span class="text-amber-600 dark:text-amber-500">
+                shadows {group |> tl() |> Enum.map_join(", ", &(&1.name || &1.id))}
+              </span>
+            </li>
+          </ul>
+        </div>
+      <% end %>
       <.form
         for={@compile_form}
         id="compile-options-form"
