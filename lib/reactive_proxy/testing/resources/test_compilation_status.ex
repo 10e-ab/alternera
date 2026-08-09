@@ -47,7 +47,6 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
     define :set_status, args: [:status, :error_message]
     define :record_compilation
     define :record_failure, args: [:error_message]
-    define :set_active_version, args: [:active_version]
     define :set_compiled_enabled, args: [:compiled_enabled]
     define :get_or_create_for_tenant, args: [:tenant_id]
   end
@@ -147,28 +146,6 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
         |> Ash.Changeset.change_attribute(:error_message, error_message)
         |> Ash.Changeset.change_attribute(:compiled_at, nil)
         |> Ash.Changeset.change_attribute(:compilation_time_us, nil)
-      end
-    end
-
-    update :set_active_version do
-      argument :active_version, :integer, allow_nil?: true
-      require_atomic? false
-
-      change fn changeset, _context ->
-        active_version = Ash.Changeset.get_argument(changeset, :active_version)
-        Ash.Changeset.change_attribute(changeset, :active_version, active_version)
-      end
-
-      validate fn changeset, _context ->
-        active_version = Ash.Changeset.get_argument(changeset, :active_version)
-        available_versions = Ash.Changeset.get_attribute(changeset, :available_versions) || []
-
-        # Allow nil (for interpreted mode) or a version that exists in available_versions
-        if active_version && active_version not in available_versions do
-          {:error, field: :active_version, message: "must be one of the available versions"}
-        else
-          :ok
-        end
       end
     end
 

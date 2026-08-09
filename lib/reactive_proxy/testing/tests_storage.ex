@@ -19,8 +19,9 @@ defmodule ReactiveProxy.Testing.TestsStorage do
 
   ## Version Management
 
-  Each tenant can have multiple compiled versions, with one optionally marked
-  as active. Setting active_version to nil means "use interpreted tests".
+  Each tenant can have multiple compiled versions per test type (mock/spy), with
+  one optionally marked as active per type (the `active_versions` map). Clearing
+  a type's active version means "use interpreted tests" for that type.
   The compiled_enabled toggle allows quick disable without losing version selection.
   """
 
@@ -122,195 +123,6 @@ defmodule ReactiveProxy.Testing.TestsStorage do
         )
 
         {:error, error}
-    end
-  end
-
-  @doc """
-  Retrieves bytecode for a specific tenant and version.
-
-  ## Returns
-  - `{:ok, bytecode}` - Successfully retrieved
-  - `{:error, reason}` - Retrieval failed or not found
-  """
-  @spec get_bytecode(binary(), integer()) :: {:ok, binary()} | {:error, term()}
-  def get_bytecode(tenant_id, version) do
-    case CompiledTestModule.by_tenant_and_version(tenant_id, version,
-           actor: ReactiveProxy.SystemActor.new(),
-           tenant: tenant_id
-         ) do
-      {:ok, [module]} ->
-        {:ok, module.beam_bytecode}
-
-      {:ok, []} ->
-        Logger.warning("No compiled test module found for tenant #{tenant_id} version #{version}")
-        {:error, :not_found}
-
-      {:error, error} ->
-        Logger.error(
-          "Failed to get test bytecode for tenant #{tenant_id} version #{version}: #{inspect(error)}"
-        )
-
-        {:error, error}
-    end
-  end
-
-  @doc """
-  Retrieves a compiled module record with all metadata.
-
-  ## Returns
-  - `{:ok, module}` - Successfully retrieved
-  - `{:error, reason}` - Retrieval failed or not found
-  """
-  @spec get_module(binary(), integer()) :: {:ok, CompiledTestModule.t()} | {:error, term()}
-  def get_module(tenant_id, version) do
-    case CompiledTestModule.by_tenant_and_version(tenant_id, version,
-           actor: ReactiveProxy.SystemActor.new(),
-           tenant: tenant_id
-         ) do
-      {:ok, [module]} ->
-        {:ok, module}
-
-      {:ok, []} ->
-        {:error, :not_found}
-
-      {:error, error} ->
-        Logger.error(
-          "Failed to get test module for tenant #{tenant_id} version #{version}: #{inspect(error)}"
-        )
-
-        {:error, error}
-    end
-  end
-
-  @doc """
-  Lists all versions available for a tenant.
-
-  ## Returns
-  - `{:ok, [version]}` - List of version numbers
-  - `{:error, reason}` - Query failed
-  """
-  @spec list_versions(binary()) :: {:ok, [integer()]} | {:error, term()}
-  def list_versions(tenant_id) do
-    case CompiledTestModule.versions_by_tenant(tenant_id,
-           actor: ReactiveProxy.SystemActor.new(),
-           tenant: tenant_id
-         ) do
-      {:ok, modules} ->
-        versions = Enum.map(modules, & &1.version)
-        {:ok, versions}
-
-      {:error, error} ->
-        Logger.error("Failed to list test versions for tenant #{tenant_id}: #{inspect(error)}")
-        {:error, error}
-    end
-  end
-
-  @doc """
-  Gets the latest version number for a tenant.
-
-  ## Returns
-  - `{:ok, version}` - Latest version number
-  - `{:ok, nil}` - No versions exist
-  - `{:error, reason}` - Query failed
-  """
-  @spec get_latest_version(binary()) :: {:ok, integer() | nil} | {:error, term()}
-  def get_latest_version(tenant_id) do
-    case CompiledTestModule.latest_by_tenant(tenant_id,
-           actor: ReactiveProxy.SystemActor.new(),
-           tenant: tenant_id
-         ) do
-      {:ok, [module]} ->
-        {:ok, module.version}
-
-      {:ok, []} ->
-        {:ok, nil}
-
-      {:error, error} ->
-        Logger.error(
-          "Failed to get latest test version for tenant #{tenant_id}: #{inspect(error)}"
-        )
-
-        {:error, error}
-    end
-  end
-
-  @doc """
-  Deletes a specific version for a tenant.
-
-  ## Parameters
-  - `tenant_id` - UUID of the tenant
-  - `version` - Version number to delete
-
-  ## Returns
-  - `:ok` - Successfully deleted
-  - `{:error, reason}` - Deletion failed
-  """
-  @spec delete_version(binary(), integer()) :: :ok | {:error, term()}
-  def delete_version(tenant_id, version) do
-    case get_module(tenant_id, version) do
-      {:ok, module} ->
-        case Ash.destroy(module, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id) do
-          :ok ->
-            Logger.info("Deleted test version #{version} for tenant #{tenant_id}")
-            # Update available_versions in compilation status
-            update_available_versions(tenant_id)
-            :ok
-
-          {:error, error} ->
-            Logger.error(
-              "Failed to delete test version #{version} for tenant #{tenant_id}: #{inspect(error)}"
-            )
-
-            {:error, error}
-        end
-
-      {:error, :not_found} ->
-        {:error, :not_found}
-
-      {:error, error} ->
-        {:error, error}
-    end
-  end
-
-  @doc """
-  Cleans up old versions, keeping only the latest N versions.
-
-  ## Parameters
-  - `tenant_id` - UUID of the tenant
-  - `keep_count` - Number of versions to keep (default: 3)
-
-  ## Returns
-  - `{:ok, deleted_count}` - Number of versions deleted
-  - `{:error, reason}` - Cleanup failed
-  """
-  @spec cleanup_old_versions(binary(), integer()) :: {:ok, integer()} | {:error, term()}
-  def cleanup_old_versions(tenant_id, keep_count \\ 3) do
-    case CompiledTestModule.cleanup_old_versions(tenant_id, keep_count,
-           actor: ReactiveProxy.SystemActor.new(),
-           tenant: tenant_id
-         ) do
-      {:ok, %{deleted_count: count}} ->
-        Logger.info("Cleaned up #{count} old test versions for tenant #{tenant_id}")
-        # Update available_versions in compilation status
-        update_available_versions(tenant_id)
-        {:ok, count}
-
-      {:error, error} ->
-        Logger.error(
-          "Failed to cleanup old test versions for tenant #{tenant_id}: #{inspect(error)}"
-        )
-
-        {:error, error}
-    end
-  end
-
-  defp update_available_versions(tenant_id) do
-    case list_versions(tenant_id) do
-      {:ok, versions} ->
-        update_compilation_status(tenant_id, %{available_versions: versions})
-
-      _ ->
-        :ok
     end
   end
 
@@ -448,49 +260,6 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   end
 
   @doc """
-  Records a successful compilation.
-
-  ## Parameters
-  - `tenant_id` - UUID of the tenant
-  - `version` - Compiled version number
-  - `tests_hash` - Hash of the compiled tests
-  - `compilation_time_us` - Compilation duration in microseconds
-
-  ## Returns
-  - `{:ok, status}` - Updated status record
-  - `{:error, reason}` - Update failed
-  """
-  @spec record_successful_compilation(binary(), integer(), String.t() | nil, integer()) ::
-          {:ok, TestCompilationStatus.t()} | {:error, term()}
-  def record_successful_compilation(tenant_id, version, tests_hash, compilation_time_us) do
-    # Read fresh state for the read-modify-write of available_versions —
-    # a cached status here would drop versions recorded since it was cached
-    invalidate_cache(tenant_id)
-
-    # Get current available versions and add the new one
-    current_versions =
-      case get_compilation_status(tenant_id) do
-        {:ok, status} -> status.available_versions || []
-        {:error, :not_found} -> []
-        {:error, _} -> []
-      end
-
-    new_versions = Enum.uniq([version | current_versions]) |> Enum.sort(:desc)
-
-    attrs = %{
-      status: "compiled",
-      compiled_at: DateTime.utc_now(),
-      compilation_time_us: compilation_time_us,
-      module_version: version,
-      tests_hash: tests_hash,
-      available_versions: new_versions,
-      error_message: nil
-    }
-
-    update_compilation_status(tenant_id, attrs)
-  end
-
-  @doc """
   Records a failed compilation.
 
   ## Parameters
@@ -510,59 +279,6 @@ defmodule ReactiveProxy.Testing.TestsStorage do
     }
 
     update_compilation_status(tenant_id, attrs)
-  end
-
-  @doc """
-  Sets the active version for a tenant.
-
-  Setting to nil means "use interpreted tests".
-
-  ## Returns
-  - `{:ok, status}` - Updated status record
-  - `{:error, reason}` - Update failed
-  """
-  @spec set_active_version(binary(), integer() | nil) ::
-          {:ok, TestCompilationStatus.t()} | {:error, term()}
-  def set_active_version(tenant_id, version) do
-    invalidate_cache(tenant_id)
-
-    result =
-      case get_compilation_status(tenant_id) do
-        {:ok, status} ->
-          status
-          |> Ash.Changeset.for_update(:set_active_version, %{active_version: version})
-          |> Ash.update(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
-
-        {:error, :not_found} ->
-          {:error, :not_found}
-
-        {:error, error} ->
-          {:error, error}
-      end
-
-    invalidate_cache(tenant_id)
-    result
-  end
-
-  @doc """
-  Gets the active version for a tenant.
-
-  ## Returns
-  - `{:ok, version}` - Active version number or nil
-  - `{:error, reason}` - Query failed
-  """
-  @spec get_active_version(binary()) :: {:ok, integer() | nil} | {:error, term()}
-  def get_active_version(tenant_id) do
-    case get_compilation_status(tenant_id) do
-      {:ok, status} ->
-        {:ok, status.active_version}
-
-      {:error, :not_found} ->
-        {:ok, nil}
-
-      {:error, error} ->
-        {:error, error}
-    end
   end
 
   @doc """
@@ -620,31 +336,6 @@ defmodule ReactiveProxy.Testing.TestsStorage do
       {:error, :not_found} ->
         # Default is enabled
         {:ok, true}
-
-      {:error, error} ->
-        {:error, error}
-    end
-  end
-
-  @doc """
-  Checks if compiled tests should be used for a tenant.
-
-  Returns true only if:
-  1. compiled_enabled is true
-  2. active_version is set (not nil)
-
-  ## Returns
-  - `{:ok, boolean}` - True if should use compiled tests
-  - `{:error, reason}` - Query failed
-  """
-  @spec should_use_compiled?(binary()) :: {:ok, boolean()} | {:error, term()}
-  def should_use_compiled?(tenant_id) do
-    case get_compilation_status(tenant_id) do
-      {:ok, status} ->
-        {:ok, status.compiled_enabled && status.active_version != nil}
-
-      {:error, :not_found} ->
-        {:ok, false}
 
       {:error, error} ->
         {:error, error}
