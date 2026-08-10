@@ -134,7 +134,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     source_code =
       module_name
       |> generate_optimized_module(rules, compiler_options)
-      |> format_generated_source()
+      |> format_generated_source(tenant_id)
 
     case Code.compile_string(source_code, "#{module_name}.ex") do
       [{^module_name, bytecode}] ->
@@ -243,11 +243,14 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   # Pretty-print the generated module: the source is stored and shown in the
   # UI, so it should read like hand-written code. Formatting failures are not
   # fatal — the unformatted source compiles the same.
-  defp format_generated_source(source) do
+  defp format_generated_source(source, tenant_id) do
     IO.iodata_to_binary([Code.format_string!(source), "\n"])
   rescue
     error ->
-      Logger.warning("Failed to format generated rules module source: #{inspect(error)}")
+      Logger.warning(
+        "Failed to format generated rules module source for tenant #{tenant_id}: #{inspect(error)}"
+      )
+
       source
   end
 
@@ -845,7 +848,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
 
     """
     # Rule #{index}: #{sanitize_for_comment(rule["name"] || "Unnamed")}
-    # ID: #{sanitize_for_comment(to_string(rule["id"] || "?"))} | Priority: #{rule["priority"] || 100}#{if entry.continue?, do: " | continue", else: ""}
+    # ID: #{sanitize_for_comment(to_string(rule["id"] || "?"))} | Priority: #{sanitize_for_comment(rule["priority"] || 100)}#{if entry.continue?, do: " | continue", else: ""}
     """
   end
 

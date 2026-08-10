@@ -120,7 +120,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     source_code =
       module_name
       |> generate_optimized_module(tenant_id, tests, test_type, options.runtime_toggling)
-      |> format_generated_source()
+      |> format_generated_source(tenant_id)
 
     duplicate_warnings = duplicate_warnings(tenant_id, test_type, tests)
 
@@ -278,11 +278,14 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   # Pretty-print the generated module: the source is stored and shown in the
   # UI, so it should read like hand-written code. Formatting failures are not
   # fatal — the unformatted source compiles the same.
-  defp format_generated_source(source) do
+  defp format_generated_source(source, tenant_id) do
     IO.iodata_to_binary([Code.format_string!(source), "\n"])
   rescue
     error ->
-      Logger.warning("Failed to format generated test module source: #{inspect(error)}")
+      Logger.warning(
+        "Failed to format generated test module source for tenant #{tenant_id}: #{inspect(error)}"
+      )
+
       source
   end
 
@@ -1167,7 +1170,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
     """
     # Test: #{sanitize_for_comment(test_name)}
-    # ID: #{sanitize_for_comment(to_string(test_id))} | Priority: #{priority} | #{enabled}
+    # ID: #{sanitize_for_comment(to_string(test_id))} | Priority: #{sanitize_for_comment(priority)} | #{enabled}
     """
   end
 
