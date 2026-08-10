@@ -248,7 +248,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     # lands on results rather than a blank grid. We treat an `advanced_query`
     # param OR any of the scalar filter params as a deep link.
     deep_link? = deep_link_params?(params)
-    skip = (socket.assigns[:initial_mount] && !deep_link?) || socket.assigns[:skip_search]
+    initial_mount? = socket.assigns[:initial_mount]
+    skip = (initial_mount? && !deep_link?) || socket.assigns[:skip_search]
 
     if skip do
       socket =
@@ -267,7 +268,19 @@ defmodule ReactiveProxyWeb.SearchLive do
 
       {:noreply, socket}
     else
-      if changes.should_reload do
+      # `should_reload` is driven by filters differing from what is already in
+      # assigns — and mount/3 seeded those assigns from these very params, so on
+      # a deep-link mount it is false by construction and the search the
+      # deep-link exception just allowed would never run. It only appeared to
+      # work for bare `?exchange_id=` links, where normalization adds `id` and a
+      # derived date range AFTER mount and so makes the maps differ; a
+      # fully-specified URL (what `return_to` captures, since the page rewrites
+      # its own URL with those same keys) left the user on an empty grid until
+      # they pressed Search. Clearing the flag keeps this to the first params
+      # after mount rather than forcing a reload on every later view change.
+      socket = assign(socket, :initial_mount, false)
+
+      if changes.should_reload || (initial_mount? && deep_link?) do
         handle_params_with_reload(socket, params, filters, changes, search_filters_collapsed)
       else
         handle_params_without_reload(socket, params, filters, changes, search_filters_collapsed)
