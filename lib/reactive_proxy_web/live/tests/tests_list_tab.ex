@@ -7,6 +7,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   use ReactiveProxyWeb, :live_component
   require Logger
   require Ash.Query
+  import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Testing.ProbeExecutor
@@ -1073,7 +1074,30 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           "is_prettified" => true
         })
       else
-        _ -> socket
+        nil ->
+          # Nothing recorded to expand: the button is only rendered for a body
+          # that exists, so reaching here means the execution changed underneath
+          # the open modal.
+          Logger.warning(
+            "[TestsListTab] Expand nested JSON with no recorded body for execution " <>
+              "#{inspect(socket.assigns[:selected_execution] && socket.assigns.selected_execution.id)}"
+          )
+
+          socket
+
+        other ->
+          # A malformed or truncated recorded body. Say so rather than letting
+          # the click do nothing with no trace for support to search for.
+          Logger.warning(
+            "[TestsListTab] Failed to expand nested JSON for execution " <>
+              "#{inspect(socket.assigns[:selected_execution] && socket.assigns.selected_execution.id)}: " <>
+              inspect(other)
+          )
+
+          notify_error(
+            socket,
+            "Could not expand nested JSON — the recorded body is not valid JSON"
+          )
       end
 
     {:noreply, socket}
