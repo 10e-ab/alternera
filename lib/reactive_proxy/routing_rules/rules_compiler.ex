@@ -2,12 +2,48 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   @moduledoc """
   Compiler that generates optimized pattern-matching based routing rules.
 
-  This compiler generates multiple function clauses with pattern matching
-  and guards instead of a single cond statement, resulting in much faster
-  execution due to BEAM's optimized pattern matching.
+  ## Matching strategy (semantic parity with interpreted matching)
+
+  The generated module dispatches through a multi-clause `do_match` function
+  whose clauses follow rule priority order — the BEAM's pattern-match
+  compiler turns the clause heads into a decision tree instead of testing
+  every rule in a loop. A head only encodes facts that are provably
+  equivalent to what `ReactiveProxy.Proxy.RoutingRuleMatcher` computes:
+
+    * exact host patterns (no `*`, not a `^`-anchored regex, ASCII) match a
+      downcased host slot — the interpreted matcher compiles them to an
+      anchored case-INSENSITIVE regex
+    * an explicit port in the pattern matches the port slot
+    * `path` equals/starts_with match a leading-slash-trimmed path slot,
+      which is exactly the interpreted comparison (see `paths_equal?` and
+      the `starts_with` clause — both reduce to the trimmed form)
+    * single-value `method` conditions match the upcased method slot
+    * `headers`/`query` equals conditions with a concrete value match a map
+      pattern
+
+  Everything else — regex/wildcard hosts, `matches`/`contains`/`regex`
+  operators, client_ip, protocol, boolean, url conditions, and unknown
+  condition types (which the interpreted matcher treats as matching) — stays
+  in the clause body and is delegated back to `RoutingRuleMatcher`, so
+  compiled and interpreted evaluation agree by construction.
+
+  ## Fallthrough and cascade
+
+  A clause whose body checks fail must continue the scan, and a matched rule
+  with `continue: true` must re-evaluate later rules against the
+  *transformed* request. Both use `resume/N` + `try_rule/N`, generated only
+  when needed: rules with identical heads share one clause (`cond`), and a
+  clause falls through only to the first later rule whose head is not
+  provably disjoint from its own. Rules that pin distinct paths — the common
+  shape — need no fallthrough at all.
+
+  Disabled rules are filtered at compile time and rule toggles require a
+  recompile, so no runtime enabled-state check is emitted.
   """
 
   require Logger
+
+  alias ReactiveProxy.Proxy.HttpUtils
 
   # Feature 024 / FR-027 / T064: body-mutating transformations are
   # retired. Refused at the changeset layer
@@ -94,7 +130,11 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
 
   defp do_compile_rules(tenant_id, rules, version, include_source, compiler_options, start_time) do
     module_name = module_name_for_tenant(tenant_id, version)
-    source_code = generate_optimized_module(module_name, rules, compiler_options)
+
+    source_code =
+      module_name
+      |> generate_optimized_module(rules, compiler_options)
+      |> format_generated_source()
 
     case Code.compile_string(source_code, "#{module_name}.ex") do
       [{^module_name, bytecode}] ->
@@ -123,7 +163,8 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
           end
 
         Logger.info(
-          "Compiled optimized routing rules for tenant #{tenant_id} v#{version} in #{compilation_time}ms"
+          "Compiled optimized routing rules for tenant #{tenant_id} v#{version} in " <>
+            "#{div(compilation_time, 1000)}ms"
         )
 
         {:ok, result}
@@ -165,6 +206,12 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     # Extract compiler options for embedding
     record_execution = get_compiler_option(compiler_options, :record_execution, true)
 
+    entries =
+      sorted_rules
+      |> Enum.map(&build_entry/1)
+      |> Enum.reject(&(&1 == :never_matches))
+      |> Enum.with_index()
+
     """
     defmodule #{module_name} do
       @moduledoc \"\"\"
@@ -172,27 +219,36 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       Generated at: #{DateTime.utc_now() |> DateTime.to_iso8601()}
       Rules count: #{length(rules)}
 
-      Matching delegates to ReactiveProxy.Proxy.RoutingRuleMatcher — the
-      interpreted matcher — so compiled and interpreted evaluation agree by
-      construction; the compiled win is skipping rule fetching and the baked
-      has_rules_for_host?/1 fast path. The cascade applies each matched
-      rule's request transformations before evaluating later rules, exactly
-      like interpreted cascade evaluation.
+      do_match clauses follow rule priority order; rules sharing an identical
+      head share one clause. Facts the heads cannot prove are delegated to
+      ReactiveProxy.Proxy.RoutingRuleMatcher — the interpreted matcher — so
+      compiled and interpreted evaluation agree by construction. The cascade
+      applies each matched rule's request transformations before evaluating
+      later rules, re-deriving the match components from the transformed
+      request, exactly like interpreted cascade evaluation.
       \"\"\"
 
-      @rules_metadata #{code_literal(extract_rules_metadata(rules))}
-      @sorted_rules_for_cascade #{code_literal(Enum.map(sorted_rules, &extract_rule_for_cascade/1))}
-
-      def rules_metadata, do: @rules_metadata
+      def rules_metadata, do: #{code_literal(extract_rules_metadata(rules))}
 
       @doc "Returns whether rule execution should be recorded for this compiled version"
       def record_execution?, do: #{record_execution}
 
       #{generate_host_check_function(sorted_rules)}
 
-      #{generate_evaluate_function()}
+      #{generate_evaluate_function(entries)}
     end
     """
+  end
+
+  # Pretty-print the generated module: the source is stored and shown in the
+  # UI, so it should read like hand-written code. Formatting failures are not
+  # fatal — the unformatted source compiles the same.
+  defp format_generated_source(source) do
+    IO.iodata_to_binary([Code.format_string!(source), "\n"])
+  rescue
+    error ->
+      Logger.warning("Failed to format generated rules module source: #{inspect(error)}")
+      source
   end
 
   # Helper to get compiler option supporting both atom and string keys
@@ -207,18 +263,189 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     inspect(value, limit: :infinity, printable_limit: :infinity)
   end
 
-  # Extract minimal rule data needed for cascade evaluation
-  defp extract_rule_for_cascade(rule) do
+  # -- Entry / head construction ----------------------------------------------
+
+  # The matched-rule payload the evaluator returns, identical to what the
+  # previous cascade loop built.
+  defp matched_rule_data(rule) do
     %{
-      "id" => rule["id"],
-      "name" => rule["name"],
-      "priority" => rule["priority"] || 100,
-      "continue" => rule["continue"] == true,
-      "host_pattern" => rule["host_pattern"],
-      "conditions" => rule["conditions"] || [],
-      "request_transformations" => rule["request_transformations"] || [],
-      "response_transformations" => rule["response_transformations"] || []
+      rule_id: rule["id"],
+      rule_name: rule["name"] || "",
+      priority: rule["priority"] || 100,
+      continue: rule["continue"] == true,
+      request_transformations: rule["request_transformations"] || [],
+      response_transformations: rule["response_transformations"] || [],
+      metadata: %{}
     }
+  end
+
+  defp build_entry(rule) do
+    host_pattern = rule["host_pattern"]
+
+    case host_head(host_pattern) do
+      :never_matches ->
+        # compile_pattern(nil) returns nil and host_matches? is then false, so
+        # a rule without a usable host pattern can never match.
+        :never_matches
+
+      {host_head, port_head, host_proven?} ->
+        conditions = rule["conditions"] || []
+
+        {condition_head, covered} =
+          if is_list(conditions),
+            do: conditions_head(conditions),
+            else: {empty_condition_head(), []}
+
+        residual =
+          if is_list(conditions) do
+            conditions
+            |> Enum.with_index()
+            |> Enum.reject(fn {_c, i} -> i in covered end)
+            |> Enum.map(fn {c, _i} -> c end)
+          else
+            []
+          end
+
+        %{
+          rule: rule,
+          head: Map.merge(condition_head, %{dhost: host_head, port: port_head}),
+          host_pattern: host_pattern,
+          host_proven?: host_proven?,
+          residual_conditions: residual,
+          continue?: rule["continue"] == true,
+          data: matched_rule_data(rule)
+        }
+    end
+  end
+
+  # An exact host pattern compiles to an anchored, case-INSENSITIVE regex in
+  # the interpreted matcher, so a downcased literal is exactly equivalent —
+  # but only for ASCII hosts, where Regex "i" and String.downcase/1 agree.
+  # Regex (^...) and wildcard (*) patterns are left to the interpreted
+  # matcher entirely.
+  defp host_head(pattern) when is_binary(pattern) do
+    if String.starts_with?(pattern, "^") or String.contains?(pattern, "*") do
+      {:any, :any, false}
+    else
+      case HttpUtils.parse_host_port(pattern) do
+        {host, port} when is_binary(host) ->
+          if ascii_host?(host) do
+            {{:exact, String.downcase(host)}, port_head(port), true}
+          else
+            {:any, :any, false}
+          end
+
+        _ ->
+          :never_matches
+      end
+    end
+  end
+
+  defp host_head(_), do: :never_matches
+
+  defp port_head(nil), do: :any
+  defp port_head(port) when is_integer(port), do: {:exact, port}
+
+  defp ascii_host?(host), do: Regex.match?(~r/^[A-Za-z0-9._\-]+$/, host)
+
+  defp empty_condition_head do
+    %{method: :any, tpath: :any, headers: [], query: []}
+  end
+
+  defp conditions_head(conditions) do
+    indexed = Enum.with_index(conditions)
+
+    {method, method_covered} = method_head(indexed)
+    {tpath, path_covered} = path_head(indexed)
+    {headers, headers_covered} = map_equals_head(indexed, :headers)
+    {query, query_covered} = map_equals_head(indexed, :query)
+
+    {%{method: method, tpath: tpath, headers: headers, query: query},
+     method_covered ++ path_covered ++ headers_covered ++ query_covered}
+  end
+
+  # A single-value method condition compares the upcased request method
+  # against the upcased pattern; lists stay delegated.
+  defp method_head(indexed) do
+    result =
+      Enum.find_value(indexed, fn {condition, index} ->
+        with "method" <- condition["type"],
+             value when is_binary(value) <- condition["value"],
+             true <- (condition["operator"] || condition["comparison"] || "equals") == "equals" do
+          {String.upcase(value), index}
+        else
+          _ -> nil
+        end
+      end)
+
+    case result do
+      {method, index} -> {{:exact, method}, [index]}
+      nil -> {:any, []}
+    end
+  end
+
+  # Both interpreted path comparisons reduce to the leading-slash-trimmed
+  # form: `paths_equal?` ORs raw equality with trimmed equality (raw equality
+  # implies trimmed equality), and `starts_with` ORs raw prefix with trimmed
+  # prefix (raw prefix implies trimmed prefix, because the pattern's leading
+  # slash run must be matched exactly). So a head on the trimmed path slot is
+  # equivalent, not merely necessary.
+  defp path_head(indexed) do
+    result =
+      Enum.find_value(indexed, fn {condition, index} ->
+        pattern = condition["pattern"] || condition["value"]
+        operator = condition["operator"] || "equals"
+
+        if condition["type"] == "path" and is_binary(pattern) and
+             operator in ["equals", "starts_with"] do
+          {String.to_atom(operator), String.trim_leading(pattern, "/"), index}
+        end
+      end)
+
+    case result do
+      {:equals, trimmed, index} -> {{:equals, trimmed}, [index]}
+      {:starts_with, trimmed, index} -> {{:starts_with, trimmed}, [index]}
+      nil -> {:any, []}
+    end
+  end
+
+  # headers/query equals conditions with a concrete value are proven by a map
+  # pattern on the normalized headers / parsed query params. A nil expected
+  # value means "absent matches too" in the interpreted matcher, and a
+  # wildcard name needs prefix scanning — neither can be baked.
+  defp map_equals_head(indexed, kind) do
+    {pairs, covered} =
+      indexed
+      |> Enum.filter(fn {condition, _index} -> bakeable_map_condition?(condition, kind) end)
+      |> Enum.map(fn {condition, index} ->
+        name = map_condition_name(condition, kind)
+        key = if kind == :headers, do: String.downcase(name), else: name
+        {{key, condition["value"]}, index}
+      end)
+      # A duplicated key cannot appear twice in one map pattern; bake the
+      # first and leave the rest to the delegated evaluator.
+      |> Enum.uniq_by(fn {{key, _value}, _index} -> key end)
+      |> Enum.unzip()
+
+    {Enum.sort(pairs), covered}
+  end
+
+  defp bakeable_map_condition?(condition, kind) do
+    types = if kind == :headers, do: ["headers", "header"], else: ["query"]
+    name = map_condition_name(condition, kind)
+
+    condition["type"] in types and
+      (condition["operator"] || condition["comparison"] || "equals") == "equals" and
+      is_binary(name) and name != "" and not String.contains?(name, "*") and
+      is_binary(condition["value"])
+  end
+
+  defp map_condition_name(condition, :headers) do
+    condition["pattern"] || condition["name"] || condition["key"] || condition["field"]
+  end
+
+  defp map_condition_name(condition, :query) do
+    condition["pattern"] || condition["name"]
   end
 
   defp extract_rules_metadata(rules) do
@@ -236,7 +463,98 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     end)
   end
 
-  defp generate_evaluate_function do
+  # -- Evaluate / dispatch generation -----------------------------------------
+  #
+  #   evaluate_cascade/1 derives the match components from the request, then
+  #   calls find_match/1 → do_match/N: pattern-matched clauses in priority
+  #   order plus a catch-all, returning {index, matched_rule} or nil.
+  #
+  #   When a matched rule has continue: true the cascade applies its request
+  #   transformations, RE-DERIVES the components from the transformed request
+  #   (transformations such as rewrite_host mutate what later rules match on)
+  #   and resumes the scan after that rule — exactly like the interpreted
+  #   cascade.
+
+  @slot_vars ~w(method tpath dhost port headers query_params request)
+
+  defp generate_evaluate_function(entries) do
+    groups = build_clause_groups(entries)
+    cascade? = Enum.any?(entries, fn {entry, _index} -> entry.continue? end)
+    needs_resume? = cascade? or Enum.any?(groups, &match?({:resume, _}, &1.fallthrough))
+
+    api = generate_evaluate_api(entries == [], cascade?)
+    components = generate_components_function(entries)
+    dispatch = generate_dispatch(groups, entries, needs_resume?)
+
+    api <> "\n" <> components <> "\n" <> dispatch
+  end
+
+  defp generate_evaluate_api(true = _no_rules, _cascade?) do
+    ~S'''
+    @doc """
+    Evaluates a request against compiled routing rules.
+    Returns nil when no rules match.
+    """
+    def evaluate(_request), do: nil
+
+    @doc """
+    Evaluates a request against compiled routing rules, interleaving request
+    transformations between matches like the interpreted cascade does.
+    """
+    def evaluate_cascade(_request), do: nil
+    '''
+  end
+
+  defp generate_evaluate_api(_no_rules, cascade?) do
+    # With no continue rules the first match ends the cascade, so the loop
+    # collapses to a single dispatch.
+    cascade_body =
+      if cascade? do
+        ~S'''
+        defp do_cascade(request, from_index, acc) do
+          case find_match(from_index, request) do
+            nil ->
+              {request, acc}
+
+            {index, matched_rule} ->
+              next_request =
+                ReactiveProxy.Proxy.RoutingRuleTransformer.apply_request_transformations(request, [
+                  %{request_transformations: matched_rule.request_transformations}
+                ])
+
+              acc = acc ++ [matched_rule]
+
+              if matched_rule.continue do
+                # Transformations can change the host/path/headers later rules
+                # match on, so the next pass re-derives them from next_request.
+                do_cascade(next_request, index + 1, acc)
+              else
+                {next_request, acc}
+              end
+          end
+        end
+        '''
+      else
+        ~S'''
+        # No rule in this version has continue: true, so the first match ends
+        # the cascade and no re-dispatch is possible.
+        defp do_cascade(request, 0, []) do
+          case find_match(0, request) do
+            nil ->
+              {request, []}
+
+            {_index, matched_rule} ->
+              next_request =
+                ReactiveProxy.Proxy.RoutingRuleTransformer.apply_request_transformations(request, [
+                  %{request_transformations: matched_rule.request_transformations}
+                ])
+
+              {next_request, [matched_rule]}
+          end
+        end
+        '''
+      end
+
     ~S'''
     @doc """
     Evaluates a request against compiled routing rules.
@@ -248,7 +566,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     - [rule1, rule2, ...] for cascade (multiple matches with continue=true)
     """
     def evaluate(request) do
-      case do_cascade(request) do
+      case do_cascade(request, 0, []) do
         {_request, []} -> nil
         {_request, rules} -> rules
       end
@@ -262,53 +580,402 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     caller must NOT re-apply request transformations.
     """
     def evaluate_cascade(request) do
-      case do_cascade(request) do
+      case do_cascade(request, 0, []) do
         {_request, []} -> nil
         {transformed_request, rules} -> {transformed_request, rules}
       end
     end
 
-    # Collects all matching rules, respecting the continue flag.
-    # Rules are evaluated in priority order (lower priority = higher
-    # precedence); when a rule with continue=false matches, the cascade
-    # stops. Matching delegates to the interpreted RoutingRuleMatcher, and
-    # each matched rule's request transformations are applied before later
-    # rules are evaluated — both exactly like interpreted evaluation.
-    defp do_cascade(request) do
-      Enum.reduce_while(@sorted_rules_for_cascade, {request, []}, fn rule, {req, acc} ->
-        if ReactiveProxy.Proxy.RoutingRuleMatcher.compiled_rule_matches?(
-             rule["host_pattern"],
-             rule["conditions"],
-             req
-           ) do
-          matched_rule = %{
-            rule_id: rule["id"],
-            rule_name: rule["name"] || "",
-            priority: rule["priority"] || 100,
-            continue: rule["continue"] == true,
-            request_transformations: rule["request_transformations"] || [],
-            response_transformations: rule["response_transformations"] || [],
-            metadata: %{}
-          }
+    ''' <> cascade_body
+  end
 
-          next_req =
-            ReactiveProxy.Proxy.RoutingRuleTransformer.apply_request_transformations(req, [
-              %{request_transformations: matched_rule.request_transformations}
-            ])
+  # Derives the match slots from a request. Each slot mirrors exactly what
+  # the interpreted matcher derives, so a head reject means an interpreted
+  # reject. Only the slots some head actually uses are computed.
+  defp generate_components_function([]), do: ""
 
-          new_acc = acc ++ [matched_rule]
+  defp generate_components_function(entries) do
+    used = fn slot -> Enum.any?(entries, fn {entry, _i} -> slot_used?(entry, slot) end) end
 
-          if matched_rule.continue do
-            {:cont, {next_req, new_acc}}
-          else
-            {:halt, {next_req, new_acc}}
-          end
+    lines =
+      [
+        {"method", "String.upcase(to_string(request[:method] || \"\"))"},
+        {"path", "request[:path] || \"/\""},
+        {"tpath", "String.trim_leading(path, \"/\")"},
+        {"dhost",
+         "String.downcase(ReactiveProxy.Proxy.HttpUtils.get_host_from_request(request))"},
+        {"port",
+         "request[:port] || ReactiveProxy.Proxy.HttpUtils.extract_port_from_request(request)"},
+        {"headers", "ReactiveProxy.Proxy.HttpUtils.normalize_headers(request[:headers] || %{})"},
+        {"query_params",
+         "ReactiveProxy.Proxy.HttpUtils.parse_query_string(request[:query_string] || \"\")"}
+      ]
+      |> Enum.filter(fn
+        {"path", _} -> used.("tpath")
+        {slot, _} -> used.(slot)
+      end)
+      |> Enum.map_join("\n", fn {var, expr} -> "  #{var} = #{expr}" end)
+
+    args =
+      Enum.map_join(@slot_vars, ", ", fn
+        "request" -> "request"
+        slot -> if used.(slot), do: slot, else: "nil"
+      end)
+
+    """
+    # Resolves the match slots for a request. Called once per cascade pass —
+    # a matched continue rule's transformations change the request, so the
+    # next pass re-derives them.
+    defp find_match(from_index, request) do
+    #{lines}
+
+      dispatch(from_index, #{args})
+    end
+    """
+  end
+
+  defp slot_used?(entry, "method"), do: entry.head.method != :any
+  defp slot_used?(entry, "tpath"), do: entry.head.tpath != :any
+  defp slot_used?(entry, "dhost"), do: entry.head.dhost != :any
+  defp slot_used?(entry, "port"), do: entry.head.port != :any
+  defp slot_used?(entry, "headers"), do: entry.head.headers != []
+  defp slot_used?(entry, "query_params"), do: entry.head.query != []
+  defp slot_used?(_entry, _slot), do: false
+
+  defp generate_dispatch([], _entries, _needs_resume?), do: ""
+
+  defp generate_dispatch(groups, entries, needs_resume?) do
+    clauses = Enum.map_join(groups, "\n", &generate_group_clause/1)
+
+    # dispatch/N enters the decision tree at index 0 and the (cold) walk for
+    # any later start — cascade continuation and body-check fallthrough.
+    entry_points =
+      if needs_resume? do
+        """
+        defp dispatch(0, #{Enum.join(@slot_vars, ", ")}) do
+          do_match(#{Enum.join(@slot_vars, ", ")})
+        end
+
+        defp dispatch(from_index, #{Enum.join(@slot_vars, ", ")}) do
+          resume(from_index, #{Enum.join(@slot_vars, ", ")})
+        end
+        """
+      else
+        """
+        defp dispatch(0, #{Enum.join(@slot_vars, ", ")}) do
+          do_match(#{Enum.join(@slot_vars, ", ")})
+        end
+
+        defp dispatch(_from_index, #{Enum.map_join(@slot_vars, ", ", &("_" <> &1))}), do: nil
+        """
+      end
+
+    # A clause whose head constrains nothing already matches every request,
+    # so a catch-all after it would be an unreachable clause (compiler
+    # warning). Its body returns nil on a miss, which is the same answer.
+    catch_all =
+      if Enum.any?(groups, &unconstrained_head?/1) do
+        ""
+      else
+        "defp do_match(#{Enum.map_join(@slot_vars, ", ", &("_" <> &1))}), do: nil\n"
+      end
+
+    resume_code = if needs_resume?, do: generate_resume(entries), else: ""
+
+    entry_points <> "\n" <> clauses <> "\n" <> catch_all <> resume_code
+  end
+
+  defp unconstrained_head?(group) do
+    {leader, _index} = hd(group.members)
+
+    Enum.all?(slot_patterns(leader), fn {_var, pattern} -> pattern == nil end)
+  end
+
+  defp generate_group_clause(group) do
+    {before, rest} =
+      Enum.split_while(group.members, fn {entry, _i} -> body_checks?(entry) end)
+
+    branches = before ++ Enum.take(rest, 1)
+    unconditional? = rest != []
+
+    comments =
+      Enum.map_join(group.members, "", fn {entry, index} -> entry_comment(entry, index) end)
+
+    {leader, _index} = hd(group.members)
+    fallthrough = if unconditional?, do: :none, else: group.fallthrough
+
+    comments <> generate_clause_body(leader, branches, fallthrough)
+  end
+
+  defp generate_clause_body(leader, [{entry, index}], :none) do
+    if body_checks?(entry) do
+      """
+      defp do_match(#{pure_args(leader, ["request"])}) do
+        if #{body_check_code(entry)} do
+          {#{index}, #{code_literal(entry.data)}}
+        end
+      end
+      """
+    else
+      """
+      defp do_match(#{pure_args(leader, [])}) do
+        {#{index}, #{code_literal(entry.data)}}
+      end
+      """
+    end
+  end
+
+  defp generate_clause_body(leader, branches, fallthrough) do
+    {args, fallthrough_code} =
+      case fallthrough do
+        {:resume, index} ->
+          args =
+            Enum.map_join(slot_patterns(leader), ", ", fn
+              {var, nil} -> var
+              {var, pattern} -> "#{pattern} = #{var}"
+            end)
+
+          {args, "resume(#{index}, #{Enum.join(@slot_vars, ", ")})"}
+
+        :none ->
+          {pure_args(leader, ["request"]), "nil"}
+      end
+
+    "defp do_match(#{args}) do\n" <> branch_code(branches, fallthrough_code) <> "end\n"
+  end
+
+  defp branch_code([{entry, index}], "nil") do
+    """
+      if #{body_check_code(entry)} do
+        {#{index}, #{code_literal(entry.data)}}
+      end
+    """
+  end
+
+  defp branch_code([{entry, index}], fallthrough_code) do
+    """
+      if #{body_check_code(entry)} do
+        {#{index}, #{code_literal(entry.data)}}
+      else
+        #{fallthrough_code}
+      end
+    """
+  end
+
+  defp branch_code(branches, fallthrough_code) do
+    clauses =
+      Enum.map_join(branches, "\n\n", fn {entry, index} ->
+        check = if body_checks?(entry), do: body_check_code(entry), else: "true"
+        "    #{check} ->\n      {#{index}, #{code_literal(entry.data)}}"
+      end)
+
+    "  cond do\n" <> clauses <> "\n\n    true ->\n      #{fallthrough_code}\n  end\n"
+  end
+
+  # Cold path: walks rules from a given index, used for cascade continuation
+  # and for body-check fallthrough.
+  defp generate_resume(entries) do
+    last_index = length(entries) - 1
+    vars = Enum.join(@slot_vars, ", ")
+    underscored = Enum.map_join(@slot_vars, ", ", &("_" <> &1))
+
+    try_clauses =
+      Enum.map_join(entries, "\n", fn {entry, index} ->
+        entry_comment(entry, index) <> generate_try_clause(entry, index)
+      end)
+
+    """
+
+    defp resume(index, #{underscored}) when index > #{last_index}, do: nil
+
+    defp resume(index, #{vars}) do
+      try_rule(index, #{vars}) ||
+        resume(index + 1, #{vars})
+    end
+
+    #{try_clauses}
+    defp try_rule(_index, #{underscored}), do: nil
+    """
+  end
+
+  # try_rule clauses are keyed by index first, so an unconstrained head never
+  # shadows the final catch-all — it only matches its own index.
+
+  defp generate_try_clause(entry, index) do
+    if body_checks?(entry) do
+      """
+      defp try_rule(#{index}, #{pure_args(entry, ["request"])}) do
+        if #{body_check_code(entry)} do
+          {#{index}, #{code_literal(entry.data)}}
+        end
+      end
+      """
+    else
+      """
+      defp try_rule(#{index}, #{pure_args(entry, [])}) do
+        {#{index}, #{code_literal(entry.data)}}
+      end
+      """
+    end
+  end
+
+  # Whatever the head could not prove is delegated to the interpreted matcher.
+  defp body_checks?(entry), do: not entry.host_proven? or entry.residual_conditions != []
+
+  defp body_check_code(entry) do
+    conditions = entry.residual_conditions
+
+    cond do
+      not entry.host_proven? and conditions != [] ->
+        "ReactiveProxy.Proxy.RoutingRuleMatcher.compiled_rule_matches?(" <>
+          "#{code_literal(entry.host_pattern)}, #{code_literal(conditions)}, request)"
+
+      not entry.host_proven? ->
+        "ReactiveProxy.Proxy.RoutingRuleMatcher.compiled_host_matches?(" <>
+          "#{code_literal(entry.host_pattern)}, request)"
+
+      true ->
+        "ReactiveProxy.Proxy.RoutingRuleMatcher.compiled_conditions_match?(" <>
+          "#{code_literal(conditions)}, request)"
+    end
+  end
+
+  defp entry_comment(entry, index) do
+    rule = entry.rule
+
+    """
+    # Rule #{index}: #{sanitize_for_comment(rule["name"] || "Unnamed")}
+    # ID: #{sanitize_for_comment(to_string(rule["id"] || "?"))} | Priority: #{rule["priority"] || 100}#{if entry.continue?, do: " | continue", else: ""}
+    """
+  end
+
+  # Sanitize user input for safe inclusion in generated code comments.
+  defp sanitize_for_comment(value) when is_binary(value) do
+    value
+    |> String.replace(~r/[\r\n]/, " ")
+    |> String.replace(~r/[^\p{L}\p{N}\p{P}\p{S}\s]/u, "")
+    |> String.slice(0, 100)
+  end
+
+  defp sanitize_for_comment(value), do: inspect(value)
+
+  defp pure_args(entry, used_vars) do
+    Enum.map_join(slot_patterns(entry), ", ", fn
+      {var, nil} -> if var in used_vars, do: var, else: "_" <> var
+      {_var, pattern} -> pattern
+    end)
+  end
+
+  defp slot_patterns(entry) do
+    head = entry.head
+
+    [
+      {"method", exact_pattern(head.method)},
+      {"tpath", tpath_pattern(head.tpath)},
+      {"dhost", exact_pattern(head.dhost)},
+      {"port", exact_pattern(head.port)},
+      {"headers", map_pattern(head.headers)},
+      {"query_params", map_pattern(head.query)},
+      {"request", nil}
+    ]
+  end
+
+  defp exact_pattern({:exact, value}), do: code_literal(value)
+  defp exact_pattern(:any), do: nil
+
+  defp tpath_pattern({:equals, path}), do: code_literal(path)
+
+  defp tpath_pattern({:starts_with, ""}), do: nil
+
+  defp tpath_pattern({:starts_with, prefix}),
+    do: "<<#{code_literal(prefix)}::binary, _::binary>>"
+
+  defp tpath_pattern(:any), do: nil
+
+  defp map_pattern([]), do: nil
+
+  defp map_pattern(pairs) do
+    matches =
+      Enum.map_join(pairs, ", ", fn {key, value} ->
+        "#{code_literal(key)} => #{code_literal(value)}"
+      end)
+
+    "%{#{matches}}"
+  end
+
+  # -- Clause planning + head disjointness ------------------------------------
+  #
+  # Same reasoning as the tests compiler: a head is a NECESSARY condition for
+  # its rule to match, so when two heads are provably disjoint the later rule
+  # cannot match a request that matched the earlier one, and the fallthrough
+  # edge can be dropped. Undecidable cases count as overlapping.
+
+  defp build_clause_groups(entries) do
+    {groups, _consumed} =
+      Enum.reduce(entries, {[], MapSet.new()}, fn {entry, index}, {groups, consumed} ->
+        if MapSet.member?(consumed, index) do
+          {groups, consumed}
         else
-          {:cont, {req, acc}}
+          {members, fallthrough} = collect_group(entry, index, entries)
+
+          consumed = Enum.reduce(members, consumed, fn {_e, i}, acc -> MapSet.put(acc, i) end)
+
+          {groups ++ [%{members: members, fallthrough: fallthrough}], consumed}
         end
       end)
-    end
-    '''
+
+    groups
+  end
+
+  defp collect_group(entry, index, entries) do
+    patterns = slot_patterns(entry)
+
+    entries
+    |> Enum.filter(fn {_e, i} -> i > index end)
+    |> Enum.reduce_while({[{entry, index}], :none}, fn {other, other_index}, {members, _ft} ->
+      cond do
+        slot_patterns(other) == patterns ->
+          {:cont, {members ++ [{other, other_index}], :none}}
+
+        heads_disjoint?(entry.head, other.head) ->
+          {:cont, {members, :none}}
+
+        true ->
+          {:halt, {members, {:resume, other_index}}}
+      end
+    end)
+  end
+
+  defp heads_disjoint?(a, b) do
+    exact_conflict?(a.method, b.method) or
+      exact_conflict?(a.dhost, b.dhost) or
+      exact_conflict?(a.port, b.port) or
+      tpath_disjoint?(a.tpath, b.tpath) or
+      map_conflict?(a.headers, b.headers) or
+      map_conflict?(a.query, b.query)
+  end
+
+  defp exact_conflict?({:exact, a}, {:exact, b}), do: a != b
+  defp exact_conflict?(_, _), do: false
+
+  defp tpath_disjoint?({:equals, a}, {:equals, b}), do: a != b
+  defp tpath_disjoint?({:equals, a}, {:starts_with, b}), do: not String.starts_with?(a, b)
+  defp tpath_disjoint?({:starts_with, a}, {:equals, b}), do: not String.starts_with?(b, a)
+
+  defp tpath_disjoint?({:starts_with, a}, {:starts_with, b}),
+    do: not (String.starts_with?(a, b) or String.starts_with?(b, a))
+
+  defp tpath_disjoint?(_, _), do: false
+
+  defp map_conflict?(a_pairs, b_pairs) do
+    b_map = Map.new(b_pairs)
+
+    Enum.any?(a_pairs, fn {key, value} ->
+      case Map.fetch(b_map, key) do
+        {:ok, other} -> other != value
+        :error -> false
+      end
+    end)
   end
 
   # Generates the has_rules_for_host?/1 function that checks if ANY rule's

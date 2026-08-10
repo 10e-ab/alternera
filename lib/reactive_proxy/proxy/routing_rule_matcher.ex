@@ -58,6 +58,27 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
   end
 
   @doc """
+  Host-only entry point for compiled rule modules: used when the module's
+  function head already proved every condition but not the host pattern.
+
+  Same API-stability rules as `compiled_rule_matches?/3`.
+  """
+  def compiled_host_matches?(host_pattern, request) do
+    host_matches?(%{host_pattern: host_pattern}, request)
+  end
+
+  @doc """
+  Conditions-only entry point for compiled rule modules: used when the
+  module's function head already proved the host pattern (and possibly some
+  conditions), leaving only the residual conditions to evaluate.
+
+  Same API-stability rules as `compiled_rule_matches?/3`.
+  """
+  def compiled_conditions_match?(conditions, request) do
+    conditions_match?(%{conditions: conditions || []}, request)
+  end
+
+  @doc """
   Checks if a host pattern matches a given host string.
   Used for determining if any rule could potentially match a host.
   Does NOT check other conditions (path, headers, etc.).
