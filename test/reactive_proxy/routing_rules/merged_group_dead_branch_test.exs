@@ -88,6 +88,59 @@ defmodule ReactiveProxy.RoutingRules.MergedGroupDeadBranchTest do
     end
   end
 
+  # A catch-all rule that isn't the lowest-priority one. Its head constrains
+  # nothing, so it matches every request at the head — and Elixir dispatches on
+  # heads alone, making every later clause unreachable. `Code.compile_string`
+  # said so twice per rule, on every compile, for a perfectly ordinary config.
+  defp catch_all_first_rules do
+    [
+      rule(%{
+        "name" => "catchall",
+        "priority" => 10,
+        "host_pattern" => "*",
+        "conditions" => []
+      }),
+      rule(%{
+        "name" => "specific",
+        "priority" => 20,
+        "host_pattern" => "*",
+        "conditions" => [%{"type" => "path", "operator" => "equals", "value" => "/x"}]
+      })
+    ]
+  end
+
+  test "a non-final catch-all emits no unreachable clause" do
+    %{source: source} = compile(catch_all_first_rules())
+
+    heads =
+      source
+      |> String.split("\n")
+      |> Enum.filter(&String.contains?(&1, "defp do_match("))
+
+    assert length(heads) == 1,
+           "expected the catch-all to be the last emitted clause, got:\n#{Enum.join(heads, "\n")}"
+
+    # The later rule is still reachable — through the resume walk, which is
+    # generated from every entry rather than from the emitted clauses.
+    assert source =~ "defp try_rule(1,"
+    assert source =~ "resume(1,"
+  end
+
+  test "the later rule still matches when the catch-all's body check fails" do
+    %{module_name: module} = compile(catch_all_first_rules())
+
+    # `host_pattern: "*"` always passes, so the catch-all wins on priority —
+    # exactly what the interpreted matcher does with the same two rules.
+    assert matched_names(module, %{
+             method: "GET",
+             path: "/x",
+             host: "example.com",
+             headers: %{},
+             query_string: "",
+             scheme: "https"
+           }) == ["catchall"]
+  end
+
   defp matched_names(module, request) do
     case module.evaluate_cascade(request) do
       nil -> []

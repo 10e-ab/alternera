@@ -481,7 +481,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   @slot_vars ~w(method tpath dhost port headers query_params request)
 
   defp generate_evaluate_function(entries) do
-    groups = build_clause_groups(entries)
+    groups = entries |> build_clause_groups() |> drop_groups_after_unconstrained()
     cascade? = Enum.any?(entries, fn {entry, _index} -> entry.continue? end)
     needs_resume? = cascade? or Enum.any?(groups, &match?({:resume, _}, &1.fallthrough))
 
@@ -688,6 +688,24 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     entry_points <> "\n" <> clauses <> "\n" <> catch_all <> resume_code
   end
 
+  # A group whose head constrains nothing matches every request at the HEAD,
+  # and Elixir dispatches on heads alone — so every clause after it is
+  # unreachable and the compiler says so twice per rule ("this clause cannot
+  # match" + "the following clause is redundant"), on every compile, for any
+  # tenant whose catch-all rule is not its lowest-priority one.
+  #
+  # Dropping those clauses changes nothing about what matches: they were
+  # already unreachable through `do_match`, and the paths that DO reach later
+  # rules — a failed body check resuming, and cascade continuation entering at
+  # `dispatch(from_index, ...)` — both go through `resume/N` + `try_rule/N`,
+  # which are generated from the full entry list rather than from these groups.
+  defp drop_groups_after_unconstrained(groups) do
+    case Enum.find_index(groups, &unconstrained_head?/1) do
+      nil -> groups
+      index -> Enum.take(groups, index + 1)
+    end
+  end
+
   defp unconstrained_head?(group) do
     {leader, _index} = hd(group.members)
 
@@ -747,14 +765,9 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     "defp do_match(#{args}) do\n" <> branch_code(branches, fallthrough_code) <> "end\n"
   end
 
-  defp branch_code([{entry, index}], "nil") do
-    """
-      if #{body_check_code(entry)} do
-        {#{index}, #{code_literal(entry.data)}}
-      end
-    """
-  end
-
+  # Only reached with a `resume(...)` fallthrough: a single branch with `:none`
+  # is intercepted by `generate_clause_body/3`'s three-argument head above, and
+  # `:none` is the only fallthrough that renders as "nil".
   defp branch_code([{entry, index}], fallthrough_code) do
     """
       if #{body_check_code(entry)} do
