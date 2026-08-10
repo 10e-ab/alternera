@@ -723,11 +723,14 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   # by the compiler reject exactly the requests the ConditionEvaluator would:
   # the path handles legacy :uri requests, and query params come from
   # query_string (the only source interpreted query conditions consult).
+  # Headers call the same `HttpUtils.normalize_headers/1` the ConditionEvaluator
+  # does rather than a local copy — the equivalence is the invariant compiled
+  # matching rests on, so it must not depend on two implementations agreeing.
   defp extract_request_components(request) do
     method = String.upcase(to_string(request[:method] || ""))
     path = ConditionEvaluator.extract_path_from_request(request)
     host = HttpUtils.get_host_from_request(request)
-    headers = normalize_header_keys(request[:headers] || %{})
+    headers = HttpUtils.normalize_headers(request[:headers] || %{})
     query_params = HttpUtils.parse_query_string(request[:query_string] || "")
     body = request[:body] || request[:request_body]
     scheme = to_string(request[:scheme] || "https")
@@ -822,16 +825,4 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
         )
     end
   end
-
-  # Normalizes header keys to lowercase for consistent matching.
-  # This allows the compiler to generate case-insensitive header conditions.
-  defp normalize_header_keys(headers) when is_map(headers) do
-    Map.new(headers, fn {key, value} -> {String.downcase(to_string(key)), value} end)
-  end
-
-  defp normalize_header_keys(headers) when is_list(headers) do
-    Map.new(headers, fn {key, value} -> {String.downcase(to_string(key)), value} end)
-  end
-
-  defp normalize_header_keys(_), do: %{}
 end
