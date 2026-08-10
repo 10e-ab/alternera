@@ -454,16 +454,13 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     # Try compiled tests first if enabled
     case TestsRuntime.execute_match(tenant_id, request, version_overrides) do
       {:ok, test_data, match_info} when is_map(test_data) ->
-        # Check if we have inline response data (mock with status_code)
-        # If so, use it directly without database lookup
-        if has_inline_response_data?(test_data) do
-          Logger.debug(
-            "[TestMatcher] Using inline compiled mock response for test #{test_data.id}"
-          )
+        # Serve straight from the compiled module when it baked everything
+        # the downstream path needs; otherwise fall back to a DB read.
+        if servable_from_compiled_data?(test_data) do
+          Logger.debug("[TestMatcher] Using inline compiled data for test #{test_data.id}")
 
           {:ok, test_data, Map.put(match_info, :inline_response, true)}
         else
-          # Spy test or mock without inline data - fetch full record
           Logger.debug("[TestMatcher] Compiled match found, fetching full test #{test_data.id}")
           fetch_test_by_id(test_data.id, tenant_id, match_info)
         end
@@ -543,11 +540,30 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   # Check if the compiled test data has inline response data
   # Mock tests with status_code have inline response data
-  defp has_inline_response_data?(test_data) do
-    test_type = Map.get(test_data, :type)
-    has_status = Map.has_key?(test_data, :status_code)
+  @doc false
+  # Whether a compiled module's baked data is enough to serve the match
+  # without loading the Ash record.
+  #
+  #   * mock — needs the inline response (status_code present)
+  #   * spy  — needs assertions AND environment_id. The environment_id KEY
+  #     must be present (its value may legitimately be nil): modules compiled
+  #     before it was baked lack the key entirely, and serving those inline
+  #     would silently drop variable substitution in their assertions.
+  #
+  # Everything the spy path actually consumes is id/name/assertions/
+  # environment_id — see Streaming.SpyInjection, which rebuilds exactly that
+  # map from spy_info rather than using the struct.
+  def servable_from_compiled_data?(test_data) do
+    case Map.get(test_data, :type) do
+      type when type in ["mock", :mock] ->
+        Map.has_key?(test_data, :status_code)
 
-    test_type in ["mock", :mock] and has_status
+      type when type in ["spy", :spy] ->
+        Map.has_key?(test_data, :assertions) and Map.has_key?(test_data, :environment_id)
+
+      _ ->
+        false
+    end
   end
 
   # Fetch full test record by ID after compiled match (for spy tests)
