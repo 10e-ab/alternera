@@ -2082,10 +2082,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             send_mock_body_framed(state, sid, body_bin)
           end
 
-        %{rule_meta: rule_meta, spy_info: spy_info, original_decoded: original_decoded} =
-          pending_meta_for(state, sid)
-
-        %{arrived_at: arrived_at, arrived_mono: arrived_mono} = pending_meta_for(state, sid)
+        %{
+          rule_meta: rule_meta,
+          spy_info: spy_info,
+          original_decoded: original_decoded,
+          arrived_at: arrived_at,
+          arrived_mono: arrived_mono
+        } = pending_meta_for(state, sid)
 
         recorded_headers = restore_original_pseudos(request_headers, original_decoded)
 
