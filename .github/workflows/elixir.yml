@@ -49,14 +49,23 @@ jobs:
     - uses: actions/checkout@v4
     - name: Fix workspace ownership
       run: chown -R ci:ci "$GITHUB_WORKSPACE"
+    # The key has to be unique per commit: actions/cache never overwrites an
+    # existing key, so a key of mix.lock alone froze _build at whatever snapshot
+    # was taken the first time that lock file was seen ("Cache hit occurred on
+    # the primary key ..., not saving cache"). Every run since recompiled the
+    # whole app — 577 files, ~84s, inside the "Set up database" step. With a
+    # per-commit key each run saves a fresh _build and the restore-keys fall
+    # back to the newest cache for the same deps.
     - name: Restore dependencies cache
       uses: actions/cache@v4
       with:
         path: |
           deps
           _build
-        key: mix-${{ hashFiles('**/mix.lock') }}
-        restore-keys: mix-
+        key: mix-${{ hashFiles('**/mix.lock') }}-${{ github.sha }}
+        restore-keys: |
+          mix-${{ hashFiles('**/mix.lock') }}-
+          mix-
 
     - name: Fix cache ownership
       run: chown -R ci:ci deps _build 2>/dev/null || true

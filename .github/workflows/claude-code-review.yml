@@ -4,6 +4,14 @@ on:
   pull_request:
     types: [opened, synchronize, ready_for_review, reopened]
 
+# A review runs against the PR as a whole and takes 20+ minutes on a large one.
+# Without this, every push started another full review while the previous ones
+# kept running, so several reviews of superseded commits raced to post findings
+# that were already fixed. Only the newest push is worth reviewing.
+concurrency:
+  group: claude-review-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   claude-review:
     runs-on: ubuntu-latest
