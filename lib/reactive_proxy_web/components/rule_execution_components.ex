@@ -447,6 +447,12 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             <.icon name="hero-x-circle" class="w-3 h-3 mr-1" /> Failed
           </span>
         </:col>
+        <:col :let={execution} label="Mode" class="hidden lg:block w-40">
+          <.execution_mode_badge
+            mode={execution_evaluation_mode(execution)}
+            version={execution_compiled_version(execution)}
+          />
+        </:col>
         <:col :let={execution} label="Duration" class="hidden md:block w-32">
           <span :if={execution.execution_time_us}>
             {FormatHelpers.format_duration_us(execution.execution_time_us)}
@@ -615,9 +621,29 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             <.method_badge method={@execution.method} />
           </.details_field>
 
+          <%!-- The two timings get their own fields: the total is the whole
+                engine window (and matches the monitor's Rules badge for this
+                exchange); the evaluation time is the matching+transformation
+                slice of it. Executions recorded before the breakdown existed
+                only have the total. --%>
+          <.details_field :if={execution_evaluation_mode(@execution)} label="Evaluation Mode">
+            <div class="flex items-center gap-2">
+              <.execution_mode_badge
+                mode={execution_evaluation_mode(@execution)}
+                version={execution_compiled_version(@execution)}
+              />
+            </div>
+          </.details_field>
+
           <.details_field
-            label="Execution Time"
+            label="Total Rule Engine Time"
             value={FormatHelpers.format_duration_us(@execution.execution_time_us)}
+          />
+
+          <.details_field
+            :if={execution_evaluation_time_us(@execution)}
+            label="Rule Evaluation Time"
+            value={FormatHelpers.format_duration_us(execution_evaluation_time_us(@execution))}
           />
 
           <.details_field
@@ -860,6 +886,78 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
 
   defp format_transformation_details(details) when is_map(details) do
     Enum.map_join(details, ", ", fn {k, v} -> "#{k}: #{inspect(v)}" end)
+  end
+
+  # The evaluation-only slice of the engine window, recorded alongside the
+  # transformations. Absent on executions written before the breakdown
+  # existed, and the map may come back from JSONB with string keys.
+  defp execution_evaluation_time_us(execution) do
+    case execution_context(execution, :evaluation_time_us) do
+      value when is_integer(value) -> value
+      _ -> nil
+    end
+  end
+
+  # Compiled vs interpreted for this execution. Same colour language as the
+  # monitor's Rules badge (green = compiled, blue = interpreted) so the two
+  # views read alike. nil for rows recorded before the mode was captured.
+  defp execution_evaluation_mode(execution) do
+    case execution_context(execution, :evaluation_mode) do
+      mode when mode in [:compiled, "compiled"] -> :compiled
+      mode when mode in [:interpreted, "interpreted"] -> :interpreted
+      _ -> nil
+    end
+  end
+
+  defp execution_compiled_version(execution) do
+    case execution_context(execution, :compiled_rules_version) do
+      value when is_integer(value) -> value
+      _ -> nil
+    end
+  end
+
+  # Per-request context the engine records alongside the transformations.
+  # JSONB round-trips atom keys to strings, so accept both.
+  defp execution_context(execution, key) do
+    case Map.get(execution, :transformations_applied) do
+      %{} = applied -> Map.get(applied, key) || Map.get(applied, to_string(key))
+      _ -> nil
+    end
+  end
+
+  attr :mode, :atom, default: nil
+  attr :version, :integer, default: nil
+
+  defp execution_mode_badge(assigns) do
+    ~H"""
+    <span
+      :if={@mode}
+      class={[
+        "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium",
+        @mode == :compiled &&
+          "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+        @mode == :interpreted &&
+          "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+      ]}
+      title={
+        if @mode == :compiled,
+          do: "Matched by the tenant's compiled rule module",
+          else: "Matched by the interpreted matcher"
+      }
+    >
+      <.icon
+        name={if @mode == :compiled, do: "hero-bolt", else: "hero-cog-8-tooth"}
+        class="w-3 h-3"
+      />
+      {@mode |> to_string() |> String.capitalize()}
+      <span :if={@version} class="opacity-75">
+        &nbsp;v{@version}
+      </span>
+    </span>
+    <span :if={!@mode} class="text-gray-400 text-xs" title="Recorded before the mode was captured">
+      -
+    </span>
+    """
   end
 
   defp build_edit_link(base_path, nil), do: base_path

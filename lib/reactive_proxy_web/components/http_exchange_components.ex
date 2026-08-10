@@ -767,9 +767,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                         do: rule_mode |> to_string() |> String.upcase(),
                         else: "UNKNOWN"}
                     </span>
+                    <%!-- Same quantity as the table's Rules badge and as the
+                          executions view's Execution Time: the whole engine
+                          window for this request. Labelled here because a
+                          bare duration next to a mode badge reads as
+                          "matching time" and invites comparing it with the
+                          per-rule number. --%>
                     <%= if rule_time do %>
                       <span class="text-gray-500 dark:text-gray-400">
-                        {format_evaluation_time(rule_time)}
+                        {format_evaluation_time(rule_time)} total rule engine time
                       </span>
                     <% end %>
                     <%= if rule_version do %>
@@ -1755,6 +1761,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     """
   end
 
+  # Tooltip for the table badge. `rule_evaluation_time_us` is the TOTAL rule
+  # engine cost for the request — host check, rule-list lookup (interpreted
+  # only), mode resolution and evaluation. The executions view breaks that
+  # down further.
   defp rule_mode_title(mode, version) do
     parts = []
 
@@ -1769,7 +1779,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       end
 
     parts = if version, do: ["Version: v#{version}" | parts], else: parts
-    Enum.join(parts, ", ")
+
+    parts =
+      [
+        "Total rule engine time for this request (host check, rule lookup, " <>
+          "evaluation and transformations)"
+        | parts
+      ]
+
+    parts |> Enum.reverse() |> Enum.join(" · ")
   end
 
   @doc """
