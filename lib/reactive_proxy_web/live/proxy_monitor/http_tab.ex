@@ -56,8 +56,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
        :reverse_proxy_enabled,
        SiteCache.installation_enabled?()
      )
-     |> assign(:filters, default_filters())
-     |> assign(:filters_lowercase, precompute_lowercase_filters(default_filters()))
+     |> put_filters(default_filters())
      |> assign(:filter_form, to_form(default_filters()))
      |> assign(:filter_errors, %{})
      |> assign(:active_filter_count, 0)
@@ -351,7 +350,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
       socket
       |> assign(:initialized, true)
-      |> assign(:filters, initial_filters)
+      |> put_filters(initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, count_active_filters(initial_filters))
       |> assign(:http_time_range, initial_time_range)
@@ -399,7 +398,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
       socket =
         socket
-        |> assign(:filters, filters)
+        # Live matching must use the filter the user just typed, not the one
+        # from before the debounce window.
+        |> put_filters(filters)
         |> assign(:filter_form, to_form(filters))
         |> assign(:filter_timer, timer)
         |> assign(:filter_ref, ref)
@@ -1145,7 +1146,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     notify_parent({:clear_filters_storage, nil})
 
     socket
-    |> assign(:filters, initial_filters)
+    |> put_filters(initial_filters)
     |> assign(:filter_form, to_form(initial_filters))
     |> assign(:filter_errors, %{})
     |> assign(:active_filter_count, 0)
@@ -1693,8 +1694,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     filters = sanitize_filters(filters, socket)
     # Calculate active filter count
     active_count = count_active_filters(filters)
-    # Precompute lowercase filter values for efficient real-time matching
-    filters_lowercase = precompute_lowercase_filters(filters)
 
     filter_errors =
       validate_filters(filters)
@@ -1712,8 +1711,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
     socket =
       socket
-      |> assign(:filters, filters)
-      |> assign(:filters_lowercase, filters_lowercase)
+      |> put_filters(filters)
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
       |> assign(:filter_errors, filter_errors)
@@ -1731,6 +1729,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     notify_parent({:url_params_changed, filters_to_url_params(filters)})
 
     socket
+  end
+
+  # The ONLY way to set :filters. Real-time matching of broadcast exchanges
+  # uses :filters_lowercase (precomputed OR-terms), so the two assigns must
+  # never drift apart — a stale :filters_lowercase silently lets every live
+  # exchange through (or filters out ones that should show, after a clear).
+  # Assigning :filters directly anywhere else reintroduces that bug.
+  defp put_filters(socket, filters) do
+    socket
+    |> assign(:filters, filters)
+    |> assign(:filters_lowercase, precompute_lowercase_filters(filters))
   end
 
   # Precompute lowercase versions of text filter values to avoid repeated String.downcase calls

@@ -1,0 +1,206 @@
+defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
+  @moduledoc """
+  Filters must apply to LIVE (broadcast) exchanges, not just to the database
+  query that populates the table.
+
+  Real-time matching uses the precomputed `:filters_lowercase` assign, while
+  the visible filter state lives in `:filters`. Every path that sets one must
+  set the other; when they drift, broadcast exchanges bypass the filter
+  entirely (or, after a clear, stay hidden). `HttpTabFiltersTest` covers the
+  predicate itself — these tests cover the wiring, which is where the bug has
+  repeatedly been.
+
+  Live exchanges are injected the way the proxy delivers them: a
+  `{:stream_batch, :http_exchanges, batch}` message to the monitor LiveView.
+  """
+
+  use ReactiveProxyWeb.ConnCase, async: true
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  @matching_url "https://mule.local:443/translate-sapi/v1/ping"
+  @other_url "https://eu1.ingest.mulesoft.com:8443/api/v2/metrics"
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+
+    user =
+      create_user(%{
+        name: "Live Filter User",
+        current_tenant_id: tenant.id,
+        timezone: "UTC",
+        auto_pause_on_expand: false
+      })
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, user: user}
+  end
+
+  # Mirrors what the recorder broadcasts through StreamBuffer for a completed
+  # exchange, and what ProxyMonitorLive forwards to the HTTP tab.
+  defp broadcast_exchange(view, url, overrides \\ %{}) do
+    exchange =
+      Map.merge(
+        %{
+          id: Ecto.UUID.generate(),
+          method: "GET",
+          url: url,
+          status_code: 200,
+          response_time_us: 1000,
+          protocol_version: "HTTP/1.1",
+          client_protocol: "HTTP/1.1",
+          request_headers: %{},
+          response_headers: %{},
+          query_params: %{},
+          request_body_preview: nil,
+          response_body_preview: nil,
+          request_body_size: 0,
+          response_body_size: 20,
+          requested_at: DateTime.utc_now(),
+          responded_at: DateTime.utc_now(),
+          direction: :forward,
+          rules_applied: false,
+          applied_rule_ids: []
+        },
+        overrides
+      )
+
+    send(
+      view.pid,
+      {:stream_batch, :http_exchanges,
+       %{messages: [{:new_exchange, exchange}], count: 1, dropped: 0}}
+    )
+
+    # Force a round-trip so the LiveView processes the message before we read
+    render(view)
+    exchange
+  end
+
+  describe "URL filter applied at mount (from URL params)" do
+    test "a non-matching live exchange is not shown", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor?url=translate-sapi%2Fv1%2Fping")
+
+      broadcast_exchange(view, @other_url)
+
+      html = render(view)
+      refute html =~ "eu1.ingest.mulesoft.com"
+    end
+
+    test "a matching live exchange is shown", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor?url=translate-sapi%2Fv1%2Fping")
+
+      broadcast_exchange(view, @matching_url)
+
+      html = render(view)
+      assert html =~ "translate-sapi/v1/ping"
+    end
+  end
+
+  describe "URL filter applied through the form" do
+    test "a non-matching live exchange is not shown", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor")
+
+      view
+      |> form("#filter-form", %{"filters" => %{"url" => "translate-sapi/v1/ping"}})
+      |> render_change()
+
+      broadcast_exchange(view, @other_url)
+
+      html = render(view)
+      refute html =~ "eu1.ingest.mulesoft.com"
+    end
+
+    test "a narrowed filter applies before the debounce elapses", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor")
+
+      # The FIRST change takes the immediate path (switching away from the
+      # defaults counts as clearing a field). A second text-only change with
+      # nothing cleared is what actually gets debounced by 300ms before the
+      # DB reload — live matching must use the new filter meanwhile, not the
+      # one from before the debounce window.
+      view
+      |> form("#filter-form", %{"filters" => %{"url" => "mulesoft"}})
+      |> render_change()
+
+      # "mulesoft" matches the other URL, so it is visible at this point
+      broadcast_exchange(view, @other_url)
+      assert render(view) =~ "eu1.ingest.mulesoft.com"
+
+      view
+      |> form("#filter-form", %{"filters" => %{"url" => "translate-sapi/v1/ping"}})
+      |> render_change()
+
+      # This URL matches the PREVIOUS filter ("mulesoft") but not the new one,
+      # so a stale filters_lowercase admits it — and it is distinct from the
+      # row already streamed, so the assertion cannot pass by accident.
+      broadcast_exchange(view, "https://second.mulesoft.example.test/nope")
+
+      refute render(view) =~ "second.mulesoft.example.test"
+    end
+
+    test "a matching live exchange is shown", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor")
+
+      view
+      |> form("#filter-form", %{"filters" => %{"url" => "translate-sapi/v1/ping"}})
+      |> render_change()
+
+      broadcast_exchange(view, @matching_url)
+
+      assert render(view) =~ "translate-sapi/v1/ping"
+    end
+  end
+
+  describe "method filter" do
+    test "a live exchange with a non-matching method is not shown", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor?methods=POST")
+
+      broadcast_exchange(view, @other_url, %{method: "GET"})
+
+      refute render(view) =~ "eu1.ingest.mulesoft.com"
+    end
+  end
+
+  describe "clearing filters" do
+    test "live exchanges are shown again after the filter is cleared", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor?url=translate-sapi%2Fv1%2Fping")
+
+      # Filtered out while the filter is active
+      broadcast_exchange(view, @other_url)
+      refute render(view) =~ "eu1.ingest.mulesoft.com"
+
+      view |> element(~s{button[aria-label="Clear Filters"]}) |> render_click()
+
+      # A stale filters_lowercase would keep hiding this one
+      broadcast_exchange(view, @other_url)
+      assert render(view) =~ "eu1.ingest.mulesoft.com"
+    end
+  end
+
+  describe "pending (in-flight) requests" do
+    test "a non-matching pending request is not shown", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor?url=translate-sapi%2Fv1%2Fping")
+
+      request = %{
+        id: Ecto.UUID.generate(),
+        method: "GET",
+        url: @other_url,
+        requested_at: DateTime.utc_now(),
+        request_headers: %{},
+        query_params: %{},
+        client_ip: "127.0.0.1",
+        client_protocol: "HTTP/1.1",
+        rules_applied: false,
+        applied_rule_ids: [],
+        direction: :forward
+      }
+
+      send(
+        view.pid,
+        {:stream_batch, :http_exchanges,
+         %{messages: [{:new_request, request}], count: 1, dropped: 0}}
+      )
+
+      refute render(view) =~ "eu1.ingest.mulesoft.com"
+    end
+  end
+end
