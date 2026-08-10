@@ -772,7 +772,20 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
         "    #{check} ->\n      {#{index}, #{code_literal(entry.data)}}"
       end)
 
-    "  cond do\n" <> clauses <> "\n\n    true ->\n      #{fallthrough_code}\n  end\n"
+    # A group ends in an unconditional rule when one has no residual conditions
+    # left after the head; it renders as `true ->` and already answers every
+    # request that reaches the clause. Appending the generic fallthrough after
+    # it would emit a second `true ->` that can never run.
+    {last_entry, _index} = List.last(branches)
+
+    tail =
+      if body_checks?(last_entry) do
+        "\n\n    true ->\n      #{fallthrough_code}"
+      else
+        ""
+      end
+
+    "  cond do\n" <> clauses <> tail <> "\n  end\n"
   end
 
   # Cold path: walks rules from a given index, used for cascade continuation
