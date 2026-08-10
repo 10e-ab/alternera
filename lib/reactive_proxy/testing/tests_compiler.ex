@@ -616,6 +616,14 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       def tests_metadata, do: #{code_literal(extract_tests_metadata(filtered_tests))}
       def test_type, do: #{inspect(test_type)}
 
+      # Whether this module consults the runtime enabled-state overlay. The
+      # clause bodies do it themselves when true, so TestsRuntime must not
+      # apply a second check on top: for a static module that check would
+      # re-introduce exactly the runtime toggling this mode exists to avoid.
+      # Modules compiled before this function existed do not export it, and
+      # TestsRuntime keeps checking on their behalf.
+      def runtime_toggling?, do: #{runtime_toggling}
+
       #{generate_match_function(test_type, entries)}
 
       #{generate_has_tests_for_host_function(entries)}

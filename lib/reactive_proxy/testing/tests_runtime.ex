@@ -702,7 +702,7 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
 
       module_name
       |> apply(function_name, args)
-      |> handle_match_result(tenant_id, test_type, version)
+      |> handle_match_result(tenant_id, test_type, version, overlay_check?(module_name))
     end
   rescue
     error ->
@@ -737,11 +737,28 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     {method, path, host, headers, query_params, body, scheme}
   end
 
-  defp handle_match_result({:match, data, match_info}, tenant_id, test_type, version)
+  # Whether TestsRuntime has to apply the runtime enabled-state overlay itself.
+  #
+  # Modules from the current compiler answer for themselves: with runtime
+  # toggling their clause bodies already call `test_enabled?/3`, and a static
+  # module deliberately emits no check at all — applying one here would make a
+  # UI toggle take effect immediately against a static version, which is the
+  # opposite of what that mode, its docs and its UI warning promise.
+  #
+  # Modules compiled before `runtime_toggling?/0` existed baked only the
+  # `enabled` flag into their data and relied on this wrapper for the overlay,
+  # so they keep getting it.
+  defp overlay_check?(module_name) do
+    not function_exported?(module_name, :runtime_toggling?, 0)
+  end
+
+  defp handle_match_result({:match, data, match_info}, tenant_id, test_type, version, overlay?)
        when is_map(data) do
     test_id = data[:id]
     compile_time_enabled = Map.get(data, :enabled, true)
-    runtime_enabled = test_enabled?(tenant_id, test_id, compile_time_enabled)
+
+    runtime_enabled =
+      if overlay?, do: test_enabled?(tenant_id, test_id, compile_time_enabled), else: true
 
     if runtime_enabled do
       match_info =
@@ -756,7 +773,8 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     end
   end
 
-  defp handle_match_result(nil, _tenant_id, _test_type, _version), do: {:error, :no_match}
+  defp handle_match_result(nil, _tenant_id, _test_type, _version, _overlay?),
+    do: {:error, :no_match}
 
   defp maybe_put_version(match_info, version) when is_integer(version),
     do: Map.put(match_info, :version, version)
