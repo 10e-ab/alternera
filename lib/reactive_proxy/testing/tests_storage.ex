@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
 
   require Logger
   alias ReactiveProxy.Testing.{CompiledTestModule, TestCompilationStatus}
+  alias ReactiveProxy.Testing.TestMatcher
 
   # ETS cache for compilation status - avoids DB query per request
   @compilation_status_cache :test_compilation_status_cache
@@ -316,7 +317,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
           {:error, error}
       end
 
-    invalidate_cache(tenant_id)
+    invalidate_activation_caches(tenant_id)
     result
   end
 
@@ -707,8 +708,21 @@ defmodule ReactiveProxy.Testing.TestsStorage do
           {:error, error}
       end
 
-    invalidate_cache(tenant_id)
+    invalidate_activation_caches(tenant_id)
     result
+  end
+
+  # Switching the active version (or turning compiled matching on/off) changes
+  # which module answers, but TestMatcher's host no-match cache is keyed by the
+  # request's version OVERRIDE — `:default` for ordinary traffic — not by the
+  # active version. The key therefore does not move when the version does, and
+  # a "this host has no tests" entry cached under the old version would keep
+  # short-circuiting requests against the newly activated module until some
+  # unrelated Test CRUD write happened to flush it.
+  defp invalidate_activation_caches(tenant_id) do
+    invalidate_cache(tenant_id)
+    TestMatcher.invalidate_host_no_match_cache(tenant_id)
+    :ok
   end
 
   @doc """
