@@ -605,6 +605,17 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
                 }
                 |> forget_failed_loads_for(tenant_id, test_type)
 
+              # Rebuild the tenant's runtime enable/disable overlay from the
+              # database. `test_enabled?/3` falls back to the flag baked in at
+              # COMPILE time whenever the ETS table has no entry, and the table
+              # starts empty on every boot — so without this, a test disabled
+              # through the UI toggle (which writes the DB and ETS but does not
+              # recompile) came back ENABLED after a restart and resumed serving
+              # traffic. Doing it here covers the lazy load that re-establishes
+              # a tenant's module after a restart, which is the only path that
+              # runs in that scenario.
+              do_sync_enabled_state(tenant_id)
+
               Logger.info(
                 "Successfully loaded #{test_type} module #{module_name} for tenant #{tenant_id} version #{version}"
               )
