@@ -54,15 +54,13 @@ defmodule ReactiveProxyWeb.Components.TestExecutionComponents do
       %{} = matched ->
         us = Map.get(matched, :response_delay_us) || Map.get(matched, "response_delay_us")
 
-        cond do
-          is_integer(us) and us > 0 ->
-            us
-
-          true ->
-            # Executions recorded before the sleep was measured only have the
-            # configured value; ms → µs so the display is consistent.
-            ms = Map.get(matched, :response_delay_ms) || Map.get(matched, "response_delay_ms")
-            if is_integer(ms) and ms > 0, do: ms * 1000
+        if is_integer(us) and us > 0 do
+          us
+        else
+          # Executions recorded before the sleep was measured only have the
+          # configured value; ms → µs so the display is consistent.
+          ms = Map.get(matched, :response_delay_ms) || Map.get(matched, "response_delay_ms")
+          if is_integer(ms) and ms > 0, do: ms * 1000
         end
 
       _ ->

@@ -20,7 +20,9 @@ defmodule ReactiveProxy.Testing.CompiledTestsSurviveRestartTest do
 
   use ReactiveProxy.DataCase, async: false
 
+  alias ReactiveProxy.Testing.TestExecutor
   alias ReactiveProxy.Testing.{TestsCompiler, TestsRuntime, TestsStorage}
+  alias ReactiveProxyWeb.Tests.ExecutionsTab
 
   import ReactiveProxy.TestHelpers
 
@@ -116,13 +118,13 @@ defmodule ReactiveProxy.Testing.CompiledTestsSurviveRestartTest do
 
       recorded =
         match_info
-        |> ReactiveProxy.Testing.TestExecutor.match_context(42)
-        |> ReactiveProxy.Testing.TestExecutor.match_context_map()
+        |> TestExecutor.match_context(42)
+        |> TestExecutor.match_context_map()
 
       assert recorded.compiled_tests_version == 1
 
       # JSONB round-trips the keys to strings
-      assert ReactiveProxyWeb.Tests.ExecutionsTab.execution_compiled_version(%{
+      assert ExecutionsTab.execution_compiled_version(%{
                matched_conditions: %{"compiled_tests_version" => 1}
              }) == 1
     end
@@ -132,7 +134,7 @@ defmodule ReactiveProxy.Testing.CompiledTestsSurviveRestartTest do
 
       assert TestsRuntime.execute_mock_match(tenant.id, request()) == {:fallback, :interpreted}
 
-      assert ReactiveProxyWeb.Tests.ExecutionsTab.execution_compiled_version(%{
+      assert ExecutionsTab.execution_compiled_version(%{
                matched_conditions: %{"evaluation_mode" => "interpreted"}
              }) == nil
     end

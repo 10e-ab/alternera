@@ -16,8 +16,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxy.Testing.TestsRuntime
   alias ReactiveProxy.Testing.TestsStorage
   alias ReactiveProxy.Workers.TestStalenessChecker
-  alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Components.TestExecutionComponents
+  alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Tests.AssertionHelpers
 
   @page_size 20

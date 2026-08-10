@@ -109,87 +109,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     case match_result do
       {:ok, test, match_info} ->
         match_time = System.monotonic_time(:microsecond) - start_time
-
-        # Execute based on test type with timing
-        execute_start = System.monotonic_time(:microsecond)
-
-        # Only this function knows BOTH which engine matched (match_info) and
-        # how long matching took; the execution row is written much later,
-        # from spy_test_info / mock metadata. Build the context here so both
-        # paths can record it without every codec threading it through.
-        match_context = match_context(match_info, lookup_time, test)
-
-        result =
-          case test.type do
-            :mock ->
-              execute_mock(test, request, tenant_id, match_context)
-
-            :spy ->
-              execute_spy(test, request, tenant_id)
-
-            _ ->
-              {:error, :unknown_test_type}
-          end
-
-        # Record what was actually slept, not just what was configured, so
-        # overshoot is visible rather than hidden.
-        match_context =
-          case slept_response_delay_us(result) do
-            nil -> match_context
-            us -> Map.put(match_context, :response_delay_us, us)
-          end
-
-        result = annotate_match_context(result, match_context)
-
-        # A mock's response delay is a Process.sleep inside this window —
-        # deliberate waiting, not cost. Excluding the MEASURED sleep keeps the
-        # recorded execution time meaningful; the delay is recorded separately.
-        execute_time =
-          subtract_response_delay(
-            System.monotonic_time(:microsecond) - execute_start,
-            result
-          )
-
-        timing_details = %{
-          lookup_us: lookup_time,
-          match_us: match_time,
-          execute_us: execute_time,
-          tests_checked: Map.get(match_info, :tests_checked, 1)
-        }
-
-        # Record execution asynchronously, but skip if execution will be created elsewhere:
-        # - execute_mock creates an execution when there are request assertions
-        # - execute_spy: execution is created by HttpExchangeRecorder after exchange is saved
-        already_recorded =
-          case result do
-            {:ok, response} when is_map(response) ->
-              # Mock with assertions already created execution in execute_mock
-              Map.get(response, :metadata, %{}) |> Map.get(:test_execution_id) != nil
-
-            {:spy_and_continue, _info} ->
-              # Spy test - execution will be created by HttpExchangeRecorder
-              # after the exchange is saved (so we have the exchange_id)
-              true
-
-            _ ->
-              false
-          end
-
-        # Already in microseconds from System.monotonic_time(:microsecond)
-        unless already_recorded do
-          record_execution(
-            test,
-            request,
-            match_info,
-            result,
-            match_time,
-            execute_time,
-            tenant_id,
-            match_context
-          )
-        end
-
-        {result, timing_details}
+        run_matched_test(test, match_info, request, tenant_id, lookup_time, match_time)
 
       error ->
         # No test matched - return timing for the lookup only
@@ -203,6 +123,83 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         {error, timing_details}
     end
   end
+
+  defp run_matched_test(test, match_info, request, tenant_id, lookup_time, match_time) do
+    # Execute based on test type with timing
+    execute_start = System.monotonic_time(:microsecond)
+
+    # Only this function knows BOTH which engine matched (match_info) and
+    # how long matching took; the execution row is written much later,
+    # from spy_test_info / mock metadata. Build the context here so both
+    # paths can record it without every codec threading it through.
+    match_context = match_context(match_info, lookup_time, test)
+
+    result =
+      case test.type do
+        :mock ->
+          execute_mock(test, request, tenant_id, match_context)
+
+        :spy ->
+          execute_spy(test, request, tenant_id)
+
+        _ ->
+          {:error, :unknown_test_type}
+      end
+
+    # Record what was actually slept, not just what was configured, so
+    # overshoot is visible rather than hidden.
+    match_context =
+      case slept_response_delay_us(result) do
+        nil -> match_context
+        us -> Map.put(match_context, :response_delay_us, us)
+      end
+
+    result = annotate_match_context(result, match_context)
+
+    # A mock's response delay is a Process.sleep inside this window —
+    # deliberate waiting, not cost. Excluding the MEASURED sleep keeps the
+    # recorded execution time meaningful; the delay is recorded separately.
+    execute_time =
+      subtract_response_delay(
+        System.monotonic_time(:microsecond) - execute_start,
+        result
+      )
+
+    timing_details = %{
+      lookup_us: lookup_time,
+      match_us: match_time,
+      execute_us: execute_time,
+      tests_checked: Map.get(match_info, :tests_checked, 1)
+    }
+
+    # Already in microseconds from System.monotonic_time(:microsecond)
+    unless already_recorded?(result) do
+      record_execution(
+        test,
+        request,
+        match_info,
+        result,
+        match_time,
+        execute_time,
+        tenant_id,
+        match_context
+      )
+    end
+
+    {result, timing_details}
+  end
+
+  # Record execution asynchronously, but skip if the execution will be created
+  # elsewhere:
+  # - execute_mock creates an execution when there are request assertions
+  # - execute_spy: execution is created by HttpExchangeRecorder after the
+  #   exchange is saved (so we have the exchange_id)
+  defp already_recorded?({:ok, response}) when is_map(response) do
+    response |> Map.get(:metadata, %{}) |> Map.get(:test_execution_id) != nil
+  end
+
+  defp already_recorded?({:spy_and_continue, _info}), do: true
+  defp already_recorded?(_result), do: false
 
   @doc """
   Gets a test response by ID (for backward compatibility).
@@ -420,29 +417,20 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         _ -> :interpreted
       end
 
-    context = %{
+    %{
       evaluation_mode: mode,
       compiled_tests_version: Map.get(match_info, :version),
       matching_duration_us: lookup_us
     }
-
     # A mock's configured response delay is a deliberate sleep, not work. It
     # is recorded so the UI can show it apart from the execution time rather
     # than letting it masquerade as cost.
-    context =
-      case test && Map.get(test, :response_delay_ms) do
-        ms when is_integer(ms) and ms > 0 -> Map.put(context, :response_delay_ms, ms)
-        _ -> context
-      end
-
+    |> maybe_put_delay(:response_delay_ms, test && Map.get(test, :response_delay_ms))
     # Snapshot the name. `test_name` on the execution resource is
     # expr(test.name) through the relationship, which resolves to nil when a
     # COMPILED module serves a test that was deleted after compilation — the
     # row then rendered as "Unknown".
-    case test && Map.get(test, :name) do
-      name when is_binary(name) and name != "" -> Map.put(context, :test_name, name)
-      _ -> context
-    end
+    |> maybe_put_name(test && Map.get(test, :name))
   end
 
   @doc false

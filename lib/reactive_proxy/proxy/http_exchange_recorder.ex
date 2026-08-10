@@ -26,6 +26,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.Testing.TestExecutionRecorder
+  alias ReactiveProxy.Testing.TestExecutor
   alias ReactiveProxy.TrafficRepo
 
   @doc """
@@ -1832,8 +1834,6 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp do_create_test_execution_for_assertion(spy_test_info, exchange_id, tenant_id, headers) do
-    alias ReactiveProxy.Testing.TestExecutionRecorder
-
     # Only create if we have assertion results (evaluation was done)
     has_results = Map.has_key?(spy_test_info, :assertion_status)
     test_id = spy_test_info[:test_id]
@@ -1863,7 +1863,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           # Which ENGINE matched (compiled vs interpreted) + the compiled
           # version, threaded from TestExecutor via spy_test_info. Stored in
           # this existing map attribute, so no migration.
-          matched_conditions: ReactiveProxy.Testing.TestExecutor.match_context_map(spy_test_info),
+          matched_conditions: TestExecutor.match_context_map(spy_test_info),
           execution_type: :spy,
           execution_result:
             if(spy_test_info[:assertion_status] == :success, do: :success, else: :failure),
@@ -1884,8 +1884,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             # tab. This used to send only the PubSub badge message, so spy
             # executions never appeared in the Executions tab until a refresh.
             execution_data
-            |> ReactiveProxy.Testing.TestExecutionRecorder.build_execution_map(execution_id)
-            |> ReactiveProxy.Testing.TestExecutor.broadcast_execution_result(tenant_id)
+            |> TestExecutionRecorder.build_execution_map(execution_id)
+            |> TestExecutor.broadcast_execution_result(tenant_id)
 
             execution_id
 

@@ -811,43 +811,46 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   #     continues past the host (a path is present), otherwise a longer
   #     hostname could still prefix-match.
   defp url_head_info(indexed_conditions) do
-    find_bakeable(indexed_conditions, "url", ["pattern"], fn condition, index ->
-      pattern = Map.get(condition, "pattern")
-      operator = Map.get(condition, "operator", "equals")
+    find_bakeable(indexed_conditions, "url", ["pattern"], &url_head_entry/2) || %{}
+  end
 
-      if is_binary(pattern) and operator in ["equals", "equals_without_query", "starts_with"] do
-        trimmed = String.trim(pattern)
-        normalized = ConditionEvaluator.normalize_url(trimmed)
+  defp url_head_entry(condition, index) do
+    pattern = Map.get(condition, "pattern")
+    operator = Map.get(condition, "operator", "equals")
 
-        promotion =
-          case operator do
-            "equals" ->
-              {:nurl_equals, normalized}
+    if is_binary(pattern) and operator in ["equals", "equals_without_query", "starts_with"] do
+      trimmed = String.trim(pattern)
 
-            "equals_without_query" ->
-              {:nurl_nq_equals, ConditionEvaluator.strip_query_params(normalized)}
+      trimmed
+      |> url_prefilters(operator)
+      |> Map.merge(%{
+        promotion: url_promotion(operator, ConditionEvaluator.normalize_url(trimmed)),
+        index: index
+      })
+    end
+  end
 
-            "starts_with" ->
-              {:nurl_starts_with, normalized}
-          end
+  # The fully-proving fact — see url_head_info/1.
+  defp url_promotion("equals", normalized), do: {:nurl_equals, normalized}
+  defp url_promotion("starts_with", normalized), do: {:nurl_starts_with, normalized}
 
-        prefilters =
-          case URI.parse(trimmed) do
-            %URI{host: host, path: path} when is_binary(host) and host != "" ->
-              has_path? = is_binary(path) and path != ""
+  defp url_promotion("equals_without_query", normalized),
+    do: {:nurl_nq_equals, ConditionEvaluator.strip_query_params(normalized)}
 
-              %{
-                host: if(operator != "starts_with" or has_path?, do: host),
-                path: url_path_info(operator, path, has_path?)
-              }
+  # The necessary-only host/path facts, used for decision-tree selectivity.
+  defp url_prefilters(trimmed, operator) do
+    case URI.parse(trimmed) do
+      %URI{host: host, path: path} when is_binary(host) and host != "" ->
+        has_path? = is_binary(path) and path != ""
 
-            _ ->
-              %{}
-          end
+        %{
+          host: if(operator != "starts_with" or has_path?, do: host),
+          path: url_path_info(operator, path, has_path?)
+        }
 
-        Map.merge(prefilters, %{promotion: promotion, index: index})
-      end
-    end) || %{}
+      _ ->
+        %{}
+    end
   end
 
   defp url_path_info(_operator, _path, false), do: nil
