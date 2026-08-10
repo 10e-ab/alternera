@@ -1,0 +1,128 @@
+defmodule ReactiveProxy.Testing.BodyFilePathContainmentTest do
+  @moduledoc """
+  `Testing.Test.{request,response}_body_file_path` are in the resource's
+  `accept` list (AutoMockCreator copies them off an exchange), so they are
+  settable over JSON:API, MCP and the editor form. The readers hand the value
+  to `File.read/1` or stream it back as the mock's response body, which made an
+  unconstrained path an authenticated arbitrary-file-read: a tenant could point
+  a mock at another tenant's private key and fetch it through the proxy.
+
+  Paths must therefore stay inside the configured body storage directory, both
+  at write time (validation) and at read time (BodyStorage + TestExecutor).
+  """
+
+  use ReactiveProxy.DataCase, async: true
+
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Testing.Test, as: TestResource
+  alias ReactiveProxy.Testing.TestExecutor
+
+  setup do
+    {:ok, tenant: create_tenant()}
+  end
+
+  defp create_mock(tenant, extra) do
+    TestResource
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          name: "GET https://api.example.com/x",
+          type: :mock,
+          status_code: 200
+        },
+        extra
+      )
+    )
+    |> Ash.create(authorize?: false, tenant: tenant.id)
+  end
+
+  describe "write-time validation" do
+    test "rejects a response body path outside the storage root", %{tenant: tenant} do
+      assert {:error, %Ash.Error.Invalid{} = error} =
+               create_mock(tenant, %{response_body_file_path: "/etc/passwd"})
+
+      assert Enum.any?(error.errors, &(&1.field == :response_body_file_path))
+    end
+
+    test "rejects a traversal escape from the storage root", %{tenant: tenant} do
+      escape = Path.join(BodyStorage.storage_root(), "../../etc/passwd")
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               create_mock(tenant, %{response_body_file_path: escape})
+    end
+
+    test "rejects a request body path outside the storage root", %{tenant: tenant} do
+      assert {:error, %Ash.Error.Invalid{} = error} =
+               create_mock(tenant, %{request_body_file_path: "/etc/passwd"})
+
+      assert Enum.any?(error.errors, &(&1.field == :request_body_file_path))
+    end
+
+    test "accepts a path inside the storage root", %{tenant: tenant} do
+      inside = Path.join([BodyStorage.storage_root(), tenant.id, "body.dat"])
+
+      assert {:ok, mock} = create_mock(tenant, %{response_body_file_path: inside})
+      assert mock.response_body_file_path == inside
+    end
+  end
+
+  describe "read-time containment" do
+    test "within_storage_root?/1 distinguishes inside from outside" do
+      assert BodyStorage.within_storage_root?(Path.join(BodyStorage.storage_root(), "a/b.dat"))
+      refute BodyStorage.within_storage_root?("/etc/passwd")
+      refute BodyStorage.within_storage_root?(BodyStorage.storage_root() <> "/../secret")
+      refute BodyStorage.within_storage_root?(nil)
+    end
+
+    test "retrieve_body refuses a file outside the storage root" do
+      outside = Path.join(System.tmp_dir!(), "containment_#{System.unique_integer([:positive])}")
+      File.write!(outside, "secret")
+      on_exit(fn -> File.rm(outside) end)
+
+      assert {:error, :path_outside_storage_root} =
+               BodyStorage.retrieve_body(%{storage_type: :file, file_path: outside})
+
+      assert File.read!(outside) == "secret"
+    end
+
+    test "delete_body refuses a file outside the storage root" do
+      outside = Path.join(System.tmp_dir!(), "containment_#{System.unique_integer([:positive])}")
+      File.write!(outside, "secret")
+      on_exit(fn -> File.rm(outside) end)
+
+      assert {:error, :path_outside_storage_root} =
+               BodyStorage.delete_body(%{storage_type: :file, file_path: outside})
+
+      assert File.exists?(outside)
+    end
+
+    test "a mock whose stored path escapes the root serves an empty body", %{tenant: tenant} do
+      outside = Path.join(System.tmp_dir!(), "containment_#{System.unique_integer([:positive])}")
+      File.write!(outside, "secret")
+      on_exit(fn -> File.rm(outside) end)
+
+      {:ok, mock} = create_mock(tenant, %{response_text_body: "inline"})
+
+      # Write the escaping path straight to the row, the way a record predating
+      # the validation (or a future writer that skips the resource) would.
+      ReactiveProxy.Repo.query!(
+        """
+        UPDATE tests
+           SET response_storage_type = 'file',
+            response_body_file_path = $1,
+            response_text_body = NULL
+        WHERE id = $2
+        """,
+        [outside, Ecto.UUID.dump!(mock.id)]
+      )
+
+      assert {:ok, response} = TestExecutor.get_test_response(mock.id, tenant.id)
+      refute response.body == "secret"
+      assert response.body == ""
+    end
+  end
+end

@@ -706,14 +706,27 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         {:ok, Map.get(test, :response_binary_body) || ""}
 
       :file ->
-        if Map.get(test, :response_body_file_path) do
-          # Return stream indicator for file-backed bodies
-          # The proxy will stream the file in chunks instead of loading it all into memory
-          path = Map.get(test, :response_body_file_path)
-          size = Map.get(test, :response_body_size) || get_file_size(path)
-          {:ok, {:stream_file, path, size}}
-        else
-          {:ok, ""}
+        path = Map.get(test, :response_body_file_path)
+
+        cond do
+          is_nil(path) ->
+            {:ok, ""}
+
+          # The column is writable over the API, so re-check containment here:
+          # this value is about to be streamed verbatim to the client.
+          not BodyStorage.within_storage_root?(path) ->
+            Logger.error(
+              "[TestExecutor] Test #{Map.get(test, :id)} references a body file outside the " <>
+                "storage root, refusing to serve it: #{path}"
+            )
+
+            {:ok, ""}
+
+          true ->
+            # Return stream indicator for file-backed bodies
+            # The proxy will stream the file in chunks instead of loading it all into memory
+            size = Map.get(test, :response_body_size) || get_file_size(path)
+            {:ok, {:stream_file, path, size}}
         end
 
       nil ->

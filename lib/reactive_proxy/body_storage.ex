@@ -61,6 +61,31 @@ defmodule ReactiveProxy.BodyStorage do
       "priv/body_storage"
   end
 
+  @doc """
+  Absolute path of the directory every body file must live under.
+  """
+  @spec storage_root() :: String.t()
+  def storage_root, do: Path.expand(storage_dir())
+
+  @doc """
+  Whether `path` resolves to a location inside `storage_root/0`.
+
+  Body file paths are persisted in columns that are writable over the API
+  (`Testing.Test.response_body_file_path` and friends), so a path read back
+  from the database is untrusted input: without this check a tenant could
+  point a mock at any file the node can read and have the proxy stream it
+  back. Callers that read or delete a stored body must gate on this.
+  """
+  @spec within_storage_root?(term()) :: boolean()
+  def within_storage_root?(path) when is_binary(path) do
+    root = storage_root()
+    expanded = Path.expand(path)
+
+    expanded == root or String.starts_with?(expanded, root <> "/")
+  end
+
+  def within_storage_root?(_), do: false
+
   @type storage_type :: :inline_text | :inline_binary | :file
   @type storage_result :: %{
           storage_type: storage_type(),
@@ -201,6 +226,17 @@ defmodule ReactiveProxy.BodyStorage do
   end
 
   def retrieve_body(%{storage_type: :file, file_path: file_path}) when is_binary(file_path) do
+    if within_storage_root?(file_path) do
+      read_stored_file(file_path)
+    else
+      Logger.error("Refusing to read body file outside storage root: #{file_path}")
+      {:error, :path_outside_storage_root}
+    end
+  end
+
+  def retrieve_body(_), do: {:error, :invalid_storage_info}
+
+  defp read_stored_file(file_path) do
     case File.read(file_path) do
       {:ok, content} ->
         {:ok, content}
@@ -215,13 +251,23 @@ defmodule ReactiveProxy.BodyStorage do
     end
   end
 
-  def retrieve_body(_), do: {:error, :invalid_storage_info}
-
   @doc """
   Deletes stored body content, cleaning up disk files if necessary.
   """
   @spec delete_body(storage_result()) :: :ok | {:error, term()}
   def delete_body(%{storage_type: :file, file_path: file_path}) when is_binary(file_path) do
+    if within_storage_root?(file_path) do
+      remove_stored_file(file_path)
+    else
+      Logger.error("Refusing to delete body file outside storage root: #{file_path}")
+      {:error, :path_outside_storage_root}
+    end
+  end
+
+  # Nothing to delete for inline storage
+  def delete_body(_), do: :ok
+
+  defp remove_stored_file(file_path) do
     case File.rm(file_path) do
       :ok ->
         :ok
@@ -235,9 +281,6 @@ defmodule ReactiveProxy.BodyStorage do
         {:error, reason}
     end
   end
-
-  # Nothing to delete for inline storage
-  def delete_body(_), do: :ok
 
   @doc """
   Checks if content appears to be binary based on content type and byte inspection.

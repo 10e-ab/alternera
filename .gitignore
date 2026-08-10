@@ -38,6 +38,7 @@ npm-debug.log
 priv/ssl
 priv/cert/
 priv/body_storage/
+priv/mcp_exports/
 
 # Log files
 /logs/

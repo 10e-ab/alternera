@@ -132,7 +132,10 @@ config :reactive_proxy,
     # Individual tenant CA certs stored at: priv/ssl/tenants/{tenant_id}/ca_certs/
     ca_cert_base_dir: "priv/ssl",
     # Directory for storing large request/response bodies
-    body_storage_dir: "priv/body_storage"
+    body_storage_dir: "priv/body_storage",
+    # Root for MCP `save_to_file` exports. Client-supplied export paths are
+    # resolved inside this directory; absolute paths and `..` are rejected.
+    mcp_export_dir: "priv/mcp_exports"
   ],
   # Eager (async) H1 pool worker dials: DISABLED. NimblePool's async-init
   # path (`{ref, result}` completions + demonitor-flush in the pool under

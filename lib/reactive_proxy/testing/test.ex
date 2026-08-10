@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Testing.Test do
   """
 
   require Logger
+  alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.TestMatcher
@@ -726,6 +727,36 @@ defmodule ReactiveProxy.Testing.Test do
         :ok
       end
     end
+
+    # Both body-file columns are in `accept` (AutoMockCreator copies them off an
+    # exchange), which makes them settable over JSON:API, MCP and the editor
+    # form. The readers hand the path straight to File.read / stream it back as
+    # a mock response, so an unconstrained path is an arbitrary file read.
+    validate fn changeset, _context -> validate_body_file_paths(changeset) end
+  end
+
+  defp validate_body_file_paths(changeset) do
+    Enum.find_value(
+      [:request_body_file_path, :response_body_file_path],
+      :ok,
+      fn field ->
+        case Ash.Changeset.get_attribute(changeset, field) do
+          path when is_binary(path) and path != "" ->
+            unless BodyStorage.within_storage_root?(path) do
+              Logger.error(
+                "[Test] Rejected #{field} outside body storage root for tenant " <>
+                  "#{inspect(Ash.Changeset.get_attribute(changeset, :tenant_id))}: #{path}"
+              )
+
+              {:error,
+               field: field, message: "must point inside the configured body storage directory"}
+            end
+
+          _ ->
+            nil
+        end
+      end
+    )
   end
 
   multitenancy do
