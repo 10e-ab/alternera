@@ -286,6 +286,29 @@
           </div>
 
           <div>
+            <label class="flex items-center cursor-pointer">
+              <input type="hidden" name={@compile_form[:static].name} value="false" />
+              <input
+                type="checkbox"
+                id="compile_static"
+                name={@compile_form[:static].name}
+                value="true"
+                checked={@compile_form[:static].value == "true"}
+                class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+              />
+              <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                Static version (no runtime toggling)
+              </span>
+            </label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Compiles the enable/disable check out entirely for the leanest, fastest matching:
+              only currently-enabled tests are included (disabled tests are always left out),
+              and enabling or disabling a test later has no effect on this version until you
+              recompile.
+            </p>
+          </div>
+
+          <div>
             <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
               Test scope
             </label>

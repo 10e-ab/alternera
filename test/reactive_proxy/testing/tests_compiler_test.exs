@@ -216,6 +216,391 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
     end
   end
 
+  describe "url condition promotion (fully head-proven)" do
+    defp url_mock(operator, pattern, attrs \\ %{}) do
+      mock_test(
+        Map.merge(
+          %{"conditions" => [%{"type" => "url", "operator" => operator, "pattern" => pattern}]},
+          attrs
+        )
+      )
+    end
+
+    defp request(overrides) do
+      Map.merge(
+        %{
+          method: "GET",
+          path: "/api/users",
+          host: "example.com",
+          headers: %{"host" => "example.com"},
+          query_string: "a=1",
+          query_params: %{"a" => "1"},
+          scheme: "https",
+          port: 443,
+          body: nil
+        },
+        overrides
+      )
+    end
+
+    test "equals_without_query is proven by the head, not delegated" do
+      test = url_mock("equals_without_query", "https://example.com:443/api/users")
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [test], version: 20, test_type: :mock)
+
+      # The whole point: no interpreted re-evaluation left on the hot path.
+      refute result.source =~ "conditions_match?"
+
+      mod = result.module_name
+
+      assert {:match, _, _} =
+               mod.match_mock(
+                 "GET",
+                 "/api/users",
+                 "example.com",
+                 %{},
+                 %{},
+                 nil,
+                 "https",
+                 request(%{})
+               )
+
+      # Scheme and port still participate via the normalized URL.
+      refute mod.match_mock(
+               "GET",
+               "/api/users",
+               "example.com",
+               %{},
+               %{},
+               nil,
+               "http",
+               request(%{scheme: "http", port: 80})
+             )
+
+      refute mod.match_mock(
+               "GET",
+               "/api/users",
+               "example.com",
+               %{},
+               %{},
+               nil,
+               "https",
+               request(%{port: 8443})
+             )
+    end
+
+    test "equals compares the full normalized URL including query" do
+      test = url_mock("equals", "https://example.com/api/users?a=1")
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [test], version: 21, test_type: :mock)
+
+      refute result.source =~ "conditions_match?"
+      mod = result.module_name
+
+      assert {:match, _, _} =
+               mod.match_mock(
+                 "GET",
+                 "/api/users",
+                 "example.com",
+                 %{},
+                 %{},
+                 nil,
+                 "https",
+                 request(%{})
+               )
+
+      refute mod.match_mock(
+               "GET",
+               "/api/users",
+               "example.com",
+               %{},
+               %{},
+               nil,
+               "https",
+               request(%{query_string: "a=2", query_params: %{"a" => "2"}})
+             )
+    end
+
+    test "starts_with is proven by a prefix match on the normalized URL" do
+      test = url_mock("starts_with", "https://example.com/api")
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [test], version: 22, test_type: :mock)
+
+      refute result.source =~ "conditions_match?"
+      mod = result.module_name
+
+      assert {:match, _, _} =
+               mod.match_mock(
+                 "GET",
+                 "/api/users",
+                 "example.com",
+                 %{},
+                 %{},
+                 nil,
+                 "https",
+                 request(%{})
+               )
+
+      refute mod.match_mock(
+               "GET",
+               "/other",
+               "example.com",
+               %{},
+               %{},
+               nil,
+               "https",
+               request(%{path: "/other"})
+             )
+    end
+
+    test "regex and variable patterns stay delegated" do
+      regex = url_mock("regex", "^https://example\\.com/.*$")
+      var = url_mock("equals", "https://{{HOST}}/api")
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [regex, var],
+                 version: 23,
+                 test_type: :mock
+               )
+
+      assert result.source =~ "conditions_match?"
+    end
+  end
+
+  describe "clause layout" do
+    defp url_mock_named(name, url, attrs \\ %{}) do
+      mock_test(
+        Map.merge(
+          %{
+            "name" => name,
+            "conditions" => [
+              %{"type" => "url", "operator" => "equals_without_query", "pattern" => url}
+            ]
+          },
+          attrs
+        )
+      )
+    end
+
+    test "test data and metadata are inlined, not held in module attributes" do
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(
+                 @tenant_id,
+                 [url_mock_named("a", "https://example.com/a")],
+                 version: 30,
+                 test_type: :mock
+               )
+
+      refute result.source =~ "@test_data"
+      refute result.source =~ "@tests_metadata"
+
+      # Only the doc attributes remain
+      attrs =
+        Regex.scan(~r/^\s*@(\w+)/m, result.source) |> Enum.map(fn [_, name] -> name end)
+
+      assert Enum.sort(Enum.uniq(attrs)) == ["doc", "moduledoc"]
+    end
+
+    test "disjoint heads emit no fallthrough machinery even with runtime toggling" do
+      tests =
+        for i <- 1..5 do
+          url_mock_named("mock #{i}", "https://example.com/api/resource#{i}", %{
+            "inserted_at" => DateTime.from_unix!(1_780_000_000 + i)
+          })
+        end
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, tests, version: 31, test_type: :mock)
+
+      # Runtime toggling is on (bodies have checks) but nothing can overlap,
+      # so every clause returns nil instead of scanning.
+      assert result.source =~ "test_enabled?"
+      refute result.source =~ "resume("
+      refute result.source =~ "defp try_test("
+    end
+
+    test "identical heads share one clause with a cond" do
+      tests =
+        for i <- 1..3 do
+          url_mock_named("dupe #{i}", "https://example.com/api/same", %{
+            "inserted_at" => DateTime.from_unix!(1_780_000_000 + i)
+          })
+        end
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, tests, version: 32, test_type: :mock)
+
+      # One clause for the shared head + the catch-all
+      assert length(String.split(result.source, "defp do_match(")) - 1 == 2
+      assert result.source =~ "cond do"
+      refute result.source =~ "resume("
+    end
+
+    test "overlapping heads keep the fallthrough walk" do
+      specific =
+        mock_test(%{
+          "name" => "specific",
+          "inserted_at" => DateTime.from_unix!(1_780_000_001),
+          "conditions" => [%{"type" => "path", "operator" => "equals", "pattern" => "/api/users"}]
+        })
+
+      broad =
+        mock_test(%{
+          "name" => "broad",
+          "inserted_at" => DateTime.from_unix!(1_780_000_002),
+          "conditions" => [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api"}]
+        })
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [specific, broad],
+                 version: 33,
+                 test_type: :mock
+               )
+
+      assert result.source =~ "resume("
+      assert result.source =~ "defp try_test("
+    end
+  end
+
+  describe "resume fallthrough" do
+    test "a runtime-disabled first test falls through to the next matching test" do
+      alias ReactiveProxy.Testing.TestsRuntime
+
+      first =
+        mock_test(%{
+          "name" => "first",
+          "priority" => 1,
+          "conditions" => [
+            %{
+              "type" => "url",
+              "operator" => "equals_without_query",
+              "pattern" => "https://example.com/api"
+            }
+          ],
+          "response_text_body" => "first"
+        })
+
+      second =
+        mock_test(%{
+          "name" => "second",
+          "priority" => 2,
+          "conditions" => [
+            %{
+              "type" => "url",
+              "operator" => "equals_without_query",
+              "pattern" => "https://example.com/api"
+            }
+          ],
+          "response_text_body" => "second"
+        })
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [first, second],
+                 version: 24,
+                 test_type: :mock
+               )
+
+      req = %{
+        method: "GET",
+        path: "/api",
+        host: "example.com",
+        headers: %{},
+        query_string: "",
+        query_params: %{},
+        scheme: "https",
+        port: 443,
+        body: nil
+      }
+
+      args = ["GET", "/api", "example.com", %{}, %{}, nil, "https", req]
+
+      assert {:match, %{name: "first"}, _} = apply(result.module_name, :match_mock, args)
+
+      # Disable the first test at runtime: the head still matches, the body
+      # check fails, and the scan must resume with the second test.
+      TestsRuntime.set_test_enabled(@tenant_id, first["id"], false)
+      on_exit(fn -> :ets.delete(:tests_enabled_state, {@tenant_id, first["id"]}) end)
+
+      assert {:match, %{name: "second"}, _} = apply(result.module_name, :match_mock, args)
+    end
+  end
+
+  describe "compile_tests/3 runtime_toggling: false (static mode)" do
+    test "omits the enabled check and disabled tests; toggles have no effect" do
+      alias ReactiveProxy.Testing.TestsRuntime
+
+      enabled =
+        mock_test(%{
+          "name" => "on",
+          "conditions" => [
+            %{
+              "type" => "url",
+              "operator" => "equals_without_query",
+              "pattern" => "https://example.com/api"
+            }
+          ]
+        })
+
+      disabled = mock_test(%{"name" => "off", "enabled" => false})
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [enabled, disabled],
+                 version: 25,
+                 test_type: :mock,
+                 runtime_toggling: false,
+                 # Explicit include_disabled: true must not override static mode
+                 include_disabled: true
+               )
+
+      assert result.metadata.runtime_toggling == false
+      assert result.metadata.include_disabled == false
+      assert result.metadata.tests_count == 1
+      assert [%{"name" => "on"}] = result.module_name.tests_metadata()
+
+      # Pure pattern matching: no runtime enabled check, no delegation, no
+      # cold resume path in the generated module at all.
+      refute result.source =~ "test_enabled?"
+      refute result.source =~ "conditions_match?"
+      refute result.source =~ "resume("
+
+      req = %{
+        method: "GET",
+        path: "/api",
+        host: "example.com",
+        headers: %{},
+        query_string: "",
+        query_params: %{},
+        scheme: "https",
+        port: 443,
+        body: nil
+      }
+
+      args = ["GET", "/api", "example.com", %{}, %{}, nil, "https", req]
+
+      assert {:match, %{name: "on"}, _} = apply(result.module_name, :match_mock, args)
+
+      # A runtime disable is ignored by a static module (warned about in the UI).
+      TestsRuntime.set_test_enabled(@tenant_id, enabled["id"], false)
+      on_exit(fn -> :ets.delete(:tests_enabled_state, {@tenant_id, enabled["id"]}) end)
+
+      assert {:match, %{name: "on"}, _} = apply(result.module_name, :match_mock, args)
+    end
+
+    test "runtime toggling is on by default and recorded in metadata" do
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [mock_test(%{})],
+                 version: 26,
+                 test_type: :mock
+               )
+
+      assert result.metadata.runtime_toggling == true
+      assert result.source =~ "test_enabled?"
+    end
+  end
+
   describe "duplicate condition detection" do
     defp url_conditions(seq) do
       [

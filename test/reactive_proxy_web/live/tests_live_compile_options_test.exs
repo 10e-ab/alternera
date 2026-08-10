@@ -89,6 +89,7 @@ defmodule ReactiveProxyWeb.TestsLiveCompileOptionsTest do
       assert has_element?(view, "#compile-options-form")
       assert has_element?(view, "#compile_name")
       assert has_element?(view, "#compile_include_disabled")
+      assert has_element?(view, "#compile_static")
       assert has_element?(view, "#compile-scope-all")
       assert has_element?(view, "#compile-scope-selected")
       assert has_element?(view, "#compile-options-submit")
@@ -299,6 +300,84 @@ defmodule ReactiveProxyWeb.TestsLiveCompileOptionsTest do
       details = wait_for_version_details(tenant.id, :mock)
 
       assert [%{tests_count: 1}] = details
+    end
+
+    test "static compiles drop disabled tests and mark the version in the dropdown", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      create_test_record(tenant, %{name: "Enabled Mock", enabled: true})
+      create_test_record(tenant, %{name: "Disabled Mock", enabled: false})
+
+      {:ok, view, _html} = live(conn, "/tests")
+
+      view |> element("#compile-mocks-button") |> render_click()
+
+      view
+      |> form("#compile-options-form",
+        compile: %{
+          "name" => "static-build",
+          # Static mode wins over include_disabled
+          "include_disabled" => "true",
+          "static" => "true",
+          "scope" => "all"
+        }
+      )
+      |> render_submit()
+
+      details = wait_for_version_details(tenant.id, :mock)
+
+      assert [
+               %{
+                 name: "static-build",
+                 runtime_toggling: false,
+                 include_disabled: false,
+                 tests_count: 1
+               }
+             ] = details
+
+      wait_for_render(view, &(&1 =~ "static-build"))
+
+      assert has_element?(
+               view,
+               "#version-select-mock option",
+               "Version 1 — static-build (static)"
+             )
+    end
+
+    test "toggling a test warns while a static version is active", %{conn: conn, tenant: tenant} do
+      test_record = create_test_record(tenant, %{name: "Toggle Me", enabled: true})
+
+      {:ok, view, _html} = live(conn, "/tests")
+
+      view |> element("#compile-mocks-button") |> render_click()
+
+      view
+      |> form("#compile-options-form", compile: %{"static" => "true", "scope" => "all"})
+      |> render_submit()
+
+      wait_for_version_details(tenant.id, :mock)
+      wait_for_render(view, &(&1 =~ "Version 1"))
+
+      # Activate the static version
+      view |> form("#version-selector-form-mock", %{"version" => "1"}) |> render_change()
+      view |> element("#activate-version-mock") |> render_click()
+      assert {:ok, 1} = TestsStorage.get_active_version_by_type(tenant.id, :mock)
+
+      # Toggling now warns: the active compiled version ignores the change.
+      # Notifications are pushed to the client, never rendered server-side.
+      {:ok, table_view, _html} = live(conn, "/tests?tests_view=table")
+
+      table_view
+      |> element("#test-status-toggle-#{test_record.id}")
+      |> render_click()
+
+      # Force a round-trip so the tab's notify message reaches the parent
+      render(table_view)
+
+      assert_push_event(table_view, "notification", %{type: "warning", message: message})
+      assert message =~ "static"
+      assert message =~ "recompile"
     end
 
     test "spies compile into their own dropdown and activate independently of mocks", %{

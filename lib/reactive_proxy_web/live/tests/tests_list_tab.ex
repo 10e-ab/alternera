@@ -13,6 +13,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxy.Testing.Scenario
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Testing.TestsRuntime
+  alias ReactiveProxy.Testing.TestsStorage
   alias ReactiveProxy.Workers.TestStalenessChecker
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Tests.AssertionHelpers
@@ -771,6 +773,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
       case result do
         {:ok, updated_test} ->
+          # Compiled modules read the enabled state from ETS, not the DB —
+          # without this the toggle only affects interpreted matching.
+          TestsRuntime.set_test_enabled(tenant_id, test_id, updated_test.enabled)
+
           socket =
             socket
             |> force_restream_test(test_id)
@@ -780,6 +786,22 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             {:tests_list_tab_notify, :success,
              "Test #{if(updated_test.enabled, do: "enabled", else: "disabled")}"}
           )
+
+          # A static compiled version ignores runtime toggles entirely.
+          case TestsStorage.active_version_static(tenant_id, updated_test.type) do
+            {:static, version} ->
+              send(
+                self(),
+                {:tests_list_tab_notify, :warning,
+                 ReactiveProxyWeb.TestsLive.static_version_toggle_warning(
+                   updated_test.type,
+                   version
+                 )}
+              )
+
+            :runtime_toggled ->
+              :ok
+          end
 
           {:noreply, socket}
 
