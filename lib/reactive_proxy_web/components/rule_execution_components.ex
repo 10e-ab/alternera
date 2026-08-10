@@ -455,7 +455,11 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             subject="rule"
           />
         </:col>
-        <:col :let={execution} label="Duration" class="hidden md:block w-32">
+        <%!-- "Engine time", not "Duration": this is the whole cascade's engine
+             window, written identically to every row of a multi-rule cascade,
+             so an unqualified label reads as a per-rule cost repeated three
+             times. The detail view calls it "Total Rule Engine Time". --%>
+        <:col :let={execution} label="Engine time" class="hidden md:block w-32">
           <span :if={execution.execution_time_us}>
             {FormatHelpers.format_duration_us(execution.execution_time_us)}
           </span>
