@@ -96,6 +96,20 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
       ]
 
       require_atomic? false
+
+      # This action accepts :active_version, so writing it here switches the
+      # tenant's evaluation mode just as :set_active_version does — and the
+      # UI's Activate button takes THIS path. Without the refresh the proxy
+      # keeps serving the previously cached mode for up to the eval mode
+      # cache TTL (5 minutes), so activation appears not to take effect.
+      change after_transaction(fn
+               _changeset, {:ok, record}, _context ->
+                 RuleEvaluator.refresh_eval_mode_cache(record.tenant_id)
+                 {:ok, record}
+
+               _changeset, {:error, error}, _context ->
+                 {:error, error}
+             end)
     end
 
     update :set_status do
@@ -155,11 +169,16 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
         end
       end
 
-      # Invalidate the eval mode cache when active_version changes
-      change after_action(fn changeset, result, _context ->
-               tenant_id = result.tenant_id
-               RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
-               {:ok, result}
+      # Refresh the eval mode cache when active_version changes. Must run
+      # after_transaction: inside it, a concurrent reader can repopulate the
+      # cache from the pre-commit row and pin the stale mode for a full TTL.
+      change after_transaction(fn
+               _changeset, {:ok, record}, _context ->
+                 RuleEvaluator.refresh_eval_mode_cache(record.tenant_id)
+                 {:ok, record}
+
+               _changeset, {:error, error}, _context ->
+                 {:error, error}
              end)
     end
 

@@ -106,6 +106,38 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
     Logger.debug("Invalidated evaluation mode and compiler options cache for tenant #{tenant_id}")
   end
 
+  @doc """
+  Invalidates the cached evaluation mode and immediately re-primes it.
+
+  Rebuilding the entry costs a compilation-status read; doing it here moves
+  that read off the request path, so the first request after a compile or an
+  activation is not the one that pays for it.
+
+  Call this instead of `invalidate_eval_mode_cache/1` from write paths that
+  change the mode, and only AFTER the transaction commits — priming from
+  inside it would cache the pre-commit row.
+
+  Priming is best-effort: any failure leaves the entry absent, which is
+  correct (the next request rebuilds it) and never stale.
+  """
+  def refresh_eval_mode_cache(tenant_id) do
+    invalidate_eval_mode_cache(tenant_id)
+
+    try do
+      get_evaluation_mode(tenant_id)
+      :ok
+    rescue
+      error ->
+        Logger.warning(
+          "Failed to prime evaluation mode cache for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        # Leave the entry absent rather than caching a guess
+        invalidate_eval_mode_cache(tenant_id)
+        :ok
+    end
+  end
+
   defp fetch_evaluation_mode(tenant_id) do
     # Check compilation status for this tenant
     case RoutingRules.get_compilation_status_by_tenant(tenant_id,

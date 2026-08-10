@@ -368,8 +368,15 @@ defmodule ReactiveProxy.RoutingRules.Storage do
           {:error, error}
       end
 
-    # Invalidate cached evaluation mode when compilation status changes
-    RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
+    # Refresh the cached evaluation mode when the status actually changed.
+    # The :update action refreshes it itself (after_transaction), so this
+    # mainly covers the create branch — but it must not run unconditionally:
+    # a bare invalidate here would discard the entry the action just primed,
+    # putting the compilation-status read back on the request path.
+    case result do
+      {:ok, _} -> RuleEvaluator.refresh_eval_mode_cache(tenant_id)
+      _ -> :ok
+    end
 
     result
   end

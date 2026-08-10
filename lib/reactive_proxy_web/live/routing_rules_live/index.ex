@@ -1081,7 +1081,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     require Logger
     current_user = socket.assigns.current_user
 
-    case RoutingRules.get_compilation_status_by_tenant(tenant_id, actor: current_user) do
+    # CompilationStatus uses attribute-strategy multitenancy: without tenant:
+    # the read raises and the version is silently never activated.
+    case RoutingRules.get_compilation_status_by_tenant(tenant_id,
+           actor: current_user,
+           tenant: tenant_id
+         ) do
       {:ok, [status]} ->
         Logger.info(
           "Current status before update: active_version=#{inspect(status.active_version)}"
@@ -2643,7 +2648,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
-    case RoutingRules.get_compilation_status_by_tenant(tenant_id, actor: current_user) do
+    # CompilationStatus uses attribute-strategy multitenancy: without tenant:
+    # the read raises and every compiled version disappears from the UI.
+    case RoutingRules.get_compilation_status_by_tenant(tenant_id,
+           actor: current_user,
+           tenant: tenant_id
+         ) do
       {:ok, [status | _]} ->
         # Found a compilation status record
         socket
@@ -2660,8 +2670,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         |> assign(:active_version, nil)
         |> assign(:selected_version, nil)
 
-      _ ->
-        # Error case
+      error ->
+        # A read failure is NOT "no versions": log it instead of silently
+        # rendering an empty dropdown that looks like a lost compile.
+        Logger.error(
+          "Failed to load rule compilation status for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
         socket
         |> assign(:compilation_status, nil)
         |> assign(:available_versions, [])
