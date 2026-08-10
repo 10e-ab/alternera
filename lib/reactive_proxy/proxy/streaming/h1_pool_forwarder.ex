@@ -1090,6 +1090,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     Recording.start_stream(
       request_headers: pseudo ++ recorded_request_headers(parsed),
+      # Anchor to arrival, not to now: a mock's response delay was already
+      # slept by the time this runs, and without these the exchange would be
+      # stamped after the sleep and report only the tail.
+      started_at: Map.get(parsed, :arrived_at),
+      started_mono: Map.get(parsed, :arrived_mono),
       # Reuse the id pre-generated before TestExecutor ran (when present) so
       # the mock's test_executions row links to this exchange.
       record_id: Map.get(parsed, :mock_exchange_record_id) || Uniq.UUID.uuid7(),
@@ -1739,7 +1744,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       assertion_results: results,
       evaluation_duration: Map.get(stashed, :evaluation_duration_us, 0),
       request_snapshot: Map.get(spy_info, :request_snapshot),
-      response_snapshot: %{}
+      response_snapshot: %{},
+      # Match context stamped by TestExecutor — the recorder writes these onto
+      # the execution row; dropping them here would silently lose the mode.
+      evaluation_mode: Map.get(spy_info, :evaluation_mode),
+      compiled_tests_version: Map.get(spy_info, :compiled_tests_version),
+      matching_duration_us: Map.get(spy_info, :matching_duration_us)
     }
   end
 
@@ -1932,6 +1942,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         case parse_request_head(head, state.inbound_transport) do
           {:ok, parsed} ->
+            # When the proxy had the complete request. Everything the exchange
+            # is timed against hangs off this: a mock's response delay is slept
+            # before the recording starts, so a recorder that stamps its own
+            # clock reports the tail after the sleep instead of what the client
+            # waited for.
+            parsed =
+              parsed
+              |> Map.put(:arrived_at, DateTime.utc_now())
+              |> Map.put(:arrived_mono, System.monotonic_time(:microsecond))
+
             {:ok, parsed, %{state | recv_buffer: rest}}
 
           {:error, reason} ->
@@ -4872,6 +4892,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     Recording.start_stream(
       request_headers: pseudo ++ recorded_request_headers(parsed),
+      # Same anchor as the mock path, so both kinds of exchange measure from
+      # the same instant rather than from wherever their recording happened
+      # to start.
+      started_at: Map.get(parsed, :arrived_at),
+      started_mono: Map.get(parsed, :arrived_mono),
       record_id: Uniq.UUID.uuid7(),
       url: url,
       on_overflow: overflow_strategy_for(state.tenant_id, url),

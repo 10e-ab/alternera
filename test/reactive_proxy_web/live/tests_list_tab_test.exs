@@ -195,6 +195,17 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
     end
   end
 
+  defp open_execution_modal(conn, test_record, execution) do
+    {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+    expand_test_row(view, test_record.id)
+    expand_executions_section(view, test_record.id)
+
+    view
+    |> element(~s([phx-click="show_execution_details"][phx-value-execution-id="#{execution.id}"]))
+    |> render_click()
+  end
+
   describe "execution details modal" do
     test "clicking execution opens detail modal in table view", %{conn: conn, tenant: tenant} do
       test_record = create_test_record(tenant)
@@ -221,6 +232,107 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert html =~ "Execution Details"
       assert html =~ "failure"
       assert html =~ "Expected status 200, got 500"
+    end
+
+    test "the modal shows the timing breakdown, not just a result badge", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      test_record = create_test_record(tenant)
+
+      execution =
+        create_test_execution(tenant, test_record, %{
+          matching_duration_us: 606,
+          execution_duration_us: 134
+        })
+
+      html = open_execution_modal(conn, test_record, execution)
+
+      assert html =~ "Matching:"
+      assert html =~ "606µs"
+      assert html =~ "Execution:"
+      assert html =~ "134µs"
+      assert html =~ "Total:"
+      assert html =~ "740µs"
+    end
+
+    test "a mock's response delay is shown and kept out of the total", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      # The delay is slept inside the execution window and subtracted from it.
+      # Subtracted but unreported, a 5-second mock reads as a few microseconds
+      # of work with no hint of where the time went.
+      test_record = create_test_record(tenant)
+
+      execution =
+        create_test_execution(tenant, test_record, %{
+          matching_duration_us: 600,
+          execution_duration_us: 140,
+          matched_conditions: %{"response_delay_us" => 80_000}
+        })
+
+      html = open_execution_modal(conn, test_record, execution)
+
+      assert html =~ "Response Delay:"
+      assert html =~ "80.0ms"
+      assert html =~ "740µs"
+    end
+
+    test "the recorded payload renders through the shared body component", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      test_record = create_test_record(tenant)
+
+      execution =
+        create_test_execution(tenant, test_record, %{
+          response_snapshot: %{
+            status_code: 200,
+            headers: %{"content-type" => "application/json"},
+            body: ~s({"data":{"languages":["ab","ace"]}})
+          }
+        })
+
+      html = open_execution_modal(conn, test_record, execution)
+
+      # The shared component, not a bare <pre>: hook-driven, prettified, with
+      # the copy control the monitor's body panels have.
+      assert html =~ ~s(phx-hook="BodyDisplay")
+      assert html =~ "languages"
+      assert html =~ "execution-response-body-#{execution.id}"
+    end
+
+    test "the body controls are wired to a handler rather than raising", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      # body_display always targets its caller, so a consumer without these
+      # handlers raises on the first click.
+      test_record = create_test_record(tenant)
+
+      execution =
+        create_test_execution(tenant, test_record, %{
+          response_snapshot: %{
+            status_code: 200,
+            headers: %{"content-type" => "application/json"},
+            body: ~s({"outer":"{\\"inner\\":1}"})
+          }
+        })
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+      expand_test_row(view, test_record.id)
+      expand_executions_section(view, test_record.id)
+
+      view
+      |> element(
+        ~s([phx-click="show_execution_details"][phx-value-execution-id="#{execution.id}"])
+      )
+      |> render_click()
+
+      assert view |> element(~s(button[phx-click="show_raw_body"])) |> render_click()
+      assert view |> element(~s(button[phx-click="expand_nested_json"])) |> render_click()
+      assert render(view) =~ "Execution Details"
     end
 
     test "closing execution details modal", %{conn: conn, tenant: tenant} do

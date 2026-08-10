@@ -207,8 +207,8 @@
       <:col label="Time" class="w-44" type="datetime" field={:inserted_at}></:col>
       <:col :let={execution} label="Test">
         <div class="truncate">
-          <span class="font-medium" title={execution.test_name || "Unknown"}>
-            {execution.test_name || "Unknown"}
+          <span class="font-medium" title={execution_test_name(execution)}>
+            {execution_test_name(execution)}
           </span>
         </div>
       </:col>
@@ -228,8 +228,35 @@
           {format_result(execution.execution_result)}
         </span>
       </:col>
-      <:col :let={execution} label="Duration" class="hidden lg:block w-28">
-        {format_duration(execution.execution_duration_us)}
+      <:col :let={execution} label="Mode" class="hidden xl:block w-40">
+        <.execution_mode_badge
+          mode={execution_evaluation_mode(execution)}
+          version={execution_compiled_version(execution)}
+          subject="test"
+        />
+      </:col>
+      <%!-- Total (matching + execution), with the split underneath: matching
+            can dominate and was previously invisible in this column. --%>
+      <:col :let={execution} label="Duration" class="hidden lg:block w-36">
+        <div>
+          <div>{format_duration(execution_total_duration_us(execution))}</div>
+          <div
+            :if={execution_total_duration_us(execution)}
+            class="text-xs text-gray-500 dark:text-gray-400"
+            title="matching + execution"
+          >
+            {format_duration(execution.matching_duration_us || 0)} + {format_duration(
+              execution.execution_duration_us || 0
+            )}
+          </div>
+          <div
+            :if={execution_response_delay_us(execution)}
+            class="text-xs text-amber-600 dark:text-amber-400"
+            title="Configured mock response delay — deliberate waiting, not included in the total"
+          >
+            + {format_duration(execution_response_delay_us(execution))} delay
+          </div>
+        </div>
       </:col>
       <:expanded :let={execution}>
         <div class="flex items-center gap-3 mb-6">
@@ -239,6 +266,11 @@
           ]}>
             {format_type(execution.execution_type)}
           </span>
+          <.execution_mode_badge
+            mode={execution_evaluation_mode(execution)}
+            version={execution_compiled_version(execution)}
+            subject="test"
+          />
           <span class={[
             "px-2 py-1 text-xs font-medium rounded-full",
             result_badge_class(execution.execution_result)
@@ -258,7 +290,7 @@
                 <div class="flex justify-between">
                   <dt class="text-gray-500 dark:text-gray-400">Test Name:</dt>
                   <dd class="text-gray-900 dark:text-gray-100 font-medium">
-                    {execution.test_name || "Unknown"}
+                    {execution_test_name(execution)}
                   </dd>
                 </div>
                 <div class="flex justify-between">
@@ -297,6 +329,27 @@
                   <dt class="text-gray-500 dark:text-gray-400">Execution:</dt>
                   <dd class="text-gray-900 dark:text-gray-100">
                     {format_duration(execution.execution_duration_us)}
+                  </dd>
+                </div>
+                <%!-- The figure the Duration column shows, so the two views
+                      can be reconciled without adding them up by hand. --%>
+                <div :if={execution_total_duration_us(execution)} class="flex justify-between">
+                  <dt class="text-gray-500 dark:text-gray-400">Total:</dt>
+                  <dd class="font-medium text-gray-900 dark:text-gray-100">
+                    {format_duration(execution_total_duration_us(execution))}
+                  </dd>
+                </div>
+                <%!-- After the total, not between the parts and their sum: the
+                      delay is not one of the addends, and sitting mid-list it
+                      read like one. --%>
+                <div
+                  :if={execution_response_delay_us(execution)}
+                  class="flex justify-between"
+                  title="Deliberate mock response delay — excluded from Execution and Total"
+                >
+                  <dt class="text-gray-500 dark:text-gray-400">Response Delay:</dt>
+                  <dd class="text-amber-600 dark:text-amber-400">
+                    {format_duration(execution_response_delay_us(execution))}
                   </dd>
                 </div>
                 <%= if execution.response_time_us do %>

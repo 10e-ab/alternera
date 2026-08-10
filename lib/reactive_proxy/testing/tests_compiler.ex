@@ -4,21 +4,46 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
   ## Matching strategy (semantic parity with interpreted matching)
 
-  The generated module evaluates tests strictly in the interpreted matcher's
-  order (priority ascending, then inserted_at ascending) via a chain of
-  per-test functions. Each per-test function has a pattern-matched head that
-  acts as a *sound prefilter* — it only encodes facts that are provably
-  necessary for the test to match (exact method, exact host, path
-  equals/starts_with, header/query equals). Every condition the head cannot
-  fully prove is re-evaluated in the body through
+  The generated module dispatches through a multi-clause `do_match` function
+  whose clauses follow the interpreted matcher's order (priority ascending,
+  then inserted_at ascending) — the BEAM's pattern-match compiler turns the
+  clause heads into an efficient decision tree. A head only encodes facts
+  that are provably equivalent to what the evaluator computes: exact method,
+  exact host, path equals/starts_with, header/query equals, and — via a
+  normalized request URL computed once per call with
+  `ConditionEvaluator.normalized_request_url/1` — url
+  equals/equals_without_query/starts_with patterns.
+
+  Everything a head cannot fully prove stays in the clause body: the runtime
+  enabled-state check (unless compiled with `runtime_toggling: false`) and
+  any residual conditions, re-evaluated through
   `ReactiveProxy.Testing.ConditionEvaluator` — the same implementation the
   interpreted matcher uses — so compiled and interpreted matching agree by
-  construction, including client_ip, url, protocol, port, boolean, regex
+  construction, including client_ip, protocol, port, boolean, regex
   operators, body conditions and `{{VARIABLE}}` substitution.
 
-  A test whose head rejects a request is skipped in nanoseconds; the chain
-  then continues with the next test, exactly like the interpreted first-match
-  scan (including runtime enabled-state checks per test).
+  ## Fallthrough
+
+  Interpreted matching continues scanning when a test fails, but Elixir
+  cannot fall through from a clause body to the next clause. Two mechanisms
+  cover that, both decided at compile time:
+
+  1. Tests with an IDENTICAL head share one clause and try their body checks
+     in order through a `cond` — the head is already proven for all of them.
+  2. Otherwise the clause falls through to the first LATER test whose head is
+     not provably disjoint from its own (`heads_disjoint?/2`), via a cold
+     `resume/9` + `try_test/9` walk. When no later head can match the same
+     request, the fallthrough is `nil` and no walk is emitted at all.
+
+  Because a head is a *necessary* condition for its test to match, disjoint
+  heads mean the later test cannot match a request that matched the earlier
+  one — in compiled and interpreted matching alike. Undecidable cases are
+  treated as overlapping, which only costs a redundant fallthrough edge.
+
+  For a tenant whose tests pin distinct URLs — the common auto-mock shape —
+  nothing overlaps, so no fallthrough is generated even with runtime
+  toggling on. With `runtime_toggling: false` the bodies are empty too and
+  the module is pure pattern matching.
   """
 
   require Logger
@@ -39,6 +64,12 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     Disabled tests are compiled with a runtime enabled-check, so re-enabling a
     test takes effect without a recompile. When false, disabled tests are left
     out entirely and a later re-enable needs a recompile to take effect.
+  - `:runtime_toggling` - Compile in the runtime enabled-state check
+    (default: true). When false, the check is omitted entirely — the module
+    only contains tests enabled at compile time (implies
+    `include_disabled: false`) and later enable/disable toggles have NO
+    effect on this version until a recompile. Bodies with nothing left to
+    check collapse into pure pattern-match clauses.
   - `:test_ids` - Optional list of test ids to include. When given, only those
     tests (of the matching test type) are compiled; an empty selection is an
     error.
@@ -49,7 +80,10 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     test_type = Keyword.fetch!(opts, :test_type)
     include_source = Keyword.get(opts, :include_source, true)
     name = normalize_version_name(Keyword.get(opts, :name))
-    include_disabled = Keyword.get(opts, :include_disabled, true)
+    runtime_toggling = Keyword.get(opts, :runtime_toggling, true)
+    # A static module never consults the runtime enabled state, so a disabled
+    # test in it could never serve — leave them out regardless of the option.
+    include_disabled = Keyword.get(opts, :include_disabled, true) and runtime_toggling
     test_ids = Keyword.get(opts, :test_ids)
 
     start_time = System.monotonic_time(:microsecond)
@@ -61,7 +95,12 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
         version,
         test_type,
         include_source,
-        %{name: name, include_disabled: include_disabled, test_ids: test_ids},
+        %{
+          name: name,
+          include_disabled: include_disabled,
+          runtime_toggling: runtime_toggling,
+          test_ids: test_ids
+        },
         start_time
       )
     end
@@ -77,7 +116,12 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
          start_time
        ) do
     module_name = module_name_for_tenant(tenant_id, version, test_type)
-    source_code = generate_optimized_module(module_name, tenant_id, tests, test_type)
+
+    source_code =
+      module_name
+      |> generate_optimized_module(tenant_id, tests, test_type, options.runtime_toggling)
+      |> format_generated_source(tenant_id)
+
     duplicate_warnings = duplicate_warnings(tenant_id, test_type, tests)
 
     case compile_source(source_code, module_name) do
@@ -92,6 +136,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
           tests_hash: TestsStorage.calculate_tests_hash(tests),
           name: options.name,
           include_disabled: options.include_disabled,
+          runtime_toggling: options.runtime_toggling,
           test_ids: options.test_ids,
           duplicate_warnings: duplicate_warnings,
           compilation_time_us: compilation_time,
@@ -113,7 +158,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
           end
 
         Logger.info(
-          "Compiled optimized tests for tenant #{tenant_id} v#{version} in #{compilation_time}ms"
+          "Compiled optimized tests for tenant #{tenant_id} v#{version} in #{div(compilation_time, 1000)}ms"
         )
 
         {:ok, result}
@@ -136,7 +181,8 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   ## Options
   - `:version` - Version number (auto-incremented if not provided)
   - `:test_type` - Required. Either :mock or :spy
-  - `:name`, `:include_disabled`, `:test_ids` - See `compile_tests/3`
+  - `:name`, `:include_disabled`, `:runtime_toggling`, `:test_ids` - See
+    `compile_tests/3`
   """
   @spec compile_and_store(binary(), [map()], keyword()) :: {:ok, map()} | {:error, term()}
   def compile_and_store(tenant_id, tests, opts \\ []) do
@@ -227,6 +273,20 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
           file: "#{module_name}.ex",
           description: "#{Exception.message(error)} — #{errors}"
     end
+  end
+
+  # Pretty-print the generated module: the source is stored and shown in the
+  # UI, so it should read like hand-written code. Formatting failures are not
+  # fatal — the unformatted source compiles the same.
+  defp format_generated_source(source, tenant_id) do
+    IO.iodata_to_binary([Code.format_string!(source), "\n"])
+  rescue
+    error ->
+      Logger.warning(
+        "Failed to format generated test module source for tenant #{tenant_id}: #{inspect(error)}"
+      )
+
+      source
   end
 
   defp normalize_version_name(nil), do: nil
@@ -495,11 +555,11 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   # Module generation
   # ---------------------------------------------------------------------------
 
-  defp generate_optimized_module(module_name, tenant_id, tests, test_type) do
+  defp generate_optimized_module(module_name, tenant_id, tests, test_type, runtime_toggling) do
     # Filter to tests of the specified type, sorted exactly like the
     # interpreted matcher's :list_enabled read (priority asc, inserted_at asc).
-    # Note: We compile ALL tests (enabled and disabled) - enabled state is
-    # checked at runtime.
+    # With runtime toggling, disabled tests may be compiled in too — enabled
+    # state is then checked at runtime.
     filtered_tests =
       tests
       |> Enum.filter(fn test ->
@@ -515,13 +575,29 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
     entries =
       filtered_tests
-      |> Enum.map(&build_entry(&1, tenant, test_type))
+      |> Enum.map(&build_entry(&1, tenant, test_type, runtime_toggling))
       |> Enum.reject(&(&1 == :never_matches))
       |> Enum.with_index()
 
     # Count enabled for display
     enabled_count = Enum.count(filtered_tests, &test_enabled?/1)
     type_label = if test_type == :mock, do: "Mocks", else: "Spies"
+
+    mode_doc =
+      if runtime_toggling do
+        """
+        Each clause body re-checks the runtime enabled state; a body-check
+        miss falls through to whichever later test could still match, so
+        runtime toggles and residual conditions keep exact interpreted
+        semantics.
+        """
+      else
+        """
+        Compiled WITHOUT runtime toggling: only tests enabled at compile time
+        are present and no runtime enabled-state check is emitted — later
+        enable/disable toggles do not affect this version until a recompile.
+        """
+      end
 
     """
     defmodule #{module_name} do
@@ -530,16 +606,23 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       Generated at: #{DateTime.utc_now() |> DateTime.to_iso8601()}
       #{type_label}: #{length(filtered_tests)} (#{enabled_count} enabled)
 
-      Tests are evaluated in interpreted-matcher order (priority asc,
-      inserted_at asc); conditions not proven by the function heads are
-      delegated to ReactiveProxy.Testing.ConditionEvaluator for exact
-      semantic parity with interpreted matching.
-      \"\"\"
+      do_match clauses follow interpreted-matcher order (priority asc,
+      inserted_at asc); tests sharing an identical head share one clause.
+      Conditions not proven by the clause heads are delegated to
+      ReactiveProxy.Testing.ConditionEvaluator for exact semantic parity
+      with interpreted matching.
+      #{mode_doc}  \"\"\"
 
-      @tests_metadata #{code_literal(extract_tests_metadata(filtered_tests))}
-
-      def tests_metadata, do: @tests_metadata
+      def tests_metadata, do: #{code_literal(extract_tests_metadata(filtered_tests))}
       def test_type, do: #{inspect(test_type)}
+
+      # Whether this module consults the runtime enabled-state overlay. The
+      # clause bodies do it themselves when true, so TestsRuntime must not
+      # apply a second check on top: for a static module that check would
+      # re-introduce exactly the runtime toggling this mode exists to avoid.
+      # Modules compiled before this function existed do not export it, and
+      # TestsRuntime keeps checking on their behalf.
+      def runtime_toggling?, do: #{runtime_toggling}
 
       #{generate_match_function(test_type, entries)}
 
@@ -554,7 +637,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   # conditions that must be (re-)evaluated in the body via ConditionEvaluator.
   # Returns :never_matches for tests the interpreted matcher can never match
   # by conditions (no conditions at all).
-  defp build_entry(test, tenant, test_type) do
+  defp build_entry(test, tenant, test_type, runtime_toggling) do
     raw_conditions = get_in_map(test, ["conditions"]) || get_in_map(test, [:conditions]) || %{}
 
     if raw_conditions == %{} or raw_conditions == [] do
@@ -584,6 +667,11 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
         tenant: tenant,
         head: head,
         body_conditions: body_conditions,
+        # Whether the clause body has anything left to verify after the head:
+        # the runtime enabled check and/or delegated conditions. A check-free
+        # clause is a pure pattern match (no resume edge needed).
+        has_body_checks?: runtime_toggling or body_conditions != [],
+        runtime_toggling: runtime_toggling,
         var_scope: var_scope,
         host_scope: host_scope(head),
         data: build_inline_test_data(test, test_type)
@@ -596,8 +684,12 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   # A condition may be baked into the function head only when the head check
   # is NECESSARY for the condition to match (a head reject implies the
   # interpreted matcher would reject). Conditions whose head check is also
-  # SUFFICIENT are removed from the body; prefilter-only conditions (url) stay
-  # in the body for full evaluation.
+  # SUFFICIENT are removed from the body. url equals/equals_without_query/
+  # starts_with conditions are proven in full by matching the per-request
+  # normalized URL (ConditionEvaluator.normalized_request_url/1) against the
+  # pattern normalized with the same functions at compile time; their derived
+  # host/path facts additionally stay in the head as prefilters for decision-
+  # tree selectivity.
 
   defp build_head(indexed_conditions) do
     url_info = url_head_info(indexed_conditions)
@@ -607,20 +699,35 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     {path_pattern, path_covered} = path_head(indexed_conditions, url_info)
     {headers_pattern, headers_covered} = map_equals_head(indexed_conditions, :header)
     {query_pattern, query_covered} = map_equals_head(indexed_conditions, :query)
+    {url_pattern, url_covered} = url_promotion(url_info)
 
     head = %{
       method: method_pattern,
       host: host_pattern,
       path: path_pattern,
       headers: headers_pattern,
-      query: query_pattern
+      query: query_pattern,
+      url: url_pattern
     }
 
     covered =
-      method_covered ++ host_covered ++ path_covered ++ headers_covered ++ query_covered
+      method_covered ++
+        host_covered ++ path_covered ++ headers_covered ++ query_covered ++ url_covered
 
     {head, MapSet.new(covered)}
   end
+
+  # Full promotion of the url condition url_head_info selected: the head
+  # matches the request's normalized URL (with or without query, per the
+  # operator) against the pattern normalized AT COMPILE TIME by the exact
+  # same ConditionEvaluator functions the interpreted evaluator applies at
+  # match time — equality of the two strings IS the interpreted url check,
+  # so the condition is fully proven and leaves the body.
+  defp url_promotion(%{promotion: {slot, pattern}, index: index}) do
+    {{slot, pattern}, [index]}
+  end
+
+  defp url_promotion(_), do: {nil, []}
 
   # Head-bakeable condition: enabled map condition without {{VARIABLE}}
   # references in the fields the head would rely on.
@@ -700,31 +807,61 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     end
   end
 
-  # Derive necessary host/path facts from the first url condition with a
-  # prefix-establishing operator. Sound derivations only:
+  # Analyze the first bakeable url condition with a supported operator
+  # (equals / equals_without_query / starts_with).
+  #
+  # `promotion` fully proves the condition: the pattern is normalized AT
+  # COMPILE TIME with the same ConditionEvaluator functions the evaluator
+  # applies to both sides at match time, and the head compares it against
+  # the per-request normalized URL — so head equality ≡ evaluator equality.
+  #
+  # `host`/`path` are additional necessary-only facts for decision-tree
+  # selectivity. Sound derivations only:
   #   equals / equals_without_query — URL equality pins host and path exactly
   #   starts_with — pins the path prefix; pins the host only when the pattern
   #     continues past the host (a path is present), otherwise a longer
   #     hostname could still prefix-match.
   defp url_head_info(indexed_conditions) do
-    find_bakeable(indexed_conditions, "url", ["pattern"], fn condition, _index ->
-      pattern = Map.get(condition, "pattern")
-      operator = Map.get(condition, "operator", "equals")
+    find_bakeable(indexed_conditions, "url", ["pattern"], &url_head_entry/2) || %{}
+  end
 
-      with true <- is_binary(pattern),
-           true <- operator in ["equals", "equals_without_query", "starts_with"],
-           %URI{host: host, path: path} when is_binary(host) and host != "" <-
-             URI.parse(String.trim(pattern)) do
+  defp url_head_entry(condition, index) do
+    pattern = Map.get(condition, "pattern")
+    operator = Map.get(condition, "operator", "equals")
+
+    if is_binary(pattern) and operator in ["equals", "equals_without_query", "starts_with"] do
+      trimmed = String.trim(pattern)
+
+      trimmed
+      |> url_prefilters(operator)
+      |> Map.merge(%{
+        promotion: url_promotion(operator, ConditionEvaluator.normalize_url(trimmed)),
+        index: index
+      })
+    end
+  end
+
+  # The fully-proving fact — see url_head_info/1.
+  defp url_promotion("equals", normalized), do: {:nurl_equals, normalized}
+  defp url_promotion("starts_with", normalized), do: {:nurl_starts_with, normalized}
+
+  defp url_promotion("equals_without_query", normalized),
+    do: {:nurl_nq_equals, ConditionEvaluator.strip_query_params(normalized)}
+
+  # The necessary-only host/path facts, used for decision-tree selectivity.
+  defp url_prefilters(trimmed, operator) do
+    case URI.parse(trimmed) do
+      %URI{host: host, path: path} when is_binary(host) and host != "" ->
         has_path? = is_binary(path) and path != ""
 
         %{
           host: if(operator != "starts_with" or has_path?, do: host),
           path: url_path_info(operator, path, has_path?)
         }
-      else
-        _ -> nil
-      end
-    end) || %{}
+
+      _ ->
+        %{}
+    end
   end
 
   defp url_path_info(_operator, _path, false), do: nil
@@ -784,11 +921,32 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   defp host_scope(_), do: :any
 
   # -- Match function generation ----------------------------------------------
+  #
+  # Layout of the generated matcher:
+  #
+  #   match_mock/8 — computes the normalized request URL once, then calls
+  #   do_match/8: pattern-matched clauses in interpreted order plus a final
+  #   catch-all.
+  #
+  # Tests sharing an IDENTICAL head share one clause, which tries their body
+  # checks in order through a cond — the head is already proven for all of
+  # them, so nothing has to be re-checked.
+  #
+  # A clause whose body checks all fail must continue the interpreted scan,
+  # but Elixir cannot fall through from a body to the next clause. So each
+  # clause gets a fallthrough target computed at compile time: the first
+  # LATER test whose head is not provably disjoint from this one. When no
+  # later head can match the same request, the fallthrough is simply `nil`
+  # and no scan is emitted; otherwise the clause calls resume/9, which walks
+  # the remaining tests via try_test/9 (the cold path). resume/try_test are
+  # only generated when some clause actually needs them.
+
+  @slot_vars ~w(method path host headers query_params nurl nurl_nq request)
 
   defp generate_match_function(test_type, entries) do
     function_name = if test_type == :mock, do: "match_mock", else: "match_spy"
 
-    main_function = """
+    doc = """
     @doc \"\"\"
     Matches incoming requests against compiled #{test_type} tests.
     Returns {:match, data, match_info} or nil if no match.
@@ -798,65 +956,382 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     (client_ip, port, query_string, url building, bodies, ...).
     \"\"\"
     def #{function_name}(method, path, host, headers \\\\ %{}, query_params \\\\ %{}, body \\\\ nil, scheme \\\\ "https", request \\\\ %{})
-
-    def #{function_name}(method, path, host, headers, query_params, body, scheme, request) do
-      request = ensure_request(request, method, path, host, headers, query_params, body, scheme)
-
-      #{generate_dispatch_body(entries)}
-    end
     """
 
-    try_functions =
-      Enum.map_join(entries, "\n", fn {entry, index} ->
-        generate_try_function(entry, index)
-      end)
-
-    main_function <> "\n" <> try_functions
+    doc <> "\n" <> generate_main_clause(function_name, entries) <> generate_dispatch(entries)
   end
 
-  defp generate_dispatch_body([]), do: "nil"
-
-  defp generate_dispatch_body(entries) do
-    calls =
-      Enum.map(entries, fn {_entry, index} ->
-        "try_test_#{index}(method, path, host, headers, query_params, request)"
-      end)
-
-    Enum.join(calls ++ ["nil"], " ||\n        ")
+  defp generate_main_clause(function_name, []) do
+    """
+    def #{function_name}(method, path, host, headers, query_params, body, scheme, request) do
+      _ = ensure_request(request, method, path, host, headers, query_params, body, scheme)
+      nil
+    end
+    """
   end
 
-  defp generate_try_function(entry, index) do
+  defp generate_main_clause(function_name, entries) do
+    # The normalized request URL is computed once per call — and only when
+    # some head actually bakes a url pattern against it.
+    any_url? = Enum.any?(entries, fn {entry, _} -> entry.head.url != nil end)
+
+    any_nq? =
+      Enum.any?(entries, fn {entry, _} -> match?({:nurl_nq_equals, _}, entry.head.url) end)
+
+    {nurl_lines, nurl_arg, nurl_nq_arg} =
+      cond do
+        any_nq? ->
+          {"""
+             nurl = ReactiveProxy.Testing.ConditionEvaluator.normalized_request_url(request)
+             nurl_nq = ReactiveProxy.Testing.ConditionEvaluator.strip_query_params(nurl)
+           """, "nurl", "nurl_nq"}
+
+        any_url? ->
+          {"  nurl = ReactiveProxy.Testing.ConditionEvaluator.normalized_request_url(request)\n",
+           "nurl", "nil"}
+
+        true ->
+          {"", "nil", "nil"}
+      end
+
+    """
+    def #{function_name}(method, path, host, headers, query_params, body, scheme, request) do
+      request = ensure_request(request, method, path, host, headers, query_params, body, scheme)
+    #{nurl_lines}
+      do_match(method, path, host, headers, query_params, #{nurl_arg}, #{nurl_nq_arg}, request)
+    end
+    """
+  end
+
+  defp generate_dispatch([]), do: ""
+
+  defp generate_dispatch(entries) do
+    groups = build_clause_groups(entries)
+
+    needs_resume? = Enum.any?(groups, &match?({:resume, _}, &1.fallthrough))
+
+    clauses = Enum.map_join(groups, "\n", &generate_group_clause/1)
+
+    # A clause whose head constrains nothing already matches every request,
+    # so a catch-all after it would be an unreachable clause (compiler
+    # warning). Its body returns nil on a miss, which is the same answer.
+    catch_all =
+      if Enum.any?(groups, &unconstrained_head?/1) do
+        ""
+      else
+        "defp do_match(#{Enum.map_join(@slot_vars, ", ", &("_" <> &1))}), do: nil\n"
+      end
+
+    resume_code = if needs_resume?, do: generate_resume(entries), else: ""
+
+    "\n" <> clauses <> "\n" <> catch_all <> resume_code
+  end
+
+  # -- Clause planning --------------------------------------------------------
+  #
+  # Walk the tests in interpreted order. Each not-yet-consumed test starts a
+  # clause; later tests with an IDENTICAL head join it (they can share the
+  # clause because the head proves exactly as much for them). Scanning stops
+  # at the first later test whose head might also match a request that
+  # reached this clause — that test becomes the fallthrough target. Tests in
+  # between with provably disjoint heads are skipped: a request that matched
+  # this head cannot match theirs.
+
+  defp build_clause_groups(entries) do
+    {groups, _consumed} =
+      Enum.reduce(entries, {[], MapSet.new()}, fn {entry, index}, {groups, consumed} ->
+        if MapSet.member?(consumed, index) do
+          {groups, consumed}
+        else
+          {members, fallthrough} = collect_group(entry, index, entries)
+
+          group = %{
+            members: members,
+            fallthrough: fallthrough
+          }
+
+          consumed =
+            Enum.reduce(members, consumed, fn {_e, i}, acc -> MapSet.put(acc, i) end)
+
+          {groups ++ [group], consumed}
+        end
+      end)
+
+    groups
+  end
+
+  defp collect_group(entry, index, entries) do
+    patterns = slot_patterns(entry)
+
+    entries
+    |> Enum.filter(fn {_e, i} -> i > index end)
+    |> Enum.reduce_while({[{entry, index}], :none}, fn {other, other_index}, {members, _ft} ->
+      cond do
+        slot_patterns(other) == patterns ->
+          {:cont, {members ++ [{other, other_index}], :none}}
+
+        heads_disjoint?(entry.head, other.head) ->
+          # Cannot match a request that reached this clause — skip it.
+          {:cont, {members, :none}}
+
+        true ->
+          {:halt, {members, {:resume, other_index}}}
+      end
+    end)
+  end
+
+  # -- Head disjointness ------------------------------------------------------
+  #
+  # True only when NO request can match both heads. A head is a necessary
+  # condition for its test to match, so disjoint heads mean the second test
+  # cannot match a request that matched the first — in compiled AND
+  # interpreted matching alike. Anything undecidable returns false ("might
+  # overlap"), which only costs a redundant fallthrough edge.
+
+  defp heads_disjoint?(a, b) do
+    literal_conflict?(a.method, b.method, &method_literal/1) or
+      literal_conflict?(a.host, b.host, &host_literal/1) or
+      path_shapes_disjoint?(path_shape(a.path), path_shape(b.path)) or
+      map_conflict?(a.headers, b.headers) or
+      map_conflict?(a.query, b.query) or
+      url_disjoint?(a.url, b.url)
+  end
+
+  # Two pinned literals for the same slot that differ: one request has one
+  # value, so it cannot satisfy both.
+  defp literal_conflict?(a, b, extract) do
+    case {extract.(a), extract.(b)} do
+      {x, y} when is_binary(x) and is_binary(y) -> x != y
+      _ -> false
+    end
+  end
+
+  defp method_literal({:exact, method}), do: method
+  defp method_literal(_), do: nil
+
+  defp host_literal({:exact, host}), do: host
+  defp host_literal({:prefilter, host}), do: host
+  defp host_literal(_), do: nil
+
+  # Both path head forms compare against the same request path, so prefilter
+  # and proven variants are treated alike here.
+  defp path_shape({:equals, path}), do: {:eq, path}
+  defp path_shape({:prefilter_equals, path}), do: {:eq, path}
+  defp path_shape({:starts_with, prefix}), do: {:prefix, prefix}
+  defp path_shape({:prefilter_starts_with, prefix}), do: {:prefix, prefix}
+  defp path_shape(_), do: nil
+
+  defp path_shapes_disjoint?({:eq, a}, {:eq, b}), do: a != b
+  defp path_shapes_disjoint?({:eq, a}, {:prefix, b}), do: not String.starts_with?(a, b)
+  defp path_shapes_disjoint?({:prefix, a}, {:eq, b}), do: not String.starts_with?(b, a)
+
+  # Two prefixes can both match only if one extends the other.
+  defp path_shapes_disjoint?({:prefix, a}, {:prefix, b}),
+    do: not (String.starts_with?(a, b) or String.starts_with?(b, a))
+
+  defp path_shapes_disjoint?(_, _), do: false
+
+  # The same key required to equal two different values.
+  defp map_conflict?(a_pairs, b_pairs) do
+    b_map = Map.new(b_pairs)
+
+    Enum.any?(a_pairs, fn {key, value} ->
+      case Map.fetch(b_map, key) do
+        {:ok, other} -> other != value
+        :error -> false
+      end
+    end)
+  end
+
+  # nurl and nurl_nq are different slots (the second is the first with its
+  # query stripped), so only compare constraints on the SAME slot. A head
+  # constraining nurl against one constraining nurl_nq is left as "might
+  # overlap" — the two are correlated, not independent.
+  defp url_disjoint?({:nurl_nq_equals, a}, {:nurl_nq_equals, b}), do: a != b
+
+  defp url_disjoint?(a, b) do
+    case {nurl_shape(a), nurl_shape(b)} do
+      {nil, _} -> false
+      {_, nil} -> false
+      {shape_a, shape_b} -> path_shapes_disjoint?(shape_a, shape_b)
+    end
+  end
+
+  defp nurl_shape({:nurl_equals, url}), do: {:eq, url}
+  defp nurl_shape({:nurl_starts_with, prefix}), do: {:prefix, prefix}
+  defp nurl_shape(_), do: nil
+
+  defp unconstrained_head?(group) do
+    {leader, _index} = hd(group.members)
+
+    Enum.all?(slot_patterns(leader), fn {_var, pattern} -> pattern == nil end)
+  end
+
+  defp entry_comment(entry) do
     test = entry.test
 
-    # Build comment with test info (sanitized to prevent code injection)
+    # Test info comment (sanitized to prevent code injection)
     test_name = get_in_map(test, ["name"]) || get_in_map(test, [:name]) || "Unnamed"
     test_id = get_in_map(test, ["id"]) || get_in_map(test, [:id]) || "?"
     priority = get_priority(test)
     enabled = if test_enabled?(test), do: "enabled", else: "disabled"
-    safe_name = sanitize_for_comment(test_name)
-    safe_id = sanitize_for_comment(to_string(test_id))
-
-    method_pat = head_method_pattern(entry.head.method)
-    path_pat = head_path_pattern(entry.head.path)
-    host_pat = head_host_pattern(entry.head.host)
-    headers_pat = head_map_pattern(entry.head.headers, "_headers")
-    query_pat = head_map_pattern(entry.head.query, "_query_params")
-
-    check_code = generate_body_checks(entry)
 
     """
-    # Test: #{safe_name}
-    # ID: #{safe_id} | Priority: #{priority} | #{enabled}
-    defp try_test_#{index}(#{method_pat}, #{path_pat}, #{host_pat}, #{headers_pat}, #{query_pat}, request) do
-      _ = request
+    # Test: #{sanitize_for_comment(test_name)}
+    # ID: #{sanitize_for_comment(to_string(test_id))} | Priority: #{sanitize_for_comment(priority)} | #{enabled}
+    """
+  end
 
-      if #{check_code} do
+  defp generate_group_clause(group) do
+    # Branches stop at the first member with nothing left to check: it always
+    # matches, so later members of the same head (and the fallthrough) are
+    # unreachable.
+    {before, rest} = Enum.split_while(group.members, fn {entry, _i} -> entry.has_body_checks? end)
+    branches = before ++ Enum.take(rest, 1)
+    unconditional? = rest != []
+
+    comments = Enum.map_join(group.members, "", fn {entry, _i} -> entry_comment(entry) end)
+
+    {leader, _leader_index} = hd(group.members)
+    fallthrough = if unconditional?, do: :none, else: group.fallthrough
+
+    comments <> generate_clause_body(leader, branches, fallthrough)
+  end
+
+  # Single member, nothing to check: the head IS the whole condition set.
+  defp generate_clause_body(leader, [{%{has_body_checks?: false} = entry, _index}], :none) do
+    """
+    defp do_match(#{pure_args(leader, [])}) do
+      {:match, #{code_literal(entry.data)}, %{match_type: :compiled}}
+    end
+    """
+  end
+
+  defp generate_clause_body(leader, branches, fallthrough) do
+    used = if Enum.any?(branches, &body_uses_request?/1), do: ["request"], else: []
+
+    {args, fallthrough_code} =
+      case fallthrough do
+        {:resume, index} ->
+          # Bind every slot so the resume call can hand the untouched
+          # arguments to the next test that could still match.
+          args =
+            Enum.map_join(slot_patterns(leader), ", ", fn
+              {var, nil} -> var
+              {var, pattern} -> "#{pattern} = #{var}"
+            end)
+
+          {args, "resume(#{index}, #{Enum.join(@slot_vars, ", ")})"}
+
+        :none ->
+          {pure_args(leader, used), "nil"}
+      end
+
+    "defp do_match(#{args}) do\n" <> branch_code(branches, fallthrough_code) <> "end\n"
+  end
+
+  # One branch: a plain if (nil when the check fails and there is no
+  # fallthrough). Several: a cond over the shared head, in interpreted order.
+  defp branch_code([{entry, _index}], "nil") do
+    """
+      if #{generate_body_checks(entry)} do
         {:match, #{code_literal(entry.data)}, %{match_type: :compiled}}
       end
+    """
+  end
+
+  defp branch_code([{entry, _index}], fallthrough_code) do
+    """
+      if #{generate_body_checks(entry)} do
+        {:match, #{code_literal(entry.data)}, %{match_type: :compiled}}
+      else
+        #{fallthrough_code}
+      end
+    """
+  end
+
+  defp branch_code(branches, fallthrough_code) do
+    clauses =
+      Enum.map_join(branches, "\n\n", fn {entry, _index} ->
+        check = if entry.has_body_checks?, do: generate_body_checks(entry), else: "true"
+        "    #{check} ->\n      {:match, #{code_literal(entry.data)}, %{match_type: :compiled}}"
+      end)
+
+    "  cond do\n" <> clauses <> "\n\n    true ->\n      #{fallthrough_code}\n  end\n"
+  end
+
+  defp body_uses_request?({entry, _index}), do: entry.body_conditions != []
+
+  # Cold-path fallthrough: resume(i) evaluates tests i..n in order, exactly
+  # like the interpreted first-match scan. Entered only when a matched
+  # clause's body checks failed (runtime-disabled test / residual condition).
+  defp generate_resume(entries) do
+    last_index = length(entries) - 1
+    vars = Enum.join(@slot_vars, ", ")
+    underscored = Enum.map_join(@slot_vars, ", ", &("_" <> &1))
+
+    try_clauses =
+      Enum.map_join(entries, "\n", fn {entry, index} ->
+        entry_comment(entry) <> generate_try_clause(entry, index)
+      end)
+
+    """
+
+    defp resume(index, #{underscored}) when index > #{last_index}, do: nil
+
+    defp resume(index, #{vars}) do
+      try_test(index, #{vars}) ||
+        resume(index + 1, #{vars})
     end
 
-    defp try_test_#{index}(_, _, _, _, _, _), do: nil
+    #{try_clauses}
+    defp try_test(_index, #{underscored}), do: nil
     """
+  end
+
+  defp generate_try_clause(entry, index) do
+    if entry.has_body_checks? do
+      used = if entry.body_conditions == [], do: [], else: ["request"]
+
+      """
+      defp try_test(#{index}, #{pure_args(entry, used)}) do
+        if #{generate_body_checks(entry)} do
+          {:match, #{code_literal(entry.data)}, %{match_type: :compiled}}
+        end
+      end
+      """
+    else
+      """
+      defp try_test(#{index}, #{pure_args(entry, [])}) do
+        {:match, #{code_literal(entry.data)}, %{match_type: :compiled}}
+      end
+      """
+    end
+  end
+
+  # Argument list without bindings: patterns as-is, unconstrained slots
+  # underscored unless the body uses them.
+  defp pure_args(entry, used_vars) do
+    Enum.map_join(slot_patterns(entry), ", ", fn
+      {var, nil} -> if var in used_vars, do: var, else: "_" <> var
+      {_var, pattern} -> pattern
+    end)
+  end
+
+  # Per-slot head pattern source (nil = unconstrained), in @slot_vars order.
+  defp slot_patterns(entry) do
+    head = entry.head
+
+    [
+      {"method", method_pattern(head.method)},
+      {"path", path_pattern(head.path)},
+      {"host", host_pattern(head.host)},
+      {"headers", map_pattern(head.headers)},
+      {"query_params", map_pattern(head.query)},
+      {"nurl", nurl_pattern(head.url)},
+      {"nurl_nq", nurl_nq_pattern(head.url)},
+      {"request", nil}
+    ]
   end
 
   defp generate_body_checks(entry) do
@@ -864,8 +1339,10 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     test_id = get_field(test, "id")
 
     enabled_check =
-      "ReactiveProxy.Testing.TestsRuntime.test_enabled?(#{code_literal(entry.tenant)}, " <>
-        "#{code_literal(test_id)}, #{test_enabled?(test)})"
+      if entry.runtime_toggling do
+        "ReactiveProxy.Testing.TestsRuntime.test_enabled?(#{code_literal(entry.tenant)}, " <>
+          "#{code_literal(test_id)}, #{test_enabled?(test)})"
+      end
 
     condition_check =
       if entry.body_conditions == [] do
@@ -880,27 +1357,27 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     |> Enum.join(" and\n           ")
   end
 
-  defp head_method_pattern({:exact, method}), do: code_literal(method)
-  defp head_method_pattern(:any), do: "_method"
+  defp method_pattern({:exact, method}), do: code_literal(method)
+  defp method_pattern(:any), do: nil
 
-  defp head_path_pattern({:equals, path}), do: code_literal(path)
-  defp head_path_pattern({:prefilter_equals, path}), do: code_literal(path)
+  defp path_pattern({:equals, path}), do: code_literal(path)
+  defp path_pattern({:prefilter_equals, path}), do: code_literal(path)
 
-  defp head_path_pattern({:starts_with, prefix}),
+  defp path_pattern({:starts_with, prefix}),
     do: "<<#{code_literal(prefix)}::binary, _::binary>>"
 
-  defp head_path_pattern({:prefilter_starts_with, prefix}),
+  defp path_pattern({:prefilter_starts_with, prefix}),
     do: "<<#{code_literal(prefix)}::binary, _::binary>>"
 
-  defp head_path_pattern(:any), do: "_path"
+  defp path_pattern(:any), do: nil
 
-  defp head_host_pattern({:exact, host}), do: code_literal(host)
-  defp head_host_pattern({:prefilter, host}), do: code_literal(host)
-  defp head_host_pattern(:any), do: "_host"
+  defp host_pattern({:exact, host}), do: code_literal(host)
+  defp host_pattern({:prefilter, host}), do: code_literal(host)
+  defp host_pattern(:any), do: nil
 
-  defp head_map_pattern([], var_name), do: var_name
+  defp map_pattern([]), do: nil
 
-  defp head_map_pattern(pairs, _var_name) do
+  defp map_pattern(pairs) do
     matches =
       Enum.map_join(pairs, ", ", fn {field, value} ->
         "#{code_literal(field)} => #{code_literal(value)}"
@@ -908,6 +1385,16 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
     "%{#{matches}}"
   end
+
+  defp nurl_pattern({:nurl_equals, url}), do: code_literal(url)
+
+  defp nurl_pattern({:nurl_starts_with, prefix}),
+    do: "<<#{code_literal(prefix)}::binary, _::binary>>"
+
+  defp nurl_pattern(_), do: nil
+
+  defp nurl_nq_pattern({:nurl_nq_equals, url}), do: code_literal(url)
+  defp nurl_nq_pattern(_), do: nil
 
   # Generates has_tests_for_host?/1 — returns true if this host has any
   # compiled tests. Used to distinguish "host has no tests" (safe to cache)
@@ -1020,7 +1507,14 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
   defp build_type_specific_data(test, :spy) do
     %{
-      assertions: get_field(test, "assertions") || %{}
+      assertions: get_field(test, "assertions") || %{},
+      # The spy path needs exactly id/name/assertions/environment_id (see
+      # Streaming.SpyInjection, which rebuilds that map from spy_info). Baking
+      # environment_id — the only one that was missing — lets a compiled spy
+      # match skip the per-request Ash.read! in TestMatcher.fetch_test_by_id/3.
+      # The KEY must always be present, even when nil: TestMatcher uses its
+      # presence to tell new modules from ones compiled before this existed.
+      environment_id: get_field(test, "environment_id")
     }
   end
 

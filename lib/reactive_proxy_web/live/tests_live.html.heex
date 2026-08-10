@@ -264,24 +264,66 @@
             />
           </div>
 
+          <%!-- A static compile ANDs this option away
+                (`include_disabled and runtime_toggling` in TestsCompiler), so
+                the control is disabled rather than left looking effective:
+                checking both used to compile without the disabled tests and
+                say nothing about it. --%>
+          <% static? = @compile_form[:static].value == "true" %>
           <div>
-            <label class="flex items-center cursor-pointer">
+            <label class={[
+              "flex items-center",
+              if(static?, do: "cursor-not-allowed", else: "cursor-pointer")
+            ]}>
               <input type="hidden" name={@compile_form[:include_disabled].name} value="false" />
               <input
                 type="checkbox"
                 id="compile_include_disabled"
                 name={@compile_form[:include_disabled].name}
                 value="true"
-                checked={@compile_form[:include_disabled].value == "true"}
-                class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+                checked={!static? && @compile_form[:include_disabled].value == "true"}
+                disabled={static?}
+                class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-50 dark:bg-gray-700 dark:border-gray-600"
               />
-              <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+              <span class={[
+                "ml-2 text-sm",
+                if(static?,
+                  do: "text-gray-400 dark:text-gray-500",
+                  else: "text-gray-700 dark:text-gray-300"
+                )
+              ]}>
                 Include disabled tests
               </span>
             </label>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            <p :if={!static?} class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               When unchecked, disabled tests are left out of the compiled module. The module
               is leaner, but re-enabling one of those tests later requires a recompile.
+            </p>
+            <p :if={static?} class="mt-1 text-xs text-amber-600 dark:text-amber-400">
+              Not available for a static version — it always leaves disabled tests out.
+            </p>
+          </div>
+
+          <div>
+            <label class="flex items-center cursor-pointer">
+              <input type="hidden" name={@compile_form[:static].name} value="false" />
+              <input
+                type="checkbox"
+                id="compile_static"
+                name={@compile_form[:static].name}
+                value="true"
+                checked={@compile_form[:static].value == "true"}
+                class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600"
+              />
+              <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                Static version (no runtime toggling)
+              </span>
+            </label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Compiles the enable/disable check out entirely for the leanest, fastest matching:
+              only currently-enabled tests are included (disabled tests are always left out),
+              and enabling or disabling a test later has no effect on this version until you
+              recompile.
             </p>
           </div>
 

@@ -799,21 +799,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp do_dispatch_new_stream(state, sid, decoded, end_stream?) do
+    # When the proxy had this stream's request. A mock's response delay is
+    # slept inside `run_test_executor/4` below, so a recording that stamps its
+    # own clock would date the exchange after the sleep and report only the
+    # tail — the client's wait would vanish from the row.
+    arrival = {DateTime.utc_now(), System.monotonic_time(:microsecond)}
+
     # T010: routing-rule engine first. The engine may mutate headers,
     # synthesize a mock, or pass through. On mutation we continue with
     # the rewritten headers (used both for TestExecutor matching and
     # for upstream forwarding). On mock we serve directly.
     case run_rule_engine(state, decoded) do
       {:mock, mock, rule_meta} ->
-        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded)
+        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded, arrival)
         serve_mock_stream(state, sid, decoded, response_to_mock_payload(mock), end_stream?)
 
       {:transformed, new_decoded, rule_meta} ->
-        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded)
+        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded, arrival)
         dispatch_after_rules(state, sid, new_decoded, end_stream?)
 
       {:unchanged, rule_meta} ->
-        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded)
+        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded, arrival)
         dispatch_after_rules(state, sid, decoded, end_stream?)
     end
   end
@@ -932,11 +938,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # routing-rule engine could rewrite the `:authority`/`:scheme`/`:path`
   # pseudo-headers. Recording and auto-mock use it so the exchange + generated
   # mock reflect what the CLIENT requested, not the rewritten upstream target.
-  defp stash_pending_rule_meta(state, sid, rule_meta, spy_info, original_decoded) do
+  defp stash_pending_rule_meta(
+         state,
+         sid,
+         rule_meta,
+         spy_info,
+         original_decoded,
+         arrival
+       ) do
+    {arrived_at, arrived_mono} = arrival
+
     entry = %{
       rule_meta: rule_meta || empty_rule_meta(),
       spy_info: spy_info,
-      original_decoded: original_decoded
+      original_decoded: original_decoded,
+      arrived_at: arrived_at,
+      arrived_mono: arrived_mono
     }
 
     %{state | pending_rule_meta: Map.put(state.pending_rule_meta, sid, entry)}
@@ -1002,7 +1019,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp empty_pending_meta do
-    %{rule_meta: empty_rule_meta(), spy_info: nil, original_decoded: nil}
+    %{
+      rule_meta: empty_rule_meta(),
+      spy_info: nil,
+      original_decoded: nil,
+      arrived_at: nil,
+      arrived_mono: nil
+    }
   end
 
   ## ── Phase B body-matcher dispatch (T011) ──────────────────────────────
@@ -2059,8 +2082,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             send_mock_body_framed(state, sid, body_bin)
           end
 
-        %{rule_meta: rule_meta, spy_info: spy_info, original_decoded: original_decoded} =
-          pending_meta_for(state, sid)
+        %{
+          rule_meta: rule_meta,
+          spy_info: spy_info,
+          original_decoded: original_decoded,
+          arrived_at: arrived_at,
+          arrived_mono: arrived_mono
+        } = pending_meta_for(state, sid)
 
         recorded_headers = restore_original_pseudos(request_headers, original_decoded)
 
@@ -2080,6 +2108,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         rec =
           Recording.start_stream(
             request_headers: recorded_headers,
+            # Anchor to arrival: the mock's delay was slept before this ran.
+            started_at: arrived_at,
+            started_mono: arrived_mono,
             record_id: record_id,
             url: url,
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
@@ -3334,8 +3365,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       flow = %{state.flow | stream_send: stream_send_window}
 
-      %{rule_meta: rule_meta, spy_info: spy_info, original_decoded: original_decoded} =
-        pending_meta_for(state, inbound_sid)
+      %{
+        rule_meta: rule_meta,
+        spy_info: spy_info,
+        original_decoded: original_decoded,
+        arrived_at: arrived_at,
+        arrived_mono: arrived_mono
+      } = pending_meta_for(state, inbound_sid)
 
       url = recorded_request_url(original_decoded, scheme, host, port, decoded_headers)
       request_content_type = h2_header_value(decoded_headers, "content-type")
@@ -3348,7 +3384,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
           threshold: BodyStorage.inline_threshold(),
           tenant_id: state.tenant_id,
-          request_content_type: request_content_type
+          request_content_type: request_content_type,
+          # Same anchor the mock path uses: rule evaluation, spy dispatch and
+          # acquiring the upstream stream all happen before this call, and
+          # measuring from here would silently exclude them from what the
+          # client experienced.
+          started_at: arrived_at,
+          started_mono: arrived_mono
         )
 
       streams =
@@ -3661,8 +3703,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
              ]
          ) do
       {:ok, translator_handle} ->
-        %{rule_meta: rule_meta, spy_info: spy_info, original_decoded: original_decoded} =
-          pending_meta_for(state, inbound_sid)
+        %{
+          rule_meta: rule_meta,
+          spy_info: spy_info,
+          original_decoded: original_decoded,
+          arrived_at: arrived_at,
+          arrived_mono: arrived_mono
+        } = pending_meta_for(state, inbound_sid)
 
         url = recorded_request_url(original_decoded, scheme, host, port, decoded_headers)
         request_content_type = h2_header_value(decoded_headers, "content-type")
@@ -3675,7 +3722,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
             threshold: BodyStorage.inline_threshold(),
             tenant_id: state.tenant_id,
-            request_content_type: request_content_type
+            request_content_type: request_content_type,
+            # Bridging to an H1 upstream costs a connection acquire on top of
+            # rule evaluation; anchor to arrival so a bridged exchange reports
+            # the same client-perceived latency an H1 one would.
+            started_at: arrived_at,
+            started_mono: arrived_mono
           )
 
         entry = %{
@@ -3759,14 +3811,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp send_bridge_refused_by_action(state, inbound_sid, refusal) do
     action = tenant_setting(state.tenant_id, :bridge_refusal_action) || :error
 
+    # FR-012: record the refused exchange so operators see a row in the
+    # monitor, not just `[:bridge, :refused]` telemetry. No upstream was
+    # contacted; the inbound-visible response is synthesized. Recorded BEFORE
+    # the meta is dropped — the row is anchored to the stashed arrival time,
+    # which the drop would take with it.
+    emit_bridge_refusal_recording(state, inbound_sid, refusal)
+
     # The stream was refused before being promoted into `state.streams`, so
     # `release_stream/2` never runs to clear its stashed meta — drop it here.
     state = drop_pending_meta(state, inbound_sid)
-
-    # FR-012: record the refused exchange so operators see a row in the
-    # monitor, not just `[:bridge, :refused]` telemetry. No upstream was
-    # contacted; the inbound-visible response is synthesized.
-    emit_bridge_refusal_recording(state, inbound_sid, refusal)
 
     case action do
       :retry_on_h1 ->
@@ -3812,6 +3866,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # real cause instead of a bare "Bad Gateway".
     body = Map.get(refusal, :error_body) || refusal_recording_body(status)
 
+    %{arrived_at: arrived_at, arrived_mono: arrived_mono} =
+      pending_meta_for(state, inbound_sid)
+
     rec =
       Recording.start_stream(
         request_headers: refusal.decoded_headers,
@@ -3820,7 +3877,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
         threshold: BodyStorage.inline_threshold(),
         tenant_id: state.tenant_id,
-        request_content_type: h2_header_value(refusal.decoded_headers, "content-type")
+        request_content_type: h2_header_value(refusal.decoded_headers, "content-type"),
+        # A refusal that follows a failed upstream connect can take seconds;
+        # measuring from here would report it as instant.
+        started_at: arrived_at,
+        started_mono: arrived_mono
       )
 
     synthesized = [
@@ -5194,7 +5255,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       assertion_results: Map.get(spy_result, :assertion_results),
       evaluation_duration: Map.get(spy_result, :evaluation_duration_us, 0),
       request_snapshot: Map.get(spy_info, :request_snapshot),
-      response_snapshot: %{}
+      response_snapshot: %{},
+      # Match context stamped by TestExecutor — the recorder writes these onto
+      # the execution row; dropping them here would silently lose the mode.
+      evaluation_mode: Map.get(spy_info, :evaluation_mode),
+      compiled_tests_version: Map.get(spy_info, :compiled_tests_version),
+      matching_duration_us: Map.get(spy_info, :matching_duration_us)
     }
   end
 

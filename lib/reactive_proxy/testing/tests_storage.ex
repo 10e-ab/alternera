@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
 
   require Logger
   alias ReactiveProxy.Testing.{CompiledTestModule, TestCompilationStatus}
+  alias ReactiveProxy.Testing.TestMatcher
 
   # ETS cache for compilation status - avoids DB query per request
   @compilation_status_cache :test_compilation_status_cache
@@ -316,7 +317,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
           {:error, error}
       end
 
-    invalidate_cache(tenant_id)
+    invalidate_activation_caches(tenant_id)
     result
   end
 
@@ -502,7 +503,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
 
   Returns one map per version (newest first) with `:version`, `:name` (the
   optional label given at compile time), `:tests_count`, `:include_disabled`,
-  and `:inserted_at`. Bytecode and source are not loaded.
+  `:runtime_toggling`, and `:inserted_at`. Bytecode and source are not loaded.
   """
   @spec list_version_details_by_type(binary(), atom()) :: {:ok, [map()]} | {:error, term()}
   def list_version_details_by_type(tenant_id, test_type) do
@@ -528,6 +529,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
               tests_count: Map.get(metadata, "tests_count") || Map.get(metadata, :tests_count),
               include_disabled:
                 Map.get(metadata, "include_disabled", Map.get(metadata, :include_disabled, true)),
+              runtime_toggling: metadata_runtime_toggling(metadata),
               inserted_at: module.inserted_at
             }
           end)
@@ -540,6 +542,72 @@ defmodule ReactiveProxy.Testing.TestsStorage do
         )
 
         {:error, error}
+    end
+  end
+
+  @doc """
+  Whether a compiled version honors runtime enable/disable toggling, from its
+  stored metadata. Loads only the metadata column (no bytecode/source).
+  Versions compiled before the `runtime_toggling` option default to true.
+
+  ## Returns
+  - `{:ok, boolean}` - Successfully determined
+  - `{:error, reason}` - Version not found or query failed
+  """
+  @spec version_runtime_toggling?(binary(), integer(), atom()) ::
+          {:ok, boolean()} | {:error, term()}
+  def version_runtime_toggling?(tenant_id, version, test_type) do
+    query =
+      CompiledTestModule
+      |> Ash.Query.for_read(
+        :by_tenant_version_and_type,
+        %{tenant_id: tenant_id, version: version, test_type: test_type},
+        actor: ReactiveProxy.SystemActor.new(),
+        tenant: tenant_id
+      )
+      |> Ash.Query.select([:metadata])
+
+    case Ash.read(query) do
+      {:ok, [module]} ->
+        {:ok, metadata_runtime_toggling(module.metadata || %{})}
+
+      {:ok, []} ->
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read #{test_type} version metadata for tenant #{tenant_id} " <>
+            "version #{version}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  # Metadata round-trips through JSONB, so keys may be strings or atoms.
+  defp metadata_runtime_toggling(metadata) do
+    Map.get(metadata, "runtime_toggling", Map.get(metadata, :runtime_toggling, true))
+  end
+
+  @doc """
+  Whether the tenant's ACTIVE compiled version for `test_type` is static
+  (compiled with `runtime_toggling: false`), meaning enable/disable toggles
+  have no effect on compiled matching until a recompile.
+
+  Returns `{:static, version}` when compiled matching is enabled and the
+  active version is static; `:runtime_toggled` otherwise (including when
+  there is no active version, or lookups fail — failures are logged by the
+  underlying reads). UI surfaces use this to warn on toggle.
+  """
+  @spec active_version_static(binary(), atom()) :: {:static, integer()} | :runtime_toggled
+  def active_version_static(tenant_id, test_type) do
+    with {:ok, true} <- compiled_enabled?(tenant_id),
+         {:ok, version} when is_integer(version) <-
+           get_active_version_by_type(tenant_id, test_type),
+         {:ok, false} <- version_runtime_toggling?(tenant_id, version, test_type) do
+      {:static, version}
+    else
+      _ -> :runtime_toggled
     end
   end
 
@@ -640,8 +708,21 @@ defmodule ReactiveProxy.Testing.TestsStorage do
           {:error, error}
       end
 
-    invalidate_cache(tenant_id)
+    invalidate_activation_caches(tenant_id)
     result
+  end
+
+  # Switching the active version (or turning compiled matching on/off) changes
+  # which module answers, but TestMatcher's host no-match cache is keyed by the
+  # request's version OVERRIDE — `:default` for ordinary traffic — not by the
+  # active version. The key therefore does not move when the version does, and
+  # a "this host has no tests" entry cached under the old version would keep
+  # short-circuiting requests against the newly activated module until some
+  # unrelated Test CRUD write happened to flush it.
+  defp invalidate_activation_caches(tenant_id) do
+    invalidate_cache(tenant_id)
+    TestMatcher.invalidate_host_no_match_cache(tenant_id)
+    :ok
   end
 
   @doc """

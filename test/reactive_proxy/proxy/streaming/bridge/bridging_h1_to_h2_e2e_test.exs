@@ -15,8 +15,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
   alias ReactiveProxy.Proxy.Streaming.H2HolderRegistry
 
   setup do
-    # Real upstream dials get recorded; give the recorder's writers an owner.
-    ReactiveProxy.TestHelpers.checkout_traffic_repo!()
+    # The request path reads settings/rules and the dial gets recorded; own
+    # both sandbox connections so neither depends on another test's owner.
+    ReactiveProxy.TestHelpers.checkout_proxy_repos!()
 
     H2HolderRegistry
     |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])

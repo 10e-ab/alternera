@@ -18,7 +18,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
-  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias ReactiveProxyWeb.Components.TestExecutionComponents
   # Import all Mishka components including icon and badge
   use ReactiveProxyWeb.Components.MishkaComponents
   # Import details view components
@@ -767,9 +767,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                         do: rule_mode |> to_string() |> String.upcase(),
                         else: "UNKNOWN"}
                     </span>
+                    <%!-- Same quantity as the table's Rules badge and as the
+                          executions view's Execution Time: the whole engine
+                          window for this request. Labelled here because a
+                          bare duration next to a mode badge reads as
+                          "matching time" and invites comparing it with the
+                          per-rule number. --%>
                     <%= if rule_time do %>
                       <span class="text-gray-500 dark:text-gray-400">
-                        {format_evaluation_time(rule_time)}
+                        {format_evaluation_time(rule_time)} total rule engine time
                       </span>
                     <% end %>
                     <%= if rule_version do %>
@@ -1755,6 +1761,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     """
   end
 
+  # Tooltip for the table badge. `rule_evaluation_time_us` is the TOTAL rule
+  # engine cost for the request — host check, rule-list lookup (interpreted
+  # only), mode resolution and evaluation. The executions view breaks that
+  # down further.
   defp rule_mode_title(mode, version) do
     parts = []
 
@@ -1769,7 +1779,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       end
 
     parts = if version, do: ["Version: v#{version}" | parts], else: parts
-    Enum.join(parts, ", ")
+
+    parts =
+      [
+        "Total rule engine time for this request (host check, rule lookup, " <>
+          "evaluation and transformations)"
+        | parts
+      ]
+
+    parts |> Enum.reverse() |> Enum.join(" · ")
   end
 
   @doc """
@@ -2041,14 +2059,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 </div>
               <% end %>
 
-              <%!-- Execution Timing --%>
-              <%= if @test_execution.execution_duration_us do %>
-                <div class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                  Evaluation time: {FormatHelpers.format_duration_us(
-                    @test_execution.execution_duration_us
-                  )}
-                </div>
-              <% end %>
+              <%!-- Execution timing. This showed the execution slice alone,
+                    labelled "Evaluation time", which hid the cost of matching
+                    — and matching can be the larger half. The parts are shown
+                    with the total, mirroring the rule engine line above. --%>
+              <TestExecutionComponents.timing_line execution={@test_execution} />
             </div>
           <% end %>
 

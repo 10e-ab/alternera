@@ -14,6 +14,9 @@ defmodule ReactiveProxy.RoutingRuleFactory do
       host_pattern: attrs[:host_pattern] || "test.example.com",
       priority: attrs[:priority] || 100,
       enabled: Map.get(attrs, :enabled, true),
+      # Without this, `continue: true` passed by a caller was silently dropped
+      # and every factory rule terminated the cascade.
+      continue: Map.get(attrs, :continue, false),
       conditions: attrs[:conditions] || [],
       request_transformations: attrs[:request_transformations] || [],
       response_transformations: attrs[:response_transformations] || [],

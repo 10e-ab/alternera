@@ -606,6 +606,7 @@ defmodule ReactiveProxyWeb.TestsLive do
           socket =
             socket
             |> notify_success("Test #{if(updated_test.enabled, do: "enabled", else: "disabled")}")
+            |> maybe_warn_static_compiled_version(tenant_id, updated_test.type)
             |> load_tests()
 
           {:noreply, socket}
@@ -2311,8 +2312,36 @@ defmodule ReactiveProxyWeb.TestsLive do
     end
   end
 
+  # After an enable/disable toggle: if compiled matching is on and the active
+  # compiled version for this test's type was built with runtime_toggling:
+  # false (a "static" version), the toggle has no effect on compiled matching
+  # until a recompile — warn so the user isn't surprised by a mock that keeps
+  # (or stops) serving. Warning only by design; we never auto-recompile.
+  defp maybe_warn_static_compiled_version(socket, tenant_id, test_type)
+       when test_type in [:mock, :spy] do
+    case TestsStorage.active_version_static(tenant_id, test_type) do
+      {:static, version} ->
+        notify_warning(socket, static_version_toggle_warning(test_type, version))
+
+      :runtime_toggled ->
+        socket
+    end
+  end
+
+  defp maybe_warn_static_compiled_version(socket, _tenant_id, _test_type), do: socket
+
+  @doc false
+  # Shared with TestsListTab so both toggle surfaces warn identically.
+  def static_version_toggle_warning(test_type, version) do
+    "The active compiled #{test_type} version (v#{version}) is static — " <>
+      "this toggle does not affect compiled matching until you recompile"
+  end
+
   defp new_compile_form do
-    to_form(%{"name" => "", "include_disabled" => "true", "scope" => "all"}, as: :compile)
+    to_form(
+      %{"name" => "", "include_disabled" => "true", "static" => "false", "scope" => "all"},
+      as: :compile
+    )
   end
 
   # Surfaces the compiler's duplicate-condition findings after a compile: the
@@ -2381,6 +2410,8 @@ defmodule ReactiveProxyWeb.TestsLive do
       compile_opts = [
         name: Map.get(params, "name"),
         include_disabled: Map.get(params, "include_disabled", "true") == "true",
+        # "Static version" checkbox — compiles the runtime enabled-check out
+        runtime_toggling: Map.get(params, "static", "false") != "true",
         test_ids: test_ids
       ]
 
@@ -2402,7 +2433,8 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   # Compile tests for a tenant (runs in Task)
   # test_type must be :mock or :spy
-  # compile_opts: :name, :include_disabled, :test_ids (see TestsCompiler.compile_tests/3)
+  # compile_opts: :name, :include_disabled, :runtime_toggling, :test_ids
+  # (see TestsCompiler.compile_tests/3)
   defp do_compile_tests(tenant_id, test_type, current_user, compile_opts)
        when test_type in [:mock, :spy] do
     # Get ALL tests for the tenant (enabled and disabled)
@@ -2442,7 +2474,8 @@ defmodule ReactiveProxyWeb.TestsLive do
     type_label = "#{test_type}s"
 
     opts =
-      [test_type: test_type] ++ Keyword.take(compile_opts, [:name, :include_disabled, :test_ids])
+      [test_type: test_type] ++
+        Keyword.take(compile_opts, [:name, :include_disabled, :runtime_toggling, :test_ids])
 
     if tests == [] do
       {:error, {:no_tests, type_label}}
@@ -2505,12 +2538,15 @@ defmodule ReactiveProxyWeb.TestsLive do
     |> assign(:version_names_by_type, %{mock: %{}, spy: %{}})
   end
 
-  # %{version => name-or-nil} lookup for the version dropdown labels. Falls
-  # back to an empty map (plain "Version N" labels) if the details read fails.
+  # %{version => %{name: name-or-nil, static?: bool}} lookup for the version
+  # dropdown labels. Falls back to an empty map (plain "Version N" labels) if
+  # the details read fails.
   defp load_version_names(tenant_id, test_type) do
     case TestsStorage.list_version_details_by_type(tenant_id, test_type) do
       {:ok, details} ->
-        Map.new(details, fn detail -> {detail.version, detail.name} end)
+        Map.new(details, fn detail ->
+          {detail.version, %{name: detail.name, static?: detail.runtime_toggling == false}}
+        end)
 
       {:error, error} ->
         Logger.error(
@@ -2522,13 +2558,18 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   # Label for a version <option>: "Version N", plus the optional compile-time
-  # name and an active-version checkmark.
+  # name, a "static" marker for versions compiled without runtime toggling,
+  # and an active-version checkmark.
   defp version_option_label(version, version_names, active_version) do
+    info = Map.get(version_names, version) || %{}
+
     label =
-      case Map.get(version_names, version) do
+      case Map.get(info, :name) do
         nil -> "Version #{version}"
         name -> "Version #{version} — #{name}"
       end
+
+    label = if Map.get(info, :static?), do: label <> " (static)", else: label
 
     if active_version == version, do: label <> " ✓", else: label
   end

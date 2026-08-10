@@ -67,6 +67,84 @@ defmodule ReactiveProxyWeb.SearchExchangeDeepLinkTest do
     assert input_value(view, "filters[date_from]") == nil
   end
 
+  describe "deep links execute the search, not just populate the filters" do
+    # The filters rendering correctly is not the same as the search running.
+    # `should_reload` compares the incoming filters with the ones mount/3
+    # already seeded from the same params, so a fully-specified URL matched
+    # itself and the search was skipped: the user landed on an empty grid and
+    # had to press Search. Bare `?exchange_id=` links only worked because
+    # normalization adds `id` and a date range after mount, making the two
+    # differ by accident.
+
+    test "a fully specified link (the return_to shape) lands on results", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      exchange = create_exchange(tenant)
+      now = DateTime.utc_now()
+
+      url =
+        "/search?date_from=#{format_local(DateTime.add(now, -3600))}" <>
+          "&date_to=#{format_local(DateTime.add(now, 3600))}" <>
+          "&exchange_id=#{exchange.id}&id=#{exchange.id}" <>
+          "&search_tab=simple&time_range=custom"
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, url)
+
+      assert render(view) =~ "translate/v2/languages"
+    end
+
+    test "a bare exchange_id link still lands on results", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      exchange = create_exchange(tenant)
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search?exchange_id=#{exchange.id}")
+
+      assert render(view) =~ "translate/v2/languages"
+    end
+
+    test "a plain visit still waits for the user to press Search", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      # Only deep links auto-execute; opening /search must not run an
+      # unfiltered query across the tenant's history.
+      create_exchange(tenant)
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search")
+
+      refute render(view) =~ "translate/v2/languages"
+    end
+  end
+
+  defp create_exchange(tenant) do
+    ReactiveProxy.Proxy.HttpExchange
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      method: "GET",
+      url: "https://translation.googleapis.com/language/translate/v2/languages",
+      status_code: 200,
+      request_headers: %{"host" => "translation.googleapis.com"},
+      response_headers: %{"content-type" => "application/json"},
+      response_text_body: ~s({"ok": true}),
+      response_time_us: 50_000,
+      client_ip: "127.0.0.1",
+      requested_at: DateTime.utc_now()
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  # The date inputs are datetime-local values in the user's timezone (UTC here).
+  defp format_local(%DateTime{} = dt), do: Calendar.strftime(dt, "%Y-%m-%dT%H:%M")
+
   # Builds a UUIDv7 string whose first 48 bits encode the given timestamp.
   defp uuid_v7_for(%DateTime{} = dt) do
     hex =

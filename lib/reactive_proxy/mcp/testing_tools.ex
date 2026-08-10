@@ -1095,6 +1095,10 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       - name: optional label for the compiled version(s), shown in version lists
       - include_disabled: include disabled tests (default true; they carry a
         runtime enabled-check, so toggling a test later needs no recompile)
+      - runtime_toggling: compile in the runtime enabled-check (default true).
+        false builds a static version: only currently-enabled tests, no
+        enabled-check in the module (implies include_disabled false) — later
+        enable/disable toggles need a recompile to take effect
       - test_ids: compile only these test ids instead of all tests
 
       Returns the compiled version per test type.
@@ -1109,6 +1113,13 @@ defmodule ReactiveProxy.Mcp.TestingTools do
         description "Include disabled tests in the compiled module (default true)"
       end
 
+      argument :runtime_toggling, :boolean do
+        default true
+
+        description "Compile in the runtime enabled-check (default true); " <>
+                      "false builds a static version that ignores later toggles"
+      end
+
       argument :test_ids, {:array, :string} do
         description "Optional list of test ids to include; defaults to all tests"
       end
@@ -1121,9 +1132,15 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             throw({:error, "Tenant context required for compiling tests"})
           end
 
+          runtime_toggling = Map.get(input.arguments, :runtime_toggling, true)
+
           compile_opts = [
             name: input.arguments[:name],
-            include_disabled: Map.get(input.arguments, :include_disabled, true),
+            # A static module never consults the runtime enabled state, so
+            # disabled tests are always left out (mirrors TestsCompiler).
+            include_disabled:
+              Map.get(input.arguments, :include_disabled, true) and runtime_toggling,
+            runtime_toggling: runtime_toggling,
             test_ids: input.arguments[:test_ids]
           ]
 

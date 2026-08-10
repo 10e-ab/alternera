@@ -7,13 +7,17 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   use ReactiveProxyWeb, :live_component
   require Logger
   require Ash.Query
+  import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Scenario
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Testing.TestsRuntime
+  alias ReactiveProxy.Testing.TestsStorage
   alias ReactiveProxy.Workers.TestStalenessChecker
+  alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Tests.AssertionHelpers
 
@@ -771,6 +775,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
       case result do
         {:ok, updated_test} ->
+          # Compiled modules read the enabled state from ETS, not the DB —
+          # without this the toggle only affects interpreted matching.
+          TestsRuntime.set_test_enabled(tenant_id, test_id, updated_test.enabled)
+
           socket =
             socket
             |> force_restream_test(test_id)
@@ -780,6 +788,22 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             {:tests_list_tab_notify, :success,
              "Test #{if(updated_test.enabled, do: "enabled", else: "disabled")}"}
           )
+
+          # A static compiled version ignores runtime toggles entirely.
+          case TestsStorage.active_version_static(tenant_id, updated_test.type) do
+            {:static, version} ->
+              send(
+                self(),
+                {:tests_list_tab_notify, :warning,
+                 ReactiveProxyWeb.TestsLive.static_version_toggle_warning(
+                   updated_test.type,
+                   version
+                 )}
+              )
+
+            :runtime_toggled ->
+              :ok
+          end
 
           {:noreply, socket}
 
@@ -1007,6 +1031,84 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         Logger.error("[TestsListTab] Failed to load execution #{execution_id}: #{inspect(error)}")
         {:noreply, socket}
     end
+  end
+
+  # Body-display controls (Prettify / Raw / nested JSON) for the execution
+  # details modal, targeted here by the shared `body_display` markup. Without
+  # these clauses the buttons raise: the component always targets its caller.
+  # The content is the execution's stored response snapshot, already in
+  # assigns, so nothing is reloaded.
+  def handle_event("prettify_body", params, socket) do
+    payload =
+      case execution_response_body(socket) do
+        nil ->
+          %{"body_id" => body_id_param(params), "is_prettified" => true}
+
+        body ->
+          %{
+            "body_id" => body_id_param(params),
+            "is_prettified" => true,
+            "has_nested" => json_has_nested?(body)
+          }
+      end
+
+    {:noreply, push_event(socket, "update_body_display", payload)}
+  end
+
+  def handle_event("show_raw_body", params, socket) do
+    {:noreply,
+     push_event(socket, "update_body_display", %{
+       "body_id" => body_id_param(params),
+       "is_prettified" => false
+     })}
+  end
+
+  def handle_event("expand_nested_json", params, socket) do
+    socket =
+      with body when is_binary(body) <- execution_response_body(socket),
+           {:ok, expanded} <- JsonFormatter.prettify_json_with_nested(body, true) do
+        push_event(socket, "update_body_display", %{
+          "body_id" => body_id_param(params),
+          "content" => expanded,
+          "is_expanded" => true,
+          "is_prettified" => true
+        })
+      else
+        nil ->
+          # Nothing recorded to expand: the button is only rendered for a body
+          # that exists, so reaching here means the execution changed underneath
+          # the open modal.
+          Logger.warning(
+            "[TestsListTab] Expand nested JSON with no recorded body for execution " <>
+              "#{inspect(socket.assigns[:selected_execution] && socket.assigns.selected_execution.id)}"
+          )
+
+          socket
+
+        other ->
+          # A malformed or truncated recorded body. Say so rather than letting
+          # the click do nothing with no trace for support to search for.
+          Logger.warning(
+            "[TestsListTab] Failed to expand nested JSON for execution " <>
+              "#{inspect(socket.assigns[:selected_execution] && socket.assigns.selected_execution.id)}: " <>
+              inspect(other)
+          )
+
+          notify_error(
+            socket,
+            "Could not expand nested JSON — the recorded body is not valid JSON"
+          )
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("collapse_nested_json", params, socket) do
+    {:noreply,
+     push_event(socket, "update_body_display", %{
+       "body_id" => body_id_param(params),
+       "is_collapsed" => true
+     })}
   end
 
   def handle_event("close_execution_details", _params, socket) do
@@ -4176,6 +4278,31 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   def step_type_badge_class(_),
     do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-400"
+
+  # The body_display buttons send the id hyphenated or underscored depending
+  # on whether the markup or the JS hook rewrote them.
+  defp body_id_param(params), do: params["body_id"] || params["body-id"]
+
+  # The modal shows exactly one body: the selected execution's response.
+  defp execution_response_body(socket) do
+    case socket.assigns[:selected_execution] do
+      nil ->
+        nil
+
+      execution ->
+        case TestExecutionComponents.response_body_record(execution) do
+          %{response_text_body: body} -> body
+          _ -> nil
+        end
+    end
+  end
+
+  defp json_has_nested?(text) do
+    case Jason.decode(text) do
+      {:ok, json} -> JsonFormatter.has_nested_json?(json)
+      _ -> false
+    end
+  end
 
   defp tenant_admin?(user, tenant_id) do
     user.is_super_admin ||

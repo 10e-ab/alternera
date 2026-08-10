@@ -239,20 +239,28 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
       metadata
     )
 
-    # Get rules from ETS cache directly (no GenServer call)
-    cache_start = System.monotonic_time(:microsecond)
-    {rules, cache_hit?} = get_tenant_rules_direct(tenant_id)
-    cache_duration = System.monotonic_time(:microsecond) - cache_start
+    # Only the interpreted path consumes this rule list — compiled evaluation
+    # matches against rules baked into the module. Resolving the mode first
+    # (an ETS read) lets compiled requests skip the fetch entirely, including
+    # the DB read + compile_rule/1 pass on a cache miss.
+    rules =
+      if interpreted?(tenant_id, opts) do
+        cache_start = System.monotonic_time(:microsecond)
+        {rules, cache_hit?} = get_tenant_rules_direct(tenant_id)
+        cache_duration = System.monotonic_time(:microsecond) - cache_start
 
-    # Emit cache telemetry
-    :telemetry.execute(
-      [:reactive_proxy, :routing_rules, :cache, if(cache_hit?, do: :hit, else: :miss)],
-      %{duration: cache_duration, rules_count: length(rules)},
-      metadata
-    )
+        # Emit cache telemetry
+        :telemetry.execute(
+          [:reactive_proxy, :routing_rules, :cache, if(cache_hit?, do: :hit, else: :miss)],
+          %{duration: cache_duration, rules_count: length(rules)},
+          metadata
+        )
 
-    # Update cache stats via cast (non-blocking)
-    GenServer.cast(server_name(), {:update_cache_stats, cache_hit?})
+        # Update cache stats via cast (non-blocking)
+        GenServer.cast(server_name(), {:update_cache_stats, cache_hit?})
+
+        rules
+      end
 
     # Find matching rules and apply transformations
     case process_request_direct(request, rules, tenant_id, start_time, opts) do
@@ -283,6 +291,17 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
         {:ok, transformed_request, applied_rules}
     end
+  end
+
+  # Whether this request will be evaluated by the interpreted matcher, and so
+  # actually needs the tenant's rule list. Mode resolution is a cached ETS
+  # read; RuleEvaluator.evaluate/4 resolves it again (another cached read) and
+  # remains the authority — a mode change racing between the two calls only
+  # means an unnecessary fetch or a nil list, and evaluate_interpreted/4 falls
+  # back to loading the rules itself when handed nil.
+  defp interpreted?(tenant_id, opts) do
+    RuleEvaluator.get_evaluation_mode(tenant_id, Keyword.get(opts, :rule_version_override)) ==
+      :interpreted
   end
 
   # Get rules directly from ETS cache without GenServer
@@ -325,8 +344,18 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   # Process request directly (same logic as do_apply_rules but without state)
   defp process_request_direct(request, rules, tenant_id, start_time, opts) do
     case RuleEvaluator.evaluate(request, tenant_id, rules, opts) do
-      {:ok, transformed_request, applied_rules} ->
+      {:ok, evaluated_request, applied_rules} ->
         execution_time_us = System.monotonic_time(:microsecond) - start_time
+
+        # What the request actually cost: the whole engine window (host check,
+        # rule-list lookup when interpreted, mode resolution, evaluation), not
+        # just the evaluation RuleEvaluator timed. This is what the monitor
+        # shows per exchange, so it must be the total.
+        transformed_request =
+          Map.put(evaluated_request, :rule_evaluation_time_us, execution_time_us)
+
+        evaluation_time_us = evaluated_request[:rule_evaluation_time_us]
+        evaluation_mode = evaluated_request[:rule_evaluation_mode]
 
         applied_rules_with_execution =
           Enum.with_index(applied_rules, fn rule, index ->
@@ -341,9 +370,16 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
               transformations_applied: %{
                 transformations: rule.request_transformations || [],
                 cascaded: length(applied_rules) > 1,
-                rule_order: index
+                rule_order: index,
+                # Per-request context, repeated on each row of a cascade.
+                # Previously execution_time_us was the total DIVIDED by the
+                # number of matched rules, which matched no real quantity.
+                engine_time_us: execution_time_us,
+                evaluation_time_us: evaluation_time_us,
+                evaluation_mode: evaluation_mode,
+                compiled_rules_version: transformed_request[:compiled_rules_version]
               },
-              execution_time_us: div(execution_time_us, max(length(applied_rules), 1)),
+              execution_time_us: execution_time_us,
               success: true
             }
 
@@ -781,9 +817,16 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   defp process_request(request, rules, tenant_id, start_time) do
     # Try to use compiled rules first
     case RuleEvaluator.evaluate(request, tenant_id, rules) do
-      {:ok, transformed_request, applied_rules} ->
+      {:ok, evaluated_request, applied_rules} ->
         # Calculate execution time
         execution_time_us = System.monotonic_time(:microsecond) - start_time
+
+        # Report the whole engine window per exchange (see process_request_direct/5)
+        transformed_request =
+          Map.put(evaluated_request, :rule_evaluation_time_us, execution_time_us)
+
+        evaluation_time_us = evaluated_request[:rule_evaluation_time_us]
+        evaluation_mode = evaluated_request[:rule_evaluation_mode]
 
         # Add execution data to each applied rule for later processing
         applied_rules_with_execution =
@@ -799,9 +842,13 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
               transformations_applied: %{
                 transformations: rule.request_transformations || [],
                 cascaded: length(applied_rules) > 1,
-                rule_order: index
+                rule_order: index,
+                engine_time_us: execution_time_us,
+                evaluation_time_us: evaluation_time_us,
+                evaluation_mode: evaluation_mode,
+                compiled_rules_version: transformed_request[:compiled_rules_version]
               },
-              execution_time_us: div(execution_time_us, max(length(applied_rules), 1)),
+              execution_time_us: execution_time_us,
               success: true
             }
 

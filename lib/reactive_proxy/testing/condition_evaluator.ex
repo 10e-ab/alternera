@@ -426,6 +426,20 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
   end
 
   @doc """
+  The normalized request URL that url conditions compare against:
+  `build_request_url/1` piped through `normalize_url/1`.
+
+  Compiled test modules (TestsCompiler) compute this once per request and
+  bake normalized url patterns into function heads against it, so promoted
+  url equals/starts_with conditions stay in exact parity with interpreted
+  evaluation by construction. Do not change its semantics without a compile
+  version bump — stored modules call it across releases.
+  """
+  def normalized_request_url(request) do
+    request |> build_request_url() |> normalize_url()
+  end
+
+  @doc """
   Extracts the request path, handling both `:path` and legacy `:uri` fields.
   """
   def extract_path_from_request(request) do

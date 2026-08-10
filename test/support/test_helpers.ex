@@ -336,22 +336,38 @@ defmodule ReactiveProxy.TestHelpers do
   end
 
   @doc """
-  Takes shared ownership of a `ReactiveProxy.TrafficRepo` sandbox connection
-  for the calling test, and releases it on exit.
+  Takes shared ownership of the sandbox connections a test needs when it drives
+  real proxy connections, and releases them on exit.
 
-  For tests that drive real proxy connections (codecs, pools, listeners) with
-  plain `ExUnit.Case` rather than `ReactiveProxy.DataCase`. Those connections
-  are recorded by `ConnectionRecorder`, which writes from unlinked processes
-  spawned deep inside the connection handlers — they can't be allowed
-  individually, so without a shared owner every write raises
-  `DBConnection.OwnershipError` and the recorder logs the row as lost.
+  For tests that exercise codecs, pools and listeners through plain
+  `ExUnit.Case` rather than `ReactiveProxy.DataCase`. Two repos are involved:
+
+    * `TrafficRepo` takes the recorder's writes. `ConnectionRecorder` writes
+      from unlinked processes spawned deep inside the connection handlers —
+      they can't be allowed individually, so without a shared owner every
+      write raises `DBConnection.OwnershipError` and the row is logged as lost.
+
+    * `Repo` takes the reads the request path performs on its way through:
+      settings, routing-rule compilation status. These run in whatever process
+      the forwarder occupies.
+
+  Owning only TrafficRepo left those Repo reads depending on an ambient shared
+  owner belonging to some earlier test, and the two ways that can go are not
+  equally survivable. No owner raises, which the request path rescues and
+  shrugs off. An owner caught mid-teardown makes the checkout EXIT instead,
+  killing the linked task that drives the connection and failing the test —
+  a CI-only flake that does not reproduce locally, because it needs the
+  previous test's teardown to overlap this test's first Repo read.
 
   Shared mode is global, so this is for `async: false` tests only. DataCase
   tests have the equivalent via the `:use_traffic_repo` tag.
   """
-  def checkout_traffic_repo! do
-    owner = Sandbox.start_owner!(ReactiveProxy.TrafficRepo, shared: true)
-    ExUnit.Callbacks.on_exit(fn -> Sandbox.stop_owner(owner) end)
+  def checkout_proxy_repos! do
+    Enum.each([ReactiveProxy.Repo, ReactiveProxy.TrafficRepo], fn repo ->
+      owner = Sandbox.start_owner!(repo, shared: true)
+      ExUnit.Callbacks.on_exit(fn -> Sandbox.stop_owner(owner) end)
+    end)
+
     :ok
   end
 

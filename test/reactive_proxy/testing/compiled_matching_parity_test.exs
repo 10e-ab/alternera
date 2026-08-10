@@ -1006,6 +1006,104 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
   end
 
   # ---------------------------------------------------------------------------
+  # Head-disjointness analysis
+  #
+  # The compiler drops a test's fallthrough edge when no LATER test's head can
+  # match the same request. Each case below puts a test whose body check fails
+  # (compile-time disabled) in front of a later test, so a wrongly-dropped edge
+  # shows up as compiled returning nil where interpreted finds the later test.
+  # ---------------------------------------------------------------------------
+
+  describe "fallthrough parity across head shapes" do
+    defp shadowed_pair(first_conditions, second_conditions, request) do
+      first =
+        mock_test(first_conditions, %{"name" => "first", "priority" => 1, "enabled" => false})
+
+      second = mock_test(second_conditions, %{"name" => "second", "priority" => 2})
+
+      tests = [first, second]
+      assert_parity(tests, [{request, true}])
+      assert interpreted_match_id(tests, request) == second["id"]
+    end
+
+    test "overlapping paths: literal in front of a prefix" do
+      shadowed_pair(
+        [%{"type" => "path", "operator" => "equals", "pattern" => "/api/users"}],
+        [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api"}],
+        base_request()
+      )
+    end
+
+    test "overlapping prefixes: one extends the other" do
+      shadowed_pair(
+        [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api/us"}],
+        [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api"}],
+        base_request()
+      )
+    end
+
+    test "identical heads share a clause and still fall through in order" do
+      shadowed_pair(
+        [%{"type" => "url", "operator" => "equals_without_query", "pattern" => url()}],
+        [%{"type" => "url", "operator" => "equals_without_query", "pattern" => url()}],
+        base_request()
+      )
+    end
+
+    test "a broad later test is still reachable behind a fully-pinned head" do
+      shadowed_pair(
+        [
+          %{"type" => "method", "value" => "GET"},
+          %{"type" => "host", "operator" => "equals", "value" => "example.com"},
+          %{"type" => "path", "operator" => "equals", "pattern" => "/api/users"},
+          %{"type" => "header", "field" => "X-Token", "operator" => "equals", "value" => "secret"}
+        ],
+        [%{"type" => "path", "operator" => "contains", "pattern" => "api"}],
+        base_request()
+      )
+    end
+
+    test "url starts_with in front of an overlapping url equals" do
+      shadowed_pair(
+        [%{"type" => "url", "operator" => "starts_with", "pattern" => "https://example.com/api"}],
+        [%{"type" => "url", "operator" => "equals", "pattern" => url() <> "?a=1&b=2"}],
+        base_request()
+      )
+    end
+
+    test "nurl and nurl_nq constraints are correlated, not independent" do
+      # One head pins the full normalized url, the other the query-stripped
+      # one — different slots, so they must not be treated as disjoint.
+      shadowed_pair(
+        [%{"type" => "url", "operator" => "equals", "pattern" => url() <> "?a=1&b=2"}],
+        [%{"type" => "url", "operator" => "equals_without_query", "pattern" => url()}],
+        base_request()
+      )
+    end
+
+    test "different header values for the same key are disjoint (no later match)" do
+      first =
+        mock_test(
+          [%{"type" => "header", "field" => "X-Token", "operator" => "equals", "value" => "a"}],
+          %{"name" => "first", "priority" => 1, "enabled" => false}
+        )
+
+      second =
+        mock_test(
+          [%{"type" => "header", "field" => "X-Token", "operator" => "equals", "value" => "b"}],
+          %{"name" => "second", "priority" => 2}
+        )
+
+      request = base_request(%{headers: %{"host" => "example.com", "X-Token" => "a"}})
+
+      # Neither can serve: first is disabled, second requires a different value
+      assert_parity([first, second], [{request, false}])
+    end
+
+    defp url, do: "https://example.com/api/users"
+  end
+
+  # ---------------------------------------------------------------------------
   # spies + cross-type ordering data
   # ---------------------------------------------------------------------------
 

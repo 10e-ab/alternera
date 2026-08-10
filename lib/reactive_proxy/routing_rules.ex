@@ -162,22 +162,29 @@ defmodule ReactiveProxy.RoutingRules do
 
     recent_executions = list_recent_executions(tenant_id, hours: hours)
 
-    # Single pass through executions to collect all stats (instead of 5 separate passes)
-    {total, successful, time_sum, time_count, rule_ids} =
-      Enum.reduce(recent_executions, {0, 0, 0.0, 0, MapSet.new()}, fn exec,
-                                                                      {tot, succ, t_sum, t_cnt,
-                                                                       ids} ->
+    # `execution_time_us` is the whole rule-engine window for the REQUEST, not
+    # this row's share of it — a 3-rule cascade writes the same total to all
+    # three rows. Averaging over rows would therefore report roughly 3x the
+    # real per-request cost for any tenant using cascades, so count each
+    # request once. Rows with no request_id fall back to their own identity.
+    {total, successful, rule_ids, times_by_request} =
+      Enum.reduce(recent_executions, {0, 0, MapSet.new(), %{}}, fn exec,
+                                                                   {tot, succ, ids, times} ->
         new_succ = if exec.success, do: succ + 1, else: succ
 
-        {new_t_sum, new_t_cnt} =
+        new_times =
           if exec.execution_time_us,
-            do: {t_sum + exec.execution_time_us, t_cnt + 1},
-            else: {t_sum, t_cnt}
+            do: Map.put_new(times, exec.request_id || {:row, exec.id}, exec.execution_time_us),
+            else: times
 
-        {tot + 1, new_succ, new_t_sum, new_t_cnt, MapSet.put(ids, exec.routing_rule_id)}
+        {tot + 1, new_succ, MapSet.put(ids, exec.routing_rule_id), new_times}
       end)
 
-    avg_time = if time_count > 0, do: time_sum / time_count, else: 0.0
+    avg_time =
+      case map_size(times_by_request) do
+        0 -> 0.0
+        count -> times_by_request |> Map.values() |> Enum.sum() |> Kernel./(count)
+      end
 
     stats = %{
       total_executions: total,

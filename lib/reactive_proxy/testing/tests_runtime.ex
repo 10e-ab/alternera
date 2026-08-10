@@ -95,31 +95,49 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     GenServer.call(__MODULE__, {:get_module_for_version, tenant_id, test_type, version}, 30_000)
   end
 
-  @doc """
-  Checks if a compiled module should be used for a tenant and test type.
-
-  Returns true if:
-  1. compiled_enabled is true for the tenant
-  2. An active version is set for the test type
-  3. The module is loaded
-
-  Returns false otherwise (use interpreted tests).
-  """
-  @spec should_use_compiled?(binary(), atom()) :: boolean()
-  def should_use_compiled?(tenant_id, test_type) do
-    case TestsStorage.compiled_enabled?(tenant_id) do
-      {:ok, true} ->
-        case TestsStorage.get_active_version_by_type(tenant_id, test_type) do
-          {:ok, version} when not is_nil(version) ->
-            get_active_module(tenant_id, test_type) != nil
-
-          _ ->
-            false
+  # THE request-path resolver.
+  #
+  # The STORED active version is authoritative, never the in-memory map:
+  #
+  #   * compiled modules live only in memory, so after a restart the map is
+  #     empty and the tenant silently dropped to interpreted matching;
+  #   * conversely the map outlives a change — switching to "None
+  #     (interpreted)" or to a different version left the previously loaded
+  #     module in place, so traffic kept being served by it.
+  #
+  # The version read is ETS-cached (and invalidated on activation), so the
+  # warm path is a cache hit plus a map hit in the runtime.
+  defp active_module(tenant_id, test_type) do
+    case TestsStorage.get_active_version_by_type(tenant_id, test_type) do
+      {:ok, version} when is_integer(version) ->
+        case ensure_active_module(tenant_id, test_type, version) do
+          nil -> nil
+          module_name -> {module_name, version}
         end
 
+      # No active version => the tenant chose interpreted; ignore anything
+      # still loaded in memory.
       _ ->
-        false
+        nil
     end
+  end
+
+  @doc """
+  Returns the active compiled module for a tenant/test type, loading it from
+  stored bytecode if it is not in memory yet. Returns nil when there is no
+  usable module.
+
+  A failed load is remembered so a broken or missing version cannot turn
+  every request into a database read; the memo is cleared whenever that
+  tenant/type is (re)loaded or activated.
+  """
+  @spec ensure_active_module(binary(), atom(), integer()) :: atom() | nil
+  def ensure_active_module(tenant_id, test_type, version) do
+    GenServer.call(__MODULE__, {:ensure_active_module, tenant_id, test_type, version})
+  catch
+    :exit, reason ->
+      Logger.warning("[TestsRuntime] ensure_active_module failed: #{inspect(reason)}")
+      nil
   end
 
   @doc """
@@ -150,19 +168,19 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
         # User wants a specific compiled version
         case get_module_for_version(tenant_id, :mock, version) do
           nil -> {:fallback, :interpreted}
-          module_name -> execute_compiled_match(tenant_id, module_name, :mock, request)
+          module_name -> execute_compiled_match(tenant_id, module_name, :mock, request, version)
         end
 
       nil ->
         # No override — use tenant default (current behavior)
         case TestsStorage.compiled_enabled?(tenant_id) do
           {:ok, true} ->
-            case get_active_module(tenant_id, :mock) do
+            case active_module(tenant_id, :mock) do
               nil ->
                 {:fallback, :interpreted}
 
-              module_name ->
-                execute_compiled_match(tenant_id, module_name, :mock, request)
+              {module_name, version} ->
+                execute_compiled_match(tenant_id, module_name, :mock, request, version)
             end
 
           _ ->
@@ -189,18 +207,18 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
       version when is_integer(version) ->
         case get_module_for_version(tenant_id, :spy, version) do
           nil -> {:fallback, :interpreted}
-          module_name -> execute_compiled_match(tenant_id, module_name, :spy, request)
+          module_name -> execute_compiled_match(tenant_id, module_name, :spy, request, version)
         end
 
       nil ->
         case TestsStorage.compiled_enabled?(tenant_id) do
           {:ok, true} ->
-            case get_active_module(tenant_id, :spy) do
+            case active_module(tenant_id, :spy) do
               nil ->
                 {:fallback, :interpreted}
 
-              module_name ->
-                execute_compiled_match(tenant_id, module_name, :spy, request)
+              {module_name, version} ->
+                execute_compiled_match(tenant_id, module_name, :spy, request, version)
             end
 
           _ ->
@@ -357,7 +375,10 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     # Track loaded modules: %{tenant_id => %{mock: %{version => module}, spy: %{version => module}}}
     state = %{
       loaded_modules: %{},
-      active_modules: %{}
+      active_modules: %{},
+      # {tenant_id, test_type, version} triples whose bytecode could not be
+      # loaded, so a broken version doesn't cause a DB read per request.
+      failed_loads: MapSet.new()
     }
 
     Logger.info("Test runtime manager started with ETS enabled state tracking")
@@ -437,6 +458,41 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   end
 
   @impl GenServer
+  def handle_call({:ensure_active_module, tenant_id, test_type, version}, _from, state) do
+    tenant_active = Map.get(state.active_modules, tenant_id, %{})
+    expected = TestsCompiler.module_name_for_tenant(tenant_id, version, test_type)
+
+    # Match on the module for THIS version: after switching versions the map
+    # still holds the previous one, which would otherwise keep serving.
+    case Map.get(tenant_active, test_type) do
+      ^expected ->
+        {:reply, expected, state}
+
+      _ ->
+        load_key = {tenant_id, test_type, version}
+
+        if MapSet.member?(state.failed_loads, load_key) do
+          # Already tried and failed for this exact version — don't retry on
+          # every request. Cleared by a successful load or an activation.
+          {:reply, nil, state}
+        else
+          case do_load_module(tenant_id, test_type, version, expected, false, state) do
+            {:ok, new_state} ->
+              {:reply, expected, forget_failed_load(new_state, load_key)}
+
+            {:error, reason} ->
+              Logger.warning(
+                "[TestsRuntime] Could not load active #{test_type} module for tenant " <>
+                  "#{tenant_id} version #{version}: #{inspect(reason)} — using interpreted"
+              )
+
+              {:reply, nil, remember_failed_load(state, load_key)}
+          end
+        end
+    end
+  end
+
+  @impl GenServer
   def handle_call({:get_active_module, tenant_id, test_type}, _from, state) do
     tenant_active = Map.get(state.active_modules, tenant_id, %{})
     module_name = Map.get(tenant_active, test_type)
@@ -501,6 +557,23 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     end
   end
 
+  defp remember_failed_load(state, key),
+    do: %{state | failed_loads: MapSet.put(state.failed_loads, key)}
+
+  defp forget_failed_load(state, key),
+    do: %{state | failed_loads: MapSet.delete(state.failed_loads, key)}
+
+  # A successful (re)load or activation clears every remembered failure for
+  # that tenant/type, so a fixed or re-compiled version is retried at once.
+  defp forget_failed_loads_for(state, tenant_id, test_type) do
+    remaining =
+      Enum.reject(state.failed_loads, fn {t, type, _v} ->
+        t == tenant_id and type == test_type
+      end)
+
+    %{state | failed_loads: MapSet.new(remaining)}
+  end
+
   defp do_load_module(tenant_id, test_type, version, module_name, force, state) do
     # Check if module is already loaded
     tenant_loaded = Map.get(state.loaded_modules, tenant_id, %{})
@@ -524,11 +597,24 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
               new_tenant_active = Map.put(tenant_active, test_type, module_name)
               new_active_modules = Map.put(state.active_modules, tenant_id, new_tenant_active)
 
-              new_state = %{
-                state
-                | loaded_modules: new_loaded_modules,
-                  active_modules: new_active_modules
-              }
+              new_state =
+                %{
+                  state
+                  | loaded_modules: new_loaded_modules,
+                    active_modules: new_active_modules
+                }
+                |> forget_failed_loads_for(tenant_id, test_type)
+
+              # Rebuild the tenant's runtime enable/disable overlay from the
+              # database. `test_enabled?/3` falls back to the flag baked in at
+              # COMPILE time whenever the ETS table has no entry, and the table
+              # starts empty on every boot — so without this, a test disabled
+              # through the UI toggle (which writes the DB and ETS but does not
+              # recompile) came back ENABLED after a restart and resumed serving
+              # traffic. Doing it here covers the lazy load that re-establishes
+              # a tenant's module after a restart, which is the only path that
+              # runs in that scenario.
+              do_sync_enabled_state(tenant_id)
 
               Logger.info(
                 "Successfully loaded #{test_type} module #{module_name} for tenant #{tenant_id} version #{version}"
@@ -587,10 +673,12 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   # Test/diagnostic entry point: run a specific loaded module against a
   # request through the exact production extraction + dispatch path.
   def match_against_module(module_name, test_type, tenant_id, request) do
-    execute_compiled_match(tenant_id, module_name, test_type, request)
+    execute_compiled_match(tenant_id, module_name, test_type, request, nil)
   end
 
-  defp execute_compiled_match(tenant_id, module_name, test_type, request) do
+  # `version` is carried so the recorded execution can say WHICH compiled
+  # version served the match (nil for the diagnostic entry point above).
+  defp execute_compiled_match(tenant_id, module_name, test_type, request, version) do
     {method, path, host, headers, query_params, body, scheme} =
       extract_request_components(request)
 
@@ -614,7 +702,7 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
 
       module_name
       |> apply(function_name, args)
-      |> handle_match_result(tenant_id, test_type)
+      |> handle_match_result(tenant_id, test_type, version, overlay_check?(module_name))
     end
   rescue
     error ->
@@ -635,31 +723,63 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   # by the compiler reject exactly the requests the ConditionEvaluator would:
   # the path handles legacy :uri requests, and query params come from
   # query_string (the only source interpreted query conditions consult).
+  # Headers call the same `HttpUtils.normalize_headers/1` the ConditionEvaluator
+  # does rather than a local copy — the equivalence is the invariant compiled
+  # matching rests on, so it must not depend on two implementations agreeing.
   defp extract_request_components(request) do
     method = String.upcase(to_string(request[:method] || ""))
     path = ConditionEvaluator.extract_path_from_request(request)
     host = HttpUtils.get_host_from_request(request)
-    headers = normalize_header_keys(request[:headers] || %{})
+    headers = HttpUtils.normalize_headers(request[:headers] || %{})
     query_params = HttpUtils.parse_query_string(request[:query_string] || "")
     body = request[:body] || request[:request_body]
     scheme = to_string(request[:scheme] || "https")
     {method, path, host, headers, query_params, body, scheme}
   end
 
-  defp handle_match_result({:match, data, match_info}, tenant_id, test_type) when is_map(data) do
+  # Whether TestsRuntime has to apply the runtime enabled-state overlay itself.
+  #
+  # Modules from the current compiler answer for themselves: with runtime
+  # toggling their clause bodies already call `test_enabled?/3`, and a static
+  # module deliberately emits no check at all — applying one here would make a
+  # UI toggle take effect immediately against a static version, which is the
+  # opposite of what that mode, its docs and its UI warning promise.
+  #
+  # Modules compiled before `runtime_toggling?/0` existed baked only the
+  # `enabled` flag into their data and relied on this wrapper for the overlay,
+  # so they keep getting it.
+  defp overlay_check?(module_name) do
+    not function_exported?(module_name, :runtime_toggling?, 0)
+  end
+
+  defp handle_match_result({:match, data, match_info}, tenant_id, test_type, version, overlay?)
+       when is_map(data) do
     test_id = data[:id]
     compile_time_enabled = Map.get(data, :enabled, true)
-    runtime_enabled = test_enabled?(tenant_id, test_id, compile_time_enabled)
+
+    runtime_enabled =
+      if overlay?, do: test_enabled?(tenant_id, test_id, compile_time_enabled), else: true
 
     if runtime_enabled do
-      {:ok, data, Map.put(match_info, :test_type, test_type)}
+      match_info =
+        match_info
+        |> Map.put(:test_type, test_type)
+        |> maybe_put_version(version)
+
+      {:ok, data, match_info}
     else
       Logger.debug("Compiled #{test_type} matched test #{test_id} but it is disabled")
       {:error, :no_match}
     end
   end
 
-  defp handle_match_result(nil, _tenant_id, _test_type), do: {:error, :no_match}
+  defp handle_match_result(nil, _tenant_id, _test_type, _version, _overlay?),
+    do: {:error, :no_match}
+
+  defp maybe_put_version(match_info, version) when is_integer(version),
+    do: Map.put(match_info, :version, version)
+
+  defp maybe_put_version(match_info, _version), do: match_info
 
   defp log_match_error(:rescue, test_type, tenant_id, error) do
     Logger.error(
@@ -723,16 +843,4 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
         )
     end
   end
-
-  # Normalizes header keys to lowercase for consistent matching.
-  # This allows the compiler to generate case-insensitive header conditions.
-  defp normalize_header_keys(headers) when is_map(headers) do
-    Map.new(headers, fn {key, value} -> {String.downcase(to_string(key)), value} end)
-  end
-
-  defp normalize_header_keys(headers) when is_list(headers) do
-    Map.new(headers, fn {key, value} -> {String.downcase(to_string(key)), value} end)
-  end
-
-  defp normalize_header_keys(_), do: %{}
 end

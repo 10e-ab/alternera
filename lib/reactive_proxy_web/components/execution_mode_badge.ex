@@ -1,0 +1,58 @@
+defmodule ReactiveProxyWeb.Components.ExecutionModeBadge do
+  @moduledoc """
+  Which engine matched an execution: compiled or interpreted.
+
+  Rule executions and test executions each had their own copy of this badge,
+  and the copies had already drifted — same icons and wording, different
+  dark-mode shades. They render side by side in the monitor's exchange detail,
+  so drift is visible. One component, one look; the only thing that varies is
+  whether the tooltip says "rule" or "test".
+
+  Green = compiled, blue = interpreted, matching the monitor's Rules badge.
+  """
+
+  use Phoenix.Component
+
+  import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
+
+  @doc """
+  Renders the badge, or a dash for executions recorded before the mode was
+  captured — a real state, not missing data, so it is shown rather than
+  guessed at.
+  """
+  attr :mode, :atom, default: nil
+  attr :version, :integer, default: nil
+
+  attr :subject, :string,
+    default: "rule",
+    doc: ~s(what was matched — "rule" or "test" — used in the tooltip)
+
+  def execution_mode_badge(assigns) do
+    ~H"""
+    <span
+      :if={@mode}
+      class={[
+        "inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-full",
+        @mode == :compiled &&
+          "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400",
+        @mode == :interpreted &&
+          "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
+      ]}
+      title={
+        if @mode == :compiled,
+          do: "Matched by the tenant's compiled #{@subject} module",
+          else: "Matched by the interpreted matcher"
+      }
+    >
+      <.icon name={if @mode == :compiled, do: "hero-bolt", else: "hero-cog-8-tooth"} class="w-3 h-3" />
+      {@mode |> to_string() |> String.capitalize()}
+      <span :if={@version} class="opacity-75">
+        &nbsp;v{@version}
+      </span>
+    </span>
+    <span :if={!@mode} class="text-xs text-gray-400" title="Recorded before the mode was captured">
+      -
+    </span>
+    """
+  end
+end

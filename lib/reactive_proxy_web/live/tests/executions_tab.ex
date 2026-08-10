@@ -7,10 +7,12 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   use ReactiveProxyWeb, :live_component
   require Logger
   require Ash.Query
+  import ReactiveProxyWeb.Components.ExecutionModeBadge
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.{DatetimeHelpers, FormatHelpers}
   alias ReactiveProxyWeb.Tests.AssertionHelpers
@@ -739,6 +741,48 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
   # Public helper functions for template
 
+  @doc """
+  Which engine matched this execution: `:compiled`, `:interpreted`, or nil
+  for rows recorded before the mode was captured.
+
+  Stored inside `matched_conditions` (a plain map attribute, so no migration
+  was needed); JSONB round-trips atom keys and values to strings.
+  """
+  def execution_evaluation_mode(execution) do
+    case Map.get(execution, :matched_conditions) do
+      %{} = matched ->
+        case Map.get(matched, :evaluation_mode) || Map.get(matched, "evaluation_mode") do
+          mode when mode in [:compiled, "compiled"] -> :compiled
+          mode when mode in [:interpreted, "interpreted"] -> :interpreted
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc """
+  The compiled test version that served this execution, or nil.
+
+  Recorded per execution because the active version changes over time — an
+  old row must keep saying which version actually ran, not whichever is
+  active now.
+  """
+  def execution_compiled_version(execution) do
+    case Map.get(execution, :matched_conditions) do
+      %{} = matched ->
+        value =
+          Map.get(matched, :compiled_tests_version) ||
+            Map.get(matched, "compiled_tests_version")
+
+        if is_integer(value), do: value
+
+      _ ->
+        nil
+    end
+  end
+
   def result_badge_class(:success),
     do: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
 
@@ -763,6 +807,54 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     do: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
 
   def type_badge_class(_), do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-400"
+
+  @doc """
+  Display name for an execution.
+
+  `test_name` is `expr(test.name)` through the relationship, so it is nil
+  whenever the test has been deleted — which a COMPILED module makes routine,
+  since it keeps serving a test that is gone from the DB. Falls back to the
+  name snapshotted at execution time before giving up.
+  """
+  def execution_test_name(execution) do
+    snapshot =
+      case Map.get(execution, :matched_conditions) do
+        %{} = matched -> Map.get(matched, :test_name) || Map.get(matched, "test_name")
+        _ -> nil
+      end
+
+    cond do
+      is_binary(Map.get(execution, :test_name)) -> Map.get(execution, :test_name)
+      is_binary(snapshot) and snapshot != "" -> snapshot
+      true -> "Unknown"
+    end
+  end
+
+  @doc """
+  The mock response delay actually slept, in microseconds, or nil.
+
+  Deliberately NOT part of `execution_total_duration_us/1`: a configured
+  delay is waiting the user asked for, not proxy cost, and it used to sit
+  inside the recorded execution time where it dwarfed everything else.
+  """
+  defdelegate execution_response_delay_us(execution),
+    to: TestExecutionComponents,
+    as: :response_delay_us
+
+  @doc """
+  Total cost of an execution: matching + execution.
+
+  The table shows this rather than the execution slice alone, so the column
+  reflects what the request actually paid — matching can dominate (a cold
+  compiled-module load, say) and used to be invisible here. The expanded row
+  keeps the two apart under Timing.
+
+  nil only when neither part was recorded; a missing half counts as 0, since
+  executions written before matching was measured stored 0 anyway.
+  """
+  defdelegate execution_total_duration_us(execution),
+    to: TestExecutionComponents,
+    as: :total_duration_us
 
   def format_duration(nil), do: "-"
   def format_duration(us) when us < 1000, do: "#{us}µs"

@@ -1,4 +1,9 @@
 # TODO List
+- [ ] Decide the fate of the rule evaluation-mode cache TTL (`@eval_mode_cache_ttl_ms`, 5 min, `RoutingRules.RuleEvaluator`)
+  - Now: every write path that can change the mode refreshes the cache (`refresh_eval_mode_cache/1` from the primary `:update` + `:set_active_version` after_transaction hooks, and `Storage.update_compilation_status/2`), so on a SINGLE instance the TTL no longer protects correctness — it only guarantees a periodic compilation-status DB read lands on a request (the recurring ms spike in the monitor's Rules badge).
+  - But: the cache is per-node and invalidation is a local `:ets.delete`, so the TTL is currently the ONLY way a second instance notices an activation. PubSub can't replace it while clustering is off.
+  - Options: (a) single-instance — raise the TTL a lot or drop it; (b) multi-instance — keep a TTL as a backstop but refresh in the background (periodic task / serve-stale-while-revalidating) so it never lands on a request; (c) proper fix — cross-instance invalidation (PubSub once clustered, or poll the status row's `updated_at`), then the TTL becomes a true safety net and can be long.
+  - Decide by deployment shape first; (a) is a one-line constant, (b)/(c) are real work.
 - [ ] Do we have FK for connection table and exchange tables, if so can we have different retention times
 - [-] Add support for partition by day and by month
   - [ ] Test day partitioning
