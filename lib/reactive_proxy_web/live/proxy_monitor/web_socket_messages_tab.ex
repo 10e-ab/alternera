@@ -599,13 +599,68 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     end
   end
 
+  # Must cover every filter the tab offers, or live messages bypass filters
+  # the loaded table applies (see load_ws_messages/filter_by_*). New filter =
+  # new clause here.
   defp message_passes_filters?(message, filters) do
-    direction_match = message_direction_matches?(message, filters["direction"])
-    type_match = message_type_matches?(message, filters["message_type"])
-    session_match = message_session_matches?(message, filters["session_id"])
-
-    direction_match and type_match and session_match
+    message_direction_matches?(message, filters["direction"]) and
+      message_type_matches?(message, filters["message_type"]) and
+      message_session_matches?(message, filters["session_id"]) and
+      message_url_matches?(message, filters["url"]) and
+      message_payload_matches?(message, filters["payload"]) and
+      message_size_matches?(message, filters["size_min"], :>=) and
+      message_size_matches?(message, filters["size_max"], :<=)
   end
+
+  defp message_url_matches?(_message, nil), do: true
+  defp message_url_matches?(_message, ""), do: true
+
+  defp message_url_matches?(message, url_filter) do
+    # Mirrors the query's `ilike(session.upstream_url, ...)` OR-terms.
+    contains_any_term?(message_session_url(message), url_filter)
+  end
+
+  defp message_session_url(%{session: %{upstream_url: url}}) when is_binary(url), do: url
+  defp message_session_url(%{_cached_session_url: url}) when is_binary(url), do: url
+  defp message_session_url(_message), do: ""
+
+  defp message_payload_matches?(_message, nil), do: true
+  defp message_payload_matches?(_message, ""), do: true
+
+  defp message_payload_matches?(message, payload_filter) do
+    # The query matches payload_text OR payload_preview, but a broadcast
+    # carries only the preview — a hit that occurs beyond the preview cutoff
+    # is therefore not visible until the next load. Filtering on what we have
+    # is still far closer to the query than admitting everything.
+    contains_any_term?(Map.get(message, :payload_preview) || "", payload_filter)
+  end
+
+  defp contains_any_term?(value, filter) do
+    downcased = String.downcase(value)
+
+    case QueryBuilder.parse_or_terms(filter) do
+      [] -> true
+      terms -> Enum.any?(terms, &String.contains?(downcased, String.downcase(&1)))
+    end
+  end
+
+  defp message_size_matches?(_message, nil, _default_op), do: true
+  defp message_size_matches?(_message, "", _default_op), do: true
+
+  defp message_size_matches?(message, size_filter, default_op) do
+    case parse_size_filter(size_filter, default_op) do
+      {:ok, op, bytes} -> compare_size(Map.get(message, :payload_size), op, bytes)
+      # An unparseable size is ignored by the query too
+      :error -> true
+    end
+  end
+
+  defp compare_size(nil, _op, _bytes), do: false
+  defp compare_size(size, :>=, bytes), do: size >= bytes
+  defp compare_size(size, :>, bytes), do: size > bytes
+  defp compare_size(size, :<=, bytes), do: size <= bytes
+  defp compare_size(size, :<, bytes), do: size < bytes
+  defp compare_size(size, :==, bytes), do: size == bytes
 
   defp message_direction_matches?(_message, "all"), do: true
   defp message_direction_matches?(_message, nil), do: true
