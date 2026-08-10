@@ -5194,7 +5194,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       assertion_results: Map.get(spy_result, :assertion_results),
       evaluation_duration: Map.get(spy_result, :evaluation_duration_us, 0),
       request_snapshot: Map.get(spy_info, :request_snapshot),
-      response_snapshot: %{}
+      response_snapshot: %{},
+      # Match context stamped by TestExecutor — the recorder writes these onto
+      # the execution row; dropping them here would silently lose the mode.
+      evaluation_mode: Map.get(spy_info, :evaluation_mode),
+      compiled_tests_version: Map.get(spy_info, :compiled_tests_version),
+      matching_duration_us: Map.get(spy_info, :matching_duration_us)
     }
   end
 

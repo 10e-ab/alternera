@@ -1860,12 +1860,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           http_exchange_id: exchange_id,
           scenario_execution_id: scenario_execution_id,
           match_type: :conditions,
-          matched_conditions: %{},
+          # Which ENGINE matched (compiled vs interpreted) + the compiled
+          # version, threaded from TestExecutor via spy_test_info. Stored in
+          # this existing map attribute, so no migration.
+          matched_conditions: ReactiveProxy.Testing.TestExecutor.match_context_map(spy_test_info),
           execution_type: :spy,
           execution_result:
             if(spy_test_info[:assertion_status] == :success, do: :success, else: :failure),
           assertion_results: spy_test_info[:assertion_results],
-          matching_duration_us: 0,
+          matching_duration_us: spy_test_info[:matching_duration_us] || 0,
           execution_duration_us: spy_test_info[:evaluation_duration] || 0,
           request_snapshot: spy_test_info[:request_snapshot],
           response_snapshot: spy_test_info[:response_snapshot] || %{}
@@ -1877,12 +1880,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
               "[HttpExchangeRecorder] Created test execution #{execution_id} for exchange #{exchange_id}"
             )
 
-            # Broadcast execution result to LiveView
-            Phoenix.PubSub.broadcast(
-              ReactiveProxy.PubSub,
-              "tenant:#{tenant_id}:tests",
-              {:test_execution, test_id, execution_data.execution_result}
-            )
+            # Broadcast to BOTH the tests-list badge and the live Executions
+            # tab. This used to send only the PubSub badge message, so spy
+            # executions never appeared in the Executions tab until a refresh.
+            execution_data
+            |> ReactiveProxy.Testing.TestExecutionRecorder.build_execution_map(execution_id)
+            |> ReactiveProxy.Testing.TestExecutor.broadcast_execution_result(tenant_id)
 
             execution_id
 

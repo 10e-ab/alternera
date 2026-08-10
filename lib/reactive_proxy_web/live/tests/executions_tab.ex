@@ -739,6 +739,84 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
   # Public helper functions for template
 
+  @doc """
+  Which engine matched this execution: `:compiled`, `:interpreted`, or nil
+  for rows recorded before the mode was captured.
+
+  Stored inside `matched_conditions` (a plain map attribute, so no migration
+  was needed); JSONB round-trips atom keys and values to strings.
+  """
+  def execution_evaluation_mode(execution) do
+    case Map.get(execution, :matched_conditions) do
+      %{} = matched ->
+        case Map.get(matched, :evaluation_mode) || Map.get(matched, "evaluation_mode") do
+          mode when mode in [:compiled, "compiled"] -> :compiled
+          mode when mode in [:interpreted, "interpreted"] -> :interpreted
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc """
+  The compiled test version that served this execution, or nil.
+
+  Recorded per execution because the active version changes over time — an
+  old row must keep saying which version actually ran, not whichever is
+  active now.
+  """
+  def execution_compiled_version(execution) do
+    case Map.get(execution, :matched_conditions) do
+      %{} = matched ->
+        value =
+          Map.get(matched, :compiled_tests_version) ||
+            Map.get(matched, "compiled_tests_version")
+
+        if is_integer(value), do: value
+
+      _ ->
+        nil
+    end
+  end
+
+  attr :mode, :atom, default: nil
+  attr :version, :integer, default: nil
+
+  @doc """
+  Compiled/interpreted badge. Same colour language as the monitor's Rules
+  badge and the rule-executions table: green = compiled, blue = interpreted.
+  """
+  def execution_mode_badge(assigns) do
+    ~H"""
+    <span
+      :if={@mode}
+      class={[
+        "inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-full",
+        @mode == :compiled &&
+          "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400",
+        @mode == :interpreted &&
+          "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
+      ]}
+      title={
+        if @mode == :compiled,
+          do: "Matched by the tenant's compiled test module",
+          else: "Matched by the interpreted matcher"
+      }
+    >
+      <.icon name={if @mode == :compiled, do: "hero-bolt", else: "hero-cog-8-tooth"} class="w-3 h-3" />
+      {@mode |> to_string() |> String.capitalize()}
+      <span :if={@version} class="opacity-75">
+        &nbsp;v{@version}
+      </span>
+    </span>
+    <span :if={!@mode} class="text-xs text-gray-400" title="Recorded before the mode was captured">
+      -
+    </span>
+    """
+  end
+
   def result_badge_class(:success),
     do: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
 
@@ -763,6 +841,77 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     do: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
 
   def type_badge_class(_), do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-400"
+
+  @doc """
+  Display name for an execution.
+
+  `test_name` is `expr(test.name)` through the relationship, so it is nil
+  whenever the test has been deleted — which a COMPILED module makes routine,
+  since it keeps serving a test that is gone from the DB. Falls back to the
+  name snapshotted at execution time before giving up.
+  """
+  def execution_test_name(execution) do
+    snapshot =
+      case Map.get(execution, :matched_conditions) do
+        %{} = matched -> Map.get(matched, :test_name) || Map.get(matched, "test_name")
+        _ -> nil
+      end
+
+    cond do
+      is_binary(Map.get(execution, :test_name)) -> Map.get(execution, :test_name)
+      is_binary(snapshot) and snapshot != "" -> snapshot
+      true -> "Unknown"
+    end
+  end
+
+  @doc """
+  The mock response delay actually slept, in microseconds, or nil.
+
+  Deliberately NOT part of `execution_total_duration_us/1`: a configured
+  delay is waiting the user asked for, not proxy cost, and it used to sit
+  inside the recorded execution time where it dwarfed everything else.
+  """
+  def execution_response_delay_us(execution) do
+    case Map.get(execution, :matched_conditions) do
+      %{} = matched ->
+        us = Map.get(matched, :response_delay_us) || Map.get(matched, "response_delay_us")
+
+        cond do
+          is_integer(us) and us > 0 ->
+            us
+
+          true ->
+            # Executions recorded before the sleep was measured only have the
+            # configured value; ms → µs so the display is consistent.
+            ms = Map.get(matched, :response_delay_ms) || Map.get(matched, "response_delay_ms")
+            if is_integer(ms) and ms > 0, do: ms * 1000
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc """
+  Total cost of an execution: matching + execution.
+
+  The table shows this rather than the execution slice alone, so the column
+  reflects what the request actually paid — matching can dominate (a cold
+  compiled-module load, say) and used to be invisible here. The expanded row
+  keeps the two apart under Timing.
+
+  nil only when neither part was recorded; a missing half counts as 0, since
+  executions written before matching was measured stored 0 anyway.
+  """
+  def execution_total_duration_us(execution) do
+    matching = Map.get(execution, :matching_duration_us)
+    executing = Map.get(execution, :execution_duration_us)
+
+    case {matching, executing} do
+      {nil, nil} -> nil
+      {m, e} -> (m || 0) + (e || 0)
+    end
+  end
 
   def format_duration(nil), do: "-"
   def format_duration(us) when us < 1000, do: "#{us}µs"
