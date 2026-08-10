@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
 
   use ReactiveProxyWeb.Components.MishkaComponents
   import ReactiveProxyWeb.ReactiveButton
+  import ReactiveProxyWeb.Components.ExecutionModeBadge
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
   import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [method_badge: 1]
@@ -451,6 +452,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
           <.execution_mode_badge
             mode={execution_evaluation_mode(execution)}
             version={execution_compiled_version(execution)}
+            subject="rule"
           />
         </:col>
         <:col :let={execution} label="Duration" class="hidden md:block w-32">
@@ -631,6 +633,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
               <.execution_mode_badge
                 mode={execution_evaluation_mode(@execution)}
                 version={execution_compiled_version(@execution)}
+                subject="rule"
               />
             </div>
           </.details_field>
@@ -923,41 +926,6 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
       %{} = applied -> Map.get(applied, key) || Map.get(applied, to_string(key))
       _ -> nil
     end
-  end
-
-  attr :mode, :atom, default: nil
-  attr :version, :integer, default: nil
-
-  defp execution_mode_badge(assigns) do
-    ~H"""
-    <span
-      :if={@mode}
-      class={[
-        "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium",
-        @mode == :compiled &&
-          "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
-        @mode == :interpreted &&
-          "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
-      ]}
-      title={
-        if @mode == :compiled,
-          do: "Matched by the tenant's compiled rule module",
-          else: "Matched by the interpreted matcher"
-      }
-    >
-      <.icon
-        name={if @mode == :compiled, do: "hero-bolt", else: "hero-cog-8-tooth"}
-        class="w-3 h-3"
-      />
-      {@mode |> to_string() |> String.capitalize()}
-      <span :if={@version} class="opacity-75">
-        &nbsp;v{@version}
-      </span>
-    </span>
-    <span :if={!@mode} class="text-gray-400 text-xs" title="Recorded before the mode was captured">
-      -
-    </span>
-    """
   end
 
   defp build_edit_link(base_path, nil), do: base_path
