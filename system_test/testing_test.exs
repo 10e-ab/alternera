@@ -434,7 +434,7 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
 
       start_time = System.monotonic_time(:millisecond)
 
-      {response, _test_id} =
+      {response, test_id} =
         SystemTestHelper.make_proxy_request(to: TestServer.url("/slow"))
 
       elapsed = System.monotonic_time(:millisecond) - start_time
@@ -443,6 +443,24 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       # Response should have taken at least the delay time
       assert elapsed >= delay_ms,
              "Expected at least #{delay_ms}ms delay, but only took #{elapsed}ms"
+
+      # ...and the recorded exchange must say so too. The delay is slept inside
+      # TestExecutor before the mock path starts its recording, so a recorder
+      # that stamped its own clock dated the row after the sleep and reported
+      # only the sub-millisecond tail: a 200ms mock was recorded as ~900µs and
+      # looked instant in the monitor while the client waited a fifth of a
+      # second.
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+
+      assert exchange.response_time_us >= delay_ms * 1000,
+             "Exchange recorded #{exchange.response_time_us}µs for a #{delay_ms}ms mock"
+
+      # The row must span the wait as well — requested_at was stamped late by
+      # the same bug, so the exchange claimed a ~1ms life.
+      span_us = DateTime.diff(exchange.responded_at, exchange.requested_at, :microsecond)
+
+      assert span_us >= delay_ms * 1000,
+             "Exchange spanned #{span_us}µs, so requested_at was stamped after the delay"
 
       delete_test(tenant.id, mock.id, api_key)
     end

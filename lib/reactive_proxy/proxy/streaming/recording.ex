@@ -138,7 +138,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
   @doc """
   Initialize an accumulator. Stamps `started_at` (wall) and
-  `started_mono` (monotonic) at call time.
+  `started_mono` (monotonic) at call time unless the caller supplies them.
+
+  Pass `:started_at` / `:started_mono` when work that belongs to the exchange
+  already happened before this call. The mock path is why they exist: a mock's
+  configured response delay is slept inside `TestExecutor.execute/2`, which
+  runs BEFORE the recording starts, so anchoring at call time stamped
+  `requested_at` ~200ms after the client actually sent the request and reported
+  `response_time_us` as the sub-millisecond tail — a 200ms mock looked instant
+  in the monitor. Both values are per-request, so they cannot be recovered
+  later; the codec has to hand them over.
 
   Opts:
     * `:request_headers` — decoded request headers (incl. pseudo-headers).
@@ -168,8 +177,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   @spec start_stream(keyword()) :: Accumulator.t()
   def start_stream(opts \\ []) do
     %Accumulator{
-      started_at: DateTime.utc_now(),
-      started_mono: System.monotonic_time(:microsecond),
+      started_at: Keyword.get(opts, :started_at) || DateTime.utc_now(),
+      started_mono: Keyword.get(opts, :started_mono) || System.monotonic_time(:microsecond),
       request_headers: Keyword.get(opts, :request_headers, []),
       request_url: Keyword.get(opts, :request_url) || Keyword.get(opts, :url),
       record_id: Keyword.get(opts, :record_id),

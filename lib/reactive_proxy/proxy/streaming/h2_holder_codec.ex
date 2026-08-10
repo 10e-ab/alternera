@@ -799,21 +799,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp do_dispatch_new_stream(state, sid, decoded, end_stream?) do
+    # When the proxy had this stream's request. A mock's response delay is
+    # slept inside `run_test_executor/4` below, so a recording that stamps its
+    # own clock would date the exchange after the sleep and report only the
+    # tail — the client's wait would vanish from the row.
+    arrival = {DateTime.utc_now(), System.monotonic_time(:microsecond)}
+
     # T010: routing-rule engine first. The engine may mutate headers,
     # synthesize a mock, or pass through. On mutation we continue with
     # the rewritten headers (used both for TestExecutor matching and
     # for upstream forwarding). On mock we serve directly.
     case run_rule_engine(state, decoded) do
       {:mock, mock, rule_meta} ->
-        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded)
+        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded, arrival)
         serve_mock_stream(state, sid, decoded, response_to_mock_payload(mock), end_stream?)
 
       {:transformed, new_decoded, rule_meta} ->
-        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded)
+        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded, arrival)
         dispatch_after_rules(state, sid, new_decoded, end_stream?)
 
       {:unchanged, rule_meta} ->
-        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded)
+        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded, arrival)
         dispatch_after_rules(state, sid, decoded, end_stream?)
     end
   end
@@ -932,11 +938,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # routing-rule engine could rewrite the `:authority`/`:scheme`/`:path`
   # pseudo-headers. Recording and auto-mock use it so the exchange + generated
   # mock reflect what the CLIENT requested, not the rewritten upstream target.
-  defp stash_pending_rule_meta(state, sid, rule_meta, spy_info, original_decoded) do
+  defp stash_pending_rule_meta(
+         state,
+         sid,
+         rule_meta,
+         spy_info,
+         original_decoded,
+         arrival
+       ) do
+    {arrived_at, arrived_mono} = arrival
+
     entry = %{
       rule_meta: rule_meta || empty_rule_meta(),
       spy_info: spy_info,
-      original_decoded: original_decoded
+      original_decoded: original_decoded,
+      arrived_at: arrived_at,
+      arrived_mono: arrived_mono
     }
 
     %{state | pending_rule_meta: Map.put(state.pending_rule_meta, sid, entry)}
@@ -1002,7 +1019,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp empty_pending_meta do
-    %{rule_meta: empty_rule_meta(), spy_info: nil, original_decoded: nil}
+    %{
+      rule_meta: empty_rule_meta(),
+      spy_info: nil,
+      original_decoded: nil,
+      arrived_at: nil,
+      arrived_mono: nil
+    }
   end
 
   ## ── Phase B body-matcher dispatch (T011) ──────────────────────────────
@@ -2062,6 +2085,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         %{rule_meta: rule_meta, spy_info: spy_info, original_decoded: original_decoded} =
           pending_meta_for(state, sid)
 
+        %{arrived_at: arrived_at, arrived_mono: arrived_mono} = pending_meta_for(state, sid)
+
         recorded_headers = restore_original_pseudos(request_headers, original_decoded)
 
         url =
@@ -2080,6 +2105,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         rec =
           Recording.start_stream(
             request_headers: recorded_headers,
+            # Anchor to arrival: the mock's delay was slept before this ran.
+            started_at: arrived_at,
+            started_mono: arrived_mono,
             record_id: record_id,
             url: url,
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
