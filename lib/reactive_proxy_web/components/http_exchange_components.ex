@@ -18,7 +18,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
-  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias ReactiveProxyWeb.Components.TestExecutionComponents
   # Import all Mishka components including icon and badge
   use ReactiveProxyWeb.Components.MishkaComponents
   # Import details view components
@@ -2059,14 +2059,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 </div>
               <% end %>
 
-              <%!-- Execution Timing --%>
-              <%= if @test_execution.execution_duration_us do %>
-                <div class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                  Evaluation time: {FormatHelpers.format_duration_us(
-                    @test_execution.execution_duration_us
-                  )}
-                </div>
-              <% end %>
+              <%!-- Execution timing. This showed the execution slice alone,
+                    labelled "Evaluation time", which hid the cost of matching
+                    — and matching can be the larger half. The parts are shown
+                    with the total, mirroring the rule engine line above. --%>
+              <TestExecutionComponents.timing_line execution={@test_execution} />
             </div>
           <% end %>
 

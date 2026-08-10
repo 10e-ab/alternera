@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxy.Testing.TestsStorage
   alias ReactiveProxy.Workers.TestStalenessChecker
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
+  alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.Tests.AssertionHelpers
 
   @page_size 20
@@ -1029,6 +1030,61 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         Logger.error("[TestsListTab] Failed to load execution #{execution_id}: #{inspect(error)}")
         {:noreply, socket}
     end
+  end
+
+  # Body-display controls (Prettify / Raw / nested JSON) for the execution
+  # details modal, targeted here by the shared `body_display` markup. Without
+  # these clauses the buttons raise: the component always targets its caller.
+  # The content is the execution's stored response snapshot, already in
+  # assigns, so nothing is reloaded.
+  def handle_event("prettify_body", params, socket) do
+    payload =
+      case execution_response_body(socket) do
+        nil ->
+          %{"body_id" => body_id_param(params), "is_prettified" => true}
+
+        body ->
+          %{
+            "body_id" => body_id_param(params),
+            "is_prettified" => true,
+            "has_nested" => json_has_nested?(body)
+          }
+      end
+
+    {:noreply, push_event(socket, "update_body_display", payload)}
+  end
+
+  def handle_event("show_raw_body", params, socket) do
+    {:noreply,
+     push_event(socket, "update_body_display", %{
+       "body_id" => body_id_param(params),
+       "is_prettified" => false
+     })}
+  end
+
+  def handle_event("expand_nested_json", params, socket) do
+    socket =
+      with body when is_binary(body) <- execution_response_body(socket),
+           {:ok, expanded} <- JsonFormatter.prettify_json_with_nested(body, true) do
+        push_event(socket, "update_body_display", %{
+          "body_id" => body_id_param(params),
+          "content" => expanded,
+          "is_expanded" => true,
+          "is_prettified" => true
+        })
+      else
+        _ -> socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("collapse_nested_json", params, socket) do
+    {:noreply,
+     push_event(socket, "update_body_display", %{
+       "body_id" => body_id_param(params),
+       "is_collapsed" => true
+     })}
   end
 
   def handle_event("close_execution_details", _params, socket) do
@@ -4198,6 +4254,31 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   def step_type_badge_class(_),
     do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-400"
+
+  # The body_display buttons send the id hyphenated or underscored depending
+  # on whether the markup or the JS hook rewrote them.
+  defp body_id_param(params), do: params["body_id"] || params["body-id"]
+
+  # The modal shows exactly one body: the selected execution's response.
+  defp execution_response_body(socket) do
+    case socket.assigns[:selected_execution] do
+      nil ->
+        nil
+
+      execution ->
+        case TestExecutionComponents.response_body_record(execution) do
+          %{response_text_body: body} -> body
+          _ -> nil
+        end
+    end
+  end
+
+  defp json_has_nested?(text) do
+    case Jason.decode(text) do
+      {:ok, json} -> JsonFormatter.has_nested_json?(json)
+      _ -> false
+    end
+  end
 
   defp tenant_admin?(user, tenant_id) do
     user.is_super_admin ||

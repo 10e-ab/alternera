@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.{DatetimeHelpers, FormatHelpers}
   alias ReactiveProxyWeb.Tests.AssertionHelpers
@@ -871,26 +872,9 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   delay is waiting the user asked for, not proxy cost, and it used to sit
   inside the recorded execution time where it dwarfed everything else.
   """
-  def execution_response_delay_us(execution) do
-    case Map.get(execution, :matched_conditions) do
-      %{} = matched ->
-        us = Map.get(matched, :response_delay_us) || Map.get(matched, "response_delay_us")
-
-        cond do
-          is_integer(us) and us > 0 ->
-            us
-
-          true ->
-            # Executions recorded before the sleep was measured only have the
-            # configured value; ms → µs so the display is consistent.
-            ms = Map.get(matched, :response_delay_ms) || Map.get(matched, "response_delay_ms")
-            if is_integer(ms) and ms > 0, do: ms * 1000
-        end
-
-      _ ->
-        nil
-    end
-  end
+  defdelegate execution_response_delay_us(execution),
+    to: TestExecutionComponents,
+    as: :response_delay_us
 
   @doc """
   Total cost of an execution: matching + execution.
@@ -903,15 +887,9 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   nil only when neither part was recorded; a missing half counts as 0, since
   executions written before matching was measured stored 0 anyway.
   """
-  def execution_total_duration_us(execution) do
-    matching = Map.get(execution, :matching_duration_us)
-    executing = Map.get(execution, :execution_duration_us)
-
-    case {matching, executing} do
-      {nil, nil} -> nil
-      {m, e} -> (m || 0) + (e || 0)
-    end
-  end
+  defdelegate execution_total_duration_us(execution),
+    to: TestExecutionComponents,
+    as: :total_duration_us
 
   def format_duration(nil), do: "-"
   def format_duration(us) when us < 1000, do: "#{us}µs"

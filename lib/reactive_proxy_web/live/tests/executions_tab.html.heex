@@ -329,6 +329,17 @@
                     {format_duration(execution.execution_duration_us)}
                   </dd>
                 </div>
+                <%!-- The figure the Duration column shows, so the two views
+                      can be reconciled without adding them up by hand. --%>
+                <div :if={execution_total_duration_us(execution)} class="flex justify-between">
+                  <dt class="text-gray-500 dark:text-gray-400">Total:</dt>
+                  <dd class="font-medium text-gray-900 dark:text-gray-100">
+                    {format_duration(execution_total_duration_us(execution))}
+                  </dd>
+                </div>
+                <%!-- After the total, not between the parts and their sum: the
+                      delay is not one of the addends, and sitting mid-list it
+                      read like one. --%>
                 <div
                   :if={execution_response_delay_us(execution)}
                   class="flex justify-between"
@@ -337,14 +348,6 @@
                   <dt class="text-gray-500 dark:text-gray-400">Response Delay:</dt>
                   <dd class="text-amber-600 dark:text-amber-400">
                     {format_duration(execution_response_delay_us(execution))}
-                  </dd>
-                </div>
-                <%!-- The figure the Duration column shows, so the two views
-                      can be reconciled without adding them up by hand. --%>
-                <div :if={execution_total_duration_us(execution)} class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-400">Total:</dt>
-                  <dd class="font-medium text-gray-900 dark:text-gray-100">
-                    {format_duration(execution_total_duration_us(execution))}
                   </dd>
                 </div>
                 <%= if execution.response_time_us do %>

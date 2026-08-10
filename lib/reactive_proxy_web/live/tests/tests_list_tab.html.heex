@@ -802,270 +802,302 @@
             <% end %>
           </div>
 
-          <%!-- Failure Reason --%>
-          <%= if @selected_execution.failure_reason do %>
-            <div class="bg-red-50 dark:bg-red-900/20 rounded-lg p-4">
-              <h3 class="text-sm font-semibold text-red-700 dark:text-red-400 mb-1">
-                Failure Reason
-              </h3>
-              <p class="text-sm text-red-600 dark:text-red-300">
-                {@selected_execution.failure_reason}
-              </p>
-            </div>
-          <% end %>
-
-          <%!-- Assertion Results --%>
-          <% results = @selected_execution.assertion_results
-
-          assertion_list =
-            cond do
-              is_nil(results) -> []
-              is_map(results) && is_list(results["assertions"]) -> results["assertions"]
-              is_map(results) && is_list(results[:assertions]) -> results[:assertions]
-              is_list(results) -> results
-              true -> []
-            end
-
-          summary = if is_map(results), do: results, else: nil %>
-          <%= if assertion_list != [] do %>
-            <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
-              <div class="flex items-center justify-between mb-3">
-                <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
-                  Assertion Results
+          <%!-- What happened on the left, the payload on the right: the body
+                is the tall element, and stacking it under the assertions meant
+                scrolling past everything to reach it. --%>
+          <% resp = @selected_execution.response_snapshot || %{}
+          body_record = TestExecutionComponents.response_body_record(@selected_execution)
+          has_response = map_size(resp) > 0 %>
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+            <div class={["space-y-4 min-w-0", !has_response && "lg:col-span-2"]}>
+              <%!-- Timing. Matching can dominate (a cold compiled-module load,
+                    say), so showing the parts is what makes the total
+                    explainable; this modal showed no timing at all. --%>
+              <div
+                :if={TestExecutionComponents.total_duration_us(@selected_execution)}
+                class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4"
+              >
+                <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
+                  Timing
                 </h3>
-                <%= if summary do %>
-                  <div class="flex items-center gap-3 text-xs">
-                    <span class="text-green-600 dark:text-green-400">
-                      <.icon name="hero-check-circle" class="w-4 h-4 inline" />
-                      {summary["passed_count"] || 0} passed
-                    </span>
-                    <span class="text-red-600 dark:text-red-400">
-                      <.icon name="hero-x-circle" class="w-4 h-4 inline" />
-                      {summary["failed_count"] || 0} failed
-                    </span>
-                  </div>
-                <% end %>
+                <TestExecutionComponents.timing_breakdown execution={@selected_execution} />
               </div>
-              <div class="space-y-3">
-                <%= for item <- assertion_list do %>
-                  <% passed = item["passed"] == true || item[:passed] == true %>
-                  <div class={[
-                    "p-3 rounded-lg border",
-                    if(passed,
-                      do: "bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800",
-                      else: "bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800"
-                    )
-                  ]}>
-                    <div class="flex items-center gap-2">
-                      <%= if passed do %>
-                        <.icon
-                          name="hero-check-circle"
-                          class="w-5 h-5 text-blue-600 flex-shrink-0"
-                        />
-                      <% else %>
-                        <.icon
-                          name="hero-x-circle"
-                          class="w-5 h-5 text-red-600 flex-shrink-0"
-                        />
-                      <% end %>
-                      <span class={[
-                        "font-medium",
+
+              <%!-- Failure Reason --%>
+              <%= if @selected_execution.failure_reason do %>
+                <div class="bg-red-50 dark:bg-red-900/20 rounded-lg p-4">
+                  <h3 class="text-sm font-semibold text-red-700 dark:text-red-400 mb-1">
+                    Failure Reason
+                  </h3>
+                  <p class="text-sm text-red-600 dark:text-red-300">
+                    {@selected_execution.failure_reason}
+                  </p>
+                </div>
+              <% end %>
+
+              <%!-- Assertion Results --%>
+              <% results = @selected_execution.assertion_results
+
+              assertion_list =
+                cond do
+                  is_nil(results) -> []
+                  is_map(results) && is_list(results["assertions"]) -> results["assertions"]
+                  is_map(results) && is_list(results[:assertions]) -> results[:assertions]
+                  is_list(results) -> results
+                  true -> []
+                end
+
+              summary = if is_map(results), do: results, else: nil %>
+              <%= if assertion_list != [] do %>
+                <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
+                  <div class="flex items-center justify-between mb-3">
+                    <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                      Assertion Results
+                    </h3>
+                    <%= if summary do %>
+                      <div class="flex items-center gap-3 text-xs">
+                        <span class="text-green-600 dark:text-green-400">
+                          <.icon name="hero-check-circle" class="w-4 h-4 inline" />
+                          {summary["passed_count"] || 0} passed
+                        </span>
+                        <span class="text-red-600 dark:text-red-400">
+                          <.icon name="hero-x-circle" class="w-4 h-4 inline" />
+                          {summary["failed_count"] || 0} failed
+                        </span>
+                      </div>
+                    <% end %>
+                  </div>
+                  <div class="space-y-3">
+                    <%= for item <- assertion_list do %>
+                      <% passed = item["passed"] == true || item[:passed] == true %>
+                      <div class={[
+                        "p-3 rounded-lg border",
                         if(passed,
-                          do: "text-green-800 dark:text-green-300",
-                          else: "text-red-800 dark:text-red-300"
+                          do:
+                            "bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800",
+                          else: "bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800"
                         )
                       ]}>
-                        {item["assertion_type"] || item[:assertion_type] || "Assertion"}
-                      </span>
-                      <%= if item["operator"] || item[:operator] do %>
-                        <span class="text-xs text-gray-500 dark:text-gray-400">
-                          ({item["operator"] || item[:operator]})
-                        </span>
-                      <% end %>
-                    </div>
-                    <%= if !passed do %>
-                      <% actual_val = item["actual"] || item[:actual] %>
-                      <% expected_val = item["expected"] || item[:expected] %>
-                      <% assertion_id = item["assertion_id"] || item[:assertion_id] %>
-                      <div class="ml-7 mt-2 space-y-2 text-sm">
-                        <%= if expected_val && actual_val do %>
-                          <% expected_str =
-                            if is_binary(expected_val),
-                              do: expected_val,
-                              else: Jason.encode!(expected_val)
-
-                          actual_str =
-                            if is_binary(actual_val),
-                              do: actual_val,
-                              else: Jason.encode!(actual_val)
-
-                          diff_lines = DiffHelper.compute_diff(expected_str, actual_str) %>
-                          <%= if diff_lines != [] do %>
-                            <div class="rounded-md border border-gray-200 dark:border-gray-600 overflow-hidden">
-                              <div class="px-3 py-1.5 bg-gray-100 dark:bg-gray-700 text-xs font-medium text-gray-600 dark:text-gray-300 flex items-center gap-1.5">
-                                <.icon name="hero-document-magnifying-glass" class="w-3.5 h-3.5" />
-                                Diff <span class="text-red-500 ml-auto">− expected</span>
-                                <span class="text-blue-500 ml-1">+ actual</span>
-                              </div>
-                              <pre class="font-mono text-xs leading-5 max-h-60 overflow-y-auto"><code><%= for {type, line} <- diff_lines do %><%= case type do %><% :removed -> %><span class="block bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 px-3">- {line}</span><% :added -> %><span class="block bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300 px-3">+ {line}</span><% :equal -> %><span class="block text-gray-500 dark:text-gray-400 px-3">  {line}</span><% :separator -> %><span class="block bg-blue-50 dark:bg-blue-900/20 text-blue-400 dark:text-blue-500 px-3 text-center">{line}</span><% end %><% end %></code></pre>
-                            </div>
+                        <div class="flex items-center gap-2">
+                          <%= if passed do %>
+                            <.icon
+                              name="hero-check-circle"
+                              class="w-5 h-5 text-blue-600 flex-shrink-0"
+                            />
                           <% else %>
-                            <%!-- No diff after normalization = whitespace/formatting only --%>
-                            <div class="text-xs text-amber-600 dark:text-amber-400">
-                              Content is identical — failed due to whitespace/formatting difference only.
-                            </div>
-                            <%= if assertion_id && @selected_execution.test do %>
-                              <div class="mt-1">
-                                <button
-                                  type="button"
-                                  phx-click="enable_normalize_json"
-                                  phx-target={@myself}
-                                  phx-value-assertion-id={assertion_id}
-                                  data-confirm="Enable JSON normalization on this assertion? This will ignore whitespace and key ordering differences."
-                                  class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md bg-blue-100 text-blue-800 hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:hover:bg-blue-900/50 transition-colors"
-                                >
-                                  <.icon name="hero-wrench-screwdriver" class="w-3.5 h-3.5" />
-                                  Enable JSON normalization
-                                </button>
-                              </div>
-                            <% end %>
+                            <.icon
+                              name="hero-x-circle"
+                              class="w-5 h-5 text-red-600 flex-shrink-0"
+                            />
                           <% end %>
-                        <% else %>
-                          <%= if expected_val do %>
-                            <div class="flex gap-2">
-                              <span class="text-gray-500 dark:text-gray-400 flex-shrink-0">
-                                Expected:
-                              </span>
-                              <pre class="text-gray-900 dark:text-gray-100 font-mono text-xs break-all whitespace-pre-wrap max-h-40 overflow-y-auto bg-gray-50 dark:bg-gray-800 rounded p-2 flex-1"><code>{if is_binary(expected_val), do: expected_val, else: Jason.encode!(expected_val, pretty: true)}</code></pre>
-                            </div>
-                          <% end %>
-                          <%= if actual_val do %>
-                            <div class="flex gap-2">
-                              <span class="text-gray-500 dark:text-gray-400 flex-shrink-0">
-                                Actual:
-                              </span>
-                              <pre class="text-red-700 dark:text-red-300 font-mono text-xs break-all whitespace-pre-wrap max-h-40 overflow-y-auto bg-red-50 dark:bg-red-900/20 rounded p-2 flex-1"><code>{if is_binary(actual_val), do: actual_val, else: Jason.encode!(actual_val, pretty: true)}</code></pre>
-                            </div>
-                          <% end %>
-                        <% end %>
-                        <%= if item["reason"] || item[:reason] do %>
-                          <div class="flex gap-2">
-                            <span class="text-gray-500 dark:text-gray-400 flex-shrink-0">
-                              Reason:
+                          <span class={[
+                            "font-medium",
+                            if(passed,
+                              do: "text-green-800 dark:text-green-300",
+                              else: "text-red-800 dark:text-red-300"
+                            )
+                          ]}>
+                            {item["assertion_type"] || item[:assertion_type] || "Assertion"}
+                          </span>
+                          <%= if item["operator"] || item[:operator] do %>
+                            <span class="text-xs text-gray-500 dark:text-gray-400">
+                              ({item["operator"] || item[:operator]})
                             </span>
-                            <span class="text-red-600 dark:text-red-400">
-                              {item["reason"] || item[:reason]}
-                            </span>
-                          </div>
-                        <% end %>
-                        <%!-- Update Assertion button (only when there's an actual content diff, not just formatting) --%>
-                        <% has_real_diff =
-                          if expected_val && actual_val do
-                            expected_s =
-                              if is_binary(expected_val),
-                                do: expected_val,
-                                else: Jason.encode!(expected_val)
+                          <% end %>
+                        </div>
+                        <%= if !passed do %>
+                          <% actual_val = item["actual"] || item[:actual] %>
+                          <% expected_val = item["expected"] || item[:expected] %>
+                          <% assertion_id = item["assertion_id"] || item[:assertion_id] %>
+                          <div class="ml-7 mt-2 space-y-2 text-sm">
+                            <%= if expected_val && actual_val do %>
+                              <% expected_str =
+                                if is_binary(expected_val),
+                                  do: expected_val,
+                                  else: Jason.encode!(expected_val)
 
-                            actual_s =
-                              if is_binary(actual_val),
-                                do: actual_val,
-                                else: Jason.encode!(actual_val)
-
-                            DiffHelper.compute_diff(expected_s, actual_s) != []
-                          else
-                            actual_val != nil
-                          end %>
-                        <%= if has_real_diff && assertion_id && @selected_execution.test do %>
-                          <div class="mt-2 pt-2 border-t border-red-200 dark:border-red-800">
-                            <button
-                              type="button"
-                              phx-click="update_assertion"
-                              phx-target={@myself}
-                              phx-value-assertion-id={assertion_id}
-                              phx-value-actual={
+                              actual_str =
                                 if is_binary(actual_val),
                                   do: actual_val,
                                   else: Jason.encode!(actual_val)
-                              }
-                              data-confirm="Update this assertion's expected value to match the actual value?"
-                              class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-600 dark:text-white dark:hover:bg-blue-700 transition-colors"
-                            >
-                              <.icon name="hero-arrow-path" class="w-3.5 h-3.5" />
-                              Update assertion to match actual
-                            </button>
+
+                              diff_lines = DiffHelper.compute_diff(expected_str, actual_str) %>
+                              <%= if diff_lines != [] do %>
+                                <div class="rounded-md border border-gray-200 dark:border-gray-600 overflow-hidden">
+                                  <div class="px-3 py-1.5 bg-gray-100 dark:bg-gray-700 text-xs font-medium text-gray-600 dark:text-gray-300 flex items-center gap-1.5">
+                                    <.icon
+                                      name="hero-document-magnifying-glass"
+                                      class="w-3.5 h-3.5"
+                                    /> Diff <span class="text-red-500 ml-auto">− expected</span>
+                                    <span class="text-blue-500 ml-1">+ actual</span>
+                                  </div>
+                                  <pre class="font-mono text-xs leading-5 max-h-60 overflow-y-auto"><code><%= for {type, line} <- diff_lines do %><%= case type do %><% :removed -> %><span class="block bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 px-3">- {line}</span><% :added -> %><span class="block bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300 px-3">+ {line}</span><% :equal -> %><span class="block text-gray-500 dark:text-gray-400 px-3">  {line}</span><% :separator -> %><span class="block bg-blue-50 dark:bg-blue-900/20 text-blue-400 dark:text-blue-500 px-3 text-center">{line}</span><% end %><% end %></code></pre>
+                                </div>
+                              <% else %>
+                                <%!-- No diff after normalization = whitespace/formatting only --%>
+                                <div class="text-xs text-amber-600 dark:text-amber-400">
+                                  Content is identical — failed due to whitespace/formatting difference only.
+                                </div>
+                                <%= if assertion_id && @selected_execution.test do %>
+                                  <div class="mt-1">
+                                    <button
+                                      type="button"
+                                      phx-click="enable_normalize_json"
+                                      phx-target={@myself}
+                                      phx-value-assertion-id={assertion_id}
+                                      data-confirm="Enable JSON normalization on this assertion? This will ignore whitespace and key ordering differences."
+                                      class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md bg-blue-100 text-blue-800 hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:hover:bg-blue-900/50 transition-colors"
+                                    >
+                                      <.icon name="hero-wrench-screwdriver" class="w-3.5 h-3.5" />
+                                      Enable JSON normalization
+                                    </button>
+                                  </div>
+                                <% end %>
+                              <% end %>
+                            <% else %>
+                              <%= if expected_val do %>
+                                <div class="flex gap-2">
+                                  <span class="text-gray-500 dark:text-gray-400 flex-shrink-0">
+                                    Expected:
+                                  </span>
+                                  <pre class="text-gray-900 dark:text-gray-100 font-mono text-xs break-all whitespace-pre-wrap max-h-40 overflow-y-auto bg-gray-50 dark:bg-gray-800 rounded p-2 flex-1"><code>{if is_binary(expected_val), do: expected_val, else: Jason.encode!(expected_val, pretty: true)}</code></pre>
+                                </div>
+                              <% end %>
+                              <%= if actual_val do %>
+                                <div class="flex gap-2">
+                                  <span class="text-gray-500 dark:text-gray-400 flex-shrink-0">
+                                    Actual:
+                                  </span>
+                                  <pre class="text-red-700 dark:text-red-300 font-mono text-xs break-all whitespace-pre-wrap max-h-40 overflow-y-auto bg-red-50 dark:bg-red-900/20 rounded p-2 flex-1"><code>{if is_binary(actual_val), do: actual_val, else: Jason.encode!(actual_val, pretty: true)}</code></pre>
+                                </div>
+                              <% end %>
+                            <% end %>
+                            <%= if item["reason"] || item[:reason] do %>
+                              <div class="flex gap-2">
+                                <span class="text-gray-500 dark:text-gray-400 flex-shrink-0">
+                                  Reason:
+                                </span>
+                                <span class="text-red-600 dark:text-red-400">
+                                  {item["reason"] || item[:reason]}
+                                </span>
+                              </div>
+                            <% end %>
+                            <%!-- Update Assertion button (only when there's an actual content diff, not just formatting) --%>
+                            <% has_real_diff =
+                              if expected_val && actual_val do
+                                expected_s =
+                                  if is_binary(expected_val),
+                                    do: expected_val,
+                                    else: Jason.encode!(expected_val)
+
+                                actual_s =
+                                  if is_binary(actual_val),
+                                    do: actual_val,
+                                    else: Jason.encode!(actual_val)
+
+                                DiffHelper.compute_diff(expected_s, actual_s) != []
+                              else
+                                actual_val != nil
+                              end %>
+                            <%= if has_real_diff && assertion_id && @selected_execution.test do %>
+                              <div class="mt-2 pt-2 border-t border-red-200 dark:border-red-800">
+                                <button
+                                  type="button"
+                                  phx-click="update_assertion"
+                                  phx-target={@myself}
+                                  phx-value-assertion-id={assertion_id}
+                                  phx-value-actual={
+                                    if is_binary(actual_val),
+                                      do: actual_val,
+                                      else: Jason.encode!(actual_val)
+                                  }
+                                  data-confirm="Update this assertion's expected value to match the actual value?"
+                                  class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-600 dark:text-white dark:hover:bg-blue-700 transition-colors"
+                                >
+                                  <.icon name="hero-arrow-path" class="w-3.5 h-3.5" />
+                                  Update assertion to match actual
+                                </button>
+                              </div>
+                            <% end %>
                           </div>
                         <% end %>
                       </div>
                     <% end %>
                   </div>
-                <% end %>
+                </div>
+              <% end %>
+
+              <%!-- Request Snapshot --%>
+              <% req = @selected_execution.request_snapshot || %{} %>
+              <%= if map_size(req) > 0 do %>
+                <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
+                  <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
+                    Request
+                  </h3>
+                  <dl class="space-y-2 text-sm">
+                    <%= if req["method"] || req[:method] do %>
+                      <div class="flex gap-4">
+                        <dt class="text-gray-500 dark:text-gray-400 w-20">Method:</dt>
+                        <dd class="text-gray-900 dark:text-gray-100 font-mono">
+                          {req["method"] || req[:method]}
+                        </dd>
+                      </div>
+                    <% end %>
+                    <%= if req["host"] || req[:host] do %>
+                      <div class="flex gap-4">
+                        <dt class="text-gray-500 dark:text-gray-400 w-20">Host:</dt>
+                        <dd class="text-gray-900 dark:text-gray-100 font-mono">
+                          {req["host"] || req[:host]}
+                        </dd>
+                      </div>
+                    <% end %>
+                    <%= if req["path"] || req[:path] do %>
+                      <div class="flex gap-4">
+                        <dt class="text-gray-500 dark:text-gray-400 w-20">Path:</dt>
+                        <dd class="text-gray-900 dark:text-gray-100 font-mono break-all">
+                          {req["path"] || req[:path]}
+                        </dd>
+                      </div>
+                    <% end %>
+                  </dl>
+                </div>
+              <% end %>
+            </div>
+
+            <%!-- Response, payload included --%>
+            <div :if={has_response} class="space-y-4 min-w-0">
+              <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
+                <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
+                  Response
+                </h3>
+                <dl class="space-y-2 text-sm">
+                  <%= if resp["status_code"] || resp[:status_code] do %>
+                    <div class="flex gap-4">
+                      <dt class="text-gray-500 dark:text-gray-400 w-24">Status Code:</dt>
+                      <dd class="text-gray-900 dark:text-gray-100 font-mono">
+                        {resp["status_code"] || resp[:status_code]}
+                      </dd>
+                    </div>
+                  <% end %>
+                </dl>
+                <%!-- The shared body component, so a recorded payload gets the
+                      same prettifying, masking and copy control it gets in the
+                      monitor. This was a raw <pre> of the stored snapshot. --%>
+                <div
+                  :if={body_record}
+                  class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-600"
+                >
+                  <.body_display
+                    record={body_record}
+                    tenant_id={@tenant_id}
+                    body_type="response"
+                    id={"execution-response-body-#{@selected_execution.id}"}
+                    target={@myself}
+                  />
+                </div>
               </div>
             </div>
-          <% end %>
-
-          <%!-- Request Snapshot --%>
-          <% req = @selected_execution.request_snapshot || %{} %>
-          <%= if map_size(req) > 0 do %>
-            <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
-              <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Request</h3>
-              <dl class="space-y-2 text-sm">
-                <%= if req["method"] || req[:method] do %>
-                  <div class="flex gap-4">
-                    <dt class="text-gray-500 dark:text-gray-400 w-20">Method:</dt>
-                    <dd class="text-gray-900 dark:text-gray-100 font-mono">
-                      {req["method"] || req[:method]}
-                    </dd>
-                  </div>
-                <% end %>
-                <%= if req["host"] || req[:host] do %>
-                  <div class="flex gap-4">
-                    <dt class="text-gray-500 dark:text-gray-400 w-20">Host:</dt>
-                    <dd class="text-gray-900 dark:text-gray-100 font-mono">
-                      {req["host"] || req[:host]}
-                    </dd>
-                  </div>
-                <% end %>
-                <%= if req["path"] || req[:path] do %>
-                  <div class="flex gap-4">
-                    <dt class="text-gray-500 dark:text-gray-400 w-20">Path:</dt>
-                    <dd class="text-gray-900 dark:text-gray-100 font-mono break-all">
-                      {req["path"] || req[:path]}
-                    </dd>
-                  </div>
-                <% end %>
-              </dl>
-            </div>
-          <% end %>
-
-          <%!-- Response Snapshot --%>
-          <% resp = @selected_execution.response_snapshot || %{} %>
-          <%= if map_size(resp) > 0 do %>
-            <div class="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4">
-              <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">
-                Response
-              </h3>
-              <dl class="space-y-2 text-sm">
-                <%= if resp["status_code"] || resp[:status_code] do %>
-                  <div class="flex gap-4">
-                    <dt class="text-gray-500 dark:text-gray-400 w-24">Status Code:</dt>
-                    <dd class="text-gray-900 dark:text-gray-100 font-mono">
-                      {resp["status_code"] || resp[:status_code]}
-                    </dd>
-                  </div>
-                <% end %>
-                <% resp_body =
-                  resp["body_preview"] || resp[:body_preview] || resp["body"] || resp[:body] %>
-                <%= if resp_body && resp_body != "" do %>
-                  <div class="pt-2 border-t border-gray-200 dark:border-gray-600">
-                    <dt class="text-gray-500 dark:text-gray-400 mb-2">Body Preview:</dt>
-                    <dd class="bg-gray-100 dark:bg-gray-800 rounded p-2 text-xs font-mono text-gray-900 dark:text-gray-100 overflow-x-auto max-h-32 whitespace-pre-wrap break-all">
-                      {resp_body}
-                    </dd>
-                  </div>
-                <% end %>
-              </dl>
-            </div>
-          <% end %>
+          </div>
         </div>
       <% end %>
     </:body>

@@ -97,6 +97,27 @@ defmodule ReactiveProxy.Testing.TestExecutorMatchContextTest do
       assert fields.match_type == :header
       assert fields.matched_conditions.evaluation_mode == :interpreted
     end
+
+    test "the caller's context supplies the response delay" do
+      # match_info alone does not know the TEST, so it cannot know the delay.
+      # Recording without the caller's context left a delayed mock with the
+      # sleep correctly excluded from its execution time but reported nowhere:
+      # a 5-second mock rendered as a few microseconds and no explanation.
+      context =
+        TestExecutor.match_context(%{match_type: :compiled}, 55, %{response_delay_ms: 80})
+        |> Map.put(:response_delay_us, 81_200)
+
+      fields = TestExecutor.execution_match_fields(%{match_type: :compiled}, 55, context)
+
+      assert fields.matched_conditions.response_delay_us == 81_200
+      assert fields.matched_conditions.response_delay_ms == 80
+    end
+
+    test "without a context the delay is simply absent, not invented" do
+      fields = TestExecutor.execution_match_fields(%{match_type: :compiled}, 55)
+
+      refute Map.has_key?(fields.matched_conditions, :response_delay_us)
+    end
   end
 
   describe "execution_total_duration_us/1" do
