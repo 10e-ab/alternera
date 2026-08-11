@@ -114,7 +114,10 @@ storage_paths = [
       Application.get_env(:reactive_proxy, :storage_paths)[:ca_serial_backup_file],
   body_storage_dir:
     System.get_env("BODY_STORAGE_DIR") ||
-      Application.get_env(:reactive_proxy, :storage_paths)[:body_storage_dir]
+      Application.get_env(:reactive_proxy, :storage_paths)[:body_storage_dir],
+  mcp_export_dir:
+    System.get_env("MCP_EXPORT_DIR") ||
+      Application.get_env(:reactive_proxy, :storage_paths)[:mcp_export_dir]
 ]
 
 config :reactive_proxy, storage_paths: storage_paths

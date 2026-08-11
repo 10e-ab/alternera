@@ -6,6 +6,10 @@ name: Sobelow Low-Threshold Audit
 # fails on high findings. This workflow re-runs the scan at low threshold to
 # surface anything the medium filter is hiding, reporting via a non-blocking
 # GitHub issue. See PR #59 for the rationale.
+#
+# Findings already triaged are fingerprinted in .sobelow-skips; regenerate it
+# with `mix sobelow --threshold low --exit low -i Config.CSP,Config.HTTPS
+# --mark-skip-all` only after triaging what changed.
 on:
   schedule:
     # Sundays at 00:00 UTC
@@ -60,14 +64,16 @@ jobs:
       run: |
         # CLI flags override .sobelow-conf's threshold/exit, so this scans
         # at low regardless of the medium settings checked into the repo.
-        # --no-skip bypasses .sobelow-conf's `skip: true`, which would
-        # otherwise cause inline `# sobelow_skip [...]` annotations to hide
-        # findings from the audit too — and the whole point of this
-        # workflow is to re-surface what the normal scan filters out.
+        # --skip honors the fingerprints in .sobelow-skips: every finding in
+        # that file was individually triaged (see docs/SOBELOW_TRIAGE.md) and
+        # accepted, so the issue this workflow opens now means "something NEW
+        # appeared" instead of re-posting the same ~200 known-safe findings
+        # every Sunday. Fingerprints are content-based, so a rewritten call
+        # site reappears here even if the file and check are unchanged.
         # The ignore list (Config.CSP, Config.HTTPS) is intentionally
         # retained since those are global concerns Sobelow can't detect.
         set +e
-        output=$(runuser -u ci -- mix sobelow --threshold low --exit low --no-skip -i Config.CSP,Config.HTTPS --compact 2>&1)
+        output=$(runuser -u ci -- mix sobelow --threshold low --exit low --skip -i Config.CSP,Config.HTTPS --compact 2>&1)
         exit_code=$?
         set -e
         echo "$output"

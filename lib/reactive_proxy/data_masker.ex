@@ -5,6 +5,7 @@ defmodule ReactiveProxy.DataMasker do
 
   require Logger
 
+  alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Settings
 
   @mask_value Settings.default_mask_value()
@@ -667,29 +668,42 @@ defmodule ReactiveProxy.DataMasker do
   @spec get_file_content_for_search(String.t(), String.t()) ::
           {:ok, String.t()} | {:error, term()}
   defp get_file_content_for_search(file_path, content_type) do
-    # Only search text-based content types
-    if text_content_type?(content_type) do
-      # Read first 64KB for search performance
-      search_limit = 64 * 1024
+    cond do
+      # Body file paths reach this from record columns, and on Testing.Test
+      # those columns are writable over the API. Every other reader goes
+      # through BodyStorage, which enforces this; keep the invariant here too
+      # so wiring this up later cannot reintroduce an arbitrary file read.
+      not BodyStorage.within_storage_root?(file_path) ->
+        Logger.error("Refusing to search body file outside storage root: #{file_path}")
+        {:error, :path_outside_storage_root}
 
-      case File.open(file_path, [:read, :binary]) do
-        {:ok, file} ->
-          try do
-            case IO.binread(file, search_limit) do
-              :eof -> {:ok, ""}
-              {:error, reason} -> {:error, reason}
-              content when is_binary(content) -> {:ok, content}
-            end
-          after
-            File.close(file)
+      not text_content_type?(content_type) ->
+        # Don't search binary content
+        {:error, :binary_content}
+
+      true ->
+        read_file_head_for_search(file_path)
+    end
+  end
+
+  defp read_file_head_for_search(file_path) do
+    # Read first 64KB for search performance
+    search_limit = 64 * 1024
+
+    case File.open(file_path, [:read, :binary]) do
+      {:ok, file} ->
+        try do
+          case IO.binread(file, search_limit) do
+            :eof -> {:ok, ""}
+            {:error, reason} -> {:error, reason}
+            content when is_binary(content) -> {:ok, content}
           end
+        after
+          File.close(file)
+        end
 
-        {:error, reason} ->
-          {:error, reason}
-      end
-    else
-      # Don't search binary content
-      {:error, :binary_content}
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

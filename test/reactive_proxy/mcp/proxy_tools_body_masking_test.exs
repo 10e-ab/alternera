@@ -108,19 +108,47 @@ defmodule ReactiveProxy.Mcp.ProxyToolsBodyMaskingTest do
   end
 
   test "save_to_file writes the masked body", %{tenant: tenant, exchange: exchange} do
-    path = Path.join(System.tmp_dir!(), "mcp_masking_test_#{System.unique_integer([:positive])}")
-    on_exit(fn -> File.rm(path) end)
+    relative = "mcp_masking_test_#{System.unique_integer([:positive])}"
+    expected = Path.join(export_dir(), relative)
+    on_exit(fn -> File.rm(expected) end)
 
     assert {:ok, %{saved: true}} =
              run(
                :get_http_exchange_body,
-               %{exchange_id: exchange.id, body_type: "request", save_to_file: path},
+               %{exchange_id: exchange.id, body_type: "request", save_to_file: relative},
                tenant
              )
 
-    content = File.read!(path)
+    content = File.read!(expected)
     refute content =~ @secret
     assert content =~ "grant_type=client_credentials"
+  end
+
+  # save_to_file is client-supplied: an absolute path or a `..` escape used to
+  # let an MCP caller write recorded body content anywhere the node can write.
+  for {label, path} <- [
+        {"an absolute path", "/tmp/mcp_escape_absolute.txt"},
+        {"a parent-directory escape", "../mcp_escape_relative.txt"}
+      ] do
+    test "save_to_file rejects #{label}", %{tenant: tenant, exchange: exchange} do
+      path = unquote(path)
+      refute File.exists?(Path.expand(path, export_dir()))
+
+      assert {:error, error} =
+               run(
+                 :get_http_exchange_body,
+                 %{exchange_id: exchange.id, body_type: "request", save_to_file: path},
+                 tenant
+               )
+
+      assert Exception.message(error) =~ "must be a relative path inside the export directory"
+      refute File.exists?(Path.expand(path, export_dir()))
+    end
+  end
+
+  defp export_dir do
+    Application.get_env(:reactive_proxy, :storage_paths, [])[:mcp_export_dir] ||
+      "priv/mcp_exports"
   end
 
   test "a tenant without body patterns still gets the raw body", %{

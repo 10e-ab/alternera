@@ -167,7 +167,9 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       end
 
       argument :save_to_file, :string do
-        description "Optional file path to save the body content to instead of returning it"
+        description "Optional relative file path, resolved inside the server's MCP export directory, " <>
+                      "to save the body content to instead of returning it. Absolute paths and `..` are rejected."
+
         allow_nil? true
       end
 
@@ -484,7 +486,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   end
 
   # Save body content directly to a file, bypassing MCP size limits
-  defp save_body_to_file(exchange, body_type, file_path, tenant_id) do
+  defp save_body_to_file(exchange, body_type, requested_path, tenant_id) do
     require Logger
     alias ReactiveProxy.BodyStorage
 
@@ -495,7 +497,8 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     else
       storage_result = build_storage_result(body_fields)
 
-      with {:ok, body_content} <- retrieve_body_content(storage_result),
+      with {:ok, file_path} <- resolve_export_path(requested_path),
+           {:ok, body_content} <- retrieve_body_content(storage_result),
            {:ok, body_content, decompressed?} <-
              prepare_body_for_egress(body_content, body_fields, tenant_id),
            {body_content, masked?} = mask_text_body_content(body_content, body_fields, tenant_id),
@@ -505,6 +508,36 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
          build_save_success_result(file_path, body_fields, body_content, masked?, decompressed?)}
       end
     end
+  end
+
+  # `save_to_file` comes from the MCP client, so it is untrusted: an absolute
+  # path or a `../` escape would let a caller overwrite any file the node can
+  # write (API key files, seeds, config). Confine it to the export root.
+  defp resolve_export_path(requested_path) do
+    require Logger
+
+    root = mcp_export_dir()
+
+    case Path.safe_relative(requested_path, root) do
+      {:ok, relative} ->
+        {:ok, Path.join(root, relative)}
+
+      :error ->
+        Logger.error("Refusing MCP body export outside #{root}: #{inspect(requested_path)}")
+
+        {:error,
+         "save_to_file must be a relative path inside the export directory (#{root}) — " <>
+           "absolute paths and `..` segments are rejected"}
+    end
+  end
+
+  # Expanded, like BodyStorage.storage_root/0: the configured value is relative
+  # by default, and an unexpanded root would resolve against whatever cwd the
+  # release happens to launch with rather than a fixed directory.
+  defp mcp_export_dir do
+    (Application.get_env(:reactive_proxy, :storage_paths, [])[:mcp_export_dir] ||
+       "priv/mcp_exports")
+    |> Path.expand()
   end
 
   # Saved files leave the server like any MCP response — mask text bodies per

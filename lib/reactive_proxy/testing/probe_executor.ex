@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
 
   require Logger
 
+  alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.InternalAuth
   alias ReactiveProxy.Testing.Assertions.Evaluator
@@ -312,7 +313,13 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
         test.request_binary_body
 
       test.request_body_file_path ->
-        case File.read(test.request_body_file_path) do
+        # Goes through BodyStorage rather than File.read/1 so the storage-root
+        # containment check applies: the column is API-writable and the content
+        # is about to be sent to the test's (also API-set) target_url.
+        case BodyStorage.retrieve_body(%{
+               storage_type: :file,
+               file_path: test.request_body_file_path
+             }) do
           {:ok, content} ->
             content
 

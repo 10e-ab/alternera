@@ -17,6 +17,8 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
 
   require Logger
 
+  alias ReactiveProxy.BodyStorage
+
   # Headers to exclude from diff (volatile/unstable values)
   @volatile_headers [
     "date",
@@ -203,9 +205,18 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
   defp get_response_body(%{response_binary_body: body}) when is_binary(body), do: body
 
   defp get_response_body(%{response_body_file_path: path}) when is_binary(path) do
-    case File.read(path) do
-      {:ok, content} -> content
-      {:error, _} -> ""
+    # BodyStorage enforces storage-root containment; the column is API-writable
+    # and the content is rendered back in the diff UI.
+    case BodyStorage.retrieve_body(%{storage_type: :file, file_path: path}) do
+      {:ok, content} ->
+        content
+
+      {:error, reason} ->
+        Logger.warning(
+          "[ResponseDiffer] Failed to read response body file #{path}: #{inspect(reason)}"
+        )
+
+        ""
     end
   end
 

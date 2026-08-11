@@ -247,7 +247,16 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
       user: user
     } do
       file_content = "the file content the executor actually serves"
-      path = Path.join(System.tmp_dir!(), "rt_body_#{System.unique_integer([:positive])}.txt")
+
+      # Body files must live under the storage root — paths outside it are
+      # rejected at write time and refused at read time.
+      path =
+        Path.join(
+          ReactiveProxy.BodyStorage.storage_root(),
+          "rt_body_#{System.unique_integer([:positive])}.txt"
+        )
+
+      File.mkdir_p!(Path.dirname(path))
       File.write!(path, file_content)
       on_exit(fn -> File.rm(path) end)
 
