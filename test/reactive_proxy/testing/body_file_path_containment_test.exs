@@ -40,6 +40,21 @@ defmodule ReactiveProxy.Testing.BodyFilePathContainmentTest do
     |> Ash.create(authorize?: false, tenant: tenant.id)
   end
 
+  # Write an out-of-root path straight to the row, the way a record predating
+  # the validation (or a writer that skips the resource) would.
+  defp store_escaping_path(mock, path) do
+    ReactiveProxy.Repo.query!(
+      """
+      UPDATE tests
+         SET response_storage_type = 'file',
+             response_body_file_path = $1,
+             response_text_body = NULL
+       WHERE id = $2
+      """,
+      [path, Ecto.UUID.dump!(mock.id)]
+    )
+  end
+
   describe "write-time validation" do
     test "rejects a response body path outside the storage root", %{tenant: tenant} do
       assert {:error, %Ash.Error.Invalid{} = error} =
@@ -67,6 +82,38 @@ defmodule ReactiveProxy.Testing.BodyFilePathContainmentTest do
 
       assert {:ok, mock} = create_mock(tenant, %{response_body_file_path: inside})
       assert mock.response_body_file_path == inside
+    end
+
+    test "a row that already holds a bad path stays editable", %{tenant: tenant} do
+      {:ok, mock} = create_mock(tenant, %{response_text_body: "inline"})
+      store_escaping_path(mock, "/etc/passwd")
+
+      stale = Ash.get!(TestResource, mock.id, authorize?: false, tenant: tenant.id)
+
+      # An edit that does not touch the path must not re-trip on the stored
+      # value, or the record could never be renamed or repaired through Ash.
+      assert {:ok, renamed} =
+               stale
+               |> Ash.Changeset.for_update(:update, %{name: "renamed"},
+                 tenant: tenant.id,
+                 authorize?: false
+               )
+               |> Ash.update(tenant: tenant.id)
+
+      assert renamed.name == "renamed"
+
+      # ...and writing a good path over the bad one repairs it.
+      good = Path.join([BodyStorage.storage_root(), tenant.id, "body.dat"])
+
+      assert {:ok, repaired} =
+               renamed
+               |> Ash.Changeset.for_update(:update, %{response_body_file_path: good},
+                 tenant: tenant.id,
+                 authorize?: false
+               )
+               |> Ash.update(tenant: tenant.id)
+
+      assert repaired.response_body_file_path == good
     end
   end
 
@@ -106,19 +153,7 @@ defmodule ReactiveProxy.Testing.BodyFilePathContainmentTest do
       on_exit(fn -> File.rm(outside) end)
 
       {:ok, mock} = create_mock(tenant, %{response_text_body: "inline"})
-
-      # Write the escaping path straight to the row, the way a record predating
-      # the validation (or a future writer that skips the resource) would.
-      ReactiveProxy.Repo.query!(
-        """
-        UPDATE tests
-           SET response_storage_type = 'file',
-            response_body_file_path = $1,
-            response_text_body = NULL
-        WHERE id = $2
-        """,
-        [outside, Ecto.UUID.dump!(mock.id)]
-      )
+      store_escaping_path(mock, outside)
 
       assert {:ok, response} = TestExecutor.get_test_response(mock.id, tenant.id)
       refute response.body == "secret"
