@@ -214,6 +214,85 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
     end
   end
 
+  describe "opening a connection from an expanded exchange" do
+    test "leaving for the Connections tab pushes a history entry, so back returns here", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      # Filter changes replace the current entry (one entry per keystroke would
+      # bury the back button), and the connection link used the same code path.
+      # It therefore replaced the very entry holding the user's collapsed
+      # groups and expanded rows, so pressing back skipped past that state to
+      # whatever preceded it.
+      exchange = create_exchange(tenant)
+
+      {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&time_range=60")
+      assert_row_rendered(view, exchange.id)
+
+      # Expanding a row is same-tab state: it replaces, so a session of
+      # expanding and collapsing does not bury the back button.
+      view
+      |> element("#http-tab [data-row-id='#{exchange.id}'] .main-row-content")
+      |> render_click()
+
+      assert patch_kind(view) == "replace"
+
+      view
+      |> with_target("#http-tab")
+      |> render_click("show_connection", %{
+        "connection-id" => Ecto.UUID.generate(),
+        "type" => "inbound"
+      })
+
+      assert patch_kind(view) == "push",
+             "leaving the tab must add a history entry, or back skips the state the user was in"
+    end
+
+    test "returning to the HTTP tab keeps the expanded row and the collapsed groups", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      # connection_id is the Connections tab's selection AND an HTTP filter.
+      # Leaving it in the URL across a tab click filtered the HTTP list down to
+      # that connection, so the rows disappeared — and the expanded-row state,
+      # which is pruned to the rows on screen, was destroyed with them.
+      exchange = create_exchange(tenant)
+
+      {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&time_range=60")
+      assert_row_rendered(view, exchange.id)
+
+      view
+      |> element("#http-tab [data-row-id='#{exchange.id}'] .main-row-content")
+      |> render_click()
+
+      assert_patch(view)
+
+      render_click(view, "toggle_details_group", %{"group" => "timing"})
+      assert_patch(view)
+
+      view
+      |> with_target("#http-tab")
+      |> render_click("show_connection", %{
+        "connection-id" => Ecto.UUID.generate(),
+        "type" => "inbound"
+      })
+
+      assert assert_patch(view) =~ "monitor_tab=connections"
+
+      render_click(view, "switch_tab", %{"tab" => "http"})
+      back = assert_patch(view)
+
+      refute back =~ "connection_id",
+             "a plain tab click must not carry the Connections tab selection back as a filter"
+
+      assert back =~ "details_collapsed=timing"
+      assert_row_rendered(view, exchange.id)
+
+      assert has_element?(view, "[data-row-id='#{exchange.id}'][data-expanded]"),
+             "the expanded row should survive a trip to the connection and back"
+    end
+  end
+
   # Clicks the row, checks the URL carries it, then reloads that URL and checks
   # the row comes back expanded.
   defp assert_expand_survives_reload(conn, path, tab_selector, row_id, param) do
@@ -235,6 +314,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
 
     assert has_element?(view2, "[data-row-id='#{row_id}'][data-expanded]"),
            "row did not come back expanded after a reload"
+  end
+
+  # Whether the next patch replaces the current history entry or pushes a new
+  # one — the difference the browser's back button actually depends on, and
+  # which assert_patch/1 discards.
+  defp patch_kind(view) do
+    assert_receive {_ref, {:patch, _topic, %{kind: kind}}}, 200
+    # Keep the proxy's view of the current path in step with what we consumed.
+    _ = render(view)
+    to_string(kind)
   end
 
   # The monitor loads asynchronously; poll until the row lands.

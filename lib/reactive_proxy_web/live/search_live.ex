@@ -399,32 +399,30 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   defp handle_params_without_reload(socket, params, filters, changes, search_filters_collapsed) do
+    # current_uri is what every "back here" link is built from, so it has to
+    # track the params on EVERY pass. It used to be refreshed only on the two
+    # branches below, which left it stale after a details-group toggle: links
+    # rendered afterwards pointed at a URL without the group state (and, once
+    # expansion moved into the URL, without the expanded rows either).
+    socket =
+      socket
+      |> assign(:url_params, params)
+      |> assign(:current_uri, build_uri_with_all_params("/search", params, filters))
+      |> assign(:search_filters_collapsed, search_filters_collapsed)
+
     socket =
       cond do
         changes.timeline_graph_changed ->
-          # Graph type changed - update assign and load data for new graph if needed
-          current_uri = build_uri_with_all_params("/search", params, filters)
-
+          # Graph type changed - load data for the new graph if needed
           socket
-          |> assign(:url_params, params)
-          |> assign(:current_uri, current_uri)
           |> assign(:timeline_graph, changes.new_timeline_graph)
-          |> assign(:search_filters_collapsed, search_filters_collapsed)
           |> maybe_load_timeline_for_graph(changes.new_timeline_graph)
 
         changes.query_structure_changed ->
-          current_uri = build_uri_with_all_params("/search", params, filters)
-
-          socket
-          |> assign(:url_params, params)
-          |> assign(:current_uri, current_uri)
-          |> assign(:query_structure, changes.new_query_structure)
-          |> assign(:search_filters_collapsed, search_filters_collapsed)
+          assign(socket, :query_structure, changes.new_query_structure)
 
         true ->
           socket
-          |> assign(:url_params, params)
-          |> assign(:search_filters_collapsed, search_filters_collapsed)
       end
 
     {:noreply, socket}

@@ -480,6 +480,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # This prevents time_range from resetting to the default when a filter change doesn't include it.
   @preserved_url_keys ~w(time_range date_from date_to)
 
+  # Which connection the Connections tab has selected. The same keys double as
+  # filters on other tabs — that is deliberate for "Show Traffic", which
+  # navigates and filters in one step — so they must not survive a plain tab
+  # click. Otherwise opening a connection from an HTTP exchange and then
+  # returning to the HTTP tab silently filters the list down to that
+  # connection: the rows vanish, and with them the expanded-row state, which is
+  # pruned to the rows on screen and cannot be recovered.
+  @connection_selection_keys ~w(connection_id connection_subtab)
+
   # Expanded-row state from any tab. A plain merge on purpose: the
   # {:url_params_changed, ...} clauses strip the sending tab's filter keys
   # unless the message repeats them, which would wipe the tab's filters out of
@@ -516,11 +525,20 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     current_uri = build_current_uri(url_params)
 
+    # A filter change replaces the current history entry — typing in a filter
+    # should not bury the back button under one entry per keystroke. Leaving
+    # for another tab is navigation and has to PUSH, or the entry it replaces
+    # is the state the user was actually in: opening a connection from an
+    # expanded exchange replaced the entry holding their collapsed groups and
+    # expanded rows, so the back button skipped straight past it to whatever
+    # came before.
+    replace? = not navigates_to_other_tab?(params, socket)
+
     socket =
       socket
       |> assign(:url_params, url_params)
       |> assign(:current_uri, current_uri)
-      |> push_patch(to: current_uri, replace: true)
+      |> push_patch(to: current_uri, replace: replace?)
 
     {:noreply, socket}
   end
@@ -642,6 +660,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Returns filter keys (excluding time_range) for a target tab name.
   # Used by "Show Traffic" navigation to clear stale filters before switching tabs.
+  defp navigates_to_other_tab?(params, socket) do
+    case Map.get(params, "monitor_tab") do
+      nil -> false
+      tab -> tab != socket.assigns.active_tab
+    end
+  end
+
   defp filter_keys_for_target_tab(tab_name) do
     tab_atom =
       case tab_name do
@@ -781,6 +806,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Update URL with tab parameter - this will trigger handle_params which will:
     # 1. Update the active_tab assign
     # 2. Load data for the tab via load_tab_data
+    socket = update(socket, :url_params, &Map.drop(&1, @connection_selection_keys))
+
     {:noreply, push_patch(socket, to: build_monitor_path_with_tab(socket, tab))}
   end
 

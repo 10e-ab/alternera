@@ -89,6 +89,36 @@ defmodule ReactiveProxyWeb.SearchExpansionPersistenceTest do
       assert has_element?(view, "[data-row-id='#{exchange.id}'][data-expanded]")
     end
 
+    test "current_uri tracks a details-group toggle, so links built from it are current", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      # current_uri is what "back here" links embed. It used to be refreshed
+      # only on a couple of handle_params branches, so after a details-group
+      # toggle every link rendered afterwards pointed at a URL missing that
+      # state — and, once expansion moved into the URL, missing the open rows.
+      exchange = create_http_exchange(tenant, %{url: "https://uri.example.test/row"})
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search?exchange_id=#{exchange.id}")
+      assert_row_rendered(view, exchange.id)
+
+      render_click(view, "toggle_expand", %{"id" => exchange.id})
+      assert_patch(view)
+
+      render_click(view, "toggle_details_group", %{"group" => "timing"})
+      assert_patch(view)
+
+      current_uri = :sys.get_state(view.pid).socket.assigns.current_uri
+
+      assert current_uri =~ "details_collapsed=timing",
+             "current_uri must include the collapsed group"
+
+      assert current_uri =~ "search_expanded=#{exchange.id}",
+             "current_uri must include the expanded row"
+    end
+
     test "pressing Search clears the expansion state and its URL param", %{
       conn: conn,
       user: user,
