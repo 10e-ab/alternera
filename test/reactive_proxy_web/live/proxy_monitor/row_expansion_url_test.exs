@@ -129,6 +129,114 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
     end
   end
 
+  # These three tabs rendered their table without `expanded_ids`, which left the
+  # client-side RowExpander hook in charge: the server's restored state could
+  # never reach the markup, so expansion silently died on every re-render.
+  describe "tabs that were using client-side expansion" do
+    test "SSL errors expands, patches the URL, and survives a reload", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      error =
+        ReactiveProxy.Proxy.CertificateError
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          host: "bad.example.test",
+          port: 443,
+          error_type: :self_signed,
+          error_message: "self signed certificate",
+          occurred_at: DateTime.utc_now()
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      assert_expand_survives_reload(
+        conn,
+        "/monitor?monitor_tab=ssl_errors&time_range=60",
+        "#ssl-errors-tab",
+        error.id,
+        "ssl_errors_expanded"
+      )
+    end
+
+    test "WebSocket sessions expand, patch the URL, and survive a reload", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      session =
+        ReactiveProxy.Proxy.WebSocketSession
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          session_id: "sess-#{System.unique_integer([:positive])}",
+          client_ip: "127.0.0.1",
+          client_port: 5555,
+          upstream_url: "wss://ws.example.test/socket",
+          upstream_host: "ws.example.test",
+          upstream_port: 443,
+          # status is set by the action itself ("connecting")
+          connected_at: DateTime.utc_now()
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      assert_expand_survives_reload(
+        conn,
+        "/monitor?monitor_tab=websocket&time_range=60",
+        "#websocket-tab",
+        session.id,
+        "websocket_expanded"
+      )
+    end
+
+    test "Connections expand, patch the URL, and survive a reload", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      connection =
+        ReactiveProxy.Proxy.InboundConnection
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          connection_id: "conn-#{System.unique_integer([:positive])}",
+          connection_type: :https,
+          client_ip: "127.0.0.1",
+          client_port: 6666,
+          target_host: "conn.example.test",
+          target_port: 443,
+          connected_at: DateTime.utc_now()
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      assert_expand_survives_reload(
+        conn,
+        "/monitor?monitor_tab=connections&time_range=60",
+        "#connections-tab",
+        connection.id,
+        "connections_expanded"
+      )
+    end
+  end
+
+  # Clicks the row, checks the URL carries it, then reloads that URL and checks
+  # the row comes back expanded.
+  defp assert_expand_survives_reload(conn, path, tab_selector, row_id, param) do
+    {:ok, view, _html} = live(conn, path)
+    assert_row_rendered(view, row_id)
+
+    view
+    |> element("#{tab_selector} [data-row-id='#{row_id}'] .main-row-content")
+    |> render_click()
+
+    assert has_element?(view, "[data-row-id='#{row_id}'][data-expanded]"),
+           "row did not expand server-side — is `expanded_ids` passed to the table?"
+
+    patched = assert_patch(view)
+    assert patched =~ "#{param}=#{row_id}"
+
+    {:ok, view2, _html} = live(conn, patched)
+    assert_row_rendered(view2, row_id)
+
+    assert has_element?(view2, "[data-row-id='#{row_id}'][data-expanded]"),
+           "row did not come back expanded after a reload"
+  end
+
   # The monitor loads asynchronously; poll until the row lands.
   defp assert_row_rendered(view, id, tries \\ 50) do
     if render(view) =~ "data-row-id=\"#{id}\"" do

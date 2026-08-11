@@ -15,6 +15,11 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   attr :displayed_count, :integer, default: 0
   attr :target, :any, default: nil
 
+  attr :expanded_rows, :any,
+    default: nil,
+    doc:
+      "MapSet of expanded row ids. Passing it switches the table to server-driven expansion, which is what lets an expanded row survive a re-render (the client-side hook cannot)."
+
   def inbound_connection_table(assigns) do
     ~H"""
     <%!-- Distinct table id per direction: the ResizableTable hook keys its
@@ -25,6 +30,9 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
           column, so the table stopped filling the screen. --%>
     <.reactive_expandable_table
       id="connections-stream-inbound"
+      expanded_ids={@expanded_rows}
+      expand_event="toggle_expand"
+      expand_target={@target}
       rows={@stream}
       row_id={fn conn -> conn.id end}
       empty_message="No inbound connections found."
@@ -332,11 +340,18 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   attr :displayed_count, :integer, default: 0
   attr :target, :any, default: nil
 
+  attr :expanded_rows, :any,
+    default: nil,
+    doc: "MapSet of expanded row ids — see inbound_connection_table/1."
+
   def outbound_connection_table(assigns) do
     ~H"""
     <%!-- See the inbound table above for why the id is per-direction. --%>
     <.reactive_expandable_table
       id="connections-stream-outbound"
+      expanded_ids={@expanded_rows}
+      expand_event="toggle_expand"
+      expand_target={@target}
       rows={@stream}
       row_id={fn conn -> conn.id end}
       empty_message="No outbound connections found."

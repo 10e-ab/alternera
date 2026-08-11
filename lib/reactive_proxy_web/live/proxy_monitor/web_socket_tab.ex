@@ -52,6 +52,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
      |> assign(:loading, false)
      |> assign(:filter_errors, %{})
      |> assign(:expanded_rows, MapSet.new())
+     |> assign(:loaded_rows, [])
      |> assign(:scan_capped_from, nil)
      |> assign(:scan_cap_limit, nil)
      |> stream(:websocket_sessions, [])}
@@ -209,6 +210,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   # Event handlers - component owns all event handling
 
   @impl true
+  # Server-driven row expansion. Stream rows do not re-render when an assign
+  # changes, so the row has to be re-inserted on both expand and collapse for
+  # the details panel to appear or disappear.
+  def handle_event("toggle_expand", %{"id" => row_id}, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+
+    expanded_rows =
+      if MapSet.member?(expanded_rows, row_id) do
+        MapSet.delete(expanded_rows, row_id)
+      else
+        MapSet.put(expanded_rows, row_id)
+      end
+
+    RowExpansion.notify(@expanded_param, expanded_rows)
+
+    socket =
+      case Enum.find(socket.assigns.loaded_rows, &(to_string(&1.id) == row_id)) do
+        nil -> socket
+        row -> stream_insert(socket, :websocket_sessions, row)
+      end
+
+    {:noreply, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
   def handle_event("toggle_filters", _params, socket) do
     notify_parent({:toggle_filters, nil})
     {:noreply, socket}
@@ -728,8 +753,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   end
 
   # Keeps the expanded set (and the URL) to rows actually on this page, so a
-  # filter change or page turn cannot leave stale ids behind.
+  # filter change or page turn cannot leave stale ids behind. The page itself is
+  # kept so toggling expansion can re-insert a row into the stream without
+  # re-querying (stream rows do not re-render when an assign changes).
   defp sync_expanded_rows(socket, rows) do
+    socket = assign(socket, :loaded_rows, rows)
+    do_sync_expanded_rows(socket, rows)
+  end
+
+  defp do_sync_expanded_rows(socket, rows) do
     expanded = RowExpansion.prune(socket.assigns.expanded_rows, Enum.map(rows, & &1.id))
     RowExpansion.notify(@expanded_param, expanded)
     assign(socket, :expanded_rows, expanded)

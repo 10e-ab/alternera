@@ -18,10 +18,18 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
     default: nil,
     doc: "Optional phx-target for events (e.g. @myself for LiveComponent)"
 
+  attr :expanded_rows, :any,
+    default: nil,
+    doc:
+      "MapSet of expanded row ids. Passing it switches the table to server-driven expansion, which is what lets an expanded row survive a re-render (the client-side hook cannot)."
+
   def certificate_error_table(assigns) do
     ~H"""
     <.reactive_expandable_table
       id="certificate-errors"
+      expanded_ids={@expanded_rows}
+      expand_event="toggle_expand"
+      expand_target={@target}
       rows={@stream}
       row_id={fn error -> error.id end}
       empty_message="No certificate errors found. All SSL/TLS connections are working correctly."

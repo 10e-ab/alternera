@@ -275,6 +275,9 @@
   <div data-palette-section="WebSocket Sessions">
     <.reactive_expandable_table
       id="websocket-sessions-stream"
+      expanded_ids={@expanded_rows}
+      expand_event="toggle_expand"
+      expand_target={@myself}
       rows={@streams.websocket_sessions}
       row_id={fn session -> session.id end}
       empty_message="No WebSocket sessions found"

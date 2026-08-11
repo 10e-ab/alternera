@@ -202,6 +202,37 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   # Event handlers
 
   @impl true
+  # Server-driven row expansion. Stream rows do not re-render when an assign
+  # changes, so the row has to be re-inserted on both expand and collapse for
+  # the details panel to appear or disappear.
+  def handle_event("toggle_expand", %{"id" => row_id}, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+
+    expanded_rows =
+      if MapSet.member?(expanded_rows, row_id) do
+        MapSet.delete(expanded_rows, row_id)
+      else
+        MapSet.put(expanded_rows, row_id)
+      end
+
+    RowExpansion.notify(@expanded_param, expanded_rows)
+
+    socket =
+      case fetch_error_for_row(row_id, socket) do
+        {:ok, error} ->
+          stream_insert(socket, :error_exchanges, error)
+
+        {:error, reason} ->
+          Logger.error(
+            "[SSL Errors] Failed to reload error #{row_id} for row expansion: #{inspect(reason)}"
+          )
+
+          socket
+      end
+
+    {:noreply, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
   def handle_event("toggle_errors_pause", _params, socket) do
     new_paused = !socket.assigns.errors_paused
 
@@ -490,6 +521,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     |> stream(:error_exchanges, errors, reset: true)
     |> assign(:errors_displayed_count, length(errors))
     |> sync_expanded_rows(errors)
+  end
+
+  defp fetch_error_for_row(row_id, socket) do
+    Ash.get(CertificateError, row_id,
+      actor: socket.assigns.current_user,
+      tenant: socket.assigns.tenant_id
+    )
   end
 
   # Keeps the expanded set (and the URL) to rows actually on this page, so a

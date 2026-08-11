@@ -58,6 +58,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
      |> assign(:date_to, "")
      |> assign(:loading, false)
      |> assign(:expanded_rows, MapSet.new())
+     |> assign(:loaded_rows, [])
      |> assign(:stats_collapsed, false)
      |> assign(:conn_stats, default_stats())
      |> assign(:proxy_user_options, [])
@@ -295,6 +296,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   # --- Event handlers ---
 
   @impl true
+  # Server-driven row expansion. Stream rows do not re-render when an assign
+  # changes, so the row has to be re-inserted on both expand and collapse for
+  # the details panel to appear or disappear.
+  def handle_event("toggle_expand", %{"id" => row_id}, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+
+    expanded_rows =
+      if MapSet.member?(expanded_rows, row_id) do
+        MapSet.delete(expanded_rows, row_id)
+      else
+        MapSet.put(expanded_rows, row_id)
+      end
+
+    RowExpansion.notify(@expanded_param, expanded_rows)
+
+    socket =
+      case Enum.find(socket.assigns.loaded_rows, &(to_string(&1.id) == row_id)) do
+        nil -> socket
+        row -> stream_insert(socket, :connections, row)
+      end
+
+    {:noreply, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
   def handle_event("switch_subtab", %{"subtab" => subtab}, socket)
       when subtab in ["inbound", "outbound"] do
     socket =
@@ -619,10 +644,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   # Keeps the expanded set (and the URL) to rows actually on this page, so a
   # filter change, page turn, or subtab switch cannot leave stale ids behind.
+  #
+  # The page is also kept in an assign: connections are read as plain maps via
+  # Ecto (not Ash resources), and toggling expansion has to re-insert the row
+  # into the stream, which is cheaper from the page already in memory than from
+  # a fresh single-row query.
   defp sync_expanded_rows(socket, rows) do
     expanded = RowExpansion.prune(socket.assigns.expanded_rows, Enum.map(rows, & &1.id))
     RowExpansion.notify(@expanded_param, expanded)
-    assign(socket, :expanded_rows, expanded)
+
+    socket
+    |> assign(:expanded_rows, expanded)
+    |> assign(:loaded_rows, rows)
   end
 
   defp load_connection_list(socket, opts) do
