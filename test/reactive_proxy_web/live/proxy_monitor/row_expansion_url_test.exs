@@ -214,6 +214,52 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
     end
   end
 
+  describe "Connections inbound/outbound subtabs" do
+    test "switching subtabs and back keeps the expanded row", %{conn: conn, tenant: tenant} do
+      # Inbound and outbound are separate lists, so they need separate params.
+      # Sharing one meant the subtab on screen pruned it down to its own rows
+      # and the other side's expansion was gone by the time the user returned.
+      connection =
+        ReactiveProxy.Proxy.InboundConnection
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          connection_id: "conn-#{System.unique_integer([:positive])}",
+          connection_type: :https,
+          client_ip: "127.0.0.1",
+          client_port: 7777,
+          target_host: "subtab.example.test",
+          target_port: 443,
+          connected_at: DateTime.utc_now()
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      {:ok, view, _html} = live(conn, "/monitor?monitor_tab=connections&time_range=60")
+      assert_row_rendered(view, connection.id)
+
+      view
+      |> element("#connections-tab [data-row-id='#{connection.id}'] .main-row-content")
+      |> render_click()
+
+      assert assert_patch(view) =~ "connections_expanded=#{connection.id}"
+
+      view
+      |> with_target("#connections-tab")
+      |> render_click("switch_subtab", %{"subtab" => "outbound"})
+
+      assert_patch(view)
+
+      view
+      |> with_target("#connections-tab")
+      |> render_click("switch_subtab", %{"subtab" => "inbound"})
+
+      assert_patch(view)
+      assert_row_rendered(view, connection.id)
+
+      assert has_element?(view, "[data-row-id='#{connection.id}'][data-expanded]"),
+             "the inbound row should still be expanded after a trip through outbound"
+    end
+  end
+
   describe "opening a connection from an expanded exchange" do
     test "leaving for the Connections tab pushes a history entry, so back returns here", %{
       conn: conn,

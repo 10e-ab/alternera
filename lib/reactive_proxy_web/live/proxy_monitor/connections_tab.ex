@@ -20,10 +20,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
 
-  # URL param carrying this tab's expanded rows (see RowExpansion). Inbound and
-  # outbound share it: only one subtab renders at a time, and switching subtabs
-  # reloads, which prunes ids belonging to the other list.
-  @expanded_param "connections_expanded"
+  # URL params carrying this tab's expanded rows (see RowExpansion). Inbound and
+  # outbound get one each: they are separate lists, so a single shared param
+  # would be pruned down to whichever subtab happens to be on screen and the
+  # other side's expansion would be gone by the time the user switched back.
+  @expanded_params %{
+    "inbound" => "connections_expanded",
+    "outbound" => "connections_out_expanded"
+  }
+
+  defp expanded_param(subtab), do: Map.fetch!(@expanded_params, subtab)
 
   @page_size 20
 
@@ -58,6 +64,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
      |> assign(:date_to, "")
      |> assign(:loading, false)
      |> assign(:expanded_rows, MapSet.new())
+     # The subtab that is not on screen keeps its own expansion, so switching
+     # back and forth does not throw it away.
+     |> assign(:expanded_other_subtab, MapSet.new())
      |> assign(:loaded_rows, [])
      |> assign(:stats_collapsed, false)
      |> assign(:conn_stats, default_stats())
@@ -78,13 +87,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   def update(%{expand_row: row_id}, socket) do
     expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
-    RowExpansion.notify(@expanded_param, expanded_rows)
+    RowExpansion.notify(expanded_param(socket.assigns.subtab), expanded_rows)
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
   def update(%{collapse_row: row_id}, socket) do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
-    RowExpansion.notify(@expanded_param, expanded_rows)
+    RowExpansion.notify(expanded_param(socket.assigns.subtab), expanded_rows)
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
@@ -188,8 +197,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       socket
       |> assign(:initialized, true)
       # Restore expansion from the URL on first init only; from then on the
-      # local set is authoritative and pushes changes back to the URL.
-      |> assign(:expanded_rows, RowExpansion.parse(assigns[:initial_expanded]))
+      # local sets are authoritative and push changes back to the URL. Both
+      # subtabs are restored, so the one that is not showing keeps its rows.
+      |> assign(
+        :expanded_rows,
+        RowExpansion.parse(expanded_param_value(assigns, initial_params.subtab))
+      )
+      |> assign(
+        :expanded_other_subtab,
+        RowExpansion.parse(expanded_param_value(assigns, other_subtab(initial_params.subtab)))
+      )
       |> assign(
         :proxy_user_options,
         load_proxy_user_options(socket.assigns.tenant_id, socket.assigns.current_user)
@@ -261,7 +278,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
       socket =
         if subtab_changed do
-          assign(socket, :subtab, new_subtab)
+          put_subtab(socket, new_subtab)
         else
           socket
         end
@@ -309,7 +326,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         MapSet.put(expanded_rows, row_id)
       end
 
-    RowExpansion.notify(@expanded_param, expanded_rows)
+    RowExpansion.notify(expanded_param(socket.assigns.subtab), expanded_rows)
 
     socket =
       case Enum.find(socket.assigns.loaded_rows, &(to_string(&1.id) == row_id)) do
@@ -324,7 +341,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       when subtab in ["inbound", "outbound"] do
     socket =
       socket
-      |> assign(:subtab, subtab)
+      |> put_subtab(subtab)
       |> assign(
         :conn_active_filter_count,
         count_active_filters(socket.assigns.conn_filters, subtab)
@@ -643,20 +660,52 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   end
 
   # Keeps the expanded set (and the URL) to rows actually on this page, so a
-  # filter change, page turn, or subtab switch cannot leave stale ids behind.
+  # filter change or page turn cannot leave stale ids behind. Only the subtab on
+  # screen is pruned — the other one's rows were never loaded, so pruning
+  # against this list would wipe state the user still expects to find there.
   #
   # The page is also kept in an assign: connections are read as plain maps via
   # Ecto (not Ash resources), and toggling expansion has to re-insert the row
   # into the stream, which is cheaper from the page already in memory than from
   # a fresh single-row query.
   defp sync_expanded_rows(socket, rows) do
+    subtab = socket.assigns.subtab
     expanded = RowExpansion.prune(socket.assigns.expanded_rows, Enum.map(rows, & &1.id))
-    RowExpansion.notify(@expanded_param, expanded)
+
+    RowExpansion.notify(expanded_param(subtab), expanded)
+
+    RowExpansion.notify(
+      expanded_param(other_subtab(subtab)),
+      socket.assigns.expanded_other_subtab
+    )
 
     socket
     |> assign(:expanded_rows, expanded)
     |> assign(:loaded_rows, rows)
   end
+
+  # The ONLY place :subtab changes after mount. Each subtab owns its expanded
+  # rows, so the two sets have to travel with it: loading a subtab prunes the
+  # active set against the rows it just fetched, and a set left pointing at the
+  # wrong subtab would be pruned to nothing. Both the user's click and the
+  # URL-driven switch (a patch can arrive carrying the previous subtab) go
+  # through here for that reason.
+  defp put_subtab(socket, subtab) do
+    if subtab == socket.assigns.subtab do
+      socket
+    else
+      socket
+      |> assign(:expanded_rows, socket.assigns.expanded_other_subtab)
+      |> assign(:expanded_other_subtab, socket.assigns.expanded_rows)
+      |> assign(:subtab, subtab)
+    end
+  end
+
+  defp other_subtab("inbound"), do: "outbound"
+  defp other_subtab(_subtab), do: "inbound"
+
+  defp expanded_param_value(assigns, "inbound"), do: assigns[:initial_expanded]
+  defp expanded_param_value(assigns, _outbound), do: assigns[:initial_expanded_outbound]
 
   defp load_connection_list(socket, opts) do
     time_range = Keyword.get(opts, :time_range, get_effective_time_range(socket))
