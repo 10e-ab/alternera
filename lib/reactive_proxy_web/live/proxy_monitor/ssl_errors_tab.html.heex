@@ -89,31 +89,14 @@
     </div>
 
     <%!-- Inbound Connection ID Filter --%>
-    <div class="relative">
-      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-        Inbound Conn ID
-      </label>
-      <input
-        type="text"
+    <div>
+      <.reactive_filter_text_input
+        label="Inbound Conn ID"
         name="error_filters[inbound_connection_id]"
         value={@error_filters["inbound_connection_id"] || ""}
         placeholder="UUID..."
-        class={[
-          "w-full h-[38px] px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2",
-          if Map.get(@filter_errors, :inbound_connection_id) do
-            "border-red-500 dark:border-red-500 focus:ring-red-500"
-          else
-            "border-gray-300 dark:border-gray-600 focus:ring-blue-500"
-          end,
-          "dark:bg-gray-700 dark:text-white"
-        ]}
+        error={Map.get(@filter_errors, :inbound_connection_id)}
       />
-      <p
-        :if={Map.get(@filter_errors, :inbound_connection_id)}
-        class="absolute top-full left-0 mt-0.5 text-xs text-red-600 dark:text-red-400 whitespace-nowrap"
-      >
-        {Map.get(@filter_errors, :inbound_connection_id)}
-      </p>
     </div>
 
     <%!-- Direction Filter --%>
