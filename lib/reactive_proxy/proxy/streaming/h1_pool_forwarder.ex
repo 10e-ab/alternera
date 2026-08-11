@@ -560,6 +560,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     case prebuffer_request_body(state, parsed, buf) do
       {:ok, state, raw_body, fed_buf} ->
+        # The client's upload is complete HERE. Everything that follows —
+        # matcher evaluation, a mock's response delay, the upstream dial on
+        # the forward path — is not upload time, so the one-shot
+        # `capture_request_data` sites downstream pass this stamp instead
+        # of their own (much later) call time.
+        parsed = Map.put(parsed, :body_received_mono, System.monotonic_time(:microsecond))
         parsed = maybe_run_body_inspection(state, parsed, fed_buf)
 
         case Map.get(parsed, :body_mock) do
@@ -726,7 +732,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     acc =
       state
       |> start_mock_recording(parsed)
-      |> Recording.capture_request_data(recordable_request_body(parsed, raw_body))
+      |> Recording.capture_request_data(
+        recordable_request_body(parsed, raw_body),
+        # The mock's response delay was already slept; stamp the moment the
+        # prebuffer actually finished or the upload time inflates by it.
+        Map.get(parsed, :body_received_mono)
+      )
 
     case send_inbound(state, response_bytes) do
       :ok ->
@@ -3503,7 +3514,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # socket-drain path.
   defp feed_prebuffered_body_to_translator(
          state,
-         %{body_mode: :content_length},
+         %{body_mode: :content_length} = parsed,
          handle,
          rec_acc,
          raw_body
@@ -3512,7 +3523,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     rec_acc =
       if byte_size(raw_body) > 0,
-        do: Recording.capture_request_data(rec_acc, raw_body),
+        do:
+          Recording.capture_request_data(
+            rec_acc,
+            raw_body,
+            # Upload finished at prebuffer time; the upstream dial that
+            # preceded this feed is not upload time.
+            Map.get(parsed, :body_received_mono)
+          ),
         else: rec_acc
 
     {:ok, state, rec_acc}
@@ -3520,7 +3538,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp feed_prebuffered_body_to_translator(
          state,
-         %{body_mode: :chunked},
+         %{body_mode: :chunked} = parsed,
          handle,
          rec_acc,
          raw_body
@@ -3532,7 +3550,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         rec_acc =
           if byte_size(body) > 0 do
             :ok = feed_body(handle, body, false)
-            Recording.capture_request_data(rec_acc, body)
+            Recording.capture_request_data(rec_acc, body, Map.get(parsed, :body_received_mono))
           else
             rec_acc
           end
@@ -4152,7 +4170,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         acc =
           case parsed do
             %{prebuffered_body: raw_body} ->
-              Recording.capture_request_data(acc, recordable_request_body(parsed, raw_body))
+              Recording.capture_request_data(
+                acc,
+                recordable_request_body(parsed, raw_body),
+                # Upload finished at prebuffer time; the failed dial that
+                # brought us here is not upload time.
+                Map.get(parsed, :body_received_mono)
+              )
 
             _ ->
               {_outcome, acc, _state} = drain_request_body_to_acc(state, parsed, acc)
@@ -4225,7 +4249,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp continue_exchange(state, conn, %{prebuffered_body: raw_body} = parsed, acc) do
     case H1Connection.send_body_chunk(conn, raw_body) do
       {:ok, conn} ->
-        acc = Recording.capture_request_data(acc, recordable_request_body(parsed, raw_body))
+        acc =
+          Recording.capture_request_data(
+            acc,
+            recordable_request_body(parsed, raw_body),
+            # Upload finished at prebuffer time; the upstream dial + send
+            # that just happened are not upload time.
+            Map.get(parsed, :body_received_mono)
+          )
+
         recv_phase(state, conn, parsed, acc)
 
       {:error, reason, _conn} ->

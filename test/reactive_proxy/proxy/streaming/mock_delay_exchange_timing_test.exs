@@ -68,15 +68,17 @@ defmodule ReactiveProxy.Proxy.Streaming.MockDelayExchangeTimingTest do
     result =
       TrafficRepo.query(
         """
-        SELECT response_time_us, requested_at, responded_at
+        SELECT response_time_us, first_byte_response_time_us, request_body_received_us,
+               requested_at, responded_at
         FROM http_exchanges WHERE tenant_id = $1 ORDER BY requested_at DESC LIMIT 1
         """,
         [Ecto.UUID.dump!(tenant_id)]
       )
 
     case result do
-      {:ok, %{rows: [[response_time_us, requested_at, responded_at]]}} ->
-        {:ok, response_time_us, requested_at, responded_at}
+      {:ok,
+       %{rows: [[response_time_us, first_byte_us, body_received_us, requested_at, responded_at]]}} ->
+        {:ok, response_time_us, first_byte_us, body_received_us, requested_at, responded_at}
 
       _ when attempts > 0 ->
         Process.sleep(20)
@@ -85,6 +87,17 @@ defmodule ReactiveProxy.Proxy.Streaming.MockDelayExchangeTimingTest do
       other ->
         {:error, other}
     end
+  end
+
+  # Guard-narrowed so the row's mixed-type list elements (integers +
+  # NaiveDateTimes) don't trip the compiler's structural-comparison warning.
+  defp assert_ttfb_spans_delay(first_byte_us, response_time_us)
+       when is_integer(first_byte_us) and is_integer(response_time_us) do
+    assert first_byte_us >= @delay_ms * 1_000,
+           "TTFB recorded #{first_byte_us}µs for a #{@delay_ms}ms mock"
+
+    assert first_byte_us <= response_time_us,
+           "TTFB #{first_byte_us}µs exceeds total response time #{response_time_us}µs"
   end
 
   test "a delayed mock's exchange reports the time the client actually waited" do
@@ -139,12 +152,25 @@ defmodule ReactiveProxy.Proxy.Streaming.MockDelayExchangeTimingTest do
 
     Task.await(task, 5_000)
 
-    {:ok, response_time_us, requested_at, responded_at} = await_recorded_exchange(tenant.id)
+    {:ok, response_time_us, first_byte_us, body_received_us, requested_at, responded_at} =
+      await_recorded_exchange(tenant.id)
+
+    # A bodyless GET has no upload to time.
+    assert body_received_us == nil,
+           "bodyless request recorded request_body_received_us=#{inspect(body_received_us)}"
 
     # The recorded duration must reflect that wait, not the sub-millisecond
     # tail after the sleep. This is the assertion that failed before the fix.
     assert response_time_us >= @delay_ms * 1_000,
            "exchange recorded #{response_time_us}µs for a #{@delay_ms}ms mock"
+
+    # Time to first byte is anchored at the same backdated start, so a
+    # delayed mock's TTFB includes the delay too: the client saw nothing
+    # until the sleep elapsed. It can never exceed the total.
+    assert is_integer(first_byte_us),
+           "exchange recorded no first_byte_response_time_us"
+
+    assert_ttfb_spans_delay(first_byte_us, response_time_us)
 
     # ...and the row must span it too: requested_at was previously stamped
     # AFTER the sleep, so the exchange claimed a ~1ms life.

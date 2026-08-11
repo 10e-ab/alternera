@@ -1127,6 +1127,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # the inspection buffer, runs TestExecutor with the decoded body, and
   # either serves a mock or flushes HEADERS+DATA (+trailers) to upstream.
   defp dispatch_deferred_end_stream(state, sid, trailers \\ nil) do
+    # The request body is complete HERE (END_STREAM / final trailers just
+    # arrived). TestExecutor below may sleep a mock's delay and the upstream
+    # dial happens before `record_deferred_request` captures the buffered
+    # bytes, so the capture must carry this stamp, not its own call time.
+    body_received_mono = System.monotonic_time(:microsecond)
+
     case Map.fetch(state.streams, sid) do
       {:ok, %{deferred?: true} = entry} ->
         body =
@@ -1163,10 +1169,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             # `{:spy, _}` return hits no `case` clause and crashes the codec,
             # tearing down the whole inbound H2 connection.
             state = put_spy_info(state, sid, spy_info)
-            flush_deferred_to_upstream(state, sid, entry, trailers)
+            flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono)
 
           :no_mock ->
-            flush_deferred_to_upstream(state, sid, entry, trailers)
+            flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono)
         end
 
       _ ->
@@ -1174,7 +1180,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp flush_deferred_to_upstream(state, sid, entry, trailers) do
+  defp flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono) do
     headers = entry.deferred_headers
     buffered = IO.iodata_to_binary(Enum.reverse(entry.deferred_data))
     state = %{state | streams: Map.delete(state.streams, sid)}
@@ -1189,7 +1195,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     case Map.fetch(state.streams, sid) do
       {:ok, %{handle: handle}} when not is_nil(handle) ->
         send_deferred_via_holder(handle, sid, buffered, trailers)
-        record_deferred_request(state, sid, buffered, trailers)
+        record_deferred_request(state, sid, buffered, trailers, body_received_mono)
 
       {:ok, %{bridge_translator: %{pid: pid} = translator}} when is_pid(pid) ->
         # The dispatch routed to the H2→H1 bridge (tenant has no H2
@@ -1199,7 +1205,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # branch the buffered request body was silently dropped and the
         # translator waited for a body that never came.
         send_deferred_via_bridge(translator, buffered, trailers)
-        record_deferred_request(state, sid, buffered, trailers)
+        record_deferred_request(state, sid, buffered, trailers, body_received_mono)
 
       _ ->
         # open_upstream_stream already RST'd on failure; nothing to flush.
@@ -1248,10 +1254,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   # Record the request body bytes we'd have captured incrementally, plus the
-  # trailing HEADERS when the request ended in trailers.
-  defp record_deferred_request(state, sid, buffered, trailers) do
+  # trailing HEADERS when the request ended in trailers. `body_received_mono`
+  # is the END_STREAM-receipt stamp from `dispatch_deferred_end_stream/3` —
+  # the capture itself runs after TestExecutor evaluation and the upstream
+  # stream open, which are not upload time.
+  defp record_deferred_request(state, sid, buffered, trailers, body_received_mono) do
     update_stream_rec(state, sid, fn rec ->
-      rec = Recording.capture_request_data(rec, buffered)
+      rec = Recording.capture_request_data(rec, buffered, body_received_mono)
       if trailers, do: Recording.append_request_headers(rec, trailers), else: rec
     end)
   end
@@ -2749,6 +2758,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           :ok = H2ConnectionHolder.send_data_async(handle, buffered, send_es?)
         end
 
+        # Default (call-time) upload stamp is fine here: the body usually
+        # continues past the cap, and each live DATA capture overwrites the
+        # stamp with its accurate arrival time. Only a body that ENDS exactly
+        # at the cap crossing keeps this one, off by the upstream open above.
         update_stream_rec(state, sid, fn rec ->
           Recording.capture_request_data(rec, buffered)
         end)
