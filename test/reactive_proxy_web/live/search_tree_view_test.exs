@@ -282,6 +282,8 @@ defmodule ReactiveProxyWeb.SearchTreeViewTest do
 
       view = mount_tree(conn, user)
       view |> element(group_toggle_selector([{"host", "sorted.example.test"}])) |> render_click()
+      # Expanding a group persists expansion state in the URL
+      assert_patch(view)
 
       # Default :time — newest first
       assert leaf_order(view, [ex3, ex2, ex1])
@@ -373,6 +375,8 @@ defmodule ReactiveProxyWeb.SearchTreeViewTest do
 
       host_toggle = group_toggle_selector([{"host", "keys.example.test"}])
       view |> element(host_toggle) |> render_click()
+      # Expanding a group persists expansion state in the URL
+      assert_patch(view)
 
       # method groups exist under the host group... each has one exchange at the
       # last level → collapsed to leaves. Reorder instead to method > host: both

@@ -97,6 +97,80 @@ defmodule ReactiveProxyWeb.SearchLiveSortTest do
     end
   end
 
+  describe "sorting with a text filter active (chunked search)" do
+    # A text filter (url/headers/body/query_params) routes the search through
+    # the chunked scanner, which paginates from an in-memory accumulation.
+    # Every one of those slices used to ignore the sort entirely, so with a
+    # filter active the column headers did nothing at all.
+
+    test "the chosen sort orders the rows, and survives a reload", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      # Creation order (= time order) is the reverse of response-time order,
+      # so scan order and sorted order can never be confused.
+      exchange(tenant, "https://chunked.example.test/slow", 900_000)
+      Process.sleep(5)
+      exchange(tenant, "https://chunked.example.test/mid", 500_000)
+      Process.sleep(5)
+      exchange(tenant, "https://chunked.example.test/fast", 100_000)
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search?url=chunked.example.test&time_range=60")
+
+      await_rows(view, 3)
+      assert url_order(view) == ["fast", "mid", "slow"], "default sort is newest first"
+
+      render_click(view, "sort", %{"field" => "response_time_us", "direction" => "desc"})
+      path = assert_patch(view)
+      await_rows(view, 3)
+      assert url_order(view) == ["slow", "mid", "fast"], "slowest first when sorted desc"
+
+      {:ok, view2, _html} = live(conn, path)
+      await_rows(view2, 3)
+
+      assert url_order(view2) == ["slow", "mid", "fast"],
+             "the sort must survive a reload, not snap back to newest first"
+    end
+  end
+
+  defp exchange(tenant, url, response_time_us) do
+    ReactiveProxy.Proxy.HttpExchange
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      method: "GET",
+      url: url,
+      status_code: 200,
+      response_time_us: response_time_us,
+      client_ip: "127.0.0.1",
+      request_headers: %{"user-agent" => "test-client"},
+      response_headers: %{"content-type" => "application/json"},
+      requested_at: DateTime.utc_now(),
+      responded_at: DateTime.utc_now()
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  # The chunked scan delivers asynchronously; wait for the rows to land.
+  defp await_rows(view, count, tries \\ 60) do
+    if length(url_order(view)) >= count or tries == 0 do
+      :ok
+    else
+      Process.sleep(20)
+      await_rows(view, count, tries - 1)
+    end
+  end
+
+  # Last path segment of each rendered row URL, in render order.
+  defp url_order(view) do
+    view
+    |> render()
+    |> Floki.parse_fragment!()
+    |> Floki.find(~s|[data-col-id="url"] span[title]|)
+    |> Enum.map(fn el -> el |> Floki.text() |> String.trim() |> Path.basename() end)
+  end
+
   # Return the Floki element tuple for the Timestamp header (the column div carrying
   # phx-click="sort"), or nil if it isn't clickable.
   defp timestamp_header_selector(view) do

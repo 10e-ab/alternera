@@ -119,6 +119,33 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Collapsible field groups in expanded HTTP exchange details (details_collapsed URL param)
   @details_groups ReactiveProxyWeb.Components.HttpExchangeComponents.details_groups()
 
+  # View state that must survive modals, navigation away and back, and remounts
+  # is round-tripped through the URL (like details_collapsed): which rows are
+  # expanded, and how the table is sorted. Assigns are the source of truth;
+  # every mutation site re-emits these params via push_view_state_to_url/1, and
+  # handle_params parses them back.
+  #
+  # The URL carries exactly what is expanded AND visible: prune_expansion_state/1
+  # drops rows that scrolled off the page, leaves hidden under a collapsed
+  # group, and the inactive view's state (so tree ids can't leak into a table
+  # URL and be re-adopted on the next mount).
+  @expanded_rows_param "search_expanded"
+  @tree_expanded_param "search_tree_expanded"
+  @tree_exchanges_param "search_tree_exchanges"
+  @expansion_params [@expanded_rows_param, @tree_expanded_param, @tree_exchanges_param]
+
+  @sort_param "search_sort"
+  @sort_dir_param "search_dir"
+  @view_state_params [@sort_param, @sort_dir_param | @expansion_params]
+
+  # Sort the table falls back to when the URL carries none. Kept out of the URL
+  # so default views get clean links.
+  @default_sort {:requested_at, :desc}
+
+  # URL-length guard: ids beyond this many per param are kept in assigns but not
+  # written to the URL (a remount restores at most this many expansions).
+  @max_expansion_url_ids 50
+
   # Base fields needed for table display (excludes large body/header fields)
   @table_display_fields [
     :id,
@@ -238,6 +265,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       socket
       |> maybe_update_timeline_collapsed(changes.timeline_collapsed_changed, params)
       |> assign(:details_collapsed_groups, parse_details_collapsed(params["details_collapsed"]))
+      |> apply_view_state_params(params)
 
     # Skip search execution on:
     # 1. Initial navigation (mount) — user must press Search
@@ -246,8 +274,10 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Exception: when the URL carries deep-link filters (e.g. the "Filter HTTP
     # exchanges by this run" link from Observatory), auto-execute so the user
     # lands on results rather than a blank grid. We treat an `advanced_query`
-    # param OR any of the scalar filter params as a deep link.
-    deep_link? = deep_link_params?(params)
+    # param OR any of the scalar filter params as a deep link. Expansion params
+    # also qualify: they can only exist if the user had results on screen, so
+    # re-running the search is what restores the view they navigated away from.
+    deep_link? = deep_link_params?(params) || expansion_params?(params)
     initial_mount? = socket.assigns[:initial_mount]
     skip = (initial_mount? && !deep_link?) || socket.assigns[:skip_search]
 
@@ -351,11 +381,11 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:timeline_graph, changes.new_timeline_graph)
       |> assign(:search_filters_collapsed, search_filters_collapsed)
       |> assign(:last_search_timestamp, Map.get(socket.assigns, :search_timestamp))
-      # Reset sort to timestamp on new search — indexed, matches visible order,
-      # and the Timestamp column indicator lights up.
-      |> assign(:sort_field, :requested_at)
-      |> assign(:sort_direction, :desc)
-      |> reset_tree_expansion()
+      # Sort and expansion are NOT reset here: reloads triggered by param
+      # patches (deep links, filter round-trips) must preserve what the URL
+      # says — resetting would silently reorder the results the user was
+      # looking at. apply_view_state_params/2 has already applied both from the
+      # params; explicit new-search actions reset them via reset_view_state/1.
       |> maybe_load_data()
       |> then(fn s ->
         if s.assigns[:focus_new_condition] do
@@ -432,6 +462,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_event("search", _params, socket) do
     Logger.info("[Search] Search triggered, mode: #{socket.assigns.search_mode}")
 
+    # Clear expansion (assigns and URL params) before building the path so the
+    # pushed URL doesn't resurrect it via handle_params. The chosen sort is
+    # kept: re-running the same filters is not a reason to throw away the order
+    # the user picked, and an expensive one is still cancelled by
+    # maybe_activate_sort_restriction/2 once the count arrives.
+    socket = clear_expansion_only(socket)
+
     filters = socket.assigns.filters
     # Use url_params to preserve non-search params like tab and search_tab
     url_params = Map.put(socket.assigns.url_params, "search_tab", socket.assigns.search_mode)
@@ -439,13 +476,11 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     socket =
       socket
-      # Clear expanded rows and reset to page 1 on new search.
-      # Reset sort to timestamp — user can re-sort after count arrives.
-      |> assign(:expanded_rows, MapSet.new())
-      |> reset_tree_expansion()
+      # Reset to page 1 on new search.
       |> assign(:current_page, 1)
-      |> assign(:sort_field, :requested_at)
-      |> assign(:sort_direction, :desc)
+      # Keep url_params in step with the path being pushed, so a delivery that
+      # lands inside this event builds the same URL and skips its own patch.
+      |> assign(:url_params, url_params)
       |> assign(:current_uri, path)
       |> assign(:filter_form, to_form(filters))
       |> load_and_filter_data()
@@ -568,17 +603,10 @@ defmodule ReactiveProxyWeb.SearchLive do
       if is_expanding do
         maybe_fetch_row_details(socket, row_id)
       else
-        # Force re-render by re-inserting into stream
-        case get_exchange_from_db(row_id, socket) do
-          {:ok, exchange} ->
-            stream_insert(socket, :http_exchanges, exchange, limit: @page_size)
-
-          _ ->
-            socket
-        end
+        reinsert_collapsed_row(socket, row_id)
       end
 
-    {:noreply, socket}
+    {:noreply, push_view_state_to_url(socket)}
   end
 
   def handle_event("client_expanded_row", %{"id" => row_id}, socket) do
@@ -590,7 +618,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:expanded_rows, updated_rows)
       |> maybe_fetch_row_details(row_id)
 
-    {:noreply, socket}
+    {:noreply, push_view_state_to_url(socket)}
   end
 
   def handle_event("time_range_changed", %{"filters" => filters}, socket) do
@@ -734,12 +762,18 @@ defmodule ReactiveProxyWeb.SearchLive do
       {:noreply, socket}
     else
       # Mode switch changes the page size (20 vs 1000), so reset to page 1 and
-      # reload the current result set at the new size.
+      # reload the current result set at the new size. The outgoing view's
+      # expansion state is dropped by prune_expansion_state (nothing from it is
+      # on screen any more), which also keeps its ids out of the new URL.
+      #
+      # The view params go into url_params BEFORE loading: delivering results
+      # pushes the patch, and a second push_patch in the same event raises
+      # "socket already prepared to redirect".
       socket =
         socket
         |> assign(:view_mode, new_mode)
         |> assign(:current_page, 1)
-        |> reset_tree_expansion()
+        |> put_tree_view_params()
         |> load_and_filter_data(skip_timeline: true)
         |> maybe_resume_chunked_search()
         |> push_tree_view_state_to_url()
@@ -831,52 +865,45 @@ defmodule ReactiveProxyWeb.SearchLive do
         MapSet.put(expanded, path)
       end
 
-    {:noreply, assign(socket, :tree_expanded, expanded)}
+    {:noreply,
+     socket
+     |> assign(:tree_expanded, expanded)
+     |> push_view_state_to_url()}
   end
 
   def handle_event("toggle_tree_exchange", %{"id" => id}, socket) do
     expanded = socket.assigns.tree_expanded_exchanges
 
-    if MapSet.member?(expanded, id) do
-      # Drop the cached record on collapse so a later re-expand re-fetches —
-      # matches the table view, and an exchange expanded while still pending
-      # won't be stuck showing its "Pending" snapshot forever.
-      {:noreply,
-       socket
-       |> assign(:tree_expanded_exchanges, MapSet.delete(expanded, id))
-       |> assign(
-         :tree_exchange_details,
-         Map.delete(socket.assigns.tree_exchange_details, id)
-       )}
-    else
-      socket =
+    socket =
+      if MapSet.member?(expanded, id) do
+        # Drop the cached record on collapse so a later re-expand re-fetches —
+        # matches the table view, and an exchange expanded while still pending
+        # won't be stuck showing its "Pending" snapshot forever.
+        socket
+        |> assign(:tree_expanded_exchanges, MapSet.delete(expanded, id))
+        |> assign(
+          :tree_exchange_details,
+          Map.delete(socket.assigns.tree_exchange_details, id)
+        )
+      else
         socket
         |> assign(:tree_expanded_exchanges, MapSet.put(expanded, id))
         |> maybe_fetch_tree_exchange_details(id)
+      end
 
-      {:noreply, socket}
-    end
+    {:noreply, push_view_state_to_url(socket)}
   end
 
   def handle_event("client_collapsed_row", %{"id" => row_id}, socket) do
     expanded_rows = socket.assigns.expanded_rows
     updated_rows = MapSet.delete(expanded_rows, row_id)
 
-    # Update the stream item with collapsed state
     socket =
-      case get_exchange_from_db(row_id, socket) do
-        {:ok, exchange} ->
-          # Mark as collapsed
-          socket
-          |> stream_insert(:http_exchanges, Map.merge(exchange, %{id: row_id, expanded: false}),
-            limit: @page_size
-          )
+      socket
+      |> assign(:expanded_rows, updated_rows)
+      |> reinsert_collapsed_row(row_id)
 
-        _ ->
-          socket
-      end
-
-    {:noreply, assign(socket, :expanded_rows, updated_rows)}
+    {:noreply, push_view_state_to_url(socket)}
   end
 
   def handle_event("prettify_body", params, socket) do
@@ -1639,16 +1666,19 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     # Add a timestamp to force handle_params to trigger even if query unchanged
     # This ensures the search always executes when the button is clicked
-    socket = assign(socket, :search_timestamp, System.system_time(:millisecond))
+    # Same as the simple Search button: clear expansion, keep the chosen sort.
+    socket =
+      socket
+      |> assign(:search_timestamp, System.system_time(:millisecond))
+      |> clear_expansion_only()
 
-    # Build URL with current query
+    # Build URL with current query (after clearing expansion params from url_params)
     path = build_search_url(socket)
 
     # Just navigate - let handle_params load the data
     # This ensures flash messages from load_and_filter_data persist
     {:noreply,
      socket
-     |> assign(:expanded_rows, MapSet.new())
      |> assign(:current_page, 1)
      |> push_patch(to: path)}
   end
@@ -1757,6 +1787,10 @@ defmodule ReactiveProxyWeb.SearchLive do
            tenant: socket.assigns.current_tenant_id
          ) do
       {:ok, saved_search} ->
+        # Loading a saved search is a new search — clear expansion state before
+        # building the URL so the pushed params don't carry it over.
+        socket = reset_view_state(socket)
+
         # Build URL with the loaded search
         url =
           build_search_url(%{
@@ -1776,7 +1810,6 @@ defmodule ReactiveProxyWeb.SearchLive do
           |> assign(:current_saved_search, saved_search)
           |> assign(:show_load_dialog, false)
           |> assign(:current_page, 1)
-          |> assign(:expanded_rows, MapSet.new())
           |> notify_info("Loaded search: #{saved_search.name}")
           |> load_and_filter_data()
           |> push_patch(to: url)
@@ -2296,6 +2329,9 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_info({:load_saved_search, saved_search}, socket) do
+    # New search — clear expansion state before building the URL (see load_search).
+    socket = reset_view_state(socket)
+
     url =
       build_search_url(%{
         socket
@@ -2314,7 +2350,6 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:current_saved_search, saved_search)
       |> assign(:show_load_dialog, false)
       |> assign(:current_page, 1)
-      |> assign(:expanded_rows, MapSet.new())
       |> notify_info("Loaded search: #{saved_search.name}")
       |> load_and_filter_data()
       |> push_patch(to: url)
@@ -2460,9 +2495,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:current_chunk_size, next_chunk_size)
 
     # Stream page results to UI
-    offset = (current_page - 1) * per_page
-    page_results = Enum.slice(accumulated, offset, per_page)
-    has_more = length(accumulated) > offset + per_page
+    {page_results, has_more} = accumulated_page(socket, accumulated)
 
     socket =
       socket
@@ -2495,12 +2528,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp finish_chunked_search(socket) do
     accumulated = socket.assigns.accumulated_results
-    per_page = page_size(socket)
-    current_page = socket.assigns.current_page
-    offset = (current_page - 1) * per_page
-
-    page_results = Enum.slice(accumulated, offset, per_page)
-    has_more = length(accumulated) > offset + per_page
+    {page_results, has_more} = accumulated_page(socket, accumulated)
 
     if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
 
@@ -3318,17 +3346,72 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Paginate from accumulated results (used during chunked search for page changes)
   defp paginate_accumulated_results(socket) do
-    per_page = page_size(socket)
-    current_page = socket.assigns.current_page
-    offset = (current_page - 1) * per_page
-    accumulated = socket.assigns.accumulated_results
-
-    page_results = Enum.slice(accumulated, offset, per_page)
-    has_more = length(accumulated) > offset + per_page or not socket.assigns.scan_complete
+    {page_results, has_more} = accumulated_page(socket, socket.assigns.accumulated_results)
 
     socket
     |> deliver_results(page_results)
-    |> assign(:has_more_pages, has_more)
+    # A paused scan can still yield more rows, so keep paging available.
+    |> assign(:has_more_pages, has_more or not socket.assigns.scan_complete)
+  end
+
+  # The single place a page is cut out of the chunked accumulation. Every caller
+  # must go through here: slicing the raw list yields scan order (time desc) and
+  # silently ignores the chosen sort, which is what made sorting appear dead
+  # whenever a text filter was active.
+  defp accumulated_page(socket, accumulated) do
+    per_page = page_size(socket)
+    offset = (socket.assigns.current_page - 1) * per_page
+    sorted = sort_accumulated_results(accumulated, socket.assigns)
+
+    {Enum.slice(sorted, offset, per_page), length(sorted) > offset + per_page}
+  end
+
+  # Chunked search (text filters: url/headers/body) paginates from the
+  # accumulated list in memory, so the sort has to be applied here as well —
+  # the database ORDER BY only ordered rows *within* each scanned chunk, so
+  # slicing the accumulation raw ignored the chosen sort entirely and changing
+  # the sort while a text filter was active appeared to do nothing.
+  #
+  # The scan is incremental, so a non-time sort orders what has been scanned so
+  # far rather than the whole matching set; scanning deeper refines it. That is
+  # inherent to chunked search, and the "Search deeper" control surfaces it.
+  defp sort_accumulated_results([], _assigns), do: []
+
+  defp sort_accumulated_results(results, assigns) do
+    {field, direction} = effective_sort(assigns)
+
+    # Two stable passes give the same {field direction, id desc} ordering the
+    # SQL query uses, without needing a mixed-direction comparator.
+    results
+    |> Enum.sort_by(& &1.id, :desc)
+    |> Enum.sort_by(&accumulated_sort_key(field, &1), direction)
+  end
+
+  # Mirrors the database ordering: rows with a NULL value sort as the largest
+  # (Postgres puts them first on DESC and last on ASC), and timestamps compare
+  # chronologically rather than by struct term order.
+  defp accumulated_sort_key(:requested_at, exchange) do
+    case exchange.requested_at do
+      nil -> {1, nil}
+      dt -> {0, DateTime.to_unix(dt, :microsecond)}
+    end
+  end
+
+  defp accumulated_sort_key(field, exchange) do
+    case Map.get(exchange, field) do
+      nil -> {1, nil}
+      value -> {0, value}
+    end
+  end
+
+  # Enforce PK sort when restricted, regardless of what sort_field says. Shared
+  # by the SQL query and the in-memory chunked sort so the two cannot drift.
+  defp effective_sort(assigns) do
+    if assigns.sort_restricted and assigns.sort_field not in @unrestricted_sort_fields do
+      {:id, :desc}
+    else
+      {assigns.sort_field, assigns.sort_direction}
+    end
   end
 
   # Resume chunked search if paginating beyond accumulated results
@@ -3431,13 +3514,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   defp build_paginated_query(query, assigns, per_page, offset) do
-    # Enforce PK sort when restricted, regardless of what sort_field says
-    {sort_field, sort_direction} =
-      if assigns.sort_restricted and assigns.sort_field not in @unrestricted_sort_fields do
-        {:id, :desc}
-      else
-        {assigns.sort_field, assigns.sort_direction}
-      end
+    {sort_field, sort_direction} = effective_sort(assigns)
 
     Logger.debug("[Search] Applying sort: field=#{sort_field}, direction=#{sort_direction}")
 
@@ -4792,6 +4869,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:per_page, @page_size)
     |> assign(:has_more_pages, false)
     |> assign(:expanded_rows, MapSet.new())
+    |> assign(:page_row_ids, MapSet.new())
     |> assign(:sort_field, :requested_at)
     |> assign(:sort_direction, :desc)
     # Start unlocked — consistent with the "start unlocked" invariant in load_timeline_data.
@@ -4889,26 +4967,76 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Table mode feeds the stream; tree mode keeps the full page in an assign and
   # rebuilds the in-memory tree.
   defp deliver_results(socket, page_results) do
+    socket = assign(socket, :page_row_ids, MapSet.new(page_results, & &1.id))
+
     socket =
       if socket.assigns.view_mode == :tree do
         socket
         |> stream(:http_exchanges, [], reset: true)
         |> assign(:tree_exchanges, page_results)
+        # Builds the nodes and prunes expand state against them.
         |> rebuild_tree()
+        |> restore_tree_expanded_details(page_results)
       else
+        socket = prune_expansion_state(socket)
+
         socket
-        |> stream(:http_exchanges, page_results, reset: true)
+        |> stream(:http_exchanges, expand_rows_for_stream(socket, page_results), reset: true)
         |> assign(:tree_exchanges, [])
         |> assign(:tree_nodes, [])
       end
 
-    assign(socket, :displayed_count, length(page_results))
+    socket
+    |> assign(:displayed_count, length(page_results))
+    |> push_view_state_to_url()
   end
 
-  # Rebuilds the tree from the loaded page (in memory, no DB reload) and prunes
-  # expand state against the set of live group paths. Paths are content-keyed
-  # (phash2 of {key, value}), so expand state survives regroup/resort rebuilds
-  # for groups that still exist.
+  # Swaps fully loaded records in for expanded rows BEFORE the stream reset.
+  # A stream_insert issued after a reset appends, which would drop every
+  # expanded row to the bottom of the page and appear as broken sorting, so the
+  # detailed record has to be part of the reset list itself.
+  defp expand_rows_for_stream(socket, page_results) do
+    expanded = socket.assigns.expanded_rows
+
+    if MapSet.size(expanded) == 0 do
+      page_results
+    else
+      Enum.map(page_results, fn exchange ->
+        if MapSet.member?(expanded, exchange.id) do
+          case fetch_detailed_exchange(socket, exchange.id) do
+            {:ok, detailed} ->
+              detailed
+
+            {:error, error} ->
+              Logger.warning(
+                "[Search] Failed to load expanded row #{exchange.id}: #{inspect(error)}"
+              )
+
+              exchange
+          end
+        else
+          exchange
+        end
+      end)
+    end
+  end
+
+  # Tree leaf details live in an assign map rather than the stream, so there is
+  # no ordering hazard here — fetch them for whatever survived pruning.
+  defp restore_tree_expanded_details(socket, page_results) do
+    expanded = socket.assigns.tree_expanded_exchanges
+
+    page_results
+    |> Enum.filter(&MapSet.member?(expanded, &1.id))
+    |> Enum.reduce(socket, fn exchange, acc ->
+      maybe_fetch_tree_exchange_details(acc, exchange.id)
+    end)
+  end
+
+  # Rebuilds the tree from the loaded page (in memory, no DB reload), then
+  # prunes expand state to what the new tree actually shows. Paths are
+  # content-keyed (phash2 of {key, value}), so a group that survives a resort or
+  # regroup keeps its expanded state.
   defp rebuild_tree(socket) do
     nodes =
       build_exchange_tree_level(
@@ -4918,34 +5046,9 @@ defmodule ReactiveProxyWeb.SearchLive do
         {socket.assigns.tree_sort, socket.assigns.tree_sort_dir}
       )
 
-    live_paths = collect_group_paths(nodes, MapSet.new())
-
-    pruned_expanded =
-      socket.assigns.tree_expanded
-      |> Enum.filter(&MapSet.member?(live_paths, &1))
-      |> MapSet.new()
-
-    # Prune the leaf-detail cache the same way: entries for exchanges no
-    # longer on the current page (pagination) would otherwise accumulate
-    # full records (headers/bodies) for the life of the LiveView process.
-    live_ids = MapSet.new(socket.assigns.tree_exchanges, & &1.id)
-
-    pruned_expanded_exchanges =
-      socket.assigns.tree_expanded_exchanges
-      |> Enum.filter(&MapSet.member?(live_ids, &1))
-      |> MapSet.new()
-
-    pruned_details =
-      Map.take(
-        socket.assigns.tree_exchange_details,
-        MapSet.to_list(pruned_expanded_exchanges)
-      )
-
     socket
     |> assign(:tree_nodes, nodes)
-    |> assign(:tree_expanded, pruned_expanded)
-    |> assign(:tree_expanded_exchanges, pruned_expanded_exchanges)
-    |> assign(:tree_exchange_details, pruned_details)
+    |> prune_expansion_state()
   end
 
   # No (remaining) grouping keys: flat leaf list
@@ -5045,13 +5148,6 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp tree_error?(%{status_code: code}) when is_integer(code), do: code >= 400
   defp tree_error?(_), do: false
 
-  defp collect_group_paths(nodes, acc) do
-    Enum.reduce(nodes, acc, fn
-      {:group, group}, acc -> collect_group_paths(group.children, MapSet.put(acc, group.path))
-      {:exchange, _exchange, _path}, acc -> acc
-    end)
-  end
-
   # Group value extraction per grouping dimension
   defp tree_group_value("host", exchange) do
     # Hostnames are case-insensitive — normalize so grouping identity and
@@ -5089,10 +5185,32 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Persists tree view state (search_view / search_group_by / search_tree_sort)
   # in the URL following SearchLive's existing conventions: update url_params +
-  # current_uri, then push_patch(replace: true).
+  # current_uri, then push_patch(replace: true). Pushing is skipped when the
+  # params already match, so a handler that also delivered results (which
+  # pushes) cannot raise "socket already prepared to redirect".
   defp push_tree_view_state_to_url(socket) do
+    socket = put_tree_view_params(socket)
+    path = build_uri_with_all_params("/search", socket.assigns.url_params, socket.assigns.filters)
+
+    if path == socket.assigns.current_uri do
+      socket
+    else
+      socket
+      |> assign(:current_uri, path)
+      |> push_patch(to: path, replace: true)
+    end
+  end
+
+  # Folds the tree view params (and current view state) into url_params without
+  # pushing, so a caller that loads data can emit a single patch afterwards.
+  defp put_tree_view_params(socket) do
+    # Prune first so a regroup/resort that hides rows also drops their ids here
+    # rather than leaving them in the URL until the next toggle.
+    socket = prune_expansion_state(socket)
+
     url_params =
-      socket.assigns.url_params
+      socket
+      |> view_state_params()
       |> put_or_drop_param("search_view", if(socket.assigns.view_mode == :tree, do: "tree"))
       |> put_or_drop_param("search_group_by", tree_group_by_param(socket.assigns))
       |> put_or_drop_param(
@@ -5106,16 +5224,266 @@ defmodule ReactiveProxyWeb.SearchLive do
         )
       )
 
-    path = build_uri_with_all_params("/search", url_params, socket.assigns.filters)
-
-    socket
-    |> assign(:url_params, url_params)
-    |> assign(:current_uri, path)
-    |> push_patch(to: path, replace: true)
+    assign(socket, :url_params, url_params)
   end
 
   defp put_or_drop_param(params, key, nil), do: Map.delete(params, key)
   defp put_or_drop_param(params, key, value), do: Map.put(params, key, value)
+
+  # -- View-state URL persistence (expanded rows + table sort) --
+  #
+  # Assigns are the source of truth; the URL mirrors them so state survives
+  # remounts (navigation away and back, refresh, deep links). Every mutation
+  # site pushes via push_view_state_to_url/1, and handle_params parses it back
+  # via apply_view_state_params/2.
+
+  # Prunes expansion state to what is actually on screen, so the URL and the
+  # detail caches mirror the visible table/tree exactly.
+  #
+  # Table mode keeps only rows on the current page. Tree mode keeps only groups
+  # and leaves reachable through expanded ancestors, so collapsing a group also
+  # drops its descendants' state and frees their cached bodies. Either way the
+  # inactive view's state is dropped entirely — otherwise a tree leaf id
+  # survives in a table URL and gets re-adopted on every later mount.
+  defp prune_expansion_state(socket) do
+    if socket.assigns.view_mode == :tree do
+      {visible_paths, visible_leaves} =
+        collect_visible_tree_state(socket.assigns.tree_nodes, socket.assigns.tree_expanded)
+
+      expanded_leaves =
+        MapSet.intersection(socket.assigns.tree_expanded_exchanges, visible_leaves)
+
+      socket
+      |> assign(:expanded_rows, MapSet.new())
+      |> assign(:tree_expanded, visible_paths)
+      |> assign(:tree_expanded_exchanges, expanded_leaves)
+      |> assign(
+        :tree_exchange_details,
+        Map.take(socket.assigns.tree_exchange_details, MapSet.to_list(expanded_leaves))
+      )
+    else
+      socket
+      |> assign(
+        :expanded_rows,
+        MapSet.intersection(socket.assigns.expanded_rows, socket.assigns.page_row_ids)
+      )
+      |> assign(:tree_expanded, MapSet.new())
+      |> assign(:tree_expanded_exchanges, MapSet.new())
+      |> assign(:tree_exchange_details, %{})
+    end
+  end
+
+  # Walks the tree collecting what is on screen: a node is visible only when
+  # every ancestor group is expanded. Returns {visible expanded group paths,
+  # visible leaf ids}.
+  defp collect_visible_tree_state(nodes, expanded) do
+    Enum.reduce(nodes, {MapSet.new(), MapSet.new()}, fn
+      {:group, group}, {paths, leaves} ->
+        if MapSet.member?(expanded, group.path) do
+          {child_paths, child_leaves} = collect_visible_tree_state(group.children, expanded)
+
+          {paths |> MapSet.put(group.path) |> MapSet.union(child_paths),
+           MapSet.union(leaves, child_leaves)}
+        else
+          {paths, leaves}
+        end
+
+      {:exchange, exchange, _path}, {paths, leaves} ->
+        {paths, MapSet.put(leaves, exchange.id)}
+    end)
+  end
+
+  # Persists view state in the URL following the same conventions as
+  # push_tree_view_state_to_url: update url_params + current_uri, then
+  # push_patch(replace: true) so browser history isn't spammed per click.
+  # Prunes first, and only pushes when the params actually change, so result
+  # deliveries that don't affect view state stay silent.
+  defp push_view_state_to_url(socket) do
+    socket = prune_expansion_state(socket)
+    url_params = view_state_params(socket)
+    path = build_uri_with_all_params("/search", url_params, socket.assigns.filters)
+    socket = assign(socket, :url_params, url_params)
+
+    # Comparing the built path (not the params map) also makes this a no-op when
+    # a caller has already assigned the URL it is about to push, so a single
+    # event can never issue two patches — LiveView raises on the second.
+    if path == socket.assigns.current_uri do
+      socket
+    else
+      socket
+      |> assign(:current_uri, path)
+      |> push_patch(to: path, replace: true)
+    end
+  end
+
+  defp view_state_params(socket) do
+    {sort, dir} = sort_params(socket)
+
+    socket.assigns.url_params
+    |> put_or_drop_param(@expanded_rows_param, join_id_set(socket.assigns.expanded_rows))
+    |> put_or_drop_param(@tree_expanded_param, join_id_set(socket.assigns.tree_expanded))
+    |> put_or_drop_param(
+      @tree_exchanges_param,
+      join_id_set(socket.assigns.tree_expanded_exchanges)
+    )
+    |> put_or_drop_param(@sort_param, sort)
+    |> put_or_drop_param(@sort_dir_param, dir)
+  end
+
+  # nil/nil for the default sort keeps it out of the URL entirely.
+  defp sort_params(socket) do
+    pair = {socket.assigns.sort_field, socket.assigns.sort_direction}
+
+    if pair == @default_sort do
+      {nil, nil}
+    else
+      {field, dir} = pair
+      {Atom.to_string(field), Atom.to_string(dir)}
+    end
+  end
+
+  # Drops expansion (assigns + url_params) but leaves the sort alone. Used when
+  # re-running the filters already on screen: the result rows change, so their
+  # expansion is meaningless, but the chosen order still applies.
+  #
+  # Callers build their next URL from url_params, so the params must be dropped
+  # here or the pushed URL would resurrect the state via handle_params.
+  defp clear_expansion_only(socket) do
+    socket
+    |> assign(:expanded_rows, MapSet.new())
+    |> reset_tree_expansion()
+    |> update(:url_params, &Map.drop(&1, @expansion_params))
+  end
+
+  # Resets all view state, for actions that swap in a different query (loading a
+  # saved search) — there the previous sort belongs to the query being replaced.
+  defp reset_view_state(socket) do
+    {sort_field, sort_direction} = @default_sort
+
+    socket
+    |> clear_expansion_only()
+    |> assign(:sort_field, sort_field)
+    |> assign(:sort_direction, sort_direction)
+    |> update(:url_params, &Map.drop(&1, @view_state_params))
+  end
+
+  # Syncs view-state assigns from URL params on every handle_params pass. On
+  # patches pushed by our own handlers the parsed values equal the assigns and
+  # this is a no-op; it only does work when the URL is the newer source
+  # (back/forward, manual edits, restored links).
+  defp apply_view_state_params(socket, params) do
+    {sort_field, sort_direction} = parse_sort_params(params)
+
+    socket
+    |> sync_table_expansion(parse_id_set(params[@expanded_rows_param]))
+    |> sync_tree_leaf_expansion(parse_id_set(params[@tree_exchanges_param]))
+    |> assign(:tree_expanded, parse_id_set(params[@tree_expanded_param]))
+    |> assign(:sort_field, sort_field)
+    |> assign(:sort_direction, sort_direction)
+  end
+
+  # Restores the table sort from the URL. Without this a reload would re-run the
+  # search under the default sort and silently reorder the results the user was
+  # looking at.
+  defp parse_sort_params(params) do
+    case params[@sort_param] do
+      field when is_binary(field) and field != "" ->
+        {parse_sort_field(field), parse_sort_direction(params[@sort_dir_param])}
+
+      _ ->
+        @default_sort
+    end
+  end
+
+  defp expansion_params?(params) do
+    Enum.any?(@expansion_params, fn key ->
+      is_binary(params[key]) and params[key] != ""
+    end)
+  end
+
+  defp sync_table_expansion(socket, new_set) do
+    old_set = socket.assigns.expanded_rows
+    socket = assign(socket, :expanded_rows, new_set)
+
+    if MapSet.equal?(new_set, old_set) do
+      socket
+    else
+      # Stream rows already on the page were rendered with the old state —
+      # re-insert the changed ones (detailed for newly expanded, collapsed
+      # otherwise). Rows not on the current page are handled by
+      # expand_rows_for_stream when their page is delivered.
+      page_ids = socket.assigns.page_row_ids
+
+      added = new_set |> MapSet.difference(old_set) |> MapSet.intersection(page_ids)
+      removed = old_set |> MapSet.difference(new_set) |> MapSet.intersection(page_ids)
+
+      socket = Enum.reduce(added, socket, &maybe_fetch_row_details(&2, &1))
+      Enum.reduce(removed, socket, &reinsert_collapsed_row(&2, &1))
+    end
+  end
+
+  defp sync_tree_leaf_expansion(socket, new_set) do
+    old_set = socket.assigns.tree_expanded_exchanges
+    socket = assign(socket, :tree_expanded_exchanges, new_set)
+
+    if MapSet.equal?(new_set, old_set) do
+      socket
+    else
+      live_ids = MapSet.new(socket.assigns.tree_exchanges, & &1.id)
+
+      added = new_set |> MapSet.difference(old_set) |> MapSet.intersection(live_ids)
+      removed = MapSet.difference(old_set, new_set)
+
+      socket =
+        update(
+          socket,
+          :tree_exchange_details,
+          &Map.drop(&1, MapSet.to_list(removed))
+        )
+
+      Enum.reduce(added, socket, &maybe_fetch_tree_exchange_details(&2, &1))
+    end
+  end
+
+  # Re-inserts a row into the stream in its collapsed form so the client DOM
+  # reflects the server state (used on collapse and on URL-driven sync).
+  defp reinsert_collapsed_row(socket, row_id) do
+    case get_exchange_from_db(row_id, socket) do
+      {:ok, exchange} ->
+        stream_insert(
+          socket,
+          :http_exchanges,
+          Map.merge(exchange, %{id: row_id, expanded: false}),
+          limit: @page_size
+        )
+
+      _ ->
+        socket
+    end
+  end
+
+  defp parse_id_set(nil), do: MapSet.new()
+  defp parse_id_set(""), do: MapSet.new()
+
+  defp parse_id_set(str) when is_binary(str) do
+    str |> String.split(",", trim: true) |> MapSet.new()
+  end
+
+  defp parse_id_set(_), do: MapSet.new()
+
+  # nil when empty so put_or_drop_param removes the key. Sorted for URL
+  # stability; capped so a pathological number of expansions can't blow up the
+  # URL (overflow stays in assigns, it just isn't restored after a remount).
+  defp join_id_set(set) do
+    if MapSet.size(set) == 0 do
+      nil
+    else
+      set
+      |> Enum.sort()
+      |> Enum.take(@max_expansion_url_ids)
+      |> Enum.join(",")
+    end
+  end
 
   defp tree_group_by_param(%{tree_group_keys: keys}) do
     cond do
