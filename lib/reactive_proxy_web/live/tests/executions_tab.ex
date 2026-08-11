@@ -19,6 +19,13 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
   @page_size 50
 
+  # URL param carrying this tab's expanded rows, so an expanded execution
+  # survives tab switches, navigation away and back, and reloads. Published
+  # through the parent's generic `{:row_expansion_changed, key, set}` channel
+  # (the same one TestsListTab uses for `tests_row_expanded`) — that handler
+  # merges a single key, drops it when empty, and skips identical patches.
+  @expanded_param "tests_exec_expanded"
+
   @impl true
   def mount(socket) do
     {:ok,
@@ -82,11 +89,13 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
   def update(%{expand_row: row_id}, socket) do
     expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+    notify_row_expansion(expanded_rows)
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
   def update(%{collapse_row: row_id}, socket) do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
+    notify_row_expansion(expanded_rows)
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
@@ -194,7 +203,14 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     |> assign(:date_to, date_to)
     |> assign(:filter_errors, filter_errors)
     |> assign(:filters_collapsed, params["tests_filters_collapsed"] == "true")
+    |> assign(:expanded_rows, parse_comma_set(params[@expanded_param]))
   end
+
+  defp parse_comma_set(value) when is_binary(value) and value != "" do
+    value |> String.split(",", trim: true) |> MapSet.new()
+  end
+
+  defp parse_comma_set(_value), do: MapSet.new()
 
   defp parse_time_range(nil), do: 60
   defp parse_time_range("custom"), do: :custom
@@ -213,6 +229,15 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     params = build_url_params(socket)
     send(self(), {:executions_tab, {:update_url_params, params}})
     socket
+  end
+
+  # Mirror the expanded rows in the URL. Kept off the `update_url_params`
+  # channel on purpose: that handler drops every filter key this tab owns and
+  # re-merges only what the message carries, so a partial map would wipe the
+  # filters out of the URL.
+  defp notify_row_expansion(expanded_rows) do
+    send(self(), {:row_expansion_changed, @expanded_param, expanded_rows})
+    :ok
   end
 
   defp build_url_params(socket) do
@@ -271,6 +296,13 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
         |> Ash.Query.limit(per_page)
         |> Ash.read(actor: current_user, tenant: tenant_id)
 
+      # Prune the expanded rows to this page and republish them, then load the
+      # detail those rows render. Both must happen BEFORE the stream reset
+      # below: a stream_insert after a reset appends, which would drop every
+      # expanded row to the bottom of the list.
+      socket = sync_expanded_rows(socket, executions)
+      executions = load_details_for_expanded(socket, executions)
+
       socket
       |> assign(:total_count, total_count)
       |> assign(:displayed_count, length(executions))
@@ -280,6 +312,60 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       e ->
         Logger.error("Failed to load executions: #{inspect(e)}")
         socket
+    end
+  end
+
+  # Keeps `expanded_rows` to the ids actually on the page and publishes the
+  # pruned set, so the URL mirrors the visible table instead of accumulating
+  # ids from earlier pages and filters.
+  defp sync_expanded_rows(socket, executions) do
+    loaded = MapSet.new(executions, &to_string(&1.id))
+    expanded = MapSet.intersection(socket.assigns.expanded_rows, loaded)
+
+    notify_row_expansion(expanded)
+
+    assign(socket, :expanded_rows, expanded)
+  end
+
+  # Swaps fully loaded executions in for the expanded rows before the stream
+  # reset - the list query skips the :test association and the enriched
+  # assertion results the expanded panel renders.
+  defp load_details_for_expanded(socket, executions) do
+    expanded = socket.assigns.expanded_rows
+
+    if MapSet.size(expanded) == 0 do
+      executions
+    else
+      Enum.map(executions, fn execution ->
+        if MapSet.member?(expanded, to_string(execution.id)) do
+          case load_execution_details(socket, execution.id) do
+            {:ok, loaded} ->
+              loaded
+
+            {:error, error} ->
+              Logger.warning(
+                "[ExecutionsTab] Failed to load expanded execution #{execution.id}: #{inspect(error)}"
+              )
+
+              execution
+          end
+        else
+          execution
+        end
+      end)
+    end
+  end
+
+  # The row detail an expanded execution renders: the :test relationship plus
+  # enriched assertion results (what the old details modal loaded on demand).
+  defp load_execution_details(socket, execution_id) do
+    case Ash.get(TestExecution, execution_id,
+           load: [:test_name, :test_type, :test],
+           actor: socket.assigns.current_user,
+           tenant: socket.assigns.tenant_id
+         ) do
+      {:ok, execution} -> {:ok, enrich_assertion_results(execution)}
+      {:error, error} -> {:error, error}
     end
   end
 
@@ -459,18 +545,17 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
     socket = assign(socket, :expanded_rows, expanded_rows)
 
+    # Mirror the expansion in the URL so it survives tab switches and reloads
+    notify_row_expansion(expanded_rows)
+
     # Stream rows don't re-render when assigns change, so re-insert the row on
     # BOTH expand and collapse - otherwise the expanded panel never shows/hides.
     # The refetch also loads the :test relationship and enriches assertion
     # results (the data the old details modal loaded on demand).
     socket =
-      case Ash.get(TestExecution, id,
-             load: [:test_name, :test_type, :test],
-             actor: socket.assigns.current_user,
-             tenant: socket.assigns.tenant_id
-           ) do
+      case load_execution_details(socket, id) do
         {:ok, execution} ->
-          stream_insert(socket, :executions, enrich_assertion_results(execution))
+          stream_insert(socket, :executions, execution)
 
         {:error, error} ->
           Logger.error(

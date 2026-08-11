@@ -50,6 +50,11 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   attr :scan_capped_from, :any, default: nil
   attr :scan_cap_limit, :any, default: nil
 
+  attr :expanded_rows, :any,
+    default: nil,
+    doc:
+      "MapSet of expanded row ids. Passing it switches the table to server-driven expansion, which is what lets an expanded row survive a re-render (the client-side hook cannot)."
+
   def rule_executions_table(assigns) do
     ~H"""
     <div class="space-y-6">
@@ -406,6 +411,9 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
       <%!-- Rules Table --%>
       <.reactive_expandable_table
         id="rule-executions-stream"
+        expanded_ids={@expanded_rows}
+        expand_event="toggle_expand"
+        expand_target={@target}
         rows={@stream}
         row_id={fn execution -> execution.id end}
         empty_message="No routing rule executions to display"

@@ -1,0 +1,119 @@
+defmodule ReactiveProxyWeb.ExecutionsRowExpansionTest do
+  @moduledoc """
+  The two Executions lists (Tests page and Rules page) round-trip their expanded
+  rows through the URL, like every other list in the app.
+
+  The Rules one additionally needed its table switched to server-driven
+  expansion: rendered without `expanded_ids`, the client-side RowExpander hook
+  owns the row and the server's restored state can never reach the markup, so
+  expansion dies on every re-render.
+  """
+
+  use ReactiveProxyWeb.ConnCase, async: true
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+  import ReactiveProxy.RoutingRuleFactory
+
+  setup %{conn: conn} do
+    tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})
+
+    user =
+      create_user(%{
+        email: "exec#{System.unique_integer([:positive])}@example.com",
+        password: "Password123!",
+        password_confirmation: "Password123!",
+        current_tenant_id: tenant.id,
+        role: :tenant_admin
+      })
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, user: user}
+  end
+
+  describe "Rules → Executions" do
+    test "expanding a row patches the URL and a reload restores it", %{
+      conn: conn,
+      tenant: tenant,
+      user: user
+    } do
+      execution = rule_execution(tenant, user)
+
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_tab=executions&time_range=60")
+      assert_row_rendered(view, execution.id)
+
+      view
+      |> element("#rule-executions-tab [data-row-id='#{execution.id}'] .main-row-content")
+      |> render_click()
+
+      assert has_element?(view, "[data-row-id='#{execution.id}'][data-expanded]"),
+             "row did not expand server-side — is `expanded_ids` passed to the table?"
+
+      path = assert_patch(view)
+      assert path =~ "rules_exec_expanded=#{execution.id}"
+
+      {:ok, view2, _html} = live(conn, path)
+      assert_row_rendered(view2, execution.id)
+
+      assert has_element?(view2, "[data-row-id='#{execution.id}'][data-expanded]"),
+             "the expanded execution should come back after a reload"
+    end
+
+    test "collapsing drops the id from the URL again", %{
+      conn: conn,
+      tenant: tenant,
+      user: user
+    } do
+      execution = rule_execution(tenant, user)
+
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_tab=executions&time_range=60")
+      assert_row_rendered(view, execution.id)
+
+      row = "#rule-executions-tab [data-row-id='#{execution.id}'] .main-row-content"
+
+      view |> element(row) |> render_click()
+      assert assert_patch(view) =~ "rules_exec_expanded="
+
+      view |> element(row) |> render_click()
+      refute assert_patch(view) =~ "rules_exec_expanded"
+      refute has_element?(view, "[data-row-id='#{execution.id}'][data-expanded]")
+    end
+  end
+
+  defp rule_execution(tenant, user) do
+    rule =
+      insert_routing_rule(%{
+        tenant_id: tenant.id,
+        name: "Exec Rule",
+        host_pattern: "exec.example.com",
+        priority: 10
+      })
+
+    ReactiveProxy.RoutingRules.RuleExecution
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        routing_rule_id: rule.id,
+        method: "GET",
+        original_url: "https://exec.example.com/api",
+        conditions_matched: true,
+        execution_time_us: 1200,
+        success: true
+      },
+      actor: user
+    )
+    |> Ash.create!(tenant: tenant.id, authorize?: false)
+  end
+
+  defp assert_row_rendered(view, id, tries \\ 50) do
+    if render(view) =~ "data-row-id=\"#{id}\"" do
+      :ok
+    else
+      if tries == 0 do
+        flunk("row #{id} never appeared")
+      else
+        Process.sleep(20)
+        assert_row_rendered(view, id, tries - 1)
+      end
+    end
+  end
+end

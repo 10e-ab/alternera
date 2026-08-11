@@ -204,7 +204,7 @@
       expand_event="toggle_expand"
       expand_target={@myself}
     >
-      <:col label="Time" class="w-44" type="datetime" field={:inserted_at}></:col>
+      <:col label="Time" class="w-56" type="datetime" field={:inserted_at}></:col>
       <:col :let={execution} label="Test">
         <div class="truncate">
           <span class="font-medium" title={execution_test_name(execution)}>

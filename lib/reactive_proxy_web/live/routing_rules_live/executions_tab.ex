@@ -21,6 +21,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
 
   @page_size 20
 
+  # URL param carrying this tab's expanded rows, so an expanded execution
+  # survives tab switches, navigation away and back, and reloads. Published to
+  # the parent on the same `url_params_changed` channel as the filters; the
+  # parent merges the single key and drops it when the value is empty.
+  @expanded_param "rules_exec_expanded"
+
   @impl true
   def mount(socket) do
     {:ok,
@@ -41,6 +47,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
      |> assign(:filter_errors, %{})
      |> assign(:filters_collapsed, false)
      |> assign(:expanded_rows, MapSet.new())
+     |> assign(:loaded_rows, [])
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> assign(:scan_capped_from, nil)
@@ -57,11 +64,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
 
   def update(%{expand_row: row_id}, socket) do
     expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+    notify_row_expansion(expanded_rows)
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
   def update(%{collapse_row: row_id}, socket) do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
+    notify_row_expansion(expanded_rows)
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
@@ -160,13 +169,44 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
       |> assign(:paused, assigns[:initial_paused] || false)
+      |> assign(:expanded_rows, parse_comma_set(assigns[:initial_expanded_rows]))
       |> load_rule_executions()
     end
   end
 
+  defp parse_comma_set(value) when is_binary(value) and value != "" do
+    value |> String.split(",", trim: true) |> MapSet.new()
+  end
+
+  defp parse_comma_set(_value), do: MapSet.new()
+
   # Event handlers - component owns all event handling
 
   @impl true
+  # Server-driven row expansion. Stream rows do not re-render when an assign
+  # changes, so the row has to be re-inserted on both expand and collapse for
+  # the details panel to appear or disappear.
+  def handle_event("toggle_expand", %{"id" => row_id}, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+
+    expanded_rows =
+      if MapSet.member?(expanded_rows, row_id) do
+        MapSet.delete(expanded_rows, row_id)
+      else
+        MapSet.put(expanded_rows, row_id)
+      end
+
+    notify_row_expansion(expanded_rows)
+
+    socket =
+      case Enum.find(socket.assigns.loaded_rows, &(to_string(&1.id) == row_id)) do
+        nil -> socket
+        row -> stream_insert(socket, :rule_executions, row)
+      end
+
+    {:noreply, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
   def handle_event("toggle_pause", _params, socket) do
     new_paused = !socket.assigns.paused
 
@@ -489,6 +529,30 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
     send(self(), {:rule_executions_tab, msg})
   end
 
+  # Mirror the expanded rows in the URL. An empty set publishes "", which the
+  # parent turns into a removal of the param.
+  defp notify_row_expansion(expanded_rows) do
+    value = expanded_rows |> Enum.sort() |> Enum.join(",")
+    notify_parent({:url_params_changed, %{@expanded_param => value}})
+    :ok
+  end
+
+  # Keeps `expanded_rows` to the ids actually on the page and publishes the
+  # pruned set, so the URL mirrors the visible table instead of accumulating
+  # ids from earlier pages and filters.
+  defp sync_expanded_rows(socket, executions) do
+    loaded = MapSet.new(executions, &to_string(&1.id))
+    expanded = MapSet.intersection(socket.assigns.expanded_rows, loaded)
+
+    notify_row_expansion(expanded)
+
+    socket
+    |> assign(:expanded_rows, expanded)
+    # Toggling has to re-insert the row into the stream, which is cheaper from
+    # the page already in memory than from a fresh single-row query.
+    |> assign(:loaded_rows, executions)
+  end
+
   # Data loading functions
 
   defp load_rule_executions(socket) do
@@ -552,6 +616,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
       end
 
     {executions, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
+
+    # Prune the expanded rows to this page and republish them BEFORE the stream
+    # reset below, so the URL mirrors what is on screen.
+    socket = sync_expanded_rows(socket, executions)
 
     socket
     |> assign(:loading, false)

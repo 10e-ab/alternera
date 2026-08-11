@@ -204,6 +204,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:exec_time_range, DatetimeHelpers.parse_time_range(params["time_range"], 60))
       |> assign(:exec_date_from, params["rules_date_from"] || "")
       |> assign(:exec_date_to, params["rules_date_to"] || "")
+      |> assign(:exec_expanded_rows, params["rules_exec_expanded"] || "")
 
     socket =
       if tab_changed do
@@ -1363,7 +1364,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, socket}
   end
 
-  # URL sync from the Executions tab component (filters, time range)
+  # URL sync from the Executions tab component (filters, time range, expanded
+  # rows). The component republishes its expanded rows after every load, so
+  # patch only when a param actually changed - otherwise identical patches
+  # would spam the browser.
   def handle_info({:rule_executions_tab, {:url_params_changed, params}}, socket) do
     current_uri = socket.assigns[:current_uri] || "/routing-rules"
 
@@ -1378,7 +1382,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         put_or_remove(acc, key, value)
       end)
 
-    {:noreply, push_patch(socket, to: rules_path_with_params(updated_params), replace: true)}
+    if updated_params == existing_params do
+      {:noreply, socket}
+    else
+      {:noreply, push_patch(socket, to: rules_path_with_params(updated_params), replace: true)}
+    end
   end
 
   # Pause/resume from the Executions tab - sync the shared `paused` URL param;
