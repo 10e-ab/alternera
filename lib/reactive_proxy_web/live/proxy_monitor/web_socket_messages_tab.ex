@@ -73,20 +73,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     end
   end
 
-  def update(%{session_filter: session_id}, socket) do
-    # Handle session filter from tab navigation (view_ws_messages)
-    filters = Map.put(socket.assigns.ws_message_filters, "session_id", session_id)
-
-    socket =
-      socket
-      |> assign(:ws_message_filters, filters)
-      |> assign(:ws_message_filter_form, to_form(filters))
-      |> assign(:ws_active_filter_count, count_active_filters(filters))
-      |> load_websocket_messages()
-
-    {:ok, socket}
-  end
-
   def update(%{expand_row: row_id}, socket) do
     expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
 

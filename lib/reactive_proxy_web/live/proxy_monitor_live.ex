@@ -973,20 +973,19 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_event("view_ws_messages", params, socket) do
     session_id = params["session-id"] || params["session_id"]
 
-    # Instead of opening a modal, navigate to the websocket_messages tab with session filter
     Logger.info("[View Messages] Navigating to websocket_messages tab for session: #{session_id}")
 
-    # Switch to websocket_messages tab and send session filter to component
-    socket = assign(socket, :active_tab, "websocket_messages")
+    # Navigate via URL so the tab switch AND the session filter survive
+    # reload/share; handle_params switches the tab and the messages tab reads
+    # session_id from its initial filters. Other message-tab filter keys are
+    # cleared so the view shows exactly this session's messages.
+    url_params =
+      socket.assigns.url_params
+      |> Map.drop(@tab_filter_keys.websocket_messages_tab)
+      |> Map.put("monitor_tab", "websocket_messages")
+      |> Map.put("session_id", session_id)
 
-    # The component will load data when it mounts, but we need to send the session filter
-    # after it's mounted via send_update
-    send_update(ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab,
-      id: "websocket-messages-tab",
-      session_filter: session_id
-    )
-
-    {:noreply, socket}
+    {:noreply, push_patch(socket, to: build_current_uri(url_params))}
   end
 
   # extract_cert_from_exchange moved to HttpTab
