@@ -981,6 +981,33 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, socket}
   end
 
+  # "Show →" next to a connection id in an expanded exchange. Connection details
+  # only exist on the monitor's Connections tab, so leave Search for it, carrying
+  # the current time range so the connection falls inside the target window.
+  def handle_event("show_connection", %{"connection-id" => conn_id, "type" => type}, socket) do
+    filters = socket.assigns.filters
+    time_range = filters["time_range"] || "60"
+
+    params =
+      %{
+        "monitor_tab" => "connections",
+        "connection_id" => conn_id,
+        "connection_subtab" => if(type == "inbound", do: "inbound", else: "outbound"),
+        "time_range" => time_range
+      }
+      |> then(fn p ->
+        if time_range == "custom" do
+          p
+          |> Map.put("date_from", filters["date_from"] || "")
+          |> Map.put("date_to", filters["date_to"] || "")
+        else
+          p
+        end
+      end)
+
+    {:noreply, push_navigate(socket, to: "/monitor?" <> URI.encode_query(params))}
+  end
+
   # Opens the rule-executions modal for an exchange (Applied Routing Rules "Show")
   def handle_event("show_rule_executions", %{"exchange-id" => exchange_id}, socket) do
     current_user = socket.assigns[:current_user]
