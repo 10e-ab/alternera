@@ -23,7 +23,11 @@ defmodule ReactiveProxyWeb.SearchShowConnectionTest do
     {:ok, user: user, tenant: tenant}
   end
 
-  test "inbound connection navigates to the monitor Connections tab", %{conn: conn, user: user} do
+  test "inbound connection navigates to the monitor Connections tab", %{
+    conn: conn,
+    user: user,
+    tenant: tenant
+  } do
     conn_id = Ecto.UUID.generate()
 
     conn = log_in_user(conn, user)
@@ -36,6 +40,8 @@ defmodule ReactiveProxyWeb.SearchShowConnectionTest do
     assert path =~ "monitor_tab=connections"
     assert path =~ "connection_id=#{conn_id}"
     assert path =~ "connection_subtab=inbound"
+    # Tenant is per-tab and lives only in the URL, so it must be carried over
+    assert path =~ "tenant_id=#{tenant.id}"
   end
 
   test "outbound connection selects the outbound subtab", %{conn: conn, user: user} do

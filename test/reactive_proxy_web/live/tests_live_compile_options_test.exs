@@ -400,7 +400,10 @@ defmodule ReactiveProxyWeb.TestsLiveCompileOptionsTest do
       |> form("#compile-options-form", compile: %{"name" => "mock-v1", "scope" => "all"})
       |> render_submit()
 
+      # Wait for the LiveView (not just storage) to process :compilation_complete —
+      # the compile buttons stay disabled until it does
       wait_for_version_details(tenant.id, :mock)
+      wait_for_render(view, &(&1 =~ "mock-v1"))
 
       view |> element("#compile-spies-button") |> render_click()
 

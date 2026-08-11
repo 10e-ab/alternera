@@ -993,7 +993,11 @@ defmodule ReactiveProxyWeb.SearchLive do
         "monitor_tab" => "connections",
         "connection_id" => conn_id,
         "connection_subtab" => if(type == "inbound", do: "inbound", else: "outbound"),
-        "time_range" => time_range
+        "time_range" => time_range,
+        # Tenant is per-tab and carried only by the URL, so pin the monitor to
+        # the tenant this search is showing — otherwise it opens on the user's
+        # default tenant and the connection is not there.
+        "tenant_id" => socket.assigns.current_tenant_id
       }
       |> then(fn p ->
         if time_range == "custom" do
