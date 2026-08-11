@@ -1,5 +1,10 @@
 defmodule ReactiveProxy.Proxy.BodyTeeTest do
-  use ExUnit.Case, async: true
+  # async: false because the setup below overrides the global :storage_paths
+  # Application config. Body readers resolve paths against the CURRENT config,
+  # so a concurrent test that stored a body under the real root sees its file
+  # refused while this swap is in effect (same reason
+  # contract/websocket_file_storage_test.exs is sync).
+  use ExUnit.Case, async: false
 
   alias ReactiveProxy.Proxy.BodyTee
 
@@ -12,7 +17,14 @@ defmodule ReactiveProxy.Proxy.BodyTeeTest do
     File.mkdir_p!(scratch)
 
     prev = Application.get_env(:reactive_proxy, :storage_paths, [])
-    Application.put_env(:reactive_proxy, :storage_paths, body_storage_dir: scratch)
+
+    # Keyword.put, not a fresh list: replacing the whole list drops every other
+    # storage path (ssl_certs_dir, ca_cert_file, ...) for the duration.
+    Application.put_env(
+      :reactive_proxy,
+      :storage_paths,
+      Keyword.put(prev, :body_storage_dir, scratch)
+    )
 
     on_exit(fn ->
       Application.put_env(:reactive_proxy, :storage_paths, prev)

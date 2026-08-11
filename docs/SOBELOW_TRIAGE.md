@@ -74,6 +74,15 @@ absolute.
 The columns stay in `accept` because `AutoMockCreator` copies them off a
 recorded exchange; containment is what makes that safe.
 
+**Operational note.** Containment is evaluated against the *currently
+configured* root, so changing `BODY_STORAGE_DIR` makes bodies stored under the
+old root unreadable — they log `path_outside_storage_root` and serve empty
+rather than reading through. Moving the storage root therefore means moving the
+files with it. The fail-safe direction is deliberate, but it is a behaviour
+change from "read whatever path the row holds". The same coupling is why a test
+that swaps `:storage_paths` globally cannot be `async: true` (see
+`test/reactive_proxy/proxy/body_tee_test.exs`).
+
 ### 2. MCP `save_to_file` → arbitrary file write
 
 `Mcp.ProxyTools.get_http_exchange_body`'s `save_to_file` argument was passed
