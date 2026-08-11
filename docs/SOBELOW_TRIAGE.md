@@ -196,3 +196,11 @@ Surfaced during triage, out of scope for this pass:
 - Validate the tenant segment in `BodyStorage.cleanup_tenant_files/1` and
   `Partition.Naming.storage_path/3` (both feed `rm_rf`) the way
   `generate_file_path/4` already does.
+- `within_storage_root?/1` compares expanded path strings, which normalises
+  `..` but does not resolve symlinks. A symlink *inside* the storage root
+  pointing outside it would pass containment and then be followed by
+  `File.read`. Nothing plants such a link today — `generate_file_path/4` only
+  writes real files, and its tenant and URL-derived segments are UUID-cast and
+  regex-sanitised — so this is a defence-in-depth gap rather than a live hole.
+  Closing it means resolving the real path (walking `File.lstat/1`, or a NIF)
+  before the prefix check.
