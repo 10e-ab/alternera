@@ -335,7 +335,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       status_code: response.status,
       response_headers: response.headers,
       response_time_us: Map.get(prepared_request, :response_time_us, response_time_us),
-      outbound_time_us: response_time_us,
+      first_byte_response_time_us: Map.get(prepared_request, :first_byte_response_time_us),
+      request_body_received_us: Map.get(prepared_request, :request_body_received_us),
       retry_count: 0,
       protocol_version: Map.get(private, :protocol_version, "HTTP/1.1"),
       protocol_negotiated: Map.get(private, :protocol_negotiated, false),
@@ -1370,7 +1371,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       status_code: response.status,
       response_headers: redacted_response_headers,
       response_time_us: Map.get(prepared_request, :response_time_us, response_time_us),
-      outbound_time_us: response_time_us,
+      first_byte_response_time_us: Map.get(prepared_request, :first_byte_response_time_us),
+      request_body_received_us: Map.get(prepared_request, :request_body_received_us),
       retry_count: retry_count,
       responded_at: DateTime.utc_now(),
       # Common
@@ -1395,8 +1397,6 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # builders omit both keys and default to :forward / nil.
       direction: Map.get(prepared_request, :direction, :forward),
       reverse_site_id: Map.get(prepared_request, :reverse_site_id),
-      # Performance tracking (computed per-request at call site)
-      proxy_overhead_us: Map.get(prepared_request, :proxy_overhead_us),
       # Trailing headers (redacted like regular headers)
       request_trailing_headers:
         DataRedactor.redact_headers(
@@ -1439,7 +1439,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       status_code: status_code,
       response_headers: %{"content-type" => error_storage[:content_type] || "text/plain"},
       response_time_us: Map.get(prepared_request, :response_time_us, response_time_us),
-      outbound_time_us: response_time_us,
+      first_byte_response_time_us: Map.get(prepared_request, :first_byte_response_time_us),
+      request_body_received_us: Map.get(prepared_request, :request_body_received_us),
       retry_count: 0,
       responded_at: DateTime.utc_now(),
       # Common
@@ -1462,9 +1463,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Traffic direction (feature 026) — same threading as
       # build_exchange_attrs/6 so failure rows attribute reverse traffic.
       direction: Map.get(prepared_request, :direction, :forward),
-      reverse_site_id: Map.get(prepared_request, :reverse_site_id),
-      # Performance tracking (computed per-request at call site)
-      proxy_overhead_us: Map.get(prepared_request, :proxy_overhead_us)
+      reverse_site_id: Map.get(prepared_request, :reverse_site_id)
     }
     |> Map.merge(convert_request_storage(request_storage))
     |> Map.merge(convert_response_storage(error_storage))

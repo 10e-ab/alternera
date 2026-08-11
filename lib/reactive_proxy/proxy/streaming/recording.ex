@@ -68,6 +68,23 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
               record_id: nil,
               started_at: nil,
               started_mono: nil,
+              # Monotonic reading taken the FIRST time
+              # `capture_response_headers/2` runs — the moment the response
+              # head exists, on every path (forward, mock, bridge). Emitted
+              # as `first_byte_response_time_us` (stamp - started_mono).
+              # First write wins: trailers routed through
+              # `capture_response_headers/2` and re-entry must not move it.
+              first_byte_mono: nil,
+              # Monotonic reading of the LAST `capture_request_data/3` call —
+              # last write wins, so with per-chunk captures it lands on the
+              # final body chunk. Emitted as `request_body_received_us`
+              # (stamp - started_mono): how long the client's upload took.
+              # Nil for bodyless requests. One-shot capture sites that run
+              # AFTER work that isn't part of the upload (a mock's response
+              # delay, an upstream dial on the prebuffered path) must pass
+              # the moment the body read actually completed via the `at`
+              # argument, or the emitted value inflates by that work.
+              request_last_byte_mono: nil,
               response_status: nil,
               response_headers: [],
               response_body_tee: nil,
@@ -209,13 +226,29 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     %{acc | request_headers: acc.request_headers ++ decoded}
   end
 
-  @doc "Capture a chunk of request body bytes via `BodyTee`. No-op for empty input."
-  @spec capture_request_data(Accumulator.t(), binary()) :: Accumulator.t()
-  def capture_request_data(%Accumulator{} = acc, <<>>), do: acc
+  @doc """
+  Capture a chunk of request body bytes via `BodyTee`. No-op for empty input.
 
-  def capture_request_data(%Accumulator{} = acc, payload) when is_binary(payload) do
+  Also stamps `request_last_byte_mono` (last write wins) — the
+  `request_body_received_us` anchor. Callers that capture the body in one
+  shot AFTER non-upload work already happened (mock delay, upstream dial)
+  must pass the monotonic microsecond reading taken when the body read
+  completed as `at`; per-chunk callers capturing at socket-read time can
+  omit it.
+  """
+  @spec capture_request_data(Accumulator.t(), binary(), integer() | nil) :: Accumulator.t()
+  def capture_request_data(acc, payload, at \\ nil)
+
+  def capture_request_data(%Accumulator{} = acc, <<>>, _at), do: acc
+
+  def capture_request_data(%Accumulator{} = acc, payload, at) when is_binary(payload) do
     tee = acc.request_body_tee || init_body_tee(acc, :request)
-    %{acc | request_body_tee: BodyTee.capture(tee, payload)}
+
+    %{
+      acc
+      | request_body_tee: BodyTee.capture(tee, payload),
+        request_last_byte_mono: at || System.monotonic_time(:microsecond)
+    }
   end
 
   @doc """
@@ -224,6 +257,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   first non-nil status wins so trailers don't clobber it). The
   decoded list is appended verbatim to `:response_headers`; pseudo
   vs. regular split happens at emit time.
+
+  Also stamps `first_byte_mono` on the FIRST call — this is the
+  time-to-first-byte anchor emitted as `first_byte_response_time_us`.
+  For a delayed mock the stamp lands after the `TestExecutor` sleep
+  while `started_mono` is backdated to request arrival, so the mock's
+  TTFB includes the configured delay — correct, and consistent with
+  `response_time_us`, which includes it too.
   """
   @spec capture_response_headers(Accumulator.t(), [{binary(), binary()}]) :: Accumulator.t()
   def capture_response_headers(%Accumulator{} = acc, decoded) when is_list(decoded) do
@@ -249,7 +289,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       acc
       | response_headers: acc.response_headers ++ decoded,
         response_status: status,
-        body_storage_config: body_storage_config
+        body_storage_config: body_storage_config,
+        first_byte_mono: acc.first_byte_mono || System.monotonic_time(:microsecond)
     }
     |> maybe_init_response_decompressor(decoded)
   end
@@ -704,6 +745,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
     response_time_us = System.monotonic_time(:microsecond) - acc.started_mono
 
+    # Time to first byte of the response: stamped once in
+    # `capture_response_headers/2`. Nil when no response head was ever
+    # captured (e.g. upstream died before responding).
+    first_byte_response_time_us =
+      acc.first_byte_mono && acc.first_byte_mono - acc.started_mono
+
+    # How long the client's upload took: request head → last request-body
+    # byte, from the last `capture_request_data/3` stamp. Nil for bodyless
+    # requests.
+    request_body_received_us =
+      acc.request_last_byte_mono && acc.request_last_byte_mono - acc.started_mono
+
     # 7.3: whether the exchange view we return will actually be consumed
     # with body content. Only the auto-mock hook reads it, and only when
     # the request carries a REACTIVE-PROXY-TEST-* header — for everything
@@ -787,6 +840,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         reverse_site_id: Map.get(ctx, :reverse_site_id),
         request_trailing_headers: []
       }
+      |> maybe_put(:first_byte_response_time_us, first_byte_response_time_us)
+      |> maybe_put(:request_body_received_us, request_body_received_us)
       |> maybe_put(:body_storage, request_body_storage)
       |> maybe_put(:content_type, request_content_type_for_storage)
       # T098: when the streaming-path codec evaluated a spy, the ctx

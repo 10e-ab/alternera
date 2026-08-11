@@ -83,6 +83,13 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       assert exchange != nil
       assert exchange.status_code == 200
       assert exchange.method == "GET"
+
+      # Timing fields: total and TTFB are always recorded; a bodyless GET
+      # has no upload to time.
+      assert is_integer(exchange.response_time_us) and exchange.response_time_us > 0
+      assert is_integer(exchange.first_byte_response_time_us)
+      assert exchange.first_byte_response_time_us <= exchange.response_time_us
+      assert exchange.request_body_received_us == nil
     end
 
     test "forwards POST requests with body", %{tenant: tenant} do
@@ -112,6 +119,15 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       assert exchange.status_code == 200
       assert exchange.method == "POST"
       assert exchange.request_text_body =~ "Test User"
+
+      # Timing decomposition on a request WITH a body: the upload finished
+      # before the upstream's response head arrived, which preceded the
+      # response completing.
+      assert is_integer(exchange.request_body_received_us)
+      assert exchange.request_body_received_us >= 0
+      assert is_integer(exchange.first_byte_response_time_us)
+      assert exchange.request_body_received_us <= exchange.first_byte_response_time_us
+      assert exchange.first_byte_response_time_us <= exchange.response_time_us
     end
 
     test "forwards PUT requests", %{tenant: tenant} do

@@ -53,6 +53,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :request_body_size,
       :response_body_size,
       :response_time_us,
+      :first_byte_response_time_us,
+      :request_body_received_us,
       :requested_at,
       :responded_at,
       :client_ip,
@@ -122,7 +124,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :response_is_truncated,
         :response_body_decompressed,
         :response_time_us,
-        :outbound_time_us,
+        :first_byte_response_time_us,
+        :request_body_received_us,
         :retry_count,
         :responded_at,
         # Routing rules tracking
@@ -152,8 +155,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         # Traffic direction (feature 026: reverse-proxy support)
         :direction,
         :reverse_site_id,
-        # Performance tracking
-        :proxy_overhead_us,
         # Trailing headers
         :request_trailing_headers,
         :response_trailing_headers
@@ -794,14 +795,16 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       description "Total time from request arrival to response send start in microseconds"
     end
 
-    attribute :outbound_time_us, :integer do
+    attribute :first_byte_response_time_us, :integer do
       allow_nil? true
-      description "Time spent on the outbound upstream request in microseconds"
+
+      description "Time from request arrival to the first byte of the response head in microseconds"
     end
 
-    attribute :proxy_overhead_us, :integer do
+    attribute :request_body_received_us, :integer do
       allow_nil? true
-      description "Proxy processing overhead in microseconds (response_time - outbound_time)"
+
+      description "Time from request arrival to the last request-body byte in microseconds (nil for bodyless requests)"
     end
 
     attribute :retry_count, :integer do

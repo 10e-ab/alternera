@@ -195,34 +195,38 @@ defmodule ReactiveProxy.RoutingRules do
     }
 
     if rule_id do
-      # Single pass for rule-specific stats
-      {rule_total, rule_successful, rule_time_sum, rule_time_count} =
-        Enum.reduce(recent_executions, {0, 0, 0.0, 0}, fn exec, {tot, succ, t_sum, t_cnt} ->
-          if exec.routing_rule_id == rule_id do
-            new_succ = if exec.success, do: succ + 1, else: succ
-
-            {new_t_sum, new_t_cnt} =
-              if exec.execution_time_us,
-                do: {t_sum + exec.execution_time_us, t_cnt + 1},
-                else: {t_sum, t_cnt}
-
-            {tot + 1, new_succ, new_t_sum, new_t_cnt}
-          else
-            {tot, succ, t_sum, t_cnt}
-          end
-        end)
-
-      rule_avg_time = if rule_time_count > 0, do: rule_time_sum / rule_time_count, else: 0.0
-
-      Map.merge(stats, %{
-        rule_total_executions: rule_total,
-        rule_successful_executions: rule_successful,
-        rule_failed_executions: rule_total - rule_successful,
-        rule_avg_execution_time: rule_avg_time
-      })
+      Map.merge(stats, rule_specific_stats(recent_executions, rule_id))
     else
       stats
     end
+  end
+
+  # Single pass for rule-specific stats
+  defp rule_specific_stats(recent_executions, rule_id) do
+    {rule_total, rule_successful, rule_time_sum, rule_time_count} =
+      Enum.reduce(recent_executions, {0, 0, 0.0, 0}, fn exec, {tot, succ, t_sum, t_cnt} ->
+        if exec.routing_rule_id == rule_id do
+          new_succ = if exec.success, do: succ + 1, else: succ
+
+          {new_t_sum, new_t_cnt} =
+            if exec.execution_time_us,
+              do: {t_sum + exec.execution_time_us, t_cnt + 1},
+              else: {t_sum, t_cnt}
+
+          {tot + 1, new_succ, new_t_sum, new_t_cnt}
+        else
+          {tot, succ, t_sum, t_cnt}
+        end
+      end)
+
+    rule_avg_time = if rule_time_count > 0, do: rule_time_sum / rule_time_count, else: 0.0
+
+    %{
+      rule_total_executions: rule_total,
+      rule_successful_executions: rule_successful,
+      rule_failed_executions: rule_total - rule_successful,
+      rule_avg_execution_time: rule_avg_time
+    }
   end
 
   # Private functions

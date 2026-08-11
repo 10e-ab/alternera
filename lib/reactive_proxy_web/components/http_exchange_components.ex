@@ -999,27 +999,22 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               />
 
               <.details_field
-                :if={Map.has_key?(@response, :outbound_time_us) && @response.outbound_time_us}
-                label="Outbound Time"
-                value={format_response_time(@response.outbound_time_us)}
+                :if={
+                  Map.has_key?(@response, :first_byte_response_time_us) &&
+                    @response.first_byte_response_time_us
+                }
+                label="First Byte Sent"
+                value={format_response_time(@response.first_byte_response_time_us)}
               />
 
-              <div :if={Map.has_key?(@response, :proxy_overhead_us) && @response.proxy_overhead_us}>
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Proxy Overhead:
-                  <span
-                    class="inline-flex align-text-bottom ml-0.5 cursor-help"
-                    title="Proxy processing time: response_time minus outbound_time. Includes auth, routing, test matching, response processing. Excludes async recording and network time."
-                  >
-                    <.icon name="hero-information-circle" class="w-4 h-4 text-gray-400" />
-                  </span>
-                </span>
-                <div class="mt-1">
-                  <p class="text-sm text-gray-600 dark:text-gray-400">
-                    {format_overhead_us(@response.proxy_overhead_us)}
-                  </p>
-                </div>
-              </div>
+              <.details_field
+                :if={
+                  Map.has_key?(@response, :request_body_received_us) &&
+                    @response.request_body_received_us
+                }
+                label="Request Body Received"
+                value={format_response_time(@response.request_body_received_us)}
+              />
 
               <.details_field
                 :if={
@@ -1380,9 +1375,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp format_response_time(us) when us < 1_000_000, do: "#{Float.round(us / 1000, 1)}ms"
   defp format_response_time(us), do: "#{Float.round(us / 1_000_000, 2)}s"
 
-  defp format_overhead_us(us) when us < 1000, do: "#{us}µs"
-  defp format_overhead_us(us), do: "#{Float.round(us / 1000, 1)}ms"
-
   defp format_evaluation_time(microseconds) when is_number(microseconds) do
     cond do
       microseconds < 1000 -> "#{microseconds}μs"
@@ -1591,8 +1583,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       id: ex.id,
       status_code: ex.status_code,
       response_time_us: ex.response_time_us,
-      outbound_time_us: Map.get(ex, :outbound_time_us),
-      proxy_overhead_us: Map.get(ex, :proxy_overhead_us),
+      first_byte_response_time_us: Map.get(ex, :first_byte_response_time_us),
+      request_body_received_us: Map.get(ex, :request_body_received_us),
       responded_at: ex.responded_at,
       headers: ex.response_headers || %{},
       trailing_headers: Map.get(ex, :response_trailing_headers) || %{},
@@ -1628,8 +1620,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         id: Map.get(ex, :id),
         status_code: Map.get(ex, :status_code),
         response_time_us: Map.get(ex, :response_time_us),
-        outbound_time_us: Map.get(ex, :outbound_time_us),
-        proxy_overhead_us: Map.get(ex, :proxy_overhead_us),
+        first_byte_response_time_us: Map.get(ex, :first_byte_response_time_us),
+        request_body_received_us: Map.get(ex, :request_body_received_us),
         responded_at: Map.get(ex, :responded_at),
         headers: Map.get(ex, :response_headers, %{}),
         trailing_headers: Map.get(ex, :response_trailing_headers, %{}),

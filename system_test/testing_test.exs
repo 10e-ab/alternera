@@ -462,6 +462,15 @@ defmodule ReactiveProxy.SystemTest.TestingTest do
       assert span_us >= delay_ms * 1000,
              "Exchange spanned #{span_us}µs, so requested_at was stamped after the delay"
 
+      # Time to first byte shares the backdated anchor, so a delayed mock's
+      # TTFB includes the delay: the client saw no response bytes until the
+      # sleep elapsed.
+      assert is_integer(exchange.first_byte_response_time_us),
+             "Exchange recorded no first_byte_response_time_us"
+
+      assert exchange.first_byte_response_time_us >= delay_ms * 1000,
+             "TTFB recorded #{exchange.first_byte_response_time_us}µs for a #{delay_ms}ms mock"
+
       delete_test(tenant.id, mock.id, api_key)
     end
   end
