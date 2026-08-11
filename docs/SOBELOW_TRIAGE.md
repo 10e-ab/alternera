@@ -52,7 +52,11 @@ form. Setting `response_body_file_path` also auto-stamps
 - `ProbeExecutor.get_request_body/1` → `File.read`, then POSTed to the test's
   (also API-set) `target_url` — an exfiltration channel
 - `ResponseDiffer.get_response_body/1` → rendered in the diff UI
-- `ExportImport.Exporter.effective_body/2` → inlined into the tenant's YAML export
+- `ExportImport.Exporter.effective_body/2` → inlined into the tenant's YAML
+  export. This one already read through `BodyStorage` (via `read_stored_body/2`),
+  so it needed no call-site change — the `retrieve_body/1` guard below is what
+  closes it. It is listed because it was an exfiltration path for the same
+  tainted column, not because it was a separate unguarded sink.
 
 Any authenticated tenant user could create a mock pointing at, say, another
 tenant's decrypted CA key under `priv/ssl/tenants/...` and fetch it through the
