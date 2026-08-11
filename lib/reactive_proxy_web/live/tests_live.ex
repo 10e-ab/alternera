@@ -1431,7 +1431,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       :ok ->
         socket =
           socket
-          |> load_compilation_status()
+          |> load_compilation_status(preserve_selections: true)
           |> notify_success("#{test_type} version #{version} deleted successfully")
 
         {:noreply, socket}
@@ -1576,7 +1576,12 @@ defmodule ReactiveProxyWeb.TestsLive do
     case TestsStorage.set_active_version_by_type(tenant_id, test_type, version) do
       {:ok, _status} ->
         message = version_set_message(test_type, version)
-        socket = socket |> load_compilation_status() |> notify_success(message)
+
+        socket =
+          socket
+          |> load_compilation_status(preserve_selections: true)
+          |> notify_success(message)
+
         {:noreply, socket}
 
       {:error, :not_found} ->
@@ -2182,7 +2187,7 @@ defmodule ReactiveProxyWeb.TestsLive do
           type_label = if test_type == :mock, do: "Mocks", else: "Spies"
 
           socket
-          |> load_compilation_status()
+          |> load_compilation_status(preserve_selections: true)
           |> notify_success(
             "#{type_label} compiled! Version #{compilation_result.metadata.version} " <>
               "(#{compilation_result.metadata.tests_count} tests)"
@@ -2494,7 +2499,11 @@ defmodule ReactiveProxyWeb.TestsLive do
   # Load compilation status for the tenant. Version state (available, active,
   # selected, names) is held per test type — the panel shows a mock and a spy
   # selector side by side.
-  defp load_compilation_status(socket) do
+  # With preserve_selections: true (activate/delete/compile reloads), a pending
+  # dropdown choice for the *other* test type survives the reload instead of
+  # snapping back to that type's active version. Mount and tenant switch use
+  # the default reset-to-active.
+  defp load_compilation_status(socket, opts \\ []) do
     tenant_id = socket.assigns.tenant_id
 
     case TestsStorage.get_compilation_status(tenant_id) do
@@ -2502,19 +2511,33 @@ defmodule ReactiveProxyWeb.TestsLive do
         available_by_type = status.available_versions_by_type || %{}
         active_by_type = status.active_versions || %{}
 
+        available = %{
+          mock: Map.get(available_by_type, "mock", []),
+          spy: Map.get(available_by_type, "spy", [])
+        }
+
         active = %{
           mock: Map.get(active_by_type, "mock"),
           spy: Map.get(active_by_type, "spy")
         }
 
+        selected =
+          if Keyword.get(opts, :preserve_selections, false) do
+            current = socket.assigns.selected_versions
+
+            %{
+              mock: reconcile_selection(current.mock, active.mock, available.mock),
+              spy: reconcile_selection(current.spy, active.spy, available.spy)
+            }
+          else
+            active
+          end
+
         socket
         |> assign(:compilation_status, status)
-        |> assign(:available_versions_by_type, %{
-          mock: Map.get(available_by_type, "mock", []),
-          spy: Map.get(available_by_type, "spy", [])
-        })
+        |> assign(:available_versions_by_type, available)
         |> assign(:active_versions, active)
-        |> assign(:selected_versions, active)
+        |> assign(:selected_versions, selected)
         |> assign(:version_names_by_type, %{
           mock: load_version_names(tenant_id, :mock),
           spy: load_version_names(tenant_id, :spy)
@@ -2527,6 +2550,15 @@ defmodule ReactiveProxyWeb.TestsLive do
         Logger.error("Failed to load compilation status: #{inspect(error)}")
         assign_empty_version_state(socket)
     end
+  end
+
+  # nil (None/Interpreted) is always a valid pending choice; a pending version
+  # survives only while it still exists, so a selection pointing at a
+  # just-deleted version falls back to the active one.
+  defp reconcile_selection(nil, _active, _available), do: nil
+
+  defp reconcile_selection(selected, active, available) do
+    if selected in available, do: selected, else: active
   end
 
   defp assign_empty_version_state(socket) do

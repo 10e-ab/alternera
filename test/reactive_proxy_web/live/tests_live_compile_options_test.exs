@@ -380,6 +380,57 @@ defmodule ReactiveProxyWeb.TestsLiveCompileOptionsTest do
       assert message =~ "recompile"
     end
 
+    test "activating one type keeps the other type's pending dropdown selection", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      create_test_record(tenant, %{name: "Mock One"})
+
+      create_test_record(tenant, %{
+        name: "Spy One",
+        type: :spy,
+        assertions: %{"body" => %{"expected" => "ok"}}
+      })
+
+      {:ok, view, _html} = live(conn, "/tests")
+
+      view |> element("#compile-mocks-button") |> render_click()
+
+      view
+      |> form("#compile-options-form", compile: %{"name" => "mock-v1", "scope" => "all"})
+      |> render_submit()
+
+      wait_for_version_details(tenant.id, :mock)
+
+      view |> element("#compile-spies-button") |> render_click()
+
+      view
+      |> form("#compile-options-form", compile: %{"name" => "spy-v1", "scope" => "all"})
+      |> render_submit()
+
+      wait_for_version_details(tenant.id, :spy)
+      wait_for_render(view, &(&1 =~ "mock-v1" && &1 =~ "spy-v1"))
+
+      # Change BOTH dropdowns without activating either
+      view |> form("#version-selector-form-mock", %{"version" => "1"}) |> render_change()
+      view |> form("#version-selector-form-spy", %{"version" => "1"}) |> render_change()
+
+      # Activate only the mock version
+      view |> element("#activate-version-mock") |> render_click()
+
+      assert {:ok, 1} = TestsStorage.get_active_version_by_type(tenant.id, :mock)
+      assert {:ok, nil} = TestsStorage.get_active_version_by_type(tenant.id, :spy)
+
+      # The spy dropdown must keep its pending v1 selection instead of
+      # reverting to "None (Interpreted)"
+      assert has_element?(view, "#version-select-spy option[selected]", "Version 1")
+      refute has_element?(view, "#version-select-spy option[selected]", "None (Interpreted)")
+
+      # The preserved selection activates as-is
+      view |> element("#activate-version-spy") |> render_click()
+      assert {:ok, 1} = TestsStorage.get_active_version_by_type(tenant.id, :spy)
+    end
+
     test "spies compile into their own dropdown and activate independently of mocks", %{
       conn: conn,
       tenant: tenant
