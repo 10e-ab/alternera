@@ -690,6 +690,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
               navigate={
                 build_edit_link("/routing-rules/#{@execution.routing_rule.id}/edit", @return_to)
               }
+              data-return-to-current
               class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
               data-no-expand
             >
@@ -741,6 +742,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
         <.link
           :if={loaded?(@execution.routing_rule)}
           navigate={build_edit_link("/routing-rules/#{@execution.routing_rule.id}/edit", @return_to)}
+          data-return-to-current
           data-no-expand
           class="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
         >

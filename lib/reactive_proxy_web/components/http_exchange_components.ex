@@ -834,10 +834,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                           >
                             <.icon name="hero-clipboard-document" class="w-3 h-3" />
                           </button>
+                          <%!-- Rendered inside a stream row, whose markup is
+                                frozen at insert time: data-return-to-current
+                                refreshes return_to at click time. --%>
                           <.link
                             navigate={
                               build_edit_link("/routing-rules/#{rule_info.id}/edit", @return_to)
                             }
+                            data-return-to-current
                             class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
                           >
                             <.icon name="hero-pencil" class="w-3 h-3 mr-0.5" /> Edit
@@ -2075,6 +2079,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </button>
               <.link
                 navigate={build_edit_link("/tests/#{@test.id}/edit", @return_to)}
+                data-return-to-current
                 class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
               >
                 <.icon name="hero-pencil" class="w-3 h-3 mr-0.5" /> Edit
@@ -2100,6 +2105,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 </button>
                 <.link
                   navigate={"/tests?execution_id=#{@test_execution.id}" <> if(@return_to, do: "&return_to=#{URI.encode_www_form(@return_to)}", else: "")}
+                  data-return-to-current
                   class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
                 >
                   <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show

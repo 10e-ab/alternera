@@ -560,8 +560,14 @@ defmodule ReactiveProxyWeb.Layouts do
                 data-tenant-index={i}
                 x-bind:style="activeIndex === parseInt($el.dataset.tenantIndex, 10) ? 'outline: 2px solid rgb(96 165 250); outline-offset: -2px;' : ''"
               >
+                <%!-- The dropdown is phx-update="ignore", so these hrefs are
+                      fixed at mount and would carry a URL the user has long
+                      navigated away from. data-tenant-switch rebuilds the
+                      target from the live URL at click time (live_link_urls.js);
+                      the rendered href stays as the no-JS fallback. --%>
                 <.link
                   navigate={@tenant_switch_paths[membership.tenant_id]}
+                  data-tenant-switch={membership.tenant_id}
                   class={[
                     "block px-4 py-2 text-sm",
                     if(membership.tenant_id == @current_user.current_tenant_id,
