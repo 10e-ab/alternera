@@ -480,6 +480,28 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # This prevents time_range from resetting to the default when a filter change doesn't include it.
   @preserved_url_keys ~w(time_range date_from date_to)
 
+  # Expanded-row state from any tab. A plain merge on purpose: the
+  # {:url_params_changed, ...} clauses strip the sending tab's filter keys
+  # unless the message repeats them, which would wipe the tab's filters out of
+  # the URL every time a row was expanded.
+  def handle_info({:row_expansion, {:expansion_changed, params}}, socket) do
+    url_params = Map.merge(socket.assigns.url_params, params)
+    current_uri = build_current_uri(url_params)
+
+    # Tabs re-publish their expanded set after every load, so most of these
+    # messages carry no change — patching anyway would spam the browser with
+    # identical URLs on every refresh tick.
+    if current_uri == socket.assigns.current_uri do
+      {:noreply, assign(socket, :url_params, url_params)}
+    else
+      {:noreply,
+       socket
+       |> assign(:url_params, url_params)
+       |> assign(:current_uri, current_uri)
+       |> push_patch(to: current_uri, replace: true)}
+    end
+  end
+
   def handle_info({tab, {:url_params_changed, params}}, socket)
       when is_map_key(@tab_filter_keys, tab) do
     filter_keys = Map.fetch!(@tab_filter_keys, tab)

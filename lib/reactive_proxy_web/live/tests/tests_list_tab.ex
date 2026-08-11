@@ -23,6 +23,12 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   @page_size 20
 
+  # URL param carrying the expanded TEST rows, so row expansion survives modals,
+  # navigation away and back, and reloads. Handled by TestsLive's
+  # `{:row_expansion_changed, key, set}` clause. Distinct from `tests_expanded`,
+  # which carries the tree/label expansion.
+  @row_expanded_param "tests_row_expanded"
+
   @impl true
   def mount(socket) do
     {:ok,
@@ -305,6 +311,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         else
           # In table view: expand the test row
           expanded_rows = MapSet.put(socket.assigns.expanded_rows, test_id)
+          notify_row_expansion(expanded_rows)
           assign(socket, :expanded_rows, expanded_rows)
         end
 
@@ -370,6 +377,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     expanded_rows = MapSet.put(socket.assigns.expanded_rows, test_id)
     test_executions = socket.assigns.test_executions
 
+    notify_row_expansion(expanded_rows)
     socket = assign(socket, :expanded_rows, expanded_rows)
 
     # Load executions if not already loaded
@@ -389,6 +397,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, test_id)
     # Clean up test_executions to free memory when row is collapsed
     test_executions = Map.delete(socket.assigns.test_executions, test_id)
+    notify_row_expansion(expanded_rows)
 
     socket
     |> assign(:expanded_rows, expanded_rows)
@@ -416,6 +425,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:group_by_keys, parse_comma_list(params["tests_group_by"]))
     |> assign(:group_by_keys_initialized, group_by_initialized?)
     |> assign(:labels_expanded, parse_comma_set(params["tests_expanded"]))
+    |> assign(:expanded_rows, parse_comma_set(params[@row_expanded_param]))
     |> assign(:filters_collapsed, params["tests_filters_collapsed"] == "true")
   end
 
@@ -879,6 +889,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         MapSet.delete(expanded_rows, test_id)
       end
 
+    notify_row_expansion(updated_expanded)
     socket = assign(socket, :expanded_rows, updated_expanded)
 
     socket =
@@ -907,6 +918,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     expanded_rows = MapSet.put(socket.assigns.expanded_rows, test_id)
     test_executions = socket.assigns.test_executions
 
+    notify_row_expansion(expanded_rows)
     socket = assign(socket, :expanded_rows, expanded_rows)
 
     socket =
@@ -924,6 +936,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, test_id)
     # Clean up test_executions to free memory when row is collapsed
     test_executions = Map.delete(socket.assigns.test_executions, test_id)
+    notify_row_expansion(expanded_rows)
 
     socket =
       socket
@@ -938,6 +951,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, test_id)
     # Clean up test_executions to free memory when row is collapsed
     test_executions = Map.delete(socket.assigns.test_executions, test_id)
+    notify_row_expansion(expanded_rows)
 
     socket =
       socket
@@ -2788,11 +2802,76 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
     total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
 
+    # Prune the expanded rows to this page and republish them to the URL, then
+    # load the detail those rows render. Both must happen BEFORE the stream
+    # reset below: a stream_insert after a reset appends, which would drop the
+    # expanded rows to the bottom of the list.
+    socket = sync_expanded_rows(socket, tests)
+    tests = load_candidates_for_expanded(socket, tests)
+
     socket
     |> stream(:tests, tests, reset: true)
     |> assign(:total_count, total_count)
     |> assign(:displayed_count, length(tests))
     |> assign(:total_pages, total_pages)
+  end
+
+  # Keeps `expanded_rows` to the ids actually on the page and publishes the
+  # pruned set, so the URL mirrors the visible table instead of accumulating ids
+  # from earlier pages and filters. Also loads the executions the expanded panel
+  # renders, which is what restores a row expanded from the URL.
+  defp sync_expanded_rows(socket, tests) do
+    loaded = MapSet.new(tests, &to_string(&1.id))
+    expanded = MapSet.intersection(socket.assigns.expanded_rows, loaded)
+
+    notify_row_expansion(expanded)
+
+    socket = assign(socket, :expanded_rows, expanded)
+
+    Enum.reduce(expanded, socket, fn test_id, acc ->
+      if Map.has_key?(acc.assigns.test_executions, test_id) do
+        acc
+      else
+        load_test_executions(acc, test_id)
+      end
+    end)
+  end
+
+  # Loads `update_candidates` for the expanded rows (the paginated list query
+  # deliberately skips them — they carry large diffs) and merges them into the
+  # list before it is streamed.
+  defp load_candidates_for_expanded(socket, tests) do
+    expanded = socket.assigns.expanded_rows
+
+    if MapSet.size(expanded) == 0 do
+      tests
+    else
+      candidates_by_id = fetch_update_candidates(socket, MapSet.to_list(expanded))
+
+      Enum.map(tests, fn test ->
+        case Map.fetch(candidates_by_id, to_string(test.id)) do
+          {:ok, candidates} -> %{test | update_candidates: candidates}
+          :error -> test
+        end
+      end)
+    end
+  end
+
+  defp fetch_update_candidates(socket, test_ids) do
+    case Test
+         |> Ash.Query.filter(id in ^test_ids)
+         |> Ash.Query.load([:update_candidates])
+         |> Ash.read(actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id) do
+      {:ok, loaded} ->
+        Map.new(loaded, &{to_string(&1.id), &1.update_candidates})
+
+      {:error, error} ->
+        Logger.error(
+          "[TestsListTab] Failed to load update candidates for expanded rows: #{inspect(error)}"
+        )
+
+        %{}
+    end
   end
 
   defp apply_query_filters(query, filters) do
@@ -2861,6 +2940,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   defp notify_group_by_changed(socket) do
     send(self(), {:tests_list_tab_group_by_changed, socket.assigns.group_by_keys})
+  end
+
+  # Publishes the expanded rows to the parent so they land in the URL.
+  defp notify_row_expansion(expanded_rows) do
+    send(self(), {:row_expansion_changed, @row_expanded_param, expanded_rows})
   end
 
   defp count_active_filters(filters) do

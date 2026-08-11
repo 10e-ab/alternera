@@ -187,6 +187,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         init_flag: :group_by_keys_initialized
       )
       |> maybe_assign_from_param(:labels_expanded, params["rules_expanded"], &parse_comma_set/1)
+      |> maybe_assign_from_param(
+        :expanded_ids,
+        params["rules_row_expanded"],
+        &parse_comma_set/1
+      )
 
     # Tab navigation: "rules" (default) | "executions"
     new_tab = if params["rules_tab"] == "executions", do: "executions", else: "rules"
@@ -764,7 +769,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           notify_error(socket, "Failed to load rule details")
       end
 
-    {:noreply, socket}
+    # Mirror the expansion in the URL so it survives modals, navigation, reloads
+    {:noreply, push_view_state_to_url(socket)}
   end
 
   # Tree view: expand/collapse an individual rule row (shares labels_expanded
@@ -1638,6 +1644,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         "rules_expanded",
         socket.assigns.labels_expanded |> Enum.sort() |> Enum.join(",")
       )
+      |> put_or_remove(
+        "rules_row_expanded",
+        socket.assigns.expanded_ids |> Enum.sort() |> Enum.join(",")
+      )
 
     url =
       if map_size(updated_params) == 0 do
@@ -2435,8 +2445,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           false
       end
 
+    socket = prune_expanded_ids(socket, paginated_rules)
+
     socket
-    |> stream(:rules, paginated_rules, reset: true)
+    |> stream(:rules, expand_rows_for_stream(socket, paginated_rules), reset: true)
     |> assign(:total_count, total_count)
     |> assign(:displayed_count, length(paginated_rules))
     |> assign(:total_pages, total_pages)
@@ -2444,9 +2456,49 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     |> assign(:rules_changed_since_compilation, rules_changed)
   end
 
+  # Table-row expansion is kept to rows on the current page, so the URL mirrors
+  # what is on screen instead of accumulating ids from earlier pages.
+  defp prune_expanded_ids(socket, rules) do
+    live_ids = MapSet.new(rules, &to_string(&1.id))
+    assign(socket, :expanded_ids, MapSet.intersection(socket.assigns.expanded_ids, live_ids))
+  end
+
+  # Swaps fully loaded rules in for expanded rows BEFORE the stream reset. A
+  # stream_insert after a reset appends, which would move every expanded row to
+  # the bottom of the page.
+  defp expand_rows_for_stream(socket, rules) do
+    expanded = socket.assigns.expanded_ids
+
+    if MapSet.size(expanded) == 0 do
+      rules
+    else
+      tenant_id = socket.assigns.tenant_id
+      current_user = socket.assigns.current_user
+
+      Enum.map(rules, fn rule ->
+        if MapSet.member?(expanded, to_string(rule.id)) do
+          case fetch_rule_for_row(rule.id, tenant_id, current_user) do
+            {:ok, loaded} ->
+              loaded
+
+            {:error, error} ->
+              Logger.warning(
+                "[RoutingRulesLive] Failed to load expanded rule #{rule.id}: #{inspect(error)}"
+              )
+
+              rule
+          end
+        else
+          rule
+        end
+      end)
+    end
+  end
+
   defp assign_empty_rules(socket) do
     socket
     |> stream(:rules, [], reset: true)
+    |> assign(:expanded_ids, MapSet.new())
     |> assign(:total_count, 0)
     |> assign(:displayed_count, 0)
     |> assign(:total_pages, 1)

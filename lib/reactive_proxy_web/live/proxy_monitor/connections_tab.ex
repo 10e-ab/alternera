@@ -18,6 +18,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
+
+  # URL param carrying this tab's expanded rows (see RowExpansion). Inbound and
+  # outbound share it: only one subtab renders at a time, and switching subtabs
+  # reloads, which prunes ids belonging to the other list.
+  @expanded_param "connections_expanded"
 
   @page_size 20
 
@@ -71,11 +77,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   def update(%{expand_row: row_id}, socket) do
     expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+    RowExpansion.notify(@expanded_param, expanded_rows)
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
   def update(%{collapse_row: row_id}, socket) do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
+    RowExpansion.notify(@expanded_param, expanded_rows)
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
@@ -178,6 +186,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     socket =
       socket
       |> assign(:initialized, true)
+      # Restore expansion from the URL on first init only; from then on the
+      # local set is authoritative and pushes changes back to the URL.
+      |> assign(:expanded_rows, RowExpansion.parse(assigns[:initial_expanded]))
       |> assign(
         :proxy_user_options,
         load_proxy_user_options(socket.assigns.tenant_id, socket.assigns.current_user)
@@ -335,6 +346,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:has_next_page, has_next_page)
       |> stream(:connections, connections, reset: true)
       |> assign(:conn_displayed_count, length(connections))
+      |> sync_expanded_rows(connections)
       |> then(fn s ->
         if page == 1, do: assign(s, :new_conn_count, 0), else: s
       end)
@@ -396,6 +408,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:conn_stats, stats)
       |> stream(:connections, connections, reset: true)
       |> assign(:conn_displayed_count, length(connections))
+      |> sync_expanded_rows(connections)
 
     notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
 
@@ -457,6 +470,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         |> assign(:conn_stats, stats)
         |> stream(:connections, connections, reset: true)
         |> assign(:conn_displayed_count, length(connections))
+        |> sync_expanded_rows(connections)
       else
         socket
       end
@@ -541,6 +555,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     |> assign(:conn_stats, stats)
     |> stream(:connections, connections, reset: true)
     |> assign(:conn_displayed_count, length(connections))
+    |> sync_expanded_rows(connections)
   end
 
   # --- Private functions ---
@@ -599,6 +614,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     |> assign(:conn_stats, stats)
     |> stream(:connections, connections, reset: true)
     |> assign(:conn_displayed_count, length(connections))
+    |> sync_expanded_rows(connections)
+  end
+
+  # Keeps the expanded set (and the URL) to rows actually on this page, so a
+  # filter change, page turn, or subtab switch cannot leave stale ids behind.
+  defp sync_expanded_rows(socket, rows) do
+    expanded = RowExpansion.prune(socket.assigns.expanded_rows, Enum.map(rows, & &1.id))
+    RowExpansion.notify(@expanded_param, expanded)
+    assign(socket, :expanded_rows, expanded)
   end
 
   defp load_connection_list(socket, opts) do

@@ -20,7 +20,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
+
+  # URL param carrying this tab's expanded rows (see RowExpansion).
+  @expanded_param "websocket_expanded"
 
   @page_size 20
 
@@ -75,11 +79,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
   def update(%{expand_row: row_id}, socket) do
     expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+    RowExpansion.notify(@expanded_param, expanded_rows)
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
   def update(%{collapse_row: row_id}, socket) do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
+    RowExpansion.notify(@expanded_param, expanded_rows)
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
@@ -186,6 +192,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
       socket
       |> assign(:initialized, true)
+      # Restore expansion from the URL on first init only; from then on the
+      # local set is authoritative and pushes changes back to the URL.
+      |> assign(:expanded_rows, RowExpansion.parse(assigns[:initial_expanded]))
       |> assign(:ws_session_filters, initial_filters)
       |> assign(:ws_session_filter_form, to_form(initial_filters))
       |> assign(:ws_session_active_filter_count, count_active_filters(initial_filters))
@@ -715,6 +724,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     |> assign(:scan_capped_from, scan_capped_from)
     |> assign(:scan_cap_limit, scan_cap_limit)
     |> stream(:websocket_sessions, sessions, reset: true)
+    |> sync_expanded_rows(sessions)
+  end
+
+  # Keeps the expanded set (and the URL) to rows actually on this page, so a
+  # filter change or page turn cannot leave stale ids behind.
+  defp sync_expanded_rows(socket, rows) do
+    expanded = RowExpansion.prune(socket.assigns.expanded_rows, Enum.map(rows, & &1.id))
+    RowExpansion.notify(@expanded_param, expanded)
+    assign(socket, :expanded_rows, expanded)
   end
 
   defp resolve_ws_date_range(:custom, socket, timezone) do

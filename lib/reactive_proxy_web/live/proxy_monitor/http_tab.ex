@@ -28,7 +28,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
+
+  # URL param carrying this tab's expanded rows (see RowExpansion).
+  @expanded_param "http_expanded"
 
   import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [http_exchange_table: 1]
   import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [rule_execution_details: 1]
@@ -132,6 +136,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     filter_errors =
       FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
 
+    # The time range changed under the table, so nothing stays expanded — drop
+    # the ids from the URL too.
+    RowExpansion.notify(@expanded_param, MapSet.new())
+
     socket =
       socket
       |> assign(:http_time_range, :custom)
@@ -148,6 +156,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   def update(%{set_time_range: time_range}, socket) do
+    RowExpansion.notify(@expanded_param, MapSet.new())
+
     socket =
       socket
       |> assign(:http_time_range, time_range)
@@ -193,6 +203,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   def update(%{expand_row: row_id}, socket) do
     expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+    RowExpansion.notify(@expanded_param, expanded_rows)
 
     socket =
       socket
@@ -204,6 +215,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   def update(%{collapse_row: row_id}, socket) do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
+    RowExpansion.notify(@expanded_param, expanded_rows)
 
     socket =
       socket
@@ -350,6 +362,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
       socket
       |> assign(:initialized, true)
+      # Restore expansion from the URL on first init only; from then on the
+      # local set is authoritative and pushes changes back to the URL.
+      |> assign(:expanded_rows, RowExpansion.parse(assigns[:initial_expanded]))
       |> put_filters(initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, count_active_filters(initial_filters))
@@ -432,6 +447,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   def handle_event("change_http_time_range", %{"time_range" => time_range_str}, socket) do
     time_range = SafeParams.to_time_range(time_range_str)
+    RowExpansion.notify(@expanded_param, MapSet.new())
 
     socket =
       socket
@@ -456,6 +472,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   def handle_event("http_page_change", %{"page" => page_str}, socket) do
     page = SafeParams.to_page(page_str)
+    RowExpansion.notify(@expanded_param, MapSet.new())
 
     socket =
       socket
@@ -551,6 +568,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       else
         MapSet.delete(expanded_rows, row_id)
       end
+
+    RowExpansion.notify(@expanded_param, updated_rows)
 
     # Track the most-recently expanded row so the palette "Copy URL" button always
     # surfaces the exchange the user just looked at, not an arbitrary set member.
@@ -1894,10 +1913,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
     Logger.info("[HTTP Tab] Loaded #{displayed_count} exchanges (page #{page})")
 
-    # Clean up expanded_rows to only keep IDs that exist in the loaded exchanges
-    # Note: expanded_rows contains string IDs (from phx-value-id), so convert exchange.id to string
-    loaded_ids = MapSet.new(exchanges, &to_string(&1.id))
-    cleaned_expanded_rows = MapSet.intersection(socket.assigns.expanded_rows, loaded_ids)
+    # Clean up expanded_rows to only keep IDs that exist in the loaded exchanges,
+    # and mirror that back into the URL so ids that scrolled off the page drop out.
+    # Note: expanded_rows contains string IDs (from phx-value-id), so prune/2 compares as strings.
+    cleaned_expanded_rows =
+      RowExpansion.prune(socket.assigns.expanded_rows, Enum.map(exchanges, & &1.id))
+
+    RowExpansion.notify(@expanded_param, cleaned_expanded_rows)
 
     # Load details for expanded rows BEFORE stream reset to preserve order
     exchanges_with_details =

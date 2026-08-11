@@ -2030,6 +2030,40 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, push_patch(socket, to: current_uri, replace: true)}
   end
 
+  # Handle expanded ROW changes from the tab components, so row expansion survives
+  # modals, navigation away and back, and reloads. `key` is the URL param the tab
+  # owns ("tests_row_expanded" for test rows, "scenarios_expanded" for scenario
+  # rows); `expanded_set` is a MapSet of row ids.
+  #
+  # Components re-publish after every load, so only patch when the URI actually
+  # changes — otherwise we'd spam the browser with identical patches. On the
+  # :edit/:history/:new routes we keep the params but skip the patch: patching to
+  # "/tests?..." there would run apply_action(:index) and close the open modal.
+  def handle_info({:row_expansion_changed, key, expanded_set}, socket) do
+    expanded_str = expanded_set |> Enum.sort() |> Enum.join(",")
+
+    url_params =
+      if expanded_str == "" do
+        Map.delete(socket.assigns.url_params, key)
+      else
+        Map.put(socket.assigns.url_params, key, expanded_str)
+      end
+
+    current_uri = build_current_uri(url_params)
+    uri_changed? = current_uri != socket.assigns.current_uri
+
+    socket =
+      socket
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
+
+    if uri_changed? and socket.assigns.live_action == :index do
+      {:noreply, push_patch(socket, to: current_uri, replace: true)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   # Handle TestsListTab filters collapsed state
   def handle_info({:tests_list_tab_filters_collapsed, collapsed}, socket) do
     url_params =

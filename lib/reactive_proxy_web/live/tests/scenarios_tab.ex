@@ -13,6 +13,12 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
 
   @page_size 20
 
+  # URL param carrying the expanded SCENARIO rows, so row expansion survives
+  # modals, navigation away and back, and reloads. Handled by TestsLive's
+  # `{:row_expansion_changed, key, set}` clause; the initial value arrives as the
+  # `initial_expanded` assign from the parent template.
+  @row_expanded_param "scenarios_expanded"
+
   @impl true
   def mount(socket) do
     {:ok,
@@ -63,8 +69,12 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
             if s.assigns.initialized do
               s
             else
+              # Restore the expanded rows from the URL once, on first init only —
+              # later updates must not clobber the live local state. This runs
+              # before load_scenarios/1 so restored rows render expanded.
               s
               |> assign(:initialized, true)
+              |> assign(:expanded_rows, parse_comma_set(assigns[:initial_expanded]))
               |> subscribe_to_updates()
               |> load_scenarios()
             end
@@ -87,6 +97,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     scenario_executions = socket.assigns.scenario_executions
 
     updated_expanded = MapSet.put(expanded_rows, scenario_id_str)
+    notify_row_expansion(updated_expanded)
     socket = assign(socket, :expanded_rows, updated_expanded)
 
     # Load executions and tests if not already loaded
@@ -120,8 +131,22 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     expanded_rows = socket.assigns.expanded_rows
     updated_expanded = MapSet.delete(expanded_rows, scenario_id_str)
 
+    notify_row_expansion(updated_expanded)
     assign(socket, :expanded_rows, updated_expanded)
   end
+
+  # Publishes the expanded rows to the parent so they land in the URL.
+  defp notify_row_expansion(expanded_rows) do
+    send(self(), {:row_expansion_changed, @row_expanded_param, expanded_rows})
+  end
+
+  defp parse_comma_set(nil), do: MapSet.new()
+  defp parse_comma_set(""), do: MapSet.new()
+
+  defp parse_comma_set(str) when is_binary(str),
+    do: str |> String.split(",", trim: true) |> MapSet.new()
+
+  defp parse_comma_set(_), do: MapSet.new()
 
   defp subscribe_to_updates(socket) do
     tenant_id = socket.assigns.tenant_id
@@ -320,6 +345,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
         MapSet.delete(expanded_rows, scenario_id_str)
       end
 
+    notify_row_expansion(updated_expanded)
     socket = assign(socket, :expanded_rows, updated_expanded)
 
     # Load executions when expanding (if not already loaded)
@@ -342,6 +368,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     scenario_executions = socket.assigns.scenario_executions
 
     updated_expanded = MapSet.put(expanded_rows, scenario_id_str)
+    notify_row_expansion(updated_expanded)
     socket = assign(socket, :expanded_rows, updated_expanded)
 
     # Load executions and tests if not already loaded
@@ -378,6 +405,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     expanded_rows = socket.assigns.expanded_rows
     updated_expanded = MapSet.delete(expanded_rows, scenario_id_str)
 
+    notify_row_expansion(updated_expanded)
     {:noreply, assign(socket, :expanded_rows, updated_expanded)}
   end
 
@@ -728,11 +756,40 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
 
     total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
 
+    # Prune the expanded rows to this page, republish them to the URL and load
+    # the detail those rows render. This must happen BEFORE the stream reset
+    # below: a stream_insert after a reset appends, which would drop the
+    # expanded rows to the bottom of the list.
+    socket = sync_expanded_rows(socket, scenarios)
+
     socket
     |> stream(:scenarios, scenarios, reset: true)
     |> assign(:total_count, total_count)
     |> assign(:displayed_count, length(scenarios))
     |> assign(:total_pages, total_pages)
+  end
+
+  # Keeps `expanded_rows` to the ids actually on the page and publishes the
+  # pruned set, so the URL mirrors the visible table instead of accumulating ids
+  # from earlier pages and filters. Also loads the executions and step tests the
+  # expanded panel renders, which is what restores a row expanded from the URL.
+  defp sync_expanded_rows(socket, scenarios) do
+    by_id = Map.new(scenarios, &{to_string(&1.id), &1})
+    expanded = MapSet.intersection(socket.assigns.expanded_rows, MapSet.new(Map.keys(by_id)))
+
+    notify_row_expansion(expanded)
+
+    socket = assign(socket, :expanded_rows, expanded)
+
+    Enum.reduce(expanded, socket, fn scenario_id, acc ->
+      if Map.has_key?(acc.assigns.scenario_executions, scenario_id) do
+        acc
+      else
+        acc
+        |> load_scenario_executions(scenario_id)
+        |> load_scenario_tests(Map.fetch!(by_id, scenario_id))
+      end
+    end)
   end
 
   defp maybe_filter_by_enabled(query, "all"), do: query

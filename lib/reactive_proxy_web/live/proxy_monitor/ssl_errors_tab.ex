@@ -18,7 +18,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   alias ReactiveProxy.SSL.CertificateExtractor
   alias ReactiveProxy.SSL.UpstreamCaCertificate
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
+
+  # URL param carrying this tab's expanded rows (see RowExpansion).
+  @expanded_param "ssl_errors_expanded"
 
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.CertificateErrorComponents
@@ -67,11 +71,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   def update(%{expand_row: row_id}, socket) do
     expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+    RowExpansion.notify(@expanded_param, expanded_rows)
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
   def update(%{collapse_row: row_id}, socket) do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
+    RowExpansion.notify(@expanded_param, expanded_rows)
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
@@ -177,6 +183,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       socket =
         socket
         |> assign(:initialized, true)
+        # Restore expansion from the URL on first init only; from then on the
+        # local set is authoritative and pushes changes back to the URL.
+        |> assign(:expanded_rows, RowExpansion.parse(assigns[:initial_expanded]))
         |> assign(:error_filters, initial_filters)
         |> assign(:error_filter_form, to_form(initial_filters))
         |> assign(:errors_active_filter_count, count_active_filters(initial_filters))
@@ -480,6 +489,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     |> assign(:scan_cap_limit, scan_cap_limit)
     |> stream(:error_exchanges, errors, reset: true)
     |> assign(:errors_displayed_count, length(errors))
+    |> sync_expanded_rows(errors)
+  end
+
+  # Keeps the expanded set (and the URL) to rows actually on this page, so a
+  # filter change or page turn cannot leave stale ids behind.
+  defp sync_expanded_rows(socket, rows) do
+    expanded = RowExpansion.prune(socket.assigns.expanded_rows, Enum.map(rows, & &1.id))
+    RowExpansion.notify(@expanded_param, expanded)
+    assign(socket, :expanded_rows, expanded)
   end
 
   defp get_effective_time_range(socket) do

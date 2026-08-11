@@ -1,0 +1,162 @@
+defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
+  @moduledoc """
+  Expanded rows in the monitor tabs are round-tripped through the URL so they
+  survive modals, navigation away and back, and reloads.
+
+  Each tab publishes its own param (`http_expanded`, `connections_expanded`,
+  ...) carrying exactly what is expanded AND on the current page, so ids cannot
+  accumulate from result sets the user has left behind.
+  """
+
+  use ReactiveProxyWeb.ConnCase, async: true
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+
+    user =
+      create_user(%{
+        name: "Row Expansion User",
+        current_tenant_id: tenant.id,
+        timezone: "UTC",
+        auto_pause_on_expand: false
+      })
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, user: user}
+  end
+
+  describe "RowExpansion helper" do
+    test "round-trips a set through a param value" do
+      set = MapSet.new(["b", "a"])
+
+      # Sorted for stable URLs
+      assert RowExpansion.to_param(set) == "a,b"
+      assert RowExpansion.parse("a,b") == set
+    end
+
+    test "an empty set renders as an empty value so the param is dropped" do
+      assert RowExpansion.to_param(MapSet.new()) == ""
+    end
+
+    test "parse tolerates missing and malformed values" do
+      assert RowExpansion.parse(nil) == MapSet.new()
+      assert RowExpansion.parse("") == MapSet.new()
+      assert RowExpansion.parse(",,") == MapSet.new()
+      assert RowExpansion.parse(%{}) == MapSet.new()
+    end
+
+    test "prune keeps only ids present in the loaded rows, comparing as strings" do
+      expanded = MapSet.new(["keep", "gone"])
+
+      assert RowExpansion.prune(expanded, ["keep", "other"]) == MapSet.new(["keep"])
+      assert RowExpansion.prune(MapSet.new(["1"]), [1]) == MapSet.new(["1"])
+      assert RowExpansion.prune(expanded, []) == MapSet.new()
+    end
+
+    test "the URL value is capped so a pathological set cannot blow up the URL" do
+      ids = Enum.map(1..80, &String.pad_leading(to_string(&1), 3, "0"))
+
+      count =
+        MapSet.new(ids)
+        |> RowExpansion.to_param()
+        |> String.split(",")
+        |> length()
+
+      assert count == 50
+    end
+  end
+
+  describe "HTTP tab" do
+    test "expanding a row puts its id in the URL, collapsing removes it", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      exchange = create_exchange(tenant)
+
+      {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&time_range=60")
+      assert_row_rendered(view, exchange.id)
+
+      view
+      |> element("#http-tab [data-row-id='#{exchange.id}'] .main-row-content")
+      |> render_click()
+
+      assert assert_patch(view) =~ "http_expanded=#{exchange.id}"
+
+      view
+      |> element("#http-tab [data-row-id='#{exchange.id}'] .main-row-content")
+      |> render_click()
+
+      refute assert_patch(view) =~ "http_expanded"
+    end
+
+    test "a reload of the patched URL restores the expanded row", %{conn: conn, tenant: tenant} do
+      exchange = create_exchange(tenant)
+
+      {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&time_range=60")
+      assert_row_rendered(view, exchange.id)
+
+      view
+      |> element("#http-tab [data-row-id='#{exchange.id}'] .main-row-content")
+      |> render_click()
+
+      path = assert_patch(view)
+
+      {:ok, view2, _html} = live(conn, path)
+      assert_row_rendered(view2, exchange.id)
+
+      assert has_element?(view2, "[data-row-id='#{exchange.id}'][data-expanded]"),
+             "expected the row to come back expanded after a reload"
+    end
+
+    test "an id that is not in the result set is dropped from the URL", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      exchange = create_exchange(tenant)
+      stale_id = Ecto.UUID.generate()
+
+      {:ok, view, _html} =
+        live(conn, "/monitor?monitor_tab=http&time_range=60&http_expanded=#{stale_id}")
+
+      assert_row_rendered(view, exchange.id)
+
+      # Loading prunes the id and patches it out of the URL
+      refute assert_patch(view) =~ stale_id
+      refute has_element?(view, "[data-expanded]")
+    end
+  end
+
+  # The monitor loads asynchronously; poll until the row lands.
+  defp assert_row_rendered(view, id, tries \\ 50) do
+    if render(view) =~ "data-row-id=\"#{id}\"" do
+      :ok
+    else
+      if tries == 0 do
+        flunk("row #{id} never appeared in the monitor")
+      else
+        Process.sleep(20)
+        assert_row_rendered(view, id, tries - 1)
+      end
+    end
+  end
+
+  defp create_exchange(tenant) do
+    ReactiveProxy.Proxy.HttpExchange
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      method: "GET",
+      url: "https://expansion.example.test/api/row",
+      status_code: 200,
+      response_time_us: 1000,
+      client_ip: "127.0.0.1",
+      request_headers: %{"user-agent" => "test-client"},
+      response_headers: %{"content-type" => "application/json"},
+      requested_at: DateTime.utc_now(),
+      responded_at: DateTime.utc_now()
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+end

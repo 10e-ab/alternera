@@ -17,7 +17,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
+
+  # URL param carrying this tab's expanded rows (see RowExpansion).
+  @expanded_param "websocket_messages_expanded"
 
   @page_size 50
 
@@ -75,6 +79,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
   def update(%{expand_row: row_id}, socket) do
     expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+    RowExpansion.notify(@expanded_param, expanded_rows)
 
     socket =
       socket
@@ -86,6 +91,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
   def update(%{collapse_row: row_id}, socket) do
     expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
+    RowExpansion.notify(@expanded_param, expanded_rows)
 
     socket =
       socket
@@ -229,6 +235,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
       socket
       |> assign(:initialized, true)
+      # Restore expansion from the URL on first init only; from then on the
+      # local set is authoritative and pushes changes back to the URL.
+      |> assign(:expanded_rows, RowExpansion.parse(assigns[:initial_expanded]))
       |> assign(:ws_message_filters, filters_with_time_range)
       |> assign(:ws_message_filter_form, to_form(filters_with_time_range))
       |> assign(:ws_active_filter_count, count_active_filters(filters_with_time_range))
@@ -411,6 +420,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       end
 
     socket = assign(socket, :expanded_rows, updated_rows)
+    RowExpansion.notify(@expanded_param, updated_rows)
 
     # When expanding, fetch full details from database
     # When collapsing, re-insert into stream to force DOM update
@@ -903,6 +913,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       |> assign(:scan_capped_from, scan_capped_from)
       |> assign(:scan_cap_limit, scan_cap_limit)
       |> stream(:ws_messages_stream, [], reset: true)
+      |> sync_expanded_rows([])
     else
       # Cache session URLs on each message for resilient display
       messages = Enum.map(messages, &cache_session_url/1)
@@ -926,7 +937,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       |> assign(:scan_capped_from, scan_capped_from)
       |> assign(:scan_cap_limit, scan_cap_limit)
       |> stream(:ws_messages_stream, messages, reset: true)
+      |> sync_expanded_rows(messages)
     end
+  end
+
+  # Keeps the expanded set (and the URL) to rows actually on this page, so a
+  # filter change or page turn cannot leave stale ids behind. Cached expanded
+  # details are pruned alongside so memory follows the URL.
+  defp sync_expanded_rows(socket, rows) do
+    expanded = RowExpansion.prune(socket.assigns.expanded_rows, Enum.map(rows, & &1.id))
+    RowExpansion.notify(@expanded_param, expanded)
+
+    socket
+    |> assign(:expanded_rows, expanded)
+    |> update(:expanded_message_cache, &Map.take(&1, MapSet.to_list(expanded)))
   end
 
   defp calculate_time_cutoff(filters, socket, timezone) do
