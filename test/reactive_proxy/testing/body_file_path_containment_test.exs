@@ -147,6 +147,21 @@ defmodule ReactiveProxy.Testing.BodyFilePathContainmentTest do
       assert File.exists?(outside)
     end
 
+    test "search body extraction refuses a file outside the storage root", %{tenant: tenant} do
+      outside = Path.join(System.tmp_dir!(), "containment_#{System.unique_integer([:positive])}")
+      File.write!(outside, "secret")
+      on_exit(fn -> File.rm(outside) end)
+
+      record = %{
+        storage_type: :file,
+        body_file_path: outside,
+        content_type: "text/plain",
+        text_body: nil
+      }
+
+      assert ReactiveProxy.DataMasker.get_body_for_search(record, tenant.id) == ""
+    end
+
     test "a mock whose stored path escapes the root serves an empty body", %{tenant: tenant} do
       outside = Path.join(System.tmp_dir!(), "containment_#{System.unique_integer([:positive])}")
       File.write!(outside, "secret")

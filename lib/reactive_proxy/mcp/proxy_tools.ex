@@ -531,9 +531,13 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     end
   end
 
+  # Expanded, like BodyStorage.storage_root/0: the configured value is relative
+  # by default, and an unexpanded root would resolve against whatever cwd the
+  # release happens to launch with rather than a fixed directory.
   defp mcp_export_dir do
-    Application.get_env(:reactive_proxy, :storage_paths, [])[:mcp_export_dir] ||
-      "priv/mcp_exports"
+    (Application.get_env(:reactive_proxy, :storage_paths, [])[:mcp_export_dir] ||
+       "priv/mcp_exports")
+    |> Path.expand()
   end
 
   # Saved files leave the server like any MCP response — mask text bodies per
