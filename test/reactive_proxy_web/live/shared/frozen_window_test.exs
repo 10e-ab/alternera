@@ -100,6 +100,19 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindowTest do
     end
   end
 
+  describe "relative_range/2" do
+    test "ends at the anchor while paused, pinning both ends" do
+      assert FrozenWindow.relative_range(60, @at) == {~U[2026-08-12 09:00:00.000Z], @at}
+    end
+
+    test "ends at now while live" do
+      {from, to} = FrozenWindow.relative_range(60, nil)
+
+      assert DateTime.diff(to, from, :minute) == 60
+      assert DateTime.compare(to, DateTime.utc_now()) in [:eq, :lt]
+    end
+  end
+
   describe "id_ceiling/1" do
     test "is the largest id belonging to the frozen window" do
       assert FrozenWindow.id_ceiling(@at) == UUIDv7.upper_bound(@at)

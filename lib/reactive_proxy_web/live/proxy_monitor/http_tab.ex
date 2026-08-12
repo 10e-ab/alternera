@@ -2024,16 +2024,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         |> FrozenWindow.cap_range(paused_at)
 
       minutes when is_integer(minutes) ->
-        relative_range(minutes, paused_at)
+        FrozenWindow.relative_range(minutes, paused_at)
 
       _ ->
-        relative_range(60, paused_at)
+        FrozenWindow.relative_range(60, paused_at)
     end
-  end
-
-  defp relative_range(minutes, paused_at) do
-    now = FrozenWindow.now(paused_at)
-    {DateTime.add(now, -minutes, :minute), now}
   end
 
   defp parse_custom_dates(date_from, date_to, timezone) do

@@ -419,16 +419,11 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
         FrozenWindow.cap_range({from, to}, paused_at)
 
       minutes when is_integer(minutes) ->
-        executions_range(minutes, paused_at)
+        FrozenWindow.relative_range(minutes, paused_at)
 
       _ ->
-        executions_range(60, paused_at)
+        FrozenWindow.relative_range(60, paused_at)
     end
-  end
-
-  defp executions_range(minutes, paused_at) do
-    now = FrozenWindow.now(paused_at)
-    {DateTime.add(now, -minutes, :minute), now}
   end
 
   # Event handlers

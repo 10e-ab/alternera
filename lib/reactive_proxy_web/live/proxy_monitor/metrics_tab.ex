@@ -1069,17 +1069,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
             FrozenWindow.cap_range({from, to}, paused_at)
 
           _ ->
-            timeline_range(60, paused_at)
+            FrozenWindow.relative_range(60, paused_at)
         end
 
       _ ->
-        timeline_range(socket.assigns.time_range_minutes, paused_at)
+        FrozenWindow.relative_range(socket.assigns.time_range_minutes, paused_at)
     end
-  end
-
-  defp timeline_range(minutes, paused_at) do
-    to = FrozenWindow.now(paused_at)
-    {DateTime.add(to, -minutes, :minute), to}
   end
 
   defp load_metric_snapshots(tenant_id, from, to) do

@@ -78,6 +78,17 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindow do
   def now(_), do: DateTime.utc_now()
 
   @doc """
+  A relative lookback as a `{from, to}` range ending at the reference instant.
+
+  This is the shape most lists want: "the last N minutes", ending now, or
+  ending at the anchor while frozen — which pins both ends in one step.
+  """
+  def relative_range(minutes, paused_at) do
+    to = now(paused_at)
+    {DateTime.add(to, -minutes, :minute), to}
+  end
+
+  @doc """
   Caps an absolute upper bound at the anchor.
 
   Custom ranges are already absolute, but their upper bound can sit in the
