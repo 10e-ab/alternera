@@ -143,8 +143,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   end
 
   @impl true
-  def handle_call({:get_stats_for_time_range, tenant_id, time_range_minutes, until}, _from, state) do
-    stats = get_aggregated_stats_for_time_range(tenant_id, time_range_minutes, until)
+  def handle_call({:get_stats_for_time_range, tenant_id, minutes, until}, _from, state) do
+    stats = get_aggregated_stats_for_time_range(tenant_id, minutes, until)
     {:reply, stats, state}
   end
 

@@ -232,10 +232,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   # is not rendered yet — it initializes from the `initial_paused` prop instead
   # (hence the `previous != nil` guard).
   defp sync_executions_pause(socket, new_paused_at) do
-    previous = socket.assigns[:executions_paused_at]
+    previous_paused = socket.assigns[:executions_paused]
+    previous_anchor = socket.assigns[:executions_paused_at]
     new_paused = FrozenWindow.paused?(new_paused_at)
 
-    if socket.assigns[:executions_paused] == new_paused and previous == new_paused_at do
+    if previous_paused == new_paused and previous_anchor == new_paused_at do
       socket
     else
       if connected?(socket) and socket.assigns.tenant_id do
@@ -246,7 +247,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         )
       end
 
-      if socket.assigns[:executions_paused] != nil and socket.assigns.active_tab == "executions" do
+      if previous_paused != nil and socket.assigns.active_tab == "executions" do
         send_update(ExecutionsTab,
           id: "rule-executions-tab",
           set_paused: new_paused,
