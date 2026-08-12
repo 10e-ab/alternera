@@ -50,5 +50,30 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorTest do
 
       assert is_list(historical)
     end
+
+    # A paused monitor freezes the host list at the pause anchor; the summary
+    # cards above it read from here and have to be cut off at the same instant,
+    # or the tab shows totals that include traffic the table below excludes.
+    test "get_stats_for_time_range/3 ends the window at :until" do
+      tenant_id = Ecto.UUID.generate()
+
+      PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+        type: :https_passthrough,
+        host: "example.com",
+        bytes_sent: 1024,
+        bytes_received: 2048
+      })
+
+      # Anchored an hour ago: traffic recorded just now falls outside the window
+      frozen =
+        PassthroughStatsCollector.get_stats_for_time_range(tenant_id, 60,
+          until: DateTime.add(DateTime.utc_now(), -1, :hour)
+        )
+
+      live = PassthroughStatsCollector.get_stats_for_time_range(tenant_id, 60)
+
+      assert live.intentional.connections > 0
+      assert frozen.intentional.connections == 0
+    end
   end
 end

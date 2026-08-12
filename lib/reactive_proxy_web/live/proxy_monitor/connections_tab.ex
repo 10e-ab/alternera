@@ -138,7 +138,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     {:ok, socket}
   end
 
-  def update(%{refresh: true}, socket) do
+  def update(%{refresh: true} = assigns, socket) do
+    # The parent sends the current anchor with the refresh; on resume it is
+    # already nil there while this component's own copy still says paused.
+    socket = assign(socket, :paused_at, assigns[:paused_at])
+
     has_expanded = MapSet.size(socket.assigns.expanded_rows) > 0
 
     if socket.assigns.conn_page == 1 and not has_expanded do

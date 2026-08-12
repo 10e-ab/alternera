@@ -93,7 +93,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     {:ok, socket}
   end
 
-  def update(%{refresh: true}, socket) do
+  def update(%{refresh: true} = assigns, socket) do
+    # The parent sends the current anchor with the refresh; on resume it is
+    # already nil there while this component's own copy still says paused.
+    socket = assign(socket, :paused_at, assigns[:paused_at])
+
     # Refresh data when tab becomes visible again (after being paused/hidden)
     {:ok, load_passthrough_data(socket)}
   end
@@ -614,8 +618,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     if tenant_id do
       time_range_minutes = get_effective_time_range(socket)
 
-      # Load stats
-      stats = PassthroughStatsCollector.get_stats_for_time_range(tenant_id, time_range_minutes)
+      # Load stats. The summary cards have to freeze with the host list below
+      # them, or a paused tab shows totals that include traffic recorded after
+      # the pause while the table underneath stays frozen.
+      stats =
+        PassthroughStatsCollector.get_stats_for_time_range(tenant_id, time_range_minutes,
+          until: socket.assigns[:paused_at]
+        )
 
       socket
       |> assign(:passthrough_stats, stats)

@@ -178,7 +178,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     {:ok, do_clear_filters(socket)}
   end
 
-  def update(%{refresh: true}, socket) do
+  def update(%{refresh: true} = assigns, socket) do
+    # The parent sends the current anchor with the refresh; on resume it is
+    # already nil there while this component's own copy still says paused.
+    socket = assign(socket, :paused_at, assigns[:paused_at])
+
     # Refresh data when tab becomes visible again (after being paused/hidden)
     # Only refresh if on page 1 - if user is browsing history (page > 1), don't disrupt them
     if socket.assigns.http_page == 1 do

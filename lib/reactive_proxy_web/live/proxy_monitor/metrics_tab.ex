@@ -149,7 +149,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   @impl true
-  def update(%{refresh: true}, socket) do
+  def update(%{refresh: true} = assigns, socket) do
+    # The parent sends the current anchor with the refresh; on resume it is
+    # already nil there while this component's own copy still says paused.
+    socket = assign(socket, :paused_at, assigns[:paused_at])
+
     socket =
       socket
       |> load_pool_data()

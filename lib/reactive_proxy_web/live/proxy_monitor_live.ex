@@ -373,7 +373,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       stats =
         PassthroughStatsCollector.get_stats_for_time_range(
           socket.assigns.current_tenant_id,
-          time_range_minutes
+          time_range_minutes,
+          until: socket.assigns.paused_at
         )
 
       send_update(ReactiveProxyWeb.ProxyMonitor.PassthroughTab,
@@ -859,7 +860,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Command palette: refresh the active tab component
   def handle_event("palette_refresh", _params, socket) do
-    refresh_active_tab(socket.assigns.active_tab)
+    refresh_active_tab(socket.assigns.active_tab, socket.assigns.paused_at)
     {:noreply, socket}
   end
 
@@ -1132,7 +1133,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # This ensures the view is updated with the latest data when the user returns to the tab
     # Each tab will check if on page 1 before actually refreshing
     unless socket.assigns.paused do
-      refresh_active_tab(socket.assigns.active_tab)
+      refresh_active_tab(socket.assigns.active_tab, socket.assigns.paused_at)
     end
 
     socket
@@ -1174,9 +1175,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Refresh active tab when becoming visible again
-  defp refresh_active_tab(active_tab) do
+  # The anchor travels with the refresh rather than being read from the
+  # component's assigns: the resume flips it to nil in the same operation that
+  # sends this, so a component reading its own stale copy would reload against
+  # the window it was just released from.
+  defp refresh_active_tab(active_tab, paused_at) do
     case Map.get(@all_tabs, active_tab) do
-      {module, id} -> send_update(module, [{:id, id}, {:refresh, true}])
+      {module, id} -> send_update(module, [{:id, id}, {:refresh, true}, {:paused_at, paused_at}])
       nil -> :ok
     end
   end
@@ -1573,7 +1578,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # recorded during the pause. Live broadcasts only carry what arrives from now
   # on, which would leave the pending rows invisible until the next reload.
   defp maybe_refresh_on_resume(socket, nil) do
-    refresh_active_tab(socket.assigns.active_tab)
+    # nil, not the socket's anchor: this runs before assign_pause/2, so the
+    # socket still carries the anchor being released.
+    refresh_active_tab(socket.assigns.active_tab, nil)
     socket
   end
 

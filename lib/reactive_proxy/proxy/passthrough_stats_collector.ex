@@ -43,8 +43,18 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     GenServer.call(__MODULE__, {:get_stats, tenant_id})
   end
 
-  def get_stats_for_time_range(tenant_id, time_range_minutes) do
-    GenServer.call(__MODULE__, {:get_stats_for_time_range, tenant_id, time_range_minutes})
+  @doc """
+  Aggregated stats for a tenant over the last `time_range_minutes`.
+
+  `:until` pins the end of the window to a given instant instead of "now", which
+  is what a frozen (paused) view needs so the summary cards and the host list
+  below them describe the same window.
+  """
+  def get_stats_for_time_range(tenant_id, time_range_minutes, opts \\ []) do
+    GenServer.call(
+      __MODULE__,
+      {:get_stats_for_time_range, tenant_id, time_range_minutes, Keyword.get(opts, :until)}
+    )
   end
 
   @doc """
@@ -133,8 +143,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   end
 
   @impl true
-  def handle_call({:get_stats_for_time_range, tenant_id, time_range_minutes}, _from, state) do
-    stats = get_aggregated_stats_for_time_range(tenant_id, time_range_minutes)
+  def handle_call({:get_stats_for_time_range, tenant_id, time_range_minutes, until}, _from, state) do
+    stats = get_aggregated_stats_for_time_range(tenant_id, time_range_minutes, until)
     {:reply, stats, state}
   end
 
@@ -319,9 +329,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     )
   end
 
-  defp get_aggregated_stats_for_time_range(tenant_id, time_range_minutes) do
-    # Get current time and calculate the start time
-    now = DateTime.utc_now()
+  defp get_aggregated_stats_for_time_range(tenant_id, time_range_minutes, until) do
+    # End of the window: the caller's instant when frozen, otherwise now
+    now = until || DateTime.utc_now()
     start_time = DateTime.add(now, -time_range_minutes * 60, :second)
 
     # Get stats from ETS for recent minutes
