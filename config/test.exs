@@ -14,6 +14,10 @@ config :reactive_proxy,
   test_mode_enabled: true,
   # Enable dev routes in test so we can verify they require authentication
   dev_routes: true,
+  # Enable the operator dashboards so route_protection_test can verify their
+  # auth behavior (with the flags off they 404 before auth runs)
+  live_dashboard_enabled: true,
+  oban_dashboard_enabled: true,
   # Run ConnectionRecorder writes inline so they participate in the SQL
   # sandbox transaction (production uses Task.start for non-blocking writes).
   sync_connection_recorder: true,

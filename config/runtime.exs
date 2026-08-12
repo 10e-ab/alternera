@@ -146,6 +146,17 @@ if env = System.get_env("SSRF_CONNECT_ALLOWLIST") do
   config :reactive_proxy, ssrf_connect_allowlist: allowlist
 end
 
+# Operator dashboards (LiveDashboard, Oban Web). Routes require an
+# is_super_admin user on any tier; these flags are runtime kill switches
+# (404 when off). Defaults: on in dev (dev.exs), off elsewhere (config.exs).
+if env = System.get_env("LIVE_DASHBOARD_ENABLED") do
+  config :reactive_proxy, live_dashboard_enabled: env == "true"
+end
+
+if env = System.get_env("OBAN_DASHBOARD_ENABLED") do
+  config :reactive_proxy, oban_dashboard_enabled: env == "true"
+end
+
 # Feature flags from environment variables
 # These override the compile-time defaults in dev.exs/prod.exs
 feature_overrides =

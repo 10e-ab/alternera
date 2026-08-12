@@ -204,6 +204,30 @@ defmodule ReactiveProxyWeb.RouteProtectionTest do
     end
   end
 
+  describe "operator dashboard runtime flags" do
+    # The dashboard routes are always compiled; the runtime flags must make a
+    # disabled dashboard indistinguishable from a missing route (404), checked
+    # BEFORE authentication so nothing is revealed to anonymous clients.
+    #
+    # Mutating the flag is process-global, but only this file requests the
+    # dashboard routes, so async siblings are unaffected; on_exit restores it.
+    test "operator dashboards return 404 when runtime-disabled", %{conn: conn} do
+      for {flag, path} <- [
+            {:live_dashboard_enabled, "/dev/dashboard/home"},
+            {:oban_dashboard_enabled, "/dev/oban"}
+          ] do
+        original = Application.get_env(:reactive_proxy, flag)
+        on_exit(fn -> Application.put_env(:reactive_proxy, flag, original) end)
+        Application.put_env(:reactive_proxy, flag, false)
+
+        resp = get(conn, path)
+
+        assert resp.status == 404,
+               "Expected GET #{path} with #{flag}=false to return 404, got: #{resp.status}"
+      end
+    end
+  end
+
   describe "public routes remain accessible" do
     test "public routes work without auth", %{conn: conn} do
       public_routes = [

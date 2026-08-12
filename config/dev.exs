@@ -20,6 +20,9 @@ config :reactive_proxy,
   # Fixed dev-only token for the /health monitoring endpoint (prod reads
   # HEALTH_CHECK_TOKEN in runtime.exs; unset means fail closed)
   health_check_token: "dev-health-token",
+  # Operator dashboards on by default in dev (matches old dev_routes behavior)
+  live_dashboard_enabled: true,
+  oban_dashboard_enabled: true,
   features: %{
     probes_enabled: false,
     scenarios_enabled: false,

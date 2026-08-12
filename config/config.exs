@@ -90,6 +90,12 @@ config :reactive_proxy,
   # Hosts in this list bypass loopback/private IP checks during CONNECT tunneling.
   # Used in dev/test to allow CONNECT tunnels to localhost TestServer instances.
   ssrf_connect_allowlist: [],
+  # Operator dashboards (LiveDashboard, Oban Web). Routes are always compiled
+  # and require an is_super_admin user; these runtime flags control whether
+  # they respond at all (404 when off). Overridden per environment via the
+  # LIVE_DASHBOARD_ENABLED / OBAN_DASHBOARD_ENABLED env vars in runtime.exs.
+  live_dashboard_enabled: false,
+  oban_dashboard_enabled: false,
   # Feature flags for experimental/optional features
   # When disabled: tabs hidden, buttons hidden, schedulers don't run
   features: %{

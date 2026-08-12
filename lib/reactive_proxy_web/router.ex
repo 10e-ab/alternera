@@ -96,6 +96,40 @@ defmodule ReactiveProxyWeb.Router do
     plug :require_password_changed
   end
 
+  # Like :browser_super_admin, but without the PRO licensing check —
+  # operator infrastructure tooling stays reachable on the Free tier.
+  pipeline :browser_operator do
+    plug :accepts, ["html"]
+    plug :fetch_session
+    plug :fetch_live_flash
+    plug :put_root_layout, html: {ReactiveProxyWeb.Layouts, :root}
+    plug :protect_from_forgery
+    plug :put_secure_browser_headers
+    plug ReactiveProxyWeb.Plugs.PutCspHeaders
+    plug :load_from_session
+    plug ReactiveProxyWeb.Plugs.RequireOperator
+  end
+
+  # Runtime kill switches for the operator dashboards. Checked before auth
+  # so a disabled dashboard is indistinguishable from a missing route (404).
+  pipeline :live_dashboard_flag do
+    plug :require_dashboard_enabled, :live_dashboard_enabled
+  end
+
+  pipeline :oban_dashboard_flag do
+    plug :require_dashboard_enabled, :oban_dashboard_enabled
+  end
+
+  defp require_dashboard_enabled(conn, flag) do
+    if Application.get_env(:reactive_proxy, flag, false) do
+      conn
+    else
+      conn
+      |> send_resp(404, "Not Found")
+      |> halt()
+    end
+  end
+
   # Public browser routes (no authentication required)
   # Authenticated browser routes (requires login)
   scope "/", ReactiveProxyWeb do
@@ -488,19 +522,30 @@ defmodule ReactiveProxyWeb.Router do
   #   pipe_through :api
   # end
 
-  # Enable LiveDashboard and Swoosh mailbox preview in development
-  if Application.compile_env(:reactive_proxy, :dev_routes) do
-    # If you want to use the LiveDashboard in production, you should put
-    # it behind authentication and allow only admins to access it.
-    # If your application does not have an admins-only section yet,
-    # you can use Plug.BasicAuth to set up some basic authentication
-    # as long as you are also using SSL (which you should anyway).
-    import Phoenix.LiveDashboard.Router
+  # Operator dashboards — always compiled, exposed at runtime via the
+  # LIVE_DASHBOARD_ENABLED / OBAN_DASHBOARD_ENABLED env vars (default on in
+  # dev, off elsewhere). Gated on the operator flag (is_super_admin) without
+  # the PRO licensing check: infra tooling is available on every tier.
+  import Phoenix.LiveDashboard.Router
+  import Oban.Web.Router
 
+  scope "/dev" do
+    pipe_through [:live_dashboard_flag, :browser_operator]
+
+    live_dashboard "/dashboard", metrics: ReactiveProxyWeb.Telemetry
+  end
+
+  scope "/dev" do
+    pipe_through [:oban_dashboard_flag, :browser_operator]
+
+    oban_dashboard("/oban")
+  end
+
+  # Swoosh mailbox preview in development
+  if Application.compile_env(:reactive_proxy, :dev_routes) do
     scope "/dev" do
       pipe_through :browser_super_admin
 
-      live_dashboard "/dashboard", metrics: ReactiveProxyWeb.Telemetry
       forward "/mailbox", Plug.Swoosh.MailboxPreview
     end
   end
@@ -549,16 +594,6 @@ defmodule ReactiveProxyWeb.Router do
       pipe_through :browser_super_admin
 
       ash_admin "/", domains: [ReactiveProxy.Accounts, ReactiveProxy.Proxy]
-    end
-  end
-
-  if Application.compile_env(:reactive_proxy, :dev_routes) do
-    import Oban.Web.Router
-
-    scope "/dev" do
-      pipe_through :browser_super_admin
-
-      oban_dashboard("/oban")
     end
   end
 end
