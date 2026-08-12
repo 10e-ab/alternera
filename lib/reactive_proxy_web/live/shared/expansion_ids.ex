@@ -92,8 +92,7 @@ defmodule ReactiveProxyWeb.Live.Shared.ExpansionIds do
       set
       |> Enum.sort()
       |> Enum.take(max)
-      |> Enum.map(&short/1)
-      |> Enum.join(",")
+      |> Enum.map_join(",", &short/1)
     end
   end
 
