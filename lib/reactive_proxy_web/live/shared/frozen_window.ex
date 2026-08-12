@@ -177,7 +177,10 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindow do
       |> Ash.Query.new()
       |> Ash.Query.filter(id > ^ceiling_id)
 
-    case Ash.count(query, actor: actor, tenant: tenant_id, authorize?: not is_nil(actor)) do
+    # No authorize? override: let the actor and the resource's policies decide,
+    # the way every other count in the app does. A missing actor should fail the
+    # count (and be logged below), not quietly run it unauthorized.
+    case Ash.count(query, actor: actor, tenant: tenant_id) do
       {:ok, count} ->
         count
 

@@ -437,7 +437,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     socket =
       socket
       |> apply_stream_pause(paused)
-      |> maybe_refresh_on_resume(paused_at)
+      |> maybe_refresh_for_anchor(socket.assigns.paused_at, paused_at)
       |> assign_pause(paused_at)
       |> assign(:auto_paused, false)
       |> assign(:pending_updates, if(paused, do: socket.assigns.pending_updates, else: 0))
@@ -582,7 +582,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       socket =
         socket
         |> apply_stream_pause(should_pause)
-        |> maybe_refresh_on_resume(paused_at)
+        |> maybe_refresh_for_anchor(socket.assigns.paused_at, paused_at)
         |> assign_pause(paused_at)
         |> assign(:auto_paused, should_pause)
         |> assign(:pending_updates, if(should_pause, do: socket.assigns.pending_updates, else: 0))
@@ -1570,21 +1570,25 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp maybe_handle_pause_changed(socket, true, new_paused_at) do
     socket
     |> apply_stream_pause(FrozenWindow.paused?(new_paused_at))
-    |> maybe_refresh_on_resume(new_paused_at)
+    |> maybe_refresh_for_anchor(socket.assigns.paused_at, new_paused_at)
     |> assign_pause(new_paused_at)
   end
 
-  # Resuming lifts the query ceiling, so the tab has to re-read to show what was
-  # recorded during the pause. Live broadcasts only carry what arrives from now
-  # on, which would leave the pending rows invisible until the next reload.
-  defp maybe_refresh_on_resume(socket, nil) do
-    # nil, not the socket's anchor: this runs before assign_pause/2, so the
-    # socket still carries the anchor being released.
-    refresh_active_tab(socket.assigns.active_tab, nil)
+  # Two transitions leave the rows on screen describing a window that is no
+  # longer the one in the URL, and both need a re-read: resuming lifts the
+  # ceiling (live broadcasts only carry what arrives from now on, so what
+  # accumulated during the pause would stay invisible), and landing on a
+  # different anchor — a shared frozen link, or browser history — swaps the
+  # window out entirely. Pausing needs nothing: everything displayed already
+  # predates the anchor being set.
+  defp maybe_refresh_for_anchor(socket, nil, _new_paused_at), do: socket
+
+  defp maybe_refresh_for_anchor(socket, _previous_anchor, new_paused_at) do
+    # The new anchor, not the socket's: this runs before assign_pause/2, so the
+    # socket still carries the one being left behind.
+    refresh_active_tab(socket.assigns.active_tab, new_paused_at)
     socket
   end
-
-  defp maybe_refresh_on_resume(socket, _paused_at), do: socket
 
   # Pause is global: every stream the tenant broadcasts stops, not just the
   # active tab's. Anything less leaves the other tabs live behind a paused UI.

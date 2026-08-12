@@ -114,6 +114,40 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FrozenPauseTest do
     refute html =~ @during_url
   end
 
+  test "landing on a different frozen anchor reloads instead of keeping the old rows", %{
+    conn: conn,
+    user: user,
+    tenant: tenant
+  } do
+    create_http_exchange(tenant, %{url: @before_url})
+
+    conn = log_in_user(conn, user)
+    {:ok, view, _html} = live(conn, "/monitor")
+
+    # Freeze early, before the second exchange exists
+    view |> element("[phx-click='toggle_pause']") |> render_click()
+    early_params = current_params(view)
+
+    create_http_exchange(tenant, %{url: @during_url})
+
+    # A later anchor — a colleague's link, or a history entry — covers both rows.
+    # Patching to it while already paused must re-read, not keep the old window.
+    later_params = Map.put(early_params, "paused_at", anchor_ms_now())
+
+    {:ok, view, _html} =
+      live(log_in_user(build_conn(), user), "/monitor?" <> URI.encode_query(early_params))
+
+    refute render(view) =~ @during_url
+
+    render_patch(view, "/monitor?" <> URI.encode_query(later_params))
+
+    assert_eventually(fn -> assert render(view) =~ @during_url end)
+  end
+
+  defp anchor_ms_now do
+    DateTime.utc_now() |> DateTime.to_unix(:millisecond) |> Integer.to_string()
+  end
+
   defp assert_patched_with_anchor(view) do
     params = current_params(view)
 

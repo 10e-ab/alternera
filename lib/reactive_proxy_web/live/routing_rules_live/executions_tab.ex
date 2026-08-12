@@ -85,21 +85,27 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
   # changes (e.g. back/forward navigation). Idempotent — toggle_pause already
   # applied the flip locally for the common button-click case.
   def update(%{set_paused: paused} = assigns, socket) do
-    socket = assign(socket, :paused_at, assigns[:paused_at])
+    previous_anchor = socket.assigns[:paused_at]
+    new_anchor = assigns[:paused_at]
+    was_paused = socket.assigns.paused
+
+    socket =
+      socket
+      |> assign(:paused_at, new_anchor)
+      |> assign(:paused, paused)
 
     cond do
-      paused == socket.assigns.paused ->
-        {:ok, socket}
+      # Resumed: the ceiling is gone, so re-read to reveal what arrived frozen
+      was_paused and not paused ->
+        {:ok, socket |> assign(:pending_updates, 0) |> load_rule_executions()}
 
-      paused ->
-        {:ok, assign(socket, :paused, true)}
+      # Moved to a different frozen window (a shared link, or history): the
+      # rows on screen belong to the anchor we just left
+      paused and was_paused and new_anchor != previous_anchor ->
+        {:ok, load_rule_executions(socket)}
 
       true ->
-        {:ok,
-         socket
-         |> assign(:paused, false)
-         |> assign(:pending_updates, 0)
-         |> load_rule_executions()}
+        {:ok, socket}
     end
   end
 
