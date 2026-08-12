@@ -165,6 +165,10 @@ ENV LC_ALL=en_US.UTF-8
 WORKDIR "/app"
 RUN chown nobody /app
 
+# Mount points for persistent data (certificates, stored bodies) and logs.
+# Created here so named volumes inherit nobody ownership on first use.
+RUN mkdir -p /app/priv /app/logs && chown nobody /app/priv /app/logs
+
 # set runner ENV
 ENV MIX_ENV="prod"
 

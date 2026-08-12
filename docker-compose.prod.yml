@@ -1,0 +1,90 @@
+# Production deployment for ReactiveProxy (mix release image).
+#
+# Usage:
+#   docker compose -f docker-compose.prod.yml build
+#   docker compose -f docker-compose.prod.yml up -d postgres
+#   docker compose -f docker-compose.prod.yml run --rm app /app/bin/migrate
+#   docker compose -f docker-compose.prod.yml run --rm app /app/bin/seed   # first install only
+#   docker compose -f docker-compose.prod.yml up -d
+#
+# Secrets and host settings live in .env.prod (git-ignored) — see .env.prod
+# comments for what each variable does.
+#
+# Note: postgres publishes on host port 5433 (not 5432) because another
+# project's postgres container already occupies 5432 on this server.
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: reactive_proxy_prod_postgres
+    restart: unless-stopped
+    # max_locks_per_transaction raised for partition management (many tables
+    # touched in one transaction); matches the dev compose setup.
+    command: postgres -c max_connections=200 -c max_locks_per_transaction=512
+    env_file: .env.prod
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # -d: without it pg_isready defaults the database to the username,
+      # which doesn't exist as a database here (spams FATAL in the logs).
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: reactive_proxy:prod
+    container_name: reactive_proxy_prod_app
+    restart: unless-stopped
+    # Graceful shutdown window: Phoenix socket drainers + Bandit drain +
+    # proxy connection drain (REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS + 3s).
+    stop_grace_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Host networking so the proxy sees real client IPs (required for
+    # IP-based tenant identification). Web UI listens on :4000 (loopback use
+    # only — Caddy fronts it on :443), proxy on :8888.
+    network_mode: host
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 524288
+    env_file: .env.prod
+    # Deliberately NOT /app/bin/server: that script cd's into /app/bin,
+    # which would resolve the relative storage paths (priv/ssl, logs) to
+    # /app/bin/... off the mounted volumes. Start from /app instead.
+    working_dir: /app
+    command: ["/app/bin/reactive_proxy", "start"]
+    volumes:
+      # All cwd-relative storage (priv/ssl certificates, priv/body_storage)
+      - app_priv:/app/priv
+      # Rotated log files (LOG_DIR defaults to ./logs)
+      - app_logs:/app/logs
+
+  # TLS termination for the web UI. Currently a self-signed cert via Caddy's
+  # internal CA (this server has no public IP / DNS name yet). When a real
+  # certificate or DNS name is available, update deploy/Caddyfile.
+  caddy:
+    image: caddy:2-alpine
+    container_name: reactive_proxy_prod_caddy
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  postgres_data:
+  app_priv:
+  app_logs:
+  caddy_data:
+  caddy_config:

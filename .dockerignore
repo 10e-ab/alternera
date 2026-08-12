@@ -62,8 +62,8 @@ erl_crash.dump
 # Docker files themselves
 docker-compose*.yml
 Dockerfile*
-.env
-.env.example
+# All local environment/secrets files (.env, .env.prod, .env.example, ...)
+.env*
 
 # Development artifacts
 *.dump
