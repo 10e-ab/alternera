@@ -20,9 +20,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
+  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.SafeParams
-  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
 
   @default_per_page 10
   @valid_sort_fields ~w(host port http1_count http1_registered http2_count http2_registered total_pools)a
