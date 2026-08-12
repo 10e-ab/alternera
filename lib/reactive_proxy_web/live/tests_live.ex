@@ -1893,20 +1893,18 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   # Handle ScenariosTab navigation
   def handle_info({:scenarios_tab_navigate, :index}, socket) do
-    # Navigate to scenarios tab without edit params
-    path = build_tests_url(socket.assigns.url_params, "scenarios", socket.assigns.filters)
-    {:noreply, push_patch(socket, to: path)}
+    {:noreply, push_patch(socket, to: scenarios_url(socket, %{}))}
   end
 
   def handle_info({:scenarios_tab_navigate, :new}, socket) do
-    # Navigate to new scenario
-    {:noreply, push_patch(socket, to: ~p"/tests?tests_tab=scenarios&action=new")}
+    {:noreply, push_patch(socket, to: scenarios_url(socket, %{"action" => "new"}))}
   end
 
   def handle_info({:scenarios_tab_navigate, {:edit, scenario_id}}, socket) do
-    # Navigate to edit scenario using query params
     {:noreply,
-     push_patch(socket, to: "/tests?tests_tab=scenarios&action=edit&scenario_id=#{scenario_id}")}
+     push_patch(socket,
+       to: scenarios_url(socket, %{"action" => "edit", "scenario_id" => scenario_id})
+     )}
   end
 
   # Handle ExecutionsTab URL param updates
@@ -3326,6 +3324,22 @@ defmodule ReactiveProxyWeb.TestsLive do
     else
       "/tests"
     end
+  end
+
+  # The scenario editor opens as a `patch` on this LiveView, so its URL has to
+  # carry the rest of the query string: `handle_params` re-reads the tab,
+  # filters and row expansion from params on every pass, and a bare
+  # "/tests?tests_tab=scenarios&action=new" drops all of them.
+  #
+  # `action`/`scenario_id` are stripped first and re-added only for the editor
+  # routes. `url_params` keeps whatever came in, so without the strip, closing
+  # (which passes an empty map) would patch straight back to `action=new` and
+  # re-open the editor it just closed.
+  defp scenarios_url(socket, editor_params) do
+    socket.assigns.url_params
+    |> Map.drop(["action", "scenario_id"])
+    |> Map.merge(editor_params)
+    |> build_tests_url("scenarios", socket.assigns.filters)
   end
 
   defp build_tests_url(url_params, tab, filters) do

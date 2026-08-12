@@ -121,7 +121,9 @@
           phx-hook="RowExpander"
           class="bg-white dark:bg-gray-800 divide-y divide-gray-300 dark:divide-gray-600"
         >
-          <tr class="hidden only:table-row">
+          <%!-- Every child of a phx-update="stream" container needs an id, the
+                empty state included. --%>
+          <tr id="scenarios-empty" class="hidden only:table-row">
             <td colspan="6" class="px-6 py-12 text-center text-gray-500 dark:text-gray-400">
               <div class="flex flex-col items-center">
                 <.icon name="hero-beaker" class="w-12 h-12 mb-4 text-gray-400" />
