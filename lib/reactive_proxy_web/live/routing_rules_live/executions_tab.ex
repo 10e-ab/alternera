@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
   alias ReactiveProxy.RoutingRules.RuleExecution
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
+  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
@@ -38,6 +39,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
      |> assign(:has_next_page, false)
      |> assign(:new_rules_count, 0)
      |> assign(:paused, false)
+     |> assign(:paused_at, nil)
      |> assign(:pending_updates, 0)
      |> assign(:rules_time_range, 60)
      |> assign(:rules_custom_range, false)
@@ -82,7 +84,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
   # Pause state pushed down from the parent when the shared `paused` URL param
   # changes (e.g. back/forward navigation). Idempotent — toggle_pause already
   # applied the flip locally for the common button-click case.
-  def update(%{set_paused: paused}, socket) do
+  def update(%{set_paused: paused} = assigns, socket) do
+    socket = assign(socket, :paused_at, assigns[:paused_at])
+
     cond do
       paused == socket.assigns.paused ->
         {:ok, socket}
@@ -170,6 +174,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
       |> assign(:paused, assigns[:initial_paused] || false)
+      |> assign(:paused_at, assigns[:paused_at])
       |> assign(:expanded_rows, parse_comma_set(assigns[:initial_expanded_rows]))
       |> load_rule_executions()
     end
@@ -572,8 +577,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
         socket.assigns.timezone
       )
 
-    # Single utc_now to avoid drift between from_date and effective_time_range
-    now = DateTime.utc_now()
+    # Single reference instant to avoid drift between from_date and
+    # effective_time_range; the pause anchor while frozen.
+    now = FrozenWindow.now(socket.assigns[:paused_at])
     from_date = DateTime.add(now, -time_range_minutes, :minute)
 
     # When column filters are active, cap the scan window to prevent slow scans
@@ -649,12 +655,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
     if tenant_id && current_user do
       offset = (page - 1) * per_page
 
+      paused_at = socket.assigns[:paused_at]
+
       query =
         RuleExecution
         |> Ash.Query.for_read(:recent_executions_minutes, %{
           tenant_id: tenant_id,
-          minutes: time_range_minutes
+          minutes: FrozenWindow.extend_minutes(time_range_minutes, paused_at)
         })
+        |> FrozenWindow.apply_ceiling(paused_at)
         |> Ash.Query.select(rule_execution_display_fields())
         |> Ash.Query.load(routing_rule: routing_rule_display_fields())
         |> apply_filters(filters)

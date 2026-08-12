@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Shared helper modules
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
+  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -110,16 +111,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     date_range_changed =
       new_date_from != socket.assigns.date_from or new_date_to != socket.assigns.date_to
 
-    # Check for pause parameter change
-    new_paused = parse_pause_param(Map.get(params, "paused"))
-    pause_changed = new_paused != socket.assigns.paused
+    # Check for pause parameter change. The anchor's presence is the pause, and
+    # its value is the instant every list freezes its query window at.
+    new_paused_at = FrozenWindow.parse(params)
+    pause_changed = new_paused_at != socket.assigns.paused_at
 
     # Check for collapsed stats parameter change
-    new_stats_collapsed = parse_pause_param(Map.get(params, "stats_collapsed"))
+    new_stats_collapsed = parse_bool_param(Map.get(params, "stats_collapsed"))
     stats_collapsed_changed = new_stats_collapsed != socket.assigns.stats_collapsed
 
     # Check for collapsed filters parameter change
-    new_filters_collapsed = parse_pause_param(Map.get(params, "monitor_filters_collapsed"))
+    new_filters_collapsed = parse_bool_param(Map.get(params, "monitor_filters_collapsed"))
     filters_collapsed_changed = new_filters_collapsed != socket.assigns.filters_collapsed
 
     # Collapsed detail groups in expanded rows (e.g. "client,transport")
@@ -138,7 +140,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       params
       |> Map.put("monitor_tab", new_tab)
       |> Map.put("time_range", time_range_str)
-      |> Map.put("paused", to_string(new_paused))
+      |> FrozenWindow.put_param(new_paused_at)
       |> Map.put("stats_collapsed", to_string(new_stats_collapsed))
       |> Map.put("monitor_filters_collapsed", to_string(new_filters_collapsed))
       |> then(fn p ->
@@ -191,7 +193,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       )
 
     socket =
-      maybe_handle_pause_changed(socket, pause_changed, new_paused)
+      maybe_handle_pause_changed(socket, pause_changed, new_paused_at)
 
     socket =
       maybe_handle_stats_collapsed_changed(
@@ -293,8 +295,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         |> then(fn s -> if batch.dropped == 0, do: assign(s, :dropped_messages, 0), else: s end)
       end
 
-    # Process batch by routing to appropriate processor
-    socket = process_stream_batch(socket, stream_type, batch)
+    # Process batch by routing to appropriate processor. A paused view drops the
+    # batch here, once, rather than relying on every per-stream clause and every
+    # child component to remember to check.
+    socket =
+      if paused do
+        socket
+      else
+        process_stream_batch(socket, stream_type, batch)
+      end
 
     {:noreply, socket}
   end
@@ -419,24 +428,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   ]
 
   def handle_info({event, paused}, socket) when event in @pause_events do
-    # All tabs share the same pause logic - update URL and reset pending when unpausing
-    url_params = Map.put(socket.assigns.url_params, "paused", to_string(paused))
+    # Tabs report the intent as a boolean; the parent owns the anchor it freezes at.
+    paused_at = if paused, do: DateTime.utc_now(), else: nil
+    url_params = FrozenWindow.put_param(socket.assigns.url_params, paused_at)
     path = build_current_uri(url_params)
-
-    # Update StreamBuffer pause state for active streams
-    active_streams =
-      SubscriptionHelpers.streams_for_tab(
-        socket.assigns.active_tab,
-        socket.assigns.current_tenant.id
-      )
-
-    Enum.each(active_streams, fn stream_type ->
-      ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, paused)
-    end)
 
     socket =
       socket
-      |> assign(:paused, paused)
+      |> apply_stream_pause(paused)
+      |> maybe_refresh_on_resume(paused_at)
+      |> assign_pause(paused_at)
       |> assign(:auto_paused, false)
       |> assign(:pending_updates, if(paused, do: socket.assigns.pending_updates, else: 0))
       |> assign(:url_params, url_params)
@@ -573,23 +574,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     current_paused = socket.assigns.paused
 
     if should_pause != current_paused do
-      # Update StreamBuffer pause state for active streams
-      active_streams =
-        SubscriptionHelpers.streams_for_tab(
-          socket.assigns.active_tab,
-          socket.assigns.current_tenant.id
-        )
-
-      Enum.each(active_streams, fn stream_type ->
-        ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, should_pause)
-      end)
-
-      url_params = Map.put(socket.assigns.url_params, "paused", to_string(should_pause))
+      paused_at = if should_pause, do: DateTime.utc_now(), else: nil
+      url_params = FrozenWindow.put_param(socket.assigns.url_params, paused_at)
       path = build_current_uri(url_params)
 
       socket =
         socket
-        |> assign(:paused, should_pause)
+        |> apply_stream_pause(should_pause)
+        |> maybe_refresh_on_resume(paused_at)
+        |> assign_pause(paused_at)
         |> assign(:auto_paused, should_pause)
         |> assign(:pending_updates, if(should_pause, do: socket.assigns.pending_updates, else: 0))
         |> assign(:url_params, url_params)
@@ -635,6 +628,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     rate_limit_stats = gather_rate_limit_stats(socket)
     memory_formatted = format_memory(memory)
     active_connections = get_active_connections()
+    pending_updates = count_pending_updates(socket)
+
+    # Process health keeps ticking while paused; only traffic-derived numbers freeze.
+    socket = assign(socket, :pending_updates, pending_updates)
 
     maybe_notify_http_tab(socket, %{
       rate: rate,
@@ -647,13 +644,58 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     {:noreply,
      socket
-     |> assign(:message_rate, rate)
+     |> assign_message_rate(rate)
      |> assign(:buffer_queue_len, buffer_queue_len)
      |> assign(:message_queue_len, queue_len)
      |> assign(:memory_usage, memory_formatted)
      |> assign(:rate_limit_stats, rate_limit_stats)
      |> assign(:message_count, 0)
      |> assign(:last_health_check_time, now)}
+  end
+
+  # The rate is derived from batch arrivals, which stop entirely while paused.
+  # Letting it decay to 0.0 would read as "no traffic" rather than "frozen", so
+  # hold the last live value instead.
+  defp assign_message_rate(%{assigns: %{paused: true}} = socket, _rate), do: socket
+  defp assign_message_rate(socket, rate), do: assign(socket, :message_rate, rate)
+
+  # Rows recorded since the freeze — the "N pending" badge. Counted from the
+  # anchor rather than accumulated from broadcasts, which never arrive while
+  # paused, and which a reload or a tab switch would reset anyway.
+  defp count_pending_updates(%{assigns: %{paused_at: nil}}), do: 0
+
+  defp count_pending_updates(socket) do
+    case pending_resource(socket) do
+      nil ->
+        0
+
+      resource ->
+        FrozenWindow.count_new(resource,
+          paused_at: socket.assigns.paused_at,
+          tenant_id: socket.assigns[:current_tenant_id],
+          actor: socket.assigns[:current_user]
+        )
+    end
+  end
+
+  # The list each tab is showing. Passthrough and metrics aggregate rather than
+  # list rows, so they have nothing to count.
+  defp pending_resource(socket) do
+    case socket.assigns.active_tab do
+      "http" -> ReactiveProxy.Proxy.HttpExchange
+      "websocket" -> ReactiveProxy.Proxy.WebSocketSession
+      "websocket_messages" -> ReactiveProxy.Proxy.WebSocketMessage
+      "ssl_errors" -> ReactiveProxy.Proxy.CertificateError
+      "connections" -> pending_connection_resource(socket)
+      _ -> nil
+    end
+  end
+
+  defp pending_connection_resource(socket) do
+    case Map.get(socket.assigns.url_params, "connection_subtab") do
+      "outbound" -> ReactiveProxy.Proxy.OutboundConnection
+      _ -> ReactiveProxy.Proxy.InboundConnection
+    end
   end
 
   @time_range_keys ~w(time_range date_from date_to)
@@ -868,12 +910,14 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_event("toggle_pause", _params, socket) do
-    new_paused_state = !socket.assigns.paused
+    # Stamp the anchor here rather than in handle_params: the instant the user
+    # asked for is the one the view must freeze at.
+    new_paused_at = if socket.assigns.paused_at, do: nil, else: DateTime.utc_now()
 
-    # Update URL with new pause state - this will trigger handle_params which will:
-    # 1. Update the paused assign
+    # Update URL with the new anchor - this will trigger handle_params which will:
+    # 1. Update the paused_at/paused assigns
     # 2. Notify StreamBuffer of the pause state change
-    url_params = Map.put(socket.assigns.url_params, "paused", to_string(new_paused_state))
+    url_params = FrozenWindow.put_param(socket.assigns.url_params, new_paused_at)
     path = build_current_uri(url_params)
 
     {:noreply, push_patch(socket, to: path)}
@@ -1075,8 +1119,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
           ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, false)
         end
 
-        # Also update active streams to ensure current tab's streams are removed from paused_streams
-        # This handles the case where update_active_streams was called while hidden
+        # Re-assert which streams we want delivered; the resume above is what
+        # clears the pause, this only narrows delivery to the visible tab.
         active_streams =
           SubscriptionHelpers.streams_for_tab(socket.assigns.active_tab, tenant_id)
 
@@ -1139,19 +1183,19 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # SSL skip list helper functions moved to HttpTab
 
-  # Parse pause param from URL params
   defp parse_details_collapsed(str) when is_binary(str) do
     str |> String.split(",", trim: true) |> Enum.filter(&(&1 in @details_groups))
   end
 
   defp parse_details_collapsed(_), do: []
 
-  defp parse_pause_param(nil), do: false
-  defp parse_pause_param(""), do: false
-  defp parse_pause_param("true"), do: true
-  defp parse_pause_param("false"), do: false
-  defp parse_pause_param(value) when is_boolean(value), do: value
-  defp parse_pause_param(_), do: false
+  # Parse a boolean toggle from URL params (collapsed panels)
+  defp parse_bool_param(nil), do: false
+  defp parse_bool_param(""), do: false
+  defp parse_bool_param("true"), do: true
+  defp parse_bool_param("false"), do: false
+  defp parse_bool_param(value) when is_boolean(value), do: value
+  defp parse_bool_param(_), do: false
 
   # Delegate to shared helper modules
   defp load_filters_from_params(params, defaults),
@@ -1182,23 +1226,17 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   defp process_stream_batch_by_type(socket, :http_exchanges, batch) do
     # Update message count for rate calculation
-    message_count = length(batch.messages)
-    socket = update(socket, :message_count, &(&1 + message_count))
+    socket = update(socket, :message_count, &(&1 + length(batch.messages)))
 
-    # When paused, count pending updates instead of forwarding
-    if socket.assigns.paused do
-      update(socket, :pending_updates, &(&1 + message_count))
-    else
-      # Forward batch to HttpTab if active
-      if socket.assigns.active_tab == "http" do
-        send_update(ReactiveProxyWeb.ProxyMonitor.HttpTab,
-          id: "http-tab",
-          http_batch: batch
-        )
-      end
-
-      socket
+    # Forward batch to HttpTab if active
+    if socket.assigns.active_tab == "http" do
+      send_update(ReactiveProxyWeb.ProxyMonitor.HttpTab,
+        id: "http-tab",
+        http_batch: batch
+      )
     end
+
+    socket
   end
 
   defp process_stream_batch_by_type(socket, :websocket_messages, batch) do
@@ -1416,9 +1454,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     date_from = Map.get(params, "date_from", "")
     date_to = Map.get(params, "date_to", "")
     active_tab = Map.get(params, "monitor_tab", "http")
-    stats_collapsed = parse_pause_param(Map.get(params, "stats_collapsed"))
-    filters_collapsed = parse_pause_param(Map.get(params, "monitor_filters_collapsed"))
-    paused = parse_pause_param(Map.get(params, "paused"))
+    stats_collapsed = parse_bool_param(Map.get(params, "stats_collapsed"))
+    filters_collapsed = parse_bool_param(Map.get(params, "monitor_filters_collapsed"))
+    paused_at = FrozenWindow.parse(params)
     metric_timeline_graph = Map.get(params, "metric_timeline_graph", "total_overhead")
 
     url_params =
@@ -1428,7 +1466,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         time_range,
         stats_collapsed,
         filters_collapsed,
-        paused,
+        paused_at,
         date_from,
         date_to
       )
@@ -1443,7 +1481,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       active_tab: active_tab,
       stats_collapsed: stats_collapsed,
       filters_collapsed: filters_collapsed,
-      paused: paused,
+      paused_at: paused_at,
       metric_timeline_graph: metric_timeline_graph,
       url_params: url_params,
       current_uri: current_uri
@@ -1475,7 +1513,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> assign(:url_params, mount_params.url_params)
     |> assign_new(:return_to, fn -> mount_params.current_uri end)
     |> assign(:filters, mount_params.filters)
-    |> assign(:paused, mount_params.paused)
+    |> assign_pause(mount_params.paused_at)
     |> assign(:auto_paused, false)
     |> assign(:pending_updates, 0)
     |> assign(:date_from, mount_params.date_from)
@@ -1522,21 +1560,45 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Handle params helpers - extracted to reduce handle_params complexity
 
-  defp maybe_handle_pause_changed(socket, false, _new_paused), do: socket
+  defp maybe_handle_pause_changed(socket, false, _new_paused_at), do: socket
 
-  defp maybe_handle_pause_changed(socket, true, new_paused) do
-    active_streams =
-      SubscriptionHelpers.streams_for_tab(
-        socket.assigns.active_tab,
-        socket.assigns.current_tenant.id
-      )
+  defp maybe_handle_pause_changed(socket, true, new_paused_at) do
+    socket
+    |> apply_stream_pause(FrozenWindow.paused?(new_paused_at))
+    |> maybe_refresh_on_resume(new_paused_at)
+    |> assign_pause(new_paused_at)
+  end
 
-    Enum.each(active_streams, fn stream_type ->
-      ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, new_paused)
-    end)
+  # Resuming lifts the query ceiling, so the tab has to re-read to show what was
+  # recorded during the pause. Live broadcasts only carry what arrives from now
+  # on, which would leave the pending rows invisible until the next reload.
+  defp maybe_refresh_on_resume(socket, nil) do
+    refresh_active_tab(socket.assigns.active_tab)
+    socket
+  end
+
+  defp maybe_refresh_on_resume(socket, _paused_at), do: socket
+
+  # Pause is global: every stream the tenant broadcasts stops, not just the
+  # active tab's. Anything less leaves the other tabs live behind a paused UI.
+  defp apply_stream_pause(socket, paused) do
+    tenant_id = socket.assigns[:current_tenant_id]
+
+    if tenant_id do
+      tenant_id
+      |> SubscriptionHelpers.all_tenant_streams()
+      |> Enum.each(&ReactiveProxy.StreamBuffer.update_pause_state(self(), &1, paused))
+    end
 
     socket
-    |> assign(:paused, new_paused)
+  end
+
+  # Single writer for pause state: the anchor is the truth, `paused` is the
+  # boolean the templates and child components read.
+  defp assign_pause(socket, paused_at) do
+    socket
+    |> assign(:paused_at, paused_at)
+    |> assign(:paused, FrozenWindow.paused?(paused_at))
   end
 
   defp maybe_handle_stats_collapsed_changed(socket, false, _new_stats_collapsed, _url_params),
@@ -1689,7 +1751,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
          time_range,
          stats_collapsed,
          filters_collapsed,
-         paused,
+         paused_at,
          date_from,
          date_to
        ) do
@@ -1700,7 +1762,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> Map.put("time_range", time_range_str)
     |> Map.put("stats_collapsed", to_string(stats_collapsed))
     |> Map.put("monitor_filters_collapsed", to_string(filters_collapsed))
-    |> Map.put("paused", to_string(paused))
+    |> FrozenWindow.put_param(paused_at)
     |> maybe_add_date_range(time_range, date_from, date_to)
   end
 
@@ -1803,12 +1865,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       paused: socket.assigns.paused
     )
 
-    # Force unpause the active tab's streams if not manually paused
-    # This ensures streams are active even if visibility hook thinks tab is hidden
+    # Force unpause if not manually paused - this ensures streams are active
+    # even if the visibility hook thinks the tab is hidden
     unless socket.assigns.paused do
-      active_streams = SubscriptionHelpers.streams_for_tab(socket.assigns.active_tab, tenant_id)
-
-      Enum.each(active_streams, fn stream_type ->
+      Enum.each(tenant_streams, fn stream_type ->
         ReactiveProxy.StreamBuffer.update_pause_state(self(), stream_type, false)
       end)
     end

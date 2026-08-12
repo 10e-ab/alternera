@@ -89,7 +89,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.UrlHelpers do
           # Keep these params even when "false"
           {"stats_collapsed", _value} -> false
           {"monitor_filters_collapsed", _value} -> false
-          {"paused", _value} -> false
           # Remove empty lists
           {_key, list} when is_list(list) -> list == []
           # Remove empty values

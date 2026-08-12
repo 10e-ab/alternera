@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
+  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Tests.ExecutionsTab
   alias ReactiveProxyWeb.Tests.ScenariosTab
   alias ReactiveProxyWeb.Tests.TestsListTab
@@ -228,23 +229,24 @@ defmodule ReactiveProxyWeb.TestsLive do
         socket
       end
 
-    # Shared `paused` URL param (same key the monitor uses) is the source of
-    # truth for the Executions tab pause state.
-    socket = sync_executions_pause(socket, params["paused"] == "true")
+    # Shared `paused_at` URL param (same key the monitor uses) is the source of
+    # truth for the Executions tab pause state and its frozen query window.
+    socket = sync_executions_pause(socket, FrozenWindow.parse(params))
 
     # Note: Tests are loaded by TestsListTab component, not here (avoids duplicate loading)
 
     {:noreply, apply_action(socket, socket.assigns.live_action, params)}
   end
 
-  # Apply a `paused` URL-param change: update StreamBuffer delivery and inform
+  # Apply a `paused_at` URL-param change: update StreamBuffer delivery and inform
   # the Executions tab component. On the very first handle_params the component
   # is not rendered yet — it initializes from the `initial_paused` prop instead
   # (hence the `previous != nil` guard).
-  defp sync_executions_pause(socket, new_paused) do
-    previous = socket.assigns[:executions_paused]
+  defp sync_executions_pause(socket, new_paused_at) do
+    previous_paused = socket.assigns[:executions_paused]
+    new_paused = FrozenWindow.paused?(new_paused_at)
 
-    if previous == new_paused do
+    if previous_paused == new_paused and socket.assigns[:executions_paused_at] == new_paused_at do
       socket
     else
       if connected?(socket) and socket.assigns.tenant_id do
@@ -255,11 +257,17 @@ defmodule ReactiveProxyWeb.TestsLive do
         )
       end
 
-      if previous != nil and socket.assigns.active_tab == "executions" do
-        send_update(ExecutionsTab, id: "executions-tab", set_paused: new_paused)
+      if previous_paused != nil and socket.assigns.active_tab == "executions" do
+        send_update(ExecutionsTab,
+          id: "executions-tab",
+          set_paused: new_paused,
+          paused_at: new_paused_at
+        )
       end
 
-      assign(socket, :executions_paused, new_paused)
+      socket
+      |> assign(:executions_paused, new_paused)
+      |> assign(:executions_paused_at, new_paused_at)
     end
   end
 
@@ -2254,7 +2262,8 @@ defmodule ReactiveProxyWeb.TestsLive do
   # Pause/resume from the Executions tab - sync the shared `paused` URL param;
   # handle_params then applies the StreamBuffer pause state.
   def handle_info({:test_executions_pause_changed, paused}, socket) do
-    url_params = Map.put(socket.assigns.url_params, "paused", to_string(paused))
+    url_params =
+      FrozenWindow.put_param(socket.assigns.url_params, if(paused, do: DateTime.utc_now()))
 
     {:noreply, push_patch(socket, to: build_current_uri(url_params), replace: true)}
   end

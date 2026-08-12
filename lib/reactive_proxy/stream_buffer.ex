@@ -360,7 +360,9 @@ defmodule ReactiveProxy.StreamBuffer do
   Updates which streams are currently active for a subscriber.
 
   Used when switching between tabs to only receive messages for visible content.
-  Paused streams not in the new list are cleared.
+
+  Pause state is left untouched: a subscriber that paused a stream stays paused
+  across tab switches until it explicitly resumes via `update_pause_state/3`.
 
   ## Examples
 
@@ -515,10 +517,10 @@ defmodule ReactiveProxy.StreamBuffer do
         {:noreply, state}
 
       subscriber_config ->
-        new_active = MapSet.new(stream_types)
-        # Remove new active streams from paused_streams to ensure they can receive messages
-        new_paused = MapSet.difference(subscriber_config.paused_streams, new_active)
-        new_config = %{subscriber_config | active_streams: new_active, paused_streams: new_paused}
+        # Active streams say what the subscriber is interested in; they never
+        # clear a pause. Doing so used to resume delivery behind the user's back
+        # on every tab switch.
+        new_config = %{subscriber_config | active_streams: MapSet.new(stream_types)}
         new_subscribers = Map.put(state.subscribers, pid, new_config)
 
         {:noreply, %{state | subscribers: new_subscribers}}

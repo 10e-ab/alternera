@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
+  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
 
   import ReactiveProxyWeb.Components.PassthroughStatsComponent
   import ReactiveProxyWeb.NotificationHelpers
@@ -41,6 +42,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> assign(:paused, false)
+     |> assign(:paused_at, nil)
      |> assign(:pending_updates, 0)
      |> assign(:filter_errors, %{})
      |> assign(:passthrough_hosts_map, %{})
@@ -107,6 +109,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
       |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
       # Parent tracks paused and pending_updates globally
       |> assign(:paused, assigns[:initial_paused] || false)
+      |> assign(:paused_at, assigns[:paused_at])
       |> assign(:pending_updates, assigns[:pending_updates] || 0)
       |> maybe_initialize(assigns)
 
@@ -667,20 +670,34 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     ]
 
     # Add date range or time range
+    paused_at = socket.assigns[:paused_at]
+
     case socket.assigns.time_range do
       :custom ->
-        {from_date, to_date} = calculate_date_range(socket)
+        {from_date, to_date} =
+          socket |> calculate_date_range() |> FrozenWindow.cap_range(paused_at)
 
         if from_date && to_date do
           Keyword.merge(base_opts, from_date: from_date, to_date: to_date)
         else
-          Keyword.put(base_opts, :time_range, 60)
+          put_time_range(base_opts, 60, paused_at)
         end
 
       minutes when is_integer(minutes) ->
-        Keyword.put(base_opts, :time_range, minutes)
+        put_time_range(base_opts, minutes, paused_at)
     end
   end
+
+  # A relative range is resolved against "now" downstream, so while paused it is
+  # sent as the absolute window anchored at the pause instead.
+  defp put_time_range(opts, minutes, %DateTime{} = paused_at) do
+    Keyword.merge(opts,
+      from_date: DateTime.add(paused_at, -minutes, :minute),
+      to_date: paused_at
+    )
+  end
+
+  defp put_time_range(opts, minutes, _paused_at), do: Keyword.put(opts, :time_range, minutes)
 
   defp get_effective_time_range(socket) do
     case socket.assigns.time_range do

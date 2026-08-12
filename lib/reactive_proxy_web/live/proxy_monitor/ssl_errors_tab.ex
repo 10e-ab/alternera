@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.CertificateExtractor
   alias ReactiveProxy.SSL.UpstreamCaCertificate
+  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
@@ -37,6 +38,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
      |> assign(:errors_page, 1)
      |> assign(:errors_per_page, @page_size)
      |> assign(:errors_paused, false)
+     |> assign(:paused_at, nil)
      |> assign(:errors_pending_updates, 0)
      |> assign(:errors_time_range, 60)
      |> assign(:errors_custom_range, false)
@@ -143,6 +145,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
       # Parent tracks paused and pending_updates globally
       |> assign(:errors_paused, assigns[:initial_paused] || false)
+      |> assign(:paused_at, assigns[:paused_at])
       |> assign(:errors_pending_updates, assigns[:pending_updates] || 0)
       |> maybe_initialize(assigns)
 
@@ -469,8 +472,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     per_page = socket.assigns.errors_per_page
     tenant_id = socket.assigns.tenant_id
 
-    # Compute from_date for scan cap (single utc_now to avoid drift)
-    now = DateTime.utc_now()
+    # Compute from_date for scan cap (single reference instant to avoid drift).
+    # While paused that instant is the pause anchor, so the window stops sliding.
+    paused_at = socket.assigns[:paused_at]
+    now = FrozenWindow.now(paused_at)
     from_date = DateTime.add(now, -time_range, :minute)
 
     # When column filters are active, cap the scan window to prevent slow scans
@@ -491,7 +496,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     {all_results, socket} =
       case load_error_exchanges(effective_time_range, filters, socket.assigns.current_user,
              page: page,
-             per_page: per_page + 1
+             per_page: per_page + 1,
+             paused_at: paused_at
            ) do
         {:ok, results} ->
           {results, socket}
@@ -668,9 +674,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     page = Keyword.get(opts, :page, 1)
     per_page = Keyword.get(opts, :per_page, @page_size)
     offset = (page - 1) * per_page
+    paused_at = Keyword.get(opts, :paused_at)
 
     query =
-      build_error_query(time_range_minutes, filters, current_user)
+      build_error_query(time_range_minutes, filters, current_user, paused_at)
       |> Ash.Query.sort(id: :desc)
       |> Ash.Query.offset(offset)
       |> Ash.Query.limit(per_page)
@@ -700,12 +707,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     end
   end
 
-  defp build_error_query(time_range_minutes, filters, current_user) do
-    cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
+  defp build_error_query(time_range_minutes, filters, current_user, paused_at) do
+    cutoff_time = DateTime.add(FrozenWindow.now(paused_at), -time_range_minutes, :minute)
     cutoff_id = UUIDv7.from_datetime(cutoff_time)
 
     CertificateError
     |> Ash.Query.filter(id >= ^cutoff_id)
+    |> FrozenWindow.apply_ceiling(paused_at)
     |> Ash.Query.select(certificate_error_display_fields())
     |> apply_error_host_filter(filters)
     |> apply_error_message_filter(filters)

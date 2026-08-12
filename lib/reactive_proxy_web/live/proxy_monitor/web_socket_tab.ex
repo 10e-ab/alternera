@@ -19,6 +19,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Search.QueryBuilder
+  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
@@ -46,6 +47,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
      |> assign(:has_next_page, false)
      |> assign(:new_ws_sessions_count, 0)
      |> assign(:paused, false)
+     |> assign(:paused_at, nil)
      |> assign(:pending_updates, 0)
      |> assign(:ws_session_filter_timer, nil)
      |> assign(:ws_session_filter_ref, nil)
@@ -154,6 +156,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
       # Parent tracks paused and pending_updates globally
       |> assign(:paused, assigns[:initial_paused] || false)
+      |> assign(:paused_at, assigns[:paused_at])
       |> assign(:pending_updates, assigns[:pending_updates] || 0)
       |> maybe_initialize(assigns)
 
@@ -721,7 +724,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       )
 
     # Use from_date for backward compatibility with existing Ash query
-    start_time = from_date || DateTime.add(DateTime.utc_now(), -5 * 60, :second)
+    start_time =
+      from_date ||
+        DateTime.add(FrozenWindow.now(socket.assigns[:paused_at]), -5 * 60, :second)
 
     query = build_session_query(start_time, to_date, filters, page, per_page)
 
@@ -767,13 +772,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     assign(socket, :expanded_rows, expanded)
   end
 
+  # While paused the anchor pins both ends, so a reload of the frozen view
+  # cannot pull in sessions recorded after the pause.
   defp resolve_ws_date_range(:custom, socket, timezone) do
-    calculate_date_range(:custom, socket.assigns[:date_from], socket.assigns[:date_to], timezone)
+    :custom
+    |> calculate_date_range(socket.assigns[:date_from], socket.assigns[:date_to], timezone)
+    |> FrozenWindow.cap_range(socket.assigns[:paused_at])
   end
 
-  defp resolve_ws_date_range(minutes, _socket, _timezone) do
-    start_time = DateTime.add(DateTime.utc_now(), -minutes * 60, :second)
-    {start_time, nil}
+  defp resolve_ws_date_range(minutes, socket, _timezone) do
+    paused_at = socket.assigns[:paused_at]
+    now = FrozenWindow.now(paused_at)
+
+    FrozenWindow.cap_range({DateTime.add(now, -minutes * 60, :second), nil}, paused_at)
   end
 
   defp build_session_query(start_time, to_date, filters, page, per_page) do

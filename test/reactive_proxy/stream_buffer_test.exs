@@ -241,17 +241,28 @@ defmodule ReactiveProxy.StreamBufferTest do
       # Verify by attempting to receive messages (will be tested in integration)
     end
 
-    test "clears paused streams if not in new list" do
-      # Subscribe with http_exchanges paused
+    test "keeps a stream paused across an active-stream round trip" do
       StreamBuffer.subscribe([:http_exchanges, :websocket_messages], self())
       StreamBuffer.update_pause_state(self(), :http_exchanges, true)
 
-      # Update active streams to only websocket_messages
+      # Switch away and back, the way a tab switch does
       StreamBuffer.update_active_streams(self(), [:websocket_messages])
+      StreamBuffer.update_active_streams(self(), [:http_exchanges])
 
-      # http_exchanges should be removed from paused set
-      # Will be verified through integration testing
-      assert :ok = StreamBuffer.update_active_streams(self(), [:websocket_messages])
+      StreamBuffer.add_message(:http_exchanges, {:test, %{data: 1}})
+
+      refute_receive {:stream_batch, :http_exchanges, _batch}, 300
+    end
+
+    test "resuming after an active-stream round trip delivers again" do
+      StreamBuffer.subscribe([:http_exchanges], self())
+      StreamBuffer.update_pause_state(self(), :http_exchanges, true)
+      StreamBuffer.update_active_streams(self(), [:http_exchanges])
+      StreamBuffer.update_pause_state(self(), :http_exchanges, false)
+
+      StreamBuffer.add_message(:http_exchanges, {:test, %{data: 1}})
+
+      assert_receive {:stream_batch, :http_exchanges, _batch}, 500
     end
 
     test "handles unknown PID gracefully" do

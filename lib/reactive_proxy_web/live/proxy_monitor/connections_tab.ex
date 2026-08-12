@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Search.QueryBuilder
+  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
@@ -50,6 +51,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
      |> assign(:conn_page, 1)
      |> assign(:conn_per_page, @page_size)
      |> assign(:conn_paused, false)
+     |> assign(:paused_at, nil)
      |> assign(:conn_pending_updates, 0)
      |> assign(:conn_time_range, 60)
      |> assign(:conn_custom_range, false)
@@ -155,6 +157,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
       |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
       |> assign(:conn_paused, assigns[:initial_paused] || false)
+      |> assign(:paused_at, assigns[:paused_at])
       |> assign(:conn_pending_updates, assigns[:pending_updates] || 0)
       |> maybe_initialize(assigns)
       |> maybe_apply_cross_tab_filter(assigns)
@@ -438,7 +441,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     {connections, has_next_page} = load_connection_list(socket, time_range: time_range, page: 1)
 
     stats =
-      load_connection_stats(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
+      load_connection_stats(
+        socket.assigns.subtab,
+        socket.assigns.tenant_id,
+        time_range,
+        filters,
+        socket.assigns[:paused_at]
+      )
 
     socket =
       socket
@@ -503,7 +512,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
             socket.assigns.subtab,
             socket.assigns.tenant_id,
             time_range,
-            filters
+            filters,
+            socket.assigns[:paused_at]
           )
 
         socket
@@ -583,7 +593,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
 
     stats =
-      load_connection_stats(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
+      load_connection_stats(
+        socket.assigns.subtab,
+        socket.assigns.tenant_id,
+        time_range,
+        filters,
+        socket.assigns[:paused_at]
+      )
 
     notify_parent({:url_params_changed, conn_filters_to_url_params(filters)})
 
@@ -647,7 +663,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       load_connection_list(socket, time_range: time_range, filters: filters, page: 1)
 
     stats =
-      load_connection_stats(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters)
+      load_connection_stats(
+        socket.assigns.subtab,
+        socket.assigns.tenant_id,
+        time_range,
+        filters,
+        socket.assigns[:paused_at]
+      )
 
     socket
     |> assign(:loading, false)
@@ -717,7 +739,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     all_results =
       query_connections(socket.assigns.subtab, socket.assigns.tenant_id, time_range, filters,
         limit: per_page + 1,
-        offset: offset
+        offset: offset,
+        paused_at: socket.assigns[:paused_at]
       )
 
     {connections, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
@@ -1035,7 +1058,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     offset = Keyword.get(opts, :offset, 0)
 
     "inbound_connections"
-    |> base_inbound_query(tenant_id, time_range)
+    |> base_inbound_query(tenant_id, time_range, Keyword.get(opts, :paused_at))
     |> apply_inbound_filters(filters)
     |> order_by([c], desc: c.connected_at)
     |> limit(^limit)
@@ -1095,7 +1118,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     offset = Keyword.get(opts, :offset, 0)
 
     "outbound_connections"
-    |> base_outbound_query(tenant_id, time_range)
+    |> base_outbound_query(tenant_id, time_range, Keyword.get(opts, :paused_at))
     |> apply_outbound_filters(filters)
     |> order_by([c], desc: c.connected_at)
     |> limit(^limit)
@@ -1140,27 +1163,34 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       []
   end
 
-  defp base_inbound_query(table, tenant_id, time_range) do
-    query = from(c in table, where: c.tenant_id == type(^tenant_id, :binary_id))
-
-    if is_integer(time_range) and time_range > 0 do
-      cutoff = DateTime.add(DateTime.utc_now(), -time_range, :minute)
-      cutoff_id = UUIDv7.from_datetime(cutoff)
-      where(query, [c], c.id >= type(^cutoff_id, :binary_id))
-    else
-      query
-    end
+  defp base_inbound_query(table, tenant_id, time_range, paused_at) do
+    table
+    |> base_connection_query(tenant_id, time_range, paused_at)
   end
 
-  defp base_outbound_query(table, tenant_id, time_range) do
+  defp base_outbound_query(table, tenant_id, time_range, paused_at) do
+    table
+    |> base_connection_query(tenant_id, time_range, paused_at)
+  end
+
+  # While paused both ends of the window are pinned to the anchor: the lower
+  # bound stops sliding and the upper bound keeps connections opened after the
+  # pause out of a reloaded view.
+  defp base_connection_query(table, tenant_id, time_range, paused_at) do
     query = from(c in table, where: c.tenant_id == type(^tenant_id, :binary_id))
 
-    if is_integer(time_range) and time_range > 0 do
-      cutoff = DateTime.add(DateTime.utc_now(), -time_range, :minute)
-      cutoff_id = UUIDv7.from_datetime(cutoff)
-      where(query, [c], c.id >= type(^cutoff_id, :binary_id))
-    else
-      query
+    query =
+      if is_integer(time_range) and time_range > 0 do
+        cutoff = DateTime.add(FrozenWindow.now(paused_at), -time_range, :minute)
+        cutoff_id = UUIDv7.from_datetime(cutoff)
+        where(query, [c], c.id >= type(^cutoff_id, :binary_id))
+      else
+        query
+      end
+
+    case FrozenWindow.id_ceiling(paused_at) do
+      nil -> query
+      ceiling_id -> where(query, [c], c.id <= type(^ceiling_id, :binary_id))
     end
   end
 
@@ -1344,14 +1374,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     }
   end
 
-  defp load_connection_stats(subtab, tenant_id, time_range, filters) do
+  defp load_connection_stats(subtab, tenant_id, time_range, filters, paused_at) do
     {table, base_fn, filter_fn} =
       case subtab do
-        "inbound" -> {"inbound_connections", &base_inbound_query/3, &apply_inbound_filters/2}
-        "outbound" -> {"outbound_connections", &base_outbound_query/3, &apply_outbound_filters/2}
+        "inbound" -> {"inbound_connections", &base_inbound_query/4, &apply_inbound_filters/2}
+        "outbound" -> {"outbound_connections", &base_outbound_query/4, &apply_outbound_filters/2}
       end
 
-    base = base_fn.(table, tenant_id, time_range) |> filter_fn.(filters)
+    base = base_fn.(table, tenant_id, time_range, paused_at) |> filter_fn.(filters)
 
     stats =
       base

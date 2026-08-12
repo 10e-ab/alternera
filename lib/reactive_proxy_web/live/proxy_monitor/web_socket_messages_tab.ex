@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Search.QueryBuilder
+  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
@@ -41,6 +42,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> assign(:paused, false)
+     |> assign(:paused_at, nil)
      |> assign(:pending_updates, 0)
      |> assign(:ws_message_filter_timer, nil)
      |> assign(:ws_message_filter_ref, nil)
@@ -190,6 +192,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
       # Parent tracks paused and pending_updates globally
       |> assign(:paused, assigns[:initial_paused] || false)
+      |> assign(:paused_at, assigns[:paused_at])
       |> assign(:pending_updates, assigns[:pending_updates] || 0)
       # Auto-pause settings from parent
       |> assign(:auto_pause_enabled, assigns[:auto_pause_enabled] || false)
@@ -852,7 +855,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     query =
       WebSocketMessage
       |> Ash.Query.filter(id >= ^UUIDv7.from_datetime(cutoff))
-      |> apply_message_filters(filters, timezone)
+      |> FrozenWindow.apply_ceiling(socket.assigns[:paused_at])
+      |> apply_message_filters(filters, timezone, socket.assigns[:paused_at])
       |> Ash.Query.sort(id: :desc)
       |> Ash.Query.limit(per_page + 1)
       |> Ash.Query.offset(offset)
@@ -953,34 +957,40 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     |> update(:expanded_message_cache, &Map.take(&1, MapSet.to_list(expanded)))
   end
 
+  # `now` is the pause anchor while frozen, so the lower bound stops sliding;
+  # the upper bound is closed by FrozenWindow.apply_ceiling/2 on the query.
   defp calculate_time_cutoff(filters, socket, timezone) do
+    now = FrozenWindow.now(socket.assigns[:paused_at])
+
     case filters["time_range"] do
       "custom" ->
         date_from = filters["date_from"] || socket.assigns[:date_from]
         date_to = filters["date_to"] || socket.assigns[:date_to]
 
         {from_date, _to_date} = calculate_date_range(:custom, date_from, date_to, timezone)
-        {from_date || DateTime.add(DateTime.utc_now(), -5 * 60, :second), "custom"}
+        {from_date || DateTime.add(now, -5 * 60, :second), "custom"}
 
       time_range when is_binary(time_range) and time_range != "" ->
         minutes = String.to_integer(time_range)
-        {DateTime.add(DateTime.utc_now(), -minutes * 60, :second), "#{minutes} minutes"}
+        {DateTime.add(now, -minutes * 60, :second), "#{minutes} minutes"}
 
       _ ->
         minutes = 1440
-        {DateTime.add(DateTime.utc_now(), -minutes * 60, :second), "#{minutes} minutes (default)"}
+        {DateTime.add(now, -minutes * 60, :second), "#{minutes} minutes (default)"}
     end
   rescue
-    _ -> {DateTime.add(DateTime.utc_now(), -1440 * 60, :second), "1440 minutes (default)"}
+    _ ->
+      now = FrozenWindow.now(socket.assigns[:paused_at])
+      {DateTime.add(now, -1440 * 60, :second), "1440 minutes (default)"}
   end
 
-  defp apply_message_filters(query, filters, timezone) do
+  defp apply_message_filters(query, filters, timezone, paused_at) do
     query
     |> filter_by_session_id(filters["session_id"])
     |> filter_by_url(filters["url"])
     |> filter_by_direction(filters["direction"])
     |> filter_by_message_type(filters["message_type"])
-    |> filter_by_time_range(filters["time_range"])
+    |> filter_by_time_range(filters["time_range"], paused_at)
     |> filter_by_custom_date_range(filters["date_from"], filters["date_to"], timezone)
     |> filter_by_payload(filters["payload"])
     |> filter_by_size(filters["size_min"], filters["size_max"])
@@ -1035,19 +1045,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
   defp filter_by_message_type(query, _), do: query
 
-  defp filter_by_time_range(query, "custom"), do: query
+  defp filter_by_time_range(query, "custom", _paused_at), do: query
 
-  defp filter_by_time_range(query, time_range_str)
+  defp filter_by_time_range(query, time_range_str, paused_at)
        when is_binary(time_range_str) and time_range_str != "" do
     minutes = String.to_integer(time_range_str)
-    cutoff = DateTime.utc_now() |> DateTime.add(-minutes * 60, :second)
+    cutoff = FrozenWindow.now(paused_at) |> DateTime.add(-minutes * 60, :second)
     cutoff_id = UUIDv7.from_datetime(cutoff)
     Ash.Query.filter(query, id >= ^cutoff_id)
   rescue
     _ -> query
   end
 
-  defp filter_by_time_range(query, _), do: query
+  defp filter_by_time_range(query, _, _paused_at), do: query
 
   defp filter_by_custom_date_range(query, date_from, date_to, timezone)
        when is_binary(date_from) and date_from != "" and is_binary(date_to) and date_to != "" do

@@ -27,6 +27,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxyWeb.JsonFormatter
+  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
@@ -75,6 +76,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:displayed_count, 0)
      |> assign(:new_messages_count, 0)
      |> assign(:paused, false)
+     |> assign(:paused_at, nil)
      |> assign(:auto_paused, false)
      |> assign(:pending_updates, 0)
      |> assign(:expanded_rows, MapSet.new())
@@ -295,6 +297,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   defp sync_optional_assigns(socket, assigns) do
     socket
+    |> maybe_assign(assigns, :paused_at)
     |> maybe_sync_paused(assigns)
     |> maybe_assign(assigns, :auto_paused)
   end
@@ -1881,7 +1884,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     query_result =
       load_http_exchanges(from_date, to_date, filters, current_user,
         page: page,
-        per_page: per_page + 1
+        per_page: per_page + 1,
+        paused_at: socket.assigns[:paused_at]
       )
 
     {all_results, error_message, socket} =
@@ -2003,21 +2007,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end)
   end
 
+  # While paused, `now` is the pause anchor, which pins both ends of a relative
+  # window. Without that the window keeps sliding and a reload — tab switch,
+  # reconnect, navigate-back — shows traffic recorded after the pause.
   defp calculate_date_range(socket, timezone) do
+    paused_at = socket.assigns[:paused_at]
+
     case socket.assigns.http_time_range do
       :custom ->
-        parse_custom_dates(socket.assigns.date_from, socket.assigns.date_to, timezone)
+        socket.assigns.date_from
+        |> parse_custom_dates(socket.assigns.date_to, timezone)
+        |> FrozenWindow.cap_range(paused_at)
 
       minutes when is_integer(minutes) ->
-        now = DateTime.utc_now()
-        from_date = DateTime.add(now, -minutes, :minute)
-        {from_date, now}
+        relative_range(minutes, paused_at)
 
       _ ->
-        now = DateTime.utc_now()
-        from_date = DateTime.add(now, -60, :minute)
-        {from_date, now}
+        relative_range(60, paused_at)
     end
+  end
+
+  defp relative_range(minutes, paused_at) do
+    now = FrozenWindow.now(paused_at)
+    {DateTime.add(now, -minutes, :minute), now}
   end
 
   defp parse_custom_dates(date_from, date_to, timezone) do
@@ -2052,8 +2064,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp format_scan_cap_time(dt, timezone), do: ScanCap.format_scan_cap_time(dt, timezone)
   defp search_url_from_current_uri(uri), do: ScanCap.search_url_from_current_uri(uri)
 
+  # No usable window (a custom range that failed to parse) - fall back to the
+  # last hour, anchored at the pause when frozen.
   defp load_http_exchanges(nil, nil, filters, current_user, opts) do
-    load_http_exchanges_with_time(60, filters, current_user, opts)
+    paused_at = Keyword.get(opts, :paused_at)
+    from_date = DateTime.add(FrozenWindow.now(paused_at), -60, :minute)
+
+    load_http_exchanges(from_date, FrozenWindow.cap(nil, paused_at), filters, current_user, opts)
   end
 
   defp load_http_exchanges(from_date, to_date, filters, current_user, opts) do
@@ -2065,27 +2082,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     # when rows are expanded. Filters can still query body fields without selecting them.
     HttpExchange
     |> apply_date_range_filter(from_date, to_date)
-    |> Ash.Query.sort(id: :desc)
-    |> Ash.Query.offset(offset)
-    |> Ash.Query.limit(per_page)
-    |> Ash.Query.select(exchange_base_fields())
-    |> apply_exchange_filters(filters)
-    |> apply_tenant_context(current_user)
-    |> execute_exchange_query(current_user)
-  end
-
-  defp load_http_exchanges_with_time(time_range_minutes, filters, current_user, opts) do
-    page = Keyword.get(opts, :page, 1)
-    per_page = Keyword.get(opts, :per_page, 20)
-    offset = (page - 1) * per_page
-    cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
-
-    # NOTE: Always select only base fields for display - body fields are fetched on-demand
-    # when rows are expanded. Filters can still query body fields without selecting them.
-    cutoff_id = UUIDv7.from_datetime(cutoff_time)
-
-    HttpExchange
-    |> Ash.Query.filter(id >= ^cutoff_id)
     |> Ash.Query.sort(id: :desc)
     |> Ash.Query.offset(offset)
     |> Ash.Query.limit(per_page)
