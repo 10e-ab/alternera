@@ -35,6 +35,24 @@
     </div>
   </div>
 
+  <%!-- Tab Navigation --%>
+  <div
+    data-palette-section="Navigation"
+    class="bg-white dark:bg-gray-800 shadow-sm rounded-lg px-6"
+  >
+    <.reactive_tabs
+      id="tests-tabs"
+      active={@active_tab}
+      on_change="select_tab"
+      class="border-none mb-0"
+    >
+      <:tab id="mocks_spies" label="Mocks & Spies" />
+      <:tab :if={@probes_enabled} id="probes" label="Probes" />
+      <:tab :if={@scenarios_enabled} id="scenarios" label="Scenarios" />
+      <:tab id="executions" label="Executions" />
+    </.reactive_tabs>
+  </div>
+
   <%!-- Compilation Controls - Only show for Mocks and Spies tabs --%>
   <%= if @active_tab == "mocks_spies" and ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do %>
     <div
@@ -96,24 +114,6 @@
       </div>
     </div>
   <% end %>
-
-  <%!-- Tab Navigation --%>
-  <div
-    data-palette-section="Navigation"
-    class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
-  >
-    <.reactive_tabs
-      id="tests-tabs"
-      active={@active_tab}
-      on_change="select_tab"
-      class="border-none mb-0"
-    >
-      <:tab id="mocks_spies" label="Mocks & Spies" />
-      <:tab :if={@probes_enabled} id="probes" label="Probes" />
-      <:tab :if={@scenarios_enabled} id="scenarios" label="Scenarios" />
-      <:tab id="executions" label="Executions" />
-    </.reactive_tabs>
-  </div>
 
   <%!-- Tab Content --%>
   <%= cond do %>
