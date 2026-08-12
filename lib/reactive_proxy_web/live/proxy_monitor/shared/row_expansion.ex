@@ -23,42 +23,31 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion do
   Expansion must NOT travel as `{:url_params_changed, ...}`: that handler strips
   every filter key the tab owns unless the message repeats it, so a partial map
   would silently wipe the tab's filters out of the URL.
+
+  The URL carries ids in their short form (see
+  `ReactiveProxyWeb.Live.Shared.ExpansionIds`); assigns keep the full ids, and
+  `prune/2` restores them from the loaded rows.
   """
 
-  # URL-length guard: ids beyond this are kept in the tab's assigns but not
-  # written to the URL, so a remount restores at most this many expansions.
-  @max_ids 50
+  alias ReactiveProxyWeb.Live.Shared.ExpansionIds
 
   @doc "Parses a comma-separated param value into a MapSet of row ids."
-  def parse(nil), do: MapSet.new()
-  def parse(""), do: MapSet.new()
-
-  def parse(value) when is_binary(value) do
-    value |> String.split(",", trim: true) |> MapSet.new()
-  end
-
-  def parse(_value), do: MapSet.new()
+  defdelegate parse(value), to: ExpansionIds
 
   @doc """
-  Renders the expanded set as a param value. Returns `""` when empty — the
-  monitor's URI builder drops empty values, which removes the param.
+  Renders the expanded set as a param value, shortening each id. Returns `""`
+  when empty — the monitor's URI builder drops empty values, which removes the
+  param.
   """
-  def to_param(set) do
-    if MapSet.size(set) == 0 do
-      ""
-    else
-      set |> Enum.sort() |> Enum.take(@max_ids) |> Enum.join(",")
-    end
-  end
+  def to_param(set), do: ExpansionIds.to_param(set)
 
   @doc """
-  Keeps only ids present in the freshly loaded rows. `loaded_ids` may be any
-  enumerable of ids; they are compared as strings.
+  Keeps only ids present in the freshly loaded rows, in their full form. Ids
+  parsed from the URL arrive shortened, so this is also where they are matched
+  back up with the rows they name. `loaded_ids` may be any enumerable of ids;
+  they are compared as strings.
   """
-  def prune(set, loaded_ids) do
-    loaded = MapSet.new(loaded_ids, &to_string/1)
-    MapSet.intersection(set, loaded)
-  end
+  def prune(set, loaded_ids), do: ExpansionIds.resolve(set, loaded_ids)
 
   @doc """
   Tells the parent to patch the URL with this tab's expanded ids. `key` is the

@@ -19,6 +19,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxy.Workers.TestStalenessChecker
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
+  alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Tests.AssertionHelpers
 
   @page_size 20
@@ -425,7 +426,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:group_by_keys, parse_comma_list(params["tests_group_by"]))
     |> assign(:group_by_keys_initialized, group_by_initialized?)
     |> assign(:labels_expanded, parse_comma_set(params["tests_expanded"]))
-    |> assign(:expanded_rows, parse_comma_set(params[@row_expanded_param]))
+    # Read once at init, so the short ids the URL carries are still short here;
+    # sync_expanded_rows resolves them against the first page it loads.
+    |> assign(:expanded_rows, ExpansionIds.parse(params[@row_expanded_param]))
     |> assign(:filters_collapsed, params["tests_filters_collapsed"] == "true")
   end
 
@@ -2822,7 +2825,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # renders, which is what restores a row expanded from the URL.
   defp sync_expanded_rows(socket, tests) do
     loaded = MapSet.new(tests, &to_string(&1.id))
-    expanded = MapSet.intersection(socket.assigns.expanded_rows, loaded)
+    expanded = ExpansionIds.resolve(socket.assigns.expanded_rows, loaded)
 
     notify_row_expansion(expanded)
 

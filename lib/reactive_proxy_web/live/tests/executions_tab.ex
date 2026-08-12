@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxyWeb.Components.TestExecutionComponents
+  alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.{DatetimeHelpers, FormatHelpers}
   alias ReactiveProxyWeb.Tests.AssertionHelpers
@@ -203,14 +204,10 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     |> assign(:date_to, date_to)
     |> assign(:filter_errors, filter_errors)
     |> assign(:filters_collapsed, params["tests_filters_collapsed"] == "true")
-    |> assign(:expanded_rows, parse_comma_set(params[@expanded_param]))
+    # Read once at init, so the short ids the URL carries are still short here;
+    # sync_expanded_rows resolves them against the first page it loads.
+    |> assign(:expanded_rows, ExpansionIds.parse(params[@expanded_param]))
   end
-
-  defp parse_comma_set(value) when is_binary(value) and value != "" do
-    value |> String.split(",", trim: true) |> MapSet.new()
-  end
-
-  defp parse_comma_set(_value), do: MapSet.new()
 
   defp parse_time_range(nil), do: 60
   defp parse_time_range("custom"), do: :custom
@@ -320,7 +317,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   # ids from earlier pages and filters.
   defp sync_expanded_rows(socket, executions) do
     loaded = MapSet.new(executions, &to_string(&1.id))
-    expanded = MapSet.intersection(socket.assigns.expanded_rows, loaded)
+    expanded = ExpansionIds.resolve(socket.assigns.expanded_rows, loaded)
 
     notify_row_expansion(expanded)
 

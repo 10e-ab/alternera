@@ -1319,8 +1319,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       {messages, expanded_rows}
     else
       tenant_id = socket.assigns[:tenant_id]
-      loaded_ids = MapSet.new(messages, &to_string(&1.id))
-      cleaned_expanded_rows = MapSet.intersection(expanded_rows, loaded_ids)
+      # RowExpansion.prune also upgrades the short ids the URL carries back to
+      # the full ids the rows are keyed by.
+      cleaned_expanded_rows = RowExpansion.prune(expanded_rows, Enum.map(messages, & &1.id))
 
       enriched_messages =
         Enum.map(messages, fn message ->

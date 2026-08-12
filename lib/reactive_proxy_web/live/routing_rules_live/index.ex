@@ -38,6 +38,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
+  alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab
   alias RoutingRules.{CompilationSupervisor, RoutingRule, Runtime, Storage}
@@ -192,6 +193,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         params["rules_row_expanded"],
         &parse_comma_set/1
       )
+      |> upgrade_expanded_ids()
 
     # Tab navigation: "rules" (default) | "executions"
     new_tab = if params["rules_tab"] == "executions", do: "executions", else: "rules"
@@ -1654,7 +1656,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       )
       |> put_or_remove(
         "rules_row_expanded",
-        socket.assigns.expanded_ids |> Enum.sort() |> Enum.join(",")
+        ExpansionIds.to_param(socket.assigns.expanded_ids)
       )
 
     url =
@@ -2468,7 +2470,26 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   # what is on screen instead of accumulating ids from earlier pages.
   defp prune_expanded_ids(socket, rules) do
     live_ids = MapSet.new(rules, &to_string(&1.id))
-    assign(socket, :expanded_ids, MapSet.intersection(socket.assigns.expanded_ids, live_ids))
+
+    socket
+    |> assign(:expanded_ids, ExpansionIds.resolve(socket.assigns.expanded_ids, live_ids))
+    |> assign(:page_row_ids, live_ids)
+  end
+
+  # Keeps the "assigns hold full ids" invariant true between passes.
+  #
+  # `handle_params` re-reads `rules_row_expanded` whenever the param is present,
+  # but only the :index action on the rules tab reloads rules — and the reload is
+  # what resolves short ids back to full ones. Every route the UI itself patches
+  # to either reloads (:index) or drops the query string entirely (the Edit link
+  # is `~p"/routing-rules/#{rule}/edit"`, so `maybe_assign_from_param` leaves
+  # `:expanded_ids` alone), so no screen today renders from a short id. This
+  # guard is here so that stays true if a param-preserving patch is ever added:
+  # it costs one pass over the loaded page and removes the trap.
+  defp upgrade_expanded_ids(socket) do
+    page_ids = socket.assigns[:page_row_ids] || MapSet.new()
+
+    assign(socket, :expanded_ids, ExpansionIds.upgrade(socket.assigns.expanded_ids, page_ids))
   end
 
   # Swaps fully loaded rules in for expanded rows BEFORE the stream reset. A
@@ -3267,6 +3288,19 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       "/routing-rules?" <> URI.encode_query(query_params)
     else
       "/routing-rules"
+    end
+  end
+
+  # The editor opens as a `patch` on this same LiveView, so its URL has to carry
+  # the current query string. `handle_params` re-reads the view mode, sort,
+  # collapsed-filters flag and active tab from params on EVERY pass and falls
+  # back to defaults when they are missing, so a bare `/routing-rules/:id/edit`
+  # resets all of them behind the modal — and rebuilds `current_uri` (the target
+  # `close_editor` returns to) as an unfiltered, default-view list.
+  defp editor_path(current_uri, path) do
+    case String.split(to_string(current_uri), "?", parts: 2) do
+      [_path, query] when query != "" -> path <> "?" <> query
+      _ -> path
     end
   end
 

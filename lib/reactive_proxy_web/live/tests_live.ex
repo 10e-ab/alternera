@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxy.Testing.{TestsCompiler, TestsRuntime, TestsStorage}
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
+  alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Tests.ExecutionsTab
   alias ReactiveProxyWeb.Tests.ScenariosTab
   alias ReactiveProxyWeb.Tests.TestsListTab
@@ -2040,7 +2041,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   # :edit/:history/:new routes we keep the params but skip the patch: patching to
   # "/tests?..." there would run apply_action(:index) and close the open modal.
   def handle_info({:row_expansion_changed, key, expanded_set}, socket) do
-    expanded_str = expanded_set |> Enum.sort() |> Enum.join(",")
+    expanded_str = ExpansionIds.to_param(expanded_set)
 
     url_params =
       if expanded_str == "" do

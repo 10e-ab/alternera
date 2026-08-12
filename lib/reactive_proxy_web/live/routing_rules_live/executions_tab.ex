@@ -14,6 +14,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
 
   alias ReactiveProxy.RoutingRules.RuleExecution
   alias ReactiveProxy.Search.QueryBuilder
+  alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
@@ -532,7 +533,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
   # Mirror the expanded rows in the URL. An empty set publishes "", which the
   # parent turns into a removal of the param.
   defp notify_row_expansion(expanded_rows) do
-    value = expanded_rows |> Enum.sort() |> Enum.join(",")
+    value = ExpansionIds.to_param(expanded_rows)
     notify_parent({:url_params_changed, %{@expanded_param => value}})
     :ok
   end
@@ -542,7 +543,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
   # ids from earlier pages and filters.
   defp sync_expanded_rows(socket, executions) do
     loaded = MapSet.new(executions, &to_string(&1.id))
-    expanded = MapSet.intersection(socket.assigns.expanded_rows, loaded)
+    expanded = ExpansionIds.resolve(socket.assigns.expanded_rows, loaded)
 
     notify_row_expansion(expanded)
 

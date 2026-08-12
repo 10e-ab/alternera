@@ -83,7 +83,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
       |> element("#http-tab [data-row-id='#{exchange.id}'] .main-row-content")
       |> render_click()
 
-      assert assert_patch(view) =~ "http_expanded=#{exchange.id}"
+      assert assert_patch(view) =~ "http_expanded=#{short_id(exchange.id)}"
 
       view
       |> element("#http-tab [data-row-id='#{exchange.id}'] .main-row-content")
@@ -240,7 +240,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
       |> element("#connections-tab [data-row-id='#{connection.id}'] .main-row-content")
       |> render_click()
 
-      assert assert_patch(view) =~ "connections_expanded=#{connection.id}"
+      assert assert_patch(view) =~ "connections_expanded=#{short_id(connection.id)}"
 
       view
       |> with_target("#connections-tab")
@@ -339,6 +339,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
     end
   end
 
+  # The URL carries only the last 12 hex characters of a row id — enough to tell
+  # the loaded page's rows apart. Spelled out here rather than called from
+  # ExpansionIds so the assertion checks the rule instead of mirroring it.
+  defp short_id(id), do: id |> to_string() |> String.slice(-12, 12)
+
   # Clicks the row, checks the URL carries it, then reloads that URL and checks
   # the row comes back expanded.
   defp assert_expand_survives_reload(conn, path, tab_selector, row_id, param) do
@@ -353,7 +358,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
            "row did not expand server-side — is `expanded_ids` passed to the table?"
 
     patched = assert_patch(view)
-    assert patched =~ "#{param}=#{row_id}"
+    assert patched =~ "#{param}=#{short_id(row_id)}"
 
     {:ok, view2, _html} = live(conn, patched)
     assert_row_rendered(view2, row_id)

@@ -37,6 +37,74 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.RowExpansionUrlTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant, rule: rule}
   end
 
+  test "opening the editor keeps the table view and the expanded row", %{
+    conn: conn,
+    rule: rule
+  } do
+    # The editor is a patch on this LiveView, and handle_params re-reads the
+    # view mode / sort / tab from params on every pass. A bare
+    # /routing-rules/:id/edit dropped the whole query string, so the list behind
+    # the modal fell back to the labels view and the expansion was gone.
+    {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
+
+    render_click(view, "toggle_expand", %{"id" => rule.id})
+    assert_patch(view)
+    assert has_element?(view, ~s([data-row-id="#{rule.id}"][data-expanded]))
+
+    assert view
+           |> element(~s(a[href*="/routing-rules/#{rule.id}/edit"]))
+           |> render_click()
+
+    assert_patch(view)
+
+    assert has_element?(view, "#rules-table"),
+           "the table view should survive opening the editor"
+
+    assert has_element?(view, ~s([data-row-id="#{rule.id}"][data-expanded])),
+           "the expanded row should survive opening the editor"
+  end
+
+  test "opening the New editor keeps the table view and the expanded row", %{
+    conn: conn,
+    rule: rule
+  } do
+    {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
+
+    render_click(view, "toggle_expand", %{"id" => rule.id})
+    assert_patch(view)
+
+    assert view
+           |> element(~s(a[href*="/routing-rules/new"]))
+           |> render_click()
+
+    assert_patch(view)
+
+    assert has_element?(view, "#rules-table"),
+           "the table view should survive opening the New editor"
+
+    assert has_element?(view, ~s([data-row-id="#{rule.id}"][data-expanded])),
+           "the expanded row should survive opening the New editor"
+  end
+
+  test "the row stays expanded after its own URL patch comes back", %{
+    conn: conn,
+    rule: rule
+  } do
+    # handle_params re-reads rules_row_expanded on every pass, including the
+    # patch pushed by the toggle itself. The short ids it carries have to be
+    # upgraded back to full ids or the row collapses the instant it expands.
+    {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
+
+    render_click(view, "toggle_expand", %{"id" => rule.id})
+    assert_patch(view)
+
+    assert render(view) =~ ~s(data-row-id="#{rule.id}"),
+           "rule row should still be on the page"
+
+    assert has_element?(view, ~s([data-row-id="#{rule.id}"][data-expanded])),
+           "row collapsed after its own URL patch came back"
+  end
+
   test "expanding a row writes its id to the URL and collapsing removes it", %{
     conn: conn,
     rule: rule
@@ -44,7 +112,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.RowExpansionUrlTest do
     {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
     render_click(view, "toggle_expand", %{"id" => rule.id})
-    assert assert_patch(view) =~ "rules_row_expanded=#{rule.id}"
+    assert assert_patch(view) =~ "rules_row_expanded=#{short_id(rule.id)}"
 
     render_click(view, "toggle_expand", %{"id" => rule.id})
     refute assert_patch(view) =~ "rules_row_expanded"
@@ -73,4 +141,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.RowExpansionUrlTest do
     refute has_element?(view, "[data-expanded]"),
            "a stale id must not leave a row rendered as expanded"
   end
+
+  # The URL carries only the last 12 hex characters of a row id — enough to tell
+  # the loaded page's rows apart. Spelled out here rather than called from
+  # ExpansionIds so the assertion checks the rule instead of mirroring it.
+  defp short_id(id), do: id |> to_string() |> String.slice(-12, 12)
 end

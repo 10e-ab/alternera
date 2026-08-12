@@ -48,7 +48,7 @@ defmodule ReactiveProxyWeb.ExecutionsRowExpansionTest do
              "row did not expand server-side — is `expanded_ids` passed to the table?"
 
       path = assert_patch(view)
-      assert path =~ "rules_exec_expanded=#{execution.id}"
+      assert path =~ "rules_exec_expanded=#{short_id(execution.id)}"
 
       {:ok, view2, _html} = live(conn, path)
       assert_row_rendered(view2, execution.id)
@@ -77,6 +77,11 @@ defmodule ReactiveProxyWeb.ExecutionsRowExpansionTest do
       refute has_element?(view, "[data-row-id='#{execution.id}'][data-expanded]")
     end
   end
+
+  # The URL carries only the last 12 hex characters of a row id — enough to tell
+  # the loaded page's rows apart. Spelled out here rather than called from
+  # ExpansionIds so the assertion checks the rule instead of mirroring it.
+  defp short_id(id), do: id |> to_string() |> String.slice(-12, 12)
 
   defp rule_execution(tenant, user) do
     rule =

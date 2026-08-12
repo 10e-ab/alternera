@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
   require Ash.Query
   alias ReactiveProxy.Testing.{Environment, Scenario, ScenarioExecution, ScenarioExecutor, Test}
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
+  alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @page_size 20
@@ -775,7 +776,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
   # expanded panel renders, which is what restores a row expanded from the URL.
   defp sync_expanded_rows(socket, scenarios) do
     by_id = Map.new(scenarios, &{to_string(&1.id), &1})
-    expanded = MapSet.intersection(socket.assigns.expanded_rows, MapSet.new(Map.keys(by_id)))
+    expanded = ExpansionIds.resolve(socket.assigns.expanded_rows, Map.keys(by_id))
 
     notify_row_expansion(expanded)
 

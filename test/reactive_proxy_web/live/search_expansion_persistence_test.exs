@@ -38,7 +38,7 @@ defmodule ReactiveProxyWeb.SearchExpansionPersistenceTest do
 
       render_click(view, "toggle_expand", %{"id" => exchange.id})
       path = assert_patch(view)
-      assert path =~ "search_expanded=#{exchange.id}"
+      assert path =~ "search_expanded=#{short_id(exchange.id)}"
       assert has_element?(view, "[data-row-id='#{exchange.id}'][data-expanded]")
 
       # Remount at the patched URL (what navigating away and back produces)
@@ -85,7 +85,7 @@ defmodule ReactiveProxyWeb.SearchExpansionPersistenceTest do
       render_click(view, "toggle_details_group", %{"group" => "timing"})
       path = assert_patch(view)
       assert path =~ "details_collapsed=timing"
-      assert path =~ "search_expanded=#{exchange.id}"
+      assert path =~ "search_expanded=#{short_id(exchange.id)}"
       assert has_element?(view, "[data-row-id='#{exchange.id}'][data-expanded]")
     end
 
@@ -115,7 +115,7 @@ defmodule ReactiveProxyWeb.SearchExpansionPersistenceTest do
       assert current_uri =~ "details_collapsed=timing",
              "current_uri must include the collapsed group"
 
-      assert current_uri =~ "search_expanded=#{exchange.id}",
+      assert current_uri =~ "search_expanded=#{short_id(exchange.id)}",
              "current_uri must include the expanded row"
     end
 
@@ -162,7 +162,7 @@ defmodule ReactiveProxyWeb.SearchExpansionPersistenceTest do
       assert_patch(view)
 
       view |> element("#search-tree-exchange-#{ex1.id}") |> render_click()
-      assert assert_patch(view) =~ "search_tree_exchanges=#{ex1.id}"
+      assert assert_patch(view) =~ "search_tree_exchanges=#{short_id(ex1.id)}"
 
       # Collapsing the ancestor hides the leaf, so its id must leave the URL
       view |> element(host_toggle) |> render_click()
@@ -194,7 +194,7 @@ defmodule ReactiveProxyWeb.SearchExpansionPersistenceTest do
       assert_patch(view)
 
       view |> element("#search-tree-exchange-#{exchange.id}") |> render_click()
-      assert assert_patch(view) =~ "search_tree_exchanges=#{exchange.id}"
+      assert assert_patch(view) =~ "search_tree_exchanges=#{short_id(exchange.id)}"
 
       render_click(view, "set_view_mode", %{"mode" => "table"})
       path = assert_patch(view)
@@ -386,7 +386,7 @@ defmodule ReactiveProxyWeb.SearchExpansionPersistenceTest do
       leaf = "#search-tree-exchange-#{exchange.id}"
       view |> element(leaf) |> render_click()
       path = assert_patch(view)
-      assert path =~ "search_tree_exchanges=#{exchange.id}"
+      assert path =~ "search_tree_exchanges=#{short_id(exchange.id)}"
       assert has_element?(view, "#search-tree-exchange-details-#{exchange.id}")
 
       # Remount at the patched URL: group open, leaf details restored
@@ -398,6 +398,11 @@ defmodule ReactiveProxyWeb.SearchExpansionPersistenceTest do
   end
 
   # -- Helpers --
+
+  # The URL carries only the last 12 hex characters of a row id — enough to tell
+  # the loaded page's rows apart. Spelled out here rather than called from
+  # ExpansionIds so the assertion checks the rule instead of mirroring it.
+  defp short_id(id), do: id |> to_string() |> String.slice(-12, 12)
 
   # The deep-link search runs in an async task; poll until its results land.
   # Matches the row marker, not a bare id — the id also appears in the Exchange

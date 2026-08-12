@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
+  alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [rule_execution_details: 1]
@@ -5249,7 +5250,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         collect_visible_tree_state(socket.assigns.tree_nodes, socket.assigns.tree_expanded)
 
       expanded_leaves =
-        MapSet.intersection(socket.assigns.tree_expanded_exchanges, visible_leaves)
+        ExpansionIds.resolve(socket.assigns.tree_expanded_exchanges, visible_leaves)
 
       socket
       |> assign(:expanded_rows, MapSet.new())
@@ -5263,7 +5264,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       socket
       |> assign(
         :expanded_rows,
-        MapSet.intersection(socket.assigns.expanded_rows, socket.assigns.page_row_ids)
+        ExpansionIds.resolve(socket.assigns.expanded_rows, socket.assigns.page_row_ids)
       )
       |> assign(:tree_expanded, MapSet.new())
       |> assign(:tree_expanded_exchanges, MapSet.new())
@@ -5400,6 +5401,11 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   defp sync_table_expansion(socket, new_set) do
+    # The URL carries short ids; the assigns hold full ones. Upgrade what the
+    # loaded page can account for so the diff below compares like with like.
+    # Ids whose page has not arrived yet stay short and are resolved by
+    # prune_expansion_state when it does.
+    new_set = ExpansionIds.upgrade(new_set, socket.assigns.page_row_ids)
     old_set = socket.assigns.expanded_rows
     socket = assign(socket, :expanded_rows, new_set)
 
@@ -5421,14 +5427,14 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   defp sync_tree_leaf_expansion(socket, new_set) do
+    live_ids = MapSet.new(socket.assigns.tree_exchanges, & &1.id)
+    new_set = ExpansionIds.upgrade(new_set, live_ids)
     old_set = socket.assigns.tree_expanded_exchanges
     socket = assign(socket, :tree_expanded_exchanges, new_set)
 
     if MapSet.equal?(new_set, old_set) do
       socket
     else
-      live_ids = MapSet.new(socket.assigns.tree_exchanges, & &1.id)
-
       added = new_set |> MapSet.difference(old_set) |> MapSet.intersection(live_ids)
       removed = MapSet.difference(old_set, new_set)
 
@@ -5460,26 +5466,17 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  defp parse_id_set(nil), do: MapSet.new()
-  defp parse_id_set(""), do: MapSet.new()
+  defp parse_id_set(value), do: ExpansionIds.parse(value)
 
-  defp parse_id_set(str) when is_binary(str) do
-    str |> String.split(",", trim: true) |> MapSet.new()
-  end
-
-  defp parse_id_set(_), do: MapSet.new()
-
-  # nil when empty so put_or_drop_param removes the key. Sorted for URL
-  # stability; capped so a pathological number of expansions can't blow up the
-  # URL (overflow stays in assigns, it just isn't restored after a remount).
+  # nil when empty so put_or_drop_param removes the key. Row ids go in short
+  # (the tree-group param carries paths, which ExpansionIds leaves alone);
+  # sorted for URL stability; capped so a pathological number of expansions
+  # can't blow up the URL (overflow stays in assigns, it just isn't restored
+  # after a remount).
   defp join_id_set(set) do
-    if MapSet.size(set) == 0 do
-      nil
-    else
-      set
-      |> Enum.sort()
-      |> Enum.take(@max_expansion_url_ids)
-      |> Enum.join(",")
+    case ExpansionIds.to_param(set, @max_expansion_url_ids) do
+      "" -> nil
+      value -> value
     end
   end
 
