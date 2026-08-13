@@ -5,6 +5,13 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
   (`CertificatesTab`): these are the TLS server certificates a reverse site
   presents to inbound clients.
 
+  Rendered as a section of the Reverse Sites tab (below `ReverseSitesTab`),
+  not as a tab of its own — a server certificate is only ever useful attached
+  to a site. The license notice for `:reverse_proxy` is rendered once, by
+  `ReverseSitesTab`; on every successful write here the parent LiveView
+  `send_update`s that component so the site form's certificate dropdown stays
+  in sync.
+
   The private key crosses the UI exactly once, as the write-only `key_pem`
   textarea — encryption happens inside the resource change
   (`ValidateAndDeriveCertificateMetadata`), so this component never touches
@@ -17,9 +24,9 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
   trusted by clients that already trust that CA, so public hostnames still
   need an upload; the generate form states this inline.
 
-  License gating (FR-030): the tab is always visible; when the
-  `:reverse_proxy` licensed feature is off, write controls are disabled and a
-  "requires license" notice is shown.
+  License gating (FR-030): the section is always visible; when the
+  `:reverse_proxy` licensed feature is off, write controls are disabled and
+  the tab's "requires license" notice is shown.
   """
 
   use ReactiveProxyWeb, :live_component

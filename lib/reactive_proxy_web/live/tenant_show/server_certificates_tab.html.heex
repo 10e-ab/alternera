@@ -1,13 +1,6 @@
+<%!-- No license notice here: this section renders inside the Reverse Sites tab,
+      which already shows one for the same :reverse_proxy feature. --%>
 <div class="space-y-6">
-  <div :if={!@licensed} id="server-certificates-license-notice">
-    <.reactive_alert_box
-      variant="warning"
-      icon="hero-lock-closed"
-      border
-      message="Reverse proxy requires a license. Server certificates below are read-only until the reverse_proxy licensed feature is enabled for this installation."
-    />
-  </div>
-
   <.reactive_section
     title="Server Certificates"
     description="TLS certificates that reverse sites present to inbound clients. Only derived metadata is shown — the private key is encrypted at rest and never displayed."

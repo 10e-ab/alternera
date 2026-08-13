@@ -1,7 +1,7 @@
 defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
   @moduledoc """
-  Tests for the Server Certificates tab in tenant show
-  (026-reverse-proxy-support, T031): metadata rendering with expiry badges,
+  Tests for the Server Certificates section of the Reverse Sites tab in tenant
+  show (026-reverse-proxy-support, T031): metadata rendering with expiry badges,
   license gating (tab hidden on the free tier, FR-030), upload happy path with
   the guarantee that PEM/key material is never rendered back, invalid-PEM error
   surfacing, and the delete-while-in-use refusal.
@@ -39,7 +39,8 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
     {:ok, tenant: tenant, admin: admin}
   end
 
-  defp tab_path(tenant), do: "/tenants/#{tenant.id}?tenants_tab=server_certificates"
+  # Server certificates render as a section of the Reverse Sites tab.
+  defp tab_path(tenant), do: "/tenants/#{tenant.id}?tenants_tab=reverse_sites"
 
   defp create_cert(tenant, suite, attrs) do
     defaults = %{
@@ -110,7 +111,7 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
   end
 
   describe "license gating (FR-030)" do
-    test "tab and content are hidden when :reverse_proxy is not licensed", %{
+    test "host tab and content are hidden when :reverse_proxy is not licensed", %{
       conn: conn,
       admin: admin,
       tenant: tenant,
@@ -122,8 +123,8 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
 
-      # The tab button is gone from the tab bar...
-      refute has_element?(view, "button[data-tab-item]", "Server Certificates")
+      # The hosting tab button is gone from the tab bar...
+      refute has_element?(view, "button[data-tab-item]", "Reverse Sites")
 
       # ...and the content branch renders nothing even at the direct tab URL.
       html = render(view)
@@ -166,6 +167,44 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
       refute has_element?(view, "form#server-certificate-form")
       refute html =~ "PRIVATE KEY"
       refute html =~ "BEGIN CERTIFICATE"
+    end
+
+    test "an upload refreshes the sibling site form's certificate dropdown", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      valid_suite: suite
+    } do
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      view
+      |> element("#new-server-certificate")
+      |> render_click()
+
+      view
+      |> form("form#server-certificate-form", %{
+        "certificate_form" => %{
+          "name" => "Fresh Cert",
+          "cert_pem" => suite.cert_pem,
+          "chain_pem" => suite.chain_pem,
+          "key_pem" => suite.key_pem
+        }
+      })
+      |> render_submit()
+
+      # The site form is rendered by ReverseSitesTab, which only reloads
+      # certificates on a tenant change — the parent send_update is what makes
+      # the just-uploaded certificate selectable without a page reload.
+      view
+      |> element("#new-reverse-site")
+      |> render_click()
+
+      assert has_element?(
+               view,
+               "form#reverse-site-form select[name='site_form[server_certificate_id]'] option",
+               "Fresh Cert"
+             )
     end
 
     test "invalid PEM surfaces the parse error and keeps the form open", %{

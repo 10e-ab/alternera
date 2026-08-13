@@ -558,6 +558,17 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   def handle_info({:server_certificates_tab_notify, msg}, socket) do
+    # Both components render on the reverse_sites tab. Every success from the
+    # certificates section is a list mutation (upload/generate/delete), so
+    # refresh the sibling site form's certificate dropdown.
+    case msg do
+      {:success, _} ->
+        send_update(ReverseSitesTab, id: "reverse-sites-tab", reload_certificates: true)
+
+      _ ->
+        :ok
+    end
+
     handle_component_notification(socket, msg)
   end
 

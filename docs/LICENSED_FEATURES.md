@@ -375,13 +375,15 @@ no inbound traffic is recorded.
   (`require_reverse_proxy_license/0` for cert writes; site writes gated via the
   resource validation), `lib/reactive_proxy/mcp/settings_tools.ex:468`
   (`update_tenant_reverse_proxy` routes through the gated tenant action)
-- UI (on top of the data gate): the tenant-admin **Reverse Sites** and **Server
-  Certificates** tabs (slot + content branch) are hidden on the free tier via
+- UI (on top of the data gate): the tenant-admin **Reverse Sites** tab (slot +
+  content branch) is hidden on the free tier via
   `:if feature_enabled?(:reverse_proxy)` in
-  `lib/reactive_proxy_web/live/tenant_show_live.html.heex`; the tab bodies
-  additionally carry write-control gating in
-  `lib/reactive_proxy_web/live/tenant_show/reverse_sites_tab.ex:53,237` and
-  `lib/reactive_proxy_web/live/tenant_show/server_certificates_tab.ex:58`
+  `lib/reactive_proxy_web/live/tenant_show_live.html.heex`. That tab renders both
+  the site list and the **Server Certificates** section, whose components carry
+  their own write-control gating in
+  `lib/reactive_proxy_web/live/tenant_show/reverse_sites_tab.ex` and
+  `lib/reactive_proxy_web/live/tenant_show/server_certificates_tab.ex`
+  (`assign(:licensed, ...)` in `update/2` plus `guard_licensed/2`)
 
 ### `version_history` — Read-gated (UI + MCP + JSON:API)
 

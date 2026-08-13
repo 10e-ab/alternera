@@ -260,7 +260,7 @@
           value={@site_form["server_certificate_id"]}
           options={Enum.map(@server_certificates, &{&1.id, &1.name})}
           prompt="None (plain HTTP only)"
-          help="TLS certificate presented to inbound clients. Upload certificates in the Server Certificates tab."
+          help="TLS certificate presented to inbound clients. Upload certificates in the Server Certificates section below."
         />
 
         <.reactive_checkbox

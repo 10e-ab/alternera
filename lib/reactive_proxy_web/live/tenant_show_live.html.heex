@@ -145,11 +145,6 @@
         label="Reverse Sites"
       />
       <:tab
-        :if={ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy)}
-        id="server_certificates"
-        label="Server Certificates"
-      />
-      <:tab
         :if={ReactiveProxy.Licensing.feature_enabled?(:variables)}
         id="variables"
         label="Variables"
@@ -233,21 +228,22 @@
       />
     <% "reverse_sites" -> %>
       <%= if ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy) do %>
-        <.live_component
-          module={ReverseSitesTab}
-          id="reverse-sites-tab"
-          tenant={@tenant}
-          current_user={@current_user}
-        />
-      <% end %>
-    <% "server_certificates" -> %>
-      <%= if ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy) do %>
-        <.live_component
-          module={ServerCertificatesTab}
-          id="server-certificates-tab"
-          tenant={@tenant}
-          current_user={@current_user}
-        />
+        <div class="space-y-6">
+          <.live_component
+            module={ReverseSitesTab}
+            id="reverse-sites-tab"
+            tenant={@tenant}
+            current_user={@current_user}
+          />
+          <%!-- Server certificates only exist to be attached to a reverse site,
+                so they live in this tab as a section below the site list. --%>
+          <.live_component
+            module={ServerCertificatesTab}
+            id="server-certificates-tab"
+            tenant={@tenant}
+            current_user={@current_user}
+          />
+        </div>
       <% end %>
     <% "variables" -> %>
       <%= if ReactiveProxy.Licensing.feature_enabled?(:variables) do %>

@@ -46,6 +46,14 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
   end
 
   @impl true
+  # Server certificates are managed in a sibling section of this same tab, so
+  # the site form's certificate dropdown has to be refreshed when one is
+  # uploaded, generated or deleted (the tenant-scoped clause below only reloads
+  # on a tenant change).
+  def update(%{reload_certificates: true}, socket) do
+    {:ok, reload_certificates(socket)}
+  end
+
   def update(%{tenant: tenant, current_user: current_user} = _assigns, socket) do
     socket =
       socket
