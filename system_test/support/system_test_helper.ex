@@ -1777,6 +1777,12 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
             {:headers, ^ref, hdrs}, {r, _} -> {%{r | headers: r.headers ++ hdrs}, false}
             {:data, ^ref, data}, {r, _} -> {%{r | body: [data | r.body]}, false}
             {:done, ^ref}, {r, _} -> {r, true}
+            # A per-stream error (e.g. the proxy answering with H2
+            # RST_STREAM, surfaced by Mint as {:error, ref, ...}) is
+            # terminal for this request. Without this clause it fell into
+            # the catch-all and the loop blocked in recv for the full 180s
+            # even though the request had already failed.
+            {:error, ^ref, reason}, _acc -> raise "Stream error receiving response: #{inspect(reason)}"
             _, acc -> acc
           end)
 

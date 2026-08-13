@@ -3362,13 +3362,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # below keeps the UNscrubbed list — it reflects what the client sent.
     upstream_headers = HeaderTranslator.scrub_h2_request_headers(decoded_headers)
 
-    with {:ok, holder} <-
+    with {:ok, acquire_opts} <-
+           holder_acquire_opts(state, host, scheme),
+         {:ok, holder} <-
            H2ConnectionHolder.acquire(
              state.tenant_id,
              host,
              port,
              scheme,
-             reverse_trusted_opts(state)
+             acquire_opts
            ),
          {:ok, handle} <- H2ConnectionHolder.open_stream(holder, upstream_headers, end_stream?) do
       state = monitor_holder(state, holder)
@@ -3455,10 +3457,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # upstream only speaks HTTP/1.1.
         if alpn_fallback_eligible?(reason) and
              bridge_h2_to_h1_setting(state.tenant_id) != :disabled do
-          Logger.info(
-            "[H2HolderCodec] upstream did not negotiate h2 (#{inspect(reason)}); " <>
-              "falling back to H2→H1 bridge for #{host}:#{port}"
-          )
+          # A fresh ALPN discovery is worth one info line; a cache-served
+          # answer (`H2AlpnCache`) would repeat it per request to an
+          # H1-only upstream — keep those at debug.
+          case reason do
+            {:alpn_no_h2_cached, cached_reason} ->
+              Logger.debug(
+                "[H2HolderCodec] upstream known no-h2 (cached #{inspect(cached_reason)}); " <>
+                  "bridging to H1 for #{host}:#{port}"
+              )
+
+            _fresh ->
+              Logger.info(
+                "[H2HolderCodec] upstream did not negotiate h2 (#{inspect(reason)}); " <>
+                  "falling back to H2→H1 bridge for #{host}:#{port}"
+              )
+          end
 
           open_bridged_h2_to_h1_stream(
             state,
@@ -3544,6 +3558,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp alpn_fallback_eligible?(:alpn_no_h2), do: true
   defp alpn_fallback_eligible?({:alpn_negotiated_other, _}), do: true
   defp alpn_fallback_eligible?({:tls_alert, {:no_application_protocol, _}}), do: true
+  # H2AlpnCache-served answer: the wrapped reason was one of the above.
+  defp alpn_fallback_eligible?({:alpn_no_h2_cached, _}), do: true
   defp alpn_fallback_eligible?(_), do: false
 
   # RFC 7540 §8.1.4: RST_STREAM(REFUSED_STREAM, 0x7) signals "the stream was
@@ -4139,6 +4155,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp reverse_trusted_opts(state) do
     if reverse_trusted?(state), do: [reverse_trusted?: true], else: []
   end
+
+  # Feature 028: resolve the tenant's upstream client identity for this
+  # dial and fold its fingerprint into the holder-acquire opts (part of
+  # the holder key — FR-010). Pure ETS read; :https only. Poisoned
+  # (stored key unrecoverable) fails CLOSED (FR-011).
+  defp holder_acquire_opts(state, host, :https) do
+    case ReactiveProxy.SSL.ClientIdentityStore.select(state.tenant_id, host) do
+      :none ->
+        {:ok, reverse_trusted_opts(state)}
+
+      {:ok, identity} ->
+        {:ok, [{:client_identity_fp, identity.fingerprint_sha256} | reverse_trusted_opts(state)]}
+
+      {:error, :poisoned} ->
+        Logger.error(
+          "[H2HolderCodec] refusing dial to #{host}: selected client " <>
+            "certificate is poisoned (stored key unrecoverable) — fail closed"
+        )
+
+        {:error, {:client_identity_unavailable, :poisoned}}
+    end
+  end
+
+  defp holder_acquire_opts(state, _host, _scheme), do: {:ok, reverse_trusted_opts(state)}
 
   defp reverse_trusted?(%{reverse: %{fixed_upstream: %{host: h, port: p, scheme: s}}})
        when is_binary(h) and is_integer(p) and s in [:http, :https, "http", "https"],

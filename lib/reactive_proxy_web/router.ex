@@ -303,6 +303,11 @@ defmodule ReactiveProxyWeb.Router do
         :list_upstream_ca_certs,
         :create_upstream_ca_cert,
         :delete_upstream_ca_cert,
+        :list_upstream_client_certs,
+        :create_upstream_client_cert,
+        :delete_upstream_client_cert,
+        :activate_upstream_client_cert,
+        :deactivate_upstream_client_cert,
         # Super admin tools
         :list_tenants,
         :create_tenant,

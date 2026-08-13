@@ -151,7 +151,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireTest do
       H2ConnectionHolder.capacity(holder)
 
     # Registry should now have an entry under the key.
-    entries = Registry.lookup(H2HolderRegistry, {"test-tenant", "127.0.0.1", port, :http, false})
+    entries =
+      Registry.lookup(H2HolderRegistry, {"test-tenant", "127.0.0.1", port, :http, false, nil})
+
     assert length(entries) == 1
     assert {^holder, _} = List.first(entries)
   end
@@ -256,7 +258,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireTest do
     # A fired-but-superseded idle timer (its message already in the mailbox when
     # a fresh acquire re-armed) must NOT stop the coordinator — otherwise queued
     # callers' GenServer.call exits :normal and crashes the codec.
-    key = {"gen-guard", "127.0.0.1", :rand.uniform(60_000) + 1, :http}
+    key = {"gen-guard", "127.0.0.1", :rand.uniform(60_000) + 1, :http, false, nil}
     {:ok, pid} = H2AcquireCoordinator.start_link(key: key)
     gen = :sys.get_state(pid).idle_gen
 

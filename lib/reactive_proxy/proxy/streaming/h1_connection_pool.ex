@@ -32,7 +32,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
 
   @type key ::
           {tenant_id :: binary() | nil, host :: binary(), port :: pos_integer(),
-           scheme :: :http | :https, reverse_trusted? :: boolean()}
+           scheme :: :http | :https, reverse_trusted? :: boolean(),
+           client_identity_fp :: binary() | nil}
 
   @type fun_result :: {:ok, term(), H1Connection.t()} | {:close, term()} | {:error, term()}
 
@@ -47,7 +48,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
     # get their OWN pools — a forward request can never reuse a reverse-trusted
     # pooled connection and inherit the SSRF bypass.
     reverse_trusted? = Keyword.get(opts, :reverse_trusted?, false)
-    key = {tenant_id, host, port, scheme, reverse_trusted?}
+
+    # `client_identity_fp` (feature 028, FR-010): the SHA-256 fingerprint of
+    # the upstream client certificate this request selected, or nil. In the
+    # key so connections dialed under different mTLS identities are never
+    # interchanged — and so activating/rotating/deleting a certificate
+    # changes the key, stranding old pools for the sweeper instead of
+    # needing any invalidation plumbing (FR-009).
+    client_identity_fp = Keyword.get(opts, :client_identity_fp)
+    key = {tenant_id, host, port, scheme, reverse_trusted?, client_identity_fp}
 
     case Registry.lookup(H1PoolRegistry, key) do
       [{pid, _}] -> {:ok, pid}
@@ -66,19 +75,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
             host: binary(),
             port: pos_integer(),
             scheme: :http | :https,
+            client_identity_fp: binary() | nil,
             pid: pid()
           }
         ]
   def list_pools do
     Registry.select(H1PoolRegistry, [
-      {{{:"$1", :"$2", :"$3", :"$4", :"$5"}, :"$6", :_}, [],
+      {{{:"$1", :"$2", :"$3", :"$4", :"$5", :"$6"}, :"$7", :_}, [],
        [
          %{
            tenant_id: :"$1",
            host: :"$2",
            port: :"$3",
            scheme: :"$4",
-           pid: :"$6"
+           client_identity_fp: :"$6",
+           pid: :"$7"
          }
        ]}
     ])
@@ -95,7 +106,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   def stop_tenant(tenant_id) do
     pids =
       Registry.select(H1PoolRegistry, [
-        {{{:"$1", :_, :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
+        {{{:"$1", :_, :_, :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
       ])
 
     Enum.each(pids, fn pid ->
@@ -199,7 +210,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   ## ── internals ─────────────────────────────────────────────────────────
 
   defp spawn_pool(key, host, port, scheme, opts) do
-    {tenant_id, _, _, _, _} = key
+    {tenant_id, _, _, _, _, _} = key
 
     worker_args =
       [
@@ -213,6 +224,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
       # Carried into H1Connection.connect_opts so connect_upstream skips the
       # client-SSRF guard for this reverse-trusted pool (key-isolated above).
       |> maybe_put(:reverse_trusted?, Keyword.get(opts, :reverse_trusted?))
+      # Carried into H1Connection.connect_opts so the dial attaches (and
+      # verifies it attached) exactly the identity this pool is keyed on.
+      |> maybe_put(:client_identity_fp, Keyword.get(opts, :client_identity_fp))
 
     pool_opts = [
       worker: {H1NimbleWorker, worker_args},

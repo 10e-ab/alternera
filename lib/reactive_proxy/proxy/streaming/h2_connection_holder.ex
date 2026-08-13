@@ -31,6 +31,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   alias ReactiveProxy.Proxy.Streaming.{
     H2AcquireCoordinator,
+    H2AlpnCache,
     H2Connector,
     H2FlowControl,
     H2FrameRouter,
@@ -159,7 +160,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # `reverse_trusted?` is part of the key so reverse-proxy holders (which skip
     # the client-SSRF guard on their operator-configured fixed upstream) are
     # never reused by a forward request — that would inherit the SSRF bypass.
-    key = {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false)}
+    key =
+      {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false),
+       Keyword.get(opts, :client_identity_fp)}
 
     case pick_holder(key) do
       {:ok, pid} ->
@@ -176,16 +179,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         # pressure. The report is a debounced cast — it never stalls acquire.
         if saturated?, do: StreamBudget.report_outbound_pressure(tenant_id)
 
-        # Route through the per-key acquire coordinator so concurrent acquires
-        # for the same key share one connect+handshake instead of racing to
-        # spawn duplicate holders.
-        H2AcquireCoordinator.acquire(
-          tenant_id,
-          host,
-          port,
-          scheme,
-          opts
-        )
+        # ALPN negative cache: this upstream told us "no h2" within the last
+        # TTL — skip the dial entirely instead of paying a fresh TCP+TLS
+        # handshake per request just to rediscover it. Consulted only AFTER
+        # the registry miss: a live holder proves the upstream speaks h2 and
+        # always wins. The wrapper shape is bridge-eligible in
+        # `H2HolderCodec.alpn_fallback_eligible?/1`.
+        case H2AlpnCache.lookup(key) do
+          {:hit, reason} ->
+            {:error, {:alpn_no_h2_cached, reason}}
+
+          :miss ->
+            # Route through the per-key acquire coordinator so concurrent
+            # acquires for the same key share one connect+handshake instead
+            # of racing to spawn duplicate holders.
+            result = H2AcquireCoordinator.acquire(tenant_id, host, port, scheme, opts)
+
+            with {:error, reason} <- result do
+              if H2AlpnCache.no_h2_reason?(reason), do: H2AlpnCache.mark_no_h2(key, reason)
+              result
+            end
+        end
     end
   end
 
@@ -208,9 +222,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   def list_holders do
     entries =
       Registry.select(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, [
-        {{{:"$1", :"$2", :"$3", :"$4", :"$5"}, :"$6", :_}, [],
+        {{{:"$1", :"$2", :"$3", :"$4", :"$5", :"$6"}, :"$7", :_}, [],
          [
-           {{:"$1", :"$2", :"$3", :"$4", :"$6"}}
+           {{:"$1", :"$2", :"$3", :"$4", :"$7"}}
          ]}
       ])
 
@@ -256,7 +270,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   def stop_tenant(tenant_id) do
     pids =
       Registry.select(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, [
-        {{{:"$1", :_, :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
+        {{{:"$1", :_, :_, :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
       ])
 
     Enum.each(pids, fn pid ->
@@ -278,7 +292,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   @spec do_acquire(binary() | nil, binary(), pos_integer(), :http | :https, keyword()) ::
           {:ok, pid()} | {:error, term()}
   def do_acquire(tenant_id, host, port, scheme, opts) do
-    key = {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false)}
+    key =
+      {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false),
+       Keyword.get(opts, :client_identity_fp)}
 
     case pick_holder(key) do
       {:ok, pid} ->
@@ -472,7 +488,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           Keyword.put(
             holder_opts,
             :registry_key,
-            {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false)}
+            {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false),
+             Keyword.get(opts, :client_identity_fp)}
           )
 
         case H2HolderSupervisor.start_holder(holder_opts) do

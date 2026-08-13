@@ -20,6 +20,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     ApiTab,
     AuthorizationTab,
     CertificatesTab,
+    ClientCertificatesTab,
     NotificationsTab,
     ProxyUsersTab,
     ReverseSitesTab,
@@ -557,6 +558,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   def handle_info({:server_certificates_tab_notify, msg}, socket) do
+    handle_component_notification(socket, msg)
+  end
+
+  def handle_info({:client_certificates_tab_notify, msg}, socket) do
     handle_component_notification(socket, msg)
   end
 

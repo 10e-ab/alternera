@@ -38,8 +38,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
   ## ── public API ─────────────────────────────────────────────────────────
 
   @doc """
-  Acquire a holder for `(tenant_id, host, port, scheme)`. Concurrent
-  callers with the same key share one connect+handshake.
+  Acquire a holder for the full holder key. Concurrent callers with the
+  same key share one connect+handshake.
+
+  The coordinator key MUST mirror `H2ConnectionHolder`'s registry key —
+  `{tenant_id, host, port, scheme, reverse_trusted?, client_identity_fp}`
+  — or callers with DIFFERENT holder keys would serialize behind one
+  coordinator and, worse, all be handed whatever holder the first
+  caller's key produced (feature 028: two client identities to the same
+  authority must never share a coordinator).
 
   Returns `{:ok, holder_pid}` on success, `{:error, reason}` on
   connect/handshake failure (each waiter sees the same error so they
@@ -48,7 +55,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
   @spec acquire(binary() | nil, binary(), pos_integer(), :http | :https, keyword()) ::
           {:ok, pid()} | {:error, term()}
   def acquire(tenant_id, host, port, scheme, opts) do
-    key = {tenant_id, host, port, scheme}
+    key =
+      {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false),
+       Keyword.get(opts, :client_identity_fp)}
+
     args = {tenant_id, host, port, scheme, opts}
 
     case ensure_coordinator(key) do

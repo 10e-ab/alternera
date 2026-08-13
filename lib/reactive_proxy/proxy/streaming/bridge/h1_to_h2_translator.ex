@@ -333,19 +333,37 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # Acquire the pooled H2 holder, logging + tagging its failure so the caller's
   # `with` can stay `else`-free.
   defp acquire_holder(tenant_id, host, port, scheme, connect_timeout, reverse_trusted?) do
-    case H2ConnectionHolder.acquire(tenant_id, host, port, scheme,
-           connect_timeout_ms: connect_timeout,
-           reverse_trusted?: reverse_trusted?
-         ) do
-      {:ok, holder} ->
-        {:ok, holder}
-
+    with {:ok, identity_opts} <- bridge_client_identity_opts(tenant_id, host, scheme),
+         {:ok, holder} <-
+           H2ConnectionHolder.acquire(
+             tenant_id,
+             host,
+             port,
+             scheme,
+             [connect_timeout_ms: connect_timeout, reverse_trusted?: reverse_trusted?] ++
+               identity_opts
+           ) do
+      {:ok, holder}
+    else
       {:error, reason} ->
         Logger.error(
           "[H1ToH2Translator] failed to acquire H2 holder for #{host}:#{port}: #{inspect(reason)}"
         )
 
         {:error, {:holder_acquire_failed, reason}}
+    end
+  end
+
+  # Feature 028: fold the upstream client identity's fingerprint into the
+  # holder key (FR-010). Pure ETS read; :https only. Poisoned ⇒ fail
+  # closed (FR-011) — same doctrine as H1PoolForwarder / H2HolderCodec.
+  defp bridge_client_identity_opts(_tenant_id, _host, :http), do: {:ok, []}
+
+  defp bridge_client_identity_opts(tenant_id, host, :https) do
+    case ReactiveProxy.SSL.ClientIdentityStore.select(tenant_id, host) do
+      :none -> {:ok, []}
+      {:ok, identity} -> {:ok, [client_identity_fp: identity.fingerprint_sha256]}
+      {:error, :poisoned} -> {:error, {:client_identity_unavailable, :poisoned}}
     end
   end
 

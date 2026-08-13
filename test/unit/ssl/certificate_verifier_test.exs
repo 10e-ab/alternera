@@ -29,7 +29,10 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
       assert ssl_opts[:verify] == :verify_peer
       assert is_list(ssl_opts[:cacerts])
       assert is_integer(ssl_opts[:depth])
-      assert ssl_opts[:fail_if_no_peer_cert] == false
+
+      # Client-role opts list: `fail_if_no_peer_cert` is a SERVER-role
+      # option and must no longer be emitted (028 research R12).
+      refute Keyword.has_key?(ssl_opts, :fail_if_no_peer_cert)
     end
 
     test "returns verify_none when tenant has verify_none mode", %{tenant: tenant} do
@@ -194,7 +197,6 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
       # Expected keys
       assert Keyword.has_key?(ssl_opts, :verify)
       assert Keyword.has_key?(ssl_opts, :depth)
-      assert Keyword.has_key?(ssl_opts, :fail_if_no_peer_cert)
     end
 
     test "verify option is either verify_peer or verify_none", %{tenant: tenant} do
@@ -208,9 +210,11 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
       assert ssl_opts[:depth] > 0
     end
 
-    test "fail_if_no_peer_cert is boolean", %{tenant: tenant} do
+    test "fail_if_no_peer_cert (server-role option) is never emitted", %{tenant: tenant} do
+      # Removed in 028 (research R12): it's a server-role option that spent
+      # years in this client-role opts list, inert but misleading.
       assert {:ok, ssl_opts} = CertificateVerifier.get_ssl_options(tenant.id, "api.example.com")
-      assert is_boolean(ssl_opts[:fail_if_no_peer_cert])
+      refute Keyword.has_key?(ssl_opts, :fail_if_no_peer_cert)
     end
   end
 
@@ -242,6 +246,128 @@ defmodule ReactiveProxy.SSL.CertificateVerifierTest do
                CertificateVerifier.get_ssl_options(updated_tenant.id, "another.example.com")
 
       assert ssl_opts3[:verify] == :verify_peer
+    end
+  end
+
+  describe "client identity emission (028, contracts/identity_selection.md §2)" do
+    alias ReactiveProxy.SSL.ClientIdentityStore
+    alias ReactiveProxy.SSL.UpstreamClientCertificate
+    alias ReactiveProxy.Test.MtlsFixtures
+
+    defp create_client_cert!(tenant, overrides) do
+      fx = MtlsFixtures.fixtures()
+
+      params =
+        Map.merge(
+          %{
+            name: "verifier-test-#{System.unique_integer([:positive])}",
+            cert_pem: fx.client.cert_pem,
+            chain_pem: fx.client.chain_pem,
+            key_pem: fx.client.key_pem_plain,
+            host_patterns: ["mtls.example.com"]
+          },
+          overrides
+        )
+
+      UpstreamClientCertificate
+      |> Ash.Changeset.for_create(:create, params, tenant: tenant.id, authorize?: false)
+      |> Ash.create!()
+    end
+
+    test "matching host: certs_keys emitted leaf-first, base opts untouched", %{tenant: tenant} do
+      fx = MtlsFixtures.fixtures()
+
+      # Baseline BEFORE any identity exists.
+      assert {:ok, baseline} = CertificateVerifier.get_ssl_options(tenant.id, "mtls.example.com")
+      refute Keyword.has_key?(baseline, :certs_keys)
+
+      create_client_cert!(tenant, %{})
+
+      assert {:ok, ssl_opts} = CertificateVerifier.get_ssl_options(tenant.id, "mtls.example.com")
+
+      assert [%{cert: cert_ders, key: {key_type, key_der}}] = ssl_opts[:certs_keys]
+      assert cert_ders == [fx.client.cert_der | fx.client.chain_ders]
+      assert is_atom(key_type) and is_binary(key_der)
+
+      # Identity is ADDITIVE: everything else byte-identical to baseline.
+      assert Keyword.delete(ssl_opts, :certs_keys) == baseline
+    end
+
+    test "non-matching host: opts identical to pre-feature baseline (FR-006)", %{tenant: tenant} do
+      assert {:ok, baseline} = CertificateVerifier.get_ssl_options(tenant.id, "plain.example.com")
+
+      create_client_cert!(tenant, %{host_patterns: ["only.mtls.example.com"]})
+
+      assert {:ok, ssl_opts} = CertificateVerifier.get_ssl_options(tenant.id, "plain.example.com")
+      assert ssl_opts == baseline
+      refute Keyword.has_key?(ssl_opts, :certs_keys)
+    end
+
+    test "skip-list host + identity: BOTH verify_none and certs_keys (debug combination)", %{
+      tenant: tenant
+    } do
+      {:ok, updated_tenant} =
+        Tenant.update(
+          tenant,
+          %{ssl_skip_verification_hostnames: ["mtls.example.com"]},
+          authorize?: false
+        )
+
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+
+      create_client_cert!(tenant, %{})
+
+      assert {:ok, ssl_opts} = CertificateVerifier.get_ssl_options(tenant.id, "mtls.example.com")
+
+      # Identity is orthogonal to OUR verification of THEM — presenting the
+      # cert must survive verify_none, or the first debugging session on a
+      # new mTLS endpoint silently loses the identity.
+      assert ssl_opts[:verify] == :verify_none
+      assert [%{cert: _, key: _}] = ssl_opts[:certs_keys]
+    end
+
+    test "poisoned identity fails closed, never silently identity-less (FR-011)", %{
+      tenant: tenant
+    } do
+      cert = create_client_cert!(tenant, %{})
+
+      {1, _} =
+        ReactiveProxy.Repo.update_all(
+          from(c in "upstream_client_certificates",
+            where: c.id == type(^cert.id, :binary_id),
+            update: [set: [key_pem_encrypted: "corrupt-not-a-vault-blob"]]
+          ),
+          []
+        )
+
+      :ok = ClientIdentityStore.refresh_tenant(tenant.id)
+
+      assert {:error, {:client_identity_unavailable, _fp}} =
+               CertificateVerifier.get_ssl_options(tenant.id, "mtls.example.com")
+    end
+
+    test "get_ssl_options_with_identity/3 returns the selected fingerprint for pool keys", %{
+      tenant: tenant
+    } do
+      fx = MtlsFixtures.fixtures()
+
+      assert {:ok, _opts, nil} =
+               CertificateVerifier.get_ssl_options_with_identity(tenant.id, "plain.example.com")
+
+      create_client_cert!(tenant, %{})
+
+      assert {:ok, opts, fingerprint} =
+               CertificateVerifier.get_ssl_options_with_identity(tenant.id, "mtls.example.com")
+
+      assert fingerprint == fx.client.fingerprint_sha256
+      assert Keyword.has_key?(opts, :certs_keys)
+
+      # /2 stays a plain delegate — same opts, no tuple change for
+      # WS/replay call sites.
+      assert {:ok, plain_opts} =
+               CertificateVerifier.get_ssl_options(tenant.id, "mtls.example.com")
+
+      assert plain_opts == opts
     end
   end
 end
