@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   }
 
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
+  alias ReactiveProxyWeb.Live.Shared.AdminReturn
   import ReactiveProxyWeb.NotificationHelpers
   require Ash.Query
 
@@ -434,10 +435,21 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     active_tab = params["tenants_tab"] || socket.assigns.active_tab || "settings"
     {show_extract_form, extract_form_data} = extract_cert_form_state(params, socket)
 
+    # Rebuild rather than taking the raw browser URI, exactly as mount does:
+    # `current_uri` is what the navbar carries to other pages, and it has to
+    # keep this tenant's AdminReturn stamp. Same for `query_string`, which
+    # otherwise stayed frozen at its mount-time value across tab switches.
+    current_uri =
+      case socket.assigns[:tenant] do
+        %{id: tenant_id} -> build_tenant_uri(tenant_id, params)
+        _ -> uri
+      end
+
     socket =
       socket
       |> assign(:active_tab, active_tab)
-      |> assign(:current_uri, uri)
+      |> assign(:current_uri, current_uri)
+      |> assign(:query_string, get_query_string(current_uri))
       |> assign(:show_extract_cert_form, show_extract_form)
       |> assign(:extract_form_data, extract_form_data)
       |> maybe_load_storage_stats(active_tab)
@@ -907,10 +919,14 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   defp build_tenant_uri(tenant_id, params) do
-    # Filter out routing params (like "id") but keep other query params
+    # Filter out routing params (like "id") but keep other query params.
+    # The tenant lives in the path, which the navbar can't carry between pages,
+    # so stamp it into the query too — that is what brings "Admin" back here
+    # instead of to the tenant list (see AdminReturn).
     query_params =
       params
       |> Map.drop(["id"])
+      |> AdminReturn.stamp_tenant(tenant_id)
       |> Enum.filter(fn
         {_key, list} when is_list(list) -> list != []
         {_key, ""} -> false

@@ -35,7 +35,8 @@
 - [ ] In the instructions regarding install cert, make the examples use the current active cert.
 - [x] Move "Server Certificates" to "Reverse Sites" (In tenant admin)
   - Done 2026-08-13: the tab is gone; `ServerCertificatesTab` renders as a section below the site list in the Reverse Sites tab. `?tenants_tab=server_certificates` is NOT aliased (falls through to "Unknown tab") — deliberate.
-- [ ] Should we remember where we where in admin(e.i show ACME Tenant) when we navigate between tabs?
+- [x] Should we remember where we where in admin(e.i show ACME Tenant) when we navigate between tabs?
+  - Done 2026-08-13: yes, for tenant AND user detail pages. `Live.Shared.AdminReturn` stamps `admin_tenant`/`admin_user` into the query the navbar already carries between pages, so "Admin" returns to the page you were on. Cleared on landing at `/admin`, by "← Back to Admin", and by the not-found redirects. Deliberately NOT stored on `current_user.current_tenant_id` — that attribute is load-bearing for tenant scoping.
 ### Components & Code Quality
 - [ ] Clean up README 
 - [ ] Verify installation steps in README

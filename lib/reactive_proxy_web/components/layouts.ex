@@ -9,6 +9,8 @@ defmodule ReactiveProxyWeb.Layouts do
 
   import ReactiveProxyWeb.Components.CommandPalette
 
+  alias ReactiveProxyWeb.Live.Shared.AdminReturn
+
   # Embed all files in layouts/* within this module.
   # The default root.html.heex file contains the HTML
   # skeleton of your application, namely HTML headers
@@ -248,7 +250,7 @@ defmodule ReactiveProxyWeb.Layouts do
           <%= cond do %>
             <% @current_user.is_super_admin && ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) -> %>
               <.nav_link
-                navigate={"/admin" <> @admin_query}
+                navigate={AdminReturn.target(@admin_query)}
                 active={
                   String.starts_with?(@current_path, "/admin") ||
                     String.starts_with?(@current_path, "/tenants")

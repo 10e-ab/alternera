@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.UserShowLive do
   alias AshAuthentication.Info, as: AuthInfo
   alias ReactiveProxy.Accounts.User
   alias ReactiveProxy.Accounts.User.Senders.SendNewUserConfirmationEmail
+  alias ReactiveProxyWeb.Live.Shared.AdminReturn
   alias ReactiveProxyWeb.Settings.Shared.TimezoneHelpers
 
   require Ash.Query
@@ -452,9 +453,12 @@ defmodule ReactiveProxyWeb.UserShowLive do
   end
 
   defp build_user_uri(user_id, params) do
+    # Stamp the user id into the query so the navbar can carry it to other
+    # pages and bring "Admin" back here instead of to the list (see AdminReturn).
     query_params =
       params
       |> Map.drop(["id"])
+      |> AdminReturn.stamp_user(user_id)
       |> Enum.reject(fn
         {_key, list} when is_list(list) -> list == []
         {_key, ""} -> true

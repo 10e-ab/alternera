@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.AdminLive do
   require Logger
 
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
+  alias ReactiveProxyWeb.Live.Shared.AdminReturn
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -329,8 +330,11 @@ defmodule ReactiveProxyWeb.AdminLive do
   # Private functions
 
   defp build_admin_uri(params) do
+    # This page IS the list, so landing here forgets the remembered detail page
+    # — otherwise the next click on "Admin" would drag you straight back in.
     query_parts =
       params
+      |> AdminReturn.clear()
       |> Enum.filter(fn
         {_key, list} when is_list(list) -> list != []
         {_key, ""} -> false

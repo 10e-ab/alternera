@@ -14,11 +14,14 @@
   <div class="mb-4">
     <%= if @is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
       <nav class="mb-2">
+        <%!-- Forgets this tenant, so the navbar "Admin" link doesn't drag you
+              straight back in after you explicitly asked for the list. --%>
         <.link
-          navigate={"/admin#{@query_string}"}
+          id="back-to-admin"
+          navigate={AdminReturn.list_path("tenants", @query_string)}
           class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
         >
-          ← Back to Admin
+          ← Back to Tenants
         </.link>
       </nav>
     <% end %>
