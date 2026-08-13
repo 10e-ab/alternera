@@ -430,7 +430,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   def handle_info({event, paused}, socket) when event in @pause_events do
     # Tabs report the intent as a boolean; the parent owns the anchor it freezes at.
-    paused_at = if paused, do: DateTime.utc_now(), else: nil
+    paused_at = if paused, do: FrozenWindow.anchor_now(), else: nil
     url_params = FrozenWindow.put_param(socket.assigns.url_params, paused_at)
     path = build_current_uri(url_params)
 
@@ -575,7 +575,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     current_paused = socket.assigns.paused
 
     if should_pause != current_paused do
-      paused_at = if should_pause, do: DateTime.utc_now(), else: nil
+      paused_at = if should_pause, do: FrozenWindow.anchor_now(), else: nil
       url_params = FrozenWindow.put_param(socket.assigns.url_params, paused_at)
       path = build_current_uri(url_params)
 
@@ -913,7 +913,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_event("toggle_pause", _params, socket) do
     # Stamp the anchor here rather than in handle_params: the instant the user
     # asked for is the one the view must freeze at.
-    new_paused_at = if socket.assigns.paused_at, do: nil, else: DateTime.utc_now()
+    new_paused_at = if socket.assigns.paused_at, do: nil, else: FrozenWindow.anchor_now()
 
     # Update URL with the new anchor - this will trigger handle_params which will:
     # 1. Update the paused_at/paused assigns

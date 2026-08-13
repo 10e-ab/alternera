@@ -53,6 +53,16 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindow do
   def parse(value) when is_integer(value), do: from_unix_ms(value)
   def parse(_), do: nil
 
+  @doc """
+  Stamps a new pause anchor.
+
+  Truncated to milliseconds because that is all the URL carries: an anchor kept
+  at microsecond precision would not equal the one parsed back out of the param
+  it just produced, and the resulting "changed" anchor triggers work — a reload,
+  a re-render — on a pause where conceptually nothing moved.
+  """
+  def anchor_now, do: DateTime.utc_now() |> DateTime.truncate(:millisecond)
+
   @doc "Serializes a pause anchor for the URL."
   def to_param(%DateTime{} = at), do: at |> DateTime.to_unix(:millisecond) |> Integer.to_string()
 

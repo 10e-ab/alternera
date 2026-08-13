@@ -1412,7 +1412,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       end
 
     updated_params =
-      FrozenWindow.put_param(existing_params, if(paused, do: DateTime.utc_now()))
+      FrozenWindow.put_param(existing_params, if(paused, do: FrozenWindow.anchor_now()))
 
     {:noreply, push_patch(socket, to: rules_path_with_params(updated_params), replace: true)}
   end

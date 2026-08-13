@@ -2263,7 +2263,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   # handle_params then applies the StreamBuffer pause state.
   def handle_info({:test_executions_pause_changed, paused}, socket) do
     url_params =
-      FrozenWindow.put_param(socket.assigns.url_params, if(paused, do: DateTime.utc_now()))
+      FrozenWindow.put_param(socket.assigns.url_params, if(paused, do: FrozenWindow.anchor_now()))
 
     {:noreply, push_patch(socket, to: build_current_uri(url_params), replace: true)}
   end

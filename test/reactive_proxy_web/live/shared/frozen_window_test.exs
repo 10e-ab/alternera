@@ -49,6 +49,22 @@ defmodule ReactiveProxyWeb.Live.Shared.FrozenWindowTest do
     end
   end
 
+  describe "anchor_now/0" do
+    # The URL carries milliseconds. An anchor stamped at microsecond precision
+    # would not equal the one parsed back out of the param it just produced, and
+    # that inequality reads as "the anchor changed" — work on a pause where
+    # nothing moved.
+    test "survives a round trip through the URL unchanged" do
+      anchor = FrozenWindow.anchor_now()
+
+      assert %{} |> FrozenWindow.put_param(anchor) |> FrozenWindow.parse() == anchor
+    end
+
+    test "is truncated to milliseconds" do
+      assert {_value, 3} = FrozenWindow.anchor_now().microsecond
+    end
+  end
+
   describe "paused?/1" do
     test "is driven by the anchor alone" do
       assert FrozenWindow.paused?(@at)
