@@ -8,6 +8,8 @@
   persistent_notifications={@persistent_notifications}
 >
   <div phx-hook="PageVisibility" id="page-visibility"></div>
+  <%!-- Receives the "download" events pushed by the certificates / SSL verification tabs --%>
+  <div phx-hook="Download" id="tenant-show-download-handler" style="display: none;"></div>
   <%!-- Header --%>
   <div class="mb-4">
     <%= if @is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
