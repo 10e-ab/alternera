@@ -38,6 +38,16 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificate do
   postgres do
     table "upstream_client_certificates"
     repo ReactiveProxy.Repo
+
+    custom_indexes do
+      # EVERY read of this table filters on tenant_id: the multitenancy
+      # attribute strategy injects it into all Ash reads, the JSON:API
+      # routes scope on it, and ClientIdentityStore's refresh reads one
+      # tenant at a time. `references` gives a foreign key, not an index
+      # — `upstream_ca_certificates` shipped without one and needed the
+      # follow-up 20251215194830_add_missing_foreign_key_indexes.exs.
+      index [:tenant_id]
+    end
   end
 
   json_api do

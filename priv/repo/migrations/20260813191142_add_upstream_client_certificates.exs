@@ -24,14 +24,6 @@ defmodule ReactiveProxy.Repo.Migrations.AddUpstreamClientCertificates do
       add :valid_from, :utc_datetime, null: false
       add :valid_until, :utc_datetime, null: false
 
-      add :inserted_at, :utc_datetime_usec,
-        null: false,
-        default: fragment("(now() AT TIME ZONE 'utc')")
-
-      add :updated_at, :utc_datetime_usec,
-        null: false,
-        default: fragment("(now() AT TIME ZONE 'utc')")
-
       add :tenant_id,
           references(:tenants,
             column: :id,
@@ -40,11 +32,23 @@ defmodule ReactiveProxy.Repo.Migrations.AddUpstreamClientCertificates do
             prefix: "public"
           ),
           null: false
+
+      add :inserted_at, :utc_datetime_usec,
+        null: false,
+        default: fragment("(now() AT TIME ZONE 'utc')")
+
+      add :updated_at, :utc_datetime_usec,
+        null: false,
+        default: fragment("(now() AT TIME ZONE 'utc')")
     end
+
+    create index(:upstream_client_certificates, [:tenant_id])
   end
 
   def down do
     drop constraint(:upstream_client_certificates, "upstream_client_certificates_tenant_id_fkey")
+
+    drop_if_exists index(:upstream_client_certificates, [:tenant_id])
 
     drop table(:upstream_client_certificates)
   end
