@@ -27,6 +27,12 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
 
   @test_ca_root "test/tmp/ssl"
 
+  # Each of these tasks generates a key and signs a leaf. Ten of them at once
+  # fits in Task.await_many/1's 5s default on a developer machine but not
+  # reliably on a shared CI runner, where it fails as a timeout rather than as
+  # anything about the code under test.
+  @concurrent_cert_timeout 60_000
+
   setup do
     # Per-test directory: two tests running concurrently must not share a CA
     # file, a leaf dir, or a serial file.
@@ -136,7 +142,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
           end)
         end
 
-      results = Task.await_many(tasks)
+      results = Task.await_many(tasks, @concurrent_cert_timeout)
 
       # All should succeed, and each returned leaf file should exist
       assert Enum.all?(results, fn
@@ -154,7 +160,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
           end)
         end
 
-      results = Task.await_many(tasks)
+      results = Task.await_many(tasks, @concurrent_cert_timeout)
 
       # All should succeed with same paths
       [{:ok, cert_path, key_path} | rest] = results

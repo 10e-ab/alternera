@@ -78,6 +78,7 @@
       initial_date_from={@date_from}
       initial_date_to={@date_to}
       initial_paused={@paused}
+      paused_at={@paused_at}
       paused={@paused}
       auto_paused={@auto_paused}
       pending_updates={@pending_updates}
@@ -105,6 +106,7 @@
       initial_date_from={@date_from}
       initial_date_to={@date_to}
       initial_paused={@paused}
+      paused_at={@paused_at}
       pending_updates={@pending_updates}
     />
 
@@ -121,6 +123,7 @@
       initial_time_range={@time_range}
       initial_date_from={@date_from}
       initial_date_to={@date_to}
+      paused_at={@paused_at}
       initial_timeline_graph={@metric_timeline_graph}
     />
 
@@ -143,6 +146,7 @@
       initial_date_from={@date_from}
       initial_date_to={@date_to}
       initial_paused={@paused}
+      paused_at={@paused_at}
       initial_expanded={Map.get(@url_params, "websocket_expanded", "")}
       pending_updates={@pending_updates}
     />
@@ -161,6 +165,7 @@
       initial_date_from={@date_from}
       initial_date_to={@date_to}
       initial_paused={@paused}
+      paused_at={@paused_at}
       initial_expanded={Map.get(@url_params, "websocket_messages_expanded", "")}
       pending_updates={@pending_updates}
       auto_pause_enabled={@auto_pause_enabled}
@@ -188,6 +193,7 @@
       initial_date_from={@date_from}
       initial_date_to={@date_to}
       initial_paused={@paused}
+      paused_at={@paused_at}
       initial_expanded={Map.get(@url_params, "ssl_errors_expanded", "")}
       pending_updates={@pending_updates}
     />
@@ -206,6 +212,7 @@
       initial_date_from={@date_from}
       initial_date_to={@date_to}
       initial_paused={@paused}
+      paused_at={@paused_at}
       initial_connection_id={Map.get(@url_params, "connection_id", "")}
       initial_subtab={Map.get(@url_params, "connection_subtab", "inbound")}
       conn_type={Map.get(@url_params, "conn_type", "")}

@@ -20,6 +20,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
+  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.SafeParams
 
@@ -44,6 +45,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:sort_direction, :desc)
      |> assign(:last_refresh, System.system_time(:second))
      |> assign(:time_now, DateTime.utc_now())
+     |> assign(:paused_at, nil)
      # Time range filter
      |> assign(:time_range, 60)
      |> assign(:time_range_minutes, 60)
@@ -147,7 +149,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   @impl true
-  def update(%{refresh: true}, socket) do
+  def update(%{refresh: true} = assigns, socket) do
+    # The parent sends the current anchor with the refresh; on resume it is
+    # already nil there while this component's own copy still says paused.
+    socket = assign(socket, :paused_at, assigns[:paused_at])
+
     socket =
       socket
       |> load_pool_data()
@@ -223,6 +229,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
           |> assign(:current_user, assigns.current_user)
           |> assign(:timezone, assigns[:timezone] || "UTC")
           |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
+          |> assign(:paused_at, assigns[:paused_at])
           |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
         else
           s
@@ -1044,7 +1051,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     end
   end
 
+  # While paused the timeline ends at the pause anchor, so reopening the tab
+  # redraws the same window instead of scrolling on to fresh snapshots.
   defp get_timeline_date_range(socket) do
+    paused_at = socket.assigns[:paused_at]
+
     case socket.assigns.time_range do
       :custom ->
         DatetimeHelpers.calculate_date_range(
@@ -1055,16 +1066,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         )
         |> case do
           {%DateTime{} = from, %DateTime{} = to} ->
-            {from, to}
+            FrozenWindow.cap_range({from, to}, paused_at)
 
           _ ->
-            to = DateTime.utc_now()
-            {DateTime.add(to, -60, :minute), to}
+            FrozenWindow.relative_range(60, paused_at)
         end
 
       _ ->
-        to = DateTime.utc_now()
-        {DateTime.add(to, -socket.assigns.time_range_minutes, :minute), to}
+        FrozenWindow.relative_range(socket.assigns.time_range_minutes, paused_at)
     end
   end
 

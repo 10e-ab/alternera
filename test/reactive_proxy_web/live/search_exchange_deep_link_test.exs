@@ -93,7 +93,7 @@ defmodule ReactiveProxyWeb.SearchExchangeDeepLinkTest do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, url)
 
-      assert render(view) =~ "translate/v2/languages"
+      assert_search_lands_on(view, "translate/v2/languages")
     end
 
     test "a bare exchange_id link still lands on results", %{
@@ -106,7 +106,7 @@ defmodule ReactiveProxyWeb.SearchExchangeDeepLinkTest do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/search?exchange_id=#{exchange.id}")
 
-      assert render(view) =~ "translate/v2/languages"
+      assert_search_lands_on(view, "translate/v2/languages")
     end
 
     test "a plain visit still waits for the user to press Search", %{
@@ -156,6 +156,13 @@ defmodule ReactiveProxyWeb.SearchExchangeDeepLinkTest do
 
     {t1, t2} = String.split_at(hex, 8)
     "#{t1}-#{t2}-7000-8000-000000000000"
+  end
+
+  # The search runs in chunks driven by messages to the LiveView, so results
+  # land a beat after mount — asserting on the first render races the first
+  # chunk under load.
+  defp assert_search_lands_on(view, needle) do
+    assert_eventually(fn -> assert render(view) =~ needle end)
   end
 
   defp selected_time_range(view) do

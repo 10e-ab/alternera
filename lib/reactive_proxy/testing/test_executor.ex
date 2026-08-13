@@ -706,28 +706,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         {:ok, Map.get(test, :response_binary_body) || ""}
 
       :file ->
-        path = Map.get(test, :response_body_file_path)
-
-        cond do
-          is_nil(path) ->
-            {:ok, ""}
-
-          # The column is writable over the API, so re-check containment here:
-          # this value is about to be streamed verbatim to the client.
-          not BodyStorage.within_storage_root?(path) ->
-            Logger.error(
-              "[TestExecutor] Test #{Map.get(test, :id)} references a body file outside the " <>
-                "storage root, refusing to serve it: #{path}"
-            )
-
-            {:ok, ""}
-
-          true ->
-            # Return stream indicator for file-backed bodies
-            # The proxy will stream the file in chunks instead of loading it all into memory
-            size = Map.get(test, :response_body_size) || get_file_size(path)
-            {:ok, {:stream_file, path, size}}
-        end
+        file_backed_body(test)
 
       nil ->
         # No storage type stamped. A streaming/bridge-recorded exchange stores
@@ -740,6 +719,31 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       _ ->
         Logger.warning("Unknown storage type: #{inspect(Map.get(test, :response_storage_type))}")
         {:ok, inline_body_fallback(test)}
+    end
+  end
+
+  # File-backed bodies are handed back as a stream indicator so the proxy can
+  # send them in chunks instead of loading the whole file into memory.
+  defp file_backed_body(test) do
+    path = Map.get(test, :response_body_file_path)
+
+    cond do
+      is_nil(path) ->
+        {:ok, ""}
+
+      # The column is writable over the API, so re-check containment here:
+      # this value is about to be streamed verbatim to the client.
+      not BodyStorage.within_storage_root?(path) ->
+        Logger.error(
+          "[TestExecutor] Test #{Map.get(test, :id)} references a body file outside the " <>
+            "storage root, refusing to serve it: #{path}"
+        )
+
+        {:ok, ""}
+
+      true ->
+        size = Map.get(test, :response_body_size) || get_file_size(path)
+        {:ok, {:stream_file, path, size}}
     end
   end
 

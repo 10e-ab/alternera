@@ -14,6 +14,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
+  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.{DatetimeHelpers, FormatHelpers}
   alias ReactiveProxyWeb.Tests.AssertionHelpers
@@ -38,6 +39,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
      |> assign(:per_page, @page_size)
      |> assign(:total_pages, 0)
      |> assign(:paused, false)
+     |> assign(:paused_at, nil)
      |> assign(:pending_updates, 0)
      |> assign(:new_executions_count, 0)
      |> assign(:expanded_rows, MapSet.new())
@@ -71,20 +73,28 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   # Pause state pushed down from the parent when the shared `paused` URL param
   # changes (e.g. back/forward navigation). Idempotent — toggle_pause already
   # applied the flip locally for the common button-click case.
-  def update(%{set_paused: paused}, socket) do
-    cond do
-      paused == socket.assigns.paused ->
-        {:ok, socket}
+  def update(%{set_paused: paused} = assigns, socket) do
+    previous_anchor = socket.assigns[:paused_at]
+    new_anchor = assigns[:paused_at]
+    was_paused = socket.assigns.paused
 
-      paused ->
-        {:ok, assign(socket, :paused, true)}
+    socket =
+      socket
+      |> assign(:paused_at, new_anchor)
+      |> assign(:paused, paused)
+
+    cond do
+      # Resumed: the ceiling is gone, so re-read to reveal what arrived frozen
+      was_paused and not paused ->
+        {:ok, socket |> assign(:pending_updates, 0) |> load_executions()}
+
+      # Moved to a different frozen window (a shared link, or history): the
+      # rows on screen belong to the anchor we just left
+      paused and was_paused and new_anchor != previous_anchor ->
+        {:ok, load_executions(socket)}
 
       true ->
-        {:ok,
-         socket
-         |> assign(:paused, false)
-         |> assign(:pending_updates, 0)
-         |> load_executions()}
+        {:ok, socket}
     end
   end
 
@@ -153,6 +163,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
           socket
           |> assign(:initialized, true)
           |> assign(:paused, assigns[:initial_paused] || false)
+          |> assign(:paused_at, assigns[:paused_at])
           |> apply_url_params(assigns[:url_params] || %{})
 
         if map_size(socket.assigns.filter_errors) == 0 do
@@ -402,22 +413,22 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     Ash.Query.filter(query, id >= ^from_id and id <= ^to_id)
   end
 
+  # While paused `now` is the pause anchor, pinning both ends of the window so a
+  # reload of the frozen view returns the same executions.
   defp calculate_date_range(socket, timezone) do
+    paused_at = socket.assigns[:paused_at]
+
     case socket.assigns.time_range do
       :custom ->
         from = DatetimeHelpers.parse_datetime(socket.assigns.date_from, timezone)
         to = DatetimeHelpers.parse_datetime(socket.assigns.date_to, timezone)
-        {from, to}
+        FrozenWindow.cap_range({from, to}, paused_at)
 
       minutes when is_integer(minutes) ->
-        now = DateTime.utc_now()
-        from_date = DateTime.add(now, -minutes, :minute)
-        {from_date, now}
+        FrozenWindow.relative_range(minutes, paused_at)
 
       _ ->
-        now = DateTime.utc_now()
-        from_date = DateTime.add(now, -60, :minute)
-        {from_date, now}
+        FrozenWindow.relative_range(60, paused_at)
     end
   end
 
