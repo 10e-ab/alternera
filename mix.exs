@@ -167,7 +167,16 @@ defmodule ReactiveProxy.MixProject do
         "esbuild reactive_proxy --minify",
         "phx.digest"
       ],
-      precommit: ["compile --warnings-as-errors", "deps.unlock --unused", "format", "test"],
+      # `credo --strict` runs BEFORE `test`: CI gates on it, it takes ~11s
+      # against the full suite's ~35s, and every finding it reports is a
+      # push-then-fail round trip when discovered on CI instead of here.
+      precommit: [
+        "compile --warnings-as-errors",
+        "deps.unlock --unused",
+        "format",
+        "credo --strict",
+        "test"
+      ],
       "test.system": [
         "cmd bash system_test/support/setup_test_network.sh",
         "cmd elixir scripts/run_integration_tests.exs"
