@@ -371,7 +371,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
   # one — the difference the browser's back button actually depends on, and
   # which assert_patch/1 discards.
   defp patch_kind(view) do
-    assert_receive {_ref, {:patch, _topic, %{kind: kind}}}, 200
+    # No explicit timeout: inherit :assert_receive_timeout with the rest of the
+    # suite, so this one call site does not keep its own tighter budget.
+    assert_receive {_ref, {:patch, _topic, %{kind: kind}}}
     # Keep the proxy's view of the current path in step with what we consumed.
     _ = render(view)
     to_string(kind)

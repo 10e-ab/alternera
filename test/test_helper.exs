@@ -2,7 +2,17 @@
 # Run with: mix test --include integration
 # For integration tests, use the standalone script: elixir scripts/run_integration_tests.exs
 # :network tests make real network calls and are slow
-ExUnit.configure(exclude: [:integration, :network])
+#
+# assert_receive_timeout also governs Phoenix.LiveViewTest's assert_patch/1 and
+# assert_redirect/1, which read it rather than carrying their own default. All
+# ~90 of those call sites in this suite use the bare one-arg form, so ExUnit's
+# stock 100ms applied to every one of them. Since the suite went broadly async
+# (c8215f0d, ~30 modules), that budget is regularly missed under scheduling
+# pressure, and a patch that simply arrived late reads as one that never came.
+# The timeout is an upper bound rather than a delay — the assertion still
+# returns the moment the message lands — so a longer one costs nothing on a
+# healthy run.
+ExUnit.configure(exclude: [:integration, :network], assert_receive_timeout: 500)
 
 ExUnit.start()
 
