@@ -90,8 +90,21 @@ defmodule ReactiveProxy.SSL.ClientKeyDecryptor do
   # PKCS#8 decode can hand back the PrivateKeyInfo wrapper; unwrap to the
   # concrete key record so the stored plaintext PEM is the same shape
   # regardless of which encoding the user brought.
+  #
+  # NOTE: `pem_entry_decode/1` takes an UNDECODED pem ENTRY tuple
+  # (`{type, der, cipher_info}`), not a decoded record — handing it a
+  # `:PrivateKeyInfo` record raises FunctionClauseError (verified on
+  # OTP 29), which the caller's rescue would misreport as
+  # `:unsupported_key_encryption`, i.e. silently rejecting a supported
+  # key. Re-encode to DER and go through the entry-tuple form instead.
+  # On OTP 29 this branch is unreachable (decode already yields
+  # `:RSAPrivateKey`/`:ECPrivateKey`); it exists for other/older builds,
+  # so it must degrade rather than raise.
   defp unwrap_pkcs8(decoded) when elem(decoded, 0) == :PrivateKeyInfo do
-    :public_key.pem_entry_decode(decoded)
+    der = :public_key.der_encode(:PrivateKeyInfo, decoded)
+    :public_key.pem_entry_decode({:PrivateKeyInfo, der, :not_encrypted})
+  rescue
+    _error -> decoded
   end
 
   defp unwrap_pkcs8(decoded), do: decoded

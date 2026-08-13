@@ -145,6 +145,32 @@ defmodule ReactiveProxy.Test.MtlsFixtures do
   end
 
   @doc """
+  A NOT-YET-VALID client cert + key (PEM) — `notBefore` 30 days out — for
+  `certificate_not_yet_valid` upload-validation coverage. Lazily built and
+  cached. Shape: `%{cert_pem: pem, key_pem: pem}`.
+  """
+  def not_yet_valid_client do
+    lazy_cached(:not_yet_valid_client, fn ->
+      today = Date.utc_today()
+      validity = {Date.to_erl(Date.add(today, 30)), Date.to_erl(Date.add(today, 60))}
+
+      suite =
+        :public_key.pkix_test_data(%{
+          root: [@rsa],
+          peer: [@rsa, {:validity, validity}]
+        })
+
+      {key_type, key_der} = suite[:key]
+      key_entity = :public_key.der_decode(key_type, key_der)
+
+      %{
+        cert_pem: cert_pem(suite[:cert]),
+        key_pem: :public_key.pem_encode([:public_key.pem_entry_encode(key_type, key_entity)])
+      }
+    end)
+  end
+
+  @doc """
   A client identity with TWO intermediates (`Root → Int1 → Int0 → leaf`),
   for chain-order-normalization coverage — with a single intermediate
   there is no order to get wrong. Lazily built and cached. Shape:

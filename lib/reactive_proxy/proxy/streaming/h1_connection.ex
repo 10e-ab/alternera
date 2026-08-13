@@ -886,14 +886,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     ]
 
     case tenant_tls_opts(tenant_id, host) do
-      {:ok, tenant_opts, actual_fp} when actual_fp != expected_fp ->
+      {:ok, _tenant_opts, actual_fp} when actual_fp != expected_fp ->
         # The identity the store selects NOW differs from the one this
         # pool's key was computed from (config changed between acquire and
         # dial). Connecting would file a connection under the wrong key —
         # the exact interchange FR-010 forbids. Fail; the next request
         # re-selects and lands on the right pool.
-        _ = tenant_opts
-
         Logger.warning(
           "[H1Connection] client identity for #{host} changed between pool acquire " <>
             "and dial (expected #{inspect(expected_fp)}, now #{inspect(actual_fp)}) — " <>
@@ -902,9 +900,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
         {:error, {:client_identity_changed, expected_fp, actual_fp}}
 
-      {:ok, tenant_opts, actual_fp} ->
+      {:ok, tenant_opts, _actual_fp} ->
         opts = base_opts ++ tenant_opts ++ explicit_tls_opts
-        _ = actual_fp
 
         # Two-phase connect (TCP, then TLS upgrade) so the TCP connect time
         # is measured separately from TLS negotiation for the outbound row's
@@ -1051,18 +1048,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
-  # A TLS 1.2 upstream (or an eager 1.3 stack) can reject the client cert
-  # AT :ssl.connect time — classify it the same way the drain does so the
-  # failure is attributable regardless of protocol version (FR-012).
-  defp classify_tls_connect_error({:tls_alert, _} = reason, host, fp) when not is_nil(fp) do
-    Logger.warning(
-      "[H1Connection] upstream #{host} rejected client certificate #{fp} " <>
-        "during handshake (#{inspect(reason)})"
-    )
-
-    {:error, {:client_cert_rejected, host, fp}}
-  end
-
   # No identity to present, and the server rejected the handshake with the
   # (TLS 1.3, unambiguous) "you must send a client certificate" alert:
   # attributable as a configuration gap, not a generic connect failure.
@@ -1071,8 +1056,64 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     {:error, {:client_cert_required, host}}
   end
 
+  # A TLS 1.2 upstream (or an eager 1.3 stack) can reject the client cert AT
+  # :ssl.connect time — classify it the same way the drain does so the
+  # failure is attributable regardless of protocol version (FR-012). Only
+  # alerts the SERVER sent us about a certificate qualify; see
+  # `client_cert_rejection_alert?/1`.
+  defp classify_tls_connect_error({:tls_alert, _} = reason, host, fp) when not is_nil(fp) do
+    if client_cert_rejection_alert?(reason) do
+      Logger.warning(
+        "[H1Connection] upstream #{host} rejected client certificate #{fp} " <>
+          "during handshake (#{inspect(reason)})"
+      )
+
+      {:error, {:client_cert_rejected, host, fp}}
+    else
+      {:error, {:tls_connect_failed, reason}}
+    end
+  end
+
   defp classify_tls_connect_error(reason, _host, _fp),
     do: {:error, {:tls_connect_failed, reason}}
+
+  @doc false
+  # Does this alert mean "the PEER rejected our client certificate", as
+  # opposed to "WE rejected the peer's server certificate"?
+  #
+  # Both directions surface as `{:tls_alert, {description, message}}` and
+  # share descriptions (`certificate_expired`, `unknown_ca`, … apply to
+  # either side's certificate), so the description alone cannot attribute
+  # the failure — blaming the client cert for a failed verification of the
+  # UPSTREAM's cert misdirects whoever debugs the resulting 502.
+  #
+  # OTP's own alert text carries the direction: an alert we RECEIVED reads
+  # "received SERVER ALERT", one we generated reads "generated CLIENT
+  # ALERT". Require both a received-from-server alert AND a
+  # certificate-related description.
+  def client_cert_rejection_alert?({:tls_alert, {description, message}}) do
+    description in [
+      :certificate_required,
+      :bad_certificate,
+      :unsupported_certificate,
+      :certificate_revoked,
+      :certificate_expired,
+      :certificate_unknown,
+      :unknown_ca,
+      :access_denied,
+      :decrypt_error
+    ] and received_from_server?(message)
+  end
+
+  def client_cert_rejection_alert?(_reason), do: false
+
+  defp received_from_server?(message) when is_list(message),
+    do: message |> to_string() |> received_from_server?()
+
+  defp received_from_server?(message) when is_binary(message),
+    do: String.contains?(message, "received SERVER ALERT")
+
+  defp received_from_server?(_message), do: false
 
   defp log_client_cert_required(host, reason) do
     Logger.warning(

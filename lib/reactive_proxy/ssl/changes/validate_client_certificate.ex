@@ -37,6 +37,7 @@ defmodule ReactiveProxy.SSL.Changes.ValidateClientCertificate do
   alias ReactiveProxy.SSL.Errors.{
     BrokenChain,
     CertificateExpired,
+    CertificateNotYetValid,
     InvalidHostPattern,
     InvalidPem,
     KeyMismatch,
@@ -61,6 +62,7 @@ defmodule ReactiveProxy.SSL.Changes.ValidateClientCertificate do
          :ok <- Validation.match_key(otp_cert, decrypted_key_pem),
          {:ok, valid_from, valid_until} <- Validation.validity_window(otp_cert),
          :ok <- Validation.ensure_not_expired(valid_until),
+         :ok <- Validation.ensure_already_valid(valid_from),
          {:ok, normalized_chain_ders} <- Validation.normalize_chain(leaf_der, chain_ders),
          :ok <- Validation.validate_host_patterns(host_patterns) do
       changeset
@@ -101,6 +103,10 @@ defmodule ReactiveProxy.SSL.Changes.ValidateClientCertificate do
   defp error_for(:unsupported_key_encryption), do: UnsupportedKeyEncryption.exception([])
   defp error_for(:key_mismatch), do: KeyMismatch.exception([])
   defp error_for(:certificate_expired), do: CertificateExpired.exception([])
+
+  defp error_for({:certificate_not_yet_valid, valid_from}),
+    do: CertificateNotYetValid.exception(valid_from: valid_from)
+
   defp error_for(:broken_chain), do: BrokenChain.exception([])
   defp error_for(:invalid_host_pattern), do: InvalidHostPattern.exception([])
 end

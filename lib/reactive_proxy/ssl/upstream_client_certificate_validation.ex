@@ -284,6 +284,22 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateValidation do
     end
   end
 
+  @doc """
+  Refuse a leaf whose `notBefore` is still in the future. A stored identity
+  is immediately selectable, so a pre-staged certificate would be presented
+  and rejected by the upstream at REQUEST time (surfacing as a confusing
+  `client_cert_rejected`) rather than failing clearly at upload.
+  """
+  @spec ensure_already_valid(DateTime.t()) ::
+          :ok | {:error, {:certificate_not_yet_valid, DateTime.t()}}
+  def ensure_already_valid(valid_from) do
+    if DateTime.compare(valid_from, DateTime.utc_now()) == :gt do
+      {:error, {:certificate_not_yet_valid, valid_from}}
+    else
+      :ok
+    end
+  end
+
   defp asn1_time_to_datetime({:utcTime, chars}) do
     case parse_utc_time_digits(to_string(chars)) do
       {:ok, yy, mo, dd, hh, mi, ss} ->

@@ -28,6 +28,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AlpnCache do
 
   use GenServer
 
+  require Logger
+
   @table :h2_alpn_negative_cache
   @default_ttl_ms 60_000
   @sweep_interval_ms 60_000
@@ -58,7 +60,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AlpnCache do
     end
   rescue
     # Table briefly absent (owner restarting) — fail open, dial for real.
-    ArgumentError -> :miss
+    ArgumentError ->
+      Logger.warning(
+        "[H2AlpnCache] lookup skipped: ETS table #{inspect(@table)} unavailable " <>
+          "(owner restarting) — dialing without the negative cache"
+      )
+
+      :miss
   end
 
   @doc "Record that `key`'s upstream refused h2 for `reason`, for one TTL."
@@ -68,7 +76,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AlpnCache do
     :ets.insert(@table, {key, reason, expires_at})
     :ok
   rescue
-    ArgumentError -> :ok
+    ArgumentError ->
+      Logger.warning(
+        "[H2AlpnCache] could not record no-h2 for #{inspect(key)}: ETS table " <>
+          "#{inspect(@table)} unavailable (owner restarting) — the next dial " <>
+          "re-discovers ALPN"
+      )
+
+      :ok
   end
 
   @doc """
@@ -88,7 +103,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AlpnCache do
     :ets.delete_all_objects(@table)
     :ok
   rescue
-    ArgumentError -> :ok
+    ArgumentError ->
+      Logger.warning(
+        "[H2AlpnCache] clear skipped: ETS table #{inspect(@table)} unavailable " <>
+          "(owner restarting) — it starts empty anyway"
+      )
+
+      :ok
   end
 
   defp ttl_ms do

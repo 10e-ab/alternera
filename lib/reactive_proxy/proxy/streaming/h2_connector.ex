@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.SsrfProtection
+  alias ReactiveProxy.Proxy.Streaming.H1Connection
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
   alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
   alias ReactiveProxy.SSL.CertificateVerifier
@@ -311,13 +312,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   # Feature 028: attributable classification of client-certificate
   # rejection (FR-012). TLS 1.2 (and eager 1.3 stacks) reject at
   # :ssl.connect; TLS 1.3 typically rejects during the SETTINGS exchange.
+  # Only alerts the SERVER sent us ABOUT A CERTIFICATE are attributable to
+  # our client identity — a locally generated alert (e.g. our verification
+  # of the upstream's own cert failing with certificate_expired/unknown_ca)
+  # shares the same descriptions and must NOT be blamed on the client cert.
+  # See `H1Connection.client_cert_rejection_alert?/1`.
   defp classify_connect_error({:tls_alert, _} = reason, host, fp) when not is_nil(fp) do
-    Logger.warning(
-      "[H2Connector] upstream #{host} rejected client certificate #{fp} " <>
-        "during handshake (#{inspect(reason)})"
-    )
+    if H1Connection.client_cert_rejection_alert?(reason) do
+      Logger.warning(
+        "[H2Connector] upstream #{host} rejected client certificate #{fp} " <>
+          "during handshake (#{inspect(reason)})"
+      )
 
-    {:error, {:client_cert_rejected, host, fp}}
+      {:error, {:client_cert_rejected, host, fp}}
+    else
+      {:error, reason}
+    end
   end
 
   # No identity to present, and the server rejected the handshake with the
@@ -372,10 +382,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   # Alert/close shapes an mTLS rejection takes during the preface/SETTINGS
   # exchange. Anything else (timeout, protocol errors, ALPN mismatch) is a
   # genuine H2 problem and keeps its own classification.
+  #
+  # A bare close counts: on a BRAND-NEW connection, before any request, the
+  # TLS 1.3 rejection frequently arrives as a close with the alert already
+  # consumed. Alerts must additionally be certificate-related AND
+  # server-sent — our own verification failure of the upstream's cert
+  # shares alert descriptions and is not the client identity's fault.
   defp settings_error_from_rejection?(:closed), do: true
-  defp settings_error_from_rejection?({:tls_alert, _}), do: true
   defp settings_error_from_rejection?({:recv_error, :closed}), do: true
-  defp settings_error_from_rejection?({:recv_error, {:tls_alert, _}}), do: true
+
+  defp settings_error_from_rejection?({:tls_alert, _} = alert),
+    do: H1Connection.client_cert_rejection_alert?(alert)
+
+  defp settings_error_from_rejection?({:recv_error, {:tls_alert, _} = alert}),
+    do: H1Connection.client_cert_rejection_alert?(alert)
+
   defp settings_error_from_rejection?(_), do: false
 
   # TCP_NODELAY is mandatory for HTTP/2: the protocol relies on prompt

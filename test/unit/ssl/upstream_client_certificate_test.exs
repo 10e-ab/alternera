@@ -19,6 +19,7 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateTest do
   alias ReactiveProxy.SSL.Errors.{
     BrokenChain,
     CertificateExpired,
+    CertificateNotYetValid,
     InvalidHostPattern,
     InvalidPem,
     KeyMismatch,
@@ -267,6 +268,18 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateTest do
       valid_params(ctx.fx, %{cert_pem: expired.cert_pem, chain_pem: nil, key_pem: expired.key_pem})
       |> create_cert(ctx)
       |> assert_error(CertificateExpired)
+    end
+
+    test "not-yet-valid leaf → CertificateNotYetValid", ctx do
+      # A cert pre-staged with a future notBefore must be refused at UPLOAD:
+      # otherwise it becomes immediately selectable and every dial to a
+      # matching host fails at request time with a confusing
+      # client_cert_rejected instead of a clear validation error.
+      future = MtlsFixtures.not_yet_valid_client()
+
+      valid_params(ctx.fx, %{cert_pem: future.cert_pem, chain_pem: nil, key_pem: future.key_pem})
+      |> create_cert(ctx)
+      |> assert_error(CertificateNotYetValid)
     end
 
     test "chain that cannot be linked to the leaf → BrokenChain", ctx do
