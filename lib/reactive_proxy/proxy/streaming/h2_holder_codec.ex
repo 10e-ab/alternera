@@ -3406,6 +3406,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           started_mono: arrived_mono
         )
 
+      # Show the request in the monitor now that the stream is open, instead of
+      # only when the response completes. `release_stream/3`'s `Recording.emit`
+      # replaces this row under the same `record_id`.
+      Recording.emit_pending(rec, pending_recording_ctx(state))
+
       streams =
         Map.put(state.streams, inbound_sid, %{
           handle: handle,
@@ -3742,6 +3747,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             started_at: arrived_at,
             started_mono: arrived_mono
           )
+
+        # Pending monitor row, same as the non-bridged arm above.
+        Recording.emit_pending(rec, pending_recording_ctx(state))
 
         entry = %{
           handle: nil,
@@ -5251,6 +5259,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       nil -> ctx
       info -> Map.put(ctx, :spy_test_info, info)
     end
+  end
+
+  # Minimal ctx for the pending-row broadcast, emitted the moment a stream's
+  # accumulator exists — long before the response and thus before the full emit
+  # ctx above could be built. Carries only what identifies and routes the row,
+  # plus the recording opt-out and reverse-direction marker.
+  defp pending_recording_ctx(state) do
+    put_reverse_recording_ctx(
+      %{
+        tenant_id: state.tenant_id,
+        client_ip: state.client_ip,
+        client_protocol: "HTTP/2",
+        record_exchange: record_exchange?(state)
+      },
+      state
+    )
   end
 
   # An internal-token replay can opt out of being recorded as a new exchange.

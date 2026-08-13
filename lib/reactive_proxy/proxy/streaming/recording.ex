@@ -19,6 +19,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
       acc = Recording.start_stream(request_headers: decoded_request_headers)
 
+      # show the request in the monitor NOW, before the response exists
+      :ok = Recording.emit_pending(acc, ctx)
+
       # request body bytes from inbound DATA frames (or trailers)
       acc = Recording.capture_request_data(acc, payload)
       acc = Recording.append_request_headers(acc, trailing_decoded)
@@ -59,6 +62,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.StreamBuffer
+  alias ReactiveProxy.StreamTypes
 
   defmodule Accumulator do
     @moduledoc false
@@ -574,6 +579,101 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       url: config.url || acc.request_url,
       content_type: content_type
     )
+  end
+
+  @doc """
+  Broadcast a PENDING row for this exchange: the monitor's HTTP tab shows it
+  the moment the request is known and replaces it in place when `emit/2`
+  records the completed exchange.
+
+  This is the streaming path's equivalent of
+  `HttpExchangeRecorder.broadcast_request/5`, whose only surviving callers are
+  CONNECT's two failure branches. Without it a monitor row appears only once
+  the response has finished, so a slow — or hanging — request is invisible for
+  exactly as long as an operator most wants to see it.
+
+  Nothing is written to the database. The row lives only in the LiveView
+  stream, keyed on `acc.record_id`, until `emit/2` supersedes it. Callers MUST
+  therefore pass an accumulator whose `record_id` is already allocated and
+  stable for the request: a repeat broadcast of the same id (a pool retry
+  re-running `start_stream`) then updates the same row instead of stranding a
+  duplicate that nothing will ever complete.
+
+  Gated like `emit/2` — no tenant, `record_exchange: false`, a manual recording
+  pause or an exhausted rate-limit window all skip the broadcast, so a paused
+  tenant never accumulates pending rows whose exchange is dropped at emit
+  time. The gate is evaluated WITHOUT incrementing the rate-limit counters
+  (`RateLimitChecker.http_recording_admitted?/1`); `emit/2` owns the increment.
+  """
+  @spec emit_pending(Accumulator.t(), ctx()) :: :ok
+  def emit_pending(%Accumulator{record_id: nil}, _ctx), do: :ok
+  def emit_pending(%Accumulator{}, %{tenant_id: nil}), do: :ok
+  def emit_pending(%Accumulator{}, %{record_exchange: false}), do: :ok
+
+  def emit_pending(%Accumulator{} = acc, ctx) when is_map(ctx) do
+    if RateLimitChecker.http_recording_admitted?(ctx.tenant_id) do
+      do_emit_pending(acc, ctx)
+    end
+
+    :ok
+  rescue
+    e ->
+      Logger.error(
+        "[Streaming.Recording] failed to broadcast pending request: #{inspect(e)}",
+        exch_id: acc.record_id
+      )
+
+      :ok
+  catch
+    :exit, reason ->
+      Logger.error(
+        "[Streaming.Recording] exit while broadcasting pending request: #{inspect(reason)}",
+        exch_id: acc.record_id
+      )
+
+      :ok
+  end
+
+  defp do_emit_pending(acc, ctx) do
+    %{
+      method: method,
+      scheme: scheme,
+      authority: authority,
+      clean_path: clean_path,
+      query_params: query_params,
+      regular: regular
+    } = split_request_headers(acc.request_headers)
+
+    tenant_id_str = StreamTypes.normalize_tenant_id(ctx.tenant_id)
+
+    # Field-for-field what `ProxyMonitorLive.HttpTab.build_pending_exchange/1`
+    # reads off the broadcast. Redacted with the same calls `do_emit/2` uses so
+    # the pending row can never show a header or query param the completed row
+    # would mask.
+    pending = %{
+      id: acc.record_id,
+      method: method,
+      url: acc.request_url || build_url(scheme, authority, clean_path),
+      requested_at: acc.started_at,
+      client_ip: Map.get(ctx, :client_ip),
+      client_protocol: Map.get(ctx, :client_protocol, "HTTP/2"),
+      tenant_id: tenant_id_str,
+      request_headers: regular |> headers_to_map() |> DataRedactor.redact_headers(ctx.tenant_id),
+      query_params: DataRedactor.redact_query_params(query_params, ctx.tenant_id),
+      # No body yet — broadcasting before the upload is read is the whole
+      # point. A monitor body filter therefore can't match a pending row; the
+      # completed row, which carries the body, is what satisfies it.
+      request_body_preview: nil,
+      direction: Map.get(ctx, :direction, :forward)
+    }
+
+    StreamBuffer.add_message(
+      StreamTypes.http_exchanges(tenant_id_str),
+      {:new_request, pending},
+      %{tenant_id: tenant_id_str}
+    )
+
+    :ok
   end
 
   @doc """

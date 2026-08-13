@@ -801,7 +801,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # (`test_executions.http_exchange_id`). On a mock match the SAME id becomes
     # the recording record_id (see `start_mock_recording/2`); for spy/no-match
     # it is unused. Mirrors `H2HolderCodec.run_test_executor/4`.
-    exchange_record_id = Uniq.UUID.uuid7()
+    #
+    # Reuses the request's id from `read_request_head/1` so a mocked request
+    # keeps the identity its pending monitor row was broadcast under.
+    exchange_record_id = exchange_record_id(parsed)
 
     rule_request =
       state
@@ -1108,7 +1111,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       started_mono: Map.get(parsed, :arrived_mono),
       # Reuse the id pre-generated before TestExecutor ran (when present) so
       # the mock's test_executions row links to this exchange.
-      record_id: Map.get(parsed, :mock_exchange_record_id) || Uniq.UUID.uuid7(),
+      record_id: Map.get(parsed, :mock_exchange_record_id) || exchange_record_id(parsed),
       url: url,
       on_overflow: overflow_strategy_for(state.tenant_id, url),
       threshold: BodyStorage.inline_threshold(),
@@ -1962,6 +1965,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
               parsed
               |> Map.put(:arrived_at, DateTime.utc_now())
               |> Map.put(:arrived_mono, System.monotonic_time(:microsecond))
+              # One exchange id per inbound request, minted here rather than
+              # inside `start_recording/2`. The pool retries a transaction by
+              # re-running `do_proxy_exchange/3` (and with it `start_recording`)
+              # against a fresh worker; a per-call id would broadcast a second
+              # pending row and strand the first one, since only the last
+              # attempt ever emits a completed exchange.
+              |> Map.put(:exchange_record_id, Uniq.UUID.uuid7())
 
             {:ok, parsed, %{state | recv_buffer: rest}}
 
@@ -3116,6 +3126,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # row with `protocol_version = HTTP/2`.
     rec_acc = start_recording(state, parsed)
 
+    # Same pending row as the plain H1 path — a bridged exchange is if anything
+    # longer-lived, so it benefits more.
+    Recording.emit_pending(rec_acc, pending_recording_ctx(state, parsed))
+
     case H1ToH2Translator.start(
            state.inbound_socket,
            request_line,
@@ -4110,6 +4124,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp do_proxy_exchange(state, conn, parsed) do
     acc = start_recording(state, parsed)
 
+    # Put the row on the monitor before a single byte goes upstream — the
+    # completed exchange replaces it under the same id. A retry re-enters here
+    # and re-broadcasts that same id, which updates the row rather than adding
+    # a second one (see `read_request_head/1`).
+    Recording.emit_pending(acc, pending_recording_ctx(state, parsed))
+
     # Feature 026 (T023): reverse-mode Host rewrite + X-Forwarded-*
     # injection, applied to the wire bytes at the last moment before the
     # upstream send. Pure function of (state, parsed) — the `{:retry, _}`
@@ -4352,7 +4372,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       end
 
     # Pre-generated exchange id — see `maybe_serve_url_header_mock/2` for why.
-    exchange_record_id = Uniq.UUID.uuid7()
+    exchange_record_id = exchange_record_id(parsed)
 
     rule_request =
       state
@@ -4929,12 +4949,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # to start.
       started_at: Map.get(parsed, :arrived_at),
       started_mono: Map.get(parsed, :arrived_mono),
-      record_id: Uniq.UUID.uuid7(),
+      record_id: exchange_record_id(parsed),
       url: url,
       on_overflow: overflow_strategy_for(state.tenant_id, url),
       threshold: BodyStorage.inline_threshold(),
       tenant_id: state.tenant_id,
       request_content_type: request_content_type
+    )
+  end
+
+  # The exchange id `read_request_head/1` minted for this request. Falls back
+  # to a fresh id for the handful of callers that synthesize a `parsed` map
+  # without going through the reader (tests, h2c handoff) — those just lose
+  # id stability across a pool retry, which is what the old behavior was.
+  defp exchange_record_id(parsed) do
+    Map.get(parsed, :exchange_record_id) || Uniq.UUID.uuid7()
+  end
+
+  # Minimal ctx for the pending-row broadcast: enough to identify and route
+  # the row, and the same recording opt-out / reverse-direction gating the
+  # full emit ctx carries. Deliberately omits everything only a COMPLETED
+  # exchange has (upstream protocol, outbound connection id, rule meta).
+  defp pending_recording_ctx(state, parsed) do
+    put_reverse_recording_ctx(
+      %{
+        tenant_id: state.tenant_id,
+        client_ip: state.client_ip,
+        client_protocol: parsed.version,
+        record_exchange: record_exchange?(state)
+      },
+      state
     )
   end
 

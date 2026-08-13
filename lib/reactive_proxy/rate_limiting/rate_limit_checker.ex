@@ -43,6 +43,28 @@ defmodule ReactiveProxy.RateLimiting.RateLimitChecker do
   end
 
   @doc """
+  Non-incrementing sibling of `check_http_limit/1`: would an HTTP exchange be
+  recorded for this tenant right now?
+
+  Exists for call sites that fire BEFORE the exchange is complete — the
+  streaming path's pending-row broadcast (`Streaming.Recording.emit_pending/2`)
+  — and must not consume a slot of the tenant's budget. `check_http_limit/1`
+  still owns the increment when the finished exchange is recorded.
+
+  Unlike `check_http_limit/1` this also honors a manual pause for tenants that
+  have rate limiting disabled, so callers don't need the separate
+  `manually_paused?/2` guard.
+  """
+  @spec http_recording_admitted?(String.t() | nil) :: boolean()
+  def http_recording_admitted?(tenant_id) do
+    cond do
+      manually_paused?(tenant_id, :http) -> false
+      not rate_limiting_enabled?(tenant_id) -> true
+      true -> not at_limit?(tenant_id, :http)
+    end
+  end
+
+  @doc """
   Check if an HTTP exchange should be recorded for a given tenant.
 
   Returns:

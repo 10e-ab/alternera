@@ -1368,8 +1368,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       client_ip: Map.get(request, :client_ip),
       # Include request body preview for filtering pending requests
       request_body_preview: Map.get(request, :request_body_preview),
-      # Pending rows come from the legacy broadcast path, which is forward
-      # (explicit proxy) only — reverse-ingress exchanges arrive completed.
+      # Streaming codecs stamp the direction on the pending broadcast; the
+      # legacy CONNECT-failure broadcast doesn't (it is forward-only).
       direction: Map.get(request, :direction, :forward),
       expanded: false
     }
