@@ -57,6 +57,44 @@ defmodule ReactiveProxy.SSL.ClientIdentityStore do
   end
 
   @doc """
+  Fold the identity selected for `host` into a dial's option list.
+
+  The single place every dial path resolves an upstream client identity —
+  H1 pool, H2 holder and both bridges previously hand-rolled this match,
+  which had already drifted (one copy logged nothing on a poisoned
+  identity). Returns the options unchanged when no identity matches, with
+  `:client_identity_fp` added when one does, and FAILS CLOSED when the
+  selected identity is poisoned: dialing identity-less there would
+  reproduce the upstream's mTLS rejection with a worse symptom (FR-011).
+
+  Only `:https` dials carry an identity. `caller` names the dial path in
+  the fail-closed log line.
+  """
+  @spec acquire_opts(binary() | nil, binary(), :http | :https, keyword(), String.t()) ::
+          {:ok, keyword()} | {:error, {:client_identity_unavailable, :poisoned}}
+  def acquire_opts(tenant_id, host, scheme, base_opts \\ [], caller)
+
+  def acquire_opts(_tenant_id, _host, :http, base_opts, _caller), do: {:ok, base_opts}
+
+  def acquire_opts(tenant_id, host, :https, base_opts, caller) do
+    case select(tenant_id, host) do
+      :none ->
+        {:ok, base_opts}
+
+      {:ok, identity} ->
+        {:ok, Keyword.put(base_opts, :client_identity_fp, identity.fingerprint_sha256)}
+
+      {:error, :poisoned} ->
+        Logger.error(
+          "[#{caller}] refusing dial to #{host}: selected client certificate " <>
+            "is poisoned (stored key unrecoverable) — fail closed"
+        )
+
+        {:error, {:client_identity_unavailable, :poisoned}}
+    end
+  end
+
+  @doc """
   Select the client identity to present to `hostname` for `tenant_id`.
 
   Pure ETS read. `nil` tenant carries no identity context → `:none`.

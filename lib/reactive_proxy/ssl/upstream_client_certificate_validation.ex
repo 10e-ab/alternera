@@ -13,74 +13,7 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateValidation do
   wires the two together in order.
   """
 
-  require Record
-
-  @hrl "public_key/include/public_key.hrl"
-
-  Record.defrecordp(
-    :otp_certificate,
-    :OTPCertificate,
-    Record.extract(:OTPCertificate, from_lib: @hrl)
-  )
-
-  Record.defrecordp(
-    :otp_tbs_certificate,
-    :OTPTBSCertificate,
-    Record.extract(:OTPTBSCertificate, from_lib: @hrl)
-  )
-
-  Record.defrecordp(:validity, :Validity, Record.extract(:Validity, from_lib: @hrl))
-
-  Record.defrecordp(
-    :otp_subject_public_key_info,
-    :OTPSubjectPublicKeyInfo,
-    Record.extract(:OTPSubjectPublicKeyInfo, from_lib: @hrl)
-  )
-
-  Record.defrecordp(
-    :attribute_type_and_value,
-    :AttributeTypeAndValue,
-    Record.extract(:AttributeTypeAndValue, from_lib: @hrl)
-  )
-
-  Record.defrecordp(
-    :rsa_public_key,
-    :RSAPublicKey,
-    Record.extract(:RSAPublicKey, from_lib: @hrl)
-  )
-
-  Record.defrecordp(
-    :rsa_private_key,
-    :RSAPrivateKey,
-    Record.extract(:RSAPrivateKey, from_lib: @hrl)
-  )
-
-  Record.defrecordp(
-    :ec_private_key,
-    :ECPrivateKey,
-    Record.extract(:ECPrivateKey, from_lib: @hrl)
-  )
-
-  Record.defrecordp(:ec_point, :ECPoint, Record.extract(:ECPoint, from_lib: @hrl))
-
-  @oid_short_names %{
-    {2, 5, 4, 3} => "CN",
-    {2, 5, 4, 6} => "C",
-    {2, 5, 4, 7} => "L",
-    {2, 5, 4, 10} => "O",
-    {2, 5, 4, 11} => "OU",
-    {1, 2, 840, 113_549, 1, 9, 1} => "emailAddress"
-  }
-
-  # Named-curve OID → :crypto curve, for deriving an EC public key from the
-  # private scalar when the key PEM omits the (RFC 5915-optional) publicKey
-  # field (mirrors ServerCertificateValidation).
-  @ec_named_curves %{
-    {1, 2, 840, 10_045, 3, 1, 7} => :secp256r1,
-    {1, 3, 132, 0, 34} => :secp384r1,
-    {1, 3, 132, 0, 35} => :secp521r1,
-    {1, 3, 132, 0, 10} => :secp256k1
-  }
+  alias ReactiveProxy.SSL.X509
 
   # -- leaf certificate -----------------------------------------------------
 
@@ -111,23 +44,10 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateValidation do
 
   @spec decode_otp_certificate(binary()) :: {:ok, tuple()} | {:error, :invalid_pem}
   def decode_otp_certificate(der) do
-    {:ok, :public_key.pkix_decode_cert(der, :otp)}
-  rescue
-    _ -> {:error, :invalid_pem}
-  catch
-    _, _ -> {:error, :invalid_pem}
+    with :error <- X509.decode_otp_certificate(der), do: {:error, :invalid_pem}
   end
 
-  defp certificate_entries(pem) do
-    pem
-    |> :public_key.pem_decode()
-    |> Enum.filter(fn {type, _der, _cipher} -> type == :Certificate end)
-    |> Enum.map(fn {_type, der, _cipher} -> der end)
-  rescue
-    _ -> []
-  catch
-    _, _ -> []
-  end
+  defp certificate_entries(pem), do: X509.certificate_ders(pem)
 
   # -- chain ------------------------------------------------------------------
 
@@ -188,91 +108,23 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateValidation do
   @doc "Verifies a decrypted (plaintext) key PEM matches the leaf's public key (rule 4)."
   @spec match_key(tuple(), String.t()) :: :ok | {:error, :key_mismatch}
   def match_key(otp_cert, key_pem) do
-    with {:ok, private_key} <- decode_private_key(key_pem) do
-      leaf_pub = leaf_public_key(otp_cert)
-      priv_pub = derived_public_key(private_key)
-
-      if leaf_pub != :unsupported and leaf_pub == priv_pub do
-        :ok
-      else
-        {:error, :key_mismatch}
-      end
+    # Policy note: an undecodable key is `:key_mismatch` here, NOT
+    # `:invalid_pem` as in ServerCertificateValidation — by this point the
+    # key has already been decrypted successfully (rule 3), so the only
+    # remaining question is whether it belongs to the supplied leaf.
+    with {:ok, private_key} <- X509.decode_private_key(key_pem),
+         true <- X509.keys_match?(otp_cert, private_key) do
+      :ok
+    else
+      _ -> {:error, :key_mismatch}
     end
-  rescue
-    _ -> {:error, :key_mismatch}
-  catch
-    _, _ -> {:error, :key_mismatch}
   end
-
-  defp decode_private_key(key_pem) do
-    case find_pem_entry(key_pem, [:RSAPrivateKey, :ECPrivateKey, :PrivateKeyInfo]) do
-      {:ok, der, type} -> {:ok, :public_key.pem_entry_decode({type, der, :not_encrypted})}
-      :error -> {:error, :key_mismatch}
-    end
-  rescue
-    _ -> {:error, :key_mismatch}
-  catch
-    _, _ -> {:error, :key_mismatch}
-  end
-
-  defp find_pem_entry(pem, allowed_types) do
-    pem
-    |> :public_key.pem_decode()
-    |> Enum.find(fn {type, _der, _cipher} -> type in allowed_types end)
-    |> case do
-      {type, der, _cipher} -> {:ok, der, type}
-      nil -> :error
-    end
-  rescue
-    _ -> :error
-  catch
-    _, _ -> :error
-  end
-
-  defp leaf_public_key(otp_cert) do
-    tbs = otp_certificate(otp_cert, :tbsCertificate)
-    spki = otp_tbs_certificate(tbs, :subjectPublicKeyInfo)
-    normalize_public_key(otp_subject_public_key_info(spki, :subjectPublicKey))
-  end
-
-  defp normalize_public_key(rsa_public_key(modulus: m, publicExponent: e)), do: {:rsa, m, e}
-  defp normalize_public_key(ec_point(point: point)), do: {:ec, point}
-  defp normalize_public_key(_other), do: :unsupported
-
-  defp derived_public_key(rsa_private_key(modulus: m, publicExponent: e)), do: {:rsa, m, e}
-
-  defp derived_public_key(ec_private_key(publicKey: pub)) when is_binary(pub),
-    do: {:ec, pub}
-
-  defp derived_public_key(ec_private_key(privateKey: priv, parameters: {:namedCurve, oid}))
-       when is_binary(priv) do
-    case Map.fetch(@ec_named_curves, oid) do
-      {:ok, curve} ->
-        {pub, _priv} = :crypto.generate_key(:ecdh, curve, priv)
-        {:ec, pub}
-
-      :error ->
-        :unsupported
-    end
-  rescue
-    _ -> :unsupported
-  end
-
-  defp derived_public_key(_other), do: :unsupported
 
   # -- validity window ----------------------------------------------------------
 
   @spec validity_window(tuple()) :: {:ok, DateTime.t(), DateTime.t()} | {:error, :invalid_pem}
   def validity_window(otp_cert) do
-    tbs = otp_certificate(otp_cert, :tbsCertificate)
-    v = otp_tbs_certificate(tbs, :validity)
-
-    with {:ok, not_before} <- asn1_time_to_datetime(validity(v, :notBefore)),
-         {:ok, not_after} <- asn1_time_to_datetime(validity(v, :notAfter)) do
-      {:ok, not_before, not_after}
-    end
-  rescue
-    _ -> {:error, :invalid_pem}
+    with :error <- X509.validity_window(otp_cert), do: {:error, :invalid_pem}
   end
 
   @spec ensure_not_expired(DateTime.t()) :: :ok | {:error, :certificate_expired}
@@ -300,124 +152,20 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateValidation do
     end
   end
 
-  defp asn1_time_to_datetime({:utcTime, chars}) do
-    case parse_utc_time_digits(to_string(chars)) do
-      {:ok, yy, mo, dd, hh, mi, ss} ->
-        full_year = if yy < 50, do: 2000 + yy, else: 1900 + yy
-        build_datetime(full_year, mo, dd, hh, mi, ss)
-
-      :error ->
-        {:error, :invalid_pem}
-    end
-  end
-
-  defp asn1_time_to_datetime({:generalTime, chars}) do
-    case parse_generalized_time_digits(to_string(chars)) do
-      {:ok, year, mo, dd, hh, mi, ss} -> build_datetime(year, mo, dd, hh, mi, ss)
-      :error -> {:error, :invalid_pem}
-    end
-  end
-
-  defp asn1_time_to_datetime(_other), do: {:error, :invalid_pem}
-
-  defp parse_utc_time_digits(
-         <<yy::binary-2, mo::binary-2, dd::binary-2, hh::binary-2, mi::binary-2, ss::binary-2,
-           "Z">>
-       ) do
-    {:ok, String.to_integer(yy), String.to_integer(mo), String.to_integer(dd),
-     String.to_integer(hh), String.to_integer(mi), String.to_integer(ss)}
-  rescue
-    _ -> :error
-  end
-
-  defp parse_utc_time_digits(_binary), do: :error
-
-  defp parse_generalized_time_digits(
-         <<yyyy::binary-4, mo::binary-2, dd::binary-2, hh::binary-2, mi::binary-2, ss::binary-2,
-           "Z">>
-       ) do
-    {:ok, String.to_integer(yyyy), String.to_integer(mo), String.to_integer(dd),
-     String.to_integer(hh), String.to_integer(mi), String.to_integer(ss)}
-  rescue
-    _ -> :error
-  end
-
-  defp parse_generalized_time_digits(_binary), do: :error
-
-  defp build_datetime(year, mo, dd, hh, mi, ss) do
-    with {:ok, date} <- Date.new(year, mo, dd),
-         {:ok, time} <- Time.new(hh, mi, ss) do
-      {:ok, DateTime.new!(date, time, "Etc/UTC")}
-    else
-      _ -> {:error, :invalid_pem}
-    end
-  rescue
-    _ -> {:error, :invalid_pem}
-  end
-
   # -- derived metadata (rule 9) --------------------------------------------------
 
   @doc "Readable subject string (comma-joined RDN attributes) that always contains the CN."
   @spec subject(tuple()) :: String.t()
-  def subject(otp_cert) do
-    tbs = otp_certificate(otp_cert, :tbsCertificate)
-    subject_string(otp_tbs_certificate(tbs, :subject))
-  end
-
-  defp subject_string({:rdnSequence, rdns}) do
-    rdns
-    |> List.flatten()
-    |> Enum.map(&format_atv/1)
-    |> Enum.reject(&is_nil/1)
-    |> Enum.join(",")
-  end
-
-  defp subject_string(_other), do: ""
-
-  defp format_atv(atv) do
-    type = attribute_type_and_value(atv, :type)
-    value = directory_string(attribute_type_and_value(atv, :value))
-
-    if value do
-      "#{Map.get(@oid_short_names, type, oid_to_string(type))}=#{value}"
-    end
-  rescue
-    _ -> nil
-  end
-
-  defp oid_to_string(oid) when is_tuple(oid), do: oid |> Tuple.to_list() |> Enum.join(".")
-  defp oid_to_string(_other), do: "unknown"
-
-  defp directory_string({:utf8String, value}) when is_binary(value), do: value
-  defp directory_string({:printableString, value}), do: to_string(value)
-  defp directory_string({:teletexString, value}), do: to_string(value)
-  defp directory_string({:universalString, value}), do: to_string(value)
-  defp directory_string({:bmpString, value}), do: to_string(value)
-  defp directory_string({:ia5String, value}), do: to_string(value)
-  defp directory_string(value) when is_binary(value), do: value
-  defp directory_string(value) when is_list(value), do: to_string(value)
-  defp directory_string(_other), do: nil
+  defdelegate subject(otp_cert), to: X509, as: :subject_string
 
   @spec serial_number(tuple()) :: String.t()
-  def serial_number(otp_cert) do
-    tbs = otp_certificate(otp_cert, :tbsCertificate)
-    tbs |> otp_tbs_certificate(:serialNumber) |> to_string()
-  end
+  defdelegate serial_number(otp_cert), to: X509
 
   @spec key_type(tuple()) :: String.t()
-  def key_type(otp_cert) do
-    tbs = otp_certificate(otp_cert, :tbsCertificate)
-    spki = otp_tbs_certificate(tbs, :subjectPublicKeyInfo)
-
-    case normalize_public_key(otp_subject_public_key_info(spki, :subjectPublicKey)) do
-      {:rsa, modulus, _exponent} -> "RSA #{modulus |> :binary.encode_unsigned() |> bit_size()}"
-      {:ec, _point} -> "EC"
-      :unsupported -> "unknown"
-    end
-  end
+  defdelegate key_type(otp_cert), to: X509
 
   @spec fingerprint(binary()) :: String.t()
-  def fingerprint(der), do: :sha256 |> :crypto.hash(der) |> Base.encode16(case: :lower)
+  defdelegate fingerprint(der), to: X509
 
   # -- host patterns (rule 7) -----------------------------------------------------
 

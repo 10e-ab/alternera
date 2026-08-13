@@ -358,14 +358,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # Feature 028: fold the upstream client identity's fingerprint into the
   # holder key (FR-010). Pure ETS read; :https only. Poisoned ⇒ fail
   # closed (FR-011) — same doctrine as H1PoolForwarder / H2HolderCodec.
-  defp bridge_client_identity_opts(_tenant_id, _host, :http), do: {:ok, []}
-
-  defp bridge_client_identity_opts(tenant_id, host, :https) do
-    case ClientIdentityStore.select(tenant_id, host) do
-      :none -> {:ok, []}
-      {:ok, identity} -> {:ok, [client_identity_fp: identity.fingerprint_sha256]}
-      {:error, :poisoned} -> {:error, {:client_identity_unavailable, :poisoned}}
-    end
+  defp bridge_client_identity_opts(tenant_id, host, scheme) do
+    ClientIdentityStore.acquire_opts(tenant_id, host, scheme, [], "H1ToH2Translator")
   end
 
   # Open the outbound H2 stream on an acquired holder, logging + tagging failure.

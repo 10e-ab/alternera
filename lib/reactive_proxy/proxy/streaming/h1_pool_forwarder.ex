@@ -5943,24 +5943,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # read. Only :https dials carry an identity. Poisoned (stored key
   # unrecoverable) fails CLOSED — dialing identity-less would reproduce
   # the upstream's mTLS rejection with a worse symptom (FR-011).
-  defp select_client_identity(state, _parsed, :http), do: {:ok, pool_acquire_opts(state)}
-
-  defp select_client_identity(state, parsed, :https) do
-    case ClientIdentityStore.select(state.tenant_id, parsed.host) do
-      :none ->
-        {:ok, pool_acquire_opts(state)}
-
-      {:ok, identity} ->
-        {:ok, [{:client_identity_fp, identity.fingerprint_sha256} | pool_acquire_opts(state)]}
-
-      {:error, :poisoned} ->
-        Logger.error(
-          "[H1PoolForwarder] refusing dial to #{parsed.host}: selected client " <>
-            "certificate is poisoned (stored key unrecoverable) — fail closed"
-        )
-
-        {:error, {:client_identity_unavailable, :poisoned}}
-    end
+  defp select_client_identity(state, parsed, scheme) do
+    ClientIdentityStore.acquire_opts(
+      state.tenant_id,
+      parsed.host,
+      scheme,
+      pool_acquire_opts(state),
+      "H1PoolForwarder"
+    )
   end
 
   defp pool_acquire_opts(state) do

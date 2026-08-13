@@ -31,6 +31,8 @@ defmodule ReactiveProxy.SSL.ClientKeyDecryptor do
   material; callers own error logging.
   """
 
+  alias ReactiveProxy.SSL.X509
+
   @scrypt_kdf_oid {1, 3, 6, 1, 4, 1, 11_591, 4, 11}
 
   @key_entry_types [:RSAPrivateKey, :DSAPrivateKey, :ECPrivateKey, :PrivateKeyInfo]
@@ -55,19 +57,14 @@ defmodule ReactiveProxy.SSL.ClientKeyDecryptor do
   def decrypt(key_pem, password \\ nil)
 
   def decrypt(key_pem, password) when is_binary(key_pem) do
-    case find_key_entry(key_pem) do
-      nil -> {:error, :invalid_pem}
-      entry -> decrypt_entry(entry, password)
+    # `@key_entry_types` deliberately keeps :DSAPrivateKey, unlike
+    # `X509.private_key_entry_types/0`: decryption happens before any
+    # key↔leaf comparison, so refusing DSA here would report an honest
+    # (if unsupported) key as unparseable.
+    case X509.find_entry(key_pem, @key_entry_types) do
+      :error -> {:error, :invalid_pem}
+      {:ok, entry} -> decrypt_entry(entry, password)
     end
-  end
-
-  defp find_key_entry(key_pem) do
-    key_pem
-    |> :public_key.pem_decode()
-    |> Enum.find(fn entry -> elem(entry, 0) in @key_entry_types end)
-  rescue
-    # pem_decode chokes on some malformed armor instead of returning [].
-    _malformed -> nil
   end
 
   defp decrypt_entry({_type, _der, :not_encrypted} = entry, _password) do

@@ -94,24 +94,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     end
   end
 
-  defp pin_client_identity(opts, _host, :http), do: {:ok, opts}
-
-  defp pin_client_identity(opts, host, :https) do
-    case ClientIdentityStore.select(Keyword.get(opts, :tenant_id), host) do
-      :none ->
-        {:ok, opts}
-
-      {:ok, identity} ->
-        {:ok, Keyword.put(opts, :client_identity_fp, identity.fingerprint_sha256)}
-
-      {:error, :poisoned} ->
-        Logger.error(
-          "[H2ToH1Translator] refusing dial to #{host}: selected client " <>
-            "certificate is poisoned (stored key unrecoverable) — fail closed"
-        )
-
-        {:error, {:client_identity_unavailable, :poisoned}}
-    end
+  defp pin_client_identity(opts, host, scheme) do
+    ClientIdentityStore.acquire_opts(
+      Keyword.get(opts, :tenant_id),
+      host,
+      scheme,
+      opts,
+      "H2ToH1Translator"
+    )
   end
 
   defp do_start(owner_pid, ref, decoded_request_headers, {host, port, scheme}, opts) do

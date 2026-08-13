@@ -4161,25 +4161,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # dial and fold its fingerprint into the holder-acquire opts (part of
   # the holder key — FR-010). Pure ETS read; :https only. Poisoned
   # (stored key unrecoverable) fails CLOSED (FR-011).
-  defp holder_acquire_opts(state, host, :https) do
-    case ClientIdentityStore.select(state.tenant_id, host) do
-      :none ->
-        {:ok, reverse_trusted_opts(state)}
-
-      {:ok, identity} ->
-        {:ok, [{:client_identity_fp, identity.fingerprint_sha256} | reverse_trusted_opts(state)]}
-
-      {:error, :poisoned} ->
-        Logger.error(
-          "[H2HolderCodec] refusing dial to #{host}: selected client " <>
-            "certificate is poisoned (stored key unrecoverable) — fail closed"
-        )
-
-        {:error, {:client_identity_unavailable, :poisoned}}
-    end
+  defp holder_acquire_opts(state, host, scheme) do
+    ClientIdentityStore.acquire_opts(
+      state.tenant_id,
+      host,
+      scheme,
+      reverse_trusted_opts(state),
+      "H2HolderCodec"
+    )
   end
-
-  defp holder_acquire_opts(state, _host, _scheme), do: {:ok, reverse_trusted_opts(state)}
 
   defp reverse_trusted?(%{reverse: %{fixed_upstream: %{host: h, port: p, scheme: s}}})
        when is_binary(h) and is_integer(p) and s in [:http, :https, "http", "https"],
