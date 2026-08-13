@@ -49,6 +49,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.UpstreamFailure
+  alias ReactiveProxy.SSL.ClientIdentityStore
 
   alias ReactiveProxy.Proxy.Streaming.{
     H1ChunkedDecoder,
@@ -5945,7 +5946,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp select_client_identity(state, _parsed, :http), do: {:ok, pool_acquire_opts(state)}
 
   defp select_client_identity(state, parsed, :https) do
-    case ReactiveProxy.SSL.ClientIdentityStore.select(state.tenant_id, parsed.host) do
+    case ClientIdentityStore.select(state.tenant_id, parsed.host) do
       :none ->
         {:ok, pool_acquire_opts(state)}
 

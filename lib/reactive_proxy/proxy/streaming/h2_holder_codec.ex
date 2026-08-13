@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   import Bitwise, only: [|||: 2]
 
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.SSL.ClientIdentityStore
 
   alias ReactiveProxy.Proxy.Streaming.{
     H2ConnectionHolder,
@@ -4161,7 +4162,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # the holder key — FR-010). Pure ETS read; :https only. Poisoned
   # (stored key unrecoverable) fails CLOSED (FR-011).
   defp holder_acquire_opts(state, host, :https) do
-    case ReactiveProxy.SSL.ClientIdentityStore.select(state.tenant_id, host) do
+    case ClientIdentityStore.select(state.tenant_id, host) do
       :none ->
         {:ok, reverse_trusted_opts(state)}
 

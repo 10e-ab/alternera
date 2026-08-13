@@ -31,7 +31,7 @@ defmodule ReactiveProxy.SSL.ClientKeyDecryptor do
   material; callers own error logging.
   """
 
-  @scrypt_kdf_oid {1, 3, 6, 1, 4, 1, 11591, 4, 11}
+  @scrypt_kdf_oid {1, 3, 6, 1, 4, 1, 11_591, 4, 11}
 
   @key_entry_types [:RSAPrivateKey, :DSAPrivateKey, :ECPrivateKey, :PrivateKeyInfo]
 

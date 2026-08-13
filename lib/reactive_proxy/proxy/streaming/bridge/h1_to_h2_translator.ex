@@ -32,6 +32,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   alias Plug.Conn.Status
   alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
   alias ReactiveProxy.Proxy.Streaming.{H2ConnectionHolder, ResponseRuleTransforms, SpyInjection}
+  alias ReactiveProxy.SSL.ClientIdentityStore
 
   # RFC 7540 §7 error code — stream no longer needed.
   @h2_cancel 0x8
@@ -360,7 +361,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp bridge_client_identity_opts(_tenant_id, _host, :http), do: {:ok, []}
 
   defp bridge_client_identity_opts(tenant_id, host, :https) do
-    case ReactiveProxy.SSL.ClientIdentityStore.select(tenant_id, host) do
+    case ClientIdentityStore.select(tenant_id, host) do
       :none -> {:ok, []}
       {:ok, identity} -> {:ok, [client_identity_fp: identity.fingerprint_sha256]}
       {:error, :poisoned} -> {:error, {:client_identity_unavailable, :poisoned}}

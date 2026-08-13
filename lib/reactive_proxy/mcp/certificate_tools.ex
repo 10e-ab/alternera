@@ -682,33 +682,31 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
 
   # Shared activate/deactivate body for upstream client certificates.
   defp run_client_cert_update(input, context, action) do
-    try do
-      {_actor, tenant_id, opts} = extract_context(context)
-      opts = Keyword.put(opts, :tenant, tenant_id)
+    {_actor, tenant_id, opts} = extract_context(context)
+    opts = Keyword.put(opts, :tenant, tenant_id)
 
-      case Ash.get(UpstreamClientCertificate, input.arguments[:certificate_id], get_opts(opts)) do
-        {:ok, nil} ->
-          {:error, "Certificate not found"}
+    case Ash.get(UpstreamClientCertificate, input.arguments[:certificate_id], get_opts(opts)) do
+      {:ok, nil} ->
+        {:error, "Certificate not found"}
 
-        {:ok, cert} ->
-          case Ash.update(cert, %{}, Keyword.put(opts, :action, action)) do
-            {:ok, updated} ->
-              {:ok, format_client_cert(updated)}
+      {:ok, cert} ->
+        case Ash.update(cert, %{}, Keyword.put(opts, :action, action)) do
+          {:ok, updated} ->
+            {:ok, format_client_cert(updated)}
 
-            {:error, error} ->
-              Logger.error("Failed to #{action} upstream client cert: #{inspect(error)}")
-              {:error, "Failed to #{action}: #{inspect(error)}"}
-          end
+          {:error, error} ->
+            Logger.error("Failed to #{action} upstream client cert: #{inspect(error)}")
+            {:error, "Failed to #{action}: #{inspect(error)}"}
+        end
 
-        {:error, error} ->
-          Logger.error("Failed to get upstream client cert: #{inspect(error)}")
-          {:error, "Failed to get certificate: #{inspect(error)}"}
-      end
-    rescue
-      error ->
-        Logger.error("Error in #{action}_upstream_client_cert: #{Exception.message(error)}")
-        {:error, "Error: #{Exception.message(error)}"}
+      {:error, error} ->
+        Logger.error("Failed to get upstream client cert: #{inspect(error)}")
+        {:error, "Failed to get certificate: #{inspect(error)}"}
     end
+  rescue
+    error ->
+      Logger.error("Error in #{action}_upstream_client_cert: #{Exception.message(error)}")
+      {:error, "Error: #{Exception.message(error)}"}
   end
 
   # Renders an Ash error as "<code>: <message>" lines, where <code> is the

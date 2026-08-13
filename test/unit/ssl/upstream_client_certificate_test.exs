@@ -10,9 +10,11 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateTest do
   """
   use ReactiveProxy.DataCase, async: true
 
+  alias Ash.Resource.Info
   alias ReactiveProxy.SSL.UpstreamClientCertificate
   alias ReactiveProxy.Test.MtlsFixtures
   alias ReactiveProxy.TestHelpers
+  alias ReactiveProxy.Vault
 
   alias ReactiveProxy.SSL.Errors.{
     BrokenChain,
@@ -111,12 +113,12 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateTest do
       # Key is Vault-encrypted at rest — decryptable by us, never plaintext.
       assert is_binary(cert.key_pem_encrypted)
       refute cert.key_pem_encrypted =~ "PRIVATE KEY"
-      assert {:ok, decrypted} = ReactiveProxy.Vault.safe_decrypt(cert.key_pem_encrypted)
+      assert {:ok, decrypted} = Vault.safe_decrypt(cert.key_pem_encrypted)
       assert decrypted =~ "PRIVATE KEY"
     end
 
     test "key_pem_encrypted is not a public attribute", _ctx do
-      attribute = Ash.Resource.Info.attribute(UpstreamClientCertificate, :key_pem_encrypted)
+      attribute = Info.attribute(UpstreamClientCertificate, :key_pem_encrypted)
       assert attribute.public? == false
       assert attribute.sensitive? == true
     end
@@ -133,7 +135,7 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateTest do
 
       # Same keypair as the plaintext upload — same leaf, same fingerprint.
       assert cert.fingerprint_sha256 == ctx.fx.client.fingerprint_sha256
-      assert {:ok, decrypted} = ReactiveProxy.Vault.safe_decrypt(cert.key_pem_encrypted)
+      assert {:ok, decrypted} = Vault.safe_decrypt(cert.key_pem_encrypted)
       # Stored DECRYPTED (then Vault-wrapped): no PEM-level encryption headers.
       refute decrypted =~ "ENCRYPTED"
       refute decrypted =~ "Proc-Type"

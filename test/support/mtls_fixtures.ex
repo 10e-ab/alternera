@@ -36,7 +36,7 @@ defmodule ReactiveProxy.Test.MtlsFixtures do
   """
 
   @password "secret123"
-  @rsa {:key, {:rsa, 2048, 65537}}
+  @rsa {:key, {:rsa, 2048, 65_537}}
   @pt_key {__MODULE__, :fixtures}
 
   # `openssl pkcs8 -topk8 -scrypt` output. OTP's :public_key raises on the
@@ -424,8 +424,11 @@ defmodule ReactiveProxy.Test.MtlsFixtures do
       e in ErlangError ->
         case e do
           %ErlangError{original: :enoent} ->
-            raise "mtls fixture: `openssl` binary not found on PATH — required to " <>
-                    "build the PKCS#8 PBES2 encrypted-key fixture (OTP cannot encode PBES2)"
+            reraise RuntimeError.exception(
+                      "mtls fixture: `openssl` binary not found on PATH — required to " <>
+                        "build the PKCS#8 PBES2 encrypted-key fixture (OTP cannot encode PBES2)"
+                    ),
+                    __STACKTRACE__
 
           _other ->
             reraise e, __STACKTRACE__

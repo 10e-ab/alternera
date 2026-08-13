@@ -51,6 +51,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
   alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool}
+  alias ReactiveProxy.SSL.ClientIdentityStore
 
   ## ── public API ─────────────────────────────────────────────────────────
 
@@ -96,7 +97,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   defp pin_client_identity(opts, _host, :http), do: {:ok, opts}
 
   defp pin_client_identity(opts, host, :https) do
-    case ReactiveProxy.SSL.ClientIdentityStore.select(Keyword.get(opts, :tenant_id), host) do
+    case ClientIdentityStore.select(Keyword.get(opts, :tenant_id), host) do
       :none ->
         {:ok, opts}
 

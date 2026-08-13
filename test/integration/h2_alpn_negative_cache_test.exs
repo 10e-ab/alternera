@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AlpnNegativeCacheTest do
   use ReactiveProxy.DataCase, async: false
   @moduletag :integration
 
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.Streaming.H2AlpnCache
   alias ReactiveProxy.Proxy.Streaming.H2ConnectionHolder
   alias ReactiveProxy.Test.MtlsFixtures
@@ -39,7 +40,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AlpnNegativeCacheTest do
     # Our in-test server's cert is self-signed for localhost — skip our
     # verification of it (same pattern as upstream_mtls_handshake_test.exs).
     {:ok, tenant} =
-      ReactiveProxy.Accounts.Tenant.update(
+      Tenant.update(
         tenant,
         %{ssl_skip_verification_hostnames: ["localhost"]},
         authorize?: false

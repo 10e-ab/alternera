@@ -289,7 +289,7 @@ identities were not presented (observed live 19:47). Fixed with a
 tests in test/unit/ssl/client_identity_store_boot_test.exs — NOTE that file
 allows itself exactly ONE GenServer.stop of the store: repeated bounces trip
 the supervisor restart intensity and tear the app down mid-suite).
-NOTHING COMMITTED yet) — Upstream mTLS client
+COMMITTED as 2c112d00 on branch 028-upstream-mtls-client — not pushed, not merged) — Upstream mTLS client
 certificates: tenant-uploaded identities (leaf+chain+key PEM, optional key password)
 presented to upstreams matching `host_patterns`. Task list + checkboxes:
 `specs/028-upstream-mtls-client/tasks.md` (single source of progress truth); design

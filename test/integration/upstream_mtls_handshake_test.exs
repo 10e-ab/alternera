@@ -23,7 +23,9 @@ defmodule ReactiveProxy.Integration.UpstreamMtlsHandshakeTest do
 
   @moduletag :integration
 
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool}
+  alias ReactiveProxy.Proxy.Streaming.H2ConnectionHolder
   alias ReactiveProxy.SSL.UpstreamClientCertificate
   alias ReactiveProxy.Test.MtlsFixtures
   alias ReactiveProxy.TestHelpers
@@ -37,7 +39,7 @@ defmodule ReactiveProxy.Integration.UpstreamMtlsHandshakeTest do
     # here exercise the "skip-list host + client identity" combination
     # end to end (contracts/identity_selection.md §2).
     {:ok, tenant} =
-      ReactiveProxy.Accounts.Tenant.update(
+      Tenant.update(
         tenant,
         %{ssl_skip_verification_hostnames: ["localhost"]},
         authorize?: false
@@ -229,7 +231,7 @@ defmodule ReactiveProxy.Integration.UpstreamMtlsHandshakeTest do
 
       {elapsed_us, result} =
         :timer.tc(fn ->
-          ReactiveProxy.Proxy.Streaming.H2ConnectionHolder.acquire(
+          H2ConnectionHolder.acquire(
             ctx.tenant.id,
             "localhost",
             srv.port,

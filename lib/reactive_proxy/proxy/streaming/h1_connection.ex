@@ -922,43 +922,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
         case :gen_tcp.connect(String.to_charlist(host), port, tcp_opts, timeout) do
           {:ok, tcp_socket} ->
             tcp_us = System.monotonic_time(:microsecond) - started
-
-            # The TCP phase spends part of the single connect budget and the
-            # TLS upgrade gets the remainder — the pre-split one-call
-            # `:ssl.connect/4` bounded BOTH phases by `timeout`, and giving
-            # each phase the full budget would let one dial hold a checked-out
-            # pool worker for ~2× the configured connect timeout. Gate wait is
-            # excluded: it is bounded separately by tls_connect_gate_wait_ms,
-            # and a caller that waited for a slot still deserves a real
-            # handshake window.
-            tls_timeout = timeout - div(tcp_us, 1000)
-
-            gated =
-              if tls_timeout > 0 do
-                with_tls_connect_gate(fn ->
-                  :ssl.connect(tcp_socket, opts, tls_timeout)
-                end)
-              else
-                {:error, :timeout}
-              end
-
-            case gated do
-              {:ok, socket} ->
-                # TLS 1.3 delivers client-auth rejection AFTER :ssl.connect
-                # returns {:ok, _} (verified on OTP 29 — research R3). When
-                # an identity was presented, drain any pending fatal alert
-                # BEFORE this socket can enter the pool; otherwise a
-                # rejected identity becomes a pooled zombie that dies
-                # mid-request as an unclassified :closed.
-                case drain_client_auth_alert(socket, host, expected_fp) do
-                  {:ok, preread} -> {:ok, socket, :tls, tcp_us, preread}
-                  {:error, reason} -> {:error, reason}
-                end
-
-              {:error, reason} ->
-                _ = :gen_tcp.close(tcp_socket)
-                classify_tls_connect_error(reason, host, expected_fp)
-            end
+            upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp)
 
           {:error, reason} ->
             {:error, {:connect_failed, reason}}
@@ -977,6 +941,43 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
         )
 
         {:error, {:tls_verification_failed, reason}}
+    end
+  end
+
+  # TLS upgrade of an established TCP socket.
+  #
+  # The TCP phase spends part of the single connect budget and this upgrade
+  # gets the remainder — the pre-split one-call `:ssl.connect/4` bounded
+  # BOTH phases by `timeout`, and giving each phase the full budget would
+  # let one dial hold a checked-out pool worker for ~2× the configured
+  # connect timeout. Gate wait is excluded: it is bounded separately by
+  # tls_connect_gate_wait_ms, and a caller that waited for a slot still
+  # deserves a real handshake window.
+  defp upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp) do
+    tls_timeout = timeout - div(tcp_us, 1000)
+
+    gated =
+      if tls_timeout > 0 do
+        with_tls_connect_gate(fn -> :ssl.connect(tcp_socket, opts, tls_timeout) end)
+      else
+        {:error, :timeout}
+      end
+
+    case gated do
+      {:ok, socket} ->
+        # TLS 1.3 delivers client-auth rejection AFTER :ssl.connect returns
+        # {:ok, _} (verified on OTP 29 — research R3). Drain any pending
+        # fatal alert BEFORE this socket can enter the pool; otherwise a
+        # rejected identity becomes a pooled zombie that dies mid-request
+        # as an unclassified :closed.
+        case drain_client_auth_alert(socket, host, expected_fp) do
+          {:ok, preread} -> {:ok, socket, :tls, tcp_us, preread}
+          {:error, reason} -> {:error, reason}
+        end
+
+      {:error, reason} ->
+        _ = :gen_tcp.close(tcp_socket)
+        classify_tls_connect_error(reason, host, expected_fp)
     end
   end
 
