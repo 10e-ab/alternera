@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.SsrfProtection
+  alias ReactiveProxy.Proxy.Streaming.H1Connection
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
   alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
   alias ReactiveProxy.SSL.CertificateVerifier
@@ -166,13 +167,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
           {:ok, socket, peer_settings, extra_conn_send, trailing_frames, leftover_bytes,
            tcp_connect_us}
 
-        {:error, _} = err ->
+        {:error, reason} ->
           # Close the connected socket on any post-connect handshake failure
           # (preface/SETTINGS exchange) so a failed preface doesn't leak the FD.
           # verify_alpn_h2 also self-closes on its own failures; a second close
           # here is harmless/idempotent.
           _ = close_socket(socket, scheme)
-          err
+
+          # Feature 028 (research R3): under TLS 1.3, client-auth rejection
+          # arrives AFTER :ssl.connect returns ok — for H2 it surfaces as an
+          # alert/close during the preface/SETTINGS exchange. When an
+          # identity was presented, classify it so the failure is
+          # attributable (FR-012) instead of a generic handshake error.
+          classify_settings_error(reason, host, Keyword.get(opts, :client_identity_fp))
       end
     else
       {:error, _} = err -> err
@@ -283,7 +290,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
               {:error, reason} ->
                 _ = :gen_tcp.close(tcp_socket)
-                {:error, reason}
+                classify_connect_error(reason, host, Keyword.get(opts, :client_identity_fp))
             end
 
           {:error, _} = err ->
@@ -301,6 +308,96 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
         {:error, {:tls_verification_failed, reason}}
     end
   end
+
+  # Feature 028: attributable classification of client-certificate
+  # rejection (FR-012). TLS 1.2 (and eager 1.3 stacks) reject at
+  # :ssl.connect; TLS 1.3 typically rejects during the SETTINGS exchange.
+  # Only alerts the SERVER sent us ABOUT A CERTIFICATE are attributable to
+  # our client identity — a locally generated alert (e.g. our verification
+  # of the upstream's own cert failing with certificate_expired/unknown_ca)
+  # shares the same descriptions and must NOT be blamed on the client cert.
+  # See `H1Connection.client_cert_rejection_alert?/1`.
+  defp classify_connect_error({:tls_alert, _} = reason, host, fp) when not is_nil(fp) do
+    if H1Connection.client_cert_rejection_alert?(reason) do
+      Logger.warning(
+        "[H2Connector] upstream #{host} rejected client certificate #{fp} " <>
+          "during handshake (#{inspect(reason)})"
+      )
+
+      {:error, {:client_cert_rejected, host, fp}}
+    else
+      {:error, reason}
+    end
+  end
+
+  # No identity to present, and the server rejected the handshake with the
+  # (TLS 1.3, unambiguous) "you must send a client certificate" alert.
+  defp classify_connect_error({:tls_alert, {:certificate_required, _}} = reason, host, nil) do
+    log_client_cert_required(host, reason)
+    {:error, {:client_cert_required, host}}
+  end
+
+  defp classify_connect_error(reason, _host, _fp), do: {:error, reason}
+
+  defp log_client_cert_required(host, reason) do
+    Logger.warning(
+      "[H2Connector] upstream #{host} demands a client certificate and none " <>
+        "is configured for it (#{inspect(reason)}) — upload an upstream client " <>
+        "certificate with a matching host pattern"
+    )
+  end
+
+  defp classify_settings_error(reason, host, fp) when not is_nil(fp) do
+    if settings_error_from_rejection?(reason) do
+      Logger.warning(
+        "[H2Connector] upstream #{host} rejected client certificate #{fp} " <>
+          "after handshake (#{inspect(reason)})"
+      )
+
+      {:error, {:client_cert_rejected, host, fp}}
+    else
+      {:error, reason}
+    end
+  end
+
+  # Identity-less dial whose preface/SETTINGS exchange died on the
+  # unambiguous client-auth alert (directly or wrapped by the recv path):
+  # the upstream demands a certificate we do not have. Bare :closed stays
+  # unclassified here — without the alert it could be anything.
+  defp classify_settings_error(reason, host, nil = _fp) do
+    case reason do
+      {:tls_alert, {:certificate_required, _}} ->
+        log_client_cert_required(host, reason)
+        {:error, {:client_cert_required, host}}
+
+      {:recv_error, {:tls_alert, {:certificate_required, _}}} ->
+        log_client_cert_required(host, reason)
+        {:error, {:client_cert_required, host}}
+
+      _other ->
+        {:error, reason}
+    end
+  end
+
+  # Alert/close shapes an mTLS rejection takes during the preface/SETTINGS
+  # exchange. Anything else (timeout, protocol errors, ALPN mismatch) is a
+  # genuine H2 problem and keeps its own classification.
+  #
+  # A bare close counts: on a BRAND-NEW connection, before any request, the
+  # TLS 1.3 rejection frequently arrives as a close with the alert already
+  # consumed. Alerts must additionally be certificate-related AND
+  # server-sent — our own verification failure of the upstream's cert
+  # shares alert descriptions and is not the client identity's fault.
+  defp settings_error_from_rejection?(:closed), do: true
+  defp settings_error_from_rejection?({:recv_error, :closed}), do: true
+
+  defp settings_error_from_rejection?({:tls_alert, _} = alert),
+    do: H1Connection.client_cert_rejection_alert?(alert)
+
+  defp settings_error_from_rejection?({:recv_error, {:tls_alert, _} = alert}),
+    do: H1Connection.client_cert_rejection_alert?(alert)
+
+  defp settings_error_from_rejection?(_), do: false
 
   # TCP_NODELAY is mandatory for HTTP/2: the protocol relies on prompt
   # delivery of tiny control frames (WINDOW_UPDATE, SETTINGS_ACK, PING).
@@ -355,9 +452,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # by `Keyword.merge/2`. Keep `:binary` out of the keyword merge and
     # prepend it once we're done.
     base = tls_connect_base_options(host)
+    expected_fp = Keyword.get(opts, :client_identity_fp)
 
     case tenant_tls_opts(Keyword.get(opts, :tenant_id), host) do
-      {:ok, tenant_opts} ->
+      {:ok, _tenant_opts, actual_fp} when actual_fp != expected_fp ->
+        # Feature 028 (FR-010): the identity the store selects NOW differs
+        # from the one this holder's key was computed from (config changed
+        # between acquire and dial). Connecting would register the holder
+        # under the wrong identity key — refuse; the next request
+        # re-selects and lands on the right key.
+        Logger.warning(
+          "[H2Connector] client identity for #{host} changed between acquire " <>
+            "and dial (expected #{inspect(expected_fp)}, now #{inspect(actual_fp)}) — " <>
+            "refusing dial under a stale holder key"
+        )
+
+        {:error, {:client_identity_changed, expected_fp, actual_fp}}
+
+      {:ok, tenant_opts, _actual_fp} ->
         explicit = Keyword.get(opts, :tls_opts, [])
 
         merged =
@@ -373,13 +485,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   end
 
   # `nil` tenant carries no policy to resolve; keep the pre-existing behavior.
-  # `get_ssl_options/2` already returns {:ok,_} | {:error,_} — an {:error,_}
-  # (tenant missing / DB error / build failure, NOT the benign no-CA case)
-  # now fails the connection closed rather than downgrading to verify_none.
-  defp tenant_tls_opts(nil, _host), do: {:ok, [verify: :verify_none]}
+  # `get_ssl_options_with_identity/2` already returns {:ok,_,_} | {:error,_} —
+  # an {:error,_} (tenant missing / DB error / build failure, NOT the benign
+  # no-CA case) now fails the connection closed rather than downgrading to
+  # verify_none.
+  defp tenant_tls_opts(nil, _host), do: {:ok, [verify: :verify_none], nil}
 
   defp tenant_tls_opts(tenant_id, host) when is_binary(tenant_id) and is_binary(host) do
-    CertificateVerifier.get_ssl_options(tenant_id, host)
+    CertificateVerifier.get_ssl_options_with_identity(tenant_id, host)
   end
 
   ## ── preface + initial SETTINGS ──────────────────────────────────────────

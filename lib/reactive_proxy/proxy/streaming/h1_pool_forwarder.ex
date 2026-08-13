@@ -49,6 +49,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.UpstreamFailure
+  alias ReactiveProxy.SSL.ClientIdentityStore
 
   alias ReactiveProxy.Proxy.Streaming.{
     H1ChunkedDecoder,
@@ -3861,18 +3862,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # to a TLS-only peer and silently fail with `:closed`.
     pool_key_scheme = upstream_scheme_for(state, parsed)
     state = %{state | upstream_scheme: pool_key_scheme}
-    pool_opts = pool_acquire_opts(state)
 
     started_us = System.monotonic_time(:microsecond)
     emit_request_start(state, parsed)
 
-    case H1ConnectionPool.acquire(
-           state.tenant_id,
-           parsed.host,
-           parsed.port,
-           pool_key_scheme,
-           pool_opts
-         ) do
+    # Feature 028: select the upstream client identity ONCE, here — the
+    # same selection feeds the pool key (via acquire opts) and the dial
+    # (H1Connection re-derives and VERIFIES the fingerprint), so
+    # connections under different identities can never be interchanged
+    # (FR-010). Poisoned identity ⇒ fail closed like any dial failure.
+    acquire_result =
+      case select_client_identity(state, parsed, pool_key_scheme) do
+        {:ok, pool_opts} ->
+          H1ConnectionPool.acquire(
+            state.tenant_id,
+            parsed.host,
+            parsed.port,
+            pool_key_scheme,
+            pool_opts
+          )
+
+        {:error, _reason} = error ->
+          error
+      end
+
+    case acquire_result do
       {:ok, pool} ->
         # Pool-checkout latency for the Live Monitor Metrics tab. The
         # legacy `[:reactive_proxy, :pool, :checkout]` event is emitted
@@ -5924,6 +5938,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # cut-#2 NimblePool architecture has no overflow concept. The original
   # poolboy-era contract called for it but switching to NimblePool was a
   # ~17% throughput win that we did not give back for that ergonomic.
+  # Feature 028: resolve the tenant's upstream client identity for this
+  # dial and fold its fingerprint into the pool-acquire opts. Pure ETS
+  # read. Only :https dials carry an identity. Poisoned (stored key
+  # unrecoverable) fails CLOSED — dialing identity-less would reproduce
+  # the upstream's mTLS rejection with a worse symptom (FR-011).
+  defp select_client_identity(state, parsed, scheme) do
+    ClientIdentityStore.acquire_opts(
+      state.tenant_id,
+      parsed.host,
+      scheme,
+      pool_acquire_opts(state),
+      "H1PoolForwarder"
+    )
+  end
+
   defp pool_acquire_opts(state) do
     base =
       case ReactiveProxy.SettingsCache.get_settings(state.tenant_id) do

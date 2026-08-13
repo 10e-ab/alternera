@@ -23,6 +23,8 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
   """
 
   use ReactiveProxyWeb, :live_component
+
+  import ReactiveProxyWeb.Live.TenantShow.CertificateTabHelpers
   require Logger
 
   alias ReactiveProxy.SSL.ServerCertificate
@@ -261,18 +263,10 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
   def source_badge(:tenant_ca), do: {"purple", "Tenant CA"}
   def source_badge(_other), do: {"gray", "Uploaded"}
 
-  def format_not_after(nil), do: "—"
-  def format_not_after(%DateTime{} = dt), do: Calendar.strftime(dt, "%Y-%m-%d")
-
-  def truncated_fingerprint(nil), do: "—"
-
-  def truncated_fingerprint(fingerprint) do
-    if String.length(fingerprint) > 16 do
-      String.slice(fingerprint, 0, 16) <> "…"
-    else
-      fingerprint
-    end
-  end
+  # Template-facing name for this tab's column; the rendering itself is shared.
+  defdelegate format_not_after(datetime),
+    to: ReactiveProxyWeb.Live.TenantShow.CertificateTabHelpers,
+    as: :format_date
 
   # Private helpers
 
@@ -387,36 +381,4 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
         false
     end
   end
-
-  defp blank_to_nil(nil), do: nil
-
-  defp blank_to_nil(value) do
-    if String.trim(value) == "", do: nil, else: value
-  end
-
-  defp format_ash_error(%Ash.Error.Forbidden{} = error) do
-    case error.errors do
-      [_ | _] = errors -> Enum.map_join(errors, ", ", &error_message/1)
-      _ -> "You don't have permission to perform this action"
-    end
-  end
-
-  defp format_ash_error(%Ash.Error.Invalid{} = error) do
-    Enum.map_join(error.errors, ", ", &error_message/1)
-  end
-
-  defp format_ash_error(error) when is_binary(error), do: error
-  defp format_ash_error(error), do: inspect(error)
-
-  defp error_message(err) when is_exception(err) do
-    message = Exception.message(err)
-
-    case err do
-      %{field: field} when not is_nil(field) -> "#{field}: #{message}"
-      _ -> message
-    end
-  end
-
-  defp error_message(%{message: message}) when is_binary(message), do: message
-  defp error_message(err), do: inspect(err)
 end

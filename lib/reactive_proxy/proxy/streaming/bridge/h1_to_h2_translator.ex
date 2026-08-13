@@ -32,6 +32,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   alias Plug.Conn.Status
   alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
   alias ReactiveProxy.Proxy.Streaming.{H2ConnectionHolder, ResponseRuleTransforms, SpyInjection}
+  alias ReactiveProxy.SSL.ClientIdentityStore
 
   # RFC 7540 §7 error code — stream no longer needed.
   @h2_cancel 0x8
@@ -333,13 +334,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # Acquire the pooled H2 holder, logging + tagging its failure so the caller's
   # `with` can stay `else`-free.
   defp acquire_holder(tenant_id, host, port, scheme, connect_timeout, reverse_trusted?) do
-    case H2ConnectionHolder.acquire(tenant_id, host, port, scheme,
-           connect_timeout_ms: connect_timeout,
-           reverse_trusted?: reverse_trusted?
-         ) do
-      {:ok, holder} ->
-        {:ok, holder}
-
+    with {:ok, identity_opts} <- bridge_client_identity_opts(tenant_id, host, scheme),
+         {:ok, holder} <-
+           H2ConnectionHolder.acquire(
+             tenant_id,
+             host,
+             port,
+             scheme,
+             [connect_timeout_ms: connect_timeout, reverse_trusted?: reverse_trusted?] ++
+               identity_opts
+           ) do
+      {:ok, holder}
+    else
       {:error, reason} ->
         Logger.error(
           "[H1ToH2Translator] failed to acquire H2 holder for #{host}:#{port}: #{inspect(reason)}"
@@ -347,6 +353,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
         {:error, {:holder_acquire_failed, reason}}
     end
+  end
+
+  # Feature 028: fold the upstream client identity's fingerprint into the
+  # holder key (FR-010). Pure ETS read; :https only. Poisoned ⇒ fail
+  # closed (FR-011) — same doctrine as H1PoolForwarder / H2HolderCodec.
+  defp bridge_client_identity_opts(tenant_id, host, scheme) do
+    ClientIdentityStore.acquire_opts(tenant_id, host, scheme, [], "H1ToH2Translator")
   end
 
   # Open the outbound H2 stream on an acquired holder, logging + tagging failure.

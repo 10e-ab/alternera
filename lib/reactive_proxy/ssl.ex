@@ -9,5 +9,6 @@ defmodule ReactiveProxy.SSL do
     resource ReactiveProxy.SSL.TenantCertificate
     resource ReactiveProxy.SSL.UpstreamCaCertificate
     resource ReactiveProxy.SSL.ServerCertificate
+    resource ReactiveProxy.SSL.UpstreamClientCertificate
   end
 end

@@ -51,6 +51,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
   alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool}
+  alias ReactiveProxy.SSL.ClientIdentityStore
 
   ## ── public API ─────────────────────────────────────────────────────────
 
@@ -82,6 +83,28 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         ) :: {:ok, handle()} | {:error, term()}
   def start(owner_pid, decoded_request_headers, {host, port, scheme}, opts) do
     ref = make_ref()
+
+    # Feature 028: resolve the upstream client identity ONCE here and pin
+    # it into `opts` — both this acquire and the child's `:noproc`
+    # re-acquire must use the SAME fingerprint (re-selecting in the child
+    # could land on a different pool key mid-request). Poisoned ⇒ fail
+    # closed, same doctrine as H1PoolForwarder.select_client_identity/3.
+    with {:ok, opts} <- pin_client_identity(opts, host, scheme) do
+      do_start(owner_pid, ref, decoded_request_headers, {host, port, scheme}, opts)
+    end
+  end
+
+  defp pin_client_identity(opts, host, scheme) do
+    ClientIdentityStore.acquire_opts(
+      Keyword.get(opts, :tenant_id),
+      host,
+      scheme,
+      opts,
+      "H2ToH1Translator"
+    )
+  end
+
+  defp do_start(owner_pid, ref, decoded_request_headers, {host, port, scheme}, opts) do
     acquire_opts = acquire_opts_from(opts)
 
     case H1ConnectionPool.acquire(Keyword.get(opts, :tenant_id), host, port, scheme, acquire_opts) do
@@ -257,9 +280,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     # Feature 026: propagate the reverse-trusted flag so the bridge's H1 pool is
     # key-isolated and skips SSRF for the site's fixed upstream, same as direct
     # H1 (H1PoolForwarder.pool_acquire_opts/1).
-    case Keyword.get(opts, :reverse_trusted?) do
+    base =
+      case Keyword.get(opts, :reverse_trusted?) do
+        nil -> base
+        rt -> [{:reverse_trusted?, rt} | base]
+      end
+
+    # Feature 028: the identity fingerprint pinned by `pin_client_identity/3`
+    # rides `opts` into the child (via child_opts) so the `:noproc`
+    # re-acquire lands on the SAME identity-keyed pool.
+    case Keyword.get(opts, :client_identity_fp) do
       nil -> base
-      rt -> [{:reverse_trusted?, rt} | base]
+      fp -> [{:client_identity_fp, fp} | base]
     end
   end
 

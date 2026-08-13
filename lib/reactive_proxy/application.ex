@@ -131,6 +131,10 @@ defmodule ReactiveProxy.Application do
       # island escalates and dies, this node must keep heartbeating or a peer
       # would declare it dead and close its live connection rows.
       ReactiveProxy.Monitoring.InstanceHeartbeat,
+      # Upstream client-identity ETS cache (feature 028). Owns the table the
+      # outbound dial path reads on every TLS connect; must be up before
+      # Proxy.Supervisor starts accepting traffic.
+      ReactiveProxy.SSL.ClientIdentityStore,
 
       # Proxy infrastructure supervisor (manages all proxy-related processes)
       # Uses :rest_for_one strategy internally to handle dependencies

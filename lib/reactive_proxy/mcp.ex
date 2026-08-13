@@ -486,6 +486,40 @@ defmodule ReactiveProxy.Mcp do
       description "Delete an upstream CA certificate."
     end
 
+    tool :list_upstream_client_certs,
+         ReactiveProxy.Mcp.CertificateTools,
+         :list_upstream_client_certs do
+      description "List upstream mTLS client certificates for the current tenant."
+    end
+
+    tool :create_upstream_client_cert,
+         ReactiveProxy.Mcp.CertificateTools,
+         :create_upstream_client_cert do
+      description """
+      Upload an upstream mTLS client identity (leaf + optional chain + private
+      key, PEM) presented to upstreams matching host_patterns. The key is
+      write-only and never returned.
+      """
+    end
+
+    tool :delete_upstream_client_cert,
+         ReactiveProxy.Mcp.CertificateTools,
+         :delete_upstream_client_cert do
+      description "Delete an upstream mTLS client certificate."
+    end
+
+    tool :activate_upstream_client_cert,
+         ReactiveProxy.Mcp.CertificateTools,
+         :activate_upstream_client_cert do
+      description "Activate an upstream mTLS client certificate."
+    end
+
+    tool :deactivate_upstream_client_cert,
+         ReactiveProxy.Mcp.CertificateTools,
+         :deactivate_upstream_client_cert do
+      description "Deactivate an upstream mTLS client certificate."
+    end
+
     # Reverse-proxy tools (feature 026)
     tool :list_reverse_sites, ReactiveProxy.Mcp.ReverseProxyTools, :list_reverse_sites do
       description "List reverse-proxy sites for the current tenant, including claimed hostnames."

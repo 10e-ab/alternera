@@ -153,10 +153,9 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
          timeout,
          tenant_id
        ) do
-    with :ok <- validate_direct_target(mode, host, port) do
-      connect_opts =
-        connect_opts(mode, scheme, protocols, proxy_headers, timeout, tenant_id, host)
-
+    with :ok <- validate_direct_target(mode, host, port),
+         {:ok, connect_opts} <-
+           connect_opts(mode, scheme, protocols, proxy_headers, timeout, tenant_id, host) do
       do_connect_and_run(
         mode,
         scheme,
@@ -249,9 +248,12 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
     # transport is plain TCP and passing TLS-only options to :gen_tcp would
     # error — so add them only for https.
     if scheme == :https do
-      Keyword.put(base, :transport_opts, tls_transport_opts(mode, tenant_id, host))
+      case tls_transport_opts(mode, tenant_id, host) do
+        {:ok, tls_opts} -> {:ok, Keyword.put(base, :transport_opts, tls_opts)}
+        {:error, _} = err -> err
+      end
     else
-      base
+      {:ok, base}
     end
   end
 
@@ -261,20 +263,28 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   # `CertificateVerifier`, defaulting to `:verify_peer`) instead of blindly
   # accepting any certificate, which would make a direct-vs-proxy comparison
   # meaningless and mask a bad/forged origin cert.
-  defp tls_transport_opts(:proxy, _tenant_id, _host), do: [verify: :verify_none]
+  defp tls_transport_opts(:proxy, _tenant_id, _host), do: {:ok, [verify: :verify_none]}
 
+  # SECURITY (fail-closed TLS): an unresolvable TLS policy must REFUSE the
+  # replay, never silently downgrade to `verify_none` — that would disable
+  # peer verification of the real origin for the whole replay, not just
+  # client-certificate presentation. Same doctrine as
+  # `WebSocketUpgrade.tenant_tls_opts/2` and `H1Connection.connect_tls/6`;
+  # this path is reachable with `{:client_identity_unavailable, _}` since
+  # feature 028 (a poisoned/undecryptable client identity).
   defp tls_transport_opts(:direct, tenant_id, host) do
     case CertificateVerifier.get_ssl_options(tenant_id, host) do
       {:ok, ssl_opts} ->
-        ssl_opts
+        {:ok, ssl_opts}
 
       {:error, reason} ->
-        Logger.warning(
-          "[ReplayExecutor] TLS verification options unavailable for #{host} " <>
-            "(#{inspect(reason)}); falling back to verify_none for this direct replay"
+        Logger.error(
+          "[ReplayExecutor] refusing direct replay to #{host}: TLS verification " <>
+            "options unavailable (#{inspect(reason)}) — refusing rather than " <>
+            "downgrading to verify_none"
         )
 
-        [verify: :verify_none]
+        {:error, "Upstream TLS verification options unavailable; replay refused"}
     end
   end
 

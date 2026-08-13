@@ -22,7 +22,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Settings
-  alias ReactiveProxy.SSL.{HostnameMatcher, UpstreamCaCertificate}
+  alias ReactiveProxy.SSL.{ClientIdentityStore, HostnameMatcher, UpstreamCaCertificate}
   alias UpstreamCaCertificate, as: CaCertificate
 
   @doc """
@@ -57,19 +57,48 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
   - `:verify_fun` - Custom verification function (for hostname skip list)
   - `:customize_hostname_check` - Hostname verification options
   - `:depth` - Maximum certificate chain depth
-  - `:fail_if_no_peer_cert` - Whether to fail if server doesn't provide cert
+  - `:certs_keys` - Upstream client identity (feature 028), present only
+    when an active client certificate's host patterns match `hostname`
 
-  Returns `{:error, reason}` if SSL settings cannot be loaded.
+  Returns `{:error, reason}` if SSL settings cannot be loaded, or
+  `{:error, {:client_identity_unavailable, _}}` when a matching client
+  identity exists but its stored key cannot be recovered (fail-closed).
   """
   @spec get_ssl_options(String.t(), String.t(), keyword()) :: {:ok, keyword()} | {:error, term()}
   def get_ssl_options(tenant_id, hostname, opts \\ [])
       when is_binary(tenant_id) and is_binary(hostname) do
+    case get_ssl_options_with_identity(tenant_id, hostname, opts) do
+      {:ok, ssl_opts, _fingerprint} -> {:ok, ssl_opts}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  @doc """
+  Like `get_ssl_options/3`, but also returns the SHA-256 fingerprint of
+  the upstream client certificate attached to the options (or `nil` when
+  no identity matched `hostname`).
+
+  Pooled callers need the fingerprint for the connection-pool key
+  (feature 028, FR-010): connections dialed under different client
+  identities must never be interchanged, so the identity is part of the
+  key. Non-pooled callers (WebSocket, replay) can keep using
+  `get_ssl_options/3` — the emitted options are identical.
+
+  Fail-closed (FR-011): a matching identity whose stored key cannot be
+  recovered returns `{:error, {:client_identity_unavailable, ...}}` —
+  never options without the identity, which would reproduce the
+  upstream's mTLS rejection with a more confusing symptom.
+  """
+  @spec get_ssl_options_with_identity(String.t(), String.t(), keyword()) ::
+          {:ok, keyword(), fingerprint :: String.t() | nil} | {:error, term()}
+  def get_ssl_options_with_identity(tenant_id, hostname, opts \\ [])
+      when is_binary(tenant_id) and is_binary(hostname) do
     cache_ssl_settings? = Keyword.get(opts, :cache_ssl_settings?, true)
 
-    # Load SSL settings for tenant
     with {:ok, ssl_settings} <- load_ssl_settings(tenant_id, cache_ssl_settings?),
-         {:ok, ssl_opts} <- build_ssl_options(ssl_settings, hostname, tenant_id) do
-      {:ok, ssl_opts}
+         {:ok, ssl_opts} <- build_ssl_options(ssl_settings, hostname, tenant_id),
+         {:ok, ssl_opts, fingerprint} <- attach_client_identity(ssl_opts, tenant_id, hostname) do
+      {:ok, ssl_opts, fingerprint}
     else
       {:error, reason} = error ->
         Logger.warning(
@@ -77,6 +106,31 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
         )
 
         error
+    end
+  end
+
+  # Attach the tenant's upstream client identity (feature 028), if one is
+  # scoped to this hostname. Deliberately OUTSIDE build_ssl_options/3's
+  # verify-mode branching: presenting OUR identity is orthogonal to whether
+  # we verify THEIRS, and the skip-list + client-cert combination is the
+  # first thing users try when debugging a new mTLS endpoint.
+  defp attach_client_identity(ssl_opts, tenant_id, hostname) do
+    case ClientIdentityStore.select(tenant_id, hostname) do
+      :none ->
+        {:ok, ssl_opts, nil}
+
+      {:ok, identity} ->
+        Logger.debug(
+          "Attaching client certificate #{identity.fingerprint_sha256} for #{hostname}"
+        )
+
+        # Leaf-first DER list — OTP signs CertificateVerify with the key
+        # paired against element 0 (research R2, probed on OTP 29).
+        certs_keys = [%{cert: identity.cert_ders, key: identity.key}]
+        {:ok, ssl_opts ++ [certs_keys: certs_keys], identity.fingerprint_sha256}
+
+      {:error, :poisoned} ->
+        {:error, {:client_identity_unavailable, :poisoned}}
     end
   end
 
@@ -97,8 +151,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
               ),
             verification_skip_hosts: skip_hosts,
             verify_hostname: true,
-            max_chain_depth: 4,
-            fail_if_no_peer_cert: false
+            max_chain_depth: 4
           }
 
           {:ok, ssl_settings}
@@ -123,8 +176,7 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
           trust_store_source: determine_trust_store_source(tenant.ssl_verification_mode),
           verification_skip_hosts: tenant.ssl_skip_verification_hostnames || [],
           verify_hostname: true,
-          max_chain_depth: 4,
-          fail_if_no_peer_cert: false
+          max_chain_depth: 4
         }
 
         {:ok, settings}
@@ -164,11 +216,12 @@ defmodule ReactiveProxy.SSL.CertificateVerifier do
           :verify_none
       end
 
-    # Build base SSL options
+    # Build base SSL options. (`fail_if_no_peer_cert` is a SERVER-role
+    # option and was emitted here for years by accident — removed in 028
+    # so it can't masquerade as the client-identity hook.)
     ssl_opts = [
       verify: verification_mode,
-      depth: ssl_settings.max_chain_depth,
-      fail_if_no_peer_cert: ssl_settings.fail_if_no_peer_cert
+      depth: ssl_settings.max_chain_depth
     ]
 
     # Add CA certificates based on trust store source

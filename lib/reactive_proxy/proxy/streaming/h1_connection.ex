@@ -42,6 +42,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   @cl_chunk_size 64 * 1024
   @connect_timeout_default 10_000
 
+  # Post-handshake alert-drain window for dials that presented a client
+  # certificate (feature 028, research R3): under TLS 1.3, client-auth
+  # rejection arrives AFTER :ssl.connect returns {:ok, _}. Paid at most
+  # once per fresh identity dial; pooled reuse never re-runs it.
+  @client_auth_drain_ms 100
+
   defstruct [
     :socket,
     :transport,
@@ -163,7 +169,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
              }}
 
           {:error, reason} ->
-            {:error, reason, %{conn | discard?: true}}
+            {:error, classify_stream_error(reason, conn), %{conn | discard?: true}}
         end
 
       {:error, reason, conn} ->
@@ -175,7 +181,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   def send_body_chunk(%__MODULE__{} = conn, bytes) do
     case do_send(conn, bytes) do
       :ok -> {:ok, %{conn | phase: :request_body}}
-      {:error, reason} -> {:error, reason, %{conn | discard?: true}}
+      {:error, reason} -> {:error, classify_stream_error(reason, conn), %{conn | discard?: true}}
     end
   end
 
@@ -185,7 +191,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
     case do_send(conn, IO.iodata_to_binary(terminator)) do
       :ok -> {:ok, %{conn | phase: :request_done}}
-      {:error, reason} -> {:error, reason, %{conn | discard?: true}}
+      {:error, reason} -> {:error, classify_stream_error(reason, conn), %{conn | discard?: true}}
     end
   end
 
@@ -539,10 +545,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     started_us = System.monotonic_time(:microsecond)
 
     case connect_upstream(conn.connect_opts) do
-      {:ok, sock, transport, tcp_connect_us} ->
+      {:ok, sock, transport, tcp_connect_us, preread} ->
         handshake_us = System.monotonic_time(:microsecond) - started_us
         record_id = record_outbound_open(conn, sock, transport, handshake_us, tcp_connect_us)
-        {:ok, %{conn | socket: sock, transport: transport, outbound_record_id: record_id}}
+
+        {:ok,
+         %{
+           conn
+           | socket: sock,
+             transport: transport,
+             outbound_record_id: record_id,
+             # Bytes the client-auth alert drain read ahead of the first
+             # response (unusual, but never dropped — see connect_tls).
+             recv_buffer: conn.recv_buffer <> preread
+         }}
 
       {:error, reason} ->
         Logger.warning(
@@ -668,7 +684,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   defp connect_by_scheme(:https, host, port, timeout, opts) do
     tenant_id = Keyword.get(opts, :tenant_id)
     explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
-    connect_tls(host, port, timeout, tenant_id, explicit_tls_opts)
+    expected_fp = Keyword.get(opts, :client_identity_fp)
+    connect_tls(host, port, timeout, tenant_id, explicit_tls_opts, expected_fp)
   end
 
   defp connect_tcp(host, port, timeout) do
@@ -677,7 +694,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
     case :gen_tcp.connect(String.to_charlist(host), port, opts, timeout) do
       {:ok, socket} ->
-        {:ok, socket, :tcp, System.monotonic_time(:microsecond) - started}
+        {:ok, socket, :tcp, System.monotonic_time(:microsecond) - started, <<>>}
 
       {:error, reason} ->
         {:error, {:connect_failed, reason}}
@@ -852,7 +869,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     :ok
   end
 
-  defp connect_tls(host, port, timeout, tenant_id, explicit_tls_opts) do
+  defp connect_tls(host, port, timeout, tenant_id, explicit_tls_opts, expected_fp) do
     base_opts = [
       :binary,
       {:active, false},
@@ -869,7 +886,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     ]
 
     case tenant_tls_opts(tenant_id, host) do
-      {:ok, tenant_opts} ->
+      {:ok, _tenant_opts, actual_fp} when actual_fp != expected_fp ->
+        # The identity the store selects NOW differs from the one this
+        # pool's key was computed from (config changed between acquire and
+        # dial). Connecting would file a connection under the wrong key —
+        # the exact interchange FR-010 forbids. Fail; the next request
+        # re-selects and lands on the right pool.
+        Logger.warning(
+          "[H1Connection] client identity for #{host} changed between pool acquire " <>
+            "and dial (expected #{inspect(expected_fp)}, now #{inspect(actual_fp)}) — " <>
+            "refusing dial under a stale pool key"
+        )
+
+        {:error, {:client_identity_changed, expected_fp, actual_fp}}
+
+      {:ok, tenant_opts, _actual_fp} ->
         opts = base_opts ++ tenant_opts ++ explicit_tls_opts
 
         # Two-phase connect (TCP, then TLS upgrade) so the TCP connect time
@@ -888,34 +919,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
         case :gen_tcp.connect(String.to_charlist(host), port, tcp_opts, timeout) do
           {:ok, tcp_socket} ->
             tcp_us = System.monotonic_time(:microsecond) - started
-
-            # The TCP phase spends part of the single connect budget and the
-            # TLS upgrade gets the remainder — the pre-split one-call
-            # `:ssl.connect/4` bounded BOTH phases by `timeout`, and giving
-            # each phase the full budget would let one dial hold a checked-out
-            # pool worker for ~2× the configured connect timeout. Gate wait is
-            # excluded: it is bounded separately by tls_connect_gate_wait_ms,
-            # and a caller that waited for a slot still deserves a real
-            # handshake window.
-            tls_timeout = timeout - div(tcp_us, 1000)
-
-            gated =
-              if tls_timeout > 0 do
-                with_tls_connect_gate(fn ->
-                  :ssl.connect(tcp_socket, opts, tls_timeout)
-                end)
-              else
-                {:error, :timeout}
-              end
-
-            case gated do
-              {:ok, socket} ->
-                {:ok, socket, :tls, tcp_us}
-
-              {:error, reason} ->
-                _ = :gen_tcp.close(tcp_socket)
-                {:error, {:tls_connect_failed, reason}}
-            end
+            upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp)
 
           {:error, reason} ->
             {:error, {:connect_failed, reason}}
@@ -937,13 +941,231 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
+  # TLS upgrade of an established TCP socket.
+  #
+  # The TCP phase spends part of the single connect budget and this upgrade
+  # gets the remainder — the pre-split one-call `:ssl.connect/4` bounded
+  # BOTH phases by `timeout`, and giving each phase the full budget would
+  # let one dial hold a checked-out pool worker for ~2× the configured
+  # connect timeout. Gate wait is excluded: it is bounded separately by
+  # tls_connect_gate_wait_ms, and a caller that waited for a slot still
+  # deserves a real handshake window.
+  defp upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp) do
+    tls_timeout = timeout - div(tcp_us, 1000)
+
+    gated =
+      if tls_timeout > 0 do
+        with_tls_connect_gate(fn -> :ssl.connect(tcp_socket, opts, tls_timeout) end)
+      else
+        {:error, :timeout}
+      end
+
+    case gated do
+      {:ok, socket} ->
+        # TLS 1.3 delivers client-auth rejection AFTER :ssl.connect returns
+        # {:ok, _} (verified on OTP 29 — research R3). Drain any pending
+        # fatal alert BEFORE this socket can enter the pool; otherwise a
+        # rejected identity becomes a pooled zombie that dies mid-request
+        # as an unclassified :closed.
+        case drain_client_auth_alert(socket, host, expected_fp) do
+          {:ok, preread} -> {:ok, socket, :tls, tcp_us, preread}
+          {:error, reason} -> {:error, reason}
+        end
+
+      {:error, reason} ->
+        _ = :gen_tcp.close(tcp_socket)
+        classify_tls_connect_error(reason, host, expected_fp)
+    end
+  end
+
   # `nil` tenant carries no policy to resolve; keep the pre-existing behavior
-  # (empty tenant opts). `get_ssl_options/2` already returns {:ok,_} | {:error,_}.
-  defp tenant_tls_opts(nil, _host), do: {:ok, []}
+  # (empty tenant opts, no identity). `get_ssl_options_with_identity/2`
+  # already returns {:ok, _, _} | {:error, _}.
+  defp tenant_tls_opts(nil, _host), do: {:ok, [], nil}
 
   defp tenant_tls_opts(tenant_id, host) do
-    CertificateVerifier.get_ssl_options(tenant_id, host)
+    CertificateVerifier.get_ssl_options_with_identity(tenant_id, host)
   end
+
+  # Post-handshake liveness check. With a presented identity
+  # (contracts/identity_selection.md §3): give an in-flight rejection
+  # alert a brief window to arrive. Cost: at most @client_auth_drain_ms
+  # of added latency per FRESH identity dial (pooled reuse never re-runs
+  # this). Healthy servers hit the :timeout branch; a server that already
+  # sent bytes (unusual for H1 before any request) gets them stashed into
+  # recv_buffer, never dropped.
+  #
+  # With NO identity, a full drain window would tax every plain TLS dial —
+  # instead a ZERO-timeout poll harvests an alert that already arrived
+  # (e.g. `certificate_required` from a server that demands client auth).
+  # The common healthy case costs one non-blocking recv. Alerts that land
+  # later are classified at the send/recv sites via
+  # `classify_stream_error/2`.
+  defp drain_client_auth_alert(socket, host, nil = _fp) do
+    case :ssl.recv(socket, 0, 0) do
+      {:error, :timeout} ->
+        {:ok, <<>>}
+
+      {:ok, data} ->
+        {:ok, data}
+
+      {:error, {:tls_alert, {:certificate_required, _}} = reason} ->
+        log_client_cert_required(host, reason)
+        _ = :ssl.close(socket)
+        {:error, {:client_cert_required, host}}
+
+      {:error, reason} ->
+        # Socket already dead at dial time for a non-client-auth reason —
+        # fail the dial rather than pooling a corpse.
+        Logger.warning(
+          "[H1Connection] fresh TLS connection to #{host} dead before first " <>
+            "use (#{inspect(reason)})"
+        )
+
+        _ = :ssl.close(socket)
+        {:error, {:tls_connect_failed, reason}}
+    end
+  end
+
+  defp drain_client_auth_alert(socket, host, fp) do
+    case :ssl.recv(socket, 0, @client_auth_drain_ms) do
+      {:error, :timeout} ->
+        {:ok, <<>>}
+
+      {:ok, data} ->
+        {:ok, data}
+
+      {:error, reason} ->
+        # Alert or close right after an identity-carrying handshake: the
+        # upstream rejected the client certificate (TLS 1.3 late failure).
+        Logger.warning(
+          "[H1Connection] upstream #{host} rejected client certificate " <>
+            "#{fp} after handshake (#{inspect(reason)})"
+        )
+
+        _ = :ssl.close(socket)
+        {:error, {:client_cert_rejected, host, fp}}
+    end
+  end
+
+  # No identity to present, and the server rejected the handshake with the
+  # (TLS 1.3, unambiguous) "you must send a client certificate" alert:
+  # attributable as a configuration gap, not a generic connect failure.
+  defp classify_tls_connect_error({:tls_alert, {:certificate_required, _}} = reason, host, nil) do
+    log_client_cert_required(host, reason)
+    {:error, {:client_cert_required, host}}
+  end
+
+  # A TLS 1.2 upstream (or an eager 1.3 stack) can reject the client cert AT
+  # :ssl.connect time — classify it the same way the drain does so the
+  # failure is attributable regardless of protocol version (FR-012). Only
+  # alerts the SERVER sent us about a certificate qualify; see
+  # `client_cert_rejection_alert?/1`.
+  defp classify_tls_connect_error({:tls_alert, _} = reason, host, fp) when not is_nil(fp) do
+    if client_cert_rejection_alert?(reason) do
+      Logger.warning(
+        "[H1Connection] upstream #{host} rejected client certificate #{fp} " <>
+          "during handshake (#{inspect(reason)})"
+      )
+
+      {:error, {:client_cert_rejected, host, fp}}
+    else
+      {:error, {:tls_connect_failed, reason}}
+    end
+  end
+
+  defp classify_tls_connect_error(reason, _host, _fp),
+    do: {:error, {:tls_connect_failed, reason}}
+
+  @doc false
+  # Does this alert mean "the PEER rejected our client certificate", as
+  # opposed to "WE rejected the peer's server certificate"?
+  #
+  # Both directions surface as `{:tls_alert, {description, message}}` and
+  # share descriptions (`certificate_expired`, `unknown_ca`, … apply to
+  # either side's certificate), so the description alone cannot attribute
+  # the failure — blaming the client cert for a failed verification of the
+  # UPSTREAM's cert misdirects whoever debugs the resulting 502.
+  #
+  # OTP's own alert text carries the direction: an alert we RECEIVED reads
+  # "received SERVER ALERT", one we generated reads "generated CLIENT
+  # ALERT". Require both a received-from-server alert AND a
+  # certificate-related description.
+  def client_cert_rejection_alert?({:tls_alert, {description, message}}) do
+    description in [
+      :certificate_required,
+      :bad_certificate,
+      :unsupported_certificate,
+      :certificate_revoked,
+      :certificate_expired,
+      :certificate_unknown,
+      :unknown_ca,
+      :access_denied,
+      :decrypt_error
+    ] and received_from_server?(message)
+  end
+
+  def client_cert_rejection_alert?(_reason), do: false
+
+  defp received_from_server?(message) when is_list(message),
+    do: message |> to_string() |> received_from_server?()
+
+  defp received_from_server?(message) when is_binary(message),
+    do: String.contains?(message, "received SERVER ALERT")
+
+  defp received_from_server?(_message), do: false
+
+  defp log_client_cert_required(host, reason) do
+    Logger.warning(
+      "[H1Connection] upstream #{host} demands a client certificate and none " <>
+        "is configured for it (#{inspect(reason)}) — upload an upstream client " <>
+        "certificate with a matching host pattern"
+    )
+  end
+
+  # `:ssl.send`/`:ssl.recv` on a connection killed by a fatal TLS alert can
+  # return bare `:closed`/`:einval` — but OTP keeps the alert REASON and
+  # hands it to the next recv (verified on OTP 29: even after send got
+  # `:closed`, a follow-up recv returns the stored alert). Harvest it with
+  # a zero-timeout recv so an mTLS demand/rejection is classified instead
+  # of surfacing as an anonymous transport error (which upper layers can
+  # only turn into a generic failure or, worse, a timeout).
+  defp classify_stream_error(reason, %__MODULE__{transport: :tls} = conn)
+       when reason in [:closed, :einval] do
+    case :ssl.recv(conn.socket, 0, 0) do
+      {:error, {:tls_alert, _} = alert} -> classify_client_auth_alert(alert, conn) || reason
+      _other -> reason
+    end
+  end
+
+  defp classify_stream_error({:tls_alert, _} = alert, %__MODULE__{transport: :tls} = conn) do
+    classify_client_auth_alert(alert, conn) || alert
+  end
+
+  defp classify_stream_error(reason, _conn), do: reason
+
+  defp classify_client_auth_alert({:tls_alert, {:certificate_required, _}} = alert, conn) do
+    case identity_fp(conn) do
+      nil ->
+        log_client_cert_required(conn.host, alert)
+        {:client_cert_required, conn.host}
+
+      fp ->
+        Logger.warning(
+          "[H1Connection] upstream #{conn.host} rejected client certificate " <>
+            "#{fp} (#{inspect(alert)})"
+        )
+
+        {:client_cert_rejected, conn.host, fp}
+    end
+  end
+
+  defp classify_client_auth_alert(_other_alert, _conn), do: nil
+
+  defp identity_fp(%__MODULE__{connect_opts: opts}) when is_list(opts),
+    do: Keyword.get(opts, :client_identity_fp)
+
+  defp identity_fp(_conn), do: nil
 
   ## ── transport helpers ────────────────────────────────────────────────
 
@@ -1010,8 +1232,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
           {:error, :headers_too_large, conn}
         else
           case do_recv_raw(conn, 0, timeout_ms) do
-            {:ok, bytes} -> do_read_headers(conn, buffer <> bytes, timeout_ms)
-            {:error, reason} -> {:error, reason, conn}
+            {:ok, bytes} ->
+              do_read_headers(conn, buffer <> bytes, timeout_ms)
+
+            {:error, reason} ->
+              # No response head yet, so any error here is terminal for the
+              # exchange — classify a client-auth alert (or harvest one
+              # hiding behind a bare :closed) instead of passing it through
+              # anonymously.
+              {:error, classify_stream_error(reason, conn), conn}
           end
         end
     end

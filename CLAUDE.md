@@ -268,6 +268,93 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
+**028-upstream-mtls-client** (COMPLETE — ALL 31 TASKS DONE incl. live system
+test 5/5 (6.2s) and the T030 manual quickstart (2026-08-13, ACME tenant —
+outcomes + 2 findings recorded in quickstart.md: openssl s_server single-
+connection wedge vs H1 pool keep-alive; identity-LESS dials to cert-demanding
+TLS1.3 upstreams used to fail SLOW/unclassified — FIXED as a rider: they now
+classify fast as `{:client_cert_required, host}`. Mechanism (OTP 29-verified):
+the ssl process keeps a fatal alert's REASON and hands it to the next recv even
+after send returned bare :closed — so H1Connection's send/recv error paths
+harvest it via a 0ms recv (`classify_stream_error/2`), plus a 0ms post-connect
+poll on identity-less dials and connect/SETTINGS-phase clauses in H1Connection +
+H2Connector; only the unambiguous `certificate_required` alert classifies, bare
+:closed stays generic. Tests: "identity-less dial" describe block in
+test/integration/upstream_mtls_handshake_test.exs. SECOND rider fix (found via
+that live window): ClientIdentityStore had NO boot load — table empty until the
+first 30s periodic tick, so for ~30s after every server restart ACTIVE
+identities were not presented (observed live 19:47). Fixed with a
+`handle_continue(:initial_load)` gated exactly like the timer (skipped when
+`refresh_interval_ms: :disabled` — test env has no sandbox owner at app boot);
+tests in test/unit/ssl/client_identity_store_boot_test.exs — NOTE that file
+allows itself exactly ONE GenServer.stop of the store: repeated bounces trip
+the supervisor restart intensity and tear the app down mid-suite).
+COMMITTED as 2c112d00 on branch 028-upstream-mtls-client — not pushed, not merged) — Upstream mTLS client
+certificates: tenant-uploaded identities (leaf+chain+key PEM, optional key password)
+presented to upstreams matching `host_patterns`. Task list + checkboxes:
+`specs/028-upstream-mtls-client/tasks.md` (single source of progress truth); design
+decisions in research.md there. `mix precommit` green (4322 tests).
+**DONE:** `SSL.UpstreamClientCertificate` resource (+6 error modules, migration applied
+to TEST DB ONLY — dev DB deliberately not migrated, user does that), `ClientKeyDecryptor`
+(traditional+PBES2-PBKDF2 decrypt; scrypt → `unsupported_key_encryption`; wrong-pw =
+ASN.1-garbage MatchError, scrypt = KDF-parse MatchError which wins even with wrong pw),
+`ClientIdentityStore` (per-node ETS; `refresh_tenant/1` reads DB IN CALLER process —
+sandbox-visible, deliberately unlike SiteCache; poisoned entry ⇒ fail-closed; periodic
+reload DISABLED in test config), verifier `certs_keys` injection OUTSIDE the
+verify_peer-only branch + new `get_ssl_options_with_identity/3` (R12 wart
+`fail_if_no_peer_cert` deleted), H1 pool key + H2 holder key now 6-tuples ending in
+`client_identity_fp` (H2AcquireCoordinator upgraded 4-tuple → full 6-tuple), 100ms
+post-handshake alert drain in H1Connection + H2Connector SETTINGS-phase classification
+→ `{:client_cert_rejected, host, fp}` (NON-retryable), dial-vs-key fingerprint
+recheck → `{:client_identity_changed, ...}`. Suites green: unit/ssl 85, streaming
+532, mtls integration 11 (run integration files with `--include integration`).
+**SURFACES (T017–T024, all test-first, green):** five MCP tools
+(`list/create/delete/activate/deactivate_upstream_client_cert`) in
+`Mcp.CertificateTools` + mcp.ex + the router MCP tool list; tool create errors render
+as `<snake_case_code>: <message>` via `describe_error/1` (module-name underscore =
+the JSON:API code); reads allow tenant_admin/test_admin/log_viewer, writes
+tenant_admin only. JSON:API on the resource (SSL domain was already routed):
+index/get/post/patch/delete + `patch :activate|:deactivate, route: "/:id/(de)activate"`.
+Expiry checker gained `:upstream_client_cert` type (ACTIVE certs only; links
+`?tenants_tab=client_certificates`). LiveView tab
+`tenant_show/client_certificates_tab.ex` (LiveComponent, ServerCertificatesTab
+pattern, tab id `client_certificates`; key/password inputs uncontrolled
+`phx-update="ignore"`, values dropped from phx-change — never re-rendered).
+**GOTCHAS DISCOVERED:** (1) create must NOT accept `:tenant_id` (multitenancy fills
+it; accepting makes it a REQUIRED JSON:API body attribute → 400s); (2) nested-route
+single-record fetches (GET/:id, PATCH, DELETE) need an explicit PUBLIC `tenant_id`
+attribute — AshJsonApi builds the path filter over it and `Ash.Filter.parse_input`
+rejects private fields (raw CaseClauseError in ash_json_api helpers); ServerCertificate
+had the precedent, `UpstreamCaCertificate` still has this latent bug (task chip
+spawned); (3) `pkix_test_data` DEFAULT validity is ~7 days — the shared fixture leaf
+is already inside the 30-day expiry-warning window, generate explicit validity for
+"far from expiry" cases. **T025** `system_test/upstream_mtls_test.exs` RAN LIVE 5/5 (quickstart §§2–6;
+uploads via live MCP so proxy-node cache refreshes synchronously; upstream-H2 covered
+by integration, client `--http2` stays manual). Two harness gotchas fixed en route:
+(4) system-test files MUST end with `%{failures: f} = ExUnit.run(); System.halt(min(f,1))`
+— the runner marks a file with no trailing runner as PASSED with 0 tests; (5)
+`SystemTestHelper.receive_mint_response` silently dropped `{:error, ref, _}` stream
+entries (H2 RST_STREAM answers, e.g. the codec's INTERNAL_ERROR on a bridge dial
+failure) and then blocked 180s in recv — fixed to raise; anything through
+`make_proxy_request` that gets RST'd now errors promptly instead of hanging.
+**T027 decision:** exporter covers only tests/rules/settings (NO SSL resources) →
+no code; exclusion documented in docs/UPSTREAM_MTLS.md (T026, done).
+**RIDER (not a 028 task): H2 ALPN negative cache** — `Streaming.H2AlpnCache`
+(public ETS `:h2_alpn_negative_cache`, TTL `:h2_alpn_no_h2_ttl_ms` default 60s,
+supervised before H2HolderRegistry). `H2ConnectionHolder.acquire/5` consults it
+after the registry miss (live holder always wins) and returns
+`{:error, {:alpn_no_h2_cached, reason}}`; marks on ALPN-shaped connect errors
+(`H2AlpnCache.no_h2_reason?/1`). Fixes the one-wasted-TLS-handshake-per-request
+(+ info-log spam) to H1-only upstreams over inbound H2; codec treats the cached
+shape as bridge-eligible and logs it at debug. Tests:
+`test/integration/h2_alpn_negative_cache_test.exs` (handshake-count assertions
+must poll — server-side events land async under load).
+Test fixtures: `test/support/mtls_fixtures.ex`
+(pkix_test_data MUST use RSA — EC defaults can't handshake TLS1.3 on OTP 29; client
+:cert comes back bare, intermediates hidden in :cacerts). ⚠️
+`.specify/scripts/bash/update-agent-context.sh` EMPTIES CLAUDE.md — never run it;
+edit this file by hand.
+
 **027-observatory-compiled-mode** — Observatory in compiled releases + multi-host
 targets + DB schedules. Runner bundle: Dockerfile `runner` stage bakes system_test/ +
 load_test/ + a MIX_ENV=dev build + Elixir toolchain + pre-warmed Mix.install cache at

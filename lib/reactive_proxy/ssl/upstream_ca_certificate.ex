@@ -178,6 +178,17 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
       public? true
     end
 
+    attribute :tenant_id, :uuid do
+      allow_nil? false
+
+      # Public for the same reason as ServerCertificate.tenant_id: the
+      # nested JSON:API route `/tenants/:tenant_id/upstream-ca-certificates`
+      # scopes single-record fetches (get/patch/delete) on this field, which
+      # must be public to be filterable. Not in `default_fields`, so it is
+      # not exposed in responses by default.
+      public? true
+    end
+
     create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at, public?: true
   end

@@ -101,6 +101,9 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           ReactiveProxy.Proxy.AcceptWorkerSupervisor,
           # Streaming-path upstream connection registries/supervisors (FR-017a/b).
           # Must come before HttpProxyServer so codecs can acquire holders.
+          # H2AlpnCache: short-TTL "upstream refused h2" negative cache — lets
+          # acquire skip the per-request TLS handshake to H1-only upstreams.
+          ReactiveProxy.Proxy.Streaming.H2AlpnCache,
           ReactiveProxy.Proxy.Streaming.H2HolderRegistry,
           ReactiveProxy.Proxy.Streaming.H2HolderSupervisor,
           # Per-key acquire serializer registry + supervisor — closes

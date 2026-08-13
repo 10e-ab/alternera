@@ -31,6 +31,11 @@ config :reactive_proxy,
 # sandbox and leak a row into the test DB — seeder tests call seed/1 directly.
 config :reactive_proxy, observatory_seed_local_target: false
 
+# ClientIdentityStore's periodic reload (028) would query the DB from the
+# store's own process — outside every test's sandbox connection. Tests rely
+# on the write-hook refresh, which runs in the writing (= test) process.
+config :reactive_proxy, ReactiveProxy.SSL.ClientIdentityStore, refresh_interval_ms: :disabled
+
 # Lets tests scope :features / :pro overrides to their own process tree
 # (`Licensing.put_test_override/2`) instead of mutating the global app env,
 # so feature-gate tests can run `async: true`. Compiled out in every other env.

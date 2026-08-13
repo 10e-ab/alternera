@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.SSL.TenantCertificate
   alias ReactiveProxy.SSL.UpstreamCaCertificate
+  alias ReactiveProxy.SSL.UpstreamClientCertificate
   require Ash.Query
   require Logger
 
@@ -312,6 +313,200 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
       end
     end
 
+    # --- Upstream Client Certificates (mTLS identities, feature 028) ---
+
+    action :list_upstream_client_certs, :map do
+      description "List upstream mTLS client certificates for the current tenant."
+
+      run fn _input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          import Ash.Query
+
+          query =
+            UpstreamClientCertificate
+            |> sort(inserted_at: :desc)
+
+          case Ash.read(query, Keyword.put(opts, :tenant, tenant_id)) do
+            {:ok, certs} ->
+              {:ok,
+               %{
+                 upstream_client_certificates: Enum.map(certs, &format_client_cert/1),
+                 count: length(certs)
+               }}
+
+            {:error, error} ->
+              Logger.error("Failed to list upstream client certs: #{inspect(error)}")
+              {:error, "Failed to list upstream client certificates: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in list_upstream_client_certs: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :create_upstream_client_cert, :map do
+      description """
+      Upload an upstream mTLS client identity (leaf certificate + optional
+      intermediate chain + private key) presented to upstream servers whose
+      host matches one of host_patterns.
+
+      The private key is write-only: it is validated against the leaf,
+      encrypted at rest, and never returned by any tool or API.
+      """
+
+      argument :name, :string do
+        description "Name for the certificate"
+        allow_nil? false
+      end
+
+      argument :description, :string, description: "Optional description"
+
+      argument :cert_pem, :string do
+        description "PEM-encoded leaf certificate"
+        allow_nil? false
+      end
+
+      argument :chain_pem, :string do
+        description "Optional PEM-encoded intermediate chain"
+        allow_nil? true
+      end
+
+      argument :key_pem, :string do
+        description """
+        PEM-encoded private key for the leaf — plaintext, traditional
+        encrypted PEM, or PKCS#8 PBES2 (PBKDF2). Write-only.
+        """
+
+        allow_nil? false
+        sensitive? true
+      end
+
+      argument :key_password, :string do
+        description "Password for an encrypted key_pem. Ignored for plaintext keys."
+        allow_nil? true
+        sensitive? true
+      end
+
+      argument :host_patterns, {:array, :string} do
+        description """
+        Upstream hosts this identity applies to: exact hostnames or
+        single-level "*.example.com" wildcards. At least one entry required.
+        """
+
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          params =
+            %{
+              name: input.arguments[:name],
+              description: input.arguments[:description],
+              cert_pem: input.arguments[:cert_pem],
+              chain_pem: input.arguments[:chain_pem],
+              key_pem: input.arguments[:key_pem],
+              key_password: input.arguments[:key_password],
+              host_patterns: input.arguments[:host_patterns]
+            }
+            |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+          case Ash.create(
+                 UpstreamClientCertificate,
+                 params,
+                 Keyword.put(opts, :tenant, tenant_id)
+               ) do
+            {:ok, cert} ->
+              {:ok, format_client_cert(cert)}
+
+            {:error, error} ->
+              # inspect/1 is safe here: the typed SSL errors carry no key
+              # material, and sensitive changeset arguments are redacted.
+              Logger.error("Failed to create upstream client cert: #{inspect(error)}")
+              {:error, "Failed to create: #{describe_error(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in create_upstream_client_cert: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :delete_upstream_client_cert, :map do
+      description "Delete an upstream mTLS client certificate."
+
+      argument :certificate_id, :string do
+        description "UUID of the upstream client certificate"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+          opts = Keyword.put(opts, :tenant, tenant_id)
+
+          case Ash.get(
+                 UpstreamClientCertificate,
+                 input.arguments[:certificate_id],
+                 get_opts(opts)
+               ) do
+            {:ok, nil} ->
+              {:error, "Certificate not found"}
+
+            {:ok, cert} ->
+              case Ash.destroy(cert, opts) do
+                :ok ->
+                  {:ok, %{deleted: true, certificate_id: input.arguments[:certificate_id]}}
+
+                {:error, error} ->
+                  Logger.error("Failed to delete upstream client cert: #{inspect(error)}")
+                  {:error, "Failed to delete: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to get upstream client cert: #{inspect(error)}")
+              {:error, "Failed to get certificate: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in delete_upstream_client_cert: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :activate_upstream_client_cert, :map do
+      description "Activate an upstream mTLS client certificate (include it in dial-path selection)."
+
+      argument :certificate_id, :string do
+        description "UUID of the upstream client certificate"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        run_client_cert_update(input, context, :activate)
+      end
+    end
+
+    action :deactivate_upstream_client_cert, :map do
+      description "Deactivate an upstream mTLS client certificate (exclude it from dial-path selection)."
+
+      argument :certificate_id, :string do
+        description "UUID of the upstream client certificate"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        run_client_cert_update(input, context, :deactivate)
+      end
+    end
+
     # --- Super Admin Tenant Management ---
 
     action :list_tenants, :map do
@@ -442,7 +637,8 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
     policy action([
              :list_tenant_certificates,
              :get_tenant_certificate,
-             :list_upstream_ca_certs
+             :list_upstream_ca_certs,
+             :list_upstream_client_certs
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
@@ -454,7 +650,11 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
              :deactivate_tenant_certificate,
              :delete_tenant_certificate,
              :create_upstream_ca_cert,
-             :delete_upstream_ca_cert
+             :delete_upstream_ca_cert,
+             :create_upstream_client_cert,
+             :delete_upstream_client_cert,
+             :activate_upstream_client_cert,
+             :deactivate_upstream_client_cert
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
@@ -479,6 +679,51 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
   end
 
   defp get_opts(opts), do: Keyword.put(opts, :error?, false)
+
+  # Shared activate/deactivate body for upstream client certificates.
+  defp run_client_cert_update(input, context, action) do
+    {_actor, tenant_id, opts} = extract_context(context)
+    opts = Keyword.put(opts, :tenant, tenant_id)
+
+    case Ash.get(UpstreamClientCertificate, input.arguments[:certificate_id], get_opts(opts)) do
+      {:ok, nil} ->
+        {:error, "Certificate not found"}
+
+      {:ok, cert} ->
+        case Ash.update(cert, %{}, Keyword.put(opts, :action, action)) do
+          {:ok, updated} ->
+            {:ok, format_client_cert(updated)}
+
+          {:error, error} ->
+            Logger.error("Failed to #{action} upstream client cert: #{inspect(error)}")
+            {:error, "Failed to #{action}: #{inspect(error)}"}
+        end
+
+      {:error, error} ->
+        Logger.error("Failed to get upstream client cert: #{inspect(error)}")
+        {:error, "Failed to get certificate: #{inspect(error)}"}
+    end
+  rescue
+    error ->
+      Logger.error("Error in #{action}_upstream_client_cert: #{Exception.message(error)}")
+      {:error, "Error: #{Exception.message(error)}"}
+  end
+
+  # Renders an Ash error as "<code>: <message>" lines, where <code> is the
+  # snake_cased error module (invalid_pem, wrong_password, ...) — the same
+  # codes the JSON:API contract exposes. Messages come from Exception.message,
+  # so key material and passwords (kept out of the typed SSL errors by
+  # construction) are never reflected.
+  defp describe_error(%{errors: errors}) when is_list(errors) do
+    Enum.map_join(errors, "; ", &describe_error/1)
+  end
+
+  defp describe_error(%module{} = error) when is_exception(error) do
+    code = module |> Module.split() |> List.last() |> Macro.underscore()
+    "#{code}: #{Exception.message(error)}"
+  end
+
+  defp describe_error(other), do: inspect(other)
 
   # Formatters
 
@@ -507,6 +752,27 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
       ca_cert_pem: cert.ca_cert_pem,
       updated_at: cert.updated_at
     })
+  end
+
+  # Upstream client certificate metadata — the same field set as the
+  # JSON:API default_fields. NEVER include key_pem_encrypted (or any other
+  # key material) here.
+  defp format_client_cert(cert) do
+    %{
+      id: cert.id,
+      name: cert.name,
+      description: cert.description,
+      subject: cert.subject,
+      fingerprint_sha256: cert.fingerprint_sha256,
+      serial_number: cert.serial_number,
+      key_type: cert.key_type,
+      host_patterns: cert.host_patterns,
+      active: cert.active,
+      valid_from: cert.valid_from,
+      valid_until: cert.valid_until,
+      inserted_at: cert.inserted_at,
+      updated_at: cert.updated_at
+    }
   end
 
   defp format_upstream_cert(cert) do
