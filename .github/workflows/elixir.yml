@@ -46,7 +46,7 @@ jobs:
       CONFIRM_DATA_LOSS: "yes"
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - name: Fix workspace ownership
       run: chown -R ci:ci "$GITHUB_WORKSPACE"
     # The key has to be unique per commit: actions/cache never overwrites an
@@ -57,7 +57,7 @@ jobs:
     # per-commit key each run saves a fresh _build and the restore-keys fall
     # back to the newest cache for the same deps.
     - name: Restore dependencies cache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           deps
@@ -88,7 +88,7 @@ jobs:
         exit ${exit_code:-0}
     - name: Comment on PR (Credo)
       if: failure() && steps.credo.outcome == 'failure' && github.event_name == 'pull_request'
-      uses: actions/github-script@v7
+      uses: actions/github-script@v9
       env:
         CREDO_OUTPUT: ${{ steps.credo.outputs.output }}
       with:
@@ -113,7 +113,7 @@ jobs:
         exit ${exit_code:-0}
     - name: Comment on PR (Sobelow)
       if: failure() && steps.sobelow.outcome == 'failure' && github.event_name == 'pull_request'
-      uses: actions/github-script@v7
+      uses: actions/github-script@v9
       env:
         SOBELOW_OUTPUT: ${{ steps.sobelow.outputs.output }}
       with:
