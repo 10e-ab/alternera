@@ -8,13 +8,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FrozenPauseTest do
   database and traffic recorded during the pause appeared anyway. The pause
   anchor in the URL is what keeps that reload showing the same rows.
 
-  These tests derive their anchors from the rows' own UUIDv7 ids rather than
-  from the wall clock. An earlier version paused by clicking and then recorded
-  traffic, assuming "created later" meant "higher id" — under a full-suite run
-  that assumption broke (observed: a row created after the click carrying an id
-  timestamp ~17 minutes behind it), and the resulting failures looked exactly
-  like a freeze leak. Anchoring between two known ids keeps what is being
-  asserted independent of when anything actually ran.
+  These tests stamp both rows' ids explicitly instead of racing them into
+  existence, because two separate timing hazards otherwise decide the outcome.
+
+  Pausing by clicking and then recording traffic assumes "created later" means
+  "higher id"; under a full-suite run that broke (observed: a row created after
+  the click carrying an id timestamp ~17 minutes behind it). Deriving the anchor
+  from the rows' own ids fixed that but left the second hazard: the frozen
+  window's ceiling is `UUIDv7.upper_bound/1`, the LAST id of the anchor's
+  millisecond, and the filter is `id <= ceiling`. An anchor of "one millisecond
+  after the earlier row" therefore still covers the whole of the next
+  millisecond — so whenever the two creates landed in adjacent milliseconds,
+  which back-to-back Ash creates usually do, the row that is supposed to be
+  outside the window was inside it. That failed ~4 runs in 5 with the file run
+  on its own, and rarely under a loaded full suite, where the creates are slow
+  enough to drift apart.
+
+  Stamping the ids puts a known gap between the rows and the anchor squarely
+  inside it, so nothing depends on how fast the machine is.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -22,10 +33,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FrozenPauseTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.UUIDv7TestHelper
 
   @before_url "https://example.test/recorded-before-pause"
   @during_url "https://example.test/recorded-during-pause"
+
+  # Distance between the two rows, and between each row and the anchor. Large
+  # enough that no scheduling delay can close it, small enough that both rows
+  # stay well inside every window these tests ask for.
+  @gap_ms 100
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -38,16 +54,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FrozenPauseTest do
         auto_pause_on_expand: false
       })
 
+    # Both instants sit in the past, so a resumed (live) window — whose upper
+    # bound is the real now — covers them as well as the frozen one does.
+    during_at =
+      DateTime.utc_now()
+      |> DateTime.add(-@gap_ms, :millisecond)
+      |> DateTime.truncate(:millisecond)
+
+    before_at = DateTime.add(during_at, -@gap_ms, :millisecond)
+
     # `before` is inside the frozen window, `during` is outside it — established
-    # by their ids, not by the clock.
-    before_row = create_http_exchange(tenant, %{url: @before_url})
-    during_row = create_http_exchange(tenant, %{url: @during_url})
+    # by their stamped ids, not by the order the creates happened to finish in.
+    create_http_exchange(tenant, before_at, %{url: @before_url})
+    create_http_exchange(tenant, during_at, %{url: @during_url})
 
     {:ok,
      conn: log_in_user(conn, user),
      user: user,
      tenant: tenant,
-     anchor: between(before_row, during_row)}
+     anchor: DateTime.add(before_at, div(@gap_ms, 2), :millisecond)}
   end
 
   test "pausing puts the anchor in the URL and resuming takes it out", %{conn: conn} do
@@ -118,17 +143,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FrozenPauseTest do
     assert_eventually(fn -> assert render(view) =~ @during_url end)
   end
 
-  # An instant strictly between the two rows: after the first, before the second.
-  defp between(earlier, later) do
-    {:ok, earlier_at} = UUIDv7.to_datetime(earlier.id)
-    {:ok, later_at} = UUIDv7.to_datetime(later.id)
-
-    assert DateTime.compare(earlier_at, later_at) == :lt,
-           "rows must be ordered by id for the anchor to sit between them"
-
-    DateTime.add(earlier_at, 1, :millisecond)
-  end
-
   defp frozen_path(%DateTime{} = anchor) do
     "/monitor?" <>
       URI.encode_query(%{
@@ -183,7 +197,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FrozenPauseTest do
     assert anchor_ms > 0
   end
 
-  defp create_http_exchange(tenant, attrs) do
+  # The id carries the instant the window filters on — `id <= upper_bound(to)`,
+  # not `requested_at` — so it is stamped rather than left to insert time. The
+  # timestamps are set to match so the row is coherent for anything that reads
+  # them instead.
+  defp create_http_exchange(tenant, %DateTime{} = at, attrs) do
     default_attrs = %{
       tenant_id: tenant.id,
       method: "GET",
@@ -193,12 +211,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FrozenPauseTest do
       client_ip: "127.0.0.1",
       request_headers: %{"user-agent" => "test-client"},
       response_headers: %{"content-type" => "application/json"},
-      requested_at: DateTime.utc_now(),
-      responded_at: DateTime.utc_now()
+      requested_at: at,
+      responded_at: at
     }
 
     ReactiveProxy.Proxy.HttpExchange
     |> Ash.Changeset.for_create(:create, Map.merge(default_attrs, attrs))
+    |> Ash.Changeset.force_change_attribute(:id, UUIDv7TestHelper.uuid7_from_datetime(at))
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 end
