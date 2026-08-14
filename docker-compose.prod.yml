@@ -40,6 +40,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # Slim image without the Observatory test-runner bundle. Set to "1"
+        # (the Dockerfile default) to bake the runner for compiled-mode
+        # system/load tests — costs ~1 GB image size and a longer build.
+        OBSERVATORY_RUNNER: "0"
     image: reactive_proxy:prod
     container_name: reactive_proxy_prod_app
     restart: unless-stopped
@@ -79,6 +84,9 @@ services:
     network_mode: host
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Installation-specific drop-in site configs and certificates
+      # (git-ignored) — see deploy/caddy.d/README.md
+      - ./deploy/caddy.d:/etc/caddy/caddy.d:ro
       - caddy_data:/data
       - caddy_config:/config
 

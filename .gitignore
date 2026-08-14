@@ -106,3 +106,6 @@ ralph/archive/
 tasks/prd-*.md
 backups/
 .env.prod
+# Installation-specific Caddy drop-ins and certificates
+deploy/caddy.d/*
+!deploy/caddy.d/README.md

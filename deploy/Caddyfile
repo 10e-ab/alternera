@@ -1,27 +1,23 @@
 # TLS termination for the ReactiveProxy web UI.
 #
-# Current setup: self-signed certificate from Caddy's internal CA, because
-# this server has no public DNS name yet. Browsers will show a certificate
-# warning on first visit.
+# Default setup: self-signed certificate from Caddy's internal CA, served
+# for any name/IP the client uses. Browsers will show a certificate warning.
 #
-# When a real DNS name + certificate become available, replace the :443 site
-# with the hostname, e.g.:
-#
-#   proxy.example.com {
-#       reverse_proxy 127.0.0.1:4000
-#   }
-#
-# (Caddy then obtains a Let's Encrypt certificate automatically — remove
-# `tls internal`. Also update PHX_HOST in .env.prod to match.)
+# To serve a real domain with a real certificate, don't edit this file —
+# drop an installation-specific site config into deploy/caddy.d/ (git-ignored,
+# mounted at /etc/caddy/caddy.d — see deploy/caddy.d/README.md). Also update
+# PHX_HOST in .env.prod to match the domain.
+
+import /etc/caddy/caddy.d/*.caddyfile
 
 :80 {
 	redir https://{host}{uri} permanent
 }
 
+# Fallback for clients using the raw IP (no SNI hostname): self-signed cert
+# from Caddy's internal CA, issued at handshake time (on_demand — required
+# because no hostname is known up front).
 :443 {
-	# on_demand: issue a cert at handshake time for whatever name/IP the
-	# client used — required for IP-based access where no SNI hostname is
-	# configured up front.
 	tls internal {
 		on_demand
 	}
