@@ -188,8 +188,19 @@ config :reactive_proxy,
     shutdown_drain_seconds: 10,
 
     # Connection admission control (overload protection)
-    # Limits concurrent connections in handshake phase to prevent CPU exhaustion
-    max_pending_handshakes: 500,
+    # Limits concurrent connections in handshake phase to prevent CPU exhaustion.
+    #
+    # Raised 500 -> 1000 after measuring the secure forward-proxy ingress (029):
+    # a token is held for the whole handshake, and on the TLS leg that is a full
+    # TLS handshake rather than the microseconds the plain port costs. At 1000
+    # concurrent connections the old 500 refused 14-50% of them (worst right
+    # after a restart, when cold caches lengthen every handshake) while
+    # admitting all of them cost nothing measurable — warm runs at 500 and 1000
+    # were within run-to-run noise on both throughput and latency.
+    # See docs/SECURE_INGRESS.md "Capacity: concurrent handshakes".
+    #
+    # Runtime override: REACTIVE_PROXY_MAX_PENDING_HANDSHAKES env var.
+    max_pending_handshakes: 1_000,
     # Total connection limit across all tenants
     max_total_connections: 5_000,
 

@@ -202,10 +202,10 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
             # Register for the CONNECTION lifetime so max_total_connections
             # (checked via ConnectionTracker.count) is the binding cap for
             # steady-state reverse connections. The handshake token is only the
-            # small transient-phase cap (max_pending_handshakes, default 500) and
-            # is released as soon as the handshake/routing phase completes (see
-            # below), NOT held for the whole connection — otherwise the ingress
-            # would collapse to ~500 concurrent connections. Mirrors the forward
+            # small transient-phase cap (max_pending_handshakes, default 1000)
+            # and is released as soon as the handshake/routing phase completes
+            # (see below), NOT held for the whole connection — otherwise the
+            # ingress would collapse to that cap. Mirrors the forward
             # proxy (accept_worker registers + http_proxy_server releases the
             # token right after protocol detection).
             ConnectionTracker.register(conn_id, self())

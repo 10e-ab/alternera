@@ -229,6 +229,76 @@ socket stand in as the inner handshake's transport, so no loopback socket,
 extra file descriptors or kernel buffering are involved per intercepted
 tunnel.
 
+## Capacity: concurrent handshakes
+
+Admission control holds one **pending-handshake token** per connection, from
+the moment it is accepted until its handshake completes, capped by
+`max_pending_handshakes` (default 1000, override with
+`REACTIVE_PROXY_MAX_PENDING_HANDSHAKES`). Connections arriving while the cap
+is reached are closed immediately.
+
+The original default of 500 was sized for the plain port, where a token is
+held for microseconds. **On the TLS leg the token spans the entire TLS
+handshake**, so 500 started governing at roughly a third of the client
+concurrency the plain port tolerates; it was raised to 1000 on the strength of
+the measurements below. Certificate authentication holds a token slightly
+longer still — certificate verification, `peercert` read and fingerprint match
+all happen before it is released — so an mTLS deployment reaches the ceiling
+before a server-auth-only one does.
+
+The symptom is distinctive: clients see a connection **closed immediately
+after connecting** (`:closed` / `ECONNRESET`, not a timeout and not a 4xx),
+and the proxy logs one line per refusal:
+
+```
+[ConnectionAdmission] Rejecting: handshake limit reached (500/500) client=...
+```
+
+That line is a warning, so it lands in `logs/debug.log`, not `logs/error.log`.
+The live ceiling and current usage are readable at any time:
+
+```elixir
+ReactiveProxy.Proxy.ConnectionAdmission.stats()
+#=> %{max_pending_handshakes: 1000, pending_handshakes: 0, total_rejected: 0, ...}
+```
+
+Measured on the mTLS leg at ~1000 concurrent connections, 10 requests each
+(so every refused connection costs ten failed requests). "Cold" is the first
+run after a restart:
+
+| limit | state | refused | success | proxy req/s | avg response |
+| --- | --- | --- | --- | --- | --- |
+| 500 | cold | 500 | 50% | 1902 | — |
+| 500 | warm | 216 | 78% | 3192 | 40.6ms |
+| 1000 | cold | 0 | 100% | 2679 | 66.2ms |
+| 1000 | warm | 0 | 100% | 3081 | 39.0ms |
+| 2000 | cold | 0 | 100% | 2815 | 52.4ms |
+
+Three things follow, and the second is easy to get backwards:
+
+- **Size the limit to peak concurrent connection *establishment*, not to
+  steady-state connections.** The scenario opens ~1000 connections at once, so
+  a cap of 1000 admits all of them and 2000 buys nothing — the extra headroom
+  is inert. Below that the ceiling bites abruptly rather than gradually: 100
+  and 300 concurrent were clean at a limit of 500, 1000 concurrent was not.
+- **Admitting everything is close to free here — compare goodput, not req/s.**
+  A refusing configuration flatters its own rate, because req/s counts only
+  the work it agreed to do. Warm at 500 completed 7,840 of 10,000 requests at
+  3192 req/s; warm at 1000 completed all 10,000 at 3081 req/s and 39.0ms
+  (against 40.6ms). Same per-request cost, 28% more work delivered. The
+  apparent throughput "cost" of a higher limit in cold-start runs is a cache
+  artifact, not the limit. None of this stays true at arbitrary concurrency:
+  past the point where handshake CPU saturates, admitting more work must cost
+  something, and this measurement does not reach that point.
+- **A freshly restarted server is at its most fragile.** Cold auth, IP and
+  certificate caches lengthen every handshake, so tokens are held longer and
+  more of them overlap: at a limit of 500 the refusal rate doubled (216 → 500
+  connections) purely from restarting, and even at 1000, where nothing is
+  refused, average response time was 66.2ms cold against 39.0ms warm.
+
+(Figures are single runs on one host with the load generator co-resident;
+treat them as shape, not as capacity planning numbers for your hardware.)
+
 ## Limitations
 
 - **No TLS 1.3 session tickets** on the proxy port (OTP limitation for
