@@ -106,6 +106,23 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
     end
   end
 
+  describe "portless CONNECT authorities" do
+    test "a bare hostname defaults to 443 instead of being refused", ctx do
+      without_ssrf_allowlist(fn ->
+        assert {:ok, sock} = MtlsFixtures.mtls_client(ctx.port, identity: :client)
+        response = connect_response(sock, "localhost")
+
+        # 403 means the authority parsed and reached SSRF evaluation on the
+        # implied :443; a 400 would be the parity gap with the plain leg,
+        # which defaults a portless CONNECT to 443 and tunnels it.
+        assert response =~ "HTTP/1.1 403",
+               "a portless CONNECT authority must parse, got: #{inspect(response)}"
+
+        :ssl.close(sock)
+      end)
+    end
+  end
+
   describe "auth rate limiting on the TLS leg" do
     test "an unauthenticated CONNECT records a failure for the client IP", ctx do
       before_count = AuthRateLimiter.get_failure_count("127.0.0.1")

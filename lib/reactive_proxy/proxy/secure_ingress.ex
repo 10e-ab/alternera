@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
+  alias ReactiveProxy.Proxy.Connect
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.SsrfProtection
@@ -40,7 +41,8 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
   @handshake_timeout_ms 2_000
   @connect_head_cap_bytes 16_384
-  @tunnel_idle_timeout_ms 300_000
+  @dial_timeout_ms 30_000
+  @default_connect_port 443
   @expiry_warning_days 30
 
   ## ── config ─────────────────────────────────────────────────────────
@@ -399,13 +401,22 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         occurred_at: DateTime.utc_now()
       }
 
-      case CertificateErrorRecorder.create(attrs) do
-        {:ok, _id} ->
-          :ok
+      # Fire-and-forget: CertificateErrorRecorder.create/1 retries with
+      # sleeps totalling ~1.6s worst case, and this runs on the connection
+      # process right before the socket closes. Replaying an inactive
+      # registration must not buy an attacker a blocking write per refusal
+      # (ConnectionRecorder spawns its writers for the same reason).
+      Task.start(fn ->
+        case CertificateErrorRecorder.create(attrs) do
+          {:ok, _id} ->
+            :ok
 
-        {:error, error} ->
-          Logger.error("[SecureIngress] failed to record cert refusal: #{inspect(error)}")
-      end
+          {:error, error} ->
+            Logger.error("[SecureIngress] failed to record cert refusal: #{inspect(error)}")
+        end
+      end)
+
+      :ok
     else
       # Unknown fingerprint: no tenant to attribute the refusal to — the
       # warning log above is the trail.
@@ -445,7 +456,10 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
          {:ok, tenant_id} <- authorize_connect(headers, client_ip, pre_auth, ssl_socket),
          :ok <- claim_tunnel_slot(tenant_id, ssl_socket, client_ip),
          :ok <- validate_tunnel_target(host, port, ssl_socket, client_ip) do
-      dial_and_relay(ssl_socket, host, port, leftover, inbound_id)
+      dial_and_relay(ssl_socket, host, port, leftover, %{
+        tenant_id: tenant_id,
+        inbound_id: inbound_id
+      })
     else
       # authorize_connect and the error paths below have already answered
       # and closed where appropriate.
@@ -511,6 +525,14 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   end
 
   defp read_connect_head(ssl_socket, buffer) do
+    # Deadline, not a per-recv budget: a client trickling one byte just under
+    # the timeout keeps every individual recv inside its window and holds the
+    # connection open indefinitely, bounded only by the byte cap.
+    budget_ms = ProxyHelpers.get_inbound_timeout(:headers_timeout_ms, 30_000)
+    read_connect_head(ssl_socket, buffer, System.monotonic_time(:millisecond) + budget_ms)
+  end
+
+  defp read_connect_head(ssl_socket, buffer, deadline) do
     case :binary.match(buffer, "\r\n\r\n") do
       {pos, 4} ->
         head_end = pos + 4
@@ -521,11 +543,15 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         {:error, :head_too_large}
 
       :nomatch ->
-        timeout = ProxyHelpers.get_inbound_timeout(:headers_timeout_ms, 30_000)
+        remaining = deadline - System.monotonic_time(:millisecond)
 
-        case :ssl.recv(ssl_socket, 0, timeout) do
-          {:ok, more} -> read_connect_head(ssl_socket, buffer <> more)
-          {:error, reason} -> {:error, {:head_read, reason}}
+        if remaining <= 0 do
+          {:error, :head_timeout}
+        else
+          case :ssl.recv(ssl_socket, 0, remaining) do
+            {:ok, more} -> read_connect_head(ssl_socket, buffer <> more, deadline)
+            {:error, reason} -> {:error, {:head_read, reason}}
+          end
         end
     end
   end
@@ -551,11 +577,14 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
   # Bracketed IPv6 literal authority, e.g. "[::1]:8443" — splitting on every
   # ":" would shatter the address, so peel the bracketed host first (the
-  # plain leg's Connect.parse_host_port_string/1 does the same).
+  # plain leg's Connect.parse_host_port_string/1 does the same). A missing
+  # port defaults to 443 there too; rejecting it here would refuse a
+  # portless CONNECT that the plain leg tunnels.
   defp split_authority("[" <> rest) do
     case String.split(rest, "]", parts: 2) do
       [ipv6, ":" <> port_str] -> with {:ok, port} <- parse_port(port_str), do: {:ok, ipv6, port}
-      _ -> {:error, :no_port}
+      [ipv6, ""] -> {:ok, ipv6, @default_connect_port}
+      _ -> {:error, :bad_authority}
     end
   end
 
@@ -564,8 +593,11 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       [host, port_str] ->
         with {:ok, port} <- parse_port(port_str), do: {:ok, host, port}
 
+      [host] when host != "" ->
+        {:ok, host, @default_connect_port}
+
       _ ->
-        {:error, :no_port}
+        {:error, :bad_authority}
     end
   end
 
@@ -641,17 +673,23 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     {:error, :unauthenticated}
   end
 
-  defp dial_and_relay(ssl_socket, host, port, leftover, inbound_id) do
+  defp dial_and_relay(ssl_socket, host, port, leftover, ctx) do
     case :gen_tcp.connect(
            String.to_charlist(host),
            port,
-           [:binary, active: false, nodelay: true],
-           10_000
+           [:binary, active: false, packet: :raw],
+           @dial_timeout_ms
          ) do
       {:ok, upstream} ->
         if leftover != "", do: :gen_tcp.send(upstream, leftover)
         _ = :ssl.send(ssl_socket, "HTTP/1.1 200 Connection Established\r\n\r\n")
-        relay(ssl_socket, upstream, inbound_id)
+
+        # The plain leg's single-process tunnel, shared rather than
+        # reimplemented: it is transport-generic, honours the operator's
+        # tunnel_idle_timeout_ms, records passthrough byte stats, and
+        # distinguishes an idle timeout from a clean close.
+        _ = Connect.tunnel_data(ssl_socket, upstream, ctx.tenant_id, host, ctx.inbound_id)
+        :handled
 
       {:error, reason} ->
         Logger.warning(
@@ -662,53 +700,6 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         :ssl.close(ssl_socket)
         :handled
     end
-  end
-
-  # Blind byte pump: upstream→client in a helper process, client→upstream in
-  # the current (socket-owning) process. Either side ending tears down both.
-  defp relay(ssl_socket, upstream, inbound_id) do
-    owner = self()
-    pump = spawn_link(fn -> pump_upstream(ssl_socket, upstream, owner) end)
-    client_to_upstream(ssl_socket, upstream, pump)
-
-    ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
-    :handled
-  end
-
-  defp client_to_upstream(ssl_socket, upstream, pump) do
-    case :ssl.recv(ssl_socket, 0, @tunnel_idle_timeout_ms) do
-      {:ok, data} ->
-        case :gen_tcp.send(upstream, data) do
-          :ok -> client_to_upstream(ssl_socket, upstream, pump)
-          {:error, _} -> stop_relay(ssl_socket, upstream, pump)
-        end
-
-      {:error, _} ->
-        stop_relay(ssl_socket, upstream, pump)
-    end
-  end
-
-  defp pump_upstream(ssl_socket, upstream, owner) do
-    case :gen_tcp.recv(upstream, 0, @tunnel_idle_timeout_ms) do
-      {:ok, data} ->
-        case :ssl.send(ssl_socket, data) do
-          :ok -> pump_upstream(ssl_socket, upstream, owner)
-          {:error, _} -> :ok
-        end
-
-      {:error, _} ->
-        # Upstream done — nudge the owner's recv by closing the TLS socket.
-        :ssl.close(ssl_socket)
-        :ok
-    end
-  end
-
-  defp stop_relay(ssl_socket, upstream, pump) do
-    Process.unlink(pump)
-    Process.exit(pump, :kill)
-    :gen_tcp.close(upstream)
-    :ssl.close(ssl_socket)
-    :ok
   end
 
   ## ── cert file validation / expiry ──────────────────────────────────
@@ -755,7 +746,17 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
       :ok
     else
-      _ -> :ok
+      {:error, reason} ->
+        Logger.warning(
+          "[SecureIngress] could not read the endpoint certificate at #{certfile} to check " <>
+            "its expiry: #{inspect(reason)} — no rotation warning will be issued"
+        )
+
+      other ->
+        Logger.warning(
+          "[SecureIngress] could not decode the endpoint certificate at #{certfile} to check " <>
+            "its expiry: #{inspect(other)} — no rotation warning will be issued"
+        )
     end
   end
 end

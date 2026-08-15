@@ -1937,10 +1937,28 @@ defmodule ReactiveProxy.Proxy.Connect do
     end
   end
 
-  # Single-process CONNECT tunnel: both sockets owned by the handler process.
-  # No spawning, no socket transfer, no ETS — just a unified receive loop.
-  # At 2000 concurrent tunnels: 2000 processes instead of 6000.
-  defp tunnel_data(client_socket, upstream_socket, tenant_id, host, inbound_id) do
+  @doc """
+  Single-process CONNECT tunnel: both sockets owned by the handler process.
+  No spawning, no socket transfer, no ETS — just a unified receive loop.
+  At 2000 concurrent tunnels: 2000 processes instead of 6000.
+
+  Transport-generic on BOTH sides (`:gen_tcp` port or `:sslsocket`), so the
+  TLS leg's CONNECT (`SecureIngress.handle_connect_over_tls/5`) shares it
+  rather than growing a second tunnel implementation — that is where the
+  operator-tunable idle timeout, passthrough byte stats and idle-vs-clean
+  close attribution live.
+
+  Both sockets must already be controlled by the calling process. Closes
+  both before returning.
+  """
+  @spec tunnel_data(
+          :gen_tcp.socket() | :ssl.sslsocket(),
+          :gen_tcp.socket() | :ssl.sslsocket(),
+          String.t() | nil,
+          String.t() | nil,
+          binary() | nil
+        ) :: :ok | :timeout
+  def tunnel_data(client_socket, upstream_socket, tenant_id, host, inbound_id) do
     # Both sockets already controlled by self() — no transfer needed.
     tunnel_set_active(client_socket)
     tunnel_set_active(upstream_socket)

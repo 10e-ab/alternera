@@ -194,30 +194,40 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
         :rule_version
       ]
 
-      # If this update newly adds :password to auth_methods (it was absent
-      # before, or the current password_hash is the "not_used" sentinel from
-      # a prior non-password auth mode), mint a real password exactly like
-      # :regenerate does. Never mint when :password was already an effective
-      # method with a real hash — that would silently rotate a live password
-      # on an unrelated edit.
+      # Password lifecycle, kept symmetric so a password is only ever usable
+      # while :password is a selected method:
+      #
+      #   * removing :password retires the hash to the "not_used" sentinel.
+      #     Leaving the old hash in place would silently REACTIVATE that
+      #     forgotten (or compromised) password if :password were re-added
+      #     later — verify_from_database/2 gates only on membership + hash
+      #     match, so the admin gets no signal it is not a fresh credential.
+      #   * adding :password to a user holding the sentinel mints a real
+      #     password, exactly like :regenerate, revealed once via metadata.
+      #
+      # Never mint when :password was already effective with a real hash —
+      # that would rotate a live password on an unrelated edit.
       change fn changeset, _context ->
         new_methods = Ash.Changeset.get_attribute(changeset, :auth_methods) || []
         previous_hash = changeset.data.password_hash
 
-        adding_password? = :password in new_methods and previous_hash == "not_used"
+        cond do
+          :password not in new_methods and previous_hash != "not_used" ->
+            Ash.Changeset.change_attribute(changeset, :password_hash, "not_used")
 
-        if adding_password? do
-          password = :crypto.strong_rand_bytes(16) |> Base.encode64(padding: false)
+          :password in new_methods and previous_hash == "not_used" ->
+            password = :crypto.strong_rand_bytes(16) |> Base.encode64(padding: false)
 
-          changeset
-          |> Ash.Changeset.change_attribute(:password_hash, Bcrypt.hash_pwd_salt(password))
-          |> Ash.Changeset.set_context(%{plaintext_password: password})
-          |> Ash.Changeset.after_action(fn _changeset, result ->
-            metadata = Map.put(result.__metadata__ || %{}, :plaintext_password, password)
-            {:ok, %{result | __metadata__: metadata}}
-          end)
-        else
-          changeset
+            changeset
+            |> Ash.Changeset.change_attribute(:password_hash, Bcrypt.hash_pwd_salt(password))
+            |> Ash.Changeset.set_context(%{plaintext_password: password})
+            |> Ash.Changeset.after_action(fn _changeset, result ->
+              metadata = Map.put(result.__metadata__ || %{}, :plaintext_password, password)
+              {:ok, %{result | __metadata__: metadata}}
+            end)
+
+          true ->
+            changeset
         end
       end
     end

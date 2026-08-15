@@ -49,6 +49,47 @@ defmodule ReactiveProxyWeb.JsonApi.ProxyUsersTest do
                })
     end
 
+    test "removing :password retires the hash, so re-adding it mints a NEW password", ctx do
+      # Otherwise the old hash survives the round trip and silently becomes
+      # valid again — a forgotten or compromised password reactivated with
+      # no signal to the admin and nothing returned to the caller.
+      user =
+        TestHelpers.create_proxy_user(ctx.tenant, %{auth_methods: [:password], auth_match: :any})
+
+      original = user.__metadata__[:plaintext_password]
+
+      assert {:ok, _id, _info} =
+               Authenticator.authenticate(%{
+                 "proxy-authorization" => "Basic #{Base.encode64("#{user.username}:#{original}")}"
+               })
+
+      # Remove :password.
+      conn = patch(ctx.conn, user_path(ctx.tenant_id, user.id), patch_body(["ip"]))
+      assert conn.status == 200
+
+      # Re-add it: a fresh password must be minted and returned.
+      conn = patch(ctx.conn, user_path(ctx.tenant_id, user.id), patch_body(["ip", "password"]))
+      assert conn.status == 200
+
+      assert minted = json_response(conn, 200)["meta"]["plaintext_password"],
+             "re-adding :password must mint a fresh password, not revive the old hash"
+
+      refute minted == original
+
+      refute match?(
+               {:ok, _, _},
+               Authenticator.authenticate(%{
+                 "proxy-authorization" => "Basic #{Base.encode64("#{user.username}:#{original}")}"
+               })
+             ),
+             "the retired password must not authenticate after being re-enabled"
+
+      assert {:ok, _id, _info} =
+               Authenticator.authenticate(%{
+                 "proxy-authorization" => "Basic #{Base.encode64("#{user.username}:#{minted}")}"
+               })
+    end
+
     test "an unrelated update does not mint or leak a password", ctx do
       user =
         TestHelpers.create_proxy_user(ctx.tenant, %{auth_methods: [:password], auth_match: :any})
