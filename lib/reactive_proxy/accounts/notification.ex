@@ -162,6 +162,7 @@ defmodule ReactiveProxy.Accounts.Notification do
   multitenancy do
     strategy :attribute
     attribute :tenant_id
+    global? true
   end
 
   attributes do
@@ -220,8 +221,20 @@ defmodule ReactiveProxy.Accounts.Notification do
     end
 
     attribute :tenant_id, :uuid do
-      allow_nil? false
+      allow_nil? true
       public? false
+
+      description """
+      The tenant this notification belongs to. nil means the notification is
+      installation-scoped (e.g. an operator-facing fact about the whole
+      installation, such as endpoint certificate expiry) rather than missing
+      or invalid — it is intentionally surfaced only to super admins, never
+      to ordinary tenant members. See the `policies` block: the
+      `exists(tenant.memberships, ...)` read policy cannot match a nil
+      tenant_id row (there is no tenant to traverse to), so installation-
+      scoped rows are only reachable via the `system` or `SuperAdminCheck`
+      bypasses.
+      """
     end
 
     create_timestamp :inserted_at, public?: true
@@ -230,7 +243,8 @@ defmodule ReactiveProxy.Accounts.Notification do
 
   relationships do
     belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
-      allow_nil? false
+      # nil == installation-scoped notification (see the tenant_id attribute doc).
+      allow_nil? true
       attribute_writable? true
     end
 
@@ -242,6 +256,10 @@ defmodule ReactiveProxy.Accounts.Notification do
   end
 
   identities do
-    identity :unique_reference_per_tenant, [:tenant_id, :reference_id]
+    # nils_distinct? false (NULLS NOT DISTINCT) so installation-scoped rows
+    # (tenant_id: nil) still dedup on reference_id — Postgres's default
+    # NULLS-DISTINCT semantics would otherwise let CertificateExpiryChecker's
+    # daily upsert insert a fresh row every run for those.
+    identity :unique_reference_per_tenant, [:tenant_id, :reference_id], nils_distinct?: false
   end
 end

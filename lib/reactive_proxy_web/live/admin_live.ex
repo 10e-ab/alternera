@@ -5,6 +5,12 @@ defmodule ReactiveProxyWeb.AdminLive do
   Tab components handle their own state and events:
   - UsersTab: User search, creation, and sorting
   - TenantsTab: Tenant search, creation, and sorting
+  - NotificationsTab: Installation-scoped notifications (`Notification` rows
+    with a `nil` tenant_id), which belong to no tenant and so never appear on
+    a tenant's own Notifications tab
+
+  `mount/3` is the authorization boundary for every tab: only a super admin on
+  an installation with the `:super_admin_bypass` feature gets past it.
   """
 
   use ReactiveProxyWeb, :live_view

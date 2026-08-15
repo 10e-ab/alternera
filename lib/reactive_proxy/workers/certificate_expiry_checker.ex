@@ -6,6 +6,11 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   - TenantCertificate (active cert) - `valid_until`
   - UpstreamCaCertificate - `valid_until`
 
+  Then, once per run rather than per tenant, checks the secure-ingress
+  `EndpointCertificate` — the proxy's own TLS identity on the forward-proxy
+  port. It belongs to the installation, so its notification is
+  installation-scoped (`tenant_id: nil`) and visible to super admins only.
+
   Creates persistent notifications for certificates expiring within 30 days,
   and resolves notifications for certificates that are no longer expiring.
   """
@@ -23,6 +28,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
 
   alias ReactiveProxy.SSL.{
     CaNotifications,
+    EndpointCertificate,
     ProxyClientCertificate,
     TenantCertificate,
     UpstreamCaCertificate,
@@ -31,6 +37,18 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
 
   @error_threshold_days 7
   @warning_threshold_days 30
+
+  # Where an installation-scoped notification sends the reader: a tab of the
+  # Admin Panel, matching how every other tabbed page here is addressed
+  # (`?admin_tab=`, mirroring `?tenants_tab=` in the cert_link/2 clauses
+  # below). Kept as a constant because it is the one piece of this worker
+  # coupled to a route.
+  @installation_notifications_path "/admin?admin_tab=notifications"
+
+  # Shared by the notification the endpoint check writes and the sweep that
+  # retires it, so neither can drift from the other's idea of the reference
+  # format (`upsert_expiry_notification/7` builds "cert_expiry:<type>:<id>").
+  @endpoint_cert_ref_prefix "cert_expiry:endpoint_cert:"
 
   @impl Oban.Worker
   def perform(%Oban.Job{}) do
@@ -44,6 +62,10 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
 
       Logger.info("[CertificateExpiryChecker] Tenant #{tenant.id}: #{inspect(stats)}")
     end)
+
+    # Installation-wide, so deliberately outside the per-tenant loop.
+    {:ok, endpoint_stats} = check_endpoint_certificate(actor)
+    Logger.info("[CertificateExpiryChecker] Endpoint certificate: #{inspect(endpoint_stats)}")
 
     Logger.info("[CertificateExpiryChecker] Completed for #{length(tenants)} tenants")
 
@@ -84,6 +106,148 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
     end
 
     {:ok, %{expiring: length(expiring_certs), created: created, resolved: resolved}}
+  end
+
+  # The secure-ingress endpoint certificate (feature 029) is the proxy's own
+  # TLS identity on the forward-proxy port. Unlike every certificate above it
+  # belongs to the INSTALLATION rather than a tenant, so its notification is
+  # installation-scoped (`tenant_id: nil`) and only super admins can see it —
+  # an ordinary member's read policy authorizes via
+  # `exists(tenant.memberships, ...)`, which cannot match a row that has no
+  # tenant to join through.
+  #
+  # It is worth checking daily even though the in-app generated certificate is
+  # good for ten years: production installations front the port with an
+  # operator-supplied certificate (`SECURE_INGRESS_CERTFILE`), typically a
+  # real-CA one renewed every 90 days. This certificate has the widest blast
+  # radius of any here — when it lapses the secure ingress stops accepting
+  # connections for every tenant at once — and the only other warning is a log
+  # line at boot, which on a long-running node is stale by definition.
+  defp check_endpoint_certificate(actor) do
+    now = DateTime.utc_now()
+
+    case active_endpoint_certificate(actor) do
+      {:ok, cert} ->
+        expiring? = DateTime.diff(cert.valid_until, now, :day) <= @warning_threshold_days
+
+        created =
+          if expiring? and
+               upsert_expiry_notification(
+                 nil,
+                 :endpoint_cert,
+                 cert.id,
+                 endpoint_cert_name(cert),
+                 cert.valid_until,
+                 now,
+                 actor
+               ),
+             do: 1,
+             else: 0
+
+        # Built from the same prefix the sweep filters on, so the two cannot
+        # disagree about what an endpoint-certificate reference looks like.
+        active_refs =
+          if expiring?,
+            do: MapSet.new([@endpoint_cert_ref_prefix <> cert.id]),
+            else: MapSet.new()
+
+        {:ok,
+         %{
+           created: created,
+           resolved: resolve_stale_endpoint_cert_notifications(active_refs, actor)
+         }}
+
+      :no_active_certificate ->
+        # Nothing serves the port right now. Any surviving warning is stale —
+        # "no endpoint certificate at all" is the boot log's job, not a
+        # lingering expiry notice about a certificate that is gone.
+        {:ok,
+         %{
+           created: 0,
+           resolved: resolve_stale_endpoint_cert_notifications(MapSet.new(), actor)
+         }}
+
+      {:error, error} ->
+        Logger.error(
+          "[CertificateExpiryChecker] Failed to read the endpoint certificate: #{inspect(error)}"
+        )
+
+        {:ok, %{created: 0, resolved: 0}}
+    end
+  end
+
+  # Deliberately a plain filtered read rather than the `get_active` code
+  # interface: `get_active` is a `get? true` read, so the empty state arrives
+  # as a NotFound error that has to be told apart from a real read failure —
+  # and getting that wrong means a DB outage reads as "there is no
+  # certificate" and quietly resolves live warnings.
+  # `EndpointCertificateProvisioner` carries a recursive `not_found?/1` for
+  # exactly that; duplicating it here would be a second copy free to drift.
+  # A filtered read has no such ambiguity: empty is `{:ok, []}`, and every
+  # `{:error, _}` is genuinely an error.
+  defp active_endpoint_certificate(actor) do
+    case Ash.read(EndpointCertificate |> Ash.Query.filter(expr(active == true)), actor: actor) do
+      {:ok, [cert | _]} -> {:ok, cert}
+      {:ok, []} -> :no_active_certificate
+      {:error, _} = error -> error
+    end
+  end
+
+  # The hostnames are what an operator recognises (and what a client verifies
+  # against); the subject is the fallback when none were recorded.
+  defp endpoint_cert_name(cert) do
+    case cert.hostnames do
+      [_ | _] = hostnames -> Enum.join(hostnames, ", ")
+      _ -> cert.subject || "endpoint certificate"
+    end
+  end
+
+  # Installation-scoped twin of `resolve_stale_notifications/3`. Separate
+  # rather than parameterised because the filter differs in kind: `is_nil/1`,
+  # not equality against a tenant id (`tenant_id == nil` is never true in SQL).
+  #
+  # Narrowed to ENDPOINT-CERTIFICATE references on purpose. `active_refs` only
+  # ever describes the endpoint certificate, so reconciling it against every
+  # installation-scoped expiry notification would silently delete the
+  # notifications of any future installation-wide certificate the moment this
+  # runs. The per-tenant twin can sweep broadly because its `active_refs`
+  # covers all four of its certificate types; this one cannot.
+  defp resolve_stale_endpoint_cert_notifications(active_refs, actor) do
+    case Ash.read(
+           Notification
+           |> Ash.Query.filter(
+             expr(is_nil(tenant_id) and category == :certificate_expiry and acknowledged == false)
+           ),
+           actor: actor
+         ) do
+      {:ok, notifications} ->
+        stale =
+          notifications
+          |> Enum.filter(&String.starts_with?(&1.reference_id, @endpoint_cert_ref_prefix))
+          |> Enum.reject(&MapSet.member?(active_refs, &1.reference_id))
+
+        Enum.each(stale, fn notification ->
+          case Ash.destroy(notification, actor: actor) do
+            :ok ->
+              :ok
+
+            {:error, error} ->
+              Logger.error(
+                "[CertificateExpiryChecker] Failed to resolve installation notification " <>
+                  "#{notification.id}: #{inspect(error)}"
+              )
+          end
+        end)
+
+        length(stale)
+
+      {:error, error} ->
+        Logger.error(
+          "[CertificateExpiryChecker] Failed to read installation notifications: #{inspect(error)}"
+        )
+
+        0
+    end
   end
 
   defp find_expiring_tenant_certs(tenant, threshold, actor) do
@@ -283,6 +447,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   defp format_cert_type(:upstream_ca_cert), do: "Upstream CA certificate"
   defp format_cert_type(:upstream_client_cert), do: "Upstream client certificate"
   defp format_cert_type(:proxy_client_cert), do: "Access certificate"
+  defp format_cert_type(:endpoint_cert), do: "Endpoint certificate"
 
   defp cert_link(tenant_id, :tenant_cert),
     do: "/tenants/#{tenant_id}?tenants_tab=certificates"
@@ -297,4 +462,8 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   # (moved there in the 029 amendment-3 restructure, Reverse-Sites precedent).
   defp cert_link(tenant_id, :proxy_client_cert),
     do: "/tenants/#{tenant_id}?tenants_tab=proxy"
+
+  # Installation-scoped: no tenant to link into, so this points at the
+  # super-admin surface that lists installation notifications.
+  defp cert_link(_tenant_id, :endpoint_cert), do: @installation_notifications_path
 end
