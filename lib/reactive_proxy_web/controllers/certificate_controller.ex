@@ -1,7 +1,41 @@
 defmodule ReactiveProxyWeb.CertificateController do
   use ReactiveProxyWeb, :controller
   require Logger
-  alias ReactiveProxy.SSL.{CertificateBundleBuilder, TenantCertificate}
+  alias ReactiveProxy.SSL.{CertificateBundleBuilder, EndpointCertificate, TenantCertificate}
+
+  @doc """
+  Downloads the secure forward-proxy endpoint certificate (public PEM only)
+  so clients can pin it (`curl --proxy-cacert`). Installation-wide: the
+  active `SSL.EndpointCertificate`, whether in-app generated or operator-
+  activated. Authenticated (browser session) but not tenant-scoped — the
+  certificate is public material every proxy client needs.
+  """
+  def download_endpoint_cert(conn, _params) do
+    case EndpointCertificate.get_active(actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, cert} ->
+        Logger.info("Downloading endpoint certificate #{cert.fingerprint_sha256}")
+
+        send_download(conn, {:binary, cert.cert_pem},
+          filename: "reactive-proxy-endpoint.pem",
+          content_type: "application/x-pem-file",
+          disposition: :attachment
+        )
+
+      other ->
+        # {:error, NotFound} (get? true) — or a defensive {:ok, nil}.
+        Logger.warning(
+          "Endpoint certificate download requested but none is active: #{inspect(other)}"
+        )
+
+        conn
+        |> put_status(:not_found)
+        |> json(%{
+          error:
+            "No endpoint certificate is active — configure SECURE_INGRESS_CERTFILE/KEYFILE " <>
+              "or let in-app provisioning generate one (requires the secure_ingress feature)."
+        })
+    end
+  end
 
   @doc """
   Downloads a tenant-specific CA certificate by its ID.

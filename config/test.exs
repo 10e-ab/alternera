@@ -36,6 +36,17 @@ config :reactive_proxy, observatory_seed_local_target: false
 # on the write-hook refresh, which runs in the writing (= test) process.
 config :reactive_proxy, ReactiveProxy.SSL.ClientIdentityStore, refresh_interval_ms: :disabled
 
+# Same rationale for the 029 inbound-cert store: periodic reload and the boot
+# initial load would query outside the test sandbox; tests use the write-hook
+# refresh, which runs in the writing (= test) process.
+config :reactive_proxy, ReactiveProxy.SSL.ProxyClientCertStore, refresh_interval_ms: :disabled
+
+# Same rationale again for the 029 endpoint-certificate boot provisioner: a
+# boot-time Task calling EndpointCertificateProvisioner.ensure_provisioned/1
+# would commit OUTSIDE the ExUnit sandbox and leak a row into the test DB —
+# EndpointCertificateProvisioner tests call it directly instead.
+config :reactive_proxy, :secure_ingress, provision_endpoint_cert: false
+
 # Lets tests scope :features / :pro overrides to their own process tree
 # (`Licensing.put_test_override/2`) instead of mutating the global app env,
 # so feature-gate tests can run `async: true`. Compiled out in every other env.

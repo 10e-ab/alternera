@@ -61,6 +61,8 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
       :total_request_count,
       :bytes_sent,
       :bytes_received,
+      :client_cert_fingerprint,
+      :tls_to_proxy,
       :inserted_at
     ]
   end
@@ -107,7 +109,9 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
         :server_cert_fingerprint,
         :server_cert_subject,
         :server_cert_issuer,
-        :auth_method
+        :auth_method,
+        :client_cert_fingerprint,
+        :tls_to_proxy
       ]
     end
 
@@ -124,7 +128,9 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
         :connection_type,
         :server_cert_fingerprint,
         :server_cert_subject,
-        :server_cert_issuer
+        :server_cert_issuer,
+        :client_cert_fingerprint,
+        :tls_to_proxy
       ]
     end
 
@@ -372,6 +378,20 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
 
     attribute :tls_session_resumed, :boolean do
       description "Whether the client's TLS handshake resumed a previous session (TLS 1.2 session ID / TLS 1.3 PSK) instead of a full handshake; nil when unknown (plain HTTP, passthrough)"
+    end
+
+    attribute :client_cert_fingerprint, :string do
+      public? true
+
+      description "SHA-256 fingerprint of the client certificate presented at handshake; set only on cert-authenticated connections (feature 029)"
+    end
+
+    attribute :tls_to_proxy, :boolean do
+      public? true
+      default false
+      allow_nil? true
+
+      description "Proxy-leg TLS: the client negotiated TLS directly with the proxy's secure forward-proxy listener (feature 029), as opposed to CONNECT/HTTPS-MITM TLS. `connection_type` keeps the overall traffic semantics."
     end
 
     # Deliberately NOT a belongs_to/FK: connection rows are written by async

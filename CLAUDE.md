@@ -268,6 +268,56 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
+**029-secure-forward-proxy** (T001–T031 DONE incl. two user-requested
+amendments; T032 live validation OPEN — needs the USER to start the server
+with `PRO=True SECURE_INGRESS_CERTFILE/KEYFILE` (quickstart §0), then
+`./system_test/run_system_test.sh system_test/secure_forward_proxy_test.exs`
++ manual quickstart walk, outcomes recorded in quickstart.md. ALL UNCOMMITTED
+on branch 029-secure-forward-proxy) — TLS + client-cert auth on the shared
+proxy port 8888 via first-byte detection; phase 1 of a companion-agent plan.
+Operator doc: `docs/SECURE_INGRESS.md`. Progress truth:
+`specs/029-secure-forward-proxy/tasks.md`; wire contract
+`contracts/listener_behavior.md` (TWO amendments recorded in-file).
+**Core:** `Proxy.SecureIngress` (unrecv → :ssl.handshake w/ verify_peer +
+accept-all verify_fun + `certificate_authorities: false` — REQUIRED or
+clients silently send no cert; cacerts placeholder needed), fingerprint-
+pinned identity via `SSL.ProxyClientCertificate` (global uniqueness,
+public-cert-only) + `SSL.ProxyClientCertStore` (per-node ETS, caller-process
+refresh, boot load; entries pin rule/mock/spy versions so the accept path is
+ETS-only). CONNECT on the TLS leg is PASSTHROUGH-only (TLS-in-TLS impossible
+in OTP). Recording: `tls_to_proxy` + `client_cert_fingerprint` on
+inbound_connections (ALPN via `:ssl.negotiated_protocol`). Plaintext deny
+policy = boot-time `SECURE_INGRESS_PLAINTEXT=deny`.
+**AMENDMENT 1 (unified auth model):** `ProxyUser.auth_mode` +
+`require_credentials_with_cert` REPLACED by `auth_methods` ⊆
+{password, ip, client_cert} + `auth_match` (:any=OR / :all=AND); migration
+20260814174357 backfills. Store refuses certs of users without :client_cert
+(`:method_not_enabled`); IP-cache query excludes users without :ip; basic
+verify requires :password (killed the any-password-for-ip-users quirk);
+:all's :ip extra enforced at handshake, :password on the head request via
+`Authenticator.resolve_password_credentials/1` (authenticate/2 can't see
+certs — never use it for the cert-leg extras); methods strings
+cert/cert+basic/cert+ip/cert+basic+ip; basic-auth cache = 8-tuple, IP-cache
+slot 3 = {methods, match}. UI: method checkboxes + Any/All + NEW edit modal;
+enabling :password on a "not_used"-hash user mints a password shown once —
+row-fetch selects MUST include :password_hash or minting silently never
+fires. **AMENDMENT 2 (generated access certs):** `:generate` action —
+RSA-2048 self-signed (issuer irrelevant, fingerprint-pinned), key returned
+ONCE via `__metadata__[:private_key_pem]`, never stored/logged; surfaces:
+JSON:API `post :generate` with per-route `metadata` (AshJsonApi 1.7.1
+renders top-level response `meta`), MCP `generate_proxy_client_cert`, UI
+Generate + one-time reveal. Gotchas: X509.Certificate.self_signed/3 subject
+must be a pre-built RDNSequence; put argument defaults in the CHANGE
+(AshJsonApi marks defaulted allow_nil?-false args required). System test
+`system_test/secure_forward_proxy_test.exs` is ADAPTIVE (pre-run TLS probe
+excludes :tls or :no_tls tags; §8 covered when the server has no endpoint
+cert); §2 basic-auth-in-tunnel lives in integration (source 127.0.0.3 is
+IP-authed, ip wins over basic by design). Tests: integration
+`test/integration/secure_ingress_*.exs` (run with `--include integration`),
+fixtures `mtls_client/1`+`stranger_client/0` in test/support/mtls_fixtures.ex,
+harness test/support/secure_ingress_test_helpers.ex. AuthRateLimiter
+accumulates 407s across integration files → `clear_all()` in setups.
+
 **028-upstream-mtls-client** (COMPLETE — ALL 31 TASKS DONE incl. live system
 test 5/5 (6.2s) and the T030 manual quickstart (2026-08-13, ACME tenant —
 outcomes + 2 findings recorded in quickstart.md: openssl s_server single-

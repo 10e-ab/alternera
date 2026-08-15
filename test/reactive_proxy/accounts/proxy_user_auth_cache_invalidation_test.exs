@@ -24,21 +24,26 @@ defmodule ReactiveProxy.Accounts.ProxyUserAuthCacheInvalidationTest do
     :ok = Authenticator.start_test_instance(self())
 
     tenant = create_tenant(%{})
-    proxy_user = create_proxy_user(tenant, %{})
+
+    # :ip among the methods — the IP-cache load excludes users without it
+    # (unified auth model), and these tests exercise IP-cache invalidation.
+    proxy_user = create_proxy_user(tenant, %{auth_methods: [:password, :ip], auth_match: :any})
 
     %{tenant: tenant, proxy_user: proxy_user}
   end
 
-  # The exact shape Authenticator writes for a basic-auth hit (authenticator.ex
-  # :394) — {proxy_user_id, tenant_id, display_name, mock_version, spy_version,
-  # rule_version}. Seeding a shorter tuple would still be cleared by the match
-  # spec, so these tests would pass even if the 6-tuple clause were dropped from
-  # invalidate_proxy_user_cache/1 — the very regression that would silently
-  # restore the five-minute revocation lag.
+  # The exact shape Authenticator writes for a basic-auth hit —
+  # {proxy_user_id, tenant_id, display_name, mock_version, spy_version,
+  # rule_version, auth_methods, auth_match}. Seeding a shorter tuple would
+  # still be cleared by the match spec, so these tests would pass even if
+  # the 8-tuple clause were dropped from invalidate_proxy_user_cache/1 —
+  # the very regression that would silently restore the five-minute
+  # revocation lag.
   defp seed_auth_cache(proxy_user_id) do
     :ets.insert(
       Authenticator.auth_table_name(),
-      {"cache-key-#{proxy_user_id}", {proxy_user_id, "tenant", "name", 1, 1, 1}, far_future()}
+      {"cache-key-#{proxy_user_id}",
+       {proxy_user_id, "tenant", "name", 1, 1, 1, [:password], :any}, far_future()}
     )
   end
 
@@ -110,7 +115,7 @@ defmodule ReactiveProxy.Accounts.ProxyUserAuthCacheInvalidationTest do
     test "a real cached credential stops working the moment the user is disabled", ctx do
       # End-to-end rather than seeded: proves invalidation clears what the
       # authenticator actually writes, not just what this test invents.
-      proxy_user = create_proxy_user(ctx.tenant, %{auth_mode: :basic})
+      proxy_user = create_proxy_user(ctx.tenant, %{auth_methods: [:password], auth_match: :any})
       password = proxy_user.__metadata__[:plaintext_password]
 
       headers = %{

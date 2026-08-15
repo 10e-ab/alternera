@@ -213,6 +213,90 @@ defmodule ReactiveProxy.Test.MtlsFixtures do
   end
 
   @doc """
+  A client identity UNRELATED to `fixtures/0` (own root, no shared trust),
+  for feature 029 "presents a cert matching no registration" coverage.
+  Explicit validity 90 days — `pkix_test_data`'s ~7-day default sits inside
+  the 30-day expiry-warning window and would trip warning assertions.
+  Lazily built and cached. Shape:
+
+      %{cert_der: der, key: {type, der}, cert_pem: pem, key_pem: pem,
+        fingerprint_sha256: binary}   # lowercase hex, of the leaf
+  """
+  def stranger_client do
+    lazy_cached(:stranger_client, fn ->
+      today = Date.utc_today()
+      validity = {Date.to_erl(today), Date.to_erl(Date.add(today, 90))}
+
+      suite =
+        :public_key.pkix_test_data(%{
+          root: [@rsa],
+          peer: [@rsa, {:validity, validity}]
+        })
+
+      leaf_der = Keyword.fetch!(suite, :cert)
+      {key_type, key_der} = key = Keyword.fetch!(suite, :key)
+      key_entity = :public_key.der_decode(key_type, key_der)
+
+      %{
+        cert_der: leaf_der,
+        key: key,
+        cert_pem: cert_pem(leaf_der),
+        key_pem: :public_key.pem_encode([:public_key.pem_entry_encode(key_type, key_entity)]),
+        fingerprint_sha256: :crypto.hash(:sha256, leaf_der) |> Base.encode16(case: :lower)
+      }
+    end)
+  end
+
+  @doc """
+  TLS-connect to `port` presenting a client identity — the mirror image of
+  `mtls_server/1`, for feature 029 (the proxy as TLS *server*). Returns
+  whatever `:ssl.connect/4` returns: `{:ok, sslsocket} | {:error, reason}`.
+
+  Options:
+
+    * `:identity` — `:client` (default; `fixtures/0` leaf + intermediate
+      chain, leaf-side first as `certs_keys` requires), `:stranger`
+      (`stranger_client/0`), or `:none` (no client cert offered)
+    * `:host` — default `~c"127.0.0.1"`
+    * `:alpn` — protocols to advertise, e.g. `["http/1.1"]` (optional)
+    * `:timeout` — connect+handshake timeout, default 5_000
+    * extra ssl options via `:ssl_opts` (appended last, so they win)
+
+  Always `verify: :verify_none` (tests pin the endpoint cert by behavior,
+  not by trust), `active: false`, `mode: :binary`.
+  """
+  def mtls_client(port, opts \\ []) when is_integer(port) do
+    identity_opts =
+      case Keyword.get(opts, :identity, :client) do
+        :client ->
+          fx = fixtures()
+          [certs_keys: [%{cert: [fx.client.cert_der | fx.client.chain_ders], key: fx.client.key}]]
+
+        :stranger ->
+          stranger = stranger_client()
+          [certs_keys: [%{cert: stranger.cert_der, key: stranger.key}]]
+
+        :none ->
+          []
+      end
+
+    alpn_opts =
+      case Keyword.get(opts, :alpn) do
+        nil -> []
+        protos -> [alpn_advertised_protocols: Enum.map(protos, &to_string/1)]
+      end
+
+    ssl_opts =
+      [verify: :verify_none, active: false, mode: :binary] ++
+        identity_opts ++ alpn_opts ++ Keyword.get(opts, :ssl_opts, [])
+
+    host = Keyword.get(opts, :host, ~c"127.0.0.1")
+    timeout = Keyword.get(opts, :timeout, 5_000)
+
+    :ssl.connect(host, port, ssl_opts, timeout)
+  end
+
+  @doc """
   Start an in-test mTLS upstream. Returns
 
       %{port: port, events: (-> [event]), stop: (-> :ok)}

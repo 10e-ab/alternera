@@ -33,6 +33,7 @@ defmodule ReactiveProxy.Licensing do
     metrics
     variables
     reverse_proxy
+    secure_ingress
     version_history
     auth_profiles
     advanced_retention

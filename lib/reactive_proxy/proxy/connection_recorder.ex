@@ -57,6 +57,9 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_put(:local_port, attrs[:local_port])
       |> maybe_put(:tls_session_resumed, attrs[:tls_session_resumed])
       |> maybe_put(:proxy_user_id, dump_uuid(attrs[:proxy_user_id]))
+      # Feature 029 (secure ingress): proxy-leg TLS + pinned client cert.
+      |> maybe_put(:tls_to_proxy, attrs[:tls_to_proxy])
+      |> maybe_put(:client_cert_fingerprint, attrs[:client_cert_fingerprint])
 
     spawn_writer("inbound connection insert", fn ->
       # on_conflict: :nothing — the id is client-generated (UUIDv7), so a retry
@@ -89,6 +92,10 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
          server_cert_issuer: attrs[:server_cert_issuer],
          handshake_duration_us: attrs[:handshake_duration_us],
          auth_method: attrs[:auth_method],
+         # Feature 029: without these keys live rows would diverge from
+         # DB-loaded rows (both sides must carry every recorded field).
+         tls_to_proxy: attrs[:tls_to_proxy],
+         client_cert_fingerprint: attrs[:client_cert_fingerprint],
          # display_name is broadcast-only (live rows show the name without a
          # DB roundtrip); persisted rows resolve it via a proxy_users join.
          proxy_user_id: attrs[:proxy_user_id],

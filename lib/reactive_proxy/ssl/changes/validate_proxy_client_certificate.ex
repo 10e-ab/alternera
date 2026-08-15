@@ -1,0 +1,127 @@
+defmodule ReactiveProxy.SSL.Changes.ValidateProxyClientCertificate do
+  @moduledoc """
+  Create-time validation + derivation for `ReactiveProxy.SSL.ProxyClientCertificate`
+  (specs/029-secure-forward-proxy/data-model.md §1). A simplified sibling of
+  `ReactiveProxy.SSL.Changes.ValidateClientCertificate` (028) — there is no
+  private key, no password, no chain here: only a single leaf certificate
+  pinning one `ReactiveProxy.Accounts.ProxyUser`.
+
+  Validation order:
+
+    1. `cert_pem` present and non-blank (else `pem_required`)
+    2. parses to exactly one certificate — garbage, non-certificate PEM, or
+       a PEM containing more than one certificate are all `invalid_pem`
+       (pinning wants only the leaf; a bundle is refused rather than
+       guessed at, reusing
+       `ReactiveProxy.SSL.UpstreamClientCertificateValidation.parse_leaf/1`,
+       which already rejects both non-armored blobs — `pem_required` — and
+       multi-certificate PEMs — `invalid_pem`)
+    3. not already expired (else `certificate_expired`). A not-yet-valid
+       certificate is deliberately ALLOWED here — only the store refuses it
+       at match time (data-model.md §4) — so `notBefore` is not checked.
+    4. `proxy_user_id` resolves to a `ProxyUser` in the SAME tenant as this
+       changeset (else `proxy_user_not_found` — identical error for
+       "does not exist" and "belongs to another tenant", so the API cannot
+       be used to probe other tenants' proxy-user ids)
+    5. the derived fingerprint is not already registered, in ANY tenant
+       (else `fingerprint_already_registered` — a friendly pre-check; the
+       global `unique_fingerprint` identity is the race backstop)
+
+  On success, derives `subject`, `fingerprint_sha256`, `serial_number`,
+  `valid_from`, `valid_until`. Nothing is persisted on any failure (Ash
+  aborts the create when a change adds an error to the changeset).
+  """
+  use Ash.Resource.Change
+
+  require Ash.Query
+  require Logger
+
+  alias ReactiveProxy.Accounts.ProxyUser
+  alias ReactiveProxy.SSL.ProxyClientCertificate
+  alias ReactiveProxy.SSL.UpstreamClientCertificateValidation, as: Validation
+  alias ReactiveProxy.SSL.X509
+
+  alias ReactiveProxy.SSL.Errors.{
+    CertificateExpired,
+    FingerprintAlreadyRegistered,
+    InvalidPem,
+    PemRequired,
+    ProxyUserNotFound
+  }
+
+  @impl true
+  def change(changeset, _opts, _context) do
+    # All validation runs in before_action, i.e. AFTER policy authorization:
+    # an unauthorized caller must get 403, never a validation error — the
+    # fingerprint pre-check in particular would otherwise leak cross-tenant
+    # registration existence to callers who aren't allowed to write.
+    Ash.Changeset.before_action(changeset, &validate_and_derive/1)
+  end
+
+  defp validate_and_derive(changeset) do
+    cert_pem = Ash.Changeset.get_attribute(changeset, :cert_pem)
+    proxy_user_id = Ash.Changeset.get_attribute(changeset, :proxy_user_id)
+    tenant_id = changeset.tenant
+
+    with {:ok, leaf_der} <- parse_leaf(cert_pem),
+         {:ok, otp_cert} <- Validation.decode_otp_certificate(leaf_der),
+         {:ok, valid_from, valid_until} <- Validation.validity_window(otp_cert),
+         :ok <- Validation.ensure_not_expired(valid_until),
+         :ok <- ensure_proxy_user(proxy_user_id, tenant_id),
+         fingerprint <- X509.fingerprint(leaf_der),
+         :ok <- ensure_fingerprint_available(fingerprint) do
+      changeset
+      |> Ash.Changeset.force_change_attribute(:subject, Validation.subject(otp_cert))
+      |> Ash.Changeset.force_change_attribute(:fingerprint_sha256, fingerprint)
+      |> Ash.Changeset.force_change_attribute(:serial_number, Validation.serial_number(otp_cert))
+      |> Ash.Changeset.force_change_attribute(:valid_from, valid_from)
+      |> Ash.Changeset.force_change_attribute(:valid_until, valid_until)
+    else
+      {:error, reason} ->
+        # Reason is an atom (or small tagged tuple) — never certificate
+        # material. Logged so repeated failed registrations leave a
+        # server-side trail.
+        Logger.warning(
+          "[ProxyClientCertificate] certificate validation failed for tenant " <>
+            "#{inspect(tenant_id)}: #{inspect(reason)}"
+        )
+
+        Ash.Changeset.add_error(changeset, error_for(reason))
+    end
+  end
+
+  defp parse_leaf(nil), do: {:error, :pem_required}
+  defp parse_leaf(""), do: {:error, :pem_required}
+  defp parse_leaf(cert_pem) when is_binary(cert_pem), do: Validation.parse_leaf(cert_pem)
+  defp parse_leaf(_other), do: {:error, :pem_required}
+
+  defp ensure_proxy_user(nil, _tenant_id), do: {:error, :proxy_user_not_found}
+
+  defp ensure_proxy_user(proxy_user_id, tenant_id) do
+    case Ash.get(ProxyUser, proxy_user_id, tenant: tenant_id, authorize?: false) do
+      {:ok, _proxy_user} -> :ok
+      {:error, _error} -> {:error, :proxy_user_not_found}
+    end
+  end
+
+  defp ensure_fingerprint_available(fingerprint) do
+    already_registered? =
+      ProxyClientCertificate
+      |> Ash.Query.filter(fingerprint_sha256 == ^fingerprint)
+      |> Ash.exists?(authorize?: false)
+
+    if already_registered? do
+      {:error, {:fingerprint_already_registered, fingerprint}}
+    else
+      :ok
+    end
+  end
+
+  defp error_for(:pem_required), do: PemRequired.exception([])
+  defp error_for(:invalid_pem), do: InvalidPem.exception([])
+  defp error_for(:certificate_expired), do: CertificateExpired.exception([])
+  defp error_for(:proxy_user_not_found), do: ProxyUserNotFound.exception([])
+
+  defp error_for({:fingerprint_already_registered, fingerprint}),
+    do: FingerprintAlreadyRegistered.exception(fingerprint: fingerprint)
+end

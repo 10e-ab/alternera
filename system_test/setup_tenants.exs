@@ -96,7 +96,8 @@ defmodule SetupHelper do
           id: id,
           username: username,
           display_name: display_name,
-          auth_mode: :ip,
+          auth_methods: [:ip],
+          auth_match: :any,
           password_hash: "not_used",
           active: true,
           tenant_id: tenant_id

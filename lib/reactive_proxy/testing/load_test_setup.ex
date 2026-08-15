@@ -506,7 +506,8 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
     ProxyUser.create(
       %{
         display_name: @proxy_user_display_name,
-        auth_mode: :ip,
+        auth_methods: [:ip],
+        auth_match: :any,
         active: true,
         tenant_id: tenant.id
       },

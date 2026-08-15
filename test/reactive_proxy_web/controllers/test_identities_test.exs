@@ -68,7 +68,7 @@ defmodule ReactiveProxyWeb.TestIdentitiesTest do
           |> Ash.Query.filter(username == ^username)
           |> Ash.read!(authorize?: false, tenant: tenant.id)
 
-        assert proxy_user.auth_mode == :basic
+        assert :password in proxy_user.auth_methods
         assert proxy_user.active == true
         assert proxy_user.tenant_id == tenant.id
         assert Bcrypt.verify_pass(password, proxy_user.password_hash)

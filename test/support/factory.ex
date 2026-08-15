@@ -41,7 +41,8 @@ defmodule ReactiveProxy.Factory do
       display_name: sequence(:display_name, &"Proxy User #{&1}"),
       password_hash: Bcrypt.hash_pwd_salt("proxy_password"),
       active: true,
-      auth_mode: :basic,
+      auth_methods: [:password],
+      auth_match: :any,
       tenant_id: build(:tenant).id
     }
   end

@@ -1,0 +1,688 @@
+defmodule ReactiveProxy.Proxy.SecureIngress do
+  @moduledoc """
+  TLS + mTLS acceptance on the shared forward-proxy port (feature 029;
+  contracts/listener_behavior.md).
+
+  The front door's protocol detector already classifies a TLS ClientHello
+  (`ConnectionProtocolDetector`); this module owns everything after that
+  classification: pushing the consumed bytes back (`:gen_tcp.unrecv/2`, the
+  `Connect.setup_protocol_detection/8` precedent), terminating TLS with the
+  installation's endpoint certificate, and resolving a presented client
+  certificate to a `proxy_user` via `ProxyClientCertStore.match/1`.
+
+  Refusal doctrine (contract §2): every path that does not yield a working
+  connection CLOSES the socket and logs why. A presented-but-unmatched
+  certificate is NEVER downgraded to anonymous (FR-009) — it is refused
+  post-handshake, logged, recorded to `certificate_errors` when a tenant is
+  attributable, and counted in telemetry.
+
+  Known platform limitation (documented in docs/SECURE_INGRESS.md): CONNECT
+  inside the TLS leg is served as a blind passthrough tunnel — MITM
+  interception would require a server-side TLS handshake OVER an
+  `:sslsocket` (TLS-in-TLS), which OTP's ssl cannot drive without a manual
+  record pump. Interception on this leg is deferred; plain absolute-form
+  requests are fully intercepted as usual.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.CertificateErrorRecorder
+  alias ReactiveProxy.Proxy.ConnectionAdmission
+  alias ReactiveProxy.Proxy.ProxyHelpers
+  alias ReactiveProxy.SSL.EndpointCertificateProvisioner
+  alias ReactiveProxy.SSL.ProxyClientCertStore
+  alias ReactiveProxy.SSL.UpstreamClientCertificateValidation
+  alias ReactiveProxy.SSL.X509
+
+  @handshake_timeout_ms 2_000
+  @connect_head_cap_bytes 16_384
+  @tunnel_idle_timeout_ms 300_000
+  @expiry_warning_days 30
+
+  ## ── config ─────────────────────────────────────────────────────────
+
+  @doc "The `:secure_ingress` config block (defaults in config.exs)."
+  def config, do: Application.get_env(:reactive_proxy, :secure_ingress, [])
+
+  @doc "Plaintext ingress policy: `:allow` (default) or `:deny` (FR-014)."
+  def plaintext_policy do
+    case Keyword.get(config(), :plaintext, :allow) do
+      :deny -> :deny
+      _ -> :allow
+    end
+  end
+
+  @doc """
+  Operator-provisioned endpoint cert/key file paths
+  (`SECURE_INGRESS_CERTFILE/KEYFILE`), `nil` when not configured. Always
+  wins over the in-app generated certificate — this is the real-CA
+  production path.
+  """
+  def configured_cert_paths do
+    cfg = config()
+
+    case {Keyword.get(cfg, :certfile), Keyword.get(cfg, :keyfile)} do
+      {certfile, keyfile} when is_binary(certfile) and is_binary(keyfile) ->
+        %{certfile: certfile, keyfile: keyfile}
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc """
+  The endpoint TLS identity to serve, `nil` when none is available:
+  operator-configured paths first, else the in-app generated
+  `SSL.EndpointCertificate`'s materialized files (amendment 4).
+
+  Called per TLS connection, so the generated branch is a pure filesystem
+  check — no DB (the boot provisioning task and `regenerate/1` keep the
+  files in sync; `materialized_paths/0` handles DB-backed re-materialization
+  at boot).
+  """
+  def cert_paths do
+    configured_cert_paths() || EndpointCertificateProvisioner.local_paths_if_materialized()
+  end
+
+  @doc """
+  Boot-time status logging, called once from the listener's init: exactly
+  one loud line when TLS is unavailable (missing/unreadable endpoint cert)
+  and a warning when the endpoint certificate expires within
+  #{@expiry_warning_days} days. Never raises — the plain path must come up
+  regardless.
+  """
+  def log_boot_status do
+    cond do
+      not Licensing.feature_enabled_at_boot?(:secure_ingress) ->
+        Logger.info("[SecureIngress] :secure_ingress not licensed — TLS on the proxy port is off")
+
+      cert_paths() == nil ->
+        # The in-app provisioning task (application.ex) runs asynchronously
+        # after the supervision tree is up, and cert_paths/0 is re-evaluated
+        # per connection — so on a first licensed boot TLS activates by
+        # itself moments after this line.
+        Logger.info(
+          "[SecureIngress] no endpoint certificate yet " <>
+            "(SECURE_INGRESS_CERTFILE/KEYFILE unset, no generated certificate " <>
+            "materialized) — TLS is off until in-app provisioning completes"
+        )
+
+      true ->
+        source =
+          if configured_cert_paths(),
+            do: "operator-configured endpoint certificate",
+            else: "in-app generated endpoint certificate"
+
+        case validate_cert_files(cert_paths()) do
+          :ok ->
+            log_endpoint_expiry(cert_paths().certfile)
+
+            Logger.info(
+              "[SecureIngress] TLS enabled on the proxy port " <>
+                "(#{source}, plaintext: #{plaintext_policy()})"
+            )
+
+          {:error, reason} ->
+            Logger.error(
+              "[SecureIngress] #{source} unusable " <>
+                "(#{inspect(reason)}) — TLS connection attempts will be refused"
+            )
+        end
+    end
+
+    if plaintext_policy() == :deny do
+      Logger.info(
+        "[SecureIngress] plaintext ingress policy: DENY — unencrypted proxy connections will be refused"
+      )
+    end
+
+    :ok
+  end
+
+  ## ── TLS accept (contract §2) ───────────────────────────────────────
+
+  @typedoc "Successful accept: the TLS socket plus what the handshake established."
+  @type accept :: %{
+          ssl_socket: :ssl.sslsocket(),
+          handshake_duration_us: non_neg_integer(),
+          identity: nil | %{fingerprint: binary(), entry: ProxyClientCertStore.entry()}
+        }
+
+  @doc """
+  Terminate TLS on a freshly-classified connection and resolve the client
+  certificate (if presented). `initial_data` is whatever the protocol
+  detector consumed — it is pushed back with `:gen_tcp.unrecv/2` so
+  `:ssl.handshake/3` sees the untouched stream.
+
+  Returns `{:ok, accept}` or `{:error, reason}`; on error the socket is
+  already closed and the refusal logged (and recorded/counted where the
+  contract says so). Callers only propagate.
+  """
+  @spec tls_accept(:gen_tcp.socket(), binary(), String.t()) ::
+          {:ok, accept()} | {:error, atom()}
+  def tls_accept(socket, initial_data, client_ip) do
+    with :ok <- ensure_licensed(),
+         {:ok, paths} <- ensure_endpoint_cert(),
+         :ok <- unrecv(socket, initial_data) do
+      do_handshake(socket, paths, client_ip)
+    else
+      {:error, reason} ->
+        refuse_pre_handshake(socket, reason)
+    end
+  end
+
+  defp ensure_licensed do
+    if Licensing.feature_enabled_at_boot?(:secure_ingress) do
+      :ok
+    else
+      {:error, :not_licensed}
+    end
+  end
+
+  defp ensure_endpoint_cert do
+    case cert_paths() do
+      nil ->
+        {:error, :no_endpoint_cert}
+
+      paths ->
+        case validate_cert_files(paths) do
+          :ok -> {:ok, paths}
+          {:error, _reason} -> {:error, :endpoint_cert_unreadable}
+        end
+    end
+  end
+
+  defp unrecv(socket, data) do
+    case :gen_tcp.unrecv(socket, data) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "[SecureIngress] unrecv of #{byte_size(data)} detection bytes failed: #{inspect(reason)}"
+        )
+
+        {:error, :unrecv_failed}
+    end
+  end
+
+  defp refuse_pre_handshake(socket, reason) do
+    Logger.debug("[SecureIngress] refusing TLS connection: #{inspect(reason)}")
+
+    :telemetry.execute(
+      [:reactive_proxy, :secure_ingress, :refused],
+      %{count: 1},
+      %{reason: reason}
+    )
+
+    :gen_tcp.close(socket)
+    {:error, reason}
+  end
+
+  defp do_handshake(socket, paths, client_ip) do
+    # verify_peer + accept-all verify_fun: we WANT the CertificateRequest on
+    # the wire (so clients send their cert) but do NOT chain-validate —
+    # identity is pinned by fingerprint against the registration store,
+    # after the handshake, via :ssl.peercert/1 (research R1). OTP requires
+    # SOME trust anchor whenever verify_peer is set — the endpoint's own
+    # cert serves as a placeholder; it never influences acceptance because
+    # the verify_fun overrides every verification event.
+    ssl_opts = [
+      certfile: String.to_charlist(paths.certfile),
+      keyfile: String.to_charlist(paths.keyfile),
+      verify: :verify_peer,
+      fail_if_no_peer_cert: false,
+      cacerts: endpoint_cert_ders(paths.certfile),
+      # Do NOT advertise certificate_authorities in the CertificateRequest:
+      # clients (OTP included) filter their certs_keys by the advertised CAs,
+      # and ours would be the placeholder above — clients would silently send
+      # NO certificate. Identity is fingerprint-pinned, any issuer is fine.
+      certificate_authorities: false,
+      verify_fun: {fn _cert, _event, state -> {:valid, state} end, []},
+      alpn_preferred_protocols: ["http/1.1"],
+      mode: :binary,
+      active: false,
+      packet: :raw,
+      versions: [:"tlsv1.3", :"tlsv1.2"],
+      reuse_sessions: true,
+      # TLS 1.3 session tickets unsupported for TCP→SSL upgrades (OTP —
+      # see Connect.perform_ssl_handshake's note).
+      session_tickets: :disabled,
+      secure_renegotiate: true,
+      sndbuf: 256 * 1024,
+      recbuf: 256 * 1024,
+      nodelay: true
+    ]
+
+    handshake_start = System.monotonic_time(:microsecond)
+    result = :ssl.handshake(socket, ssl_opts, @handshake_timeout_ms)
+    duration_us = System.monotonic_time(:microsecond) - handshake_start
+
+    :telemetry.execute(
+      [:reactive_proxy, :secure_ingress, :handshake],
+      %{duration: duration_us},
+      %{success: match?({:ok, _}, result)}
+    )
+
+    case result do
+      {:ok, ssl_socket} ->
+        resolve_identity(ssl_socket, duration_us, client_ip)
+
+      {:error, reason} ->
+        # Includes handshake stalls (bounded by @handshake_timeout_ms) and
+        # clients aborting. Not an attack signal per se — debug-level, but
+        # counted.
+        Logger.debug("[SecureIngress] TLS handshake failed: #{inspect(reason)}")
+
+        :telemetry.execute(
+          [:reactive_proxy, :secure_ingress, :refused],
+          %{count: 1},
+          %{reason: :handshake_failed}
+        )
+
+        :gen_tcp.close(socket)
+        {:error, :handshake_failed}
+    end
+  end
+
+  defp resolve_identity(ssl_socket, duration_us, client_ip) do
+    case :ssl.peercert(ssl_socket) do
+      {:error, :no_peercert} ->
+        {:ok, %{ssl_socket: ssl_socket, handshake_duration_us: duration_us, identity: nil}}
+
+      {:ok, peer_der} ->
+        fingerprint = X509.fingerprint(peer_der)
+
+        case ProxyClientCertStore.match(peer_der) do
+          {:ok, entry} ->
+            # Unified auth model: with auth_match :all and :ip among the
+            # user's methods, the source IP must ALSO be on the user's
+            # allowlist — evaluated here, at handshake time (contract §3).
+            # The :password member (if any) is request-scoped and enforced
+            # by the dispatcher on the head request.
+            if ip_extra_satisfied?(entry, client_ip) do
+              {:ok,
+               %{
+                 ssl_socket: ssl_socket,
+                 handshake_duration_us: duration_us,
+                 identity: %{fingerprint: fingerprint, entry: entry}
+               }}
+            else
+              refuse_unmatched_cert(ssl_socket, fingerprint, :ip_mismatch, client_ip)
+            end
+
+          {:error, reason} ->
+            refuse_unmatched_cert(ssl_socket, fingerprint, reason, client_ip)
+        end
+
+      {:error, reason} ->
+        Logger.warning("[SecureIngress] peercert read failed: #{inspect(reason)} — closing")
+        :ssl.close(ssl_socket)
+        {:error, :peercert_unavailable}
+    end
+  end
+
+  defp ip_extra_satisfied?(entry, client_ip) do
+    if entry.auth_match == :all and :ip in entry.auth_methods do
+      Authenticator.ip_matches_user?(client_ip, entry.proxy_user_id)
+    else
+      true
+    end
+  end
+
+  @doc """
+  The non-cert methods a cert-authenticated connection still owes under
+  the entry's policy: `[]` for `auth_match: :any`, the selected non-cert
+  methods for `:all`. `:ip` is enforced at handshake (`tls_accept/3`),
+  `:password` on the head request (dispatcher / CONNECT authorize).
+  """
+  def required_extras(%{auth_match: :all, auth_methods: methods}),
+    do: methods -- [:client_cert]
+
+  def required_extras(_entry), do: []
+
+  @doc """
+  The recorded auth-method atom for a cert-authenticated connection:
+  `:cert`, or the `:all` combinations `:"cert+basic"` / `:"cert+ip"` /
+  `:"cert+basic+ip"` (contract §5).
+  """
+  def cert_method_atom(entry) do
+    extras = required_extras(entry)
+
+    case {:password in extras, :ip in extras} do
+      {false, false} -> :cert
+      {true, false} -> :"cert+basic"
+      {false, true} -> :"cert+ip"
+      {true, true} -> :"cert+basic+ip"
+    end
+  end
+
+  # FR-009: presented-but-unmatched is refused, never anonymous. The
+  # fingerprint (never the certificate body) is logged; when the store
+  # knows which tenant the registration belongs to, the refusal is also
+  # recorded to that tenant's certificate-error surface.
+  defp refuse_unmatched_cert(ssl_socket, fingerprint, reason, client_ip) do
+    Logger.warning(
+      "[SecureIngress] refusing client certificate #{fingerprint} from " <>
+        "#{client_ip}: #{reason}"
+    )
+
+    :telemetry.execute(
+      [:reactive_proxy, :secure_ingress, :client_cert_refused],
+      %{count: 1},
+      %{reason: reason}
+    )
+
+    record_cert_refusal(fingerprint, reason, client_ip)
+    :ssl.close(ssl_socket)
+    {:error, {:client_cert_refused, reason}}
+  end
+
+  defp record_cert_refusal(fingerprint, reason, client_ip) do
+    tenant_id = tenant_for_refusal(fingerprint)
+
+    if tenant_id do
+      attrs = %{
+        tenant_id: tenant_id,
+        host: client_ip,
+        port: 0,
+        error_direction: :client_handshake,
+        error_type: :proxy_client_cert_rejected,
+        error_message:
+          "client certificate #{fingerprint} refused at the proxy TLS endpoint: #{reason}",
+        occurred_at: DateTime.utc_now()
+      }
+
+      case CertificateErrorRecorder.create(attrs) do
+        {:ok, _id} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error("[SecureIngress] failed to record cert refusal: #{inspect(error)}")
+      end
+    else
+      # Unknown fingerprint: no tenant to attribute the refusal to — the
+      # warning log above is the trail.
+      :ok
+    end
+  end
+
+  # For an inactive/expired/user-inactive refusal the registration still
+  # exists — a raw ETS read (bypassing evaluate/1) recovers its tenant.
+  defp tenant_for_refusal(fingerprint) do
+    case :ets.lookup(:proxy_client_cert_store, fingerprint) do
+      [{^fingerprint, %{tenant_id: tenant_id}}] -> tenant_id
+      _ -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  ## ── CONNECT over the TLS leg (passthrough tunnel) ──────────────────
+
+  @doc """
+  Serve a CONNECT request that arrived INSIDE the TLS leg as a blind
+  passthrough tunnel (see moduledoc for why MITM cannot run here).
+
+  `head_data` is what has been read so far (starts with `"CONNECT "`);
+  the rest of the head is read from the TLS socket (bounded). `pre_auth`
+  is the connection-scoped cert identity (`{tenant_id, user_id, auth_info}`)
+  or `nil` — without it, `Proxy-Authorization` on the CONNECT itself is
+  required, exactly like the plain front door.
+
+  Owns the socket: always closes (or hands it to the relay which closes).
+  Returns `:handled`.
+  """
+  def handle_connect_over_tls(ssl_socket, head_data, client_ip, pre_auth, inbound_id) do
+    with {:ok, head, leftover} <- read_connect_head(ssl_socket, head_data),
+         {:ok, host, port, headers} <- parse_connect_head(head),
+         {:ok, tenant_id} <- authorize_connect(headers, client_ip, pre_auth, ssl_socket) do
+      _ = ConnectionAdmission.claim_tenant_slot(tenant_id)
+      dial_and_relay(ssl_socket, host, port, leftover, inbound_id)
+    else
+      # authorize_connect and the error paths below have already answered
+      # and closed where appropriate.
+      {:error, :unauthenticated} ->
+        :handled
+
+      {:error, reason} ->
+        Logger.warning("[SecureIngress] CONNECT over TLS refused: #{inspect(reason)}")
+        _ = :ssl.send(ssl_socket, "HTTP/1.1 400 Bad Request\r\n\r\n")
+        :ssl.close(ssl_socket)
+        :handled
+    end
+  end
+
+  defp read_connect_head(ssl_socket, buffer) do
+    case :binary.match(buffer, "\r\n\r\n") do
+      {pos, 4} ->
+        head_end = pos + 4
+        <<head::binary-size(^head_end), leftover::binary>> = buffer
+        {:ok, head, leftover}
+
+      :nomatch when byte_size(buffer) > @connect_head_cap_bytes ->
+        {:error, :head_too_large}
+
+      :nomatch ->
+        timeout = ProxyHelpers.get_inbound_timeout(:headers_timeout_ms, 30_000)
+
+        case :ssl.recv(ssl_socket, 0, timeout) do
+          {:ok, more} -> read_connect_head(ssl_socket, buffer <> more)
+          {:error, reason} -> {:error, {:head_read, reason}}
+        end
+    end
+  end
+
+  defp parse_connect_head(head) do
+    [request_line | header_lines] = String.split(head, "\r\n", trim: true)
+
+    with ["CONNECT", authority, _version] <- String.split(request_line, " ", parts: 3),
+         {:ok, host, port} <- split_authority(authority) do
+      headers =
+        Map.new(header_lines, fn line ->
+          case String.split(line, ":", parts: 2) do
+            [k, v] -> {String.downcase(String.trim(k)), String.trim(v)}
+            [k] -> {String.downcase(String.trim(k)), ""}
+          end
+        end)
+
+      {:ok, host, port, headers}
+    else
+      _ -> {:error, :bad_connect_line}
+    end
+  end
+
+  defp split_authority(authority) do
+    case String.split(authority, ":", parts: 2) do
+      [host, port_str] ->
+        case Integer.parse(port_str) do
+          {port, ""} when port in 1..65_535 -> {:ok, host, port}
+          _ -> {:error, :bad_port}
+        end
+
+      _ ->
+        {:error, :no_port}
+    end
+  end
+
+  defp authorize_connect(headers, _client_ip, %{entry: entry}, ssl_socket) do
+    # Unified auth model: the cert established the connection identity; an
+    # auth_match :all policy additionally owes its non-cert methods. The
+    # :ip member was already enforced at handshake (tls_accept/3), so only
+    # the request-scoped :password member is checked here — the CONNECT's
+    # own headers must carry credentials resolving to the SAME user.
+    # `resolve_password_credentials/1` deliberately skips the full
+    # authenticate/2 policy: authenticate/2 cannot see certs, so it would
+    # wrongly re-fail the already-satisfied :client_cert method.
+    if :password in required_extras(entry) do
+      case Authenticator.resolve_password_credentials(headers) do
+        {:ok, user_id} when user_id == entry.proxy_user_id ->
+          {:ok, entry.tenant_id}
+
+        other ->
+          Logger.warning(
+            "[SecureIngress] auth_match :all proxy user #{entry.proxy_user_id}: CONNECT " <>
+              "credentials missing or resolving to a different user — 407 " <>
+              "(#{inspect(other)})"
+          )
+
+          _ =
+            :ssl.send(
+              ssl_socket,
+              Authenticator.build_auth_required_response()
+            )
+
+          :ssl.close(ssl_socket)
+          {:error, :unauthenticated}
+      end
+    else
+      {:ok, entry.tenant_id}
+    end
+  end
+
+  defp authorize_connect(headers, client_ip, nil, ssl_socket) do
+    case Authenticator.authenticate(headers, client_ip) do
+      {:ok, _user_id, %{tenant_id: tenant_id}} ->
+        {:ok, tenant_id}
+
+      _ ->
+        Logger.debug("[SecureIngress] unauthenticated CONNECT over TLS from #{client_ip}")
+
+        _ =
+          :ssl.send(
+            ssl_socket,
+            Authenticator.build_auth_required_response()
+          )
+
+        :ssl.close(ssl_socket)
+        {:error, :unauthenticated}
+    end
+  end
+
+  defp dial_and_relay(ssl_socket, host, port, leftover, inbound_id) do
+    case :gen_tcp.connect(
+           String.to_charlist(host),
+           port,
+           [:binary, active: false, nodelay: true],
+           10_000
+         ) do
+      {:ok, upstream} ->
+        if leftover != "", do: :gen_tcp.send(upstream, leftover)
+        _ = :ssl.send(ssl_socket, "HTTP/1.1 200 Connection Established\r\n\r\n")
+        relay(ssl_socket, upstream, inbound_id)
+
+      {:error, reason} ->
+        Logger.warning(
+          "[SecureIngress] CONNECT dial to #{host}:#{port} failed: #{inspect(reason)}"
+        )
+
+        _ = :ssl.send(ssl_socket, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
+        :ssl.close(ssl_socket)
+        :handled
+    end
+  end
+
+  # Blind byte pump: upstream→client in a helper process, client→upstream in
+  # the current (socket-owning) process. Either side ending tears down both.
+  defp relay(ssl_socket, upstream, inbound_id) do
+    owner = self()
+    pump = spawn_link(fn -> pump_upstream(ssl_socket, upstream, owner) end)
+    client_to_upstream(ssl_socket, upstream, pump)
+
+    ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
+    :handled
+  end
+
+  defp client_to_upstream(ssl_socket, upstream, pump) do
+    case :ssl.recv(ssl_socket, 0, @tunnel_idle_timeout_ms) do
+      {:ok, data} ->
+        case :gen_tcp.send(upstream, data) do
+          :ok -> client_to_upstream(ssl_socket, upstream, pump)
+          {:error, _} -> stop_relay(ssl_socket, upstream, pump)
+        end
+
+      {:error, _} ->
+        stop_relay(ssl_socket, upstream, pump)
+    end
+  end
+
+  defp pump_upstream(ssl_socket, upstream, owner) do
+    case :gen_tcp.recv(upstream, 0, @tunnel_idle_timeout_ms) do
+      {:ok, data} ->
+        case :ssl.send(ssl_socket, data) do
+          :ok -> pump_upstream(ssl_socket, upstream, owner)
+          {:error, _} -> :ok
+        end
+
+      {:error, _} ->
+        # Upstream done — nudge the owner's recv by closing the TLS socket.
+        :ssl.close(ssl_socket)
+        :ok
+    end
+  end
+
+  defp stop_relay(ssl_socket, upstream, pump) do
+    Process.unlink(pump)
+    Process.exit(pump, :kill)
+    :gen_tcp.close(upstream)
+    :ssl.close(ssl_socket)
+    :ok
+  end
+
+  ## ── cert file validation / expiry ──────────────────────────────────
+
+  defp validate_cert_files(%{certfile: certfile, keyfile: keyfile}) do
+    with {:ok, cert_pem} <- read_file(certfile, :certfile),
+         {:ok, _key_pem} <- read_file(keyfile, :keyfile),
+         [_ | _] <- cert_entries(cert_pem) do
+      :ok
+    else
+      [] -> {:error, :certfile_has_no_certificate}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp read_file(path, label) do
+    case File.read(path) do
+      {:ok, content} -> {:ok, content}
+      {:error, reason} -> {:error, {label, reason}}
+    end
+  end
+
+  defp cert_entries(pem) do
+    for {:Certificate, der, :not_encrypted} <- :public_key.pem_decode(pem), do: der
+  rescue
+    _ -> []
+  end
+
+  defp endpoint_cert_ders(certfile) do
+    case File.read(certfile) do
+      {:ok, pem} -> cert_entries(pem)
+      {:error, _} -> []
+    end
+  end
+
+  defp log_endpoint_expiry(certfile) do
+    with {:ok, pem} <- File.read(certfile),
+         [der | _] <- cert_entries(pem),
+         {:ok, otp_cert} <-
+           UpstreamClientCertificateValidation.decode_otp_certificate(der),
+         {:ok, _from, valid_until} <-
+           UpstreamClientCertificateValidation.validity_window(otp_cert) do
+      days_left = DateTime.diff(valid_until, DateTime.utc_now(), :day)
+
+      if days_left <= @expiry_warning_days do
+        Logger.warning(
+          "[SecureIngress] endpoint certificate expires in #{days_left} day(s) " <>
+            "(#{valid_until}) — rotate SECURE_INGRESS_CERTFILE/KEYFILE"
+        )
+      end
+
+      :ok
+    else
+      _ -> :ok
+    end
+  end
+end

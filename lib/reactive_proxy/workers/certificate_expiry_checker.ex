@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
 
   alias ReactiveProxy.SSL.{
     CaNotifications,
+    ProxyClientCertificate,
     TenantCertificate,
     UpstreamCaCertificate,
     UpstreamClientCertificate
@@ -61,7 +62,8 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
     expiring_certs =
       find_expiring_tenant_certs(tenant, threshold, actor) ++
         find_expiring_upstream_ca_certs(tenant, threshold, actor) ++
-        find_expiring_client_certs(tenant, threshold, actor)
+        find_expiring_client_certs(tenant, threshold, actor) ++
+        find_expiring_proxy_client_certs(tenant, threshold, actor)
 
     # Create/update notifications for expiring certs
     created =
@@ -140,6 +142,28 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
       {:error, error} ->
         Logger.warning(
           "[CertificateExpiryChecker] Failed to read upstream client certs for #{tenant.id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  defp find_expiring_proxy_client_certs(tenant, threshold, actor) do
+    # Active only, like the other cert types: a deactivated registration is
+    # out of handshake matching, so its looming expiry is not actionable.
+    # tenant_id filter is auto-injected by Ash multitenancy via the `tenant:` opt
+    case Ash.read(
+           ProxyClientCertificate
+           |> Ash.Query.filter(expr(active == true and valid_until <= ^threshold)),
+           actor: actor,
+           tenant: tenant.id
+         ) do
+      {:ok, certs} ->
+        Enum.map(certs, &{:proxy_client_cert, &1.id, &1.name, &1.valid_until})
+
+      {:error, error} ->
+        Logger.warning(
+          "[CertificateExpiryChecker] Failed to read proxy client certs for #{tenant.id}: #{inspect(error)}"
         )
 
         []
@@ -258,6 +282,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   defp format_cert_type(:tenant_cert), do: "Tenant certificate"
   defp format_cert_type(:upstream_ca_cert), do: "Upstream CA certificate"
   defp format_cert_type(:upstream_client_cert), do: "Upstream client certificate"
+  defp format_cert_type(:proxy_client_cert), do: "Access certificate"
 
   defp cert_link(tenant_id, :tenant_cert),
     do: "/tenants/#{tenant_id}?tenants_tab=certificates"
@@ -267,4 +292,9 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
 
   defp cert_link(tenant_id, :upstream_client_cert),
     do: "/tenants/#{tenant_id}?tenants_tab=client_certificates"
+
+  # Access certificates live as a section inside the Proxy Users tab
+  # (moved there in the 029 amendment-3 restructure, Reverse-Sites precedent).
+  defp cert_link(tenant_id, :proxy_client_cert),
+    do: "/tenants/#{tenant_id}?tenants_tab=proxy"
 end

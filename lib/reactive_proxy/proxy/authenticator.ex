@@ -156,30 +156,46 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   defp extract_tenant_id({:ok, _, %{tenant_id: tenant_id}}), do: tenant_id
   defp extract_tenant_id(_), do: nil
 
+  # IP evidence resolved to a user. The IP cache only contains users whose
+  # auth_methods include :ip (filtered at load), so the IP method itself has
+  # passed — what remains is the user's auth_match policy over the OTHER
+  # selected methods.
   defp handle_ip_auth_result(
-         {:ok, proxy_user_id, ip, :ip, tenant_id, display_name, mock_version, spy_version,
-          rule_version},
-         _headers
-       ) do
-    {:ok, proxy_user_id,
-     %{
-       method: "ip",
-       ip: ip,
-       tenant_id: tenant_id,
-       display_name: display_name,
-       proxy_user_id: proxy_user_id,
-       mock_version: mock_version,
-       spy_version: spy_version,
-       rule_version: rule_version
-     }}
-  end
-
-  defp handle_ip_auth_result(
-         {:ok, proxy_user_id, ip, _auth_mode, _tenant_id, _display_name, _mock_version,
-          _spy_version, _rule_version},
+         {:ok, proxy_user_id, ip, {methods, match}, tenant_id, display_name, mock_version,
+          spy_version, rule_version},
          headers
        ) do
-    verify_both_auth(proxy_user_id, ip, headers)
+    cond do
+      match == :any or methods == [:ip] ->
+        {:ok, proxy_user_id,
+         %{
+           method: "ip",
+           ip: ip,
+           tenant_id: tenant_id,
+           display_name: display_name,
+           proxy_user_id: proxy_user_id,
+           mock_version: mock_version,
+           spy_version: spy_version,
+           rule_version: rule_version
+         }}
+
+      :client_cert in methods ->
+        # auth_match :all with :client_cert selected can only ever be
+        # satisfied on the TLS-to-proxy leg (where the cert-leg dispatcher
+        # enforces the non-cert extras itself and never consults this
+        # path). Here — plain leg or certless TLS leg — it must fail.
+        Logger.warning(
+          "Authentication failed - proxy user #{proxy_user_id} requires a client certificate " <>
+            "(auth_match :all) which this connection did not present"
+        )
+
+        {:error, :authentication_failed}
+
+      true ->
+        # :all over {password, ip}: IP passed, credentials must also
+        # resolve to the same user.
+        verify_both_auth(proxy_user_id, ip, headers)
+    end
   end
 
   defp handle_ip_auth_result(ip_auth_result, headers) do
@@ -189,7 +205,8 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
   defp verify_both_auth(proxy_user_id, ip, headers) do
     case try_basic_auth(headers) do
-      {:ok, ^proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version} ->
+      {:ok, ^proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+       _methods, _match} ->
         {:ok, proxy_user_id,
          %{
            method: "both",
@@ -215,11 +232,15 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   end
 
   defp handle_basic_only_auth(
-         {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version},
+         {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+          methods, match},
          _ip_auth_result
        ) do
-    case get_proxy_user_auth_mode(proxy_user_id) do
-      :basic ->
+    # Credential verification already required :password in methods; what
+    # remains is the auth_match policy over the OTHER selected methods.
+    # We are on the basic-only path, so IP evidence has already failed.
+    cond do
+      match == :any or methods == [:password] ->
         {:ok, proxy_user_id,
          %{
            method: "basic",
@@ -232,11 +253,16 @@ defmodule ReactiveProxy.Proxy.Authenticator do
            rule_version: rule_version
          }}
 
-      :both ->
-        {:error, :ip_auth_required}
+      :client_cert in methods ->
+        Logger.warning(
+          "Authentication failed - proxy user #{proxy_user_id} requires a client certificate " <>
+            "(auth_match :all) which this connection did not present"
+        )
 
-      _ ->
         {:error, :authentication_failed}
+
+      true ->
+        {:error, :ip_auth_required}
     end
   end
 
@@ -248,18 +274,43 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     {:error, :authentication_failed}
   end
 
-  defp get_proxy_user_auth_mode(proxy_user_id) do
-    require Ash.Query
-
-    # We need to get all tenants since we don't know which one yet
-    case ProxyUser
-         |> Ash.Query.filter(id == ^proxy_user_id and active == true)
-         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
-      {:ok, [proxy_user | _]} ->
-        proxy_user.auth_mode
+  @doc """
+  Whether `client_ip` is on `proxy_user_id`'s active IP allowlist (via the
+  IP cache). Used by the secure-ingress cert leg to enforce the `:ip`
+  member of an `auth_match: :all` method set at handshake time — the
+  user's overall policy is NOT re-evaluated here (the cert method is
+  already satisfied by the caller).
+  """
+  def ip_matches_user?(client_ip, proxy_user_id) do
+    case authenticate_by_ip(client_ip) do
+      {:ok, ^proxy_user_id, _ip, _methods_match, _tenant_id, _display_name, _mock_version,
+       _spy_version, _rule_version} ->
+        true
 
       _ ->
-        nil
+        false
+    end
+  end
+
+  @doc """
+  Resolve `Proxy-Authorization` basic credentials to a proxy user WITHOUT
+  applying the user's auth_match policy. Used by the secure-ingress cert
+  leg to enforce the `:password` member of an `auth_match: :all` method
+  set — the cert method is already satisfied, so running the full
+  `authenticate/2` policy (which cannot see certs) would wrongly fail.
+
+  Credential verification itself still requires `:password` to be one of
+  the user's methods (a user without the password method has no usable
+  password).
+  """
+  def resolve_password_credentials(headers) do
+    case try_basic_auth(headers) do
+      {:ok, proxy_user_id, _tenant_id, _display_name, _mock_version, _spy_version, _rule_version,
+       _methods, _match} ->
+        {:ok, proxy_user_id}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -346,9 +397,11 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
   defp authenticate_with_header(auth_header) do
     with {:ok, credentials} <- parse_basic_auth(auth_header),
-         {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version} <-
+         {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+          methods, match} <-
            verify_credentials(credentials) do
-      {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version}
+      {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+       methods, match}
     else
       error -> error
     end
@@ -381,24 +434,30 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     cache_key = {username, hash_for_cache(password)}
 
     case check_cache(cache_key) do
-      {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version} ->
+      {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+       methods, match} ->
         Logger.debug("✓ Auth cache HIT for username: #{username}")
-        {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version}
+
+        {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+         methods, match}
 
       :miss ->
         Logger.debug("✗ Auth cache MISS for username: #{username} - querying database")
         # Cache miss, verify against database
         case verify_from_database(username, password) do
-          {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version} ->
+          {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+           methods, match} ->
             # Update cache
             update_cache(
               cache_key,
-              {proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version}
+              {proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+               methods, match}
             )
 
             Logger.debug("✓ Cached credentials for username: #{username}")
 
-            {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version}
+            {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+             methods, match}
 
           error ->
             error
@@ -407,15 +466,18 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   end
 
   defp verify_from_database(username, password) do
-    require Ash.Query
-
     # by_username expects a map with username parameter
     case ProxyUser.by_username(%{username: username}, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [proxy_user | _]} when proxy_user.active == true ->
-        # Verify password with Bcrypt (unless IP-only mode)
-        if proxy_user.auth_mode == :ip or Bcrypt.verify_pass(password, proxy_user.password_hash) do
+        # A user without the :password method has no usable password —
+        # their password_hash is the "not_used" placeholder, which must
+        # never verify (previously auth_mode :ip users skipped Bcrypt
+        # entirely and any password "verified" here, gated only later).
+        if :password in proxy_user.auth_methods and
+             Bcrypt.verify_pass(password, proxy_user.password_hash) do
           {:ok, proxy_user.id, proxy_user.tenant_id, proxy_user.display_name,
-           proxy_user.mock_version, proxy_user.spy_version, proxy_user.rule_version}
+           proxy_user.mock_version, proxy_user.spy_version, proxy_user.rule_version,
+           proxy_user.auth_methods, proxy_user.auth_match}
         else
           Logger.warning("Invalid password for proxy user: #{username}")
           {:error, :invalid_credentials}
@@ -436,11 +498,11 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
     case :ets.lookup(ip_table, client_ip) do
       [
-        {^client_ip, proxy_user_id, auth_mode, tenant_id, display_name, mock_version, spy_version,
-         rule_version, expiry}
+        {^client_ip, proxy_user_id, methods_match, tenant_id, display_name, mock_version,
+         spy_version, rule_version, expiry}
       ] ->
         if System.monotonic_time(:millisecond) < expiry do
-          {:ok, proxy_user_id, client_ip, auth_mode, tenant_id, display_name, mock_version,
+          {:ok, proxy_user_id, client_ip, methods_match, tenant_id, display_name, mock_version,
            spy_version, rule_version}
         else
           # Cache expired - refresh and retry
@@ -461,10 +523,10 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
     case :ets.lookup(ip_table, client_ip) do
       [
-        {^client_ip, proxy_user_id, auth_mode, tenant_id, display_name, mock_version, spy_version,
-         rule_version, _}
+        {^client_ip, proxy_user_id, methods_match, tenant_id, display_name, mock_version,
+         spy_version, rule_version, _}
       ] ->
-        {:ok, proxy_user_id, client_ip, auth_mode, tenant_id, display_name, mock_version,
+        {:ok, proxy_user_id, client_ip, methods_match, tenant_id, display_name, mock_version,
          spy_version, rule_version}
 
       [] ->
@@ -571,19 +633,26 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     end
   end
 
-  # Called from do_refresh_ip_cache_once with lock protection
+  # Called from do_refresh_ip_cache_once with lock protection.
+  # Users whose auth_methods do not include :ip are excluded entirely: an
+  # allowlisted IP is only auth evidence when the IP method is selected, so
+  # such rows must be cache MISSES (falling through to basic auth), not
+  # hits that then need per-request filtering.
   defp active_ip_query do
     import Ecto.Query
 
     from ip in "proxy_ip_addresses",
       join: pu in "proxy_users",
       on: ip.proxy_user_id == pu.id,
-      where: ip.active == true and pu.active == true,
+      where:
+        ip.active == true and pu.active == true and
+          fragment("? = ANY(?)", "ip", pu.auth_methods),
       select: %{
         ip_address: ip.ip_address,
         proxy_user_id: type(ip.proxy_user_id, Ecto.UUID),
         proxy_user_display_name: pu.display_name,
-        proxy_user_auth_mode: pu.auth_mode,
+        proxy_user_auth_methods: pu.auth_methods,
+        proxy_user_auth_match: pu.auth_match,
         tenant_id: type(ip.tenant_id, Ecto.UUID),
         mock_version: pu.mock_version,
         spy_version: pu.spy_version,
@@ -592,11 +661,12 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   end
 
   defp insert_ip_entry(ip_table, ip_data, expiry) do
-    auth_mode = parse_auth_mode(ip_data.proxy_user_auth_mode)
+    methods = parse_auth_methods(ip_data.proxy_user_auth_methods)
+    match = parse_auth_match(ip_data.proxy_user_auth_match)
 
     :ets.insert(
       ip_table,
-      {ip_data.ip_address, ip_data.proxy_user_id, auth_mode, ip_data.tenant_id,
+      {ip_data.ip_address, ip_data.proxy_user_id, {methods, match}, ip_data.tenant_id,
        ip_data.proxy_user_display_name, ip_data.mock_version, ip_data.spy_version,
        ip_data.rule_version, expiry}
     )
@@ -691,19 +761,41 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     end
   end
 
-  defp parse_auth_mode("ip"), do: :ip
-  defp parse_auth_mode("ip_only"), do: :ip
-  defp parse_auth_mode("basic"), do: :basic
-  defp parse_auth_mode("both"), do: :both
-  defp parse_auth_mode("ip_and_basic"), do: :ip_and_basic
-  defp parse_auth_mode(mode) when is_atom(mode), do: mode
+  # The raw Ecto query returns auth_methods as a list of strings and
+  # auth_match as a string; the resource constraints bound both, so the
+  # whitelist below is belt-and-braces (unknown values are dropped/logged,
+  # never String.to_atom'd).
+  defp parse_auth_methods(methods) when is_list(methods) do
+    Enum.flat_map(methods, fn
+      "password" ->
+        [:password]
 
-  defp parse_auth_mode(mode) when is_binary(mode) do
-    Logger.warning("Unknown auth_mode '#{mode}', defaulting to :ip")
-    :ip
+      :password ->
+        [:password]
+
+      "ip" ->
+        [:ip]
+
+      :ip ->
+        [:ip]
+
+      "client_cert" ->
+        [:client_cert]
+
+      :client_cert ->
+        [:client_cert]
+
+      other ->
+        Logger.warning("Unknown auth_method #{inspect(other)} in IP cache load — ignoring")
+        []
+    end)
   end
 
-  defp parse_auth_mode(_), do: :ip
+  defp parse_auth_methods(_), do: []
+
+  defp parse_auth_match("all"), do: :all
+  defp parse_auth_match(:all), do: :all
+  defp parse_auth_match(_), do: :any
 
   # Cache helpers
 
@@ -714,20 +806,15 @@ defmodule ReactiveProxy.Proxy.Authenticator do
       [{^cache_key, value, expiry}] ->
         if System.monotonic_time(:millisecond) < expiry do
           case value do
-            {proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version} ->
+            {proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+             methods, match} ->
               {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version,
-               rule_version}
-
-            {proxy_user_id, tenant_id, display_name, mock_version, spy_version} ->
-              # Old cache format without rule_version
-              {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, nil}
-
-            {proxy_user_id, tenant_id, display_name} ->
-              # Old cache format - return with nil versions for backwards compat
-              {:ok, proxy_user_id, tenant_id, display_name, nil, nil, nil}
+               rule_version, methods, match}
 
             _ ->
-              # Unknown cache format, treat as miss
+              # Unknown/older cache format (pre-auth_methods entries lack
+              # the policy fields, so they cannot be served) — treat as a
+              # miss and re-verify from the DB.
               :miss
           end
         else
@@ -776,6 +863,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
     if :ets.whereis(auth_table) != :undefined do
       match_spec = [
+        {{:_, {proxy_user_id, :_, :_, :_, :_, :_, :_, :_}, :_}, [], [true]},
         {{:_, {proxy_user_id, :_, :_, :_, :_, :_}, :_}, [], [true]},
         {{:_, {proxy_user_id, :_, :_, :_, :_}, :_}, [], [true]},
         {{:_, {proxy_user_id, :_, :_}, :_}, [], [true]}

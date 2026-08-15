@@ -240,4 +240,47 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
       authorize?: false
     )
   end
+
+  describe "GET /api/certificates/endpoint/download (029 amendment 4)" do
+    alias ReactiveProxy.SSL.EndpointCertificateProvisioner, as: EndpointProvisioner
+
+    test "downloads the active endpoint certificate's public PEM", %{conn: conn, user: user} do
+      tmp = Path.join(System.tmp_dir!(), "endpoint_dl_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(tmp)
+      on_exit(fn -> File.rm_rf(tmp) end)
+      EndpointProvisioner.put_test_storage_dir(tmp)
+
+      {:ok, cert} = EndpointProvisioner.ensure_provisioned(hostnames: ["localhost"])
+
+      conn =
+        conn
+        |> log_in_user(user)
+        |> get(~p"/api/certificates/endpoint/download")
+
+      assert conn.status == 200
+      assert get_resp_header(conn, "content-type") == ["application/x-pem-file"]
+      assert get_resp_header(conn, "content-disposition") |> hd() =~ "attachment"
+      assert conn.resp_body == cert.cert_pem
+      refute conn.resp_body =~ "PRIVATE KEY"
+    end
+
+    test "404s with an explanatory error when no endpoint certificate is active", %{
+      conn: conn,
+      user: user
+    } do
+      conn =
+        conn
+        |> log_in_user(user)
+        |> get(~p"/api/certificates/endpoint/download")
+
+      assert conn.status == 404
+      assert %{"error" => error} = Jason.decode!(conn.resp_body)
+      assert error =~ "SECURE_INGRESS_CERTFILE"
+    end
+
+    test "requires authentication", %{conn: conn} do
+      conn = get(conn, ~p"/api/certificates/endpoint/download")
+      assert conn.status in [301, 302, 401]
+    end
+  end
 end

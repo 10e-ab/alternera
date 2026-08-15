@@ -12,11 +12,13 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Observatory.TestRun, as: ObservatoryTestRun
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.ConnectionCleanupWorker
+  alias ReactiveProxy.Proxy.SecureIngress
   alias ReactiveProxy.Proxy.Streaming.H1Connection
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
   alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SSL.CertificateManager
+  alias ReactiveProxy.SSL.EndpointCertificateProvisioner
   alias ReactiveProxy.Telemetry.PassthroughMetrics
   alias ReactiveProxy.Telemetry.RoutingRulesHandler
   alias ReactiveProxy.Testing.AuthHostMatcher
@@ -135,6 +137,10 @@ defmodule ReactiveProxy.Application do
       # outbound dial path reads on every TLS connect; must be up before
       # Proxy.Supervisor starts accepting traffic.
       ReactiveProxy.SSL.ClientIdentityStore,
+      # Inbound client-certificate registration cache (feature 029). Owns the
+      # fingerprint table the secure-ingress accept path reads after every
+      # client-cert TLS handshake; must be up before Proxy.Supervisor.
+      ReactiveProxy.SSL.ProxyClientCertStore,
 
       # Proxy infrastructure supervisor (manages all proxy-related processes)
       # Uses :rest_for_one strategy internally to handle dependencies
@@ -188,6 +194,31 @@ defmodule ReactiveProxy.Application do
              Application.get_env(:reactive_proxy, :observatory_seed_local_target, true) do
           Task.start(fn ->
             LocalTargetSeeder.seed()
+          end)
+        end
+
+        # Ensure the secure forward-proxy listener has an endpoint TLS
+        # identity (feature 029, amendment 4). Idempotent — no-op once an
+        # active EndpointCertificate row exists. Skipped when:
+        #   * :provision_endpoint_cert is explicitly false (test.exs — a
+        #     boot-time Task would commit OUTSIDE the ExUnit sandbox and
+        #     leak a row into the test DB, same rationale as the
+        #     Observatory seed above; EndpointCertificateProvisioner tests
+        #     call ensure_provisioned/1 directly instead)
+        #   * the operator already provisioned SECURE_INGRESS_CERTFILE/
+        #     KEYFILE — env-provisioned material always wins
+        #   * :secure_ingress is not licensed at boot
+        secure_ingress_cfg = Application.get_env(:reactive_proxy, :secure_ingress, [])
+
+        if Keyword.get(secure_ingress_cfg, :provision_endpoint_cert, true) and
+             SecureIngress.configured_cert_paths() == nil and
+             ReactiveProxy.Licensing.feature_enabled_at_boot?(:secure_ingress) do
+          Task.start(fn ->
+            EndpointCertificateProvisioner.ensure_provisioned()
+            # Also covers "active row exists but this node's files are gone"
+            # (fresh node, wiped data dir): re-materializes from the DB so
+            # the listener's per-connection file check starts succeeding.
+            _ = EndpointCertificateProvisioner.materialized_paths()
           end)
         end
 

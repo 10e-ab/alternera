@@ -138,6 +138,10 @@ defmodule ReactiveProxyWeb.Router do
     # Tenant-specific certificate downloads (require authentication)
     get "/api/certificates/tenant/:id/download", CertificateController, :download_tenant_ca
 
+    # Secure forward-proxy endpoint certificate (public PEM, for client
+    # pinning — feature 029 amendment 4). Installation-wide, so no :id.
+    get "/api/certificates/endpoint/download", CertificateController, :download_endpoint_cert
+
     get "/api/certificates/tenant/:tenant_id/domain-bundle",
         CertificateController,
         :download_domain_bundle
@@ -308,6 +312,12 @@ defmodule ReactiveProxyWeb.Router do
         :delete_upstream_client_cert,
         :activate_upstream_client_cert,
         :deactivate_upstream_client_cert,
+        :list_proxy_client_certs,
+        :create_proxy_client_cert,
+        :generate_proxy_client_cert,
+        :delete_proxy_client_cert,
+        :activate_proxy_client_cert,
+        :deactivate_proxy_client_cert,
         # Super admin tools
         :list_tenants,
         :create_tenant,

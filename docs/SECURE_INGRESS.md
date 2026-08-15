@@ -1,0 +1,188 @@
+# Secure Forward-Proxy Ingress (TLS + client certificates on the proxy port)
+
+Feature 029. The shared forward-proxy port (default 8888) accepts **TLS
+connections alongside plain ones** — first-byte detection routes a TLS
+ClientHello into a TLS-termination path while plain HTTP/1.1 and h2c traffic
+behave exactly as before. Clients can authenticate with a **registered client
+certificate** presented during the TLS handshake, instead of (or in addition
+to) proxy credentials.
+
+Phase 1 of a two-phase plan: phase 2 (a local companion agent that speaks
+this protocol) is not started.
+
+## Enabling TLS on the proxy port
+
+TLS is off until all three hold:
+
+1. The `:secure_ingress` licensing feature is enabled (start dev servers with
+   `PRO=True`).
+2. An **endpoint certificate** exists. Two sources, in priority order:
+
+   - **Operator-provisioned** (the real-CA / production path):
+
+     | Env var | Meaning |
+     | --- | --- |
+     | `SECURE_INGRESS_CERTFILE` | PEM file with the endpoint certificate (chain allowed) |
+     | `SECURE_INGRESS_KEYFILE` | PEM file with its private key (unencrypted) |
+     | `SECURE_INGRESS_PLAINTEXT` | `allow` (default) or `deny` — see below |
+     | `SECURE_INGRESS_HOSTNAMES` | comma-separated SANs for the *generated* cert (default `localhost`) |
+
+     When both file vars are set they always win, and in-app generation is
+     skipped entirely.
+
+   - **In-app generated** (the default when the env vars are unset): on the
+     first licensed boot the server generates a self-signed RSA-2048
+     endpoint certificate (SANs from `SECURE_INGRESS_HOSTNAMES`), stores it
+     installation-wide in the database with the private key encrypted at
+     rest (the tenant/server-certificate Vault pattern), and materializes
+     cert + key to 0600 files per node. Every node presents the same
+     identity, and it survives restarts — pinned clients keep working.
+     Download the public PEM for pinning from
+     `GET /api/certificates/endpoint/download` (authenticated). Boot logs
+     name which source is active.
+
+   A self-signed certificate works either way; clients pin it (curl:
+   `--proxy-cacert`). The listener logs one loud error at boot if configured
+   files are missing/unreadable, and a warning when the endpoint certificate
+   expires within 30 days. Without a usable certificate the plain path still
+   comes up — TLS connection attempts are refused and logged (on a first
+   licensed boot, generation completes asynchronously moments later and TLS
+   activates by itself).
+3. The connecting tenant/user is authorized as usual (all existing auth and
+   quota layers apply inside the tunnel).
+
+Example (dev) — the common case needs no cert provisioning at all:
+
+```bash
+PRO=True iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server
+# then download the generated cert for pinning:
+# curl -o rp-endpoint.pem http://localhost:4000/api/certificates/endpoint/download (logged in)
+```
+
+Bring-your-own certificate instead:
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+  -keyout /tmp/rp_endpoint.key.pem -out /tmp/rp_endpoint.cert.pem \
+  -subj "/CN=localhost"
+
+PRO=True \
+SECURE_INGRESS_CERTFILE=/tmp/rp_endpoint.cert.pem \
+SECURE_INGRESS_KEYFILE=/tmp/rp_endpoint.key.pem \
+iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server
+```
+
+Rotating the generated identity: `ReactiveProxy.SSL.EndpointCertificateProvisioner.regenerate/1`
+(remote console) — mints and activates a new certificate; pinned clients
+must re-download. No UI/MCP surface yet.
+
+## Plaintext policy
+
+`SECURE_INGRESS_PLAINTEXT=deny` refuses every non-TLS connection on the proxy
+port with a minimal 400 (logged and counted). Default `allow` keeps today's
+behavior. The policy is boot-time; don't flip it on a shared dev server.
+
+## Access certificates (client certificate auth)
+
+A tenant registers **public client certificates** (no private keys) bound to
+one proxy user each — the Access Certificates section of the Proxy
+Users tab, the
+`proxy-client-certificates` JSON:API routes, or the MCP tools
+(`list/create/generate/delete/activate/deactivate_proxy_client_cert`).
+Identity is pinned by the certificate's SHA-256 **fingerprint**, globally
+unique across tenants; the issuer is irrelevant (self-signed is fine — the
+listener requests a certificate without advertising CAs and never
+chain-validates).
+
+Two ways to get one:
+
+- **Upload** (security-preferred): the client generates its own key + cert
+  (`openssl req -x509 -newkey rsa:2048 -nodes ...`) and registers only the
+  certificate PEM. The private key never leaves the client.
+- **Generate**: the server mints an RSA-2048 key + self-signed certificate
+  (`validity_days` 1–1095, default 365) and returns the private key
+  **exactly once** — in the UI reveal modal, the MCP response's
+  `private_key_pem`, or the JSON:API response's `meta.private_key_pem`. It
+  is never stored; if lost, delete the registration and generate a new one.
+
+Certificate material is immutable — rotation is register-new + delete-old.
+
+### How it interacts with the unified auth model
+
+Each proxy user selects `auth_methods` ⊆ {Password, IP, Client Certificate}
+combined by `auth_match` (**Any** = OR, **All** = AND):
+
+- Registrations of users **without** the Client Certificate method are
+  excluded from handshake matching — the cert is refused like an unknown
+  one (`method_not_enabled` in logs).
+- **Any**: a matched certificate authenticates the connection by itself
+  (`auth_method: "cert"`); requests need no `Proxy-Authorization`, and a
+  present header is not consulted for identity.
+- **All**: the other selected methods are also owed. IP is checked at
+  handshake (mismatch closes); Password is checked on the request head that
+  opens the connection's traffic — credentials must resolve to the SAME
+  proxy user or the answer is 407 and the connection closes. Recorded
+  methods: `cert+basic`, `cert+ip`, `cert+basic+ip`.
+- Selecting Client Certificate under **All** is the way to force mTLS for a
+  user: they can then only connect over the TLS proxy leg.
+
+An unmatched/deactivated/expired certificate, or one whose proxy user is
+inactive, is **refused post-handshake** — never downgraded to anonymous.
+Refusals are logged with the fingerprint (never the cert body), recorded to
+the tenant's certificate-error surface when attributable, and counted in
+telemetry.
+
+### Propagation
+
+Registration and proxy-user changes take effect immediately on the node
+handling the write and within 30 s on other nodes (periodic reload). Open
+connections are never terminated by registration changes — revocation
+refuses NEW connections only.
+
+## Client usage
+
+```bash
+# TLS to the proxy, certificate auth, no credentials:
+curl -x https://proxy.example:8888 --proxy-cacert endpoint.cert.pem \
+  --proxy-cert client.cert.pem --proxy-key client.key.pem \
+  https://target.example/
+
+# TLS to the proxy with ordinary credentials (no client cert needed):
+curl -x https://proxy.example:8888 --proxy-cacert endpoint.cert.pem \
+  --proxy-user 'user:password' https://target.example/
+```
+
+The TLS leg negotiates HTTP/1.1 only (ALPN never offers h2). The upstream
+scheme follows the **request**, not the socket: absolute-form `http://`
+through the TLS leg dials the upstream with plain HTTP.
+
+## Recording
+
+Every TLS-path connection yields one `inbound_connections` row with
+`tls_to_proxy: true`, TLS version/cipher/ALPN and handshake duration, plus
+`client_cert_fingerprint`, `proxy_user_id` and the cert `auth_method` when
+certificate-authenticated. The monitor's connection details show a
+"TLS to Proxy" badge and the client-cert fingerprint. Expiring access
+certificates (<30 days) produce notifications linking to the Proxy Users
+tab (Access Certificates section).
+
+## Limitations
+
+- **CONNECT inside the TLS leg is passthrough-only.** MITM interception
+  there would require a server-side TLS handshake over an `:sslsocket`
+  (TLS-in-TLS), which OTP's ssl cannot drive; the tunnel inherits the
+  connection's cert identity and relays blindly. Plain absolute-form
+  requests through the TLS leg are fully intercepted as usual.
+- **No TLS 1.3 session tickets** on the proxy port (OTP limitation for
+  TCP→SSL upgrades); TLS 1.2 session reuse works.
+- **No HTTP/2 on the proxy leg itself** (tunneled/absolute-form traffic to
+  upstreams is unaffected).
+
+## Validation
+
+Manual runbook: `specs/029-secure-forward-proxy/quickstart.md`. Automated
+end-to-end suite (live server): `./system_test/run_system_test.sh
+system_test/secure_forward_proxy_test.exs` — it adapts to whether the live
+server has an endpoint certificate configured (without one it verifies the
+"TLS off, plain unchanged" contract). The plaintext-deny case lives in
+integration tests only.

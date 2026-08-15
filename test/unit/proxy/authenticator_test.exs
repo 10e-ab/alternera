@@ -1,7 +1,8 @@
 defmodule ReactiveProxy.Proxy.AuthenticatorTest do
   @moduledoc """
   Unit tests for the Authenticator module.
-  Tests authentication logic, caching, and various auth modes.
+  Tests authentication logic, caching, and the unified auth model
+  (auth_methods + auth_match, Phase 3.5b amendment of feature 029).
   """
 
   use ReactiveProxy.DataCase, async: true
@@ -61,7 +62,8 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       # Create proxy user with basic auth
       proxy_user =
         create_proxy_user(tenant, %{
-          auth_mode: :basic,
+          auth_methods: [:password],
+          auth_match: :any,
           display_name: "Test User"
         })
 
@@ -81,7 +83,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
     end
 
     test "rejects invalid password", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_mode: :basic})
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
 
       # Wrong password
       credentials = Base.encode64("#{proxy_user.username}:wrongpassword")
@@ -105,7 +107,8 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
     test "rejects disabled proxy user", %{tenant: tenant} do
       proxy_user =
         create_proxy_user(tenant, %{
-          auth_mode: :basic,
+          auth_methods: [:password],
+          auth_match: :any,
           active: false
         })
 
@@ -122,7 +125,8 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
     test "authenticates requests from allowed IP", %{tenant: tenant} do
       proxy_user =
         create_proxy_user(tenant, %{
-          auth_mode: :ip,
+          auth_methods: [:ip],
+          auth_match: :any,
           display_name: "IP User"
         })
 
@@ -139,7 +143,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
     end
 
     test "rejects requests from non-allowed IP", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_mode: :ip})
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
 
       # Add different IP
       _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100")
@@ -149,7 +153,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
     end
 
     test "handles multiple IPs for same user", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_mode: :ip})
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
 
       # Add multiple allowed IPs
       _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100")
@@ -163,7 +167,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
     end
 
     test "rejects inactive IP addresses", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_mode: :ip})
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
 
       # Add inactive IP
       _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100", %{active: false})
@@ -173,11 +177,12 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
   end
 
   # Combined auth tests - require both IP and Basic auth
-  describe "authenticate/2 with combined auth (both)" do
-    test "requires both IP and Basic auth when mode is :both", %{tenant: tenant} do
+  describe "authenticate/2 with auth_match :all over [password, ip]" do
+    test "requires both IP and Basic auth under :all", %{tenant: tenant} do
       proxy_user =
         create_proxy_user(tenant, %{
-          auth_mode: :both,
+          auth_methods: [:password, :ip],
+          auth_match: :all,
           display_name: "Combined User"
         })
 
@@ -198,8 +203,8 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       assert auth_info.display_name == "Combined User"
     end
 
-    test "rejects when only IP matches for :both mode", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_mode: :both})
+    test "rejects when only IP matches under :all", %{tenant: tenant} do
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password, :ip], auth_match: :all})
 
       # Add allowed IP
       _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100")
@@ -208,8 +213,8 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "192.168.1.100")
     end
 
-    test "rejects when only password matches for :both mode", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_mode: :both})
+    test "rejects when only password matches under :all", %{tenant: tenant} do
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password, :ip], auth_match: :all})
 
       password = proxy_user.__metadata__[:plaintext_password]
 
@@ -228,7 +233,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
   # Caching behavior tests
   describe "caching behavior" do
     test "caches valid credentials for repeated requests", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_mode: :basic})
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
       password = proxy_user.__metadata__[:plaintext_password]
 
       credentials = Base.encode64("#{proxy_user.username}:#{password}")
@@ -243,7 +248,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
     end
 
     test "caches IP addresses", %{tenant: tenant} do
-      proxy_user = create_proxy_user(tenant, %{auth_mode: :ip})
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
 
       _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.100")
 
@@ -265,7 +270,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
     test "deleting an allowlisted IP revokes access immediately", %{tenant: tenant} do
       # Previously this authenticated for up to auth_cache_ttl_ms (5 minutes)
       # after the row was gone.
-      proxy_user = create_proxy_user(tenant, %{auth_mode: :ip})
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
       _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.101")
 
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.1.101")
@@ -294,7 +299,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
 
     test "handles special characters in credentials", %{tenant: tenant} do
       # Create user with special chars in password (the system generates it)
-      proxy_user = create_proxy_user(tenant, %{auth_mode: :basic})
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
       password = proxy_user.__metadata__[:plaintext_password]
 
       credentials = Base.encode64("#{proxy_user.username}:#{password}")
@@ -325,8 +330,8 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       tenant2 = create_tenant()
 
       # Create users in different tenants with different IPs
-      user1 = create_proxy_user(tenant1, %{auth_mode: :ip})
-      user2 = create_proxy_user(tenant2, %{auth_mode: :ip})
+      user1 = create_proxy_user(tenant1, %{auth_methods: [:ip], auth_match: :any})
+      user2 = create_proxy_user(tenant2, %{auth_methods: [:ip], auth_match: :any})
 
       _ip1 = create_proxy_ip(user1, tenant1, "192.168.1.100")
       _ip2 = create_proxy_ip(user2, tenant2, "192.168.1.101")
@@ -340,6 +345,125 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       assert {:ok, user_id2, auth_info2} = Authenticator.authenticate(%{}, "192.168.1.101")
       assert user_id2 == user2.id
       assert auth_info2.tenant_id == tenant2.id
+    end
+  end
+
+  describe "unified auth model boundaries" do
+    test "a user without the :password method cannot authenticate with any password", %{
+      tenant: tenant
+    } do
+      # Previously auth_mode :ip users skipped Bcrypt verification entirely
+      # ("not_used" hash + any password passed the first gate); the unified
+      # model refuses at credential verification.
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+
+      for password <- ["not_used", "", "guess"] do
+        credentials = Base.encode64("#{proxy_user.username}:#{password}")
+        headers = %{"proxy-authorization" => "Basic #{credentials}"}
+
+        assert {:error, :authentication_failed} = Authenticator.authenticate(headers),
+               "password #{inspect(password)} must not authenticate an ip-only user"
+      end
+    end
+
+    test "an allowlisted IP does not authenticate a user without the :ip method", %{
+      tenant: tenant
+    } do
+      # The IP cache load excludes such rows entirely, so the IP is a miss —
+      # but the user's password still works (auth_match :any).
+      proxy_user =
+        create_proxy_user(tenant, %{
+          auth_methods: [:password],
+          auth_match: :any,
+          display_name: "No IP method"
+        })
+
+      password = proxy_user.__metadata__[:plaintext_password]
+      _ip = create_proxy_ip(proxy_user, tenant, "192.168.7.100")
+
+      assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "192.168.7.100")
+
+      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      headers = %{"proxy-authorization" => "Basic #{credentials}"}
+
+      assert {:ok, user_id, %{method: "basic"}} =
+               Authenticator.authenticate(headers, "192.168.7.100")
+
+      assert user_id == proxy_user.id
+    end
+
+    test ":all including :client_cert never authenticates on the plain path", %{tenant: tenant} do
+      # The plain authenticator cannot see certificates, so a policy that
+      # requires one is unsatisfiable here even with valid password AND IP.
+      proxy_user =
+        create_proxy_user(tenant, %{
+          auth_methods: [:password, :ip, :client_cert],
+          auth_match: :all
+        })
+
+      password = proxy_user.__metadata__[:plaintext_password]
+      _ip = create_proxy_ip(proxy_user, tenant, "192.168.7.101")
+
+      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      headers = %{"proxy-authorization" => "Basic #{credentials}"}
+
+      assert {:error, :authentication_failed} =
+               Authenticator.authenticate(headers, "192.168.7.101")
+    end
+
+    test ":any over [password, ip]: either method authenticates alone", %{tenant: tenant} do
+      proxy_user =
+        create_proxy_user(tenant, %{auth_methods: [:password, :ip], auth_match: :any})
+
+      password = proxy_user.__metadata__[:plaintext_password]
+      _ip = create_proxy_ip(proxy_user, tenant, "192.168.7.102")
+
+      # IP alone (no header) authenticates...
+      assert {:ok, user_id, %{method: "ip"}} = Authenticator.authenticate(%{}, "192.168.7.102")
+      assert user_id == proxy_user.id
+
+      # ...and password alone from an unlisted IP authenticates too.
+      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      headers = %{"proxy-authorization" => "Basic #{credentials}"}
+
+      assert {:ok, ^user_id, %{method: "basic"}} =
+               Authenticator.authenticate(headers, "203.0.113.99")
+    end
+
+    test "resolve_password_credentials/1 resolves identity without policy evaluation", %{
+      tenant: tenant
+    } do
+      # The cert-leg extras check uses this to satisfy the :password member
+      # of an :all set — full authenticate/2 would wrongly re-fail the
+      # already-satisfied :client_cert method.
+      proxy_user =
+        create_proxy_user(tenant, %{
+          auth_methods: [:password, :client_cert],
+          auth_match: :all
+        })
+
+      password = proxy_user.__metadata__[:plaintext_password]
+      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      headers = %{"proxy-authorization" => "Basic #{credentials}"}
+
+      # Full policy fails on the plain path (no cert)...
+      assert {:error, :authentication_failed} = Authenticator.authenticate(headers)
+
+      # ...but bare credential resolution succeeds.
+      assert {:ok, user_id} = Authenticator.resolve_password_credentials(headers)
+      assert user_id == proxy_user.id
+
+      assert {:error, _} = Authenticator.resolve_password_credentials(%{})
+    end
+
+    test "ip_matches_user?/2 checks the allowlist for exactly that user", %{tenant: tenant} do
+      user_a = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      user_b = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(user_a, tenant, "192.168.7.103")
+
+      assert Authenticator.ip_matches_user?("192.168.7.103", user_a.id)
+      refute Authenticator.ip_matches_user?("192.168.7.103", user_b.id)
+      refute Authenticator.ip_matches_user?("192.168.7.104", user_a.id)
     end
   end
 
@@ -367,7 +491,7 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
     test "the token wins over loopback IP attribution", %{tenant: tenant} do
       # Map 127.0.0.1 to a real tenant via IP auth; the token must still take
       # precedence and name its own tenant, not the IP-mapped one.
-      proxy_user = create_proxy_user(tenant, %{auth_mode: :ip})
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
       _ip = create_proxy_ip(proxy_user, tenant, "127.0.0.1")
 
       token = InternalAuth.issue("tenant-from-token")

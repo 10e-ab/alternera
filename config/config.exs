@@ -594,6 +594,26 @@ config :reactive_proxy, :reverse_proxy,
   http_port: 8080,
   accept_workers: 4
 
+# Secure forward-proxy ingress (feature 029): TLS + mTLS acceptance on the
+# shared proxy port. With certfile/keyfile unset, TLS connection attempts are
+# refused (logged) and plain traffic is unaffected. plaintext: :deny refuses
+# unencrypted proxy connections on the shared port (cloud hardening).
+# Licensed via the :secure_ingress feature (Licensing).
+# Runtime overrides: SECURE_INGRESS_PLAINTEXT ("allow"|"deny") /
+# SECURE_INGRESS_CERTFILE / SECURE_INGRESS_KEYFILE / SECURE_INGRESS_HOSTNAMES
+# (comma-separated).
+#
+# `hostnames` and `provision_endpoint_cert` govern
+# ReactiveProxy.SSL.EndpointCertificateProvisioner's boot-time, in-app
+# generation of the endpoint TLS identity — used only when certfile/keyfile
+# are NOT configured (env-provisioned certs always win).
+config :reactive_proxy, :secure_ingress,
+  plaintext: :allow,
+  certfile: nil,
+  keyfile: nil,
+  hostnames: ["localhost"],
+  provision_endpoint_cert: true
+
 # Configures the endpoint
 config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   url: [host: "localhost"],

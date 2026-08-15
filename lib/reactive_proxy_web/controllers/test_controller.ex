@@ -435,7 +435,8 @@ defmodule ReactiveProxyWeb.TestController do
           %{
             tenant_id: tenant_id,
             display_name: "#{@minted_identity_prefix} #{n}",
-            auth_mode: :basic,
+            auth_methods: [:password],
+            auth_match: :any,
             active: true
           },
           actor: actor

@@ -221,6 +221,20 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
             <.details_section title="TLS Details">
               <%= if conn.tls_version do %>
                 <.details_field label="TLS Version" value={conn.tls_version} />
+                <%!-- Secure forward-proxy ingress (feature 029): the client
+                      dialed the PROXY itself over TLS, as opposed to TLS the
+                      proxy terminated via CONNECT MITM. --%>
+                <.details_field :if={conn[:tls_to_proxy]} label="TLS to Proxy">
+                  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+                    TLS TO PROXY
+                  </span>
+                </.details_field>
+                <.details_field
+                  :if={conn[:client_cert_fingerprint]}
+                  label="Client Cert Fingerprint"
+                  value={conn.client_cert_fingerprint}
+                  monospace
+                />
                 <.details_field
                   :if={conn.cipher_suite}
                   label="Cipher Suite"

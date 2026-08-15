@@ -630,7 +630,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Create a test proxy user for authentication testing.
   """
   def create_test_proxy_user(tenant, opts \\ []) do
-    auth_mode = Keyword.get(opts, :auth_mode, :basic)
+    auth_methods = Keyword.get(opts, :auth_methods, [:password])
+    auth_match = Keyword.get(opts, :auth_match, :any)
     display_name = Keyword.get(opts, :display_name, "Test Proxy User")
 
     {:ok, proxy_user} =
@@ -638,7 +639,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         %{
           tenant_id: tenant.id,
           display_name: display_name,
-          auth_mode: auth_mode,
+          auth_methods: auth_methods,
+          auth_match: auth_match,
           active: true
         },
         authorize?: false,
@@ -650,7 +652,10 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     # Extract plaintext password from metadata if available
     password = proxy_user.__metadata__[:plaintext_password]
 
-    Logger.info("Created test proxy user: #{proxy_user.username} (auth_mode: #{auth_mode})")
+    Logger.info(
+      "Created test proxy user: #{proxy_user.username} " <>
+        "(auth: #{auth_match} of #{inspect(auth_methods)})"
+    )
 
     %{
       proxy_user: proxy_user,
