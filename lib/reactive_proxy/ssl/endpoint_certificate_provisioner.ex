@@ -282,7 +282,15 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
           end
         end
 
-      _ ->
+      :no_active_certificate ->
+        nil
+
+      {:error, reason} ->
+        Logger.error(
+          "[EndpointCertificate] could not read the active endpoint certificate: " <>
+            "#{inspect(reason)} — treating it as absent, so TLS on the proxy port stays off"
+        )
+
         nil
     end
   end
@@ -334,12 +342,44 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
 
   ## ── Helpers ──────────────────────────────────────────────────────────
 
-  defp get_active, do: EndpointCertificate.get_active(actor: system_actor())
+  # `get_active/0` is a `get? true` read, so "no active row" arrives as a
+  # NotFound error — the expected empty state, not a failure. Separate the
+  # two here so callers can log a genuine read failure instead of silently
+  # treating a DB outage as "there is no certificate".
+  defp get_active do
+    case EndpointCertificate.get_active(actor: system_actor()) do
+      {:ok, %EndpointCertificate{} = cert} ->
+        {:ok, cert}
+
+      {:error, %Ash.Error.Query.NotFound{}} ->
+        :no_active_certificate
+
+      {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Query.NotFound{}]}} ->
+        :no_active_certificate
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
 
   defp has_active_certificate? do
     case get_active() do
-      {:ok, %EndpointCertificate{}} -> true
-      _ -> false
+      {:ok, %EndpointCertificate{}} ->
+        true
+
+      :no_active_certificate ->
+        false
+
+      {:error, reason} ->
+        # Fail-closed on the QUESTION, not the answer: reporting "no
+        # certificate" here would trigger a redundant re-provision on top of
+        # a certificate that may well exist.
+        Logger.error(
+          "[EndpointCertificate] could not determine whether an active endpoint certificate " <>
+            "exists: #{inspect(reason)} — skipping provisioning this cycle"
+        )
+
+        true
     end
   end
 

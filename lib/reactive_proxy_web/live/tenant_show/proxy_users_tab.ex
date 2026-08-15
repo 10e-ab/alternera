@@ -200,7 +200,18 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
 
         {:noreply, socket}
 
-      _ ->
+      {:error, :not_found} ->
+        Logger.warning(
+          "Proxy user #{proxy_user_id} not found for tenant #{tenant_id} — cannot open the edit modal"
+        )
+
+        notify_parent({:error, "That proxy user no longer exists"})
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to load proxy user #{proxy_user_id} for editing: #{inspect(error)}")
+
+        notify_parent({:error, "Could not open the proxy user for editing"})
         {:noreply, socket}
     end
   end
