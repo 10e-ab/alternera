@@ -86,6 +86,36 @@ defmodule ReactiveProxy.Integration.SecureIngressSchemeTest do
       :ssl.close(sock)
     end
 
+    test "the RECORDED url keeps the http:// scheme it was dialed with", ctx do
+      # The dial half above was always right; the recording half was not.
+      # `original_scheme` was derived from the inbound transport alone, so an
+      # absolute-form `http://` request arriving over the TLS leg was stored
+      # as `https://host:80/...` — scheme and port contradicting each other,
+      # and the monitor overstating an upstream hop that ran in cleartext.
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
+
+      path = "/scheme-recorded-#{System.unique_integer([:positive])}"
+      resp = request!(sock, absolute_get(ctx.upstream.port, path))
+      assert String.starts_with?(resp, "HTTP/1.1 200")
+      :ssl.close(sock)
+
+      assert_eventually(
+        fn ->
+          rows = exchange_rows(ctx.tenant.id, path, "url")
+          assert [[url] | _] = rows, "expected a recorded http_exchange for #{path}"
+
+          assert String.starts_with?(url, "http://"),
+                 "a cleartext upstream must be recorded as http:// even though the " <>
+                   "client reached the proxy over TLS, got: #{inspect(url)}"
+
+          refute String.starts_with?(url, "https://"),
+                 "the proxy leg's TLS must not leak into the recorded upstream scheme"
+        end,
+        timeout: 10_000
+      )
+    end
+
     test "CONNECT inside the TLS leg tunnels on the cert pre_auth without credentials", ctx do
       tls_upstream = MtlsFixtures.mtls_server(client_auth: :none)
       on_exit(fn -> tls_upstream.stop.() end)
