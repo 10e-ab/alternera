@@ -351,16 +351,20 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
       {:ok, %EndpointCertificate{} = cert} ->
         {:ok, cert}
 
-      {:error, %Ash.Error.Query.NotFound{}} ->
+      {:ok, nil} ->
         :no_active_certificate
 
-      {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Query.NotFound{}]}} ->
-        :no_active_certificate
-
-      {:error, reason} ->
-        {:error, reason}
+      {:error, error} ->
+        if not_found?(error), do: :no_active_certificate, else: {:error, error}
     end
   end
+
+  # A `get? true` read reports the empty state as NotFound, wrapped in an
+  # Ash.Error.Invalid alongside any sibling errors — match on a NotFound
+  # being present rather than on one exact shape.
+  defp not_found?(%Ash.Error.Query.NotFound{}), do: true
+  defp not_found?(%Ash.Error.Invalid{errors: errors}), do: Enum.any?(errors, &not_found?/1)
+  defp not_found?(_), do: false
 
   defp has_active_certificate? do
     case get_active() do
