@@ -248,6 +248,41 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     :ok
   end
 
+  @doc """
+  Stamp a connection's authentication outcome once it is actually
+  established.
+
+  The TLS leg (feature 029) opens its inbound row at handshake time, but a
+  proxy user whose `auth_match` is `:all` with `:password` selected still
+  owes credentials on the first request head — until those arrive, the row
+  must not claim the connection was authenticated. Called only on success,
+  so a connection that never authenticates keeps an unattributed row.
+  """
+  @spec update_inbound_auth(binary(), String.t() | nil, map() | nil) :: :ok
+  def update_inbound_auth(id, auth_method, auth_info) when is_binary(id) do
+    # inbound_connections carries only proxy_user_id (no display name), and
+    # raw table writes take dumped UUIDs — exactly like record_inbound_open/1.
+    proxy_user_id = auth_info |> proxy_user_attrs() |> Map.get(:proxy_user_id)
+
+    updates =
+      []
+      |> maybe_add_field(:auth_method, auth_method)
+      |> maybe_add_field(:proxy_user_id, dump_uuid(proxy_user_id))
+
+    if updates != [] do
+      spawn_writer("inbound auth stamp", fn ->
+        dumped_id = Ecto.UUID.dump!(id)
+
+        from(c in "inbound_connections",
+          where: c.id == ^dumped_id and is_nil(c.disconnected_at)
+        )
+        |> TrafficRepo.update_all(set: updates ++ [updated_at: DateTime.utc_now()])
+      end)
+    end
+
+    :ok
+  end
+
   # --- Outbound connections (proxy → upstream) ---
 
   @doc """

@@ -267,6 +267,37 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.1.100")
     end
 
+    test "deactivating a proxy user revokes cached basic credentials immediately", %{
+      tenant: tenant
+    } do
+      # The cache holds the Bcrypt verification, never the right to
+      # authenticate: a cache hit must still confirm the user is active.
+      # Otherwise a user disabled on one node keeps authenticating on every
+      # other node for the cache TTL (5 min) — there is no clustering, so
+      # the write-hook invalidation is node-local.
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
+      password = proxy_user.__metadata__[:plaintext_password]
+
+      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      headers = %{"proxy-authorization" => "Basic #{credentials}"}
+
+      assert {:ok, _user_id, _} = Authenticator.authenticate(headers)
+
+      # Deactivate the way ANOTHER node's write looks from here: the row
+      # changes, this node's ETS entry does not. Going through Ash would
+      # fire the local invalidation hook and mask the bug entirely.
+      {1, _} =
+        ReactiveProxy.Repo.update_all(
+          from(u in "proxy_users", where: u.id == type(^proxy_user.id, :binary_id)),
+          set: [active: false]
+        )
+
+      assert Authenticator.auth_table_name() |> :ets.info(:size) > 0,
+             "precondition: the credentials are still cached on this node"
+
+      assert {:error, :authentication_failed} = Authenticator.authenticate(headers)
+    end
+
     test "deleting an allowlisted IP revokes access immediately", %{tenant: tenant} do
       # Previously this authenticated for up to auth_cache_ttl_ms (5 minutes)
       # after the row was gone.

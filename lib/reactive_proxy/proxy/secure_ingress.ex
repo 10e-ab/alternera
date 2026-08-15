@@ -28,9 +28,11 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ProxyHelpers
+  alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.SSL.UpstreamClientCertificateValidation
@@ -225,20 +227,22 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     # verify_peer + accept-all verify_fun: we WANT the CertificateRequest on
     # the wire (so clients send their cert) but do NOT chain-validate —
     # identity is pinned by fingerprint against the registration store,
-    # after the handshake, via :ssl.peercert/1 (research R1). OTP requires
-    # SOME trust anchor whenever verify_peer is set — the endpoint's own
-    # cert serves as a placeholder; it never influences acceptance because
-    # the verify_fun overrides every verification event.
+    # after the handshake, via :ssl.peercert/1 (research R1).
+    #
+    # The CertificateRequest must advertise NO certificate authorities, in
+    # every TLS version: clients that honor the hint filter their certs_keys
+    # by it and would silently send no certificate at all, since registered
+    # certs are fingerprint-pinned with arbitrary issuers. `cacerts: []`
+    # empties the TLS 1.2 DN list (verified against OTP: an empty anchor set
+    # is accepted here because the verify_fun overrides every verification
+    # event), and `certificate_authorities: false` suppresses the TLS 1.3
+    # extension — that option is TLS 1.3 only, so it cannot cover 1.2 alone.
     ssl_opts = [
       certfile: String.to_charlist(paths.certfile),
       keyfile: String.to_charlist(paths.keyfile),
       verify: :verify_peer,
       fail_if_no_peer_cert: false,
-      cacerts: endpoint_cert_ders(paths.certfile),
-      # Do NOT advertise certificate_authorities in the CertificateRequest:
-      # clients (OTP included) filter their certs_keys by the advertised CAs,
-      # and ours would be the placeholder above — clients would silently send
-      # NO certificate. Identity is fingerprint-pinned, any issuer is fine.
+      cacerts: [],
       certificate_authorities: false,
       verify_fun: {fn _cert, _event, state -> {:valid, state} end, []},
       alpn_preferred_protocols: ["http/1.1"],
@@ -438,13 +442,14 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   def handle_connect_over_tls(ssl_socket, head_data, client_ip, pre_auth, inbound_id) do
     with {:ok, head, leftover} <- read_connect_head(ssl_socket, head_data),
          {:ok, host, port, headers} <- parse_connect_head(head),
-         {:ok, tenant_id} <- authorize_connect(headers, client_ip, pre_auth, ssl_socket) do
-      _ = ConnectionAdmission.claim_tenant_slot(tenant_id)
+         {:ok, tenant_id} <- authorize_connect(headers, client_ip, pre_auth, ssl_socket),
+         :ok <- claim_tunnel_slot(tenant_id, ssl_socket, client_ip),
+         :ok <- validate_tunnel_target(host, port, ssl_socket, client_ip) do
       dial_and_relay(ssl_socket, host, port, leftover, inbound_id)
     else
       # authorize_connect and the error paths below have already answered
       # and closed where appropriate.
-      {:error, :unauthenticated} ->
+      {:error, reason} when reason in [:unauthenticated, :tenant_quota_exceeded, :ssrf_refused] ->
         :handled
 
       {:error, reason} ->
@@ -452,6 +457,56 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         _ = :ssl.send(ssl_socket, "HTTP/1.1 400 Bad Request\r\n\r\n")
         :ssl.close(ssl_socket)
         :handled
+    end
+  end
+
+  # Tenant connection quota — the plain leg refuses over-quota CONNECTs with
+  # 503 (HttpProxyServer.handle_connect_request), and so must this one: an
+  # exceeded claim is rolled back by ConnectionAdmission, so proceeding would
+  # both bypass the quota and leave the tunnel uncounted. Cert-authenticated
+  # connections already claimed at connection open; that claim is idempotent.
+  defp claim_tunnel_slot(tenant_id, ssl_socket, client_ip) do
+    case ConnectionAdmission.claim_tenant_slot(tenant_id) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "[SecureIngress] tenant #{tenant_id} connection quota refused CONNECT over TLS " <>
+            "from #{client_ip}: #{inspect(reason)}"
+        )
+
+        _ = :ssl.send(ssl_socket, "HTTP/1.1 503 Service Unavailable\r\n\r\n")
+        :ssl.close(ssl_socket)
+        {:error, :tenant_quota_exceeded}
+    end
+  end
+
+  # SECURITY: the same SSRF allowlist the plain CONNECT path enforces
+  # (Connect.handle_passthrough_connect). Without it this leg is a hole
+  # straight to link-local/internal addresses — worse under
+  # SECURE_INGRESS_PLAINTEXT=deny, where all traffic arrives here.
+  defp validate_tunnel_target(host, port, ssl_socket, client_ip) do
+    allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+
+    case SsrfProtection.validate_connection(host, port, allowlist: allowlist) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "[SecureIngress] ⛔ SSRF protection blocked CONNECT over TLS to #{host}:#{port} " <>
+            "from #{client_ip} - reason: #{inspect(reason)}"
+        )
+
+        _ =
+          :ssl.send(
+            ssl_socket,
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nAccess denied\n"
+          )
+
+        :ssl.close(ssl_socket)
+        {:error, :ssrf_refused}
     end
   end
 
@@ -494,20 +549,51 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     end
   end
 
+  # Bracketed IPv6 literal authority, e.g. "[::1]:8443" — splitting on every
+  # ":" would shatter the address, so peel the bracketed host first (the
+  # plain leg's Connect.parse_host_port_string/1 does the same).
+  defp split_authority("[" <> rest) do
+    case String.split(rest, "]", parts: 2) do
+      [ipv6, ":" <> port_str] -> with {:ok, port} <- parse_port(port_str), do: {:ok, ipv6, port}
+      _ -> {:error, :no_port}
+    end
+  end
+
   defp split_authority(authority) do
     case String.split(authority, ":", parts: 2) do
       [host, port_str] ->
-        case Integer.parse(port_str) do
-          {port, ""} when port in 1..65_535 -> {:ok, host, port}
-          _ -> {:error, :bad_port}
-        end
+        with {:ok, port} <- parse_port(port_str), do: {:ok, host, port}
 
       _ ->
         {:error, :no_port}
     end
   end
 
-  defp authorize_connect(headers, _client_ip, %{entry: entry}, ssl_socket) do
+  defp parse_port(port_str) do
+    case Integer.parse(port_str) do
+      {port, ""} when port in 1..65_535 -> {:ok, port}
+      _ -> {:error, :bad_port}
+    end
+  end
+
+  defp authorize_connect(headers, client_ip, pre_auth, ssl_socket) do
+    # Brute-force ceiling, exactly like the plain front door: a blocked IP
+    # gets 429 without a credential check, and every 407 below feeds the
+    # limiter. Without this the TLS leg is an unmetered guessing oracle.
+    if AuthRateLimiter.blocked?(client_ip) do
+      Logger.warning(
+        "[SecureIngress] CONNECT over TLS from blocked IP #{client_ip} (rate limited)"
+      )
+
+      _ = :ssl.send(ssl_socket, "HTTP/1.1 429 Too Many Requests\r\n\r\n")
+      :ssl.close(ssl_socket)
+      {:error, :unauthenticated}
+    else
+      do_authorize_connect(headers, client_ip, pre_auth, ssl_socket)
+    end
+  end
+
+  defp do_authorize_connect(headers, client_ip, %{entry: entry}, ssl_socket) do
     # Unified auth model: the cert established the connection identity; an
     # auth_match :all policy additionally owes its non-cert methods. The
     # :ip member was already enforced at handshake (tls_accept/3), so only
@@ -528,21 +614,14 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
               "(#{inspect(other)})"
           )
 
-          _ =
-            :ssl.send(
-              ssl_socket,
-              Authenticator.build_auth_required_response()
-            )
-
-          :ssl.close(ssl_socket)
-          {:error, :unauthenticated}
+          refuse_unauthenticated_connect(ssl_socket, client_ip)
       end
     else
       {:ok, entry.tenant_id}
     end
   end
 
-  defp authorize_connect(headers, client_ip, nil, ssl_socket) do
+  defp do_authorize_connect(headers, client_ip, nil, ssl_socket) do
     case Authenticator.authenticate(headers, client_ip) do
       {:ok, _user_id, %{tenant_id: tenant_id}} ->
         {:ok, tenant_id}
@@ -550,15 +629,16 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       _ ->
         Logger.debug("[SecureIngress] unauthenticated CONNECT over TLS from #{client_ip}")
 
-        _ =
-          :ssl.send(
-            ssl_socket,
-            Authenticator.build_auth_required_response()
-          )
-
-        :ssl.close(ssl_socket)
-        {:error, :unauthenticated}
+        refuse_unauthenticated_connect(ssl_socket, client_ip)
     end
+  end
+
+  defp refuse_unauthenticated_connect(ssl_socket, client_ip) do
+    AuthRateLimiter.record_failure(client_ip)
+
+    _ = :ssl.send(ssl_socket, Authenticator.build_auth_required_response())
+    :ssl.close(ssl_socket)
+    {:error, :unauthenticated}
   end
 
   defp dial_and_relay(ssl_socket, host, port, leftover, inbound_id) do
@@ -655,13 +735,6 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     for {:Certificate, der, :not_encrypted} <- :public_key.pem_decode(pem), do: der
   rescue
     _ -> []
-  end
-
-  defp endpoint_cert_ders(certfile) do
-    case File.read(certfile) do
-      {:ok, pem} -> cert_entries(pem)
-      {:error, _} -> []
-    end
   end
 
   defp log_endpoint_expiry(certfile) do

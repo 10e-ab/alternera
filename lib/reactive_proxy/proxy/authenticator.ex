@@ -436,10 +436,26 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     case check_cache(cache_key) do
       {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
        methods, match} ->
-        Logger.debug("✓ Auth cache HIT for username: #{username}")
+        # The cache holds the (expensive) Bcrypt verification, never the
+        # user's continued right to authenticate: revocation must take
+        # effect immediately, including on nodes whose local cache the
+        # write-hook invalidation never reached (no clustering — see
+        # invalidate_proxy_user_cache/1). So re-check active status here,
+        # as the pre-auth_methods code did on every request.
+        if proxy_user_active?(proxy_user_id) do
+          Logger.debug("✓ Auth cache HIT for username: #{username}")
 
-        {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-         methods, match}
+          {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+           methods, match}
+        else
+          Logger.warning(
+            "Authentication failed - cached credentials for #{username} belong to proxy user " <>
+              "#{proxy_user_id}, which is no longer active — dropping the cache entry"
+          )
+
+          :ets.delete(auth_table_name(), cache_key)
+          {:error, :invalid_credentials}
+        end
 
       :miss ->
         Logger.debug("✗ Auth cache MISS for username: #{username} - querying database")
@@ -462,6 +478,29 @@ defmodule ReactiveProxy.Proxy.Authenticator do
           error ->
             error
         end
+    end
+  end
+
+  # Fail-closed: a read error must not let a revoked user keep authenticating.
+  defp proxy_user_active?(proxy_user_id) do
+    require Ash.Query
+
+    case ProxyUser
+         |> Ash.Query.filter(id == ^proxy_user_id and active == true)
+         |> Ash.Query.select([:id])
+         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, [_ | _]} ->
+        true
+
+      {:ok, []} ->
+        false
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to confirm proxy user #{proxy_user_id} is still active: #{inspect(error)}"
+        )
+
+        false
     end
   end
 

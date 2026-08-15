@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Integration.SecureIngressTlsAcceptTest do
   describe "row 1: no certfile configured" do
     test "TLS handshake refused; plain traffic and the listener are unaffected" do
       put_secure_ingress_config(certfile: nil, keyfile: nil)
+      isolate_generated_endpoint_cert!()
       put_boot_feature(:secure_ingress, true)
       %{port: port} = start_forward_proxy!()
 

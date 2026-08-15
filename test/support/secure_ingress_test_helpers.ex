@@ -48,6 +48,43 @@ defmodule ReactiveProxy.SecureIngressTestHelpers do
   end
 
   @doc """
+  Point the generated-endpoint-certificate storage at an empty temp dir for
+  the duration of the test, so `SecureIngress.cert_paths/0` cannot fall back
+  to a real materialized certificate.
+
+  Needed because `EndpointCertificateProvisioner.put_test_storage_dir/1` is
+  process-scoped, and the accept path runs in a listener-spawned process
+  that never sees the test's dictionary — while `priv/ssl/endpoint/` is very
+  much populated on any machine that has run the app with in-app
+  provisioning. Without this, "no endpoint certificate" tests silently pass
+  only on a clean filesystem.
+  """
+  def isolate_generated_endpoint_cert! do
+    original = Application.get_env(:reactive_proxy, :storage_paths, [])
+
+    dir =
+      Path.join(
+        System.tmp_dir!(),
+        "secure_ingress_ssl_base_#{System.unique_integer([:positive])}"
+      )
+
+    File.mkdir_p!(dir)
+
+    Application.put_env(
+      :reactive_proxy,
+      :storage_paths,
+      Keyword.put(original, :ca_cert_file, Path.join(dir, "ca-cert.pem"))
+    )
+
+    ExUnit.Callbacks.on_exit(fn ->
+      Application.put_env(:reactive_proxy, :storage_paths, original)
+      File.rm_rf(dir)
+    end)
+
+    :ok
+  end
+
+  @doc """
   Materialize the fixture server identity (`CN=localhost` SAN) as endpoint
   cert/key PEM files in a temp dir (removed on exit). Returns
   `%{certfile: path, keyfile: path}` — feed to `put_secure_ingress_config/1`.

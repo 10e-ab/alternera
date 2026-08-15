@@ -12,9 +12,13 @@ defmodule ReactiveProxy.Repo.Migrations.UnifiedAuthModel do
   set NOT NULL -> remove old columns.
 
   Backfill mapping (data-model.md, feature 029 auth-model amendment):
-    auth_mode 'basic' -> auth_methods = {password},        auth_match 'any'
-    auth_mode 'ip'    -> auth_methods = {ip},               auth_match 'any'
-    auth_mode 'both'  -> auth_methods = {password,ip},      auth_match 'all'
+    auth_mode 'basic'        -> auth_methods = {password},    auth_match 'any'
+    auth_mode 'ip'           -> auth_methods = {ip},          auth_match 'any'
+    auth_mode 'both'         -> auth_methods = {password,ip}, auth_match 'all'
+    legacy 'basic_only'      -> as 'basic'
+    legacy 'ip_only'         -> as 'ip'
+    legacy 'ip_and_basic'    -> as 'both'
+    anything else            -> as 'ip' (the old parser's default)
   then, orthogonally:
     require_credentials_with_cert = true
       -> auth_methods = auth_methods || {client_cert}, auth_match = 'all'
@@ -30,15 +34,28 @@ defmodule ReactiveProxy.Repo.Migrations.UnifiedAuthModel do
       add :auth_match, :text
     end
 
+    # Legacy spellings matter: auth_mode is an unconstrained text column
+    # (20250823190952) whose values were copied verbatim from the older
+    # proxy_credentials table (20250823191038), and the pre-029 runtime
+    # parser accepted 'ip_only' and 'ip_and_basic' alongside the canonical
+    # names. Falling through to password-only would hand those users the
+    # 'not_used' sentinel hash as their ONLY method — a silent lockout — so
+    # the unknown-value default stays IP, matching the old parser.
     execute """
     UPDATE proxy_users
     SET auth_methods = CASE auth_mode
           WHEN 'basic' THEN ARRAY['password']::text[]
           WHEN 'ip' THEN ARRAY['ip']::text[]
           WHEN 'both' THEN ARRAY['password', 'ip']::text[]
-          ELSE ARRAY['password']::text[]
+          WHEN 'ip_only' THEN ARRAY['ip']::text[]
+          WHEN 'ip_and_basic' THEN ARRAY['password', 'ip']::text[]
+          WHEN 'basic_only' THEN ARRAY['password']::text[]
+          ELSE ARRAY['ip']::text[]
         END,
-        auth_match = CASE WHEN auth_mode = 'both' THEN 'all' ELSE 'any' END
+        auth_match = CASE
+          WHEN auth_mode IN ('both', 'ip_and_basic') THEN 'all'
+          ELSE 'any'
+        END
     """
 
     execute """

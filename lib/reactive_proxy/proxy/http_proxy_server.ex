@@ -532,8 +532,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           {nil, nil, %{}, %{}}
 
         %{fingerprint: fingerprint, entry: entry} ->
-          {entry.tenant_id, "cert", %{client_cert_fingerprint: fingerprint},
-           ConnectionRecorder.proxy_user_attrs(%{proxy_user_id: entry.proxy_user_id})}
+          # Under auth_match :all with :password the certificate alone has
+          # NOT authenticated the connection — credentials are still owed on
+          # the first request head. Leave the row unattributed until they
+          # arrive (dispatch_cert_authenticated stamps it), so a connection
+          # that 407s never leaves an audit row claiming it authenticated.
+          # :ip extras were already enforced at handshake, so those are done.
+          if :password in SecureIngress.required_extras(entry) do
+            {entry.tenant_id, nil, %{client_cert_fingerprint: fingerprint}, %{}}
+          else
+            {entry.tenant_id,
+             ProxyHelpers.auth_method_to_string(SecureIngress.cert_method_atom(entry)),
+             %{client_cert_fingerprint: fingerprint},
+             ConnectionRecorder.proxy_user_attrs(%{
+               proxy_user_id: entry.proxy_user_id,
+               display_name: entry.display_name
+             })}
+          end
       end
 
     ConnectionRecorder.record_inbound_open(
@@ -731,6 +746,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       spy_version: entry.spy_version,
       inbound_connection_id: inbound_id
     }
+
+    # Authentication is complete now (any :all password extra has been
+    # satisfied), so the connection row may claim it — see
+    # record_tls_leg_inbound, which deliberately left it unattributed.
+    if inbound_id do
+      ConnectionRecorder.update_inbound_auth(
+        inbound_id,
+        ProxyHelpers.auth_method_to_string(method),
+        auth_info
+      )
+    end
 
     dispatch_authenticated_streaming(
       ssl_socket,

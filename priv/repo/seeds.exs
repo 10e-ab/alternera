@@ -80,7 +80,8 @@ if Enum.empty?(existing_proxy_users) do
     Ash.Seed.seed!(ReactiveProxy.Accounts.ProxyUser, %{
       username: username,
       display_name: "Localhost Proxy User",
-      auth_mode: :ip,
+      auth_methods: [:ip],
+      auth_match: :any,
       password_hash: "not_used",
       active: true,
       tenant_id: default_tenant.id

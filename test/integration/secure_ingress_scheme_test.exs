@@ -173,6 +173,92 @@ defmodule ReactiveProxy.Integration.SecureIngressSchemeTest do
       )
     end
 
+    test "an auth_match :all connection is attributed only once the password extra is satisfied",
+         ctx do
+      # The row is opened at handshake time, but under :all with :password
+      # the certificate alone has NOT authenticated the connection — the
+      # credentials are still owed on the first request head. An audit row
+      # must never claim an authentication that never happened, and once it
+      # does happen it must record the COMBINATION (contract §5), not "cert".
+      ctx.proxy_user
+      |> Ash.Changeset.for_update(:update, %{
+        auth_methods: [:password, :client_cert],
+        auth_match: :all
+      })
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      :ok = ProxyClientCertStore.refresh()
+
+      fx = MtlsFixtures.fixtures()
+
+      # 1. cert only → 407, so the row must stay unattributed.
+      assert {:ok, refused} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
+
+      resp = request!(refused, absolute_get(ctx.upstream.port, "/all-refused", [], "close"))
+      assert resp =~ "HTTP/1.1 407"
+      :ssl.close(refused)
+
+      assert_eventually(
+        fn ->
+          rows =
+            traffic_query(
+              "SELECT auth_method, proxy_user_id FROM inbound_connections " <>
+                "WHERE client_cert_fingerprint = $1",
+              [fx.client.fingerprint_sha256]
+            )
+
+          assert [[auth_method, pu_id]] = rows,
+                 "expected exactly the refused connection's row so far"
+
+          assert auth_method == nil,
+                 "a connection that 407'd must not claim it authenticated, got: #{inspect(auth_method)}"
+
+          assert pu_id == nil,
+                 "a connection that 407'd must not be attributed to a proxy user"
+        end,
+        timeout: 10_000
+      )
+
+      # 2. cert + same-user credentials → 200, and now the row is stamped.
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
+
+      resp =
+        request!(
+          sock,
+          absolute_get(
+            ctx.upstream.port,
+            "/all-satisfied",
+            [basic_auth_header(ctx.proxy_user.username, ctx.password)],
+            "close"
+          )
+        )
+
+      assert String.starts_with?(resp, "HTTP/1.1 200")
+      :ssl.close(sock)
+
+      assert_eventually(
+        fn ->
+          rows =
+            traffic_query(
+              "SELECT auth_method, proxy_user_id FROM inbound_connections " <>
+                "WHERE client_cert_fingerprint = $1 AND auth_method IS NOT NULL",
+              [fx.client.fingerprint_sha256]
+            )
+
+          assert [[auth_method, pu_id]] = rows,
+                 "expected the authenticated connection's row to be stamped"
+
+          assert auth_method == "cert+basic",
+                 "the recorded method must be the passing combination, got: #{inspect(auth_method)}"
+
+          assert Ecto.UUID.load!(pu_id) == ctx.proxy_user.id
+        end,
+        timeout: 10_000
+      )
+    end
+
     test "a plain connection's row never claims tls_to_proxy", ctx do
       resp =
         proxy_plain_request(

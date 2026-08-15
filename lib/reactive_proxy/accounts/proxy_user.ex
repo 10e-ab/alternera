@@ -24,7 +24,28 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       base "/tenants/:tenant_id/proxy-users"
       index :api_read
       get :read
-      patch :update
+
+      # Adding :password to a user that never had one mints a password (see
+      # the :update action). It exists only in the action's metadata, so the
+      # route must render it or the caller is left with password auth
+      # enabled and no password — the :generate precedent on
+      # SSL.ProxyClientCertificate.
+      patch :update do
+        metadata fn _subject, result, _request ->
+          case result.__metadata__[:plaintext_password] do
+            nil -> %{}
+            password -> %{plaintext_password: password}
+          end
+        end
+      end
+
+      patch :regenerate do
+        route "/:id/regenerate"
+
+        metadata fn _subject, result, _request ->
+          %{plaintext_password: result.__metadata__[:plaintext_password]}
+        end
+      end
     end
 
     default_fields [
