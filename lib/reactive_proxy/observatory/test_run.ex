@@ -19,8 +19,16 @@ defmodule ReactiveProxy.Observatory.TestRun do
   is re-stamped to the executor on `:start`). On this instance's boot, any such
   row whose run started BEFORE `boot_time` is an orphan — its executing process
   died with the previous run — so it is failed immediately. Runs started after
-  this boot, runs owned by OTHER instances, and `:pending` runs (handled by the
-  periodic `StuckRunCleanupWorker`'s 5-minute timeout) are left untouched.
+  this boot and runs owned by OTHER instances are left untouched.
+
+  `:pending` rows owned by this instance and created before boot are orphans
+  too, and are failed here rather than being left to the periodic
+  `StuckRunCleanupWorker`. A load run's PARENT never enters `:running` — only
+  its per-protocol sub-runs do — so a restart mid-run leaves the parent
+  `:pending` with a nil `started_at`. Until something fails it,
+  `has_active_run?(:load)` keeps reporting a run in progress and the UI refuses
+  to start a new one: the user-visible symptom is "I can't start a run", for
+  the up-to-5-minutes-plus-cron-interval it took the periodic worker to notice.
 
   Runs owned by instances that died and never came back are failed by the
   cluster-wide `OrphanSweepWorker`.
@@ -34,7 +42,9 @@ defmodule ReactiveProxy.Observatory.TestRun do
 
     case __MODULE__
          |> Ash.Query.filter(
-           status == :running and instance_id == ^me and started_at < ^boot_time
+           instance_id == ^me and
+             ((status == :running and started_at < ^boot_time) or
+                (status == :pending and inserted_at < ^boot_time))
          )
          |> Ash.read(actor: actor) do
       {:ok, []} ->
@@ -42,13 +52,20 @@ defmodule ReactiveProxy.Observatory.TestRun do
 
       {:ok, stuck_runs} ->
         Logger.warning(
-          "Observatory: failing #{length(stuck_runs)} of this instance's run(s) left :running by a restart"
+          "Observatory: failing #{length(stuck_runs)} of this instance's run(s) left unfinished by a restart"
         )
 
         Enum.each(stuck_runs, fn run ->
           case fail_stuck(
                  run.id,
-                 %{raw_output: "Marked as failed on server restart (was stuck in running)"},
+                 # Must keep the "server restart" phrase — `fail_stuck` derives
+                 # the failure summary from this text. Deliberately avoids the
+                 # "stuck in running"/"stuck in pending" phrases, which mean
+                 # "timed out" and belong to the periodic cleanup.
+                 %{
+                   raw_output:
+                     "Marked as failed on server restart (was #{run.status} when the instance went down)"
+                 },
                  actor: actor
                ) do
             {:ok, _} ->

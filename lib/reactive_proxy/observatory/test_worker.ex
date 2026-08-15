@@ -727,6 +727,14 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     protocols = protocols_from_args(args)
     payloads = payloads_from_args(args)
 
+    # Requested vs accepted, always recorded: `protocols_from_args/1` silently
+    # DROPS anything not in `Observatory.protocols/0`, so a name the caller
+    # believes in can vanish here with no other trace.
+    Logger.info(
+      "Observatory: load run #{run_id} resolved protocols=#{inspect(protocols)} " <>
+        "payloads=#{inspect(payloads)} (requested protocols=#{inspect(Map.get(args, "protocols"))})"
+    )
+
     # Inherit trigger + 027 attribution from the parent run so sub-runs
     # reflect the actual trigger source, target, and schedule
     parent =
@@ -758,9 +766,34 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         run_load_test_protocol(protocol, payload, load_test_opts, project_root, actor)
       end
 
-    # Determine parent status from sub-run outcomes
-    all_ok = Enum.all?(results, &(&1 == :ok))
+    # Determine parent status from sub-run outcomes.
+    #
+    # An EMPTY result set is a failure, not a pass. With no protocols (or no
+    # payloads) the comprehension above never runs, so `Enum.all?/2` on `[]`
+    # returns true and the run completes green having executed nothing — it
+    # creates no sub-runs, so the UI shows nothing at all and the run reads as
+    # "never started". Whatever emptied the list (a protocol the caller asked
+    # for that `Observatory.protocols/0` does not know) is a real failure and
+    # must say so.
+    all_ok = results != [] and Enum.all?(results, &(&1 == :ok))
     parent_status = if all_ok, do: :passed, else: :failed
+
+    {raw_output, failure_summary} =
+      if results == [] do
+        message =
+          "Load run executed NOTHING: protocols=#{inspect(protocols)} " <>
+            "payloads=#{inspect(payloads)} (requested protocols=" <>
+            "#{inspect(Map.get(args, "protocols"))}, payloads=" <>
+            "#{inspect(Map.get(args, "payloads"))}). Protocols not in " <>
+            "Observatory.protocols/0 are dropped silently — a requested name " <>
+            "missing from the resolved list is the cause."
+
+        Logger.error("Observatory: #{message} (run #{run_id})")
+        {message, "No protocol/payload combination to run"}
+      else
+        {"Load tests completed for protocols: #{Enum.join(protocols, ", ")}, " <>
+           "payloads: #{Enum.join(payloads, ", ")}", nil}
+      end
 
     # Complete the original run reflecting aggregate outcome
     log_ash_error(
@@ -769,8 +802,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         %{
           status: parent_status,
           finished_at: DateTime.utc_now(),
-          raw_output:
-            "Load tests completed for protocols: #{Enum.join(protocols, ", ")}, payloads: #{Enum.join(payloads, ", ")}"
+          raw_output: raw_output,
+          failure_summary: failure_summary
         },
         actor: actor
       ),

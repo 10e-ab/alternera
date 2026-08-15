@@ -97,6 +97,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     if ReactiveProxy.Features.observatory_enabled?() do
       if connected?(socket) do
         Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, @pubsub_topic)
+
+        # Pairs with the run_created logging below. If a run is created and NO
+        # "[Observatory UI] run_created" line appears at all, then no live view
+        # was subscribed — a different failure from the handler dropping the
+        # run, and the one a tab left open across a server restart would show.
+        #
+        # At :info deliberately. The dev Logger level IS :info, so debug-level
+        # diagnostics are silently discarded — which is exactly how the first
+        # attempt at this instrumentation recorded nothing.
+        Logger.info(
+          "[Observatory UI] mounted and subscribed to #{@pubsub_topic} (pid=#{inspect(self())})"
+        )
+
         # Defer expensive queries until after initial render
         send(self(), :load_deferred_state)
       end
@@ -1547,15 +1560,44 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         load_running?: TestRun.has_active_run?(:load, actor)
       )
 
-    # Live insert new run at top if on page 1 and it passes filters
+    # Live insert new run at top if on page 1 and it passes filters.
+    #
+    # Instrumented because a created run sometimes never appears in an open
+    # tab and only shows after a manual reload. Every branch below says which
+    # one it took and what it saw, so the next occurrence identifies itself:
+    # a `nil` lookup means the broadcast beat the row's visibility (and the
+    # reload that follows may miss it too, leaving the list stale until the
+    # page is reloaded), while `filtered` means the run was found but judged
+    # not to belong in the current view.
     socket =
       if socket.assigns.current_page == 1 do
         case get_run_by_id(run_id, actor) do
           nil ->
-            reload_stream(socket, actor)
+            Logger.warning(
+              "[Observatory UI] run_created #{run_id}: lookup returned nil — " <>
+                "falling back to reload_stream (tab=#{active_tab})"
+            )
+
+            reloaded = reload_stream(socket, actor)
+
+            # Whether the fallback actually recovered the run is the whole
+            # question: if it is STILL missing, the list stays stale until the
+            # page is reloaded by hand, which is the reported symptom.
+            Logger.warning(
+              "[Observatory UI] run_created #{run_id}: after reload_stream the run is " <>
+                if(get_run_by_id(run_id, actor), do: "visible", else: "STILL MISSING")
+            )
+
+            reloaded
 
           run ->
             if run_passes_filters?(run, socket.assigns.filters, active_tab) do
+              Logger.info(
+                "[Observatory UI] run_created #{run_id}: inserted " <>
+                  "(type=#{inspect(run.type)} protocol=#{inspect(run.protocol)} " <>
+                  "status=#{inspect(run.status)} tab=#{active_tab})"
+              )
+
               total_count = socket.assigns.total_count + 1
               total_pages = max(ceil(total_count / @page_size), 1)
 
@@ -1567,10 +1609,22 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 total_pages: total_pages
               )
             else
+              Logger.info(
+                "[Observatory UI] run_created #{run_id}: filtered out " <>
+                  "(type=#{inspect(run.type)} protocol=#{inspect(run.protocol)} " <>
+                  "status=#{inspect(run.status)} tab=#{active_tab} " <>
+                  "filters=#{inspect(socket.assigns.filters)}) — reload_stream"
+              )
+
               reload_stream(socket, actor)
             end
         end
       else
+        Logger.info(
+          "[Observatory UI] run_created #{run_id}: page " <>
+            "#{socket.assigns.current_page} (not 1) — counts only"
+        )
+
         # Not on page 1 - just update counts
         total_count =
           count_filtered_runs(
