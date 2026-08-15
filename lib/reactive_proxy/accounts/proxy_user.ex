@@ -15,6 +15,8 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
   postgres do
     table "proxy_users"
     repo ReactiveProxy.Repo
+
+    migration_defaults auth_methods: "nil"
   end
 
   json_api do
