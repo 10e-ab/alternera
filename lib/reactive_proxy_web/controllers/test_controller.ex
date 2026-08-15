@@ -410,55 +410,71 @@ defmodule ReactiveProxyWeb.TestController do
   defp rotate_minted_identities(tenant_id, count) do
     actor = ReactiveProxy.SystemActor.new()
 
-    # One transaction for rotate+create: a mid-batch failure must not orphan
-    # already-created identities whose credentials were never returned
-    # (review finding on PR #70)
-    case ReactiveProxy.Repo.transaction(fn ->
-           with :ok <- destroy_previous_minted(tenant_id, actor),
-                {:ok, identities} <- create_minted_identities(tenant_id, count, actor) do
-             identities
-           else
-             {:error, error} -> ReactiveProxy.Repo.rollback(error)
-           end
-         end) do
-      {:ok, identities} -> {:ok, identities}
-      {:error, error} -> {:error, error}
+    # Deliberately NOT wrapped in a surrounding transaction.
+    #
+    # ProxyUser runs `InvalidateProxyUserAuthCache` and
+    # `RefreshProxyClientCertStore` as `after_transaction` hooks, which exist
+    # to take effect once a write has COMMITTED. Inside a surrounding
+    # transaction they run early — refreshing caches and the per-node cert
+    # store from uncommitted state — and Ash cannot dispatch their
+    # notifications at all. Silencing those warnings would leave both problems
+    # in place.
+    #
+    # PR #70 asked for atomicity so a mid-batch failure cannot leave identities
+    # whose credentials were never returned to the caller. That intent is kept
+    # by compensating explicitly instead: see `create_minted_identities/3`,
+    # which destroys what it created before returning the error.
+    with :ok <- destroy_previous_minted(tenant_id, actor) do
+      create_minted_identities(tenant_id, count, actor)
     end
   end
 
+  # Creates the batch one identity at a time, undoing its own work if any of
+  # them fails. This is what replaces the surrounding transaction: an identity
+  # whose credentials were never returned to the caller must not survive the
+  # failed request (PR #70). Compensation is best-effort — anything it cannot
+  # remove is rotated away by the next mint, since `destroy_previous_minted/2`
+  # matches on the display-name prefix.
   defp create_minted_identities(tenant_id, count, actor) do
-    results =
-      for n <- 1..count do
-        ReactiveProxy.Accounts.ProxyUser
-        |> Ash.Changeset.for_create(
-          :create,
-          %{
-            tenant_id: tenant_id,
-            display_name: "#{@minted_identity_prefix} #{n}",
-            auth_methods: [:password],
-            auth_match: :any,
-            active: true
-          },
-          actor: actor
-        )
-        |> Ash.create(tenant: tenant_id)
-      end
+    1..count
+    |> Enum.reduce_while({:ok, []}, fn n, {:ok, created} ->
+      case create_minted_identity(tenant_id, n, actor) do
+        {:ok, proxy_user} ->
+          {:cont, {:ok, [proxy_user | created]}}
 
-    case Enum.find(results, &match?({:error, _}, &1)) do
-      nil ->
+        {:error, error} ->
+          Enum.each(created, &remove_or_deactivate_minted(&1, actor, tenant_id))
+          {:halt, {:error, error}}
+      end
+    end)
+    |> case do
+      {:ok, created} ->
         identities =
-          Enum.map(results, fn {:ok, proxy_user} ->
-            %{
-              username: proxy_user.username,
-              password: proxy_user.__metadata__[:plaintext_password]
-            }
-          end)
+          created
+          |> Enum.reverse()
+          |> Enum.map(&%{username: &1.username, password: &1.__metadata__[:plaintext_password]})
 
         {:ok, identities}
 
       {:error, error} ->
         {:error, error}
     end
+  end
+
+  defp create_minted_identity(tenant_id, n, actor) do
+    ReactiveProxy.Accounts.ProxyUser
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant_id,
+        display_name: "#{@minted_identity_prefix} #{n}",
+        auth_methods: [:password],
+        auth_match: :any,
+        active: true
+      },
+      actor: actor
+    )
+    |> Ash.create(tenant: tenant_id)
   end
 
   defp destroy_previous_minted(tenant_id, actor) do
@@ -486,6 +502,10 @@ defmodule ReactiveProxyWeb.TestController do
   # identity that carried a run gets DEACTIVATED, which is full revocation:
   # basic auth requires active == true and the update invalidates the auth
   # cache. Unused ones (mint-but-never-ran) are destroyed outright.
+  #
+  # Callers run outside any surrounding transaction, so Ash dispatches each
+  # write's notifications itself and its after_transaction hooks (auth-cache
+  # invalidation, cert-store refresh) fire against committed state.
   defp remove_or_deactivate_minted(proxy_user, actor, tenant_id) do
     case Ash.destroy(proxy_user, actor: actor, tenant: tenant_id) do
       :ok ->
