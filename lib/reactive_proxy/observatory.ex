@@ -26,12 +26,32 @@ defmodule ReactiveProxy.Observatory do
   # Single source of truth for the load-test protocol list (027) — consumed
   # by TestWorker, the Observatory LiveView, and the MCP tools, which had
   # drifted apart when each kept its own copy.
-  @load_test_protocols ~w(http https http2 http2c http1_http2 http2_http1 https1_https2 https2_https1 websocket websocket_tls http_passthrough https_passthrough)
+  @default_load_test_protocols ~w(http https http2 http2c http1_http2 http2_http1 https1_https2 https2_https1 websocket websocket_tls http_passthrough https_passthrough)
+
+  # Secure forward-proxy ingress variants (029): the same traffic as `http`,
+  # reached over TLS / TLS + client certificate on the proxy port. They are
+  # selectable but NOT part of the default sweep, because they only run
+  # against a target whose proxy port actually terminates TLS — including
+  # them by default would fail every run on a target without secure ingress
+  # configured. Pick them explicitly (`protocols:` arg, OBSERVATORY_PROTOCOLS,
+  # or the LiveView's protocol picker) when comparing ingress cost.
+  @secure_ingress_protocols ~w(tls_proxy_http mtls_proxy_http mtls_proxy_https_passthrough mtls_proxy_https mtls_proxy_https2)
 
   @doc """
-  All load-test protocols, in display order.
+  All selectable load-test protocols, in display order.
+
+  This is the *validation* list: `TestWorker` filters any explicitly
+  requested protocol against it, so a protocol missing here cannot be run
+  even when named directly.
   """
-  def protocols, do: @load_test_protocols
+  def protocols, do: @default_load_test_protocols ++ @secure_ingress_protocols
+
+  @doc """
+  Protocols a run uses when it does not name any — i.e. the default sweep.
+
+  Deliberately narrower than `protocols/0`: see `@secure_ingress_protocols`.
+  """
+  def default_protocols, do: @default_load_test_protocols
 
   @doc """
   Root directory the runner scripts are spawned from.

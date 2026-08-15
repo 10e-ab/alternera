@@ -11,7 +11,9 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   Load test options (runtime):
 
-    * `OBSERVATORY_PROTOCOLS` - comma-separated protocols (default: all 11)
+    * `OBSERVATORY_PROTOCOLS` - comma-separated protocols (default:
+      `Observatory.default_protocols/0`; the 029 secure-ingress variants are
+      selectable but never default — see that module)
     * `OBSERVATORY_PAYLOAD` - comma-separated payload sizes: small, medium, large (default: `"small"`)
     * `OBSERVATORY_SCENARIOS` - comma-separated scenario numbers (default: `"1,2,3,4"`)
     * `OBSERVATORY_WARMUP_ROUNDS` - warmup rounds before measuring (default: `"1"`)
@@ -1241,7 +1243,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   #   OBSERVATORY_LOAD_CRON:   cron schedule for load tests   (default: "0 2 * * *" = daily 2am UTC)
   #
   # Load test options (runtime):
-  #   OBSERVATORY_PROTOCOLS:     comma-separated list of protocols (default: all 10)
+  #   OBSERVATORY_PROTOCOLS:     comma-separated list of protocols (default: Observatory.default_protocols/0)
   #   OBSERVATORY_SCENARIOS:     comma-separated scenario numbers  (default: "1,2,3,4")
   #   OBSERVATORY_WARMUP_ROUNDS: warmup rounds before measuring    (default: "1")
   #   LOAD_TEST_MULTIPLIER:      request count multiplier           (default: none)
@@ -1268,10 +1270,10 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   defp configured_protocols do
     case System.get_env("OBSERVATORY_PROTOCOLS") do
       nil ->
-        Observatory.protocols()
+        Observatory.default_protocols()
 
       "" ->
-        Observatory.protocols()
+        Observatory.default_protocols()
 
       protocols ->
         protocols

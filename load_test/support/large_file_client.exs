@@ -337,9 +337,12 @@ defmodule LoadTest.LargeFileClient do
 
     # Absolute-form requests through the proxy: in basic-auth identity mode
     # the proxy-authorization header is added per request (see download_file/4).
+    # Under TLS/mTLS ingress (029) this dials the proxy over TLS — the
+    # per-byte crypto cost of the client→proxy leg shows up here, in MB/s.
     Mint.HTTP.connect(:http, Common.target_host(), port,
       mode: :passive,
-      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: LoadTest.Setup.bind_opts()]}
+      proxy:
+        {LoadTest.Setup.proxy_scheme(), @proxy_host, @proxy_port, LoadTest.Setup.proxy_conn_opts()}
     )
   end
 
@@ -356,17 +359,28 @@ defmodule LoadTest.LargeFileClient do
   defp connect(:https, port, :proxy) do
     increment_new(:https)
 
-    # Basic-auth identity mode: proxy auth rides the CONNECT (proxy_headers).
-    Mint.HTTP.connect(:https, Common.target_host(), port,
-      mode: :passive,
-      protocols: [:http1],
-      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: LoadTest.Setup.bind_opts()]},
-      proxy_headers: LoadTest.Setup.proxy_auth_headers(),
-      transport_opts: [
-        verify: :verify_none,
-        verify_fun: {fn _, _, state -> {:valid, state} end, []}
-      ]
-    )
+    # Under TLS/mTLS ingress the CONNECT rides inside the proxy leg's TLS,
+    # which Mint cannot dial — SecureTunnelClient drives the nested handshake.
+    # Without this branch a `-P large` tunnel run would quietly reach the proxy
+    # in PLAINTEXT and report it under an mTLS label.
+    if LoadTest.Setup.proxy_ingress() != :none do
+      LoadTest.SecureTunnelClient.connect(Common.target_host(), port,
+        protocols: [:http1],
+        mode: :passive
+      )
+    else
+      # Basic-auth identity mode: proxy auth rides the CONNECT (proxy_headers).
+      Mint.HTTP.connect(:https, Common.target_host(), port,
+        mode: :passive,
+        protocols: [:http1],
+        proxy: {:http, @proxy_host, @proxy_port, [transport_opts: LoadTest.Setup.bind_opts()]},
+        proxy_headers: LoadTest.Setup.proxy_auth_headers(),
+        transport_opts: [
+          verify: :verify_none,
+          verify_fun: {fn _, _, state -> {:valid, state} end, []}
+        ]
+      )
+    end
   end
 
   # HTTP/2 connections
@@ -383,17 +397,24 @@ defmodule LoadTest.LargeFileClient do
   defp connect(:http2, port, :proxy) do
     increment_new(:http2)
 
-    # Basic-auth identity mode: proxy auth rides the CONNECT (proxy_headers).
-    Mint.HTTP.connect(:https, Common.target_host(), port,
-      mode: :passive,
-      protocols: [:http2],
-      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: LoadTest.Setup.bind_opts()]},
-      proxy_headers: LoadTest.Setup.proxy_auth_headers(),
-      transport_opts: [
-        verify: :verify_none,
-        verify_fun: {fn _, _, state -> {:valid, state} end, []}
-      ]
-    )
+    if LoadTest.Setup.proxy_ingress() != :none do
+      LoadTest.SecureTunnelClient.connect(Common.target_host(), port,
+        protocols: [:http2],
+        mode: :passive
+      )
+    else
+      # Basic-auth identity mode: proxy auth rides the CONNECT (proxy_headers).
+      Mint.HTTP.connect(:https, Common.target_host(), port,
+        mode: :passive,
+        protocols: [:http2],
+        proxy: {:http, @proxy_host, @proxy_port, [transport_opts: LoadTest.Setup.bind_opts()]},
+        proxy_headers: LoadTest.Setup.proxy_auth_headers(),
+        transport_opts: [
+          verify: :verify_none,
+          verify_fun: {fn _, _, state -> {:valid, state} end, []}
+        ]
+      )
+    end
   end
 
   # HTTP/2 cleartext (h2c) — prior-knowledge: plain TCP with HTTP/2 framing.

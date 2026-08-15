@@ -75,6 +75,12 @@ api_call() {
 
 # Parse arguments
 PROTOCOL=""
+# 029 secure ingress: the client→proxy leg is an axis of its own, so protocols
+# like mtls_proxy_http run BASE_PROTOCOL's traffic over a TLS/mTLS proxy leg.
+# PROTOCOL stays the reporting identity (report filenames, Observatory metric
+# attribution); BASE_PROTOCOL is what load_test.exs runs.
+BASE_PROTOCOL=""
+PROXY_INGRESS="none"
 SCENARIO=""
 MULTIPLIER="${LOAD_TEST_MULTIPLIER:-}"
 WARMUP=""
@@ -116,6 +122,20 @@ show_usage() {
     echo "  http_passthrough  - Test HTTP/1.1 in passthrough mode (no recording)"
     echo "  https_passthrough - Test HTTPS in passthrough mode (no recording)"
     echo ""
+    echo "Secure forward proxy (029) — same traffic as 'http', different client→proxy leg."
+    echo "Requires the server to run with SECURE_INGRESS_CERTFILE/KEYFILE and PRO=True:"
+    echo "  tls_proxy_http    - TLS to the proxy port, source-IP identity"
+    echo "                      (compare against 'http' → cost of the TLS leg)"
+    echo "  mtls_proxy_http   - TLS to the proxy port + client-certificate identity"
+    echo "                      (compare against 'tls_proxy_http' → cost of cert auth)"
+    echo ""
+    echo "CONNECT through the mTLS leg (TLS-in-TLS on the client side):"
+    echo "  mtls_proxy_https_passthrough - tunnel left blind (the control)"
+    echo "  mtls_proxy_https  - inner TLS intercepted by the proxy"
+    echo "                      (compare against the passthrough → cost of interception)"
+    echo "  mtls_proxy_https2 - as above, inner handshake negotiates h2"
+    echo "                      (needs the tenant to allow HTTP/2; ALPN is asserted)"
+    echo ""
     echo "Options:"
     echo "  -s, --scenario <filter>   Run specific scenario(s): 1-5, name, or comma-separated"
     echo "  -m, --multiplier <float>  Multiply request count (e.g., 2.0 doubles requests)"
@@ -156,6 +176,8 @@ show_usage() {
     echo "  $0 http -M post             # POST requests only"
     echo "  $0 http -M get,post,put     # GET, POST, and PUT requests"
     echo "  $0 https -M all             # All HTTP methods"
+    echo "  $0 tls_proxy_http -s 1,3 -w 1   # TLS-to-proxy baseline pair member"
+    echo "  $0 mtls_proxy_http -s 1,3 -w 1  # ...and the client-cert variant"
 }
 
 # Parse command line arguments
@@ -170,6 +192,56 @@ while [[ $# -gt 0 ]]; do
             if [[ "$PROTOCOL" == "wss" ]]; then
                 PROTOCOL="websocket_tls"
             fi
+            BASE_PROTOCOL="$PROTOCOL"
+            shift
+            ;;
+        tls_proxy_http)
+            # Same traffic as `http`, reached over TLS to the proxy port.
+            # Identity stays source-IP, so the delta against `http` is the
+            # TLS cost and nothing else.
+            PROTOCOL="$1"
+            BASE_PROTOCOL="http"
+            PROXY_INGRESS="tls"
+            shift
+            ;;
+        mtls_proxy_http)
+            # As tls_proxy_http, but authenticating with a client certificate
+            # instead of source IP — the delta against tls_proxy_http is the
+            # client-cert cost.
+            PROTOCOL="$1"
+            BASE_PROTOCOL="http"
+            PROXY_INGRESS="mtls"
+            export TEST_AUTH_MODE="cert"
+            shift
+            ;;
+        mtls_proxy_https_passthrough)
+            # CONNECT through the mTLS leg, tunnel left blind. The control for
+            # mtls_proxy_https: same nested TLS on the client, no interception
+            # on the proxy.
+            PROTOCOL="$1"
+            BASE_PROTOCOL="https_passthrough"
+            PROXY_INGRESS="mtls"
+            export TEST_AUTH_MODE="cert"
+            shift
+            ;;
+        mtls_proxy_https)
+            # CONNECT through the mTLS leg with the inner TLS intercepted —
+            # the amendment-5 cb_info transport. Delta against
+            # mtls_proxy_https_passthrough is the cost of interception.
+            PROTOCOL="$1"
+            BASE_PROTOCOL="https"
+            PROXY_INGRESS="mtls"
+            export TEST_AUTH_MODE="cert"
+            shift
+            ;;
+        mtls_proxy_https2)
+            # As mtls_proxy_https, but the inner handshake negotiates h2. The
+            # client ASSERTS the negotiated ALPN, since the inner offer comes
+            # from the tenant's protocol settings.
+            PROTOCOL="$1"
+            BASE_PROTOCOL="http2"
+            PROXY_INGRESS="mtls"
+            export TEST_AUTH_MODE="cert"
             shift
             ;;
         -s|--scenario)
@@ -306,12 +378,35 @@ case "$PROTOCOL" in
     https_passthrough)
         DISPLAY_NAME="HTTPS Passthrough"
         ;;
+    tls_proxy_http)
+        DISPLAY_NAME="HTTP over TLS to Proxy"
+        ;;
+    mtls_proxy_http)
+        DISPLAY_NAME="HTTP over mTLS to Proxy"
+        ;;
+    mtls_proxy_https_passthrough)
+        DISPLAY_NAME="HTTPS Tunnel over mTLS to Proxy (passthrough)"
+        ;;
+    mtls_proxy_https)
+        DISPLAY_NAME="HTTPS Tunnel over mTLS to Proxy (intercepted)"
+        ;;
+    mtls_proxy_https2)
+        DISPLAY_NAME="HTTP/2 Tunnel over mTLS to Proxy (intercepted)"
+        ;;
 esac
+
+# Args that carry the ingress axis into load_test.exs. --label keeps the
+# report named after PROTOCOL (not BASE_PROTOCOL), which is what the
+# Observatory matches metrics on.
+INGRESS_ARGS=""
+if [ "$PROXY_INGRESS" != "none" ]; then
+    INGRESS_ARGS="--proxy-ingress $PROXY_INGRESS --label $PROTOCOL"
+fi
 
 # If just listing, run directly and exit
 if [ "$LIST_ONLY" = true ]; then
     cd "$PROJECT_DIR"
-    elixir load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS
+    elixir load_test/load_test.exs --protocol "$BASE_PROTOCOL" $INGRESS_ARGS $EXTRA_ARGS
     exit 0
 fi
 
@@ -419,8 +514,10 @@ echo ""
 echo "Configuring Load Test tenant for ${DISPLAY_NAME} via API..."
 
 # Pass the full protocol to the configure API - the server handles
-# mapping combo protocols (e.g., http1_http2) to the correct tenant settings
-UNDERLYING_PROTOCOL="$PROTOCOL"
+# mapping combo protocols (e.g., http1_http2) to the correct tenant settings.
+# Ingress variants configure the tenant exactly like their base protocol: the
+# TLS/mTLS leg is a client-side concern the server has no setting for.
+UNDERLYING_PROTOCOL="$BASE_PROTOCOL"
 
 result=$(api_call POST "/api/test/tenants/${LOAD_TEST_TENANT_ID}/configure" "{\"protocol\":\"${UNDERLYING_PROTOCOL}\"}")
 if echo "$result" | grep -q '"success":true'; then
@@ -431,7 +528,7 @@ else
 fi
 
 # Configure passthrough hosts if this is a passthrough test
-if [[ "$PROTOCOL" == "http_passthrough" || "$PROTOCOL" == "https_passthrough" ]]; then
+if [[ "$BASE_PROTOCOL" == "http_passthrough" || "$BASE_PROTOCOL" == "https_passthrough" ]]; then
     echo ""
     echo "Configuring passthrough hosts (adding 'localhost' to ignored_hosts) via API..."
     # For passthrough, we just need localhost
@@ -503,7 +600,7 @@ PROXY_COOKIE="${PROXY_COOKIE:-reactive_proxy_secret}"
 if [[ "$(uname)" == "Darwin" ]]; then
     touch "$REPORT_FILE"
     elixir --name "loadtest_${$}@127.0.0.1" --cookie "$PROXY_COOKIE" \
-        load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS >> "$REPORT_FILE" 2>&1 &
+        load_test/load_test.exs --protocol "$BASE_PROTOCOL" $INGRESS_ARGS $EXTRA_ARGS >> "$REPORT_FILE" 2>&1 &
     ELIXIR_PID=$!
     tail -f "$REPORT_FILE" &
     TAIL_PID=$!
@@ -515,12 +612,12 @@ if [[ "$(uname)" == "Darwin" ]]; then
     wait "$TAIL_PID" 2>/dev/null || true
 else
     elixir --name "loadtest_${$}@127.0.0.1" --cookie "$PROXY_COOKIE" \
-        load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS 2>&1 | tee "$REPORT_FILE"
+        load_test/load_test.exs --protocol "$BASE_PROTOCOL" $INGRESS_ARGS $EXTRA_ARGS 2>&1 | tee "$REPORT_FILE"
     LOAD_TEST_EXIT=${PIPESTATUS[0]}
 fi
 
 # Clear passthrough hosts if this was a passthrough test
-if [[ "$PROTOCOL" == "http_passthrough" || "$PROTOCOL" == "https_passthrough" ]]; then
+if [[ "$BASE_PROTOCOL" == "http_passthrough" || "$BASE_PROTOCOL" == "https_passthrough" ]]; then
     echo ""
     echo "Clearing passthrough hosts via API..."
     result=$(api_call POST "/api/test/tenants/${LOAD_TEST_TENANT_ID}/passthrough/clear" "")

@@ -448,6 +448,12 @@ defmodule ReactiveProxyWeb.Router do
     # users for the tenant; credentials returned once, never persisted
     post "/tenants/:id/test-identities", TestController, :mint_test_identities
 
+    # Client-certificate test identity (029): register the caller's public
+    # certificate against a fresh cert-authenticated proxy user, so load and
+    # system tests can exercise the secure ingress. The caller keeps the
+    # private key — it is never sent here.
+    post "/tenants/:id/test-client-certs", TestController, :mint_test_client_cert
+
     # Performance metrics
     post "/metrics/enable", TestController, :enable_metrics
     post "/metrics/disable", TestController, :disable_metrics
