@@ -53,6 +53,18 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
       <:col :let={conn} label="TLS" class="hidden md:block w-24">
         {conn.tls_version || "-"}
       </:col>
+      <%!-- Inbound only, and deliberately its OWN column rather than sharing
+            the TLS one (feature 029). Two orthogonal facts were being read as
+            one: the version answers "how strong", this answers "which hop".
+            Sharing a cell rendered "mTLS 1.3", which reads as a version of
+            mTLS, on rows whose upstream hop was in fact cleartext. The header
+            names the hop, so the value can only be read against it. --%>
+      <:col :let={conn} label="To proxy" class="hidden lg:block w-28">
+        <.proxy_leg_badge
+          tls_to_proxy={conn[:tls_to_proxy]}
+          client_cert_fingerprint={conn[:client_cert_fingerprint]}
+        />
+      </:col>
       <:col :let={conn} label="Handshake" class="hidden lg:block w-28">
         {format_microseconds(conn.handshake_duration_us)}
       </:col>
@@ -118,20 +130,8 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
               <.details_field label="Type">
                 <.connection_type_badge type={conn.connection_type} />
               </.details_field>
-              <.details_field
-                :if={conn.auth_method}
-                label="Auth Method"
-                value={String.upcase(to_string(conn.auth_method))}
-              />
-              <%!-- display_name resolves via a proxy_users join (DB rows) or
-                    rides the open-broadcast (live rows); a deleted user's
-                    connections fall back to the raw id --%>
-              <.details_field
-                :if={conn[:proxy_user_id]}
-                label="Proxy User"
-                value={conn[:proxy_user_display_name] || conn.proxy_user_id}
-                monospace={is_nil(conn[:proxy_user_display_name])}
-              />
+              <%!-- Auth Method / Proxy User moved to the "Client identity"
+                    section below, next to the certificate that proved them. --%>
               <.details_field
                 :if={conn.close_reason}
                 label="Close Reason"
@@ -164,6 +164,53 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                 :if={conn[:instance_id]}
                 label="Instance"
                 value={conn.instance_id}
+                monospace
+              />
+            </.details_section>
+
+            <%!-- Who was on the other end, and how they proved it. These four
+                  facts used to be split between Connection Details (auth
+                  method, proxy user) and TLS Details (certificate, TLS to
+                  proxy), so answering "who was this?" meant reading two
+                  sections. TLS Details keeps the crypto facts — version,
+                  cipher, ALPN — which describe the pipe, not the peer.
+                  Hidden entirely when nothing identified the client. --%>
+            <.details_section
+              :if={
+                conn.auth_method || conn[:proxy_user_id] || conn[:tls_to_proxy] ||
+                  conn[:client_cert_fingerprint]
+              }
+              title="Client Identity"
+            >
+              <.details_field
+                :if={conn.auth_method}
+                label="Auth Method"
+                value={String.upcase(to_string(conn.auth_method))}
+              />
+              <%!-- display_name resolves via a proxy_users join (DB rows) or
+                    rides the open-broadcast (live rows); a deleted user's
+                    connections fall back to the raw id --%>
+              <.details_field
+                :if={conn[:proxy_user_id]}
+                label="Proxy User"
+                value={conn[:proxy_user_display_name] || conn.proxy_user_id}
+                monospace={is_nil(conn[:proxy_user_display_name])}
+              />
+              <%!-- Secure forward-proxy ingress (feature 029): whether the
+                    client dialed the PROXY itself over TLS, as opposed to TLS
+                    the proxy terminated via CONNECT MITM. Unconditional — the
+                    "plain" answer is as much a fact as the other two, and the
+                    label matches the row column so the two read as one idea. --%>
+              <.details_field label="To Proxy">
+                <.proxy_leg_badge
+                  tls_to_proxy={conn[:tls_to_proxy]}
+                  client_cert_fingerprint={conn[:client_cert_fingerprint]}
+                />
+              </.details_field>
+              <.details_field
+                :if={conn[:client_cert_fingerprint]}
+                label="Client Cert Fingerprint"
+                value={conn.client_cert_fingerprint}
                 monospace
               />
             </.details_section>
@@ -221,20 +268,9 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
             <.details_section title="TLS Details">
               <%= if conn.tls_version do %>
                 <.details_field label="TLS Version" value={conn.tls_version} />
-                <%!-- Secure forward-proxy ingress (feature 029): the client
-                      dialed the PROXY itself over TLS, as opposed to TLS the
-                      proxy terminated via CONNECT MITM. --%>
-                <.details_field :if={conn[:tls_to_proxy]} label="TLS to Proxy">
-                  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
-                    TLS TO PROXY
-                  </span>
-                </.details_field>
-                <.details_field
-                  :if={conn[:client_cert_fingerprint]}
-                  label="Client Cert Fingerprint"
-                  value={conn.client_cert_fingerprint}
-                  monospace
-                />
+                <%!-- "TLS to Proxy" and the client certificate now live in the
+                      "Client Identity" section: they describe the peer, while
+                      what remains here describes the pipe. --%>
                 <.details_field
                   :if={conn.cipher_suite}
                   label="Cipher Suite"
@@ -608,6 +644,66 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
       {String.upcase(@type_str)}
     </span>
     """
+  end
+
+  @doc """
+  How the client reached the proxy itself (feature 029, secure ingress).
+
+  Distinct from the TLS the proxy TERMINATES on a CONNECT tunnel: this says
+  whether the client dialed the proxy over TLS from the first byte, and
+  whether it proved an identity with a client certificate while doing so.
+
+  Always renders a value, including `plain`. An empty cell reads as missing
+  data rather than as "this connection was cleartext", which is the one thing
+  an operator most needs not to misread.
+  """
+  attr :tls_to_proxy, :any, default: nil
+  attr :client_cert_fingerprint, :any, default: nil
+
+  def proxy_leg_badge(assigns) do
+    assigns =
+      assign(assigns, :leg, proxy_leg(assigns.tls_to_proxy, assigns.client_cert_fingerprint))
+
+    ~H"""
+    <span
+      class={["inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium", @leg.class]}
+      title={@leg.title}
+    >
+      {@leg.label}
+    </span>
+    """
+  end
+
+  defp proxy_leg(tls_to_proxy, fingerprint) do
+    cond do
+      tls_to_proxy && fingerprint ->
+        %{
+          label: "mTLS",
+          class: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+          title: "Client connected to the proxy over TLS with a client certificate"
+        }
+
+      tls_to_proxy ->
+        %{
+          label: "TLS",
+          class: "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
+          title: "Client connected to the proxy over TLS"
+        }
+
+      true ->
+        # Deliberately muted: this is the ordinary case and should not compete
+        # with the two that carry news. The title spells out the CONNECT
+        # nuance — an HTTPS row can be "plain" here, because its TLS rode
+        # inside a tunnel the proxy terminated rather than reaching the
+        # proxy's own port encrypted.
+        %{
+          label: "plain",
+          class: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400",
+          title:
+            "Client connected to the proxy in cleartext — any TLS was tunneled " <>
+              "through CONNECT and terminated by the proxy"
+        }
+    end
   end
 
   attr :type, :any, required: true
