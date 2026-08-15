@@ -20,9 +20,19 @@ defmodule ReactiveProxy.SSL.EndpointCertificate do
   are all handled by `ReactiveProxy.SSL.EndpointCertificateProvisioner` —
   this module is intentionally thin (no generation logic, no file I/O).
 
-  No JSON:API routes and no MCP tools: this is internal/system-actor and
-  super-admin only, provisioned automatically at boot
-  (`ReactiveProxy.Application`).
+  No JSON:API routes and no MCP tools: reads and writes through this
+  resource are internal/system-actor and super-admin only, provisioned
+  automatically at boot (`ReactiveProxy.Application`).
+
+  ONE deliberate exception, so the policies here are not mistaken for the
+  whole access story: `GET /api/certificates/endpoint/download`
+  (`ReactiveProxyWeb.CertificateController.download_endpoint_cert/2`) serves
+  `cert_pem` to any authenticated user, using the system actor. That is not
+  a gap being tolerated — the same bytes are handed to every client that
+  opens a TLS connection to the proxy port, so withholding them from a
+  logged-in tenant admin who is trying to pin the certificate would buy no
+  confidentiality while breaking the documented `curl --proxy-cacert`
+  workflow. `key_pem_encrypted` is never served by that route or any other.
   """
 
   use Ash.Resource,

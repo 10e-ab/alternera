@@ -28,7 +28,10 @@ defmodule ReactiveProxy.SSL.Changes.ValidateProxyClientCertificate do
        global `unique_fingerprint` identity is the race backstop)
 
   On success, derives `subject`, `fingerprint_sha256`, `serial_number`,
-  `valid_from`, `valid_until`. Nothing is persisted on any failure (Ash
+  `valid_from`, `valid_until`, and re-encodes `cert_pem` from the parsed
+  leaf so only that certificate is persisted — a caller cannot smuggle
+  extra PEM blocks (a private key, say) into a column that is public and
+  readable by any tenant reader. Nothing is persisted on any failure (Ash
   aborts the create when a change adds an error to the changeset).
   """
   use Ash.Resource.Change
@@ -71,6 +74,13 @@ defmodule ReactiveProxy.SSL.Changes.ValidateProxyClientCertificate do
          fingerprint <- X509.fingerprint(leaf_der),
          :ok <- ensure_fingerprint_available(fingerprint) do
       changeset
+      # Re-encode from the parsed leaf rather than persisting the caller's
+      # string: parse_leaf/1 only asserts that exactly one CERTIFICATE block
+      # is present, so anything else bundled alongside it — notably a
+      # `-----BEGIN PRIVATE KEY-----` block — would otherwise be stored
+      # verbatim in `cert_pem`, which is PUBLIC and readable by any tenant
+      # reader. This resource holds public certificate material, never a key.
+      |> Ash.Changeset.force_change_attribute(:cert_pem, encode_leaf_pem(leaf_der))
       |> Ash.Changeset.force_change_attribute(:subject, Validation.subject(otp_cert))
       |> Ash.Changeset.force_change_attribute(:fingerprint_sha256, fingerprint)
       |> Ash.Changeset.force_change_attribute(:serial_number, Validation.serial_number(otp_cert))
@@ -89,6 +99,9 @@ defmodule ReactiveProxy.SSL.Changes.ValidateProxyClientCertificate do
         Ash.Changeset.add_error(changeset, error_for(reason))
     end
   end
+
+  defp encode_leaf_pem(leaf_der),
+    do: :public_key.pem_encode([{:Certificate, leaf_der, :not_encrypted}])
 
   defp parse_leaf(nil), do: {:error, :pem_required}
   defp parse_leaf(""), do: {:error, :pem_required}

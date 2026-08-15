@@ -83,9 +83,16 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   `SSL.EndpointCertificate`'s materialized files (amendment 4).
 
   Called per TLS connection, so the generated branch is a pure filesystem
-  check — no DB (the boot provisioning task and `regenerate/1` keep the
-  files in sync; `materialized_paths/0` handles DB-backed re-materialization
-  at boot).
+  check — no DB. The files are written by the boot provisioning task and by
+  `regenerate/1`; `materialized_paths/0` does the DB-backed
+  re-materialization, and only at boot.
+
+  Consequence on a multi-node installation: `regenerate/1` writes files on
+  the node it runs on, and other nodes keep serving whatever is already on
+  their disk until they restart. Nodes share a database, not a cluster, so
+  nothing propagates the rotation. See the rotation note in
+  docs/SECURE_INGRESS.md; `SECURE_INGRESS_CERTFILE`/`KEYFILE` is the
+  supported way to give several nodes the same identity.
   """
   def cert_paths do
     configured_cert_paths() || EndpointCertificateProvisioner.local_paths_if_materialized()
@@ -194,7 +201,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       paths ->
         case validate_cert_files(paths) do
           :ok -> {:ok, paths}
-          {:error, _reason} -> {:error, :endpoint_cert_unreadable}
+          {:error, reason} -> {:error, {:endpoint_cert_unreadable, reason}}
         end
     end
   end
@@ -214,7 +221,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   end
 
   defp refuse_pre_handshake(socket, reason) do
-    Logger.debug("[SecureIngress] refusing TLS connection: #{inspect(reason)}")
+    log_refusal(reason)
 
     :telemetry.execute(
       [:reactive_proxy, :secure_ingress, :refused],
@@ -223,7 +230,52 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     )
 
     :gen_tcp.close(socket)
-    {:error, reason}
+    {:error, refusal_reason(reason)}
+  end
+
+  defp refusal_reason({:endpoint_cert_unreadable, _detail}), do: :endpoint_cert_unreadable
+  defp refusal_reason(reason), do: reason
+
+  # `ensure_endpoint_cert/0` re-validates on EVERY connection, so a cert that
+  # becomes unreadable after boot (rotation, permissions, deletion) takes TLS
+  # down silently — `log_boot_status/0` only ever ran once. That deserves a
+  # warning, not the debug level the routine refusals use; throttled so a
+  # connection burst against a dark listener cannot flood the log.
+  defp log_refusal(:not_licensed),
+    do: Logger.debug("[SecureIngress] refusing TLS connection: not licensed")
+
+  defp log_refusal({:endpoint_cert_unreadable, detail}) do
+    warn_throttled(
+      :endpoint_cert_unreadable,
+      "[SecureIngress] endpoint certificate unusable (#{inspect(detail)}) — " <>
+        "REFUSING every TLS connection on the proxy port until it is readable again"
+    )
+  end
+
+  defp log_refusal(:no_endpoint_cert) do
+    warn_throttled(
+      :no_endpoint_cert,
+      "[SecureIngress] no endpoint certificate available — refusing TLS connections " <>
+        "(expected briefly at boot while in-app provisioning runs)"
+    )
+  end
+
+  defp log_refusal(reason),
+    do: Logger.debug("[SecureIngress] refusing TLS connection: #{inspect(reason)}")
+
+  @refusal_warn_interval_ms 60_000
+
+  defp warn_throttled(key, message) do
+    term_key = {__MODULE__, :last_refusal_warn, key}
+    now = System.monotonic_time(:millisecond)
+    last = :persistent_term.get(term_key, nil)
+
+    if is_nil(last) or now - last >= @refusal_warn_interval_ms do
+      :persistent_term.put(term_key, now)
+      Logger.warning(message)
+    end
+
+    :ok
   end
 
   defp do_handshake(socket, paths, client_ip) do

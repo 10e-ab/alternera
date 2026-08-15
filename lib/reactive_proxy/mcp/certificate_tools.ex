@@ -573,6 +573,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
 
       run fn input, context ->
         try do
+          ensure_secure_ingress_enabled!()
           {_actor, _tenant_id, opts} = extract_context(context)
 
           params =
@@ -634,6 +635,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
 
       run fn input, context ->
         try do
+          ensure_secure_ingress_enabled!()
           {_actor, _tenant_id, opts} = extract_context(context)
 
           params =
@@ -678,6 +680,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
 
       run fn input, context ->
         try do
+          ensure_secure_ingress_enabled!()
           {_actor, _tenant_id, opts} = extract_context(context)
 
           case Ash.get(
@@ -902,6 +905,20 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
 
   # Shared helpers
 
+  # Proxy-ingress client certificates are a licensed feature. These MCP tools
+  # run with `authorize?: false` (see extract_context/1), so the resource's
+  # own `forbid_unless {FeatureEnabled, feature: :secure_ingress}` policy
+  # never runs — without this the MCP surface would mint and revoke access
+  # certificates on installations where JSON:API correctly answers 403.
+  # (AdminTools.ensure_multi_tenant_enabled!/0 is the precedent; the raise is
+  # surfaced and logged by each action's rescue clause.)
+  defp ensure_secure_ingress_enabled! do
+    unless ReactiveProxy.Licensing.feature_enabled?(:secure_ingress) do
+      Logger.warning("Proxy client certificate MCP action blocked: :secure_ingress not enabled")
+      raise "Proxy client certificates require a license"
+    end
+  end
+
   defp extract_context(context) do
     actor = Map.get(context, :actor)
     tenant_id = context.tenant
@@ -946,6 +963,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
 
   # Shared activate/deactivate body for proxy client certificate registrations.
   defp run_proxy_client_cert_update(input, context, action) do
+    ensure_secure_ingress_enabled!()
     {_actor, _tenant_id, opts} = extract_context(context)
 
     case Ash.get(ProxyClientCertificate, input.arguments[:certificate_id], get_opts(opts)) do

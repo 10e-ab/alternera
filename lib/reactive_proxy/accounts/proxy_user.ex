@@ -220,6 +220,14 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
 
             changeset
             |> Ash.Changeset.change_attribute(:password_hash, Bcrypt.hash_pwd_salt(password))
+            # Optimistic lock on the hash we based the mint decision on:
+            # `previous_hash` is a pre-update snapshot, so two concurrent
+            # updates that both add :password would both mint, both hand
+            # their caller a "shown once" password, and only the last write
+            # would persist — leaving the other caller holding a credential
+            # that silently never verifies. This makes the loser fail loudly
+            # (stale record) instead.
+            |> Ash.Changeset.filter(Ash.Expr.expr(password_hash == ^previous_hash))
             |> Ash.Changeset.set_context(%{plaintext_password: password})
             |> Ash.Changeset.after_action(fn _changeset, result ->
               metadata = Map.put(result.__metadata__ || %{}, :plaintext_password, password)

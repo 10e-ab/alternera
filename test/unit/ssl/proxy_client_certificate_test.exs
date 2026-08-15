@@ -143,6 +143,42 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificateTest do
     end
   end
 
+  describe "create — cert_pem is re-encoded, never stored verbatim" do
+    test "a private key bundled alongside the certificate is stripped, not persisted", ctx do
+      # cert_pem is PUBLIC (any tenant reader can fetch it over JSON:API) and
+      # this resource is defined as holding no key material. Validation only
+      # asserts "exactly one CERTIFICATE block", so a key concatenated onto
+      # the upload would sail past it and be stored as submitted.
+      key_pem =
+        :public_key.pem_encode([
+          :public_key.pem_entry_encode(
+            :RSAPrivateKey,
+            :public_key.generate_key({:rsa, 1024, 65_537})
+          )
+        ])
+
+      assert key_pem =~ "PRIVATE KEY", "precondition: the smuggled block is a real key"
+
+      cert = create_cert!(valid_params(ctx, %{cert_pem: ctx.fx.client.cert_pem <> key_pem}), ctx)
+
+      refute cert.cert_pem =~ "PRIVATE KEY",
+             "a private key must never survive into the public cert_pem column"
+
+      assert cert.cert_pem =~ "BEGIN CERTIFICATE"
+
+      # Still the same certificate — re-encoding must not change identity.
+      assert cert.fingerprint_sha256 == ctx.fx.client.fingerprint_sha256
+      assert [_single] = X509.certificate_ders(cert.cert_pem)
+    end
+
+    test "an ordinary single-certificate upload round-trips to the same DER", ctx do
+      cert = create_cert!(valid_params(ctx), ctx)
+
+      assert X509.certificate_ders(cert.cert_pem) ==
+               X509.certificate_ders(ctx.fx.client.cert_pem)
+    end
+  end
+
   describe "create — PEM validation" do
     test "a PEM containing multiple certificates → invalid_pem", ctx do
       # Leaf + intermediate concatenated — what a user pastes when they grab

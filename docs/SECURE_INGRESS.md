@@ -76,6 +76,19 @@ Rotating the generated identity: `ReactiveProxy.SSL.EndpointCertificateProvision
 (remote console) — mints and activates a new certificate; pinned clients
 must re-download. No UI/MCP surface yet.
 
+> **Rotation is per-node.** `regenerate/1` activates the new row in the shared
+> database and writes the PEM files on **the node it ran on**. Other nodes keep
+> presenting the certificate already on their own disk: the TLS accept path is
+> deliberately database-free (a filesystem check per connection), and nothing
+> re-materializes an activated row after boot. Nodes are not clustered — they
+> share a database, not a PubSub mesh — so a broadcast would not reach them
+> either. On a multi-node installation, run `regenerate/1` once and then
+> restart the remaining nodes (each re-materializes the active row at boot),
+> or provision the identity with `SECURE_INGRESS_CERTFILE`/`KEYFILE`, which is
+> the supported path when several nodes must present the same certificate.
+> A periodic per-node reconcile (compare the active row's fingerprint against
+> the file on disk) is the obvious follow-up; it does not exist today.
+
 ## Plaintext policy
 
 `SECURE_INGRESS_PLAINTEXT=deny` refuses every non-TLS connection on the proxy

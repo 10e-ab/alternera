@@ -31,7 +31,6 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       |> assign(:edit_proxy_user_form, %{})
       |> assign(:edit_proxy_user_error, nil)
       |> assign(:editing_cert_count, 0)
-      |> assign(:proxy_user_credentials, nil)
       |> assign(:managing_ip_user, nil)
       |> assign(:managing_ip_addresses, [])
       |> assign(:ip_error, nil)
@@ -605,14 +604,23 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   defp regenerate_proxy_password(socket, proxy_user, proxy_user_id, current_user) do
     case ProxyUser.regenerate(proxy_user, actor: current_user) do
       {:ok, updated_proxy_user} ->
-        credentials = %{
-          username: updated_proxy_user.username,
-          password: updated_proxy_user.__metadata__[:plaintext_password]
-        }
-
+        # Reveal through the SAME assign the template renders (and that
+        # "close_new_proxy_user" clears) — a regenerate that only toasted
+        # "success" invalidated the old password while showing nobody the
+        # new one, and left the plaintext sitting in an unrendered assign
+        # for the life of the LiveView.
         socket =
           socket
-          |> assign(:proxy_user_credentials, credentials)
+          |> assign(:new_proxy_user, %{
+            id: updated_proxy_user.id,
+            username: updated_proxy_user.username,
+            password: updated_proxy_user.__metadata__[:plaintext_password],
+            display_name: updated_proxy_user.display_name,
+            auth_methods: updated_proxy_user.auth_methods,
+            auth_match: updated_proxy_user.auth_match,
+            message: credentials_message(updated_proxy_user.auth_methods, :regenerated)
+          })
+          |> assign(:show_proxy_password, false)
           |> load_proxy_users_async()
 
         notify_parent({:success, "Password regenerated successfully"})
@@ -664,6 +672,10 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
 
   defp credentials_message(_auth_methods, :password_enabled) do
     "Password authentication enabled! Save these credentials - the password won't be shown again."
+  end
+
+  defp credentials_message(_auth_methods, :regenerated) do
+    "Password regenerated! Save these credentials - the password won't be shown again."
   end
 
   defp count_client_certificates(proxy_user_id, tenant_id, current_user) do

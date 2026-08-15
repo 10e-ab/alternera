@@ -273,6 +273,42 @@ defmodule ReactiveProxyWeb.ProxyUsersTabTest do
     end
   end
 
+  describe "regenerate password" do
+    test "reveals the new password in the one-time credentials box", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      # Regenerating invalidates the old password, so failing to show the new
+      # one locks the operator out with no way to recover it. The reveal used
+      # to be assigned to a key the template never rendered.
+      user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
+      original_hash = user.password_hash
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert_eventually(fn ->
+        assert has_element?(view, "#regenerate-proxy-user-#{user.id}")
+      end)
+
+      view |> element("#regenerate-proxy-user-#{user.id}") |> render_click()
+
+      assert has_element?(view, "#new-proxy-user-credentials"),
+             "the regenerated password must be revealed, not silently discarded"
+
+      assert has_element?(view, "#toggle-proxy-password")
+      assert render(view) =~ user.username
+
+      # It really rotated, and the reveal can be dismissed.
+      assert [reloaded] = tenant_proxy_users(tenant)
+      assert reloaded.password_hash != original_hash
+
+      view |> element("#close-new-proxy-user") |> render_click()
+      refute has_element?(view, "#new-proxy-user-credentials")
+    end
+  end
+
   describe "row display" do
     test "regenerate button is hidden for users without the password method", %{
       conn: conn,

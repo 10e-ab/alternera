@@ -7,8 +7,14 @@ defmodule ReactiveProxyWeb.CertificateController do
   Downloads the secure forward-proxy endpoint certificate (public PEM only)
   so clients can pin it (`curl --proxy-cacert`). Installation-wide: the
   active `SSL.EndpointCertificate`, whether in-app generated or operator-
-  activated. Authenticated (browser session) but not tenant-scoped — the
-  certificate is public material every proxy client needs.
+  activated.
+
+  Deliberately broader than the resource's own super-admin policies, which
+  this bypasses with the system actor: any authenticated user may fetch it.
+  The listener hands the identical bytes to every client that opens a TLS
+  connection to the proxy port, so gating the download would not keep the
+  certificate secret — it would only stop a tenant admin from pinning it.
+  The private key lives in `key_pem_encrypted` and is never served here.
   """
   def download_endpoint_cert(conn, _params) do
     case EndpointCertificate.get_active(actor: ReactiveProxy.SystemActor.new()) do

@@ -600,7 +600,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp read_first_tls_leg_data(ssl_socket, inbound, client_ip, identity) do
     :ssl.setopts(ssl_socket, [{:packet, :raw}, {:active, false}])
-    timeout = ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+    timeout = start_head_deadline()
 
     case :ssl.recv(ssl_socket, 0, timeout) do
       {:ok, data} ->
@@ -797,16 +797,42 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # ssl-flavored twin of read_more_request_head/2 (the :inet variant).
   defp read_more_request_head_ssl(ssl_socket, buffer) do
-    if byte_size(buffer) >= @max_request_head_bytes do
-      {:error, :head_too_large}
-    else
-      :ssl.setopts(ssl_socket, [{:packet, :raw}, {:active, false}])
-      timeout = ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+    remaining = head_deadline_remaining()
 
-      case :ssl.recv(ssl_socket, 0, timeout) do
-        {:ok, more} -> {:ok, buffer <> more}
-        {:error, _reason} = error -> error
-      end
+    cond do
+      byte_size(buffer) >= @max_request_head_bytes ->
+        {:error, :head_too_large}
+
+      remaining <= 0 ->
+        {:error, :head_timeout}
+
+      true ->
+        :ssl.setopts(ssl_socket, [{:packet, :raw}, {:active, false}])
+
+        case :ssl.recv(ssl_socket, 0, remaining) do
+          {:ok, more} -> {:ok, buffer <> more}
+          {:error, _reason} = error -> error
+        end
+    end
+  end
+
+  # The request head gets ONE overall budget per connection, not a fresh one
+  # per recv: re-arming the timeout on every read lets a client trickle a
+  # byte just under it forever and hold the connection open, bounded only by
+  # @max_request_head_bytes (SecureIngress.read_connect_head/2 carries the
+  # same deadline for the CONNECT head). Per-connection process, so the
+  # dictionary is the natural home — the head is one bounded phase of this
+  # process's life and the streaming path never re-enters it.
+  defp start_head_deadline do
+    budget_ms = ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+    Process.put(:tls_leg_head_deadline, System.monotonic_time(:millisecond) + budget_ms)
+    budget_ms
+  end
+
+  defp head_deadline_remaining do
+    case Process.get(:tls_leg_head_deadline) do
+      nil -> ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+      deadline -> deadline - System.monotonic_time(:millisecond)
     end
   end
 

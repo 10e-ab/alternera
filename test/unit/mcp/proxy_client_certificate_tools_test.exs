@@ -197,6 +197,49 @@ defmodule ReactiveProxy.Mcp.ProxyClientCertificateToolsTest do
     end
   end
 
+  describe "licensing — writes require :secure_ingress" do
+    setup %{tenant: tenant, fx: fx, proxy_user: proxy_user} do
+      # A cert to aim the delete/activate/deactivate tools at, registered
+      # while the feature is still licensed.
+      {:ok, cert} =
+        run(:create_proxy_client_cert, valid_args(fx, proxy_user, %{}), tenant, :tenant_admin)
+
+      # Now revoke the license for the rest of the test.
+      global = Application.get_env(:reactive_proxy, :features, %{})
+      Licensing.put_test_override(:features, Map.put(global, :secure_ingress, false))
+
+      {:ok, cert: cert}
+    end
+
+    test "every write tool is refused, while reads still work", ctx do
+      # These tools run with authorize?: false, so the resource's own
+      # FeatureEnabled policy never fires — without an explicit gate the MCP
+      # surface would happily mint access certificates on an installation
+      # where JSON:API answers 403.
+      writes = [
+        {:create_proxy_client_cert, valid_args(ctx.fx, ctx.proxy_user, %{})},
+        {:generate_proxy_client_cert,
+         %{name: "unlicensed-gen", proxy_user_id: ctx.proxy_user.id}},
+        {:delete_proxy_client_cert, %{certificate_id: ctx.cert.id}},
+        {:activate_proxy_client_cert, %{certificate_id: ctx.cert.id}},
+        {:deactivate_proxy_client_cert, %{certificate_id: ctx.cert.id}}
+      ]
+
+      for {tool, args} <- writes do
+        assert {:error, error} = run(tool, args, ctx.tenant, :tenant_admin),
+               "#{tool} must be refused without the :secure_ingress license"
+
+        assert error_text(error) =~ "license",
+               "#{tool} should say a license is required, got: #{error_text(error)}"
+      end
+
+      # Reading is not gated — an unlicensed installation can still see what
+      # it registered while licensed.
+      assert {:ok, %{proxy_client_certificates: [_ | _]}} =
+               run(:list_proxy_client_certs, %{}, ctx.tenant, :tenant_admin)
+    end
+  end
+
   describe "create_proxy_client_cert — error rendering (describe_error/1)" do
     test "a bad PEM renders as `invalid_pem: <message>`", %{
       tenant: tenant,
