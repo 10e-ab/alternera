@@ -32,6 +32,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.Connect
   alias ReactiveProxy.Proxy.ConnectionAdmission
+  alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner
@@ -447,18 +448,25 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   or `nil` — without it, `Proxy-Authorization` on the CONNECT itself is
   required, exactly like the plain front door.
 
+  `inbound` is the TLS accept path's inbound-record handle: a recorded row
+  id (cert matched at handshake), `{:pending, attrs}` (no cert — the insert
+  was deferred because no tenant was known), or nil. A pending row is
+  inserted here once auth names the tenant; a recorded-but-unattributed row
+  (auth_match :all with :password) is stamped once the credentials pass.
+
   Owns the socket: always closes (or hands it to the relay which closes).
   Returns `:handled`.
   """
-  def handle_connect_over_tls(ssl_socket, head_data, client_ip, pre_auth, inbound_id) do
+  def handle_connect_over_tls(ssl_socket, head_data, client_ip, pre_auth, inbound) do
     with {:ok, head, leftover} <- read_connect_head(ssl_socket, head_data),
          {:ok, host, port, headers} <- parse_connect_head(head),
-         {:ok, tenant_id} <- authorize_connect(headers, client_ip, pre_auth, ssl_socket),
+         {:ok, tenant_id, auth_stamp} <-
+           authorize_connect(headers, client_ip, pre_auth, ssl_socket),
          :ok <- claim_tunnel_slot(tenant_id, ssl_socket, client_ip),
          :ok <- validate_tunnel_target(host, port, ssl_socket, client_ip) do
       dial_and_relay(ssl_socket, host, port, leftover, %{
         tenant_id: tenant_id,
-        inbound_id: inbound_id
+        inbound_id: record_or_stamp_inbound(inbound, tenant_id, auth_stamp)
       })
     else
       # authorize_connect and the error paths below have already answered
@@ -637,7 +645,10 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     if :password in required_extras(entry) do
       case Authenticator.resolve_password_credentials(headers) do
         {:ok, user_id} when user_id == entry.proxy_user_id ->
-          {:ok, entry.tenant_id}
+          # The row was recorded unattributed at handshake (credentials
+          # still owed) — the stamp below completes it, mirroring
+          # dispatch_cert_authenticated on the streaming path.
+          {:ok, entry.tenant_id, entry_auth_stamp(entry)}
 
         other ->
           Logger.warning(
@@ -649,14 +660,19 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
           refuse_unauthenticated_connect(ssl_socket, client_ip)
       end
     else
-      {:ok, entry.tenant_id}
+      # Row already recorded fully attributed at handshake — nothing owed.
+      {:ok, entry.tenant_id, nil}
     end
   end
 
   defp do_authorize_connect(headers, client_ip, nil, ssl_socket) do
     case Authenticator.authenticate(headers, client_ip) do
-      {:ok, _user_id, %{tenant_id: tenant_id}} ->
-        {:ok, tenant_id}
+      {:ok, _user_id, %{tenant_id: tenant_id} = auth_info} ->
+        {:ok, tenant_id,
+         %{
+           auth_method: ProxyHelpers.auth_method_to_string(Map.get(auth_info, :method)),
+           auth_info: auth_info
+         }}
 
       _ ->
         Logger.debug("[SecureIngress] unauthenticated CONNECT over TLS from #{client_ip}")
@@ -664,6 +680,40 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         refuse_unauthenticated_connect(ssl_socket, client_ip)
     end
   end
+
+  defp entry_auth_stamp(entry) do
+    %{
+      auth_method: ProxyHelpers.auth_method_to_string(cert_method_atom(entry)),
+      auth_info: %{
+        proxy_user_id: entry.proxy_user_id,
+        display_name: entry.display_name
+      }
+    }
+  end
+
+  # Resolve the inbound handle now that auth has completed (see
+  # `handle_connect_over_tls/5` doc): insert a deferred no-cert row,
+  # stamp a recorded-but-unattributed one, pass a settled id through.
+  defp record_or_stamp_inbound({:pending, _} = pending, tenant_id, %{} = stamp) do
+    ConnectionRecorder.materialize_pending_inbound(
+      pending,
+      tenant_id,
+      stamp.auth_method,
+      stamp.auth_info
+    )
+  end
+
+  # Defensive: a pending row with no stamp cannot be inserted (no auth
+  # facts) — treat as unrecorded rather than leak the tuple downstream.
+  defp record_or_stamp_inbound({:pending, _attrs}, _tenant_id, nil), do: nil
+
+  defp record_or_stamp_inbound(inbound_id, _tenant_id, %{} = stamp)
+       when is_binary(inbound_id) do
+    ConnectionRecorder.update_inbound_auth(inbound_id, stamp.auth_method, stamp.auth_info)
+    inbound_id
+  end
+
+  defp record_or_stamp_inbound(inbound_id, _tenant_id, _stamp), do: inbound_id
 
   defp refuse_unauthenticated_connect(ssl_socket, client_ip) do
     AuthRateLimiter.record_failure(client_ip)

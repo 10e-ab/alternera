@@ -2010,7 +2010,7 @@ defmodule ReactiveProxy.Proxy.Connect do
     receive do
       # Client → Upstream (TCP)
       {:tcp, ^client, data} ->
-        case :gen_tcp.send(upstream, data) do
+        case send_to_tunnel_socket(upstream, data) do
           :ok ->
             unified_tunnel_loop(
               client,
@@ -2026,7 +2026,7 @@ defmodule ReactiveProxy.Proxy.Connect do
 
       # Upstream → Client (TCP)
       {:tcp, ^upstream, data} ->
-        case :gen_tcp.send(client, data) do
+        case send_to_tunnel_socket(client, data) do
           :ok ->
             unified_tunnel_loop(
               client,

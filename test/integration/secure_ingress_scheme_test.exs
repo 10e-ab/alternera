@@ -114,6 +114,45 @@ defmodule ReactiveProxy.Integration.SecureIngressSchemeTest do
       # handshake is not driven here — the credential-less CONNECT 200 is the
       # contract assertion. The inner-leg mechanics are covered by the existing
       # CONNECT/MITM suites once the TLS front door dispatches into them.
+      # Byte-level relay through the established tunnel (both directions) is
+      # covered by the mixed-transport relay test below.
+      :ssl.close(sock)
+    end
+
+    test "bytes relay BOTH directions through a TLS-leg CONNECT tunnel", ctx do
+      # Regression: `unified_tunnel_loop/5` hardcoded `:gen_tcp.send` in its
+      # `{:tcp, upstream, data}` clause, so the first upstream byte crashed
+      # the handler when the client leg is an `:sslsocket` (mixed-transport
+      # tunnel). The payload here is arbitrary bytes, not TLS — the relay is
+      # transport-agnostic and the crash was direction-specific.
+      echo = start_tcp_echo_upstream!()
+
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
+
+      :ok =
+        :ssl.send(
+          sock,
+          "CONNECT 127.0.0.1:#{echo.port} HTTP/1.1\r\n" <>
+            "Host: 127.0.0.1:#{echo.port}\r\n\r\n"
+        )
+
+      assert {:ok, resp} = recv_response(sock)
+      assert resp =~ "HTTP/1.1 200", "CONNECT must be granted, got: #{inspect(resp)}"
+
+      # Two round trips: the first proves both directions work at all; the
+      # second proves the tunnel SURVIVES the first upstream->client write
+      # (the original crash tore the connection down at exactly that point).
+      for n <- 1..2 do
+        payload = "PING-#{n}-#{System.unique_integer([:positive])}"
+        :ok = :ssl.send(sock, payload)
+
+        expected = "ECHO:" <> payload
+
+        assert {:ok, ^expected} = recv_tunnel_bytes(sock, byte_size(expected)),
+               "round trip #{n}: the upstream's reply must reach the TLS client"
+      end
+
       :ssl.close(sock)
     end
   end
@@ -253,6 +292,106 @@ defmodule ReactiveProxy.Integration.SecureIngressSchemeTest do
           assert auth_method == "cert+basic",
                  "the recorded method must be the passing combination, got: #{inspect(auth_method)}"
 
+          assert Ecto.UUID.load!(pu_id) == ctx.proxy_user.id
+        end,
+        timeout: 10_000
+      )
+    end
+
+    test "a no-cert TLS connection records its row once in-tunnel auth names the tenant", ctx do
+      # Regression: the row used to be inserted at handshake with a nil
+      # tenant_id — rejected by the table's NOT NULL constraint, record
+      # silently lost ("[ConnectionRecorder] … permanently rejected").
+      # The insert is now DEFERRED until per-request auth names the tenant
+      # (plain-leg parity), carrying the handshake-time TLS facts with it.
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :none, alpn: ["http/1.1"])
+
+      resp =
+        request!(
+          sock,
+          absolute_get(
+            ctx.upstream.port,
+            "/nocert-recorded",
+            [basic_auth_header(ctx.proxy_user.username, ctx.password)]
+          )
+        )
+
+      assert String.starts_with?(resp, "HTTP/1.1 200")
+      :ssl.close(sock)
+
+      inbound_id =
+        assert_eventually(
+          fn ->
+            rows = exchange_rows(ctx.tenant.id, "/nocert-recorded", "inbound_connection_id")
+
+            assert [[id] | _] = rows, "expected a recorded http_exchange for /nocert-recorded"
+            assert id != nil, "the exchange must reference its inbound connection"
+            id
+          end,
+          timeout: 10_000
+        )
+
+      assert_eventually(
+        fn ->
+          rows =
+            traffic_query(
+              "SELECT tls_to_proxy, client_cert_fingerprint, auth_method, alpn_protocol, " <>
+                "tls_version, handshake_duration_us, proxy_user_id, tenant_id " <>
+                "FROM inbound_connections WHERE id = $1",
+              [inbound_id]
+            )
+
+          assert [[tls_to_proxy, fingerprint, auth_method, alpn, tls_version, hs_us, pu_id, t_id]] =
+                   rows,
+                 "the deferred inbound row must be inserted once auth succeeds"
+
+          assert tls_to_proxy == true
+          assert fingerprint == nil, "no cert was presented"
+          assert auth_method == "basic"
+          assert alpn == "http/1.1", "handshake-time TLS facts must survive the deferral"
+          assert tls_version != nil
+          assert is_integer(hs_us) and hs_us > 0
+          assert Ecto.UUID.load!(pu_id) == ctx.proxy_user.id
+          assert Ecto.UUID.load!(t_id) == ctx.tenant.id
+        end,
+        timeout: 10_000
+      )
+    end
+
+    test "a no-cert TLS CONNECT records its row once the CONNECT's credentials pass", ctx do
+      # Same deferral, CONNECT flavor: SecureIngress.handle_connect_over_tls
+      # materializes the pending row after authorize_connect names the tenant.
+      echo = start_tcp_echo_upstream!()
+
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :none, alpn: ["http/1.1"])
+
+      :ok =
+        :ssl.send(
+          sock,
+          "CONNECT 127.0.0.1:#{echo.port} HTTP/1.1\r\n" <>
+            "Host: 127.0.0.1:#{echo.port}\r\n" <>
+            basic_auth_header(ctx.proxy_user.username, ctx.password) <> "\r\n\r\n"
+        )
+
+      assert {:ok, resp} = recv_response(sock)
+      assert resp =~ "HTTP/1.1 200", "credentialed CONNECT must be granted, got: #{inspect(resp)}"
+      :ssl.close(sock)
+
+      assert_eventually(
+        fn ->
+          rows =
+            traffic_query(
+              "SELECT tls_to_proxy, auth_method, proxy_user_id FROM inbound_connections " <>
+                "WHERE tenant_id = $1 AND tls_to_proxy = true",
+              [Ecto.UUID.dump!(ctx.tenant.id)]
+            )
+
+          assert [[true, auth_method, pu_id]] = rows,
+                 "expected exactly the CONNECT connection's row for this tenant"
+
+          assert auth_method == "basic"
           assert Ecto.UUID.load!(pu_id) == ctx.proxy_user.id
         end,
         timeout: 10_000
@@ -426,6 +565,64 @@ defmodule ReactiveProxy.Integration.SecureIngressSchemeTest do
     case :gen_tcp.recv(sock, 0, 5_000) do
       {:ok, bytes} -> tcp_recv_all(sock, acc <> bytes)
       {:error, _closed_or_timeout} -> acc
+    end
+  end
+
+  # Read exactly `size` bytes of tunnel payload from the TLS client socket.
+  defp recv_tunnel_bytes(sock, size, acc \\ <<>>) do
+    if byte_size(acc) >= size do
+      {:ok, acc}
+    else
+      case :ssl.recv(sock, 0, 5_000) do
+        {:ok, bytes} -> recv_tunnel_bytes(sock, size, acc <> bytes)
+        {:error, reason} -> {:error, {reason, acc}}
+      end
+    end
+  end
+
+  # ── raw TCP echo upstream (CONNECT relay target, no HTTP) ────────────────
+
+  defp start_tcp_echo_upstream! do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+
+    spawn(fn -> echo_accept_loop(listener) end)
+
+    ExUnit.Callbacks.on_exit(fn -> :gen_tcp.close(listener) end)
+
+    %{listener: listener, port: port}
+  end
+
+  defp echo_accept_loop(listener) do
+    case :gen_tcp.accept(listener) do
+      {:ok, sock} ->
+        handler =
+          spawn(fn ->
+            receive do
+              {:go, s} -> echo_serve_loop(s)
+            end
+          end)
+
+        case :gen_tcp.controlling_process(sock, handler) do
+          :ok -> send(handler, {:go, sock})
+          {:error, _} -> :gen_tcp.close(sock)
+        end
+
+        echo_accept_loop(listener)
+
+      {:error, _} ->
+        :ok
+    end
+  end
+
+  defp echo_serve_loop(sock) do
+    case :gen_tcp.recv(sock, 0, 30_000) do
+      {:ok, bytes} ->
+        _ = :gen_tcp.send(sock, "ECHO:" <> bytes)
+        echo_serve_loop(sock)
+
+      {:error, _} ->
+        :gen_tcp.close(sock)
     end
   end
 

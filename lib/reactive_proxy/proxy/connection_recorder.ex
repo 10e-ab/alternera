@@ -112,6 +112,34 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   end
 
   @doc """
+  Insert a TLS-leg inbound row whose recording was DEFERRED at handshake
+  (feature 029): with no client certificate there is no tenant yet, and
+  `inbound_connections.tenant_id` is NOT NULL — an insert at handshake would
+  be rejected by the database and the row silently lost. The TLS accept path
+  instead carries the handshake-time transport facts as `{:pending, attrs}`
+  and calls this once per-request auth has named the tenant (mirroring the
+  plain leg, which also records only after auth). An already-recorded id
+  (or nil) passes through unchanged.
+  """
+  @spec materialize_pending_inbound(
+          {:pending, map()} | binary() | nil,
+          binary(),
+          String.t() | nil,
+          map() | nil
+        ) :: binary() | nil
+  def materialize_pending_inbound({:pending, attrs}, tenant_id, auth_method, auth_info) do
+    record_inbound_open(
+      attrs
+      |> Map.put(:tenant_id, tenant_id)
+      |> Map.put(:auth_method, auth_method)
+      |> Map.merge(proxy_user_attrs(auth_info))
+    )
+  end
+
+  def materialize_pending_inbound(inbound_id, _tenant_id, _auth_method, _auth_info),
+    do: inbound_id
+
+  @doc """
   Record inbound connection close with optional stats.
 
   When `tenant_id` is provided in stats (as `:tenant_id`), the SELECT query
