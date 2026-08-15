@@ -357,13 +357,17 @@ defmodule ReactiveProxyWeb.TenantShow.AccessCertificatesTab do
   # bundle is built HERE, while the key is still in hand — it cannot be
   # rebuilt later, because nothing stores the key.
   defp build_reveal(cert, private_key_pem, passphrase_param) do
-    passphrase = p12_passphrase(passphrase_param)
+    {passphrase, generated?} = p12_passphrase(passphrase_param)
 
     %{
       name: cert.name,
       cert_pem: cert.cert_pem,
       private_key_pem: private_key_pem,
       p12_passphrase: passphrase,
+      # A minted passphrase is a secret the operator has never seen and will
+      # never see again; one they typed, they already know. The reveal says
+      # which, because "shown once" only carries weight for the first case.
+      p12_passphrase_generated?: generated?,
       # nil when openssl is unavailable on this host; the UI then offers PEM
       # only rather than a button that fails.
       p12: build_p12(cert, private_key_pem, passphrase)
@@ -375,12 +379,12 @@ defmodule ReactiveProxyWeb.TenantShow.AccessCertificatesTab do
   # never emitted unprotected.
   defp p12_passphrase(param) when is_binary(param) do
     case String.trim(param) do
-      "" -> generated_passphrase()
-      chosen -> chosen
+      "" -> {generated_passphrase(), true}
+      chosen -> {chosen, false}
     end
   end
 
-  defp p12_passphrase(_param), do: generated_passphrase()
+  defp p12_passphrase(_param), do: {generated_passphrase(), true}
 
   defp generated_passphrase,
     do: 12 |> :crypto.strong_rand_bytes() |> Base.encode64(padding: false)

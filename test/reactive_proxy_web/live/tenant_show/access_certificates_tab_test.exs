@@ -411,6 +411,43 @@ defmodule ReactiveProxyWeb.AccessCertificatesTabTest do
       assert code != 0, "the .p12 must not open with the wrong passphrase"
     end
 
+    test "says whether the PKCS#12 passphrase was chosen or generated", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      # A minted passphrase is a secret the operator has never seen and will
+      # not see again; one they typed, they already know. Only the first case
+      # should shout "shown ONCE".
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      open_generate_modal(view)
+      submit_generate(view, %{"name" => "Minted Pass", "proxy_user_id" => ""})
+
+      # Assert the marker ELEMENT, not a literal phrase — the "shown once"
+      # emphasis is its own span, so the words are split across markup.
+      assert has_element?(view, "#generated-p12-passphrase-once")
+      assert render(view) =~ "this one was generated"
+
+      view |> element("#close-generated-access-certificate") |> render_click()
+
+      open_generate_modal(view)
+
+      submit_generate(view, %{
+        "name" => "Chosen Pass",
+        "proxy_user_id" => "",
+        "p12_passphrase" => "my-own-secret"
+      })
+
+      chosen = render(view)
+      assert chosen =~ "my-own-secret"
+      assert chosen =~ "The passphrase you chose"
+
+      refute has_element?(view, "#generated-p12-passphrase-once"),
+             "a passphrase the operator typed must not be described as generated"
+    end
+
     test "a generated certificate can be left unassigned", %{
       conn: conn,
       admin: admin,

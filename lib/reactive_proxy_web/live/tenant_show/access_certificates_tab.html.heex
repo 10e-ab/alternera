@@ -427,10 +427,16 @@
   >
     <:body>
       <div class="space-y-4">
-        <.reactive_alert_box
-          variant="warning"
-          message="The private key below is shown ONCE and cannot be retrieved later. Save it now — if it is lost, delete this certificate and generate a new one."
-        />
+        <.reactive_alert_box variant="warning">
+          This is your
+          <span class="font-bold uppercase tracking-wide text-red-700 dark:text-red-300">
+            only chance
+          </span>
+          to obtain the private key, whether you copy it or download it. Both downloads below
+          contain it — the PEM and the PKCS#12 bundle — so store those files as secrets.
+          Nothing here can be retrieved later: if the key is lost, delete this certificate and
+          generate a new one.
+        </.reactive_alert_box>
 
         <div>
           <div class="flex items-center justify-between mb-1">
@@ -466,7 +472,10 @@
               for="generated-key-pem"
               class="block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              Private Key (PEM) — shown once
+              Private Key (PEM) —
+              <span class="font-bold uppercase tracking-wide text-red-600 dark:text-red-400">
+                shown once
+              </span>
             </label>
             <button
               type="button"
@@ -489,7 +498,10 @@
         </div>
 
         <div class="rounded-md border border-gray-200 dark:border-gray-700 p-3">
-          <p class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Download</p>
+          <p class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            Download
+            <span class="font-normal text-gray-500 dark:text-gray-400">— both files contain the private key</span>
+          </p>
           <div class="flex flex-wrap items-center gap-2">
             <.reactive_button
               type="button"
@@ -510,14 +522,23 @@
               phx-value-format="p12"
               phx-target={@myself}
             >
-              <.icon name="hero-arrow-down-tray" class="w-4 h-4" /> PKCS#12 (.p12)
+              <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+              PKCS#12 .p12 (certificate + key)
             </.reactive_button>
           </div>
 
           <div :if={@generated_certificate.p12} class="mt-3">
             <div class="flex items-center justify-between mb-1">
               <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
-                PKCS#12 passphrase — shown once
+                PKCS#12 passphrase<span
+                  :if={@generated_certificate.p12_passphrase_generated?}
+                  id="generated-p12-passphrase-once"
+                >
+                  — generated,
+                  <span class="font-bold uppercase tracking-wide text-red-600 dark:text-red-400">
+                    shown once
+                  </span>
+                </span>
               </span>
               <button
                 type="button"
@@ -536,7 +557,14 @@
               class="block w-full px-3 py-2 border rounded-md font-mono text-xs break-all dark:bg-gray-700 dark:border-gray-600 dark:text-white border-gray-300"
             >{@generated_certificate.p12_passphrase}</code>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              Needed to import the .p12 into a keystore (Java, .NET, Windows, macOS).
+              <%= if @generated_certificate.p12_passphrase_generated? do %>
+                No passphrase was given, so this one was generated. It is not stored
+                anywhere — save it with the .p12, because without it the file cannot be
+                imported into a keystore (Java, .NET, Windows, macOS).
+              <% else %>
+                The passphrase you chose. It is not stored anywhere — without it the .p12
+                cannot be imported into a keystore (Java, .NET, Windows, macOS).
+              <% end %>
             </p>
           </div>
 
