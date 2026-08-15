@@ -21,7 +21,10 @@ defmodule ReactiveProxy.Integration.SecureIngressSchemeTest do
   # Repo + TrafficRepo (reverse_proxy_recording_test.exs precedent).
   use ReactiveProxy.DataCase, async: false
 
-  import ReactiveProxy.SecureIngressTestHelpers
+  # This file keeps its own start_plain_upstream! — the shared one serves a
+  # fixed body, this one additionally captures request heads for the
+  # host-header assertions.
+  import ReactiveProxy.SecureIngressTestHelpers, except: [start_plain_upstream!: 1]
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.SSL.ProxyClientCertStore
@@ -477,21 +480,8 @@ defmodule ReactiveProxy.Integration.SecureIngressSchemeTest do
     end
   end
 
-  # ── registration / store helpers (RED: modules do not exist yet) ─────────
-
-  defp register_cert!(tenant, proxy_user) do
-    ReactiveProxy.SSL.ProxyClientCertificate
-    |> Ash.Changeset.for_create(:create, %{
-      name: "access cert #{System.unique_integer([:positive])}",
-      cert_pem: MtlsFixtures.fixtures().client.cert_pem,
-      proxy_user_id: proxy_user.id
-    })
-    |> Ash.create!(authorize?: false, tenant: tenant.id)
-  end
-
-  defp refresh_cert_store! do
-    :ok = ProxyClientCertStore.refresh()
-  end
+  # register_cert!/refresh_cert_store! come from
+  # ReactiveProxy.SecureIngressTestHelpers.
 
   # ── recording query helpers (reverse_proxy_recording_test.exs technique) ─
 
@@ -515,77 +505,8 @@ defmodule ReactiveProxy.Integration.SecureIngressSchemeTest do
     end
   end
 
-  # ── raw HTTP clients ─────────────────────────────────────────────────────
-
-  defp absolute_get(upstream_port, path, extra_headers \\ [], connection \\ "close") do
-    headers =
-      ["Host: 127.0.0.1:#{upstream_port}" | extra_headers] ++ ["Connection: #{connection}"]
-
-    "GET http://127.0.0.1:#{upstream_port}#{path} HTTP/1.1\r\n" <>
-      Enum.map_join(headers, "\r\n", & &1) <> "\r\n\r\n"
-  end
-
-  defp basic_auth_header(username, password) do
-    "Proxy-Authorization: Basic " <> Base.encode64("#{username}:#{password}")
-  end
-
-  defp request!(sock, request) do
-    :ok = :ssl.send(sock, request)
-
-    case recv_response(sock) do
-      {:ok, response} -> response
-      {:error, reason} -> flunk("proxied request failed: #{inspect(reason)}")
-    end
-  end
-
-  # Read one HTTP/1.1 response (head + Content-Length body), keep-alive safe.
-  # A CONNECT 200 has no body and no Content-Length → complete at end of head.
-  defp recv_response(sock, acc \\ <<>>) do
-    if response_complete?(acc) do
-      {:ok, acc}
-    else
-      case :ssl.recv(sock, 0, 5_000) do
-        {:ok, bytes} -> recv_response(sock, acc <> bytes)
-        {:error, :closed} when acc != <<>> -> {:ok, acc}
-        {:error, reason} -> {:error, reason}
-      end
-    end
-  end
-
-  defp response_complete?(<<>>), do: false
-
-  defp response_complete?(bytes) do
-    case :binary.split(bytes, "\r\n\r\n") do
-      [head, body] ->
-        if bytes =~ ~r/transfer-encoding:\s*chunked/i do
-          String.contains?(body, "0\r\n\r\n")
-        else
-          byte_size(body) >= content_length_of(head)
-        end
-
-      _ ->
-        false
-    end
-  end
-
-  defp content_length_of(head) do
-    head
-    |> String.split("\r\n")
-    |> Enum.find_value(0, fn line ->
-      case String.split(line, ":", parts: 2) do
-        [k, v] ->
-          if String.downcase(String.trim(k)) == "content-length" do
-            case Integer.parse(String.trim(v)) do
-              {n, _} -> n
-              _ -> nil
-            end
-          end
-
-        _ ->
-          nil
-      end
-    end)
-  end
+  # Raw HTTP-over-TLS client helpers (absolute_get/request!/recv_response/…)
+  # come from ReactiveProxy.SecureIngressTestHelpers.
 
   defp proxy_plain_request(port, request) do
     sock = tcp_connect!(port)

@@ -14,11 +14,11 @@ defmodule ReactiveProxy.Observatory.StuckRunJobCancellationTest do
 
   import Ecto.Query
 
+  alias ReactiveProxy.ObanRepo
   alias ReactiveProxy.Observatory
   alias ReactiveProxy.Observatory.StuckRunCleanupWorker
   alias ReactiveProxy.Observatory.TestRun
   alias ReactiveProxy.Observatory.TestWorker
-  alias ReactiveProxy.ObanRepo
   alias ReactiveProxy.Repo
 
   @actor ReactiveProxy.SystemActor.new()

@@ -299,10 +299,46 @@ Three things follow, and the second is easy to get backwards:
 (Figures are single runs on one host with the load generator co-resident;
 treat them as shape, not as capacity planning numbers for your hardware.)
 
+## TLS 1.3 session resumption
+
+The TLS leg issues **stateless TLS 1.3 session tickets**
+(`stateless_with_cert`), on by default; disable with
+`SECURE_INGRESS_SESSION_RESUMPTION=false`. A client that caches tickets (Go's
+`tls.Config{ClientSessionCache: ...}`, OTP's `session_tickets: :auto |
+:manual`) skips the key exchange **and the client-certificate signature** on
+reconnects — the dominant per-connection CPU cost for high-churn mTLS clients
+such as the companion tunnel.
+
+Authentication is unaffected by design: the `_with_cert` ticket variant
+restores the original leaf certificate into the resumed session, and the
+ingress re-runs the fingerprint match against the registration store on
+**every** connection, resumed or not. A deactivated access certificate is
+therefore refused even by a client holding a still-valid ticket — tickets
+never extend a revoked identity (covered by
+`test/integration/secure_ingress_session_resumption_test.exs`). The
+`auth_match: :all` extras (`:ip` at handshake, `:password` on the head
+request) and connection recording (`tls_to_proxy`, ALPN, fingerprint) are
+likewise identical on resumed connections.
+
+Operational notes:
+
+- Tickets live 2 hours by default (Erlang `ssl` app env
+  `server_session_ticket_lifetime`); lifetime only bounds how long a client
+  can skip the expensive handshake, never how long an identity stays valid.
+- The ticket seed is random per listener start: after a restart, outstanding
+  tickets stop resuming and clients transparently fall back to full
+  handshakes. On multi-node installations each node's tickets are its own.
+- Anti-replay is off: the ingress never enables 0-RTT early data, which is
+  the only thing ticket replay could replay.
+- OTP's public `:ssl.handshake/3` cannot issue tickets on an upgraded TCP
+  socket (no ticket tracker), so the ingress replicates the upgrade with a
+  per-listener tracker injected (`Proxy.SecureIngress.SessionTickets`, which
+  documents the internals). If a future OTP changes those internals the
+  ingress logs a throttled warning and falls back to full handshakes —
+  resumption degrades, TLS does not.
+
 ## Limitations
 
-- **No TLS 1.3 session tickets** on the proxy port (OTP limitation for
-  TCP→SSL upgrades); TLS 1.2 session reuse works.
 - **No HTTP/2 on the proxy leg itself** (tunneled/absolute-form traffic to
   upstreams is unaffected).
 

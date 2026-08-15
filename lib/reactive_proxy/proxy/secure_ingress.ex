@@ -37,6 +37,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ProxyHelpers
+  alias ReactiveProxy.Proxy.SecureIngress.SessionTickets
   alias ReactiveProxy.Proxy.SecureIngress.TlsInTls
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner
@@ -314,9 +315,13 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       packet: :raw,
       versions: [:"tlsv1.3", :"tlsv1.2"],
       reuse_sessions: true,
-      # TLS 1.3 session tickets unsupported for TCP→SSL upgrades (OTP —
-      # see Connect.perform_ssl_handshake's note).
-      session_tickets: :disabled,
+      # :session_tickets is deliberately absent — SessionTickets owns it.
+      # OTP's raw TCP→SSL upgrade cannot issue TLS 1.3 tickets (no
+      # session_tickets_tracker; see Connect.perform_ssl_handshake's note),
+      # so SessionTickets replicates the upgrade with a per-listener tracker
+      # injected (`:stateless_with_cert` — the resumed handshake restores
+      # the client cert for the fingerprint path below), falling back to a
+      # ticketless handshake when unavailable.
       secure_renegotiate: true,
       sndbuf: 256 * 1024,
       recbuf: 256 * 1024,
@@ -324,7 +329,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     ]
 
     handshake_start = System.monotonic_time(:microsecond)
-    result = :ssl.handshake(socket, ssl_opts, @handshake_timeout_ms)
+    result = SessionTickets.handshake(socket, ssl_opts, @handshake_timeout_ms)
     duration_us = System.monotonic_time(:microsecond) - handshake_start
 
     :telemetry.execute(

@@ -22,7 +22,6 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
   alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.SettingsCache
-  alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.Test.MtlsFixtures
 
@@ -203,15 +202,7 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
     port
   end
 
-  defp register_cert!(tenant, proxy_user) do
-    ProxyClientCertificate
-    |> Ash.Changeset.for_create(:create, %{
-      name: "connect guards cert #{System.unique_integer([:positive])}",
-      cert_pem: MtlsFixtures.fixtures().client.cert_pem,
-      proxy_user_id: proxy_user.id
-    })
-    |> Ash.create!(authorize?: false, tenant: tenant.id)
-  end
+  # register_cert! comes from ReactiveProxy.SecureIngressTestHelpers.
 
   defp set_max_connections!(tenant, max) do
     updated =

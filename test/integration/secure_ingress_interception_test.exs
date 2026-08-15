@@ -49,7 +49,6 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.SettingsCache
-  alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.SSL.TenantCaProvisioner
   alias ReactiveProxy.Test.MtlsFixtures
@@ -312,15 +311,7 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
 
   ## ── fixtures / recording queries ────────────────────────────────────────
 
-  defp register_cert!(tenant, proxy_user) do
-    ProxyClientCertificate
-    |> Ash.Changeset.for_create(:create, %{
-      name: "interception cert #{System.unique_integer([:positive])}",
-      cert_pem: MtlsFixtures.fixtures().client.cert_pem,
-      proxy_user_id: proxy_user.id
-    })
-    |> Ash.create!(authorize?: false, tenant: tenant.id)
-  end
+  # register_cert! comes from ReactiveProxy.SecureIngressTestHelpers.
 
   defp set_tenant!(tenant, attrs) do
     updated =

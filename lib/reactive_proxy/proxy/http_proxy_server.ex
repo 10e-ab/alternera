@@ -141,6 +141,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # config (endpoint cert usable? plaintext policy?). Never raises.
         SecureIngress.log_boot_status()
 
+        # TLS 1.3 session resumption needs a per-listener ticket tracker
+        # keyed to this listen socket's lifetime (it dies with the socket
+        # and is restarted here on the next init). Never raises; without it
+        # the TLS leg simply runs full handshakes.
+        SecureIngress.SessionTickets.init_tracker(listen_socket)
+
         Logger.info(
           "🚀 HTTP Proxy server listening on port #{actual_port} (will accept connections shortly)"
         )

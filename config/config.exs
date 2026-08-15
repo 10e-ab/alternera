@@ -612,7 +612,11 @@ config :reactive_proxy, :reverse_proxy,
 # Licensed via the :secure_ingress feature (Licensing).
 # Runtime overrides: SECURE_INGRESS_PLAINTEXT ("allow"|"deny") /
 # SECURE_INGRESS_CERTFILE / SECURE_INGRESS_KEYFILE / SECURE_INGRESS_HOSTNAMES
-# (comma-separated).
+# (comma-separated) / SECURE_INGRESS_SESSION_RESUMPTION ("true"|"false").
+#
+# `session_resumption` enables TLS 1.3 stateless session tickets on the TLS
+# leg (client certificate retained across resumption — auth is unaffected);
+# see Proxy.SecureIngress.SessionTickets.
 #
 # `hostnames` and `provision_endpoint_cert` govern
 # ReactiveProxy.SSL.EndpointCertificateProvisioner's boot-time, in-app
@@ -623,7 +627,18 @@ config :reactive_proxy, :secure_ingress,
   certfile: nil,
   keyfile: nil,
   hostnames: ["localhost"],
-  provision_endpoint_cert: true
+  provision_endpoint_cert: true,
+  session_resumption: true
+
+# OTP's TLS 1.3 server mints 3 session tickets per completed handshake by
+# default — inline before the handshake reply, serialized through the single
+# per-listener ticket tracker, each embedding the full client leaf DER. One
+# is enough here: anti-replay is off, so clients may reuse a ticket, and
+# every resumed handshake mints a fresh one anyway. NOTE this is `:ssl` app
+# env (read per handshake by tls_server_connection_1_3), not :reactive_proxy
+# — node-wide, but only ticket-enabled listeners are affected and the secure
+# ingress is the only one that enables tickets.
+config :ssl, server_session_tickets_amount: 1
 
 # Configures the endpoint
 config :reactive_proxy, ReactiveProxyWeb.Endpoint,

@@ -13,7 +13,11 @@ defmodule ReactiveProxy.SecureIngressTestHelpers do
   listener) — callers MUST be `async: false`.
   """
 
+  import ExUnit.Assertions, only: [flunk: 1]
+
   alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.SSL.ProxyClientCertificate
+  alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.Test.MtlsFixtures
 
   @doc """
@@ -167,5 +171,198 @@ defmodule ReactiveProxy.SecureIngressTestHelpers do
       :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false, packet: :raw], timeout)
 
     socket
+  end
+
+  ## ── registration / store helpers ─────────────────────────────────────────
+
+  @doc """
+  Register a client certificate (the shared mTLS fixture leaf by default,
+  override with `cert_pem:`) for `proxy_user`. Callers refresh the store
+  themselves when they need the accept path to see it (`refresh_cert_store!/0`).
+  """
+  def register_cert!(tenant, proxy_user, opts \\ []) do
+    cert_pem = Keyword.get(opts, :cert_pem, MtlsFixtures.fixtures().client.cert_pem)
+
+    ProxyClientCertificate
+    |> Ash.Changeset.for_create(:create, %{
+      name: "access cert #{System.unique_integer([:positive])}",
+      cert_pem: cert_pem,
+      proxy_user_id: proxy_user.id
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  @doc "Synchronously reload the per-node cert store from the DB."
+  def refresh_cert_store! do
+    :ok = ProxyClientCertStore.refresh()
+  end
+
+  @doc "Deactivate a cert registration and refresh the store."
+  def deactivate_registration!(registration, tenant) do
+    registration
+    |> Ash.Changeset.for_update(:deactivate, %{})
+    |> Ash.update!(authorize?: false, tenant: tenant.id)
+
+    refresh_cert_store!()
+  end
+
+  ## ── raw HTTP-over-TLS client helpers ─────────────────────────────────────
+
+  @doc """
+  An absolute-form GET through the proxy (the forward-proxy wire format).
+  """
+  def absolute_get(upstream_port, path, extra_headers \\ [], connection \\ "close") do
+    headers =
+      ["Host: 127.0.0.1:#{upstream_port}" | extra_headers] ++ ["Connection: #{connection}"]
+
+    "GET http://127.0.0.1:#{upstream_port}#{path} HTTP/1.1\r\n" <>
+      Enum.map_join(headers, "\r\n", & &1) <> "\r\n\r\n"
+  end
+
+  @doc "A `Proxy-Authorization: Basic` header line (no trailing CRLF)."
+  def basic_auth_header(username, password) do
+    "Proxy-Authorization: Basic " <> Base.encode64("#{username}:#{password}")
+  end
+
+  @doc "Send `request` on the TLS socket and read one response; flunks on error."
+  def request!(sock, request) do
+    case try_request(sock, request) do
+      {:ok, response} -> response
+      {:error, reason} -> flunk("proxied request failed: #{inspect(reason)}")
+    end
+  end
+
+  @doc "Like `request!/2` but returns `{:ok, response} | {:error, reason}`."
+  def try_request(sock, request) do
+    case :ssl.send(sock, request) do
+      :ok -> recv_response(sock)
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  Read one HTTP/1.1 response (head + Content-Length or chunked body),
+  keep-alive safe. A CONNECT 200 has no body and no Content-Length →
+  complete at end of head.
+  """
+  def recv_response(sock, acc \\ <<>>) do
+    if response_complete?(acc) do
+      {:ok, acc}
+    else
+      case :ssl.recv(sock, 0, 5_000) do
+        {:ok, bytes} -> recv_response(sock, acc <> bytes)
+        {:error, :closed} when acc != <<>> -> {:ok, acc}
+        {:error, reason} -> {:error, reason}
+      end
+    end
+  end
+
+  defp response_complete?(<<>>), do: false
+
+  defp response_complete?(bytes) do
+    case :binary.split(bytes, "\r\n\r\n") do
+      [head, body] ->
+        if bytes =~ ~r/transfer-encoding:\s*chunked/i do
+          String.contains?(body, "0\r\n\r\n")
+        else
+          byte_size(body) >= content_length_of(head)
+        end
+
+      _ ->
+        false
+    end
+  end
+
+  defp content_length_of(head) do
+    head
+    |> String.split("\r\n")
+    |> Enum.find_value(0, fn line ->
+      case String.split(line, ":", parts: 2) do
+        [k, v] ->
+          if String.downcase(String.trim(k)) == "content-length" do
+            case Integer.parse(String.trim(v)) do
+              {n, _} -> n
+              _ -> nil
+            end
+          end
+
+        _ ->
+          nil
+      end
+    end)
+  end
+
+  ## ── raw plain-HTTP upstream (keep-alive, hit-counting) ───────────────────
+
+  @doc """
+  A minimal plain-HTTP/1.1 upstream serving `body` with keep-alive, counting
+  accepted connections in `:counters` (the FR-009 "never contacted" spy).
+  Returns `%{listener:, port:, hits:, body:}`; closed on exit.
+  """
+  def start_plain_upstream!(body) do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+    hits = :counters.new(1, [])
+
+    spawn(fn -> h1_accept_loop(listener, hits, body) end)
+
+    ExUnit.Callbacks.on_exit(fn -> :gen_tcp.close(listener) end)
+
+    %{listener: listener, port: port, hits: hits, body: body}
+  end
+
+  defp h1_accept_loop(listener, hits, body) do
+    case :gen_tcp.accept(listener) do
+      {:ok, sock} ->
+        :counters.add(hits, 1, 1)
+
+        handler =
+          spawn(fn ->
+            receive do
+              {:go, s} -> h1_serve_loop(s, body)
+            end
+          end)
+
+        case :gen_tcp.controlling_process(sock, handler) do
+          :ok -> send(handler, {:go, sock})
+          {:error, _} -> :gen_tcp.close(sock)
+        end
+
+        h1_accept_loop(listener, hits, body)
+
+      {:error, _} ->
+        :ok
+    end
+  end
+
+  defp h1_serve_loop(sock, body) do
+    case read_h1_request(sock, <<>>) do
+      :closed ->
+        :ok
+
+      {:ok, _head} ->
+        resp =
+          "HTTP/1.1 200 OK\r\n" <>
+            "Content-Type: text/plain\r\n" <>
+            "Content-Length: #{byte_size(body)}\r\n" <>
+            "Connection: keep-alive\r\n\r\n" <> body
+
+        _ = :gen_tcp.send(sock, resp)
+        h1_serve_loop(sock, body)
+    end
+  end
+
+  defp read_h1_request(sock, acc) do
+    case :binary.match(acc, "\r\n\r\n") do
+      {idx, 4} ->
+        head = binary_part(acc, 0, idx)
+        {:ok, head}
+
+      :nomatch ->
+        case :gen_tcp.recv(sock, 0, 30_000) do
+          {:ok, bytes} -> read_h1_request(sock, acc <> bytes)
+          {:error, _} -> :closed
+        end
+    end
   end
 end

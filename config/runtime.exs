@@ -344,6 +344,20 @@ secure_ingress_overrides =
     end,
     if(val = System.get_env("SECURE_INGRESS_CERTFILE"), do: {:certfile, val}),
     if(val = System.get_env("SECURE_INGRESS_KEYFILE"), do: {:keyfile, val}),
+    case System.get_env("SECURE_INGRESS_SESSION_RESUMPTION") do
+      nil ->
+        nil
+
+      "true" ->
+        {:session_resumption, true}
+
+      "false" ->
+        {:session_resumption, false}
+
+      other ->
+        raise "SECURE_INGRESS_SESSION_RESUMPTION must be \"true\" or \"false\", " <>
+                "got: #{inspect(other)}"
+    end,
     case System.get_env("SECURE_INGRESS_HOSTNAMES") do
       nil ->
         nil
