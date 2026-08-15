@@ -51,6 +51,14 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     Application.get_env(:reactive_proxy, :observatory_source_root) || File.cwd!()
   end
 
+  # Every job this worker enqueues runs on THIS instance. Beyond keeping run
+  # broadcasts and live output on the node whose tab is watching, it is a
+  # correctness requirement for the self-update chain: the git pull, deps and
+  # compile happen on this instance's filesystem, so the TestWorker that
+  # exercises that code — and the RestartWorker that reboots into it — must
+  # not land on a different node. See `Observatory.instance_queue/0`.
+  defp instance_queue, do: ReactiveProxy.Observatory.instance_queue()
+
   @impl Oban.Worker
   def perform(%Oban.Job{args: args, attempt: attempt}) do
     if ReactiveProxy.Features.observatory_enabled?() do
@@ -246,7 +254,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
         Map.merge(ctx.load_config, %{"run_id" => run.id, "test_type" => ctx.test_type})
 
       case restart_args
-           |> RestartWorker.new(schedule_in: 10)
+           |> RestartWorker.new(schedule_in: 10, queue: instance_queue())
            |> Oban.insert() do
         {:ok, _job} ->
           :ok
@@ -290,7 +298,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
           Map.merge(ctx.load_config, %{"run_id" => run.id, "test_type" => ctx.test_type})
 
         case worker_args
-             |> TestWorker.new()
+             |> TestWorker.new(queue: instance_queue())
              |> Oban.insert() do
           {:ok, _job} ->
             :ok

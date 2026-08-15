@@ -6,7 +6,7 @@ defmodule LoadTest.Setup do
   @moduledoc """
   Configuration and identity plumbing for load testing.
 
-  Three identity modes (FR-051/FR-054, feature 027; `:cert` added for 029),
+  Four identity modes (FR-051/FR-054, feature 027; `:cert` added for 029),
   selected via TEST_AUTH_MODE:
 
     * `:ip` (default) — source-IP identity: every proxy-bound (and direct)
@@ -23,6 +23,14 @@ defmodule LoadTest.Setup do
       only the public certificate with the Load Test tenant, and presents it
       on the TLS handshake to the proxy port. The private key never leaves
       memory and is never written anywhere (same discipline as FR-055).
+    * `:none` (TEST_AUTH_MODE=none) — no identity of our own: no source
+      binding, no credentials header, nothing provisioned. Something in front
+      of the proxy authenticates on this run's behalf, typically the
+      companion tunnel relaying a local plaintext port to the secure ingress
+      over mTLS — the tunnel's client certificate is the identity the proxy
+      sees. (Do not confuse this with the ingress mode of the same name
+      below; the two axes are independent, though a tunnel run is usually
+      `:none` on both — plaintext to the tunnel, no identity of our own.)
 
   Orthogonal to identity is the **proxy ingress mode** — how this run reaches
   the proxy port itself, set by `configure_proxy_ingress/1` from the runner's
@@ -60,20 +68,22 @@ defmodule LoadTest.Setup do
 
   @doc """
   Identity mode for this run: `:basic` when TEST_AUTH_MODE=basic, `:cert`
-  when TEST_AUTH_MODE=cert, else `:ip`.
+  when TEST_AUTH_MODE=cert, `:none` when TEST_AUTH_MODE=none, else `:ip`.
   """
   def auth_mode do
     case System.get_env("TEST_AUTH_MODE") do
       "basic" -> :basic
       "cert" -> :cert
+      "none" -> :none
       _ -> :ip
     end
   end
 
   @doc """
-  Source-IP identity bind tuple. Basic-auth and client-cert identity modes
-  have no source-IP identity, so this returns nil — callers building socket
-  options must use `bind_opts/0` (which omits the bind entirely).
+  Source-IP identity bind tuple. The basic-auth, client-cert and none
+  identity modes have no source-IP identity, so this returns nil — callers
+  building socket options must use `bind_opts/0` (which omits the bind
+  entirely).
 
   Cert mode deliberately does NOT bind: binding to the Load Test tenant's IP
   would let source-IP auth satisfy the connection and we would be measuring
@@ -83,6 +93,7 @@ defmodule LoadTest.Setup do
     case auth_mode() do
       :basic -> nil
       :cert -> nil
+      :none -> nil
       :ip -> @load_test_ip_tuple
     end
   end
@@ -97,7 +108,7 @@ defmodule LoadTest.Setup do
 
   @doc """
   Proxy auth headers for proxy-bound requests/CONNECTs:
-  `[{"proxy-authorization", "Basic ..."}]` in basic mode, `[]` in ip mode.
+  `[{"proxy-authorization", "Basic ..."}]` in basic mode, `[]` otherwise.
   """
   def proxy_auth_headers do
     case auth_mode() do
@@ -105,6 +116,9 @@ defmodule LoadTest.Setup do
         []
 
       :cert ->
+        []
+
+      :none ->
         []
 
       :basic ->
@@ -220,12 +234,13 @@ defmodule LoadTest.Setup do
   tenant via `POST /api/test/tenants/:id/test-identities` and stores the
   credentials in :persistent_term (memory only — FR-055). In cert mode,
   generates a keypair here and registers the public certificate via
-  `POST /api/test/tenants/:id/test-client-certs`. No-op in ip mode.
-  Raises with a clear message on any failure.
+  `POST /api/test/tenants/:id/test-client-certs`. No-op in ip and none modes
+  (neither has anything to provision). Raises with a clear message on any
+  failure.
   """
   def provision! do
     case auth_mode() do
-      :ip ->
+      mode when mode in [:ip, :none] ->
         :ok
 
       :cert ->

@@ -223,9 +223,9 @@ defmodule ReactiveProxy.Observatory.Target do
       allow_nil? false
       default :auto
       public? true
-      constraints one_of: [:auto, :ip, :basic]
+      constraints one_of: [:auto, :ip, :basic, :none]
 
-      description "How spawned test suites authenticate to this target's proxy (FR-052): :auto = basic for non-local targets, ip for the local target; :ip / :basic force the mode"
+      description "How spawned test suites authenticate to this target's proxy (FR-052): :auto = basic for non-local targets, ip for the local target; :ip / :basic force the mode; :none sends no proxy credentials at all (the front-end handles auth, e.g. the companion tunnel presenting a client certificate)"
     end
 
     create_timestamp :inserted_at

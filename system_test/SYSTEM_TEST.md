@@ -218,6 +218,13 @@ with `Proxy-Authorization` — no loopback aliases needed; `requires_ip_auth` an
 tests are excluded automatically. (The previously documented `X-Test-Tenant-ID`
 header mechanism was never implemented server-side.)
 
+**Behind the companion tunnel** - Set `TEST_AUTH_MODE=none`: the suite sends no
+proxy credentials and binds no source IP, because the tunnel authenticates to the
+secure ingress with its own client certificate. `requires_ip_auth` and loopback-alias
+tests are excluded as in basic mode; `TEST_API_KEY` is still needed for the test-mode
+API on the Phoenix port. Point `PROXY_HOST`/`PROXY_PORT` at the tunnel's local
+listener.
+
 ## Critical Rules
 
 ### Never Create Random Tenants

@@ -4,7 +4,7 @@ defmodule ReactiveProxy.SystemTest.TestIdentity do
   (feature 027, FR-051/053/054 — see specs/027-observatory-compiled-mode/
   identity-inventory.md).
 
-  Two modes, selected by the `TEST_AUTH_MODE` env var:
+  Three modes, selected by the `TEST_AUTH_MODE` env var:
 
     * `:ip` (default) — historical behavior: each identity slot is a loopback
       source IP the client binds to (`127.0.0.3` primary / `127.0.0.5`
@@ -18,10 +18,18 @@ defmodule ReactiveProxy.SystemTest.TestIdentity do
       carries a `proxy-authorization: Basic …` header instead of a source
       bind. No loopback aliases are needed (FR-054).
 
+    * `:none` — no proxy credentials at all: no source bind, no
+      `proxy-authorization` header, nothing minted at bootstrap. For targets
+      whose proxy endpoint is fronted by something that authenticates on the
+      suite's behalf — notably the companion tunnel, which relays the local
+      plaintext port to the secure ingress over mTLS and is the identity as
+      far as the proxy is concerned. Like basic mode it needs no loopback
+      aliases, and source-IP-auth tests (`requires_ip_auth`) are excluded.
+
   Client helpers thread these through as *defaults*: in basic mode the
   default source-bind disappears (`client_ip/1` → nil, `bind_opts/1` → [])
-  and the default proxy-authorization appears; per-test explicit
-  `:from_ip`/`:client_ip`/`:auth` options still win.
+  and the default proxy-authorization appears; in none mode both disappear;
+  per-test explicit `:from_ip`/`:client_ip`/`:auth` options still win.
 
   NOTE: h2c prior-knowledge inbound has NO credential path on the wire
   (the proxy authenticates h2c by source IP only), so h2c-inbound tests
@@ -35,16 +43,21 @@ defmodule ReactiveProxy.SystemTest.TestIdentity do
   @primary_ip {127, 0, 0, 3}
   @secondary_ip {127, 0, 0, 5}
 
-  @doc "Identity mode for this run: `:basic` when TEST_AUTH_MODE=basic, else `:ip`."
+  @doc """
+  Identity mode for this run: `:basic` when TEST_AUTH_MODE=basic, `:none`
+  when TEST_AUTH_MODE=none, else `:ip`.
+  """
   def mode do
     case System.get_env("TEST_AUTH_MODE") do
       "basic" -> :basic
+      "none" -> :none
       _ -> :ip
     end
   end
 
   @doc """
-  Provision basic-auth identities for both tenants (no-op in `:ip` mode).
+  Provision basic-auth identities for both tenants (no-op in `:ip`/`:none`
+  mode — neither has credentials to mint).
 
   Called from `Bootstrap.start/0` before any test runs. Credentials are
   stored in `:persistent_term` only — never on disk (FR-055). Raises with
@@ -60,7 +73,7 @@ defmodule ReactiveProxy.SystemTest.TestIdentity do
   """
   def provision! do
     case mode() do
-      :ip ->
+      mode when mode in [:ip, :none] ->
         :ok
 
       :basic ->
@@ -91,11 +104,11 @@ defmodule ReactiveProxy.SystemTest.TestIdentity do
 
   @doc """
   `\"Basic \" <> Base.encode64(user:pass)` for the slot in basic mode;
-  nil in ip mode (no proxy-authorization is sent by default).
+  nil in ip/none mode (no proxy-authorization is sent by default).
   """
   def auth_header(slot \\ :primary) do
     case mode() do
-      :ip ->
+      mode when mode in [:ip, :none] ->
         nil
 
       :basic ->
@@ -104,7 +117,7 @@ defmodule ReactiveProxy.SystemTest.TestIdentity do
     end
   end
 
-  @doc "`[{\"proxy-authorization\", …}]` in basic mode; `[]` in ip mode."
+  @doc "`[{\"proxy-authorization\", …}]` in basic mode; `[]` in ip/none mode."
   def proxy_auth_headers(slot \\ :primary) do
     case auth_header(slot) do
       nil -> []
@@ -113,7 +126,7 @@ defmodule ReactiveProxy.SystemTest.TestIdentity do
   end
 
   @doc """
-  `\"proxy-authorization: …\\r\\n\"` in basic mode; `\"\"` in ip mode.
+  `\"proxy-authorization: …\\r\\n\"` in basic mode; `\"\"` in ip/none mode.
   For tests/helpers that hand-write raw request heads.
   """
   def proxy_auth_line(slot \\ :primary) do
@@ -125,13 +138,13 @@ defmodule ReactiveProxy.SystemTest.TestIdentity do
 
   @doc """
   The historical source-bind tuple for the slot in ip mode
-  (`{127,0,0,3}` primary / `{127,0,0,5}` secondary); nil in basic mode.
+  (`{127,0,0,3}` primary / `{127,0,0,5}` secondary); nil in basic/none mode.
   """
   def client_ip(slot \\ :primary)
   def client_ip(:primary), do: if(mode() == :ip, do: @primary_ip)
   def client_ip(:secondary), do: if(mode() == :ip, do: @secondary_ip)
 
-  @doc "`[ip: client_ip(slot)]` in ip mode; `[]` in basic mode."
+  @doc "`[ip: client_ip(slot)]` in ip mode; `[]` in basic/none mode."
   def bind_opts(slot \\ :primary) do
     case client_ip(slot) do
       nil -> []

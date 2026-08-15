@@ -242,10 +242,12 @@ for test_file in "${TEST_FILES[@]}"; do
     EXCLUDE_TAGS="--exclude requires_loopback_aliases --exclude requires_loopback_alias_127_0_0_99"
   fi
 
-  # Basic-auth identity mode (027, FR-051/053): no loopback aliases exist or
-  # are needed; tests whose SUBJECT is source-IP auth are excluded, as are
-  # h2c tests (h2c prior-knowledge has no credential path on the wire).
-  if [ "$TEST_AUTH_MODE" = "basic" ]; then
+  # Credential-less identity modes: basic-auth (027, FR-051/053) and none
+  # (the front-end authenticates for us, e.g. the companion tunnel's client
+  # cert). No loopback aliases exist or are needed; tests whose SUBJECT is
+  # source-IP auth are excluded, as are h2c tests (h2c prior-knowledge has
+  # no credential path on the wire).
+  if [ "$TEST_AUTH_MODE" = "basic" ] || [ "$TEST_AUTH_MODE" = "none" ]; then
     EXCLUDE_TAGS="$EXCLUDE_TAGS --exclude requires_ip_auth --exclude requires_loopback_aliases --exclude requires_loopback_alias_127_0_0_99"
   fi
 

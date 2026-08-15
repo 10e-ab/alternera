@@ -23,6 +23,11 @@ defmodule ReactiveProxy.Observatory do
 
   @manifest_file "RUNNER_MANIFEST"
 
+  # Prefix for the per-instance run-execution queues. Kept distinct from the
+  # "observatory_scheduler" queue so prefix matching (cleanup sweeps, Oban Web
+  # filtering) cannot confuse the two.
+  @instance_queue_prefix "observatory_instance_"
+
   # Single source of truth for the load-test protocol list (027) — consumed
   # by TestWorker, the Observatory LiveView, and the MCP tools, which had
   # drifted apart when each kept its own copy.
@@ -52,6 +57,44 @@ defmodule ReactiveProxy.Observatory do
   Deliberately narrower than `protocols/0`: see `@secure_ingress_protocols`.
   """
   def default_protocols, do: @default_load_test_protocols
+
+  @doc """
+  This instance's private Oban queue for Observatory run execution.
+
+  Run-execution jobs (`PullWorker`, `TestWorker`, `RestartWorker`) are pinned
+  to the instance that initiated the run by enqueuing onto this queue, which
+  only this instance polls (started at boot with `local_only: true`). Without
+  pinning, any instance sharing the database — another node of a
+  multi-instance deployment, or a stray second dev server — can grab the job,
+  and then every PubSub broadcast (run rows appearing live) and the
+  `LiveOutput` stream (node-local ETS) happen on the wrong node: the tab that
+  started the run never updates.
+
+  The name is only as unique as `InstanceIdentity.id/0` — set `INSTANCE_ID`
+  (or distinct node names) when running several instances against one
+  database, and keep it stable across restarts: the self-update flow enqueues
+  `RestartWorker` before restarting and relies on the rebooted instance
+  polling the same queue. Jobs pinned to an instance that never returns are
+  cancelled by `StuckRunCleanupWorker`.
+
+  `ScheduleWorker`'s own dispatch ticks must NOT be pinned: their uniqueness
+  (`keys: [:schedule_id]`) is what prevents two instances from dispatching
+  the same schedule, and unique fields include the queue by default.
+  """
+  def instance_queue do
+    @instance_queue_prefix <> ReactiveProxy.InstanceIdentity.id()
+  end
+
+  @doc """
+  Prefix shared by every instance queue, as a SQL LIKE pattern
+  (`observatory_instance_%` with the literal underscores escaped).
+
+  Deliberately distinct from the `observatory_scheduler` queue name so a
+  prefix match cannot sweep up schedule ticks.
+  """
+  def instance_queue_like_pattern do
+    String.replace(@instance_queue_prefix, "_", "\\_") <> "%"
+  end
 
   @doc """
   Root directory the runner scripts are spawned from.

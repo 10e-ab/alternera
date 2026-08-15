@@ -406,6 +406,10 @@ end
 #            skipped in this mode)
 #   :cert  — no source binding either; generate a keypair and register the
 #            public certificate as this run's proxy identity (029)
+#   :none  — nothing to set up: no binding, no credentials, no registration.
+#            Something in front of the proxy authenticates for us (the
+#            companion tunnel's client certificate), so even h2c is fine —
+#            the identity does not ride on the inner protocol.
 case LoadTest.Setup.auth_mode() do
   :ip ->
     # Check if load test IP interface is configured (can we bind to 127.0.0.4?)
@@ -473,6 +477,10 @@ case LoadTest.Setup.auth_mode() do
 
     # Mint the basic-auth proxy identity (raises with a clear message on failure).
     LoadTest.Setup.provision!()
+
+  :none ->
+    # No identity of our own — nothing to verify, mint or register.
+    :ok
 end
 
 # =============================================================================

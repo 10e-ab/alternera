@@ -129,6 +129,21 @@ defmodule ReactiveProxy.Observatory.TestWorkerEnvTest do
       remote_forced_ip = create_target(%{test_auth_mode: :ip})
       assert env_map(remote_forced_ip, :system, @opts)["TEST_AUTH_MODE"] == "ip"
     end
+
+    test "none mode passes through for local and remote targets alike" do
+      # A tunnel target is loopback but NOT the seeded local one; :none must
+      # not be overridden by the is_local => ip default either way.
+      remote = create_target(%{test_auth_mode: :none})
+      assert env_map(remote, :system, @opts)["TEST_AUTH_MODE"] == "none"
+
+      local = create_target(%{is_local: true, test_auth_mode: :none})
+      assert env_map(local, :system, @opts)["TEST_AUTH_MODE"] == "none"
+    end
+
+    test "none mode reaches load runs too" do
+      target = create_target(%{test_auth_mode: :none})
+      assert env_map(target, :load, @opts)["TEST_AUTH_MODE"] == "none"
+    end
   end
 
   describe "sanitized_port_env/1" do

@@ -64,7 +64,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       end
     else
       {:error, reason} ->
-        handle_precheck_failure(run_id, reason)
+        handle_precheck_failure(run_id, args, reason)
     end
   end
 
@@ -212,8 +212,9 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
-  defp handle_precheck_failure(run_id, reason) do
+  defp handle_precheck_failure(run_id, args, reason) do
     message = health_failure_message(reason)
+    actor = ReactiveProxy.SystemActor.new()
     Logger.error("Observatory TestWorker: #{message} for run #{run_id}")
 
     log_ash_error(
@@ -225,10 +226,14 @@ defmodule ReactiveProxy.Observatory.TestWorker do
           raw_output: message,
           failure_summary: failure_summary(reason)
         },
-        actor: ReactiveProxy.SystemActor.new()
+        actor: actor
       ),
       "complete run #{run_id} (pre-run check failure)"
     )
+
+    # A load run fails here before any sub-run exists, and the parent is
+    # hidden — without this the whole run vanishes from the UI.
+    record_invisible_load_failure(run_id, args, message, failure_summary(reason), actor)
 
     broadcast_run_completed(run_id)
 
@@ -332,9 +337,12 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   # FR-052: how the suites authenticate to the target's proxy. :auto = the
   # local target keeps source-IP binding (pre-027 behavior, loopback aliases
   # work there); any other host gets basic auth (portable — a remote target
-  # can't see the suites' loopback source IPs). Explicit :ip/:basic override.
+  # can't see the suites' loopback source IPs). Explicit :ip/:basic/:none
+  # override; :none sends no proxy credentials at all (something in front of
+  # the proxy authenticates for us — e.g. the companion tunnel's client cert).
   defp resolved_auth_mode(%Target{test_auth_mode: :ip}), do: "ip"
   defp resolved_auth_mode(%Target{test_auth_mode: :basic}), do: "basic"
+  defp resolved_auth_mode(%Target{test_auth_mode: :none}), do: "none"
   defp resolved_auth_mode(%Target{is_local: true}), do: "ip"
   defp resolved_auth_mode(%Target{}), do: "basic"
 
@@ -705,6 +713,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     else
       {:error, reason} ->
         Logger.error("Observatory: load test prerequisites not met: #{inspect(reason)}")
+        message = "Load test prerequisites not met: #{inspect(reason)}"
 
         log_ash_error(
           TestRun.complete(
@@ -712,13 +721,17 @@ defmodule ReactiveProxy.Observatory.TestWorker do
             %{
               status: :error,
               finished_at: DateTime.utc_now(),
-              raw_output: "Load test prerequisites not met: #{inspect(reason)}",
+              raw_output: message,
               failure_summary: "Prerequisites not met"
             },
             actor: actor
           ),
           "complete run #{run_id} (prerequisites)"
         )
+
+        # No sub-run exists yet, so the hidden wrapper parent would be the
+        # only trace of this failure.
+        record_invisible_load_failure(run_id, args, message, "Prerequisites not met", actor)
 
         broadcast_run_completed(run_id)
         :ok
@@ -772,11 +785,11 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     #
     # An EMPTY result set is a failure, not a pass. With no protocols (or no
     # payloads) the comprehension above never runs, so `Enum.all?/2` on `[]`
-    # returns true and the run completes green having executed nothing — it
-    # creates no sub-runs, so the UI shows nothing at all and the run reads as
-    # "never started". Whatever emptied the list (a protocol the caller asked
-    # for that `Observatory.protocols/0` does not know) is a real failure and
-    # must say so.
+    # returns true and the run would complete green having executed nothing.
+    # Whatever emptied the list (a protocol the caller asked for that
+    # `Observatory.protocols/0` does not know) is a real failure and must say
+    # so — and since the UI hides wrapper parents, `record_empty_load_run/6`
+    # records it as a visible failed sub-run.
     all_ok = results != [] and Enum.all?(results, &(&1 == :ok))
     parent_status = if all_ok, do: :passed, else: :failed
 
@@ -790,8 +803,10 @@ defmodule ReactiveProxy.Observatory.TestWorker do
             "Observatory.protocols/0 are dropped silently — a requested name " <>
             "missing from the resolved list is the cause."
 
+        summary = "No protocol/payload combination to run"
         Logger.error("Observatory: #{message} (run #{run_id})")
-        {message, "No protocol/payload combination to run"}
+        record_invisible_load_failure(run_id, args, message, summary, actor)
+        {message, summary}
       else
         {"Load tests completed for protocols: #{Enum.join(protocols, ", ")}, " <>
            "payloads: #{Enum.join(payloads, ", ")}", nil}
@@ -815,6 +830,102 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     broadcast_run_completed(run_id)
 
     :ok
+  end
+
+  @doc """
+  Makes a load run's failure visible in the UI when it produced no sub-runs.
+
+  A load run is displayed through its per-protocol sub-runs; the parent is a
+  `protocol: nil` wrapper that the Observatory list hides unconditionally. So
+  any load failure that happens BEFORE the first sub-run exists — a pre-run
+  health/target check, missing prerequisites, or a resolution that yields zero
+  protocol/payload combinations — completes the parent and leaves nothing on
+  screen. The run is then invisible permanently, not just until reload.
+
+  This records the failure as a regular failed sub-run carrying the REQUESTED
+  protocol/payload names (resolution may have emptied the real ones, so what
+  the caller ASKED for is the informative thing to show). Attribution is
+  copied from the parent, which is also how a `:system` parent is detected and
+  skipped — those are visible on their own.
+
+  Returns `{:ok, run}`, `:ok` when no row was needed, or `{:error, reason}`.
+  Public for tests.
+  """
+  def record_invisible_load_failure(parent_run_id, args, message, failure_summary, actor) do
+    case Ash.get(TestRun, parent_run_id, actor: actor, error?: false) do
+      {:ok, %TestRun{type: :load} = parent} ->
+        do_record_invisible_load_failure(parent, args, message, failure_summary, actor)
+
+      # System runs render their parent directly — nothing to surface.
+      {:ok, %TestRun{}} ->
+        :ok
+
+      other ->
+        Logger.error(
+          "Observatory: cannot record visible failure for run #{parent_run_id}: #{inspect(other)}"
+        )
+
+        :ok
+    end
+  end
+
+  defp do_record_invisible_load_failure(parent, args, message, failure_summary, actor) do
+    attrs = %{
+      type: :load,
+      trigger: parent.trigger,
+      protocol: requested_names(args, "protocols"),
+      payload: requested_names(args, "payloads"),
+      # Carry the parent's target snapshot so the row survives the target
+      # filter (and stays attributable if the target is later deleted).
+      config: Map.take(parent.config || %{}, ["target_snapshot"]),
+      git_sha: parent.git_sha,
+      git_branch: parent.git_branch,
+      target_id: parent.target_id,
+      schedule_id: parent.schedule_id,
+      self_update_ran: parent.self_update_ran
+    }
+
+    case TestRun.create(attrs, actor: actor) do
+      {:ok, run} ->
+        log_ash_error(
+          TestRun.complete(
+            run.id,
+            %{
+              status: :failed,
+              finished_at: DateTime.utc_now(),
+              raw_output: message,
+              failure_summary: failure_summary
+            },
+            actor: actor
+          ),
+          "complete placeholder run #{run.id}"
+        )
+
+        broadcast_run_created(run.id)
+        broadcast_run_completed(run.id)
+        {:ok, run}
+
+      {:error, error} ->
+        Logger.error(
+          "Observatory: failed to record visible failure for parent #{parent.id}: " <>
+            inspect(error)
+        )
+
+        {:error, error}
+    end
+  end
+
+  # The requested (pre-resolution) names, joined for the placeholder row's
+  # protocol/payload columns — resolution emptied the list, so the REQUESTED
+  # names are the informative ones. "none" when nothing was requested at all.
+  defp requested_names(args, key) do
+    case Map.get(args, key) do
+      list when is_list(list) and list != [] ->
+        Enum.map_join(list, "+", &to_string/1)
+
+      _ ->
+        "none"
+    end
   end
 
   defp run_load_test_protocol(protocol, payload, load_test_opts, project_root, actor) do

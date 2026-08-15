@@ -1194,7 +1194,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         "triggered_by" => triggered_by(socket.assigns[:current_user])
       })
       |> maybe_put_target_id(trigger_target_id(socket, test_type))
-      |> PullWorker.new()
+      # Pin the whole run chain to THIS instance: the tab watching it lives
+      # here, and both run broadcasts and live output are node-local.
+      |> PullWorker.new(queue: ReactiveProxy.Observatory.instance_queue())
       |> Oban.insert()
     else
       {:error, :observatory_disabled}
@@ -3905,7 +3907,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               options={[
                 {"auto", "Auto (basic for remote, IP for local)"},
                 {"ip", "Source-IP binding"},
-                {"basic", "Basic auth (minted per run)"}
+                {"basic", "Basic auth (minted per run)"},
+                {"none", "None (front-end handles auth, e.g. tunnel)"}
               ]}
               error={field_error(@form[:test_auth_mode])}
             />

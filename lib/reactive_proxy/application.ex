@@ -225,6 +225,7 @@ defmodule ReactiveProxy.Application do
         # Attach telemetry handlers after supervisor starts
         PassthroughMetrics.attach_handlers()
         RoutingRulesHandler.setup()
+        start_observatory_instance_queue()
         result
 
       error ->
@@ -238,6 +239,30 @@ defmodule ReactiveProxy.Application do
   def config_change(changed, _new, removed) do
     ReactiveProxyWeb.Endpoint.config_change(changed, removed)
     :ok
+  end
+
+  # Starts this instance's private Observatory run-execution queue — see
+  # `Observatory.instance_queue/0`. `local_only: true` because the default
+  # start_queue propagates to every Oban instance on the shared database,
+  # which is exactly what pinning must avoid. Skipped under Oban's testing
+  # modes, which run no queues at all.
+  defp start_observatory_instance_queue do
+    if Oban.config().testing == :disabled do
+      case Oban.start_queue(
+             queue: ReactiveProxy.Observatory.instance_queue(),
+             limit: 1,
+             local_only: true
+           ) do
+        :ok ->
+          :ok
+
+        {:error, reason} ->
+          Logger.error(
+            "Failed to start the Observatory instance queue — run pinning is broken " <>
+              "on this instance until restart: #{inspect(reason)}"
+          )
+      end
+    end
   end
 
   # Setup file logging with Erlang's built-in :logger_std_h handlers

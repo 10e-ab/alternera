@@ -432,20 +432,64 @@ if [ "$SETUP_NETWORK" = true ]; then
     exit 0
 fi
 
-# Verify 127.0.0.4 is reachable — Load Test tenant traffic must arrive on this IP
-# Use curl with a 3-second timeout (works on macOS, Linux, and Docker without nc).
-# Basic-auth identity mode (027) authenticates with minted credentials instead
-# of a source IP, so the loopback alias is neither available nor required.
+# Verify the Load Test tenant's source IP works — but ONLY for the identity
+# modes that actually bind on it.
+#
+# Listed by what needs the alias, not by what doesn't: every other mode carries
+# its own identity (basic = minted credentials, cert = the client certificate,
+# none = something in front of the proxy authenticates for us), and demanding a
+# source IP there fails runs that were never going to use one. The mtls_proxy_*
+# protocols set TEST_AUTH_MODE=cert above, overriding whatever the caller
+# passed in — an allow-list of skippable modes silently stopped covering them.
 LOAD_TEST_IP="127.0.0.4"
-if [ "$TEST_AUTH_MODE" = "basic" ]; then
-    echo "✓ Basic-auth identity mode - skipping $LOAD_TEST_IP loopback check"
+
+# Does the loopback alias itself exist? Distinct from "is the proxy reachable
+# there" — conflating the two blames a missing alias for an unrelated outage.
+alias_exists() {
+    case "$(uname -s)" in
+        Darwin) ifconfig lo0 2>/dev/null | grep -q "$LOAD_TEST_IP" ;;
+        Linux) ip addr show lo 2>/dev/null | grep -q "$LOAD_TEST_IP" ;;
+        *) return 1 ;;
+    esac
+}
+
+if [ "$TEST_AUTH_MODE" != "ip" ] && [ "$TEST_AUTH_MODE" != "auto" ] && [ -n "$TEST_AUTH_MODE" ]; then
+    echo "✓ ${TEST_AUTH_MODE} identity mode - skipping $LOAD_TEST_IP loopback check"
 elif check_port "$LOAD_TEST_IP" "$PROXY_PORT"; then
     : # reachable — proxy is listening on this IP
+elif alias_exists; then
+    # The alias is present, so this is not a networking-setup problem: nothing
+    # is accepting connections at that address:port. Adding the alias again
+    # would not help, so do not offer it.
+    echo ""
+    echo "ERROR: the proxy is not reachable at $LOAD_TEST_IP:$PROXY_PORT."
+    echo "The loopback alias $LOAD_TEST_IP exists, so this is not a network setup issue."
+    echo ""
+    echo "Check that:"
+    echo "  - the proxy is running and finished booting"
+    echo "  - it listens on $LOAD_TEST_IP (a listener bound only to 127.0.0.1 will not do)"
+    echo "  - PROXY_PORT ($PROXY_PORT) is the port it actually listens on"
+    exit 1
 else
     echo ""
-    echo "ERROR: $LOAD_TEST_IP is not reachable."
-    echo "The Load Test tenant requires a loopback alias on this IP."
+    echo "ERROR: loopback alias $LOAD_TEST_IP is missing."
+    echo "The Load Test tenant binds on this source IP in '${TEST_AUTH_MODE:-auto}' identity mode."
     echo ""
+
+    # Only offer the interactive fix when there is someone to answer. Under the
+    # Observatory (or any headless runner) stdin is not a terminal: `read` would
+    # take EOF as "yes" and hand sudo a password prompt it cannot satisfy,
+    # burying the real cause under a sudo error.
+    if [ ! -t 0 ]; then
+        echo "Not running interactively - fix it with:"
+        echo "  sudo ifconfig lo0 alias $LOAD_TEST_IP up"
+        echo "  # or: $0 --setup-network $PROTOCOL"
+        echo ""
+        echo "Alternatively, give the target an identity that does not bind on a"
+        echo "source IP (basic, cert, or none) - see TEST_AUTH_MODE."
+        exit 1
+    fi
+
     printf "Set it up now? [Y/n] "
     read -r answer
     case "$answer" in

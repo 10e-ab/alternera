@@ -155,6 +155,12 @@ defmodule ReactiveProxy.Observatory.ScheduleWorker do
     # last_run_at/last_run_id are written ONCE, by PullWorker.record_schedule_run/2
     # when the run row exists — a second early write here would leave a window
     # where last_run_at is ahead of last_run_id (review finding on PR #70)
+    #
+    # Deliberately NOT pinned to this instance's queue (unlike the manual
+    # trigger, which pins to the instance whose tab is watching): a scheduled
+    # run has no watcher, so leaving it on the shared queue lets any live
+    # instance take it instead of stranding it if this one goes down. Whichever
+    # instance picks it up pins the rest of the chain to itself.
     case args |> PullWorker.new() |> Oban.insert() do
       {:ok, _job} ->
         :ok
