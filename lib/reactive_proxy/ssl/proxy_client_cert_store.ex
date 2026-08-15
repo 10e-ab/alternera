@@ -45,7 +45,7 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStore do
   path must stay ETS-only).
   """
   @type entry :: %{
-          proxy_user_id: binary(),
+          proxy_user_id: binary() | nil,
           tenant_id: binary(),
           display_name: binary() | nil,
           cert_active: boolean(),
@@ -60,7 +60,13 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStore do
         }
 
   @type match_error ::
-          :unknown | :inactive | :expired | :not_yet_valid | :user_inactive | :method_not_enabled
+          :unknown
+          | :unassigned
+          | :inactive
+          | :expired
+          | :not_yet_valid
+          | :user_inactive
+          | :method_not_enabled
 
   ## ── public API ─────────────────────────────────────────────────────
 
@@ -176,6 +182,12 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStore do
     cond do
       entry.cert_active != true ->
         {:error, :inactive}
+
+      # Registered but not yet bound to a proxy user: there is no identity to
+      # authenticate AS. Distinguished from :user_inactive so the log says
+      # "finish assigning this certificate", not "this user is disabled".
+      entry.proxy_user_id == nil ->
+        {:error, :unassigned}
 
       entry.proxy_user_active != true ->
         {:error, :user_inactive}

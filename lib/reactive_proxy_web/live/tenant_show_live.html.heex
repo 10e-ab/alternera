@@ -201,17 +201,19 @@
       <% end %>
     <% "proxy" -> %>
       <div class="space-y-6">
-        <.live_component
-          module={ProxyUsersTab}
-          id="proxy-users-tab"
-          tenant={@tenant}
-          current_user={@current_user}
-        />
-        <%!-- Access certificates are credentials of the proxy users above,
-              so they live in this tab as a section below the user list. --%>
+        <%!-- Certificates come FIRST: a certificate is registered or
+              generated on its own, then bound to a proxy user while that
+              user is created below. Ordering the sections this way matches
+              the order of operations. --%>
         <.live_component
           module={AccessCertificatesTab}
           id="access-certificates-tab"
+          tenant={@tenant}
+          current_user={@current_user}
+        />
+        <.live_component
+          module={ProxyUsersTab}
+          id="proxy-users-tab"
           tenant={@tenant}
           current_user={@current_user}
         />

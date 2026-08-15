@@ -354,6 +354,87 @@ defmodule ReactiveProxyWeb.AccessCertificatesTabTest do
       refute html =~ "BEGIN CERTIFICATE"
     end
 
+    test "offers a PKCS#12 download whose bytes really are the generated identity", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      # The key exists only during this one reveal, so the .p12 has to be
+      # built here or never. Assert on the actual bytes pushed to the browser,
+      # not merely that a button rendered.
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      open_generate_modal(view)
+
+      submit_generate(view, %{
+        "name" => "Keystore Cert",
+        "proxy_user_id" => "",
+        "p12_passphrase" => "hunter2"
+      })
+
+      assert has_element?(view, "#generated-access-certificate-reveal")
+      assert has_element?(view, "#download-generated-p12")
+
+      # The passphrase we chose is echoed for the import step.
+      assert view |> element("#generated-p12-passphrase") |> render() =~ "hunter2"
+
+      view |> element("#download-generated-p12") |> render_click()
+
+      assert_push_event(view, "download", %{
+        filename: "keystore-cert.p12",
+        content_type: "application/x-pkcs12",
+        content: base64
+      })
+
+      der = Base.decode64!(base64)
+      path = Path.join(System.tmp_dir!(), "reveal_#{System.unique_integer([:positive])}.p12")
+      File.write!(path, der)
+      on_exit(fn -> File.rm(path) end)
+
+      {out, 0} =
+        System.cmd(
+          "openssl",
+          ["pkcs12", "-in", path, "-passin", "pass:hunter2", "-nokeys", "-clcerts"],
+          stderr_to_stdout: true
+        )
+
+      assert out =~ "BEGIN CERTIFICATE",
+             "the downloaded .p12 must open with the shown passphrase and contain the certificate"
+
+      # And it is genuinely protected.
+      assert {_, code} =
+               System.cmd("openssl", ["pkcs12", "-in", path, "-passin", "pass:wrong", "-nokeys"],
+                 stderr_to_stdout: true
+               )
+
+      assert code != 0, "the .p12 must not open with the wrong passphrase"
+    end
+
+    test "a generated certificate can be left unassigned", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      open_generate_modal(view)
+      submit_generate(view, %{"name" => "Unbound Cert", "proxy_user_id" => ""})
+
+      assert has_element?(view, "#generated-access-certificate-reveal")
+
+      [stored] =
+        ProxyClientCertificate
+        |> Ash.Query.filter(name == "Unbound Cert")
+        |> Ash.read!(tenant: tenant.id, authorize?: false)
+
+      assert stored.proxy_user_id == nil,
+             "generating without a proxy user must be allowed — binding happens later"
+
+      assert has_element?(view, "#access-certificate-unassigned-#{stored.id}")
+    end
+
     test "invalid validity_days keeps the modal open with an error and creates nothing", %{
       conn: conn,
       admin: admin,

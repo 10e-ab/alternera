@@ -420,6 +420,8 @@
             name="create_proxy_user_form"
             id_prefix="create_proxy_user"
             cert_count={0}
+            assignable_certificates={@assignable_certificates}
+            selected_cert_ids={@create_proxy_user_form["cert_ids"] || []}
           />
 
           <div class="flex justify-end space-x-3 pt-4">
@@ -489,6 +491,8 @@
               name="edit_proxy_user_form"
               id_prefix="edit_proxy_user"
               cert_count={@editing_cert_count}
+              assignable_certificates={@assignable_certificates}
+              selected_cert_ids={@edit_proxy_user_form["cert_ids"] || []}
             />
 
             <p class="text-xs text-gray-500 dark:text-gray-400">

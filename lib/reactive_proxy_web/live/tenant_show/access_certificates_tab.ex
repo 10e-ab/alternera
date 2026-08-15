@@ -43,6 +43,7 @@ defmodule ReactiveProxyWeb.TenantShow.AccessCertificatesTab do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.ProxyUser
+  alias ReactiveProxy.SSL.Pkcs12
   alias ReactiveProxy.SSL.ProxyClientCertificate
 
   @expiry_warning_days 30
@@ -72,6 +73,14 @@ defmodule ReactiveProxyWeb.TenantShow.AccessCertificatesTab do
   end
 
   @impl true
+  # A sibling (the Proxy Users section of this tab) binds and releases
+  # certificates when a user is created or edited, so the list here has to be
+  # re-read — otherwise a certificate the operator JUST assigned still reads
+  # "Unassigned" until the page is reloaded.
+  def update(%{reload_certificates: true}, socket) do
+    {:ok, reload_certificates(socket)}
+  end
+
   def update(%{tenant: tenant, current_user: current_user} = _assigns, socket) do
     socket =
       socket
@@ -221,11 +230,10 @@ defmodule ReactiveProxyWeb.TenantShow.AccessCertificatesTab do
             |> assign(:generate_form_error, nil)
             # The ONLY place the private key ever goes: the one-time
             # reveal assign, cleared in "close_generated_certificate".
-            |> assign(:generated_certificate, %{
-              name: cert.name,
-              cert_pem: cert.cert_pem,
-              private_key_pem: cert.__metadata__[:private_key_pem]
-            })
+            |> assign(
+              :generated_certificate,
+              build_reveal(cert, cert.__metadata__[:private_key_pem], params["p12_passphrase"])
+            )
             |> reload_certificates()
 
           notify_parent({:success, "Access certificate generated"})
@@ -242,6 +250,28 @@ defmodule ReactiveProxyWeb.TenantShow.AccessCertificatesTab do
           {:noreply, assign(socket, :generate_form_error, format_ash_error(error))}
       end
     end)
+  end
+
+  def handle_event("download_generated", %{"format" => format}, socket) do
+    case {socket.assigns.generated_certificate, format} do
+      {nil, _} ->
+        # The reveal is gone (closed, or a reconnect dropped it) — the key is
+        # unrecoverable by design, so say so rather than sending an empty file.
+        notify_parent({:error, "That one-time download is no longer available"})
+        {:noreply, socket}
+
+      {reveal, "p12"} ->
+        download_p12(socket, reveal)
+
+      {reveal, "pem"} ->
+        {:noreply,
+         push_download(
+           socket,
+           "#{slugify(reveal.name)}.pem",
+           "application/x-pem-file",
+           reveal.cert_pem <> reveal.private_key_pem
+         )}
+    end
   end
 
   def handle_event("close_generated_certificate", _params, socket) do
@@ -321,6 +351,93 @@ defmodule ReactiveProxyWeb.TenantShow.AccessCertificatesTab do
 
   defp notify_parent(msg) do
     send(self(), {:access_certificates_tab_notify, msg})
+  end
+
+  # The reveal carries everything the one-time download needs. The PKCS#12
+  # bundle is built HERE, while the key is still in hand — it cannot be
+  # rebuilt later, because nothing stores the key.
+  defp build_reveal(cert, private_key_pem, passphrase_param) do
+    passphrase = p12_passphrase(passphrase_param)
+
+    %{
+      name: cert.name,
+      cert_pem: cert.cert_pem,
+      private_key_pem: private_key_pem,
+      p12_passphrase: passphrase,
+      # nil when openssl is unavailable on this host; the UI then offers PEM
+      # only rather than a button that fails.
+      p12: build_p12(cert, private_key_pem, passphrase)
+    }
+  end
+
+  # An operator-supplied passphrase is used as given; otherwise one is minted
+  # and shown next to the download, because a .p12 holding a private key is
+  # never emitted unprotected.
+  defp p12_passphrase(param) when is_binary(param) do
+    case String.trim(param) do
+      "" -> generated_passphrase()
+      chosen -> chosen
+    end
+  end
+
+  defp p12_passphrase(_param), do: generated_passphrase()
+
+  defp generated_passphrase,
+    do: 12 |> :crypto.strong_rand_bytes() |> Base.encode64(padding: false)
+
+  defp build_p12(cert, private_key_pem, passphrase) do
+    case Pkcs12.bundle(cert.cert_pem, private_key_pem,
+           passphrase: passphrase,
+           friendly_name: cert.name
+         ) do
+      {:ok, der} ->
+        der
+
+      {:error, reason} ->
+        # Already logged by Pkcs12 with detail; note the consequence here.
+        Logger.warning(
+          "PKCS#12 download unavailable for generated certificate #{cert.id} " <>
+            "(#{inspect(reason)}) — offering PEM only"
+        )
+
+        nil
+    end
+  end
+
+  defp download_p12(socket, %{p12: nil}) do
+    notify_parent({:error, "PKCS#12 export is unavailable on this server"})
+    {:noreply, socket}
+  end
+
+  defp download_p12(socket, reveal) do
+    {:noreply,
+     push_download(
+       socket,
+       "#{slugify(reveal.name)}.p12",
+       "application/x-pkcs12",
+       reveal.p12
+     )}
+  end
+
+  defp push_download(socket, filename, content_type, content) do
+    # Reuses the app-wide "Download" JS hook (assets/js/app.js): base64 in,
+    # Blob out. Nothing is written server-side.
+    push_event(socket, "download", %{
+      filename: filename,
+      content_type: content_type,
+      content: Base.encode64(content)
+    })
+  end
+
+  defp slugify(name) do
+    name
+    |> String.downcase()
+    |> String.replace(~r/[^a-z0-9]+/, "-")
+    |> String.trim("-")
+    |> case do
+      "" -> "access-certificate"
+      slug -> slug
+    end
   end
 
   defp guard_licensed(socket, fun) do
@@ -442,7 +559,8 @@ defmodule ReactiveProxyWeb.TenantShow.AccessCertificatesTab do
       "name" => "",
       "description" => "",
       "proxy_user_id" => "",
-      "validity_days" => "365"
+      "validity_days" => "365",
+      "p12_passphrase" => ""
     }
   end
 end

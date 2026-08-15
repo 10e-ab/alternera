@@ -240,11 +240,14 @@ defmodule ReactiveProxy.Integration.SecureIngressSchemeTest do
 
       assert_eventually(
         fn ->
+          # Scoped to THIS test's tenant: the fixture certificate is shared
+          # across the secure-ingress files, so an unscoped fingerprint query
+          # also matches connections other files opened.
           rows =
             traffic_query(
               "SELECT auth_method, proxy_user_id FROM inbound_connections " <>
-                "WHERE client_cert_fingerprint = $1",
-              [fx.client.fingerprint_sha256]
+                "WHERE client_cert_fingerprint = $1 AND tenant_id = $2",
+              [fx.client.fingerprint_sha256, Ecto.UUID.dump!(ctx.tenant.id)]
             )
 
           assert [[auth_method, pu_id]] = rows,
@@ -282,8 +285,9 @@ defmodule ReactiveProxy.Integration.SecureIngressSchemeTest do
           rows =
             traffic_query(
               "SELECT auth_method, proxy_user_id FROM inbound_connections " <>
-                "WHERE client_cert_fingerprint = $1 AND auth_method IS NOT NULL",
-              [fx.client.fingerprint_sha256]
+                "WHERE client_cert_fingerprint = $1 AND tenant_id = $2 " <>
+                "AND auth_method IS NOT NULL",
+              [fx.client.fingerprint_sha256, Ecto.UUID.dump!(ctx.tenant.id)]
             )
 
           assert [[auth_method, pu_id]] = rows,

@@ -536,6 +536,20 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   def handle_info({:proxy_users_tab_notify, msg}, socket) do
+    # Mirror of the certificates -> users refresh below: creating or editing a
+    # proxy user can bind or release access certificates, which the sibling
+    # section renders.
+    case msg do
+      {:success, _} ->
+        send_update(AccessCertificatesTab,
+          id: "access-certificates-tab",
+          reload_certificates: true
+        )
+
+      _ ->
+        :ok
+    end
+
     handle_component_notification(socket, msg)
   end
 

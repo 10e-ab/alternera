@@ -97,8 +97,8 @@ behavior. The policy is boot-time; don't flip it on a shared dev server.
 
 ## Access certificates (client certificate auth)
 
-A tenant registers **public client certificates** (no private keys) bound to
-one proxy user each — the Access Certificates section of the Proxy
+A tenant registers **public client certificates** (no private keys), each
+bound to one proxy user — the Access Certificates section of the Proxy
 Users tab, the
 `proxy-client-certificates` JSON:API routes, or the MCP tools
 (`list/create/generate/delete/activate/deactivate_proxy_client_cert`).
@@ -118,7 +118,28 @@ Two ways to get one:
   `private_key_pem`, or the JSON:API response's `meta.private_key_pem`. It
   is never stored; if lost, delete the registration and generate a new one.
 
+  The reveal offers the identity as a **PEM** file (certificate + key) and,
+  where the `openssl` binary is available, as a passphrase-protected
+  **PKCS#12** (`.p12`) for Java, .NET, Windows and macOS keystores. Supply a
+  passphrase in the generate form or let one be minted and shown beside the
+  download. Both files are built during the reveal and cannot be produced
+  afterwards, because nothing stores the key.
+
 Certificate material is immutable — rotation is register-new + delete-old.
+
+### Order of operations: certificates first
+
+A certificate does **not** need a proxy user to exist. Register or generate
+the certificates first, leaving them *unassigned*, then pick them from the
+"Certificates for this user" list while creating the proxy user (or later,
+from its edit modal). This avoids the deadlock the old model had, where a
+certificate could not be created without a user and a user authenticating by
+certificate was useless until one existed.
+
+An unassigned certificate authenticates as nobody: the store refuses it with
+`unassigned` in the logs, exactly like an unknown fingerprint. Unchecking a
+certificate releases it for another user rather than deleting it, and
+deleting a proxy user leaves its certificates behind, unassigned.
 
 ### How it interacts with the unified auth model
 

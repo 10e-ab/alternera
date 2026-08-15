@@ -22,8 +22,15 @@ defmodule ReactiveProxyWeb.ProxyUsersTabTest do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.ProxyUser
+  alias ReactiveProxy.SSL.ProxyClientCertificate
+  alias ReactiveProxy.Test.MtlsFixtures
 
   setup do
+    # Binding a certificate to a proxy user goes through the cert resource's
+    # :update action, which is gated on the :secure_ingress licence.
+    global = Application.get_env(:reactive_proxy, :features, %{})
+    ReactiveProxy.Licensing.put_test_override(:features, Map.put(global, :secure_ingress, true))
+
     unique_id = System.unique_integer([:positive])
     tenant = create_tenant()
 
@@ -51,6 +58,28 @@ defmodule ReactiveProxyWeb.ProxyUsersTabTest do
 
   defp reload_user(user, tenant) do
     Ash.get!(ProxyUser, user.id, tenant: tenant.id, authorize?: false)
+  end
+
+  defp register_unassigned_cert!(tenant, name, proxy_user_id \\ nil) do
+    ProxyClientCertificate
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        name: name,
+        cert_pem: MtlsFixtures.fixtures().client.cert_pem,
+        proxy_user_id: proxy_user_id
+      },
+      tenant: tenant.id,
+      authorize?: false
+    )
+    |> Ash.create!()
+  end
+
+  defp reload_cert(cert) do
+    Ash.get!(ProxyClientCertificate, cert.id,
+      authorize?: false,
+      tenant: cert.tenant_id
+    )
   end
 
   defp open_create_modal(view) do
@@ -270,6 +299,154 @@ defmodule ReactiveProxyWeb.ProxyUsersTabTest do
       |> render_click()
 
       refute has_element?(view, "#new-proxy-user-credentials")
+    end
+  end
+
+  describe "certificate-first workflow" do
+    test "an unassigned certificate can be picked while creating the user", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      # The point of the flip: register the certificate FIRST, with no user
+      # to bind it to, then create the user and select it. Previously the
+      # certificate could not exist without a user and the user could not
+      # authenticate without a certificate.
+      cert = register_unassigned_cert!(tenant, "laptop-cert")
+      assert cert.proxy_user_id == nil
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      open_create_modal(view)
+
+      # The picker only appears once client-cert auth is selected.
+      refute has_element?(view, "#create_proxy_user-certificates")
+
+      view
+      |> form("form#create-proxy-user-form", %{
+        "create_proxy_user_form" => %{
+          "display_name" => "Mule",
+          "method_password" => "false",
+          "method_ip" => "false",
+          "method_client_cert" => "true",
+          "auth_match" => "any"
+        }
+      })
+      |> render_change()
+
+      assert has_element?(view, "#create_proxy_user-certificates")
+      assert has_element?(view, "#create_proxy_user_cert_#{cert.id}")
+
+      submit_create(view, %{
+        "display_name" => "Mule",
+        "method_password" => "false",
+        "method_ip" => "false",
+        "method_client_cert" => "true",
+        "auth_match" => "any",
+        "cert_ids" => [cert.id]
+      })
+
+      assert [user] = tenant_proxy_users(tenant)
+      assert user.auth_methods == [:client_cert]
+
+      assert reload_cert(cert).proxy_user_id == user.id,
+             "the certificate selected at create time must be bound to the new user"
+    end
+
+    test "unchecking a certificate in the edit modal releases it without deleting it", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      user = create_proxy_user(tenant, %{auth_methods: [:client_cert], auth_match: :any})
+      cert = register_unassigned_cert!(tenant, "bound-cert", user.id)
+      assert reload_cert(cert).proxy_user_id == user.id
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      open_edit_modal(view, user)
+
+      # Already-bound certificates start checked.
+      assert has_element?(view, "#edit_proxy_user_cert_#{cert.id}[checked]")
+
+      # Explicitly empty: the rendered checkbox is checked, and LiveViewTest
+      # submits the DOM's current values unless overridden — a real browser
+      # unchecking the only box simply omits the key, which is the [] case.
+      view
+      |> form("form#edit-proxy-user-form", %{
+        "edit_proxy_user_form" => %{
+          "display_name" => user.display_name,
+          "method_password" => "false",
+          "method_ip" => "false",
+          "method_client_cert" => "true",
+          "auth_match" => "any",
+          "cert_ids" => []
+        }
+      })
+      |> render_submit()
+
+      released = reload_cert(cert)
+      assert released.proxy_user_id == nil, "unchecking must unbind the certificate"
+      assert released.id == cert.id, "unbinding must not delete the certificate"
+    end
+
+    test "the certificate list refreshes when a user create binds a certificate", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      # The certificates render in a SIBLING LiveComponent, so binding from
+      # here has to tell it to re-read — otherwise a certificate the operator
+      # just assigned still reads "Unassigned" until a page reload.
+      cert = register_unassigned_cert!(tenant, "sibling-refresh-cert")
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert_eventually(fn ->
+        assert has_element?(view, "#access-certificate-unassigned-#{cert.id}")
+      end)
+
+      open_create_modal(view)
+
+      # The picker only renders once client-cert auth is selected.
+      view
+      |> form("form#create-proxy-user-form", %{
+        "create_proxy_user_form" => %{
+          "display_name" => "Sibling Refresh",
+          "method_password" => "false",
+          "method_ip" => "false",
+          "method_client_cert" => "true",
+          "auth_match" => "any"
+        }
+      })
+      |> render_change()
+
+      submit_create(view, %{
+        "display_name" => "Sibling Refresh",
+        "method_password" => "false",
+        "method_ip" => "false",
+        "method_client_cert" => "true",
+        "auth_match" => "any",
+        "cert_ids" => [cert.id]
+      })
+
+      assert_eventually(fn ->
+        refute has_element?(view, "#access-certificate-unassigned-#{cert.id}"),
+               "the certificate section must drop the Unassigned marker once the cert is bound"
+      end)
+    end
+
+    test "deleting a proxy user leaves its certificate behind, unassigned", %{tenant: tenant} do
+      user = create_proxy_user(tenant, %{auth_methods: [:client_cert], auth_match: :any})
+      cert = register_unassigned_cert!(tenant, "survivor-cert", user.id)
+
+      :ok = Ash.destroy(user, authorize?: false, tenant: tenant.id)
+
+      surviving = reload_cert(cert)
+      assert surviving.proxy_user_id == nil
     end
   end
 

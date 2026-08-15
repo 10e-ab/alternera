@@ -28,6 +28,7 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificate do
   alias ReactiveProxy.SSL.Changes.GenerateProxyClientCertificate
   alias ReactiveProxy.SSL.Changes.RefreshProxyClientCertStore
   alias ReactiveProxy.SSL.Changes.ValidateProxyClientCertificate
+  alias ReactiveProxy.SSL.Changes.ValidateProxyClientCertificateBinding
   alias ReactiveProxy.SSL.Errors.FeatureNotLicensed
 
   postgres do
@@ -45,11 +46,13 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificate do
     end
 
     references do
-      # A registration is a CREDENTIAL of its proxy user — destroying the
-      # user must take its certificates with it (mirrors how the user's
-      # other credentials stop working; the store refresh hook on ProxyUser
-      # destroy then drops the ETS entries).
-      reference :proxy_user, on_delete: :delete
+      # Unbind rather than destroy. Certificates are independent objects now
+      # — registered before the user exists, and rebindable — so deleting a
+      # proxy user must not silently destroy certificate material the
+      # operator may still want to hand to a replacement user. The orphaned
+      # registration stops authenticating immediately either way: the store
+      # refuses an unbound certificate as `:unassigned`.
+      reference :proxy_user, on_delete: :nilify
     end
   end
 
@@ -154,10 +157,13 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificate do
     update :update do
       primary? true
       # Certificate material is immutable — register a new certificate
-      # (create + delete) to rotate.
-      accept [:name, :description]
+      # (create + delete) to rotate. `proxy_user_id` IS writable: binding is
+      # what the create-a-user flow does after the fact, and setting it to
+      # nil unbinds (parking the certificate without deleting it).
+      accept [:name, :description, :proxy_user_id]
       require_atomic? false
 
+      change ValidateProxyClientCertificateBinding
       change RefreshProxyClientCertStore
     end
 
@@ -319,9 +325,16 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificate do
       attribute_writable? true
     end
 
+    # Nullable on purpose: a certificate is registered or generated FIRST and
+    # bound to a proxy user afterwards (usually while creating that user).
+    # Requiring the binding up front made the two objects mutually blocking —
+    # a user authenticating by certificate was useless until a certificate
+    # existed, and a certificate could not be created without a user.
+    # An UNBOUND certificate never authenticates: the store refuses it with
+    # `:unassigned` (see ProxyClientCertStore.evaluate/1).
     belongs_to :proxy_user, ReactiveProxy.Accounts.ProxyUser do
       domain ReactiveProxy.Accounts
-      allow_nil? false
+      allow_nil? true
       attribute_writable? true
       public? true
     end

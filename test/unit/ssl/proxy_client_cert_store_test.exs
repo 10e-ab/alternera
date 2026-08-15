@@ -301,17 +301,21 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStoreTest do
       assert {:error, :unknown} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
     end
 
-    test "destroying the bound proxy user stops the cert matching", ctx do
-      register!(ctx)
+    test "destroying the bound proxy user unbinds the cert and stops it matching", ctx do
+      cert = register!(ctx)
       assert {:ok, _} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
 
       :ok = Ash.destroy(ctx.proxy_user, authorize?: false, tenant: ctx.tenant.id)
 
-      # Whether the registration is cascaded away (:unknown) or the entry is
-      # refreshed with a dead user (:user_inactive), the handshake outcome is
-      # the contract: this cert must no longer authenticate.
-      assert {:error, reason} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
-      assert reason in [:unknown, :user_inactive]
+      # The registration SURVIVES the user's deletion (on_delete: :nilify) —
+      # certificates are independent objects that can be re-bound to another
+      # proxy user — but an unbound one authenticates as nobody.
+      assert {:error, :unassigned} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
+
+      assert {:ok, reloaded} =
+               Ash.get(ProxyClientCertificate, cert.id, authorize?: false, tenant: ctx.tenant.id)
+
+      assert reloaded.proxy_user_id == nil
     end
   end
 

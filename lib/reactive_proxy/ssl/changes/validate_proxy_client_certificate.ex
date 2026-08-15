@@ -19,10 +19,12 @@ defmodule ReactiveProxy.SSL.Changes.ValidateProxyClientCertificate do
     3. not already expired (else `certificate_expired`). A not-yet-valid
        certificate is deliberately ALLOWED here — only the store refuses it
        at match time (data-model.md §4) — so `notBefore` is not checked.
-    4. `proxy_user_id` resolves to a `ProxyUser` in the SAME tenant as this
-       changeset (else `proxy_user_not_found` — identical error for
-       "does not exist" and "belongs to another tenant", so the API cannot
-       be used to probe other tenants' proxy-user ids)
+    4. `proxy_user_id`, WHEN GIVEN, resolves to a `ProxyUser` in the SAME
+       tenant as this changeset (else `proxy_user_not_found` — identical
+       error for "does not exist" and "belongs to another tenant", so the
+       API cannot be used to probe other tenants' proxy-user ids). Omitting
+       it is allowed: certificates are registered before the user that will
+       present them exists, and are bound afterwards.
     5. the derived fingerprint is not already registered, in ANY tenant
        (else `fingerprint_already_registered` — a friendly pre-check; the
        global `unique_fingerprint` identity is the race backstop)
@@ -108,7 +110,10 @@ defmodule ReactiveProxy.SSL.Changes.ValidateProxyClientCertificate do
   defp parse_leaf(cert_pem) when is_binary(cert_pem), do: Validation.parse_leaf(cert_pem)
   defp parse_leaf(_other), do: {:error, :pem_required}
 
-  defp ensure_proxy_user(nil, _tenant_id), do: {:error, :proxy_user_not_found}
+  # Unbound is legitimate: certificates are registered before the proxy user
+  # that will use them exists (see the resource's :proxy_user relationship).
+  # The store refuses an unbound certificate at handshake time.
+  defp ensure_proxy_user(nil, _tenant_id), do: :ok
 
   defp ensure_proxy_user(proxy_user_id, tenant_id) do
     case Ash.get(ProxyUser, proxy_user_id, tenant: tenant_id, authorize?: false) do
