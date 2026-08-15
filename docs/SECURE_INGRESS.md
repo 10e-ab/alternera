@@ -200,13 +200,37 @@ certificate-authenticated. The monitor's connection details show a
 certificates (<30 days) produce notifications linking to the Proxy Users
 tab (Access Certificates section).
 
+## HTTPS interception inside the TLS leg
+
+A CONNECT arriving inside the TLS leg is intercepted under **exactly the same
+conditions as on the plain port** — there is no separate switch for it. In
+practice that means the tunnel is intercepted when the tenant has an active
+CA and the target host is not in `ignored_hosts` (or, in `record_selected`
+mode, is in `recorded_hosts`). The decrypted requests are then recorded,
+matched against rules and mocks, and attributed to the connection's
+`inbound_connections` row exactly like plain-leg HTTPS traffic.
+
+Two things follow from that, and both matter operationally:
+
+- **The client must trust your tenant CA**, exactly as on the plain port. A
+  client that pins certificates, or has not installed the CA, will fail its
+  inner handshake — and the proxy closes that tunnel rather than quietly
+  relaying it onward. A silent downgrade to passthrough would hand an
+  unverified origin a connection you asked to inspect, so it is not offered.
+- **Where interception is not configured, the tunnel passes through blind**
+  and only the connection is recorded, not the individual requests. Add the
+  host to `ignored_hosts` when you want that deliberately — for pinned
+  clients, for example.
+
+Terminating the inner TLS requires a server-side handshake over an
+`:sslsocket`, which OTP's `ssl` will not drive directly. It runs instead on a
+custom `cb_info` transport (`SecureIngress.TlsInTls`) that lets the outer
+socket stand in as the inner handshake's transport, so no loopback socket,
+extra file descriptors or kernel buffering are involved per intercepted
+tunnel.
+
 ## Limitations
 
-- **CONNECT inside the TLS leg is passthrough-only.** MITM interception
-  there would require a server-side TLS handshake over an `:sslsocket`
-  (TLS-in-TLS), which OTP's ssl cannot drive; the tunnel inherits the
-  connection's cert identity and relays blindly. Plain absolute-form
-  requests through the TLS leg are fully intercepted as usual.
 - **No TLS 1.3 session tickets** on the proxy port (OTP limitation for
   TCP→SSL upgrades); TLS 1.2 session reuse works.
 - **No HTTP/2 on the proxy leg itself** (tunneled/absolute-form traffic to

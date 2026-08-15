@@ -306,7 +306,15 @@ defmodule ReactiveProxy.Proxy.Connect do
     end
   end
 
-  defp should_intercept_connect?(tenant_id, host, auth_info) do
+  @doc """
+  Whether a CONNECT to `host` should be intercepted (MITM) or tunneled blind.
+
+  Public because the secure ingress (feature 029 Amendment 5) must make the
+  SAME decision for CONNECTs arriving inside its TLS leg — the interception
+  policy is a tenant/host property, never a property of which leg the request
+  came in on.
+  """
+  def should_intercept_connect?(tenant_id, host, auth_info) do
     cond do
       # Internal traffic — host-bound probes, token fetches, and replay-via-proxy
       # — is ALWAYS intercepted, regardless of the tenant's ignored_hosts /
@@ -742,6 +750,62 @@ defmodule ReactiveProxy.Proxy.Connect do
 
   defp passthrough_reason(:no_active_ca), do: :no_active_ca
   defp passthrough_reason(_reason), do: :certificate_generation_failed
+
+  @doc """
+  Mint (or fetch from cache) the MITM leaf for `host` under `tenant_id`.
+
+  Returns `{:ok, cert_file, key_file}` or `{:error, reason}` — `:no_active_ca`
+  being the ordinary "tenant has installed no CA" case rather than a fault.
+  Shared with the secure ingress so both legs forge from the same tenant CA
+  and honour the same cache.
+  """
+  @spec mitm_certificate_for(String.t(), String.t() | nil) ::
+          {:ok, String.t(), String.t()} | {:error, term()}
+  def mitm_certificate_for(host, tenant_id) do
+    host
+    |> CertificateManager.get_certificate_for_domain(tenant_id)
+    |> normalize_certificate_result()
+  end
+
+  @doc """
+  ALPN protocols to advertise on a MITM leg for `tenant_id` (inbound ∩
+  outbound-serviceable), or `nil` to negotiate none.
+  """
+  @spec mitm_alpn_protocols(String.t() | nil) :: [String.t()] | nil
+  def mitm_alpn_protocols(tenant_id), do: get_alpn_protocols(tenant_id)
+
+  @doc """
+  Hand an already-decrypted MITM stream to the HTTPS request loop.
+
+  Entry point for the secure ingress (feature 029 Amendment 5). That leg
+  terminates the inner TLS itself — via `SecureIngress.TlsInTls`, because its
+  transport is an `:sslsocket` rather than a TCP port — and then joins the
+  ordinary intercepted-CONNECT path here, so rules, mocks, spies and
+  recording behave identically on both legs.
+
+  Unlike `perform_ssl_handshake/9` this records NO inbound connection row: a
+  TLS-leg connection already has one, and `auth_info.inbound_connection_id`
+  carries it so exchanges attach to the right connection.
+  """
+  @spec dispatch_intercepted_stream(
+          :ssl.sslsocket(),
+          String.t(),
+          non_neg_integer(),
+          String.t() | nil,
+          String.t() | nil,
+          map()
+        ) :: any()
+  def dispatch_intercepted_stream(ssl_socket, host, port, client_ip, user_id, auth_info) do
+    update_connection_type(:https)
+    set_connection_shutdown_target({:sync_socket, ssl_socket, :ssl})
+    :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
+
+    handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info, %{
+      request_count: 0,
+      bytes_sent: 0,
+      bytes_received: 0
+    })
+  end
 
   # Normalize certificate format to always return {cert_file, key_file}
   defp normalize_certificate_result({:ok, cert_file, key_file}), do: {:ok, cert_file, key_file}

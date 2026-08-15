@@ -16,12 +16,15 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   post-handshake, logged, recorded to `certificate_errors` when a tenant is
   attributable, and counted in telemetry.
 
-  Known platform limitation (documented in docs/SECURE_INGRESS.md): CONNECT
-  inside the TLS leg is served as a blind passthrough tunnel — MITM
-  interception would require a server-side TLS handshake OVER an
-  `:sslsocket` (TLS-in-TLS), which OTP's ssl cannot drive without a manual
-  record pump. Interception on this leg is deferred; plain absolute-form
-  requests are fully intercepted as usual.
+  CONNECT inside the TLS leg is intercepted under exactly the conditions the
+  plain leg uses (Amendment 5, FR-019) — there is no TLS-leg-specific
+  interception policy. Terminating the inner TLS needs a server-side
+  handshake OVER an `:sslsocket`, which `:ssl` will not drive directly; the
+  handshake therefore runs on a custom `cb_info` transport
+  (`SecureIngress.TlsInTls`) that makes the outer socket masquerade as the
+  inner one. Where the tenant is not configured for interception, or has no
+  CA to forge with, the tunnel stays a blind passthrough — the fallback is
+  always passthrough, never a silent TLS strip.
   """
 
   require Logger
@@ -34,6 +37,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ProxyHelpers
+  alias ReactiveProxy.Proxy.SecureIngress.TlsInTls
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner
   alias ReactiveProxy.SSL.ProxyClientCertStore
@@ -43,6 +47,10 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   @handshake_timeout_ms 2_000
   @connect_head_cap_bytes 16_384
   @dial_timeout_ms 30_000
+  # Bounded so a client that opens a tunnel and then stalls cannot hold the
+  # handler (and its tenant connection slot) indefinitely. Matches the plain
+  # leg's MITM handshake budget.
+  @inner_handshake_timeout_ms 2_000
   @default_connect_port 443
   @expiry_warning_days 30
 
@@ -516,9 +524,13 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
            authorize_connect(headers, client_ip, pre_auth, ssl_socket),
          :ok <- claim_tunnel_slot(tenant_id, ssl_socket, client_ip),
          :ok <- validate_tunnel_target(host, port, ssl_socket, client_ip) do
+      inbound_id = record_or_stamp_inbound(inbound, tenant_id, auth_stamp)
+
       dial_and_relay(ssl_socket, host, port, leftover, %{
         tenant_id: tenant_id,
-        inbound_id: record_or_stamp_inbound(inbound, tenant_id, auth_stamp)
+        inbound_id: inbound_id,
+        client_ip: client_ip,
+        auth_info: connect_auth_info(pre_auth, auth_stamp, client_ip, tenant_id, inbound_id)
       })
     else
       # authorize_connect and the error paths below have already answered
@@ -775,7 +787,146 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     {:error, :unauthenticated}
   end
 
+  # The dispatch-shaped auth_info the streaming codecs expect, built from
+  # whichever identity established this tunnel. Mirrors
+  # `HttpProxyServer.dispatch_cert_authenticated/6` for the cert case so an
+  # intercepted request on the TLS leg carries the same rule/mock/spy versions
+  # as one on the streaming path.
+  defp connect_auth_info(%{entry: entry}, _auth_stamp, client_ip, _tenant_id, inbound_id) do
+    %{
+      method: cert_method_atom(entry),
+      ip: client_ip,
+      tenant_id: entry.tenant_id,
+      display_name: entry.display_name,
+      proxy_user_id: entry.proxy_user_id,
+      rule_version: entry.rule_version,
+      mock_version: entry.mock_version,
+      spy_version: entry.spy_version,
+      inbound_connection_id: inbound_id
+    }
+  end
+
+  # Credential-authenticated (no client cert): reuse the Authenticator's own
+  # auth_info, which already carries the versions and tenant.
+  defp connect_auth_info(nil, %{auth_info: auth_info}, client_ip, _tenant_id, inbound_id)
+       when is_map(auth_info) do
+    auth_info
+    |> Map.put(:ip, client_ip)
+    |> Map.put(:inbound_connection_id, inbound_id)
+  end
+
+  defp connect_auth_info(_pre_auth, _auth_stamp, client_ip, tenant_id, inbound_id) do
+    %{ip: client_ip, tenant_id: tenant_id, inbound_connection_id: inbound_id}
+  end
+
+  # AMENDMENT 5 (FR-019, LB §7): a CONNECT inside the TLS leg is intercepted
+  # under exactly the plain leg's conditions, so https:// traffic here is
+  # recorded per-request rather than only at connection level. Where the
+  # tenant is not configured for interception, or no CA is available to forge
+  # with, the tunnel stays blind passthrough — never a silent TLS strip.
+  #
+  # The SSRF allowlist and the tenant connection quota have already run in
+  # `handle_connect_over_tls/5`; nothing below may precede them.
   defp dial_and_relay(ssl_socket, host, port, leftover, ctx) do
+    case interception_certificate(ctx, host) do
+      {:ok, cert_file, key_file} ->
+        intercept_and_dispatch(ssl_socket, host, port, leftover, ctx, cert_file, key_file)
+
+      :passthrough ->
+        passthrough_relay(ssl_socket, host, port, leftover, ctx)
+    end
+  end
+
+  defp interception_certificate(ctx, host) do
+    if Connect.should_intercept_connect?(ctx.tenant_id, host, ctx.auth_info) do
+      case Connect.mitm_certificate_for(host, ctx.tenant_id) do
+        {:ok, cert_file, key_file} ->
+          {:ok, cert_file, key_file}
+
+        {:error, :no_active_ca} ->
+          # Configured behavior, not a fault: the tenant has installed no CA,
+          # so there is nothing to forge with.
+          Logger.info(
+            "[SecureIngress] tenant has no active CA for #{host} — CONNECT over TLS " <>
+              "passes through unintercepted"
+          )
+
+          :passthrough
+
+        {:error, reason} ->
+          Logger.error(
+            "[SecureIngress] could not mint a MITM certificate for #{host}: " <>
+              "#{inspect(reason)} — falling back to passthrough"
+          )
+
+          :passthrough
+      end
+    else
+      :passthrough
+    end
+  end
+
+  # Terminate the inner TLS over the outer `:sslsocket` (no loopback socket —
+  # see `SecureIngress.TlsInTls`) and hand the decrypted stream to the shared
+  # intercepted-CONNECT path.
+  defp intercept_and_dispatch(ssl_socket, host, port, leftover, ctx, cert_file, key_file) do
+    _ = :ssl.send(ssl_socket, "HTTP/1.1 200 Connection Established\r\n\r\n")
+
+    case TlsInTls.handshake(
+           ssl_socket,
+           inner_tls_options(ctx.tenant_id, cert_file, key_file),
+           leftover,
+           @inner_handshake_timeout_ms
+         ) do
+      {:ok, inner, _proxy} ->
+        Connect.dispatch_intercepted_stream(
+          inner,
+          host,
+          port,
+          ctx.client_ip,
+          Map.get(ctx.auth_info || %{}, :proxy_user_id),
+          ctx.auth_info
+        )
+
+        :handled
+
+      {:error, reason} ->
+        # Deliberately NOT a passthrough fallback: the client has already been
+        # told the tunnel is established and has begun a TLS handshake with
+        # us. Relaying its bytes onward now would hand an unverified origin a
+        # connection the tenant asked us to inspect.
+        Logger.warning(
+          "[SecureIngress] inner MITM handshake with the client failed for " <>
+            "#{host}:#{port}: #{inspect(reason)} — closing the tunnel"
+        )
+
+        :ssl.close(ssl_socket)
+        :handled
+    end
+  end
+
+  defp inner_tls_options(tenant_id, cert_file, key_file) do
+    base = [
+      certfile: cert_file,
+      keyfile: key_file,
+      verify: :verify_none,
+      fail_if_no_peer_cert: false,
+      mode: :binary,
+      active: false,
+      packet: :raw,
+      versions: [:"tlsv1.3", :"tlsv1.2"],
+      reuse_sessions: true,
+      # TLS 1.3 session tickets need a listen socket; there is none here.
+      session_tickets: :disabled
+    ]
+
+    case Connect.mitm_alpn_protocols(tenant_id) do
+      nil -> base
+      protocols -> [{:alpn_preferred_protocols, protocols} | base]
+    end
+  end
+
+  defp passthrough_relay(ssl_socket, host, port, leftover, ctx) do
     case :gen_tcp.connect(
            String.to_charlist(host),
            port,
