@@ -207,6 +207,83 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
     end
   end
 
+  describe "cleartext inside an intercepted tunnel (plain-leg parity)" do
+    # An intercepted tunnel does not have to carry TLS: `ws://` and plain
+    # `http://` through a CONNECT open with a request head. Driving the inner
+    # TLS handshake at those answered the client's `GET` with a fatal
+    # `unexpected_message` alert relayed as tunnel payload — every `ws://`
+    # connection through the secure ingress failed this way, while `wss://`
+    # worked. The plain leg has always sniffed the first byte
+    # (`Connect.detect_and_handle_protocol/10`); these cover the same branch
+    # on the TLS leg.
+    test "a plain HTTP request inside the tunnel is served, not answered with a TLS alert", ctx do
+      origin = start_plain_origin!()
+
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
+
+      assert connect!(sock, origin.port) =~ "HTTP/1.1 200"
+
+      path = "/cleartext-tunnel-#{System.unique_integer([:positive])}"
+
+      :ok =
+        :ssl.send(
+          sock,
+          "GET #{path} HTTP/1.1\r\nHost: 127.0.0.1:#{origin.port}\r\nConnection: close\r\n\r\n"
+        )
+
+      response = tunnel_response(sock)
+
+      refute match?(<<0x15, 0x03, _::binary>>, response),
+             "the proxy answered cleartext in the tunnel with a TLS alert record " <>
+               "(#{inspect(response, binaries: :as_binaries, limit: 8)}) — it drove an " <>
+               "inner TLS handshake at a request head"
+
+      assert response =~ "HTTP/1.1 200",
+             "expected the origin's response, got: #{inspect(response)}"
+
+      assert response =~ "cleartext-origin"
+
+      assert :counters.get(origin.hits, 1) == 1,
+             "the request must reach the origin in the clear"
+
+      :ssl.close(sock)
+    end
+
+    test "a cleartext request inside the tunnel is recorded like any other exchange", ctx do
+      origin = start_plain_origin!()
+
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
+
+      assert connect!(sock, origin.port) =~ "HTTP/1.1 200"
+
+      path = "/cleartext-recorded-#{System.unique_integer([:positive])}"
+
+      :ok =
+        :ssl.send(
+          sock,
+          "GET #{path} HTTP/1.1\r\nHost: 127.0.0.1:#{origin.port}\r\nConnection: close\r\n\r\n"
+        )
+
+      _ = tunnel_response(sock)
+
+      assert_eventually(
+        fn ->
+          assert [[inbound_id] | _] = exchange_rows(ctx.tenant.id, path, "inbound_connection_id"),
+                 "cleartext through an intercepted tunnel must be recorded per-request — " <>
+                   "it rides the same streaming path as any other H1 request"
+
+          refute is_nil(inbound_id),
+                 "the exchange must be tied to the TLS connection's inbound_connections row"
+        end,
+        timeout: 10_000
+      )
+
+      :ssl.close(sock)
+    end
+  end
+
   ## ── tunnel + inner-TLS client (loopback pump, spike technique) ──────────
 
   # Establish a CONNECT tunnel through the TLS leg and complete an inner TLS
@@ -314,6 +391,72 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
       {:error, :timeout} -> false
       {:ok, _alert_or_bytes} -> match?({:error, :closed}, :ssl.recv(sock, 0, 5_000))
       {:error, _other} -> true
+    end
+  end
+
+  ## ── cleartext origin + tunnel reader ────────────────────────────────────
+
+  # Read the tunnel until the peer closes (the request says
+  # `Connection: close`), so a response split across records is never
+  # asserted against half-read. A TLS alert arrives as one short record and
+  # falls out of the same loop.
+  defp tunnel_response(sock, acc \\ <<>>) do
+    case :ssl.recv(sock, 0, 5_000) do
+      {:ok, bytes} -> tunnel_response(sock, acc <> bytes)
+      {:error, _closed_or_timeout} -> acc
+    end
+  end
+
+  # A cleartext HTTP/1.1 origin — the `ws://`-shaped case the TLS leg used to
+  # answer with an alert. Deliberately raw rather than a TLS fixture: the
+  # point is that nothing on this hop speaks TLS.
+  defp start_plain_origin! do
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
+    {:ok, port} = :inet.port(listener)
+    hits = :counters.new(1, [])
+
+    spawn(fn -> plain_origin_accept_loop(listener, hits) end)
+    on_exit(fn -> :gen_tcp.close(listener) end)
+
+    %{port: port, hits: hits}
+  end
+
+  defp plain_origin_accept_loop(listener, hits) do
+    case :gen_tcp.accept(listener) do
+      {:ok, sock} ->
+        handler = spawn(fn -> plain_origin_serve(sock, hits) end)
+
+        case :gen_tcp.controlling_process(sock, handler) do
+          :ok -> :ok
+          {:error, _} -> :gen_tcp.close(sock)
+        end
+
+        plain_origin_accept_loop(listener, hits)
+
+      {:error, _closed} ->
+        :ok
+    end
+  end
+
+  defp plain_origin_serve(sock, hits) do
+    case :gen_tcp.recv(sock, 0, 5_000) do
+      {:ok, _head} ->
+        :counters.add(hits, 1, 1)
+        body = "cleartext-origin"
+
+        _ =
+          :gen_tcp.send(
+            sock,
+            "HTTP/1.1 200 OK\r\nContent-Length: #{byte_size(body)}\r\n" <>
+              "Connection: close\r\n\r\n" <> body
+          )
+
+        :gen_tcp.close(sock)
+
+      {:error, _} ->
+        :gen_tcp.close(sock)
     end
   end
 

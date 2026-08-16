@@ -25,6 +25,12 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   inner one. Where the tenant is not configured for interception, or has no
   CA to forge with, the tunnel stays a blind passthrough — the fallback is
   always passthrough, never a silent TLS strip.
+
+  An intercepted tunnel need not carry TLS at all: `ws://` and plain
+  `http://` through a CONNECT open with a request head, so the tunnel's
+  first bytes are classified before anything is driven at them (the plain
+  leg's `Connect.detect_and_handle_protocol/10` branch), and cleartext is
+  handed straight to the H1 front door.
   """
 
   require Logger
@@ -52,6 +58,15 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   # handler (and its tenant connection slot) indefinitely. Matches the plain
   # leg's MITM handshake budget.
   @inner_handshake_timeout_ms 2_000
+  # Budget for classifying an intercepted tunnel's opening bytes when the
+  # client did not pipeline them behind the CONNECT head. Matches the inner
+  # handshake's budget: the alternative is a client that opens a tunnel and
+  # says nothing holding the handler for the full idle timeout.
+  @tunnel_first_byte_timeout_ms 2_000
+  # The methods the plain leg accepts as "this tunnel is cleartext HTTP"
+  # (Connect.detect_and_handle_protocol/10) — G/P/D/H/O/C/T covers every
+  # standard method's first letter, including the WebSocket upgrade's GET.
+  @http_method_first_bytes [?G, ?P, ?D, ?H, ?O, ?C, ?T]
   @default_connect_port 443
   @expiry_warning_days 30
 
@@ -562,11 +577,11 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     ArgumentError -> nil
   end
 
-  ## ── CONNECT over the TLS leg (passthrough tunnel) ──────────────────
+  ## ── CONNECT over the TLS leg (intercept or passthrough) ────────────
 
   @doc """
-  Serve a CONNECT request that arrived INSIDE the TLS leg as a blind
-  passthrough tunnel (see moduledoc for why MITM cannot run here).
+  Serve a CONNECT request that arrived INSIDE the TLS leg: intercepted where
+  the tenant is configured for it, blind passthrough otherwise.
 
   `head_data` is what has been read so far (starts with `"CONNECT "`);
   the rest of the head is read from the TLS socket (bounded). `pre_auth`
@@ -580,10 +595,18 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   inserted here once auth names the tenant; a recorded-but-unattributed row
   (auth_match :all with :password) is stamped once the credentials pass.
 
+  `plain_dispatch` is the front door's H1 entry point, passed in as a
+  closure for the same reason `Connect` gets `h1_dispatch` — it keeps this
+  module out of a cycle with `HttpProxyServer`. It is called with
+  `(ssl_socket, initial_data, dispatch_ctx)` when the intercepted tunnel
+  turns out to carry PLAIN HTTP rather than TLS (see
+  `detect_tunnel_protocol/2`).
+
   Owns the socket: always closes (or hands it to the relay which closes).
   Returns `:handled`.
   """
-  def handle_connect_over_tls(ssl_socket, head_data, client_ip, pre_auth, inbound) do
+  def handle_connect_over_tls(ssl_socket, head_data, client_ip, pre_auth, inbound, plain_dispatch)
+      when is_function(plain_dispatch, 3) do
     with {:ok, head, leftover} <- read_connect_head(ssl_socket, head_data),
          {:ok, host, port, headers} <- parse_connect_head(head),
          {:ok, tenant_id, auth_stamp} <-
@@ -596,7 +619,8 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         tenant_id: tenant_id,
         inbound_id: inbound_id,
         client_ip: client_ip,
-        auth_info: connect_auth_info(pre_auth, auth_stamp, client_ip, tenant_id, inbound_id)
+        auth_info: connect_auth_info(pre_auth, auth_stamp, client_ip, tenant_id, inbound_id),
+        plain_dispatch: plain_dispatch
       })
     else
       # authorize_connect and the error paths below have already answered
@@ -932,12 +956,101 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     end
   end
 
-  # Terminate the inner TLS over the outer `:sslsocket` (no loopback socket —
-  # see `SecureIngress.TlsInTls`) and hand the decrypted stream to the shared
-  # intercepted-CONNECT path.
+  # An intercepted tunnel does NOT have to carry TLS. `ws://` (and plain
+  # `http://` through a CONNECT) puts an HTTP request head on the wire, and
+  # driving the inner TLS handshake at it answers the client's `GET` with a
+  # fatal `unexpected_message` alert ({unsupported_record_type, 71} — the "G")
+  # relayed back as tunnel payload, which is not a diagnosable error for
+  # anyone. The plain leg has always sniffed the first byte before choosing
+  # (`Connect.detect_and_handle_protocol/10`); this is the same branch, with
+  # the same fallback — an unrecognised opening is still treated as TLS.
   defp intercept_and_dispatch(ssl_socket, host, port, leftover, ctx, cert_file, key_file) do
     _ = :ssl.send(ssl_socket, "HTTP/1.1 200 Connection Established\r\n\r\n")
 
+    case detect_tunnel_protocol(ssl_socket, leftover) do
+      {:ok, :tls, buffered} ->
+        mitm_inner_tls(ssl_socket, host, port, buffered, ctx, cert_file, key_file)
+
+      {:ok, :plain_http, buffered} ->
+        dispatch_tunnel_plaintext(ssl_socket, host, port, buffered, ctx)
+
+      {:error, reason} ->
+        Logger.warning(
+          "[SecureIngress] no data on the intercepted tunnel to #{host}:#{port}: " <>
+            "#{inspect(reason)} — closing"
+        )
+
+        :ssl.close(ssl_socket)
+        :handled
+    end
+  end
+
+  # The tunnel's opening bytes decide. `leftover` is whatever the CONNECT
+  # head read consumed past the head — non-empty when the client pipelined,
+  # in which case the classification costs no round trip. Everything read
+  # here is handed on intact: `:ssl` has no `unrecv/2`, so the bytes travel
+  # as the buffer both branches already accept.
+  defp detect_tunnel_protocol(ssl_socket, leftover) do
+    case tunnel_opening_bytes(ssl_socket, leftover) do
+      {:ok, <<0x16, _::binary>> = buffered} ->
+        {:ok, :tls, buffered}
+
+      {:ok, <<first, _::binary>> = buffered} when first in @http_method_first_bytes ->
+        {:ok, :plain_http, buffered}
+
+      {:ok, <<first, _::binary>> = buffered} ->
+        # Same "default to SSL" fallback as the plain leg: an unknown opening
+        # is far more likely a TLS record we failed to recognise than a new
+        # cleartext protocol, and guessing plaintext would strip nothing but
+        # would misparse the ClientHello as a request line.
+        Logger.warning(
+          "[SecureIngress] unknown tunnel protocol (0x#{Integer.to_string(first, 16)}) — trying TLS"
+        )
+
+        {:ok, :tls, buffered}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp tunnel_opening_bytes(_ssl_socket, leftover) when leftover != "", do: {:ok, leftover}
+
+  defp tunnel_opening_bytes(ssl_socket, _leftover) do
+    :ssl.setopts(ssl_socket, [{:packet, :raw}, {:active, false}])
+    :ssl.recv(ssl_socket, 0, @tunnel_first_byte_timeout_ms)
+  end
+
+  # Plain HTTP (or a WebSocket upgrade) inside the tunnel. The stream is
+  # already decrypted — the OUTER `:sslsocket` carries it verbatim — so the
+  # front door's H1 entry point takes it as-is, with the tunnel's
+  # already-resolved auth, and no inner TLS anywhere.
+  #
+  # Like the plain leg, the request's own target (origin-form + `Host`)
+  # decides the upstream, not the CONNECT authority: the forwarder resolves
+  # it exactly as it would for a request sent without a tunnel at all.
+  defp dispatch_tunnel_plaintext(ssl_socket, host, port, buffered, ctx) do
+    Logger.debug(
+      "[SecureIngress] plain HTTP inside the tunnel to #{host}:#{port} — dispatching " <>
+        "to the H1 front door (no inner TLS)"
+    )
+
+    auth_info = ctx.auth_info || %{}
+
+    ctx.plain_dispatch.(ssl_socket, buffered, %{
+      tenant_id: ctx.tenant_id,
+      user_id: Map.get(auth_info, :proxy_user_id),
+      auth_info: auth_info,
+      client_ip: ctx.client_ip
+    })
+
+    :handled
+  end
+
+  # Terminate the inner TLS over the outer `:sslsocket` (no loopback socket —
+  # see `SecureIngress.TlsInTls`) and hand the decrypted stream to the shared
+  # intercepted-CONNECT path.
+  defp mitm_inner_tls(ssl_socket, host, port, leftover, ctx, cert_file, key_file) do
     case TlsInTls.handshake(
            ssl_socket,
            inner_tls_options(ctx.tenant_id, cert_file, key_file),

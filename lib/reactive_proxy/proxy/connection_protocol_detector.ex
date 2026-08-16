@@ -170,11 +170,15 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
   Validates and consumes the complete HTTP/2 preface.
   The initial data buffer should contain at least the start of the preface.
 
+  `transport` is `:gen_tcp` (default) or `:ssl` — the preface also arrives
+  decrypted on the secure ingress's TLS leg (feature 029), where the socket
+  is an `:sslsocket` and only the top-up read differs.
+
   Returns:
     - {:ok, remaining_data} - Preface valid, returns any extra data after preface
     - {:error, :invalid_preface} - Not a valid HTTP/2 preface
   """
-  def validate_http2_preface(socket, initial_data) do
+  def validate_http2_preface(socket, initial_data, transport \\ :gen_tcp) do
     if String.starts_with?(initial_data, @http2_preface) do
       # We have at least the start of the preface
       if byte_size(initial_data) >= @http2_preface_length do
@@ -197,7 +201,7 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
         # Need to read more to get the full preface
         bytes_needed = @http2_preface_length - byte_size(initial_data)
 
-        case :gen_tcp.recv(socket, bytes_needed, 5000) do
+        case preface_recv(socket, transport, bytes_needed) do
           {:ok, more_data} ->
             full_preface = initial_data <> more_data
 
@@ -215,6 +219,12 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
       {:error, :invalid_preface}
     end
   end
+
+  defp preface_recv(socket, :gen_tcp, bytes_needed),
+    do: :gen_tcp.recv(socket, bytes_needed, 5000)
+
+  defp preface_recv(socket, :ssl, bytes_needed),
+    do: :ssl.recv(socket, bytes_needed, 5000)
 
   @doc """
   Checks if the given binary data looks like an HTTP/2 frame.
