@@ -53,6 +53,10 @@ defmodule ReactiveProxy.SystemTest.SecureForwardProxyTest do
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   @bind_ip {127, 0, 0, 3}
 
+  # Name prefix carried by every access cert this file registers, and the only
+  # thing cleanup is allowed to delete — see delete_suite_access_certs/1.
+  @suite_cert_prefix "sys-"
+
   setup_all do
     # §9 runs CertificateExpiryChecker.perform/1 IN THIS runner process;
     # the checker's DateTime math consults the configured Tzdata database,
@@ -82,7 +86,7 @@ defmodule ReactiveProxy.SystemTest.SecureForwardProxyTest do
     tenant = SystemTestHelper.get_system_test_tenant()
     api_key = SystemTestHelper.get_system_test_api_key()
 
-    on_exit(fn -> delete_all_access_certs(api_key) end)
+    on_exit(fn -> delete_suite_access_certs(api_key) end)
 
     %{tenant: tenant, api_key: api_key, fx: fx}
   end
@@ -135,7 +139,7 @@ defmodule ReactiveProxy.SystemTest.SecureForwardProxyTest do
       mcp_call(
         "create_proxy_client_cert",
         %{
-          name: "sys-access-#{System.unique_integer([:positive])}",
+          name: "#{@suite_cert_prefix}access-#{System.unique_integer([:positive])}",
           cert_pem: cert_pem,
           proxy_user_id: proxy_user_id
         },
@@ -144,12 +148,22 @@ defmodule ReactiveProxy.SystemTest.SecureForwardProxyTest do
     )
   end
 
-  defp delete_all_access_certs(api_key) do
+  # Every cert this file registers is named with the @suite_cert_prefix
+  # ("sys-access-…" from register_cert!/3, "sys-expiring" from the §9 generate
+  # step). Cleanup deletes ONLY those: the tenant also holds long-lived access
+  # certs that belong to nobody here — the secure-relay instances register one
+  # per tenant — and a blanket delete revokes them mid-suite, after which every
+  # later request through a relay is refused at the handshake and the rest of
+  # the run collapses. Matching on the prefix (rather than tracking ids) still
+  # sweeps up certs left behind by a run that crashed before its on_exit.
+  defp delete_suite_access_certs(api_key) do
     case mcp_call("list_proxy_client_certs", %{}, api_key) do
       %{status: 200, body: %{"result" => %{"content" => [%{"text" => text} | _]} = result}} ->
         unless result["isError"] == true do
-          for cert <- Jason.decode!(text)["proxy_client_certificates"] || [] do
-            mcp_call("delete_proxy_client_cert", %{certificate_id: cert["id"]}, api_key)
+          for %{"id" => id, "name" => name} <-
+                Jason.decode!(text)["proxy_client_certificates"] || [],
+              String.starts_with?(name, @suite_cert_prefix) do
+            mcp_call("delete_proxy_client_cert", %{certificate_id: id}, api_key)
           end
         end
 
@@ -569,7 +583,11 @@ defmodule ReactiveProxy.SystemTest.SecureForwardProxyTest do
       assert_mcp_success(
         mcp_call(
           "generate_proxy_client_cert",
-          %{name: "sys-expiring", proxy_user_id: user["id"], validity_days: 10},
+          %{
+            name: "#{@suite_cert_prefix}expiring",
+            proxy_user_id: user["id"],
+            validity_days: 10
+          },
           api_key
         )
       )
