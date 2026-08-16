@@ -21,7 +21,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.Streaming.{
     Forwarder,
     H1PoolForwarder,
-    Http1RequestParser,
     PathSelector
   }
 
@@ -503,7 +502,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       case claim_slot_for_identity(identity) do
         :ok ->
           inbound = record_tls_leg_inbound(ssl_socket, client_ip, accept)
-          read_first_tls_leg_data(ssl_socket, inbound, client_ip, identity)
+
+          read_first_tls_leg_data(
+            ssl_socket,
+            inbound,
+            client_ip,
+            identity,
+            Map.get(accept, :buffered, "")
+          )
 
         {:error, reason} ->
           Logger.warning(
@@ -521,6 +527,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp claim_slot_for_identity(%{entry: entry}) do
     case ConnectionAdmission.claim_tenant_slot(entry.tenant_id) do
+      :ok -> :ok
+      {:error, _reason} = error -> error
+    end
+  end
+
+  # Password-authenticated rpsr/1 channel (feature 030): the tenant is known
+  # at accept time, so the quota claim happens here exactly like the cert
+  # case.
+  defp claim_slot_for_identity(%{channel_auth: auth_info}) do
+    case ConnectionAdmission.claim_tenant_slot(auth_info.tenant_id) do
       :ok -> :ok
       {:error, _reason} = error -> error
     end
@@ -557,15 +573,32 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       nil ->
         {:pending, base_attrs}
 
-      %{fingerprint: fingerprint, entry: entry} ->
+      %{channel_auth: auth_info} = identity ->
+        # Password-authenticated rpsr/1 channel (feature 030, D8): tenant
+        # and user are known from the channel evaluation, so the row is born
+        # fully attributed — with the asserted client-ip when the preamble
+        # carried one (D7; only ever honored on authenticated channels).
+        ConnectionRecorder.record_inbound_open(
+          base_attrs
+          |> Map.put(:client_ip, Map.get(identity, :preamble_client_ip) || client_ip)
+          |> Map.put(:tenant_id, auth_info.tenant_id)
+          |> Map.put(:auth_method, ProxyHelpers.auth_method_to_string(auth_info.method))
+          |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
+        )
+
+      %{fingerprint: fingerprint, entry: entry} = identity ->
         # Under auth_match :all with :password the certificate alone has
         # NOT authenticated the connection — credentials are still owed on
         # the first request head. Leave the row unattributed until they
         # arrive (dispatch_cert_authenticated stamps it), so a connection
         # that 407s never leaves an audit row claiming it authenticated.
         # :ip extras were already enforced at handshake, so those are done.
+        # Feature 030: an rpsr/1 preamble that satisfied the :password
+        # extra (password_satisfied) leaves nothing owed — born attributed,
+        # with the asserted client-ip (D7/D8).
         {auth_method, user_attrs} =
-          if :password in SecureIngress.required_extras(entry) do
+          if :password in SecureIngress.required_extras(entry) and
+               not Map.get(identity, :password_satisfied, false) do
             {nil, %{}}
           else
             {ProxyHelpers.auth_method_to_string(SecureIngress.cert_method_atom(entry)),
@@ -577,6 +610,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         ConnectionRecorder.record_inbound_open(
           base_attrs
+          |> Map.put(:client_ip, Map.get(identity, :preamble_client_ip) || client_ip)
           |> Map.put(:tenant_id, entry.tenant_id)
           |> Map.put(:auth_method, auth_method)
           |> Map.put(:client_cert_fingerprint, fingerprint)
@@ -604,17 +638,24 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp read_first_tls_leg_data(ssl_socket, inbound, client_ip, identity) do
+  defp read_first_tls_leg_data(ssl_socket, inbound, client_ip, identity, buffered) do
     :ssl.setopts(ssl_socket, [{:packet, :raw}, {:active, false}])
     timeout = start_head_deadline()
 
-    case :ssl.recv(ssl_socket, 0, timeout) do
-      {:ok, data} ->
-        route_tls_leg_data(ssl_socket, data, inbound, client_ip, identity)
+    # Feature 030 (D2): on rpsr/1 connections the preamble parser may have
+    # over-read into the verbatim client stream — those bytes ARE the
+    # connection's first data, so no fresh recv may precede them.
+    if buffered != "" do
+      route_tls_leg_data(ssl_socket, buffered, inbound, client_ip, identity)
+    else
+      case :ssl.recv(ssl_socket, 0, timeout) do
+        {:ok, data} ->
+          route_tls_leg_data(ssl_socket, data, inbound, client_ip, identity)
 
-      {:error, reason} ->
-        Logger.debug("[SecureIngress] TLS-leg client sent no request: #{inspect(reason)}")
-        ProxyHelpers.close_connection(ssl_socket, tls_leg_inbound_id(inbound), :normal)
+        {:error, reason} ->
+          Logger.debug("[SecureIngress] TLS-leg client sent no request: #{inspect(reason)}")
+          ProxyHelpers.close_connection(ssl_socket, tls_leg_inbound_id(inbound), :normal)
+      end
     end
   end
 
@@ -705,12 +746,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # port: the TLS leg 407s unauthenticated H1 (`dispatch_tls_leg_streaming/5`),
   # so admitting unauthenticated H2 would be a hole in the ingress that only
   # exists because H2 has no 407.
-  defp tls_leg_h2c_identity(%{entry: entry}, client_ip) do
+  # Password-authenticated rpsr/1 channel (feature 030, D4): tenant and user
+  # are known and nothing is owed — `require_password_user_id` never arms.
+  # Direct h2c clients keep the 029 §8 mechanism below.
+  defp tls_leg_h2c_identity(%{channel_auth: auth_info}, _client_ip) do
+    {:ok, auth_info.tenant_id, auth_info, nil}
+  end
+
+  defp tls_leg_h2c_identity(%{entry: entry} = identity, client_ip) do
     method = SecureIngress.cert_method_atom(entry)
 
     auth_info = %{
       method: method,
-      ip: client_ip,
+      ip: Map.get(identity, :preamble_client_ip) || client_ip,
       tenant_id: entry.tenant_id,
       display_name: entry.display_name,
       proxy_user_id: entry.proxy_user_id,
@@ -725,7 +773,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # requirement rides into `Http2Handler`, which already decodes that frame
     # to find `:authority` and checks `proxy-authorization` in the same pass.
     # :ip extras were enforced at handshake (SecureIngress.tls_accept/3).
-    if :password in SecureIngress.required_extras(entry) do
+    # Feature 030: a preamble-satisfied :password (password_satisfied) leaves
+    # nothing owed, so the codec-side check never arms (D4).
+    if :password in SecureIngress.required_extras(entry) and
+         not Map.get(identity, :password_satisfied, false) do
       {:ok, entry.tenant_id, auth_info, entry.proxy_user_id}
     else
       {:ok, entry.tenant_id, auth_info, nil}
@@ -879,6 +930,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         ProxyHelpers.send_error_response(ssl_socket, 431, "Request Header Fields Too Large")
         ProxyHelpers.close_connection(ssl_socket, tls_leg_inbound_id(inbound), :normal)
 
+      {:error, :malformed_head} ->
+        # A head that can never parse is answered now, not at deadline
+        # (030 D15) — same class of rejection the forwarder produces.
+        ProxyHelpers.send_error_response(ssl_socket, 400, "Bad Request")
+        ProxyHelpers.close_connection(ssl_socket, tls_leg_inbound_id(inbound), :normal)
+
       :unauthenticated ->
         send_unauthenticated_streaming_response(ssl_socket, client_ip)
         ProxyHelpers.close_connection(ssl_socket, tls_leg_inbound_id(inbound), :normal)
@@ -921,17 +978,44 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp dispatch_tls_leg_streaming(ssl_socket, data, inbound_id, client_ip, %{entry: entry}) do
+  # Password-authenticated rpsr/1 channel (feature 030, D4): the connection
+  # arrived fully authenticated — dispatch with the connection-scoped
+  # auth_info, no per-request auth. The row was recorded at handshake.
+  defp dispatch_tls_leg_streaming(ssl_socket, data, inbound, client_ip, %{channel_auth: auth_info}) do
+    auth_info = Map.put(auth_info, :inbound_connection_id, tls_leg_inbound_id(inbound))
+
+    dispatch_authenticated_streaming(
+      ssl_socket,
+      data,
+      Map.get(auth_info, :ip) || client_ip,
+      auth_info.tenant_id,
+      auth_info.proxy_user_id,
+      auth_info,
+      %{proxy_leg_tls: true}
+    )
+  end
+
+  defp dispatch_tls_leg_streaming(
+         ssl_socket,
+         data,
+         inbound_id,
+         client_ip,
+         %{entry: entry} = identity
+       ) do
     # Unified auth model: the cert established the identity. Under
     # auth_match :all the non-cert methods are also owed — :ip was already
     # enforced at handshake (SecureIngress.tls_accept/3); the
-    # request-scoped :password member is enforced here on the head request.
+    # request-scoped :password member is enforced here on the head request,
+    # UNLESS the rpsr/1 channel preamble already satisfied it (feature 030,
+    # D4 — password_satisfied skips straight to the authenticated dispatch).
     method = SecureIngress.cert_method_atom(entry)
+    attributed_ip = Map.get(identity, :preamble_client_ip) || client_ip
 
-    if :password in SecureIngress.required_extras(entry) do
+    if :password in SecureIngress.required_extras(entry) and
+         not Map.get(identity, :password_satisfied, false) do
       tls_leg_require_password(ssl_socket, data, inbound_id, client_ip, entry, method)
     else
-      dispatch_cert_authenticated(ssl_socket, data, inbound_id, client_ip, entry, method)
+      dispatch_cert_authenticated(ssl_socket, data, inbound_id, attributed_ip, entry, method)
     end
   end
 
@@ -969,6 +1053,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         end
 
       :incomplete ->
+        # Genuinely incomplete only — a never-parseable head took the
+        # :malformed_head branch below instead of recursing here until the
+        # deadline with zero bytes to the client (030 D15 / defect 2).
         case read_more_request_head_ssl(ssl_socket, data) do
           {:ok, more} ->
             tls_leg_require_password(ssl_socket, more, inbound_id, client_ip, entry, method)
@@ -976,6 +1063,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           {:error, _} ->
             ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
         end
+
+      {:error, :malformed_head} ->
+        # The same rejection the other identity paths produce for these
+        # bytes, at the same speed — behavior parity, not a new shape.
+        ProxyHelpers.send_error_response(ssl_socket, 400, "Bad Request")
+        ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
 
       {:error, _reason} ->
         ProxyHelpers.send_error_response(ssl_socket, 431, "Request Header Fields Too Large")
@@ -1263,34 +1356,75 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   @doc false
   # Exposed for unit testing. Returns `{:ok, headers_map}` when the head is
-  # complete in `initial_data`, `:incomplete` when more bytes are needed, or
+  # complete in `initial_data`, `:incomplete` when more bytes are needed,
   # `{:error, :too_many_headers | :header_too_large}` when the head exceeds the
   # configured security limits (header-bomb protection — the streaming front
   # door's analog of the legacy `read_headers_acc` cap, restored so an oversized
-  # head is refused with 431 rather than parsed and auth-rejected). Header keys
-  # are downcased so callers can do `Map.get(headers, "proxy-authorization")`
-  # regardless of how the client cased the original header.
+  # head is refused with 431 rather than parsed and auth-rejected), or
+  # `{:error, :malformed_head}` when the bytes already violate the request
+  # grammar and can NEVER parse (feature 030 D15 — treating that as
+  # `:incomplete` made the password-check path sit silent for the whole head
+  # deadline while every other identity path answered 400 in milliseconds).
+  # Header keys are downcased so callers can do
+  # `Map.get(headers, "proxy-authorization")` regardless of how the client
+  # cased the original header.
   def peek_request_headers(initial_data) do
-    parser = Http1RequestParser.new()
+    if peek_malformed_first_line?(initial_data) do
+      {:error, :malformed_head}
+    else
+      case :binary.split(initial_data, "\r\n\r\n") do
+        [head, _rest] -> parse_peeked_head(head)
+        [_incomplete] -> :incomplete
+      end
+    end
+  end
 
-    case Http1RequestParser.feed(parser, initial_data) do
-      {:complete, %{headers: headers}, _rest} ->
-        max_count = get_security_config(:max_header_count, 100)
-        max_size = get_security_config(:max_header_size_bytes, 8192)
+  # Mirror of H1PoolForwarder.malformed_first_line?/1: a COMPLETE first line
+  # that does not carry an HTTP version token can never become a servable
+  # request, no matter how many more bytes arrive (an HTTP/0.9-shaped line
+  # is one the strict parser would otherwise wait on forever — 030 D15).
+  defp peek_malformed_first_line?(buffer) do
+    case :binary.match(buffer, "\r\n") do
+      :nomatch ->
+        false
 
-        cond do
-          length(headers) > max_count ->
-            {:error, :too_many_headers}
+      {pos, 2} ->
+        first_line = binary_part(buffer, 0, pos)
 
-          Enum.any?(headers, fn {k, v} -> byte_size(k) + byte_size(v) > max_size end) ->
-            {:error, :header_too_large}
-
-          true ->
-            {:ok, Map.new(headers, fn {k, v} -> {String.downcase(k), v} end)}
+        case String.split(first_line, " ", parts: 3) do
+          [_method, _target, "HTTP/" <> _] -> false
+          _ -> true
         end
+    end
+  end
 
-      _ ->
-        :incomplete
+  # Forwarder-lenient header parse (H1PoolForwarder.parse_headers/1): lines
+  # without a colon are DROPPED, not fatal — the forwarder serves such heads,
+  # so refusing them here would make the auth peek stricter than the paths
+  # it guards (030 D15 behavior parity: same bytes, same answer).
+  defp parse_peeked_head(head) do
+    [_request_line | header_lines] = String.split(head, "\r\n")
+
+    headers =
+      Enum.flat_map(header_lines, fn line ->
+        case String.split(line, ":", parts: 2) do
+          [k, v] -> [{String.downcase(String.trim(k)), String.trim(v)}]
+          _ -> []
+        end
+      end)
+
+    max_count = get_security_config(:max_header_count, 100)
+    max_size = get_security_config(:max_header_size_bytes, 8192)
+
+    cond do
+      length(headers) > max_count ->
+        {:error, :too_many_headers}
+
+      Enum.any?(headers, fn {k, v} -> byte_size(k) + byte_size(v) > max_size end) ->
+        {:error, :header_too_large}
+
+      true ->
+        {:ok, Map.new(headers)}
     end
   end
 
@@ -1318,6 +1452,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "Request Header Fields Too Large"
         )
 
+        ProxyHelpers.close_socket(socket)
+        :handled
+
+      {:error, :malformed_head} ->
+        # The bytes already violate the request grammar and can never
+        # parse — answer 400 now instead of reading more until the head
+        # deadline (030 D15).
+        ProxyHelpers.send_error_response(socket, 400, "Bad Request")
         ProxyHelpers.close_socket(socket)
         :handled
 

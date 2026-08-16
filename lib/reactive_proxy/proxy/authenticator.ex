@@ -315,6 +315,42 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   end
 
   @doc """
+  Resolve `Proxy-Authorization` basic credentials to the user's FULL
+  identity — tenant, display name, versions, and the `auth_methods` /
+  `auth_match` policy — WITHOUT applying that policy.
+
+  Used by the secure-ingress `rpsr/1` channel auth (feature 030, D13) for
+  its credential-FIRST evaluation on no-cert connections: the caller
+  enforces the named user's policy itself (with the certificate absent and
+  the observed peer address as IP evidence). `authenticate/2` cannot be
+  used there — its ip-before-basic ordering would let an ambient
+  IP-allowlist match silently override the explicit channel credential.
+
+  Like `resolve_password_credentials/1`, verification requires `:password`
+  among the user's methods (a user without it has no usable password).
+  """
+  def resolve_credential_identity(headers) do
+    case try_basic_auth(headers) do
+      {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+       methods, match} ->
+        {:ok,
+         %{
+           proxy_user_id: proxy_user_id,
+           tenant_id: tenant_id,
+           display_name: display_name,
+           mock_version: mock_version,
+           spy_version: spy_version,
+           rule_version: rule_version,
+           auth_methods: methods,
+           auth_match: match
+         }}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
   Build a 407 Proxy Authentication Required response.
   """
   def build_auth_required_response do

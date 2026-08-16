@@ -186,9 +186,58 @@ curl -x https://proxy.example:8888 --proxy-cacert endpoint.cert.pem \
   --proxy-user 'user:password' https://target.example/
 ```
 
-The TLS leg negotiates HTTP/1.1 only (ALPN never offers h2). The upstream
-scheme follows the **request**, not the socket: absolute-form `http://`
-through the TLS leg dials the upstream with plain HTTP.
+The TLS leg's ALPN offers `rpsr/1` (the companion relay's channel-auth
+protocol, next section) and `http/1.1` — never h2. Ordinary clients negotiate
+HTTP/1.1 exactly as before. The upstream scheme follows the **request**, not
+the socket: absolute-form `http://` through the TLS leg dials the upstream
+with plain HTTP.
+
+## Channel auth for the companion relay (rpsr/1)
+
+The companion relay (`reactive-proxy-secure-relay`) authenticates its
+connections on the **channel** rather than inside the relayed bytes. When
+both sides support it, the TLS handshake negotiates ALPN `rpsr/1` and the
+relay sends a small bounded preamble as the first bytes inside TLS — the
+configured proxy-user credential plus the real client's IP/port — after
+which the stream is verbatim forever. Wire contract:
+`specs/030-relay-channel-auth/contracts/preamble_protocol.md`.
+
+What this changes operationally:
+
+- **Every inner protocol works behind the relay**, including h2c
+  prior-knowledge and raw tunnels: a proxy user with
+  `auth_methods: [client_cert, password]` and `auth_match: :all` is
+  satisfied by the channel credential before the first relayed byte, so no
+  per-request header is needed anywhere (HPACK made header injection
+  impossible for h2c — that injection mechanism is deleted from the relay).
+- **Password-only relays are supported.** A relay with no client
+  certificate but a configured username/password authenticates the whole
+  connection by the preamble credential — "install the relay, configure
+  username/password, done". The named user's full policy still applies: a
+  cert-requiring (`:all`) user is refused without the cert, and an `:ip`
+  member is checked against the address the proxy OBSERVES.
+- **Real client attribution.** On authenticated channels the relay-asserted
+  `client-ip` becomes `inbound_connections.client_ip` and the rules/recording
+  context IP — previously every relayed connection was attributed to the
+  relay's own address (usually `127.0.0.1`). Attribution only: IP-based
+  *authentication*, admission and rate limiting always use the observed TCP
+  peer address, and an anonymous channel's asserted IP is ignored outright.
+  Relayed connections are visible in the monitor as `alpn_protocol: rpsr/1`.
+- **An explicit credential wins over an ambient IP match** on this path: the
+  preamble credential selects the identity even when the relay's own address
+  happens to be on some other user's IP allowlist, and an invalid credential
+  refuses outright instead of silently falling back to that IP identity.
+- **Failures are loud and rate-limited.** A malformed, oversized, or
+  invalid-credential preamble logs a warning naming the failure class (never
+  the credential), counts an auth failure against the relay's observed IP
+  (the same limiter the 407 paths feed), and closes without writing a byte.
+  A relay misconfigured with a wrong password will therefore block its own
+  IP after enough attempts — the warn logs are what lead you to it.
+
+Mixed versions need no coordination (contract §6): an old relay against a
+new proxy keeps its former H1 header-injection behavior; a new relay against
+an old proxy forwards verbatim with no credential and warns once per process
+that password-requiring users will be refused.
 
 ## Recording
 

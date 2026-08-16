@@ -43,6 +43,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ProxyHelpers
+  alias ReactiveProxy.Proxy.SecureIngress.Preamble
   alias ReactiveProxy.Proxy.SecureIngress.SessionTickets
   alias ReactiveProxy.Proxy.SecureIngress.TlsInTls
   alias ReactiveProxy.Proxy.SsrfProtection
@@ -215,11 +216,29 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
   ## ── TLS accept (contract §2) ───────────────────────────────────────
 
-  @typedoc "Successful accept: the TLS socket plus what the handshake established."
+  @typedoc """
+  Successful accept: the TLS socket plus what the handshake (and, on
+  `rpsr/1` connections, the channel-auth preamble — feature 030) established.
+
+  `identity` is one of THREE shapes (research D3):
+
+    * cert-authenticated — `%{fingerprint:, entry:}`, optionally extended
+      with `password_satisfied: true` (the preamble credential resolved to
+      the entry's user) and `preamble_client_ip`
+    * password-authenticated — `%{channel_auth: auth_info,
+      password_satisfied: true, preamble_client_ip: ip | nil}` (no cert;
+      the preamble credential selected the identity, D13)
+    * anonymous — `nil` (per-request auth downstream, exactly as before 030)
+
+  `buffered` is the preamble parser's over-read: bytes past the terminator
+  that belong to the verbatim client stream (D2). `""` on non-`rpsr/1`
+  connections.
+  """
   @type accept :: %{
           ssl_socket: :ssl.sslsocket(),
           handshake_duration_us: non_neg_integer(),
-          identity: nil | %{fingerprint: binary(), entry: ProxyClientCertStore.entry()}
+          identity: nil | map(),
+          buffered: binary()
         }
 
   @doc """
@@ -363,7 +382,11 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       cacerts: [],
       certificate_authorities: false,
       verify_fun: {fn _cert, _event, state -> {:valid, state} end, []},
-      alpn_preferred_protocols: ["http/1.1"],
+      # Feature 030 (D1): rpsr/1 is the companion relay's channel-auth
+      # preamble. Server-preference selection means adding it FIRST changes
+      # the outcome only for clients that offer it themselves — every
+      # existing client keeps negotiating http/1.1 (or nothing).
+      alpn_preferred_protocols: ["rpsr/1", "http/1.1"],
       mode: :binary,
       active: false,
       packet: :raw,
@@ -394,7 +417,9 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
     case result do
       {:ok, ssl_socket} ->
-        resolve_identity(ssl_socket, duration_us, client_ip)
+        with {:ok, accept} <- resolve_identity(ssl_socket, duration_us, client_ip) do
+          authenticate_channel(accept, client_ip)
+        end
 
       {:error, reason} ->
         # Includes handshake stalls (bounded by @handshake_timeout_ms) and
@@ -457,6 +482,234 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       true
     end
   end
+
+  ## ── rpsr/1 channel auth (feature 030, preamble_protocol.md) ────────
+
+  # Post-handshake, post-cert-resolution: when the handshake negotiated the
+  # relay's `rpsr/1` token, the first bytes inside TLS are the channel-auth
+  # preamble. Every other negotiation outcome is byte-for-byte the 029
+  # contract — no sniffing for preamble-shaped bytes is permitted.
+  defp authenticate_channel(accept, client_ip) do
+    case :ssl.negotiated_protocol(accept.ssl_socket) do
+      {:ok, "rpsr/1"} ->
+        channel_auth_rpsr(accept, client_ip)
+
+      _ ->
+        {:ok, Map.put(accept, :buffered, "")}
+    end
+  end
+
+  defp channel_auth_rpsr(%{ssl_socket: ssl_socket} = accept, client_ip) do
+    # Same deadline discipline as read_connect_head/2: one budget for the
+    # whole preamble, not per recv — a byte-trickling client is bounded.
+    :ssl.setopts(ssl_socket, [{:packet, :raw}, {:active, false}])
+    budget_ms = ProxyHelpers.get_inbound_timeout(:headers_timeout_ms, 30_000)
+    deadline = System.monotonic_time(:millisecond) + budget_ms
+
+    with {:ok, fields, rest} <- read_preamble(ssl_socket, <<>>, deadline),
+         {:ok, identity} <- resolve_channel_state(accept.identity, fields, client_ip) do
+      :telemetry.execute(
+        [:reactive_proxy, :secure_ingress, :preamble],
+        %{count: 1},
+        %{result: :ok, channel: channel_kind(identity)}
+      )
+
+      {:ok, %{accept | identity: identity} |> Map.put(:buffered, rest)}
+    else
+      {:error, reason} ->
+        refuse_preamble(ssl_socket, reason, client_ip)
+    end
+  end
+
+  defp read_preamble(ssl_socket, buffer, deadline) do
+    case Preamble.parse(buffer) do
+      {:ok, _fields, _rest} = ok ->
+        ok
+
+      {:error, _reason} = error ->
+        error
+
+      :incomplete ->
+        remaining = deadline - System.monotonic_time(:millisecond)
+
+        if remaining <= 0 do
+          {:error, :preamble_timeout}
+        else
+          case :ssl.recv(ssl_socket, 0, remaining) do
+            {:ok, more} -> read_preamble(ssl_socket, buffer <> more, deadline)
+            {:error, reason} -> {:error, {:preamble_read, reason}}
+          end
+        end
+    end
+  end
+
+  # D3's three channel states. A presented-but-unmatched certificate never
+  # reaches here — refused at handshake by resolve_identity (029 FR-009).
+
+  # Cert-matched: the credential is an additional factor. When present it
+  # MUST be valid and resolve to the SAME proxy user (D5 — a wrong
+  # credential is misconfiguration evidence even when nothing is owed);
+  # when the entry's :all policy owes :password, it is REQUIRED.
+  defp resolve_channel_state(%{entry: entry} = identity, fields, _client_ip) do
+    case fields.auth do
+      nil ->
+        if :password in required_extras(entry) do
+          {:error, :missing_channel_credential}
+        else
+          {:ok, Map.put(identity, :preamble_client_ip, fields.client_ip)}
+        end
+
+      {scheme, credential} ->
+        with :ok <- require_basic_scheme(scheme),
+             {:ok, user_id} <- resolve_channel_credential(credential),
+             :ok <- require_same_user(user_id, entry.proxy_user_id) do
+          {:ok,
+           identity
+           |> Map.put(:password_satisfied, true)
+           |> Map.put(:preamble_client_ip, fields.client_ip)}
+        end
+    end
+  end
+
+  # No certificate. With a credential: credential-FIRST evaluation (D13 —
+  # deliberately NOT authenticate/2, whose ip-before-basic ordering would
+  # let an ambient allowlist hit silently override the explicit
+  # credential): the credential names the user, then THAT user's full
+  # auth_match policy is enforced with the cert absent and the OBSERVED
+  # peer address as the IP evidence. Without a credential: anonymous —
+  # exactly the pre-030 no-cert TLS leg, asserted client-ip dropped (D7).
+  defp resolve_channel_state(nil, fields, client_ip) do
+    case fields.auth do
+      nil ->
+        if fields.client_ip do
+          Logger.debug(
+            "[SecureIngress] anonymous rpsr/1 channel from #{client_ip} asserted " <>
+              "client-ip #{fields.client_ip} — ignored (attribution requires an " <>
+              "authenticated channel)"
+          )
+        end
+
+        {:ok, nil}
+
+      {scheme, credential} ->
+        with :ok <- require_basic_scheme(scheme),
+             {:ok, auth_info} <- resolve_password_channel(credential, client_ip) do
+          {:ok,
+           %{
+             channel_auth: override_attributed_ip(auth_info, fields.client_ip),
+             password_satisfied: true,
+             preamble_client_ip: fields.client_ip
+           }}
+        end
+    end
+  end
+
+  # Phase 1 defines only `basic`; `bearer` is reserved for Phase 2. An
+  # unresolvable scheme is a present-but-invalid credential: refuse (D5).
+  defp require_basic_scheme("basic"), do: :ok
+  defp require_basic_scheme(_scheme), do: {:error, :unsupported_auth_scheme}
+
+  defp resolve_channel_credential(credential) do
+    case Authenticator.resolve_password_credentials(%{
+           "proxy-authorization" => "Basic " <> credential
+         }) do
+      {:ok, user_id} -> {:ok, user_id}
+      {:error, _reason} -> {:error, :invalid_channel_credential}
+    end
+  end
+
+  defp require_same_user(user_id, user_id), do: :ok
+  defp require_same_user(_resolved, _entry), do: {:error, :channel_credential_user_mismatch}
+
+  defp resolve_password_channel(credential, client_ip) do
+    case Authenticator.resolve_credential_identity(%{
+           "proxy-authorization" => "Basic " <> credential
+         }) do
+      {:ok, resolved} ->
+        enforce_certless_policy(resolved, client_ip)
+
+      {:error, _reason} ->
+        # Never fall back to "the IP matched some other user" — that silent
+        # identity switch is exactly the trap D13 closes.
+        {:error, :invalid_channel_credential}
+    end
+  end
+
+  # The named user's auth_match policy with the certificate absent: :any is
+  # satisfied by the password alone; :all additionally requires every other
+  # selected method — :client_cert can never pass (there is no cert), :ip is
+  # checked against the OBSERVED peer address (never the asserted one, Q2).
+  defp enforce_certless_policy(resolved, client_ip) do
+    cond do
+      resolved.auth_match == :any ->
+        {:ok, channel_auth_info(resolved, client_ip)}
+
+      :client_cert in resolved.auth_methods ->
+        {:error, :client_cert_required_by_policy}
+
+      :ip in resolved.auth_methods ->
+        if Authenticator.ip_matches_user?(client_ip, resolved.proxy_user_id) do
+          {:ok, channel_auth_info(resolved, client_ip)}
+        else
+          {:error, :ip_extra_not_satisfied}
+        end
+
+      true ->
+        # :all over [:password] alone.
+        {:ok, channel_auth_info(resolved, client_ip)}
+    end
+  end
+
+  # The dispatch-shaped auth_info the streaming codecs expect — mirrors what
+  # Authenticator.authenticate/2 produces for a basic-authenticated request,
+  # made connection-scoped (D4).
+  defp channel_auth_info(resolved, client_ip) do
+    %{
+      method: "basic",
+      ip: client_ip,
+      tenant_id: resolved.tenant_id,
+      display_name: resolved.display_name,
+      proxy_user_id: resolved.proxy_user_id,
+      mock_version: resolved.mock_version,
+      spy_version: resolved.spy_version,
+      rule_version: resolved.rule_version
+    }
+  end
+
+  # D7: the asserted client-ip feeds attribution (auth_info[:ip] and the
+  # inbound row) on authenticated channels only.
+  defp override_attributed_ip(auth_info, nil), do: auth_info
+  defp override_attributed_ip(auth_info, client_ip), do: Map.put(auth_info, :ip, client_ip)
+
+  defp channel_kind(%{channel_auth: _}), do: :password
+  defp channel_kind(%{entry: _}), do: :cert
+  defp channel_kind(nil), do: :anonymous
+
+  # D6: every preamble failure logs the failure class (never the credential
+  # bytes), counts an auth failure against the OBSERVED peer IP — the same
+  # key the cert-refusal path uses — and closes without writing any bytes
+  # (the peer is a relay; anything written would be relayed onward as
+  # garbage).
+  defp refuse_preamble(ssl_socket, reason, client_ip) do
+    Logger.warning(
+      "[SecureIngress] refusing rpsr/1 channel from #{client_ip}: #{inspect(reason)}"
+    )
+
+    AuthRateLimiter.record_failure(client_ip)
+
+    :telemetry.execute(
+      [:reactive_proxy, :secure_ingress, :preamble],
+      %{count: 1},
+      %{result: :refused, reason: refusal_class(reason)}
+    )
+
+    :ssl.close(ssl_socket)
+    {:error, {:preamble_refused, refusal_class(reason)}}
+  end
+
+  defp refusal_class({:preamble_read, _detail}), do: :preamble_read
+  defp refusal_class(reason) when is_atom(reason), do: reason
+  defp refusal_class(_reason), do: :preamble_error
 
   @doc """
   The non-cert methods a cert-authenticated connection still owes under
@@ -592,9 +845,11 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
   `head_data` is what has been read so far (starts with `"CONNECT "`);
   the rest of the head is read from the TLS socket (bounded). `pre_auth`
-  is the connection-scoped cert identity (`{tenant_id, user_id, auth_info}`)
-  or `nil` — without it, `Proxy-Authorization` on the CONNECT itself is
-  required, exactly like the plain front door.
+  is the connection-scoped identity from `tls_accept/3` — a cert identity
+  (`%{entry:, fingerprint:, ...}`), a password-authenticated `rpsr/1`
+  channel (`%{channel_auth: auth_info, ...}`, feature 030), or `nil` —
+  without one, `Proxy-Authorization` on the CONNECT itself is required,
+  exactly like the plain front door.
 
   `inbound` is the TLS accept path's inbound-record handle: a recorded row
   id (cert matched at handshake), `{:pending, attrs}` (no cert — the insert
@@ -809,16 +1064,30 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     end
   end
 
-  defp do_authorize_connect(headers, client_ip, %{entry: entry}, ssl_socket, recorded_id) do
+  # Feature 030 (D4): a password-authenticated rpsr/1 channel arrives fully
+  # authenticated — the CONNECT needs no credentials of its own. The row was
+  # recorded attributed at handshake, so no stamp is owed.
+  defp do_authorize_connect(_headers, _client_ip, %{channel_auth: auth_info}, _ssl, _recorded) do
+    {:ok, auth_info.tenant_id, nil}
+  end
+
+  defp do_authorize_connect(
+         headers,
+         client_ip,
+         %{entry: entry} = pre_auth,
+         ssl_socket,
+         recorded_id
+       ) do
     # Unified auth model: the cert established the connection identity; an
     # auth_match :all policy additionally owes its non-cert methods. The
     # :ip member was already enforced at handshake (tls_accept/3), so only
     # the request-scoped :password member is checked here — the CONNECT's
-    # own headers must carry credentials resolving to the SAME user.
+    # own headers must carry credentials resolving to the SAME user, UNLESS
+    # the rpsr/1 channel preamble already satisfied it (feature 030, D4.2).
     # `resolve_password_credentials/1` deliberately skips the full
     # authenticate/2 policy: authenticate/2 cannot see certs, so it would
     # wrongly re-fail the already-satisfied :client_cert method.
-    if :password in required_extras(entry) do
+    if :password in required_extras(entry) and not Map.get(pre_auth, :password_satisfied, false) do
       case Authenticator.resolve_password_credentials(headers) do
         {:ok, user_id} when user_id == entry.proxy_user_id ->
           # The row was recorded unattributed at handshake (credentials
@@ -904,10 +1173,23 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   # `HttpProxyServer.dispatch_cert_authenticated/6` for the cert case so an
   # intercepted request on the TLS leg carries the same rule/mock/spy versions
   # as one on the streaming path.
-  defp connect_auth_info(%{entry: entry}, _auth_stamp, client_ip, _tenant_id, inbound_id) do
+  # Password-authenticated rpsr/1 channel (feature 030): the channel
+  # evaluation already produced the dispatch-shaped auth_info (asserted
+  # client-ip included, D7) — just attach the inbound row.
+  defp connect_auth_info(%{channel_auth: auth_info}, _auth_stamp, _client_ip, _tenant, inbound_id) do
+    Map.put(auth_info, :inbound_connection_id, inbound_id)
+  end
+
+  defp connect_auth_info(
+         %{entry: entry} = pre_auth,
+         _auth_stamp,
+         client_ip,
+         _tenant_id,
+         inbound_id
+       ) do
     %{
       method: cert_method_atom(entry),
-      ip: client_ip,
+      ip: Map.get(pre_auth, :preamble_client_ip) || client_ip,
       tenant_id: entry.tenant_id,
       display_name: entry.display_name,
       proxy_user_id: entry.proxy_user_id,

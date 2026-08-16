@@ -177,6 +177,33 @@ defmodule ReactiveProxy.Integration.SecureIngressH2cTest do
       :ssl.close(sock)
     end
 
+    test "the rpsr/1 channel preamble satisfies the owed password (030 D14)", ctx do
+      # The D14 trio's third row: the same :all user that GOAWAYs a
+      # credential-less direct h2c client (above) and accepts credentials in
+      # the first HEADERS frame (above) must ALSO accept the connection when
+      # the relay's channel preamble carried the credential — h2c behind a
+      # byte relay has no other credential path.
+      origin = start_plain_origin!()
+
+      path = "/h2c-preamble-#{System.unique_integer([:positive])}"
+
+      sock =
+        rpsr_connect!(ctx.port,
+          identity: :client,
+          auth: {ctx.proxy_user.username, ctx.password}
+        )
+
+      send_h2_request!(sock, ctx.port, path, "127.0.0.1:#{origin.port}")
+
+      assert {:ok, "200"} = recv_h2_status(sock),
+             "a preamble-satisfied :password must serve h2c without credentials " <>
+               "in the HEADERS frame"
+
+      assert :counters.get(origin.hits, 1) == 1
+
+      :ssl.close(sock)
+    end
+
     test "a wrong password is refused", ctx do
       origin = start_plain_origin!()
 

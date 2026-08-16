@@ -57,9 +57,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
     end
 
     @tag :integration
-    test "parse-reserialize decision dispatches to existing handler" do
-      PathSelector.select(:http2, nil, [])
-      assert_receive {:telemetry, @telemetry_event, _, %{decision: :parse_reserialize}}
+    test "legacy decision is emitted for the one remaining deferral (h2c upgrade)" do
+      # Post-T076 every real protocol maps to streaming — `:http2` is not a
+      # legacy protocol label at all (it hits the unknown-protocol default
+      # and correctly selects streaming). The only decision that still
+      # defers to parse-reserialize is the h2c UPGRADE, so that is what the
+      # legacy telemetry label is asserted on.
+      assert PathSelector.select(:http1_h2c_upgrade, nil, []) == :parse_reserialize
+      assert_receive {:telemetry, @telemetry_event, _, %{decision: :legacy}}
     end
   end
 
