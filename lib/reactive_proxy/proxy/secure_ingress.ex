@@ -614,12 +614,22 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   """
   def handle_connect_over_tls(ssl_socket, head_data, client_ip, pre_auth, inbound, plain_dispatch)
       when is_function(plain_dispatch, 3) do
+    # The inbound row that ALREADY exists for this connection — a cert
+    # matched at handshake, so `HttpProxyServer.record_tls_leg_inbound/3`
+    # inserted it there and then. Every refusal below has to close it: a bare
+    # `:ssl.close/1` leaves `disconnected_at` NULL, and the client can repeat
+    # the refusal indefinitely, accruing one permanently-"open" row per
+    # attempt (the plain leg records these — see `Connect`'s :ssrf_blocked
+    # and :upstream_connection_failed closes). nil for a `{:pending, _}`
+    # handle: no row exists yet, so there is nothing to close.
+    recorded_id = settled_inbound_id(inbound)
+
     with {:ok, head, leftover} <- read_connect_head(ssl_socket, head_data),
          {:ok, host, port, headers} <- parse_connect_head(head),
          {:ok, tenant_id, auth_stamp} <-
-           authorize_connect(headers, client_ip, pre_auth, ssl_socket),
-         :ok <- claim_tunnel_slot(tenant_id, ssl_socket, client_ip),
-         :ok <- validate_tunnel_target(host, port, ssl_socket, client_ip) do
+           authorize_connect(headers, client_ip, pre_auth, ssl_socket, recorded_id),
+         :ok <- claim_tunnel_slot(tenant_id, ssl_socket, client_ip, recorded_id),
+         :ok <- validate_tunnel_target(host, port, ssl_socket, client_ip, recorded_id) do
       inbound_id = record_or_stamp_inbound(inbound, tenant_id, auth_stamp)
 
       dial_and_relay(ssl_socket, host, port, leftover, %{
@@ -638,17 +648,22 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       {:error, reason} ->
         Logger.warning("[SecureIngress] CONNECT over TLS refused: #{inspect(reason)}")
         _ = :ssl.send(ssl_socket, "HTTP/1.1 400 Bad Request\r\n\r\n")
-        :ssl.close(ssl_socket)
+        ProxyHelpers.close_connection(ssl_socket, recorded_id, :error)
         :handled
     end
   end
+
+  # A `{:pending, attrs}` handle is transport facts waiting for a tenant —
+  # nothing is in the database yet, so there is no close to record.
+  defp settled_inbound_id({:pending, _attrs}), do: nil
+  defp settled_inbound_id(inbound_id), do: inbound_id
 
   # Tenant connection quota — the plain leg refuses over-quota CONNECTs with
   # 503 (HttpProxyServer.handle_connect_request), and so must this one: an
   # exceeded claim is rolled back by ConnectionAdmission, so proceeding would
   # both bypass the quota and leave the tunnel uncounted. Cert-authenticated
   # connections already claimed at connection open; that claim is idempotent.
-  defp claim_tunnel_slot(tenant_id, ssl_socket, client_ip) do
+  defp claim_tunnel_slot(tenant_id, ssl_socket, client_ip, recorded_id) do
     case ConnectionAdmission.claim_tenant_slot(tenant_id) do
       :ok ->
         :ok
@@ -660,7 +675,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         )
 
         _ = :ssl.send(ssl_socket, "HTTP/1.1 503 Service Unavailable\r\n\r\n")
-        :ssl.close(ssl_socket)
+        ProxyHelpers.close_connection(ssl_socket, recorded_id, :tenant_quota_exceeded)
         {:error, :tenant_quota_exceeded}
     end
   end
@@ -669,7 +684,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   # (Connect.handle_passthrough_connect). Without it this leg is a hole
   # straight to link-local/internal addresses — worse under
   # SECURE_INGRESS_PLAINTEXT=deny, where all traffic arrives here.
-  defp validate_tunnel_target(host, port, ssl_socket, client_ip) do
+  defp validate_tunnel_target(host, port, ssl_socket, client_ip, recorded_id) do
     allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
     case SsrfProtection.validate_connection(host, port, allowlist: allowlist) do
@@ -688,7 +703,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
             "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nAccess denied\n"
           )
 
-        :ssl.close(ssl_socket)
+        ProxyHelpers.close_connection(ssl_socket, recorded_id, :ssrf_blocked)
         {:error, :ssrf_refused}
     end
   end
@@ -777,7 +792,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     end
   end
 
-  defp authorize_connect(headers, client_ip, pre_auth, ssl_socket) do
+  defp authorize_connect(headers, client_ip, pre_auth, ssl_socket, recorded_id) do
     # Brute-force ceiling, exactly like the plain front door: a blocked IP
     # gets 429 without a credential check, and every 407 below feeds the
     # limiter. Without this the TLS leg is an unmetered guessing oracle.
@@ -787,14 +802,14 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       )
 
       _ = :ssl.send(ssl_socket, "HTTP/1.1 429 Too Many Requests\r\n\r\n")
-      :ssl.close(ssl_socket)
+      ProxyHelpers.close_connection(ssl_socket, recorded_id, :rate_limited)
       {:error, :unauthenticated}
     else
-      do_authorize_connect(headers, client_ip, pre_auth, ssl_socket)
+      do_authorize_connect(headers, client_ip, pre_auth, ssl_socket, recorded_id)
     end
   end
 
-  defp do_authorize_connect(headers, client_ip, %{entry: entry}, ssl_socket) do
+  defp do_authorize_connect(headers, client_ip, %{entry: entry}, ssl_socket, recorded_id) do
     # Unified auth model: the cert established the connection identity; an
     # auth_match :all policy additionally owes its non-cert methods. The
     # :ip member was already enforced at handshake (tls_accept/3), so only
@@ -818,7 +833,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
               "(#{inspect(other)})"
           )
 
-          refuse_unauthenticated_connect(ssl_socket, client_ip)
+          refuse_unauthenticated_connect(ssl_socket, client_ip, recorded_id)
       end
     else
       # Row already recorded fully attributed at handshake — nothing owed.
@@ -826,7 +841,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     end
   end
 
-  defp do_authorize_connect(headers, client_ip, nil, ssl_socket) do
+  defp do_authorize_connect(headers, client_ip, nil, ssl_socket, recorded_id) do
     case Authenticator.authenticate(headers, client_ip) do
       {:ok, _user_id, %{tenant_id: tenant_id} = auth_info} ->
         {:ok, tenant_id,
@@ -838,7 +853,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       _ ->
         Logger.debug("[SecureIngress] unauthenticated CONNECT over TLS from #{client_ip}")
 
-        refuse_unauthenticated_connect(ssl_socket, client_ip)
+        refuse_unauthenticated_connect(ssl_socket, client_ip, recorded_id)
     end
   end
 
@@ -876,11 +891,11 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
   defp record_or_stamp_inbound(inbound_id, _tenant_id, _stamp), do: inbound_id
 
-  defp refuse_unauthenticated_connect(ssl_socket, client_ip) do
+  defp refuse_unauthenticated_connect(ssl_socket, client_ip, recorded_id) do
     AuthRateLimiter.record_failure(client_ip)
 
     _ = :ssl.send(ssl_socket, Authenticator.build_auth_required_response())
-    :ssl.close(ssl_socket)
+    ProxyHelpers.close_connection(ssl_socket, recorded_id, :unauthenticated)
     {:error, :unauthenticated}
   end
 
@@ -987,10 +1002,16 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
             "#{inspect(reason)} — closing"
         )
 
-        :ssl.close(ssl_socket)
+        ProxyHelpers.close_connection(ssl_socket, ctx.inbound_id, tunnel_silence_reason(reason))
         :handled
     end
   end
+
+  # The client was told the tunnel was established and then said nothing.
+  # `:closed` is the peer hanging up, anything else is our own first-byte
+  # budget expiring — the plain leg draws the same distinction.
+  defp tunnel_silence_reason(:closed), do: :client_closed
+  defp tunnel_silence_reason(_reason), do: :idle_timeout
 
   # The tunnel's opening bytes decide. `leftover` is whatever the CONNECT
   # head read consumed past the head — non-empty when the client pipelined,
@@ -1086,7 +1107,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
             "#{host}:#{port}: #{inspect(reason)} — closing the tunnel"
         )
 
-        :ssl.close(ssl_socket)
+        ProxyHelpers.close_connection(ssl_socket, ctx.inbound_id, :handshake_error)
         :handled
     end
   end
@@ -1136,7 +1157,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         )
 
         _ = :ssl.send(ssl_socket, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
-        :ssl.close(ssl_socket)
+        ProxyHelpers.close_connection(ssl_socket, ctx.inbound_id, :upstream_connection_failed)
         :handled
     end
   end

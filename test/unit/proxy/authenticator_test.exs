@@ -298,6 +298,38 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       assert {:error, :authentication_failed} = Authenticator.authenticate(headers)
     end
 
+    test "a database outage serves the cached credential instead of refusing it", %{
+      tenant: tenant
+    } do
+      # The revocation re-check above must not turn a DB blip into an outage
+      # of its own: "the user is gone" and "we could not ask" are different
+      # facts. Collapsing them meant every cached credential in the
+      # installation was refused for the duration — and the miss path cannot
+      # reach the DB either, so nothing else could have authenticated.
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
+      password = proxy_user.__metadata__[:plaintext_password]
+
+      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      headers = %{"proxy-authorization" => "Basic #{credentials}"}
+
+      assert {:ok, user_id, _} = Authenticator.authenticate(headers)
+
+      assert Authenticator.auth_table_name() |> :ets.info(:size) > 0,
+             "precondition: the credentials are cached on this node"
+
+      # Take the database away, without disturbing the case's own connection:
+      # authenticate from a process that shares this test's ETS cache tables
+      # but has NO sandbox ownership, so every query it makes fails exactly
+      # the way an unreachable Postgres does. The Ecto ownership error it logs
+      # on the way through is the point, not noise.
+      assert {:ok, ^user_id, _} = authenticate_without_database(headers),
+             "a cache hit must survive a database outage — that is what the cache is for"
+
+      assert Authenticator.auth_table_name() |> :ets.info(:size) > 0,
+             "the entry must NOT be evicted: re-running Bcrypt for every client " <>
+               "the moment the database returns is a thundering herd"
+    end
+
     test "deleting an allowlisted IP revokes access immediately", %{tenant: tenant} do
       # Previously this authenticated for up to auth_cache_ttl_ms (5 minutes)
       # after the row was gone.
@@ -643,6 +675,33 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
 
       assert {:ok, nil, %{method: "internal"}} =
                Authenticator.authenticate(headers, "127.0.0.1")
+    end
+  end
+
+  # Runs `authenticate/2` with this test's ETS cache tables but no database.
+  #
+  # The table names live in the process dictionary (`start_test_instance/1`),
+  # so they are copied across; the tables themselves are `:public`. `$callers`
+  # and `$ancestors` are deliberately NOT copied — Ecto's sandbox walks
+  # `$callers` to find an owning process, which would hand the child the very
+  # connection this helper exists to withhold. Plain `spawn` for the same
+  # reason: `Task.async/1` sets `$callers` itself.
+  defp authenticate_without_database(headers) do
+    inherited =
+      Enum.reject(Process.get(), fn {key, _} -> key in [:"$callers", :"$ancestors"] end)
+
+    parent = self()
+    ref = make_ref()
+
+    spawn(fn ->
+      Enum.each(inherited, fn {key, value} -> Process.put(key, value) end)
+      send(parent, {ref, Authenticator.authenticate(headers)})
+    end)
+
+    receive do
+      {^ref, result} -> result
+    after
+      5_000 -> flunk("authenticate/2 did not return with the database unavailable")
     end
   end
 end

@@ -342,11 +342,36 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
   #
   # The mode is applied to the temp file BEFORE the rename, so the live path
   # is never observable with the wrong permissions.
+  #
+  # The temp name is UNIQUE PER CALL, not a fixed `<path>.tmp`. A shared name
+  # is only safe while exactly one process can be materializing, which today
+  # is true by luck rather than design: the sole in-app caller is the boot
+  # Task in `ReactiveProxy.Application`, which runs `ensure_provisioned/0`
+  # and `materialized_paths/0` sequentially. `activate/1` and `regenerate/1`
+  # are documented headless entry points (an iex session, "a future admin
+  # action"), so the second writer this module already anticipates would
+  # otherwise interleave with the first: A's `File.write!/2` still flushing
+  # when B's `File.rename!/2` publishes the same temp file, and
+  # `endpoint-key.pem` becomes a truncated PEM. `SecureIngress` then finds
+  # both files present, fails to decode the key, and refuses every TLS
+  # connection on the proxy port until someone rewrites it. A unique name
+  # costs nothing and the rename stays just as atomic.
   defp write_atomic!(path, contents, mode) do
-    tmp = path <> ".tmp"
-    File.write!(tmp, contents)
-    File.chmod!(tmp, mode)
-    File.rename!(tmp, path)
+    tmp = "#{path}.#{:erlang.unique_integer([:positive])}.tmp"
+
+    try do
+      File.write!(tmp, contents)
+      File.chmod!(tmp, mode)
+      File.rename!(tmp, path)
+    rescue
+      e ->
+        # Unique names do not get overwritten by the next attempt the way a
+        # fixed one did, so a failed write must remove its own leftovers —
+        # otherwise a flapping disk slowly fills the directory with partial
+        # copies of the private key.
+        _ = File.rm(tmp)
+        reraise e, __STACKTRACE__
+    end
   end
 
   @doc false

@@ -442,19 +442,33 @@ defmodule ReactiveProxy.Proxy.Authenticator do
         # write-hook invalidation never reached (no clustering — see
         # invalidate_proxy_user_cache/1). So re-check active status here,
         # as the pre-auth_methods code did on every request.
-        if proxy_user_active?(proxy_user_id) do
-          Logger.debug("✓ Auth cache HIT for username: #{username}")
+        case proxy_user_status(proxy_user_id) do
+          :active ->
+            Logger.debug("✓ Auth cache HIT for username: #{username}")
 
-          {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-           methods, match}
-        else
-          Logger.warning(
-            "Authentication failed - cached credentials for #{username} belong to proxy user " <>
-              "#{proxy_user_id}, which is no longer active — dropping the cache entry"
-          )
+            {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+             methods, match}
 
-          :ets.delete(auth_table_name(), cache_key)
-          {:error, :invalid_credentials}
+          :inactive ->
+            Logger.warning(
+              "Authentication failed - cached credentials for #{username} belong to proxy user " <>
+                "#{proxy_user_id}, which is no longer active — dropping the cache entry"
+            )
+
+            :ets.delete(auth_table_name(), cache_key)
+            {:error, :invalid_credentials}
+
+          # The database could not answer. That is NOT evidence of
+          # revocation, and treating it as such takes proxy authentication
+          # down for the whole outage: the miss path cannot reach the DB
+          # either, so every basic-auth connection would 407 until it
+          # recovers. Serve the cached entry — it is exactly what the cache
+          # is for — and let its TTL bound how long a revocation can lag.
+          # Evicting here would also throw away the Bcrypt work, so recovery
+          # would arrive with a thundering herd of re-hashes.
+          :unknown ->
+            {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
+             methods, match}
         end
 
       :miss ->
@@ -481,8 +495,14 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     end
   end
 
-  # Fail-closed: a read error must not let a revoked user keep authenticating.
-  defp proxy_user_active?(proxy_user_id) do
+  # THREE states, deliberately — "the user is gone" and "we could not ask"
+  # are different facts and the caller acts on them differently. Collapsing
+  # them into a boolean made a database blip indistinguishable from a
+  # revocation, which is the difference between a stale cache entry living
+  # out its TTL and every cached credential in the installation being
+  # refused at once.
+  @spec proxy_user_status(binary()) :: :active | :inactive | :unknown
+  defp proxy_user_status(proxy_user_id) do
     require Ash.Query
 
     case ProxyUser
@@ -490,18 +510,31 @@ defmodule ReactiveProxy.Proxy.Authenticator do
          |> Ash.Query.select([:id])
          |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [_ | _]} ->
-        true
+        :active
 
       {:ok, []} ->
-        false
+        :inactive
 
       {:error, error} ->
         Logger.error(
-          "Failed to confirm proxy user #{proxy_user_id} is still active: #{inspect(error)}"
+          "Could not confirm whether proxy user #{proxy_user_id} is still active " <>
+            "(#{inspect(error)}) — serving the cached credential until its TTL expires; " <>
+            "a revocation made during this outage will lag by up to that TTL"
         )
 
-        false
+        :unknown
     end
+  rescue
+    # An unavailable database can raise rather than return {:error, _}
+    # (pool checkout timeouts surface as DBConnection exceptions). Same
+    # verdict: unknown, not revoked.
+    e ->
+      Logger.error(
+        "Could not confirm whether proxy user #{proxy_user_id} is still active " <>
+          "(#{Exception.message(e)}) — serving the cached credential until its TTL expires"
+      )
+
+      :unknown
   end
 
   defp verify_from_database(username, password) do

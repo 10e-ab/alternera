@@ -307,7 +307,13 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
                     :h2_preface_timeout,
                     :closed_before_preface,
                     :h2_preface_error,
-                    :ssrf_blocked
+                    :ssrf_blocked,
+                    # Secure-ingress CONNECT refusals (029): the row already
+                    # exists (the cert named the tenant at handshake), so the
+                    # refusal has to close it rather than leave it open.
+                    :tenant_quota_exceeded,
+                    :unauthenticated,
+                    :rate_limited
                   ]
     end
 

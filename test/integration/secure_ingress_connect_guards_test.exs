@@ -25,8 +25,13 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.Test.MtlsFixtures
 
+  alias ReactiveProxy.TrafficRepo
+
   @moduletag :integration
   @moduletag :secure_ingress
+  # The refusal tests below assert on inbound_connections rows, which
+  # ConnectionRecorder writes from spawned processes via TrafficRepo.
+  @moduletag :use_traffic_repo
   @moduletag timeout: 120_000
 
   setup do
@@ -86,6 +91,32 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
 
         :ssl.close(sock)
       end)
+    end
+  end
+
+  describe "inbound recording on refused CONNECTs" do
+    test "a refused CONNECT closes the connection's inbound row", ctx do
+      # A cert-authenticated connection has its inbound_connections row
+      # INSERTED at handshake time (the certificate names the tenant), so a
+      # refusal that only closes the socket leaves the row with a NULL
+      # disconnected_at — reported as an open connection forever, and the
+      # client can mint one per attempt. The plain leg records the same
+      # refusal as :ssrf_blocked; this leg has to as well.
+      without_ssrf_allowlist(fn ->
+        assert {:ok, sock} = MtlsFixtures.mtls_client(ctx.port, identity: :client)
+        assert connect_response(sock, "169.254.169.254:80") =~ "HTTP/1.1 403"
+        :ssl.close(sock)
+      end)
+
+      assert {disconnected_at, close_reason} = await_inbound_close(ctx.tenant.id)
+
+      refute is_nil(disconnected_at),
+             "the refused CONNECT left its inbound row open — it will show as a live " <>
+               "connection forever, and every retry adds another"
+
+      assert close_reason == "ssrf_blocked",
+             "the close must say WHY, matching the plain leg's :ssrf_blocked; got: " <>
+               inspect(close_reason)
     end
   end
 
@@ -246,6 +277,36 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
       fun.()
     after
       Application.put_env(:reactive_proxy, :ssrf_connect_allowlist, previous)
+    end
+  end
+
+  # The insert (at handshake) and the close are both written by spawned
+  # writers, so poll rather than read once. Returns the newest row's
+  # {disconnected_at, close_reason} — `{nil, nil}` if it never closed, which
+  # is the failure this exists to catch, so the poll gives up rather than
+  # blocking the whole timeout on it.
+  defp await_inbound_close(tenant_id, attempts \\ 50) do
+    sql = """
+    SELECT disconnected_at, close_reason
+    FROM inbound_connections
+    WHERE tenant_id = $1 AND tls_to_proxy = true
+    ORDER BY connected_at DESC
+    LIMIT 1
+    """
+
+    case TrafficRepo.query(sql, [Ecto.UUID.dump!(tenant_id)]) do
+      {:ok, %{rows: [[disconnected_at, close_reason]]}} when not is_nil(disconnected_at) ->
+        {disconnected_at, close_reason}
+
+      _ when attempts > 0 ->
+        Process.sleep(100)
+        await_inbound_close(tenant_id, attempts - 1)
+
+      {:ok, %{rows: [[disconnected_at, close_reason]]}} ->
+        {disconnected_at, close_reason}
+
+      _ ->
+        flunk("no tls_to_proxy inbound_connections row was ever recorded for the connection")
     end
   end
 end
