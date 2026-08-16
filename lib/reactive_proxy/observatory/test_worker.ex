@@ -44,6 +44,12 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   @health_timeout_remote_ms 10_000
   @pubsub_topic "observatory:runs"
 
+  # Scenarios numbered >= this are overload scenarios: their pass rate is
+  # informational and never fails a run. Must stay in sync with
+  # `@overload_scenario_threshold` in ObservatoryLive and `overload_threshold`
+  # in load_test/load_test.exs.
+  @overload_scenario_threshold 5
+
   @default_payloads ["small"]
   @valid_payloads ~w(small medium large)
   @default_scenarios "1,2,3,4"
@@ -1067,7 +1073,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     # Uses the after-snapshot (best available for this protocol run)
     store_server_protocol_overhead(run.id, server_metrics_after, actor)
 
-    status = determine_load_test_status(exit_code, output)
+    status = determine_load_test_status(exit_code, output, parsed_metrics)
     scenario_count = count_unique_scenarios(parsed_metrics)
 
     log_ash_error(
@@ -1241,15 +1247,54 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     TestRun.broadcast_run_completed(run_id)
   end
 
-  defp determine_load_test_status(exit_code, output) do
+  @doc """
+  Classifies a finished load-test protocol run.
+
+  A run is only `:passed` when the script exited cleanly AND the traffic it
+  generated actually succeeded. `load_test.exs` prints
+  "✗ FAILED — nominal pass rate below 100%" but still exits 0, so the exit code
+  alone would mark a run where every request failed as passed.
+  """
+  def determine_load_test_status(exit_code, output, parsed_metrics) do
     failed_setup =
       String.contains?(output, "Failed to enable metrics") or
         String.contains?(output, "Test mode not enabled")
 
+    nominal_rate = nominal_pass_rate(parsed_metrics)
+
     cond do
-      exit_code != 0 -> :failed
-      failed_setup -> :error
-      true -> :passed
+      exit_code != 0 ->
+        :failed
+
+      failed_setup ->
+        :error
+
+      nominal_rate != nil and nominal_rate < 100.0 ->
+        Logger.warning(
+          "Observatory: load run marked failed — nominal pass rate #{nominal_rate}% (< 100%)"
+        )
+
+        :failed
+
+      true ->
+        :passed
+    end
+  end
+
+  # Minimum proxy-side success rate across the non-overload scenarios, or nil
+  # when the run produced no proxy success-rate metrics (e.g. proxy unavailable,
+  # overload-only scenario selection). Mirrors `print_pass_rate_summary/1` in
+  # load_test/load_test.exs and the Nom%/OL% split shown in the Observatory UI.
+  defp nominal_pass_rate(parsed_metrics) do
+    parsed_metrics
+    |> Enum.filter(fn metric ->
+      metric.metric_name == "success_rate" and
+        metric.scenario_number < @overload_scenario_threshold
+    end)
+    |> Enum.map(& &1.value)
+    |> case do
+      [] -> nil
+      rates -> Enum.min(rates)
     end
   end
 

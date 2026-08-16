@@ -578,16 +578,10 @@ defmodule LoadTest.LargeFileClient do
     :crypto.hash_final(hash_state)
   end
 
-  # Cache expected hashes for common sizes to avoid recomputation
-  @expected_hashes %{}
-
+  # No pre-seeded cache: `@expected_hashes` was always an empty map, so the
+  # lookup could only ever miss. Compute directly rather than pretend to cache.
   defp get_expected_hash(size_mb) do
-    size_bytes = size_mb * 1024 * 1024
-
-    case Map.get(@expected_hashes, size_mb) do
-      nil -> compute_expected_hash(size_bytes)
-      hash -> hash
-    end
+    compute_expected_hash(size_mb * 1024 * 1024)
   end
 
   # =============================================================================

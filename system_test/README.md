@@ -264,6 +264,11 @@ end
 System.halt(min(failures, 1))
 ```
 
+> **The trailing runner is mandatory.** With `autorun: false` and no
+> `ExUnit.run()`, the file loads, runs nothing, and exits 0. `run_system_test.sh`
+> now fails any file that produces no ExUnit summary line rather than reporting
+> it as a pass.
+
 ### Best Practices
 
 1. **Always use `async: false`** - System tests share the proxy server

@@ -462,21 +462,21 @@ defmodule LoadTest.WebSocketClient do
   # Small payload (< 126 bytes)
   defp decode_frame(<<_fin::1, _rsv::3, opcode::4, 0::1, len::7, rest::binary>>)
        when len < 126 and byte_size(rest) >= len do
-    <<payload::binary-size(len), remaining::binary>> = rest
+    <<payload::binary-size(^len), remaining::binary>> = rest
     {:ok, decode_opcode(opcode, payload), remaining}
   end
 
   # Medium payload (126-65535 bytes)
   defp decode_frame(<<_fin::1, _rsv::3, opcode::4, 0::1, 126::7, len::16, rest::binary>>)
        when byte_size(rest) >= len do
-    <<payload::binary-size(len), remaining::binary>> = rest
+    <<payload::binary-size(^len), remaining::binary>> = rest
     {:ok, decode_opcode(opcode, payload), remaining}
   end
 
   # Large payload (> 65535 bytes)
   defp decode_frame(<<_fin::1, _rsv::3, opcode::4, 0::1, 127::7, len::64, rest::binary>>)
        when byte_size(rest) >= len do
-    <<payload::binary-size(len), remaining::binary>> = rest
+    <<payload::binary-size(^len), remaining::binary>> = rest
     {:ok, decode_opcode(opcode, payload), remaining}
   end
 

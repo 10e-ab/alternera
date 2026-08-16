@@ -648,8 +648,11 @@ if [[ "$(uname)" == "Darwin" ]]; then
     ELIXIR_PID=$!
     tail -f "$REPORT_FILE" &
     TAIL_PID=$!
-    wait "$ELIXIR_PID"
-    LOAD_TEST_EXIT=$?
+    # `|| LOAD_TEST_EXIT=$?` is required: under `set -e` a bare failing `wait`
+    # aborts the script before the exit code can be captured, skipping the
+    # cleanup and the sentinel line Observatory reads.
+    LOAD_TEST_EXIT=0
+    wait "$ELIXIR_PID" || LOAD_TEST_EXIT=$?
     # Give tail one poll cycle (~1s on macOS) to flush final output before killing it
     sleep 1
     kill "$TAIL_PID" 2>/dev/null
@@ -657,6 +660,9 @@ if [[ "$(uname)" == "Darwin" ]]; then
 else
     elixir --name "loadtest_${$}@127.0.0.1" --cookie "$PROXY_COOKIE" \
         load_test/load_test.exs --protocol "$BASE_PROTOCOL" $INGRESS_ARGS $EXTRA_ARGS 2>&1 | tee "$REPORT_FILE"
+    # Safe under `set -e` only because pipefail is off: the pipeline's status is
+    # tee's 0, so a failing load test does not abort before this capture. Adding
+    # `set -o pipefail` above would need the `|| LOAD_TEST_EXIT=$?` form instead.
     LOAD_TEST_EXIT=${PIPESTATUS[0]}
 fi
 

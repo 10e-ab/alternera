@@ -1086,6 +1086,14 @@ defmodule LoadTest.Runner do
   alias LoadTest.WebSocketClient
   alias LoadTest.WebSocketMockServer
 
+  @doc """
+  Runs one protocol's scenarios end to end.
+
+  Returns `:passed` or `:failed` — `:failed` when the nominal (non-overload)
+  pass rate is below 100%. The caller turns that into the process exit code, so
+  a run where the traffic never succeeded cannot be read as a clean run by
+  CI or by the Observatory.
+  """
   def run(protocol, opts \\ []) do
     cfg = build_run_config(protocol, opts)
     print_run_intro(cfg)
@@ -1117,22 +1125,31 @@ defmodule LoadTest.Runner do
         cfg.payload_mode
       )
 
-    display_results(
-      protocol,
-      results,
-      proxy_available,
-      base_port,
-      length(ports),
-      cfg.show_summary,
-      cfg.payload_mode
-    )
+    pass_status =
+      display_results(
+        protocol,
+        results,
+        proxy_available,
+        base_port,
+        length(ports),
+        cfg.show_summary,
+        cfg.payload_mode
+      )
 
     save_json_results(cfg.report_label, results, cfg.payload_mode)
 
     if mock_servers, do: MockServer.stop(mock_servers)
     if proxy_available, do: reset_tenant_settings()
 
-    IO.puts("\n✅ #{cfg.title} Load test completed")
+    case pass_status do
+      :passed ->
+        IO.puts("\n✅ #{cfg.title} Load test completed")
+
+      :failed ->
+        IO.puts("\n❌ #{cfg.title} Load test FAILED — nominal pass rate below 100%")
+    end
+
+    pass_status
   end
 
   defp build_run_config(protocol, opts) do
@@ -2390,6 +2407,8 @@ defmodule LoadTest.Runner do
   # Small Payload Display
   # =============================================================================
 
+  # Returns :passed | :failed. Without proxy results there is no pass rate to
+  # judge, so the run stands on whether it completed at all.
   defp display_results(
          protocol,
          results,
@@ -2405,13 +2424,15 @@ defmodule LoadTest.Runner do
       display_one_scenario_result(result, protocol, proxy_available, payload_mode)
     end)
 
-    if proxy_available, do: print_pass_rate_summary(results)
+    pass_status = if proxy_available, do: print_pass_rate_summary(results), else: :passed
 
     IO.puts("\n" <> String.duplicate("=", 100))
 
     if proxy_available and show_summary do
       maybe_display_summary(protocol, base_port, num_ports, payload_mode)
     end
+
+    pass_status
   end
 
   defp print_results_header(protocol, results, :large) do
@@ -2499,6 +2520,7 @@ defmodule LoadTest.Runner do
   # Pass rate summary — shown whenever proxy results are available.
   # Nom%: min pass rate across all non-overload scenarios (must be 100%).
   # OL%:  min pass rate across overload scenarios (informational).
+  # Returns :passed | :failed — the run's exit code is driven by this.
   defp print_pass_rate_summary(results) do
     proxy_results =
       results
@@ -2527,6 +2549,8 @@ defmodule LoadTest.Runner do
     unless passed do
       IO.puts("  ✗ FAILED — nominal pass rate below 100%")
     end
+
+    if passed, do: :passed, else: :failed
   end
 
   defp format_nom_rate(nil), do: "n/a"
@@ -2693,31 +2717,37 @@ end
 show_summary = opts[:summary] == true
 
 # Run the test with the specified protocol and options
-LoadTest.Runner.run(protocol,
-  scenario_filter: scenario_filter,
-  request_multiplier: request_multiplier,
-  warmup_rounds: warmup_rounds,
-  delay_ms: delay_ms,
-  payload_mode: payload_mode,
-  http_methods: http_methods,
-  show_summary: show_summary,
-  cores_override: cores_override,
-  report_label: opts[:label]
-)
+run_status =
+  LoadTest.Runner.run(protocol,
+    scenario_filter: scenario_filter,
+    request_multiplier: request_multiplier,
+    warmup_rounds: warmup_rounds,
+    delay_ms: delay_ms,
+    payload_mode: payload_mode,
+    http_methods: http_methods,
+    show_summary: show_summary,
+    cores_override: cores_override,
+    report_label: opts[:label]
+  )
 
 # A run that expected tunnels but opened none reached the proxy by some other
 # path — the failure that hides an ingress-mode mislabel. Silence is exactly
 # what an un-wired client looks like, so say so explicitly rather than letting
 # a missing "Tunnel mode:" line pass for a clean run.
-if LoadTest.Setup.expected_tunnel_mode() != nil and
-     :ets.lookup(:load_test_tunnel_mode, :reported) == [] do
-  IO.puts(
-    "\n#{IO.ANSI.red()}⚠️  NO TUNNEL WAS OPENED, yet this protocol expects " <>
-      "#{LoadTest.Setup.expected_tunnel_mode()} tunnels.\n" <>
-      "    The client leg reached the proxy WITHOUT the secure tunnel — these " <>
-      "numbers are not\n    measuring the TLS ingress at all.#{IO.ANSI.reset()}\n"
-  )
-end
+tunnel_status =
+  if LoadTest.Setup.expected_tunnel_mode() != nil and
+       :ets.lookup(:load_test_tunnel_mode, :reported) == [] do
+    IO.puts(
+      "\n#{IO.ANSI.red()}⚠️  NO TUNNEL WAS OPENED, yet this protocol expects " <>
+        "#{LoadTest.Setup.expected_tunnel_mode()} tunnels.\n" <>
+        "    The client leg reached the proxy WITHOUT the secure tunnel — these " <>
+        "numbers are not\n    measuring the TLS ingress at all.#{IO.ANSI.reset()}\n"
+    )
+
+    :failed
+  else
+    :passed
+  end
 
 # Print server-side performance report
 defmodule LoadTest.ServerReport do
@@ -2752,4 +2782,12 @@ end
 # Check if we should print server metrics (passed from shell script via env var)
 if System.get_env("LOAD_TEST_METRICS") != "false" do
   LoadTest.ServerReport.print()
+end
+
+# Exit code is the machine-readable verdict: 0 only when the traffic actually
+# succeeded (nominal pass rate 100%) and, for secure-ingress protocols, actually
+# went through the tunnel it claims to measure. Everything above has already
+# printed and the reports are written, so halting here loses nothing.
+if run_status == :failed or tunnel_status == :failed do
+  System.halt(1)
 end
