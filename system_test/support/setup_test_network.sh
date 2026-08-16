@@ -16,8 +16,13 @@ TEST_IP_LEGACY="127.0.0.2"      # Legacy integration tests
 TEST_IP_SYSTEM_1="127.0.0.3"    # System Test tenant 1 (primary)
 TEST_IP_LOAD_TEST="127.0.0.4"   # Load Test tenant
 TEST_IP_SYSTEM_2="127.0.0.5"    # System Test tenant 2 (multitenancy tests)
+TEST_IP_RELAY_ACME="127.0.0.97"   # Companion relay tls+ip mode - ACME tenant
+TEST_IP_RELAY_SYSTEM="127.0.0.98" # Companion relay tls+ip mode - System Test tenant
+# NEVER map a proxy user to this one: it is the "unauthorized source" for the
+# auth-rejection tests, which pass authentication (and assert 407 against an
+# upstream 404) the moment it resolves to one. Relay fixtures use .97/.98.
 TEST_IP_UNAUTHORIZED="127.0.0.99"  # Unauthorized IP (no tenant mapped)
-TEST_IPS=("$TEST_IP_LEGACY" "$TEST_IP_SYSTEM_1" "$TEST_IP_LOAD_TEST" "$TEST_IP_SYSTEM_2" "$TEST_IP_UNAUTHORIZED")
+TEST_IPS=("$TEST_IP_LEGACY" "$TEST_IP_SYSTEM_1" "$TEST_IP_LOAD_TEST" "$TEST_IP_SYSTEM_2" "$TEST_IP_RELAY_ACME" "$TEST_IP_RELAY_SYSTEM" "$TEST_IP_UNAUTHORIZED")
 
 echo -e "${GREEN}ReactiveProxy Integration Test Network Setup${NC}"
 echo "=========================================="
@@ -160,7 +165,9 @@ main() {
     echo "  • 127.0.0.3 - System Test tenant 1 (primary)"
     echo "  • 127.0.0.4 - Load Test tenant"
     echo "  • 127.0.0.5 - System Test tenant 2 (multitenancy tests)"
-    echo "  • 127.0.0.99 - Unauthorized IP (auth rejection tests)"
+    echo "  • 127.0.0.97 - Companion relay tls+ip mode (ACME tenant)"
+    echo "  • 127.0.0.98 - Companion relay tls+ip mode (System Test tenant)"
+    echo "  • 127.0.0.99 - Unauthorized IP (auth rejection tests, never mapped)"
     echo ""
     echo "You can now run system tests with:"
     echo "  ./system_test/run_system_test.sh"
