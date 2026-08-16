@@ -525,6 +525,25 @@ defmodule ReactiveProxy.SystemTest.SecureIngressInterceptionTest do
   # `inbound_connection_id` is not exposed over MCP, so the connection tie is
   # read straight from the shared database. TrafficRepo writes into the same
   # database the runner's Repo is connected to, so one query sees both tables.
+  #
+  # ⚠️ Compare `tenant_id` AS A UUID, never `tenant_id::text = $1`.
+  # `http_exchanges` is LIST-partitioned on `tenant_id`, and casting the
+  # partition key defeats pruning: the planner scans all 108 partitions instead
+  # of the 6 belonging to this tenant. With a leading-wildcard `url LIKE` on top
+  # (no index can serve it) that took **>32 s against 4.6M rows where the pruned
+  # form takes 117 ms** — the test died on ExUnit's 60 s timeout inside this
+  # function and read as an interception failure. The `tenant_id::text` form in
+  # tls_verification_502_test.exs is harmless only because `certificate_errors`
+  # is not partitioned; do not copy it onto a partitioned table.
+  #
+  # `requested_at` is bounded for the same reason, and to the same window
+  # `find_log/2` already passes to search_http_proxy_logs (`hours: 1`).
+  #
+  # The comparison stays uncast on BOTH sides, so `tenant_id` is bound as a real
+  # uuid — which is why the id is dumped to its 16-byte form first. Writing
+  # `$1::uuid` instead makes Postgrex demand that binary anyway
+  # (DBConnection.EncodeError on a 36-char string), and `::text` on the column is
+  # the trap described above.
   defp exchange_connection_row(tenant_id, path_fragment) do
     result =
       ReactiveProxy.Repo.query!(
@@ -532,12 +551,13 @@ defmodule ReactiveProxy.SystemTest.SecureIngressInterceptionTest do
         SELECT e.inbound_connection_id::text, c.tls_to_proxy, c.auth_method
         FROM http_exchanges e
         LEFT JOIN inbound_connections c ON c.id = e.inbound_connection_id
-        WHERE e.tenant_id::text = $1
+        WHERE e.tenant_id = $1
           AND e.url LIKE $2
+          AND e.requested_at >= now() - interval '1 hour'
         ORDER BY e.requested_at DESC
         LIMIT 1
         """,
-        [tenant_id, "%" <> path_fragment <> "%"]
+        [Ecto.UUID.dump!(tenant_id), "%" <> path_fragment <> "%"]
       )
 
     List.first(result.rows)
