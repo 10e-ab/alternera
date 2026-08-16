@@ -832,7 +832,10 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     {available_versions, active_versions} =
       case TestsStorage.get_compilation_status(tenant_id) do
         {:ok, status} ->
-          available = status.available_versions_by_type || %{}
+          available =
+            (status.available_versions_by_type || %{})
+            |> Map.new(fn {type, versions} -> {type, recent_versions(versions)} end)
+
           active = status.active_versions || %{}
           {available, active}
 
@@ -855,9 +858,40 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     socket
     |> assign(:available_versions, available_versions)
     |> assign(:active_versions, active_versions)
-    |> assign(:rule_available_versions, rule_available_versions)
+    |> assign(:rule_available_versions, recent_versions(rule_available_versions))
     |> assign(:rule_active_version, rule_active_version)
   end
+
+  # Each proxy-user row renders a mock/spy/rule <select> with one <option> per
+  # available version, so an unbounded version list gets multiplied by the row
+  # count. Measured on the System Test tenant: 7,922 rule versions × 30 users =
+  # 237,660 options (~10 MB of HTML), rebuilt on every `stream(..., reset: true)`
+  # — which a delete triggers. That froze the browser renderer for about a
+  # minute (Chrome reported the tab unresponsive) while the server sat idle.
+  #
+  # Only recent versions are realistically picked from an inline row control, so
+  # the list is capped here, once, rather than per row. `version_options/2` adds
+  # the version a row is actually pinned to back in when it falls outside the
+  # window, so an existing selection is never silently dropped from its own
+  # dropdown.
+  @version_dropdown_limit 25
+
+  defp recent_versions(versions) when is_list(versions) do
+    versions
+    |> Enum.sort(:desc)
+    |> Enum.take(@version_dropdown_limit)
+  end
+
+  defp recent_versions(_), do: []
+
+  # Options for one row's select: the capped list, plus this row's pinned
+  # version when it is older than the window. `nil` (tenant default) and `0`
+  # (interpreted) have their own static options in the template.
+  defp version_options(available, selected) when is_integer(selected) and selected > 0 do
+    if selected in available, do: available, else: Enum.sort([selected | available], :desc)
+  end
+
+  defp version_options(available, _selected), do: available
 
   # Async loading using send_update to avoid blocking UI
   defp load_proxy_users_async(socket) do
