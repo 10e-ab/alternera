@@ -180,6 +180,30 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
     end
   end
 
+  describe "TLS-in-TLS without a CONNECT" do
+    test "a ClientHello as the first application bytes is closed, not answered with 400", ctx do
+      # A client configured to speak TLS *to the proxy* while its traffic
+      # already rides a TLS leg double-wraps: pointing such a client at the
+      # companion tunnel (a verbatim byte relay that expects PLAIN
+      # forward-proxy bytes) relays its ClientHello straight into the
+      # established leg. Parsing that as H1 answered the handshake with a
+      # plaintext 400, which the peer can only report as
+      # `{:unsupported_record_type, 72}` — the "H" of "HTTP/1.1".
+      assert {:ok, sock} = MtlsFixtures.mtls_client(ctx.port, identity: :client)
+
+      client_hello =
+        <<0x16, 0x03, 0x03, 0x00, 0x2A, 0x01, 0x00, 0x00, 0x26, 0x03, 0x03>> <>
+          :crypto.strong_rand_bytes(32)
+
+      :ok = :ssl.send(sock, client_hello)
+
+      assert {:error, :closed} = :ssl.recv(sock, 0, 5_000),
+             "an inner TLS handshake must be refused by closing, never with an HTTP answer"
+
+      :ssl.close(sock)
+    end
+  end
+
   ## ── helpers ────────────────────────────────────────────────────────
 
   defp connect_response(sock, authority, extra_headers \\ "") do

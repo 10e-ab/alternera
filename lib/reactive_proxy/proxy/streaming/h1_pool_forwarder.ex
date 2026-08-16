@@ -1998,6 +1998,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # is malformed and waiting for more bytes is pointless. Reject
           # with `:invalid_request_line` so the caller sends 400.
           malformed_first_line?(buffer) ->
+            log_unparseable_head(state, buffer)
             {:error, :invalid_request_line}
 
           byte_size(buffer) > @max_request_head_size ->
@@ -2013,6 +2014,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             end
         end
     end
+  end
+
+  # The bare `:invalid_request_line` warning cannot distinguish a broken HTTP
+  # client from a TLS ClientHello that reached the plaintext path (which is
+  # answered with a plaintext 400, and which the client then reports as
+  # `{:unsupported_record_type, 72}` — the 'H' of "HTTP/1.1"). Naming the
+  # first bytes settles that at the next occurrence. Bounded to 8 bytes: it
+  # identifies the protocol shape without putting client payload in the log.
+  defp log_unparseable_head(state, buffer) do
+    prefix = binary_part(buffer, 0, min(8, byte_size(buffer)))
+
+    shape =
+      case prefix do
+        <<0x16, 0x03, _::binary>> -> "TLS handshake record"
+        _ -> "not TLS"
+      end
+
+    Logger.warning(
+      "[H1PoolForwarder] unparseable request head on #{state.inbound_transport} " <>
+        "transport (#{shape}), first #{byte_size(prefix)} bytes: #{inspect(prefix)}"
+    )
   end
 
   defp malformed_first_line?(buffer) do

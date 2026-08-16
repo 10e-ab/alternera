@@ -48,6 +48,7 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
   import ReactiveProxy.SecureIngressTestHelpers
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.SSL.TenantCaProvisioner
@@ -62,6 +63,13 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
   setup do
     configure_endpoint_cert!()
     put_boot_feature(:secure_ingress, true)
+
+    # The limiter counts 407s per source IP across the whole run, and every
+    # secure-ingress file authenticates from 127.0.0.1 — without this the
+    # CONNECTs below get 429 once another file has run first (the tunnel
+    # never opens, and the failure looks like an interception bug).
+    AuthRateLimiter.clear_all()
+    on_exit(&AuthRateLimiter.clear_all/0)
 
     tenant = create_tenant()
 

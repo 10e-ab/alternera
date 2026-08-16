@@ -643,6 +643,25 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         ProxyHelpers.close_connection(ssl_socket, tls_leg_inbound_id(inbound), :normal)
 
+      match?(<<0x16, 0x03, _::binary>>, data) ->
+        # A TLS handshake record where a proxy request belongs: the peer is
+        # speaking TLS INSIDE the TLS leg without a CONNECT to open a tunnel
+        # first. A client configured for `https://` to the proxy while its
+        # traffic already rides an established TLS leg double-wraps like this
+        # — e.g. pointing a TLS-to-proxy client at the companion tunnel, which
+        # is a verbatim byte relay and expects PLAIN forward-proxy bytes.
+        # Falling through to H1 parses the ClientHello as a request line and
+        # answers the handshake with a plaintext 400, which the peer can only
+        # report as `{:unsupported_record_type, 72}` (72 is the "H" of
+        # "HTTP/1.1"). Refuse loudly, like the `PRI ` branch above.
+        Logger.warning(
+          "[SecureIngress] refusing TLS-in-TLS on the TLS leg from #{client_ip}: the " <>
+            "decrypted stream opens with a TLS handshake record and no CONNECT preceded " <>
+            "it — the client is running TLS to the proxy over an already-TLS leg"
+        )
+
+        ProxyHelpers.close_connection(ssl_socket, tls_leg_inbound_id(inbound), :normal)
+
       true ->
         dispatch_tls_leg_streaming(ssl_socket, data, inbound, client_ip, identity)
     end
@@ -2419,18 +2438,43 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             {:error, :invalid_proxy_header}
         end
 
-      {:ok, _other} ->
-        # Not a PROXY header - this is a problem because we consumed data
-        # In production with proxy_proto handler, ALL connections should have it
+      {:ok, other} ->
+        # Not a PROXY header, and we have already consumed 6 bytes of whatever
+        # the client actually sent — put them back before anyone else reads.
+        # Dropping them left protocol detection looking at a TLS ClientHello
+        # with its record header missing, which classifies as :http1 and
+        # answers the handshake with a plaintext 400 (the client reports
+        # `{:unsupported_record_type, 72}`); plain H1 lost its method just
+        # as silently.
+        restore_sniffed_bytes(socket, other)
         Logger.warning("Expected PROXY protocol header but got regular data")
         {:error, :no_proxy_header}
 
       {:error, :timeout} ->
-        # No data available quickly, assume no PROXY header
+        # Nothing to restore: a byte-counted `recv` that times out leaves the
+        # bytes it did receive in the socket buffer for the next read.
         {:error, :no_proxy_header}
 
       {:error, _reason} ->
         {:error, :no_proxy_header}
+    end
+  end
+
+  # Best-effort: an unrecv only fails on a socket that is already unusable, and
+  # the caller's next read fails with it, so there is nothing to salvage beyond
+  # saying why the connection became unclassifiable.
+  defp restore_sniffed_bytes(socket, bytes) do
+    case :gen_tcp.unrecv(socket, bytes) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "[PROXY protocol] failed to restore #{byte_size(bytes)} sniffed bytes: " <>
+            "#{inspect(reason)} — this connection can no longer be classified"
+        )
+
+        :ok
     end
   end
 
