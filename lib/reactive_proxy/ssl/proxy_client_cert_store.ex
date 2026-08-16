@@ -104,32 +104,76 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStore do
   @doc """
   Full reload of all registrations (all tenants) from the DB into ETS.
 
-  Runs in the calling process on purpose (see moduledoc). Always returns
-  `:ok`; a failed load keeps the existing cache (a broken DB must not tear
-  down a working auth table) and logs the error.
+  The DB read runs in the calling process on purpose (see moduledoc); only
+  the ETS mutation is handed to the owner, which serializes concurrent
+  refreshes. Always returns `:ok`; a failed load keeps the existing cache (a
+  broken DB must not tear down a working auth table) and logs the error.
   """
   @spec refresh() :: :ok
   def refresh do
+    case read_snapshot() do
+      {:ok, snapshot} -> apply_snapshot(snapshot)
+      :error -> :ok
+    end
+  end
+
+  # A refresh's data, tagged with the moment its DB read STARTED. Two things
+  # depend on that ordering, and both used to be wrong:
+  #
+  #   * `before_keys` is snapshotted BEFORE the read, so only fingerprints
+  #     that already existed when we started looking may be pruned. The old
+  #     code snapshotted the live table AFTER its own read and treated
+  #     anything it did not know about as stale — so a refresh triggered by
+  #     an unrelated write would delete a certificate another admin had just
+  #     registered, leaving it unusable until the next periodic reload.
+  #
+  #   * `epoch` lets the owner drop a snapshot whose read began before one it
+  #     has already applied. Without it, a slow refresh could re-insert a
+  #     registration that a newer refresh had just removed for being
+  #     deactivated — the fail-OPEN direction, where a revoked certificate
+  #     keeps authenticating.
+  defp read_snapshot do
+    epoch = :erlang.unique_integer([:monotonic])
+    before_keys = existing_keys()
+
     case load_entries() do
       {:ok, entries} ->
-        new_keys = MapSet.new(entries, fn {fingerprint, _} -> fingerprint end)
-
-        stale_keys =
-          @table
-          |> :ets.tab2list()
-          |> Enum.reject(fn {fingerprint, _} -> MapSet.member?(new_keys, fingerprint) end)
-
-        :ets.insert(@table, entries)
-        Enum.each(stale_keys, fn {fingerprint, _} -> :ets.delete(@table, fingerprint) end)
-        :ok
+        {:ok, %{epoch: epoch, entries: entries, before_keys: before_keys}}
 
       {:error, reason} ->
         Logger.error("[ProxyClientCertStore] refresh failed: #{inspect(reason)}")
-        :ok
+        :error
     end
+  end
+
+  defp existing_keys do
+    :ets.select(@table, [{{:"$1", :_}, [], [:"$1"]}])
   rescue
     ArgumentError ->
       Logger.error("[ProxyClientCertStore] ETS table missing — is the store supervised?")
+      []
+  end
+
+  # Serialized through the owner so the insert/prune pair of two concurrent
+  # refreshes cannot interleave. The DB read has already happened in the
+  # caller (sandbox visibility, see the moduledoc), so this call only ever
+  # does ETS work — it never blocks on the database.
+  defp apply_snapshot(snapshot) do
+    case Process.whereis(__MODULE__) do
+      nil ->
+        Logger.error(
+          "[ProxyClientCertStore] store not running — refresh discarded; " <>
+            "cert-authenticated connections will use the last loaded table"
+        )
+
+        :ok
+
+      owner ->
+        GenServer.call(owner, {:apply_snapshot, snapshot}, 15_000)
+    end
+  catch
+    :exit, reason ->
+      Logger.error("[ProxyClientCertStore] could not apply refresh: #{inspect(reason)}")
       :ok
   end
 
@@ -155,7 +199,7 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStore do
     # tick would refuse every cert-authenticated connection for up to one
     # interval). The continue runs after init returns, so the supervisor
     # is never blocked on the DB.
-    {:ok, %{interval: interval}, {:continue, :initial_load}}
+    {:ok, %{interval: interval, applied_epoch: nil}, {:continue, :initial_load}}
   end
 
   @impl true
@@ -163,16 +207,60 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStore do
     # Gated exactly like the periodic timer: with the reload :disabled
     # (test env) there is no sandbox owner at app boot, and tests refresh
     # their own data through the write hooks.
-    if is_integer(interval), do: refresh()
+    state = if is_integer(interval), do: reload_inline(state), else: state
     {:noreply, state}
   end
 
   @impl true
   def handle_info(:reload, %{interval: interval} = state) do
-    refresh()
+    state = reload_inline(state)
     if is_integer(interval), do: Process.send_after(self(), :reload, interval)
     {:noreply, state}
   end
+
+  @impl true
+  def handle_call({:apply_snapshot, snapshot}, _from, state) do
+    {:reply, :ok, apply_snapshot_to_table(state, snapshot)}
+  end
+
+  # The owner's OWN refresh runs read-then-apply inline rather than through
+  # `refresh/0`: that would be a `GenServer.call` to self, i.e. a deadlock.
+  # Being the serialization point, applying directly here is equivalent.
+  defp reload_inline(state) do
+    case read_snapshot() do
+      {:ok, snapshot} -> apply_snapshot_to_table(state, snapshot)
+      :error -> state
+    end
+  end
+
+  defp apply_snapshot_to_table(state, %{
+         epoch: epoch,
+         entries: entries,
+         before_keys: before_keys
+       }) do
+    if stale_snapshot?(state.applied_epoch, epoch) do
+      # A refresh whose read began LATER has already landed; ours carries
+      # older rows and must not overwrite it.
+      state
+    else
+      new_keys = MapSet.new(entries, fn {fingerprint, _} -> fingerprint end)
+
+      :ets.insert(@table, entries)
+
+      before_keys
+      |> Enum.reject(&MapSet.member?(new_keys, &1))
+      |> Enum.each(&:ets.delete(@table, &1))
+
+      %{state | applied_epoch: epoch}
+    end
+  rescue
+    ArgumentError ->
+      Logger.error("[ProxyClientCertStore] ETS table missing — is the store supervised?")
+      state
+  end
+
+  defp stale_snapshot?(nil, _epoch), do: false
+  defp stale_snapshot?(applied_epoch, epoch), do: epoch <= applied_epoch
 
   ## ── evaluation ─────────────────────────────────────────────────────
 

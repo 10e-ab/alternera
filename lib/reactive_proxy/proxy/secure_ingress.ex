@@ -81,10 +81,31 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       {certfile, keyfile} when is_binary(certfile) and is_binary(keyfile) ->
         %{certfile: certfile, keyfile: keyfile}
 
+      # Exactly one half set is a misconfiguration, not "unconfigured" — a
+      # mistyped variable or a secret that mounted only one file. Returning a
+      # bare nil made it indistinguishable from the two-unset case: boot then
+      # generates a self-signed certificate, logs the reassuring "in-app
+      # generated endpoint certificate" line, and every client pinning the
+      # operator's CA fails its handshake with nothing in the log to explain
+      # it. Every other failure on this path is loud; so is this one now.
+      {certfile, keyfile} when is_binary(certfile) or is_binary(keyfile) ->
+        warn_throttled(
+          :half_configured_cert_paths,
+          "[SecureIngress] SECURE_INGRESS_#{missing_cert_path_half(certfile)} is not set while " <>
+            "its counterpart is — an operator-provisioned endpoint certificate needs BOTH. " <>
+            "IGNORING the configured half and falling back to the in-app generated " <>
+            "certificate; clients pinning your CA will fail until both are set."
+        )
+
+        nil
+
       _ ->
         nil
     end
   end
+
+  defp missing_cert_path_half(certfile) when is_binary(certfile), do: "KEYFILE"
+  defp missing_cert_path_half(_certfile), do: "CERTFILE"
 
   @doc """
   The endpoint TLS identity to serve, `nil` when none is available:
@@ -105,6 +126,21 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   """
   def cert_paths do
     configured_cert_paths() || EndpointCertificateProvisioner.local_paths_if_materialized()
+  end
+
+  @doc """
+  Whether the endpoint identity is usable right now: `:ok`, or the
+  `{:error, reason}` a TLS connection attempt would be refused with.
+
+  Exactly what `tls_accept/3` gates on (same code path, same memoised
+  verdict), exposed so the check is reachable without opening a socket.
+  """
+  @spec endpoint_cert_status() :: :ok | {:error, atom() | tuple()}
+  def endpoint_cert_status do
+    case ensure_endpoint_cert() do
+      {:ok, _paths} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   @doc """
@@ -208,7 +244,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         {:error, :no_endpoint_cert}
 
       paths ->
-        case validate_cert_files(paths) do
+        case cached_validate_cert_files(paths) do
           :ok -> {:ok, paths}
           {:error, reason} -> {:error, {:endpoint_cert_unreadable, reason}}
         end
@@ -273,6 +309,9 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     do: Logger.debug("[SecureIngress] refusing TLS connection: #{inspect(reason)}")
 
   @refusal_warn_interval_ms 60_000
+
+  # Memoised endpoint-cert validation verdict (see cached_validate_cert_files/1).
+  @validation_cache_key {__MODULE__, :cert_files_validation}
 
   defp warn_throttled(key, message) do
     term_key = {__MODULE__, :last_refusal_warn, key}
@@ -452,7 +491,29 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     {:error, {:client_cert_refused, reason}}
   end
 
+  # A refused certificate IS an authentication failure, so it feeds the same
+  # limiter the credential paths use. That does two things: a client replaying
+  # a revoked registration gets throttled at the CONNECT/dispatch layer like
+  # any other guesser, and — once blocked — it stops buying a spawned,
+  # retrying database write per handshake. Without the second half, a replay
+  # loop turns into unbounded unsupervised processes (each holding a DB
+  # checkout through ~1.6s of retries) plus a row storm on the victim tenant's
+  # certificate-error surface.
   defp record_cert_refusal(fingerprint, reason, client_ip) do
+    # Read the verdict BEFORE recording this attempt, so the handshake that
+    # crosses the threshold is still written; only the ones after it are shed.
+    already_blocked? = AuthRateLimiter.blocked?(client_ip)
+    AuthRateLimiter.record_failure(client_ip)
+
+    if already_blocked? do
+      # The throttled warning in refuse_unmatched_cert/4 remains the trail.
+      :ok
+    else
+      do_record_cert_refusal(fingerprint, reason, client_ip)
+    end
+  end
+
+  defp do_record_cert_refusal(fingerprint, reason, client_ip) do
     tenant_id = tenant_for_refusal(fingerprint)
 
     if tenant_id do
@@ -962,14 +1023,109 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
   ## ── cert file validation / expiry ──────────────────────────────────
 
+  # `ensure_endpoint_cert/0` runs on EVERY inbound TLS connection, and the
+  # validation underneath reads both files and PEM-decodes the certificate.
+  # Doing that per connection is pure waste — the files change only on
+  # rotation — and it pulls the endpoint private key onto the heap once per
+  # connection purely to throw it away. So the verdict is memoised against a
+  # stamp of both files.
+  #
+  # The stamp has to cover every way the files can stop being usable, because
+  # anything it misses latches a stale `:ok` and silently disables the
+  # "endpoint certificate became unreadable after boot" refusal that
+  # `log_refusal/1` exists to surface:
+  #
+  #   * inode — a rotation done the normal way (write, then atomic rename over
+  #     the old file) always changes it, which also closes the gap left by
+  #     mtime's one-second granularity on some filesystems
+  #   * mtime + size — in-place rewrites, which keep the inode
+  #   * mode + uid + gid — a chmod/chown that revokes our read access changes
+  #     none of the above, and is exactly the "permissions" case in that
+  #     comment
+  #
+  # A file that cannot be stat'ed is not cached at all: that is the failure
+  # path and must keep producing the precise error rather than latching one.
+  #
+  # One residual blind spot, deliberately accepted: a file REWRITTEN IN PLACE
+  # (same inode) whose replacement is byte-identical in size, within the same
+  # one-second mtime tick, is indistinguishable from its predecessor. Our own
+  # rotation cannot hit it — `EndpointCertificateProvisioner` writes through a
+  # rename, which always yields a new inode — so this needs external tooling
+  # rotating `SECURE_INGRESS_CERTFILE`/`KEYFILE` with an in-place `cp` (rather
+  # than the usual atomic rename) AND a same-size replacement AND sub-second
+  # timing. The consequence is bounded and benign: for at most one second we
+  # apply the previous verdict to a pre-flight check. `:ssl` reads these files
+  # itself and remains the authority on what can actually be served, so the
+  # worst case is one second of refusing a pair that just became good, or
+  # admitting one that `:ssl` then rejects on its own.
+  defp cached_validate_cert_files(paths) do
+    case cert_files_stamp(paths) do
+      nil ->
+        validate_cert_files(paths)
+
+      stamp ->
+        case :persistent_term.get(@validation_cache_key, nil) do
+          {^stamp, result} ->
+            result
+
+          _ ->
+            result = validate_cert_files(paths)
+            # Written only when the stamp changes, i.e. once per rotation —
+            # `:persistent_term.put/2` triggers a global GC scan and must
+            # never land on a per-connection path.
+            :persistent_term.put(@validation_cache_key, {stamp, result})
+            result
+        end
+    end
+  end
+
+  defp cert_files_stamp(%{certfile: certfile, keyfile: keyfile}) do
+    with {:ok, cert_stat} <- File.stat(certfile, time: :posix),
+         {:ok, key_stat} <- File.stat(keyfile, time: :posix) do
+      {certfile, file_identity(cert_stat), keyfile, file_identity(key_stat)}
+    else
+      _ -> nil
+    end
+  end
+
+  defp file_identity(%File.Stat{} = stat) do
+    {stat.inode, stat.mtime, stat.size, stat.mode, stat.uid, stat.gid}
+  end
+
   defp validate_cert_files(%{certfile: certfile, keyfile: keyfile}) do
     with {:ok, cert_pem} <- read_file(certfile, :certfile),
-         {:ok, _key_pem} <- read_file(keyfile, :keyfile),
-         [_ | _] <- cert_entries(cert_pem) do
+         {:ok, key_pem} <- read_file(keyfile, :keyfile),
+         [leaf_der | _] <- cert_entries(cert_pem),
+         :ok <- validate_key_pairing(leaf_der, key_pem) do
       :ok
     else
       [] -> {:error, :certfile_has_no_certificate}
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Catches the one failure that otherwise boots as "TLS enabled" and then
+  # fails every single handshake with nothing above debug level: a keyfile
+  # holding the wrong key. Deliberately POSITIVE-PROOF ONLY — a key we cannot
+  # decode, or a key/curve type `SSL.X509` does not model, passes. `:ssl` is
+  # the authority on what it can actually serve, and refusing here over our
+  # own blind spot would take the listener down on a configuration that works.
+  defp validate_key_pairing(leaf_der, key_pem) do
+    with {:ok, otp_cert} <- X509.decode_otp_certificate(leaf_der),
+         {:ok, private_key} <- X509.decode_private_key(key_pem) do
+      cond do
+        X509.keys_match?(otp_cert, private_key) ->
+          :ok
+
+        X509.public_key(otp_cert) == :unsupported or
+            X509.derived_public_key(private_key) == :unsupported ->
+          :ok
+
+        true ->
+          {:error, :key_does_not_match_certificate}
+      end
+    else
+      :error -> :ok
     end
   end
 

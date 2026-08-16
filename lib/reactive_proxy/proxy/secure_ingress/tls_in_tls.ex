@@ -201,11 +201,25 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTls do
         # writing. Closure is announced exactly once, here.
         state = serve(%{state | closed: true})
         notify_closed(state)
-        loop(state)
+        # Then STOP. The outer socket is gone and the buffer is drained, so
+        # nothing can ever arrive on this transport again — looping would park
+        # a process on a mailbox that stays empty forever. That is a real leak,
+        # one process per tunnel: `:ssl` may tear the inner connection down
+        # without calling `close/1` on this transport, and the linked
+        # connection handler usually exits `:normal`, which does not propagate
+        # over a link. Exiting `:normal` ourselves keeps the orderly-exit
+        # convention the codecs rely on, and any later callback from `:ssl`
+        # fails fast as `{:error, :closed}` via TlsInTlsCb's monitor.
+        exit(:normal)
 
       {:ssl_error, outer, reason} when outer == state.outer ->
+        state = %{state | closed: true}
         notify(state, {@error_tag, self(), reason})
-        loop(%{state | closed: true})
+        # `serve/1` so a already-pending passive read is answered with
+        # `{:error, :closed}` now, instead of blocking `:ssl` for the whole
+        # TlsInTlsCb call timeout. Then stop, for the same reason as above.
+        _ = serve(state)
+        exit(:normal)
 
       :tls_in_tls_stop ->
         exit(:normal)

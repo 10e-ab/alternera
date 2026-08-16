@@ -344,10 +344,17 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStoreTest do
 
       # Direct call (runs in the test process — sandbox-visible without any
       # supervisor involvement): must repopulate the table.
-      assert {:noreply, _state} =
-               ProxyClientCertStore.handle_continue(:initial_load, %{interval: 600_000})
+      assert {:noreply, state} =
+               ProxyClientCertStore.handle_continue(:initial_load, %{
+                 interval: 600_000,
+                 applied_epoch: nil
+               })
 
       assert {:ok, _} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
+
+      # The applied snapshot stamps its epoch, which is what lets a later
+      # refresh reject an older in-flight one.
+      assert is_integer(state.applied_epoch)
     end
 
     test "with the periodic reload :disabled the boot load is skipped (sandbox safety)", ctx do
@@ -355,7 +362,10 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStoreTest do
       wipe_table!()
 
       assert {:noreply, _state} =
-               ProxyClientCertStore.handle_continue(:initial_load, %{interval: :disabled})
+               ProxyClientCertStore.handle_continue(:initial_load, %{
+                 interval: :disabled,
+                 applied_epoch: nil
+               })
 
       assert {:error, :unknown} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
     end

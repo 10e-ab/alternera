@@ -271,6 +271,20 @@ defmodule ReactiveProxyWeb.TenantShow.AccessCertificatesTab do
            "application/x-pem-file",
            reveal.cert_pem <> reveal.private_key_pem
          )}
+
+      # `format` is client-supplied, so an unknown value must not raise: this
+      # process is the ONLY place the generated private key exists (nothing
+      # persists it, by design), so a crash here does not just lose a
+      # download — it destroys the key permanently and forces a
+      # delete-and-regenerate. A stale DOM after a redeploy is enough to
+      # trigger it.
+      {_reveal, other} ->
+        Logger.warning(
+          "Unsupported generated-certificate download format requested: #{inspect(other)}"
+        )
+
+        notify_parent({:error, "Unsupported download format"})
+        {:noreply, socket}
     end
   end
 

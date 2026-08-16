@@ -235,9 +235,18 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
       {:ok, key_pem} ->
         dir = endpoint_dir()
         File.mkdir_p!(dir)
-        File.write!(certfile_path(), cert.cert_pem)
-        File.write!(keyfile_path(), key_pem)
-        File.chmod!(keyfile_path(), 0o600)
+        # 0700 on the DIRECTORY, before anything is written into it.
+        # `File.write!/2` creates a new file with the process umask (commonly
+        # 0644), so chmod'ing only the key file afterwards leaves a window in
+        # which the installation's endpoint private key — the identity every
+        # tenant's clients pin — is readable by any local account. Narrowing
+        # the directory first closes that window; the per-file 0600 below is
+        # then defence in depth. Same reasoning (and same fix) as
+        # `ReactiveProxy.ReverseProxy.SiteCache` and
+        # `ReactiveProxy.SSL.LeafCertificateMinter`.
+        File.chmod!(dir, 0o700)
+        write_atomic!(certfile_path(), cert.cert_pem, 0o644)
+        write_atomic!(keyfile_path(), key_pem, 0o600)
         :ok
 
       {:error, reason} ->
@@ -313,6 +322,31 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
     else
       nil
     end
+  end
+
+  # Write through a temp file in the SAME directory, then rename. Two reasons:
+  #
+  #   * Crash safety. An in-place rewrite of a cert/key pair can be torn by a
+  #     crash, a full disk, or a concurrent reader, leaving a truncated file
+  #     the listener then refuses to serve TLS with. `rename/2` is atomic
+  #     within a filesystem, so a reader sees either the old file or the new
+  #     one, never half of either.
+  #
+  #   * Rotation must be DETECTABLE. `SecureIngress` memoises its endpoint-cert
+  #     validation against a stamp of these files, and inode is the only part
+  #     of that stamp a rewrite cannot accidentally reproduce: an in-place
+  #     write keeps the inode, and a replacement that happens to be the same
+  #     size within the same second (mtime has one-second granularity) is
+  #     otherwise indistinguishable from the file it replaced. A rename always
+  #     yields a new inode.
+  #
+  # The mode is applied to the temp file BEFORE the rename, so the live path
+  # is never observable with the wrong permissions.
+  defp write_atomic!(path, contents, mode) do
+    tmp = path <> ".tmp"
+    File.write!(tmp, contents)
+    File.chmod!(tmp, mode)
+    File.rename!(tmp, path)
   end
 
   @doc false
