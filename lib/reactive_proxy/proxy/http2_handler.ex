@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   closed with `refuse_connection/3`.
   """
 
+  alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
@@ -151,11 +152,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # it warrants `warning`. The rest is untrusted-client noise (malformed
     # frames, HPACK garbage, probes); per-connection `warning` there would
     # hand a hostile peer a log-spam amplifier, so it stays `info`.
-    level = if reason == :legacy_path_retired, do: :warning, else: :info
+    level =
+      if reason in [:legacy_path_retired, :password_credentials_required],
+        do: :warning,
+        else: :info
 
     Logger.log(level, fn ->
-      "[Http2Handler] refusing H2 connection: #{inspect(reason)} " <>
-        "(legacy parse-reserialize path retired, T074)"
+      "[Http2Handler] refusing H2 connection: #{inspect(reason)}" <> refusal_hint(reason)
     end)
 
     transport = Keyword.get(opts, :socket_type, :gen_tcp)
@@ -251,84 +254,143 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Phase 1: consume inbound bytes until the first HEADERS frame so we can
     # peek at :authority.
     case read_until_first_headers(inbound_sock, transport, remaining) do
-      {:ok, prefix_bytes, authority, scheme, path, host_header} ->
+      {:ok, prefix_bytes, authority, scheme, path, host_header, proxy_auth} ->
         Logger.debug(fn ->
           "[StreamingH2Forward] peeked HEADERS: scheme=#{inspect(scheme)} " <>
             "authority=#{inspect(authority)} host=#{inspect(host_header)} " <>
             "path=#{inspect(path)} prefix_size=#{byte_size(prefix_bytes)}"
         end)
 
-        # Forward-proxy h2c clients (and absolute-URI HTTP/1.1→h2c upgrades)
-        # send `:authority` = proxy's own listening address with the upstream
-        # encoded as an absolute URI in `:path`. The byte-faithful path
-        # normally resolves upstream from `:authority`, which here points at
-        # the proxy itself; routing through that would loop. For these
-        # requests we hand off to the holder unchanged and let
-        # `H2HolderCodec.do_open_upstream_stream/5` rewrite `:path` /
-        # `:authority` / `:scheme` per-request from the absolute URI before
-        # HPACK re-encoding upstream. Byte-faithfulness of the request target
-        # is lost (same trade-off the retired parse-reserialize path made);
-        # body and other headers are preserved.
-        #
-        # `:authority` self-loop WITHOUT an absolute-URI `:path` is also
-        # recoverable when a usable host header is present: we override the
-        # upstream target with the host header and the holder forwards the
-        # request byte-faithfully.
-        cond do
-          absolute_uri_path?(path) ->
-            Logger.debug(fn ->
-              "[StreamingH2Forward] absolute-URI in :path — deferring to " <>
-                "holder for per-request rewrite " <>
-                "(path=#{inspect(path)} authority=#{inspect(authority)})"
-            end)
-
-            run_streaming_or_close(
-              inbound_sock,
-              transport,
-              tenant_id,
-              entry_point,
-              authority,
-              scheme,
-              prefix_bytes,
-              client_ip,
-              inbound_connection_id,
-              auth_info
-            )
-
-          authority_points_to_self?(authority) ->
-            dispatch_self_loop_authority(
-              usable_host_override(host_header),
-              inbound_sock,
-              transport,
-              tenant_id,
-              entry_point,
-              authority,
-              scheme,
-              prefix_bytes,
-              client_ip,
-              inbound_connection_id,
-              auth_info,
-              host_header
-            )
-
-          true ->
-            run_streaming_or_close(
-              inbound_sock,
-              transport,
-              tenant_id,
-              entry_point,
-              authority,
-              scheme,
-              prefix_bytes,
-              client_ip,
-              inbound_connection_id,
-              auth_info
-            )
+        if password_owed_and_unmet?(opts, proxy_auth) do
+          # The connection's cert established identity but its registration is
+          # `auth_match: :all` with `:password` still owed. `refuse_connection/3`
+          # answers with SETTINGS + GOAWAY(HTTP_1_1_REQUIRED) on the right
+          # transport and closes — H2's nearest equivalent of the H1 leg's 407.
+          {:fallback, :password_credentials_required}
+        else
+          dispatch_peeked_headers(
+            inbound_sock,
+            transport,
+            tenant_id,
+            entry_point,
+            prefix_bytes,
+            authority,
+            scheme,
+            path,
+            host_header,
+            client_ip,
+            inbound_connection_id,
+            auth_info
+          )
         end
 
       {:error, reason} ->
         # Failure BEFORE consuming bytes: socket gets closed by refuse_connection.
         {:fallback, reason}
+    end
+  end
+
+  # `auth_match: :all` with `:password`: the request must carry credentials
+  # resolving to the SAME proxy user the certificate identified (029 contract
+  # §8). Uses `resolve_password_credentials/1`, NOT `authenticate/2` — the
+  # full policy evaluation cannot see the certificate and would wrongly
+  # re-fail the already-satisfied `:client_cert` method.
+  defp password_owed_and_unmet?(opts, proxy_auth) do
+    case Keyword.get(opts, :require_password_user_id) do
+      nil ->
+        false
+
+      user_id ->
+        case Authenticator.resolve_password_credentials(%{
+               "proxy-authorization" => proxy_auth
+             }) do
+          {:ok, ^user_id} -> false
+          _other -> true
+        end
+    end
+  end
+
+  defp dispatch_peeked_headers(
+         inbound_sock,
+         transport,
+         tenant_id,
+         entry_point,
+         prefix_bytes,
+         authority,
+         scheme,
+         path,
+         host_header,
+         client_ip,
+         inbound_connection_id,
+         auth_info
+       ) do
+    # Forward-proxy h2c clients (and absolute-URI HTTP/1.1→h2c upgrades)
+    # send `:authority` = proxy's own listening address with the upstream
+    # encoded as an absolute URI in `:path`. The byte-faithful path
+    # normally resolves upstream from `:authority`, which here points at
+    # the proxy itself; routing through that would loop. For these
+    # requests we hand off to the holder unchanged and let
+    # `H2HolderCodec.do_open_upstream_stream/5` rewrite `:path` /
+    # `:authority` / `:scheme` per-request from the absolute URI before
+    # HPACK re-encoding upstream. Byte-faithfulness of the request target
+    # is lost (same trade-off the retired parse-reserialize path made);
+    # body and other headers are preserved.
+    #
+    # `:authority` self-loop WITHOUT an absolute-URI `:path` is also
+    # recoverable when a usable host header is present: we override the
+    # upstream target with the host header and the holder forwards the
+    # request byte-faithfully.
+    cond do
+      absolute_uri_path?(path) ->
+        Logger.debug(fn ->
+          "[StreamingH2Forward] absolute-URI in :path — deferring to " <>
+            "holder for per-request rewrite " <>
+            "(path=#{inspect(path)} authority=#{inspect(authority)})"
+        end)
+
+        run_streaming_or_close(
+          inbound_sock,
+          transport,
+          tenant_id,
+          entry_point,
+          authority,
+          scheme,
+          prefix_bytes,
+          client_ip,
+          inbound_connection_id,
+          auth_info
+        )
+
+      authority_points_to_self?(authority) ->
+        dispatch_self_loop_authority(
+          usable_host_override(host_header),
+          inbound_sock,
+          transport,
+          tenant_id,
+          entry_point,
+          authority,
+          scheme,
+          prefix_bytes,
+          client_ip,
+          inbound_connection_id,
+          auth_info,
+          host_header
+        )
+
+      true ->
+        run_streaming_or_close(
+          inbound_sock,
+          transport,
+          tenant_id,
+          entry_point,
+          authority,
+          scheme,
+          prefix_bytes,
+          client_ip,
+          inbound_connection_id,
+          auth_info,
+          forward_proxy_host_override(entry_point, authority, host_header)
+        )
     end
   end
 
@@ -391,11 +453,53 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     )
   end
 
+  # The reason alone is not actionable for the two refusals an operator can
+  # actually cause by configuration. `:password_credentials_required` in
+  # particular is reachable with everything working exactly as designed, so
+  # the line has to say what to change.
+  defp refusal_hint(:legacy_path_retired),
+    do: " (legacy parse-reserialize path retired, T074)"
+
+  defp refusal_hint(:password_credentials_required) do
+    " — the client certificate identified a proxy user whose `auth_match: :all` " <>
+      "still owes `:password`, and the first HEADERS frame carried no matching " <>
+      "`proxy-authorization`. HTTP/2 has no head for a byte-relay tunnel to inject " <>
+      "credentials into (HPACK cannot be spliced), so this combination is not " <>
+      "satisfiable over h2c behind a verbatim relay: give the h2c traffic a proxy " <>
+      "user whose methods are cert-only (or `auth_match: :any`), or have the client " <>
+      "itself send `proxy-authorization` in its request headers"
+  end
+
+  defp refusal_hint(_reason), do: ""
+
   defp absolute_uri_path?(path) when is_binary(path) do
     String.starts_with?(path, "http://") or String.starts_with?(path, "https://")
   end
 
   defp absolute_uri_path?(_), do: false
+
+  # A forward-proxy h2c client's `:authority` is whatever address it dialed
+  # the PROXY at — which equals the proxy's own address only when it connected
+  # to us directly. Behind the companion byte relay it is the relay's address,
+  # so `authority_points_to_self?/1` (port-only, against OUR port) cannot see
+  # the loop, and dialing the authority sends the request back into the relay
+  # and round again. `host` is where the client actually wants to go — the
+  # convention this proxy already honours on the self-loop branch — so on the
+  # forward-proxy entry points a DIFFERING host header decides the upstream.
+  #
+  # This cannot capture a well-formed origin request: HTTP/2 forbids a `host`
+  # that disagrees with `:authority` (RFC 9113 §8.3.1). The MITM/ALPN entry
+  # point is excluded outright — there `:authority` IS the origin.
+  defp forward_proxy_host_override(entry_point, authority, host_header)
+       when entry_point in [:h2_cleartext, :h2_upgrade] do
+    case usable_host_override(host_header) do
+      nil -> nil
+      ^authority -> nil
+      override -> override
+    end
+  end
+
+  defp forward_proxy_host_override(_entry_point, _authority, _host_header), do: nil
 
   # Returns true when the H2 `:authority` pseudo-header's port matches the
   # proxy's own listening port. Mint clients that connect to the proxy via
@@ -611,8 +715,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         :ok = ack_pings_inline(sock, transport, frames)
 
         case find_authority(frames, codec) do
-          {:ok, authority, scheme, path, host_header, _codec_after} ->
-            {:ok, cumulative, authority, scheme, path, host_header}
+          {:ok, authority, scheme, path, host_header, proxy_auth, _codec_after} ->
+            {:ok, cumulative, authority, scheme, path, host_header, proxy_auth}
 
           :not_found when byte_size(cumulative) > @peek_max_bytes ->
             # Bound the pre-HEADERS accumulator: a client that streams an endless
@@ -679,9 +783,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
               # the `host` request header. We extract host here so the
               # caller can use it as upstream when `:authority` is self.
               host_header = regular_header(headers, "host")
+              # The TLS leg's `auth_match: :all` password extra is checked
+              # against this — H2's equivalent of the H1 head's
+              # `Proxy-Authorization` (029 contract §8).
+              proxy_auth = regular_header(headers, "proxy-authorization")
 
               if authority do
-                {:halt, {:ok, authority, scheme, path, host_header, codec_after}}
+                {:halt, {:ok, authority, scheme, path, host_header, proxy_auth, codec_after}}
               else
                 {:halt, {:error, :missing_authority}}
               end
@@ -695,7 +803,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       end)
 
     case result do
-      {:ok, _, _, _, _, _} = ok -> ok
+      {:ok, _, _, _, _, _, _} = ok -> ok
       {:error, _} = err -> err
       _ -> :not_found
     end
@@ -730,11 +838,45 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # Map H2Codec's entry_point atom to the PathSelector legacy-protocol
   # vocabulary so we can call `PathSelector.select_streaming/3` without
   # restructuring the upstream call chain.
-  defp legacy_protocol_for_entry_point(:alpn_h2), do: :tls_alpn_h2
-  defp legacy_protocol_for_entry_point(:h2_alpn), do: :tls_alpn_h2
-  defp legacy_protocol_for_entry_point(:h2c_prior_knowledge), do: :http2_prior_knowledge
-  defp legacy_protocol_for_entry_point(:h2c_upgrade), do: :http1_h2c_upgrade
-  defp legacy_protocol_for_entry_point(_), do: :http2_prior_knowledge
+  # The inverse of `PathSelector.legacy_protocol_to_args/1`: maps a codec
+  # entry-point atom back to the legacy protocol vocabulary, so
+  # `run_holder_codec/9` can call `PathSelector.select_streaming/3` without
+  # restructuring the call chain.
+  #
+  # MUST cover every atom `PathSelector.select/3` can return
+  # (`:h1 | :h2_alpn | :h2_cleartext | :h2_upgrade`). Its result drives the
+  # streaming decision, which allocates per-stream InspectionBuffers for tenants
+  # with body-matcher mocks/tests — a wrong mapping silently changes inspection
+  # behavior, so the clauses are explicit and the fallback is loud.
+  #
+  # In practice only `:h2_cleartext` and `:h2_alpn` arrive: `entry_point` is
+  # produced solely by `PathSelector.select/3` in `dispatch_streaming_or_handle/3`,
+  # whose callers pass only `:http2_prior_knowledge` and `:tls_alpn_h2`. The other
+  # two are mapped anyway so a future H2 dispatch site cannot inherit the wrong
+  # protocol by falling through.
+  #
+  # Public only so the mapping can be unit-tested against the forward direction;
+  # not part of this module's API.
+  @doc false
+  @spec legacy_protocol_for_entry_point(atom()) :: atom()
+  def legacy_protocol_for_entry_point(:h2_cleartext), do: :http2_prior_knowledge
+  def legacy_protocol_for_entry_point(:h2_alpn), do: :tls_alpn_h2
+  def legacy_protocol_for_entry_point(:h2_upgrade), do: :http1_h2c_upgrade
+
+  # `:h1` is the entry point for BOTH `:http1` and `:http1_websocket_upgrade`,
+  # so the inverse is not a bijection — `:http1` is the representative. Moot
+  # today (an H1 entry point never reaches H2 dispatch), correct if it ever does.
+  def legacy_protocol_for_entry_point(:h1), do: :http1
+
+  def legacy_protocol_for_entry_point(unknown) do
+    Logger.warning(
+      "[Http2Handler] unknown entry point #{inspect(unknown)} — defaulting to " <>
+        ":http2_prior_knowledge for the streaming decision. A new PathSelector " <>
+        "entry point was added without updating legacy_protocol_for_entry_point/1."
+    )
+
+    :http2_prior_knowledge
+  end
 
   defp do_recv(sock, :gen_tcp, timeout), do: :gen_tcp.recv(sock, 0, timeout)
   defp do_recv(sock, :ssl, timeout), do: :ssl.recv(sock, 0, timeout)

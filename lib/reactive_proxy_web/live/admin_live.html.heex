@@ -11,7 +11,7 @@
   <div class="mb-4">
     <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Admin Panel</h1>
     <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-      Manage users and tenants across the system
+      Manage users and tenants across the system, and review installation-wide notifications
     </p>
   </div>
 
@@ -28,6 +28,7 @@
     >
       <:tab id="users" label="Users" />
       <:tab id="tenants" label="Tenants" />
+      <:tab id="notifications" label="Notifications" />
     </.reactive_tabs>
   </div>
 
@@ -58,6 +59,16 @@
       tenant_sort_field={@tenant_sort_field}
       tenant_sort_direction={@tenant_sort_direction}
       filters_collapsed={@tenant_filters_collapsed}
+    />
+  <% end %>
+
+  <%!-- Notifications Tab (installation-scoped: Notification rows with tenant_id nil) --%>
+  <%= if @active_tab == "notifications" do %>
+    <.live_component
+      module={ReactiveProxyWeb.Admin.NotificationsTab}
+      id="notifications-tab"
+      current_user={@current_user}
+      timezone={@timezone}
     />
   <% end %>
 </Layouts.app>

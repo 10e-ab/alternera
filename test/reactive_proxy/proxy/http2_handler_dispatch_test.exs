@@ -54,4 +54,72 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
       assert metadata[:entry_point] == :h2_alpn
     end
   end
+
+  describe "legacy_protocol_for_entry_point/1" do
+    # This is the inverse of PathSelector's own protocol → entry-point mapping,
+    # and its result drives `select_streaming/3` (per-stream InspectionBuffer
+    # allocation). The two halves live in different modules, so the round-trip
+    # is what actually prevents them drifting apart.
+    # `:http1_h2c_upgrade` is deliberately absent: PathSelector documents it as
+    # "always legacy via :h2c_upgrade_deferred", so `select/3` answers
+    # `:parse_reserialize` and there is no entry point to round-trip. Its
+    # mapping is covered by the exhaustiveness test below.
+    test "round-trips every protocol that selects a streaming entry point" do
+      for protocol <- [:http2_prior_knowledge, :tls_alpn_h2, :http1] do
+        assert {:streaming_forward, entry_point} =
+                 PathSelector.select(protocol, nil,
+                   allowed_outbound_protocols: [:h2, :h2c, :http1, :https1]
+                 ),
+               "expected #{inspect(protocol)} to select a streaming entry point"
+
+        assert Http2Handler.legacy_protocol_for_entry_point(entry_point) == protocol,
+               "#{inspect(protocol)} → #{inspect(entry_point)} did not map back"
+      end
+    end
+
+    test "covers every entry point PathSelector.select/3 can return" do
+      # The @spec on select/3 is the authority. Asserting the VALUE is only
+      # half of it — the catch-all returns a plausible atom too, so a missing
+      # clause would pass a value check. The silence is the real assertion:
+      # nothing here may reach the fallback.
+      previous = Logger.level()
+      Logger.configure(level: :warning)
+      on_exit(fn -> Logger.configure(level: previous) end)
+
+      mapping = %{
+        h1: :http1,
+        h2_alpn: :tls_alpn_h2,
+        h2_cleartext: :http2_prior_knowledge,
+        h2_upgrade: :http1_h2c_upgrade
+      }
+
+      for {entry_point, expected} <- mapping do
+        log =
+          ExUnit.CaptureLog.capture_log(fn ->
+            assert Http2Handler.legacy_protocol_for_entry_point(entry_point) == expected
+          end)
+
+        assert log == "",
+               "#{inspect(entry_point)} fell through to the catch-all instead of " <>
+                 "having an explicit clause"
+      end
+    end
+
+    test "an unknown entry point warns instead of silently defaulting" do
+      # The test env pins `config :logger, level: :none`, which filters at the
+      # source — a capture handler alone would see nothing.
+      previous = Logger.level()
+      Logger.configure(level: :warning)
+      on_exit(fn -> Logger.configure(level: previous) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert Http2Handler.legacy_protocol_for_entry_point(:h3_quic) ==
+                   :http2_prior_knowledge
+        end)
+
+      assert log =~ "unknown entry point"
+      assert log =~ ":h3_quic"
+    end
+  end
 end

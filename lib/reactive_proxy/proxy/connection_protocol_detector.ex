@@ -59,9 +59,10 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
   end
 
   # `identify_protocol/1` can return `:need_more_bytes` when the data so far
-  # is a true prefix of the H2 preface — keep reading (bounded: the detector
-  # decides definitively once 24 bytes are in, and any divergence is
-  # `:preface_absent` immediately) until a real classification lands.
+  # is a true prefix of the H2 preface or of a TLS record header — keep
+  # reading until a real classification lands. Bounded: the preface decides
+  # definitively once 24 bytes are in and any divergence is `:preface_absent`
+  # immediately, and a TLS record header is settled by byte 3.
   defp finish_detection(socket, data, connection_id) do
     case identify_protocol(data) do
       :need_more_bytes ->
@@ -91,9 +92,9 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
   Identifies the protocol from the data bytes.
 
   Returns `:http2_cleartext`, `:tls`, `:http1`, or `:need_more_bytes` when
-  the bytes so far are a true prefix of the HTTP/2 connection preface —
-  callers holding the socket must read more bytes before deciding
-  (`detect_protocol/2` does this internally).
+  the bytes so far are a true prefix of the HTTP/2 connection preface or of
+  a TLS handshake record header — callers holding the socket must read more
+  bytes before deciding (`detect_protocol/2` does this internally).
   """
   def identify_protocol(data) when is_binary(data) do
     case H2PrefaceDetector.detect(data) do
@@ -109,11 +110,21 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
           tls_handshake?(data) ->
             :tls
 
+          # A ClientHello whose first TCP segment carried only 1-2 bytes is
+          # not yet distinguishable from a plain request; falling through to
+          # the :http1 default here answers the handshake with a plaintext
+          # 400, which the client reports as an unsupported_record_type alert.
+          tls_handshake_prefix?(data) ->
+            :need_more_bytes
+
           # Check for HTTP/1.x methods
           http1_request?(data) ->
             :http1
 
-          # Default to HTTP/1.1 if we can't determine
+          # Default to HTTP/1.1 if we can't determine. A fragmented method
+          # ("GE") lands here and is already classified correctly, so we do
+          # not spend the detector's 1s read budget on it — the H1 path
+          # completes a fragmented head under the longer inbound timeout.
           true ->
             :http1
         end
@@ -127,6 +138,13 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
   end
 
   defp tls_handshake?(_), do: false
+
+  # A strict prefix of a handshake record header: the major version must be
+  # 0x03 for every TLS version, so <<0x16, 0x04>> has already diverged and is
+  # not a prefix.
+  defp tls_handshake_prefix?(<<@tls_handshake_byte>>), do: true
+  defp tls_handshake_prefix?(<<@tls_handshake_byte, 0x03>>), do: true
+  defp tls_handshake_prefix?(_), do: false
 
   # Check if data starts with an HTTP method
   defp http1_request?(data) do
@@ -152,11 +170,15 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
   Validates and consumes the complete HTTP/2 preface.
   The initial data buffer should contain at least the start of the preface.
 
+  `transport` is `:gen_tcp` (default) or `:ssl` — the preface also arrives
+  decrypted on the secure ingress's TLS leg (feature 029), where the socket
+  is an `:sslsocket` and only the top-up read differs.
+
   Returns:
     - {:ok, remaining_data} - Preface valid, returns any extra data after preface
     - {:error, :invalid_preface} - Not a valid HTTP/2 preface
   """
-  def validate_http2_preface(socket, initial_data) do
+  def validate_http2_preface(socket, initial_data, transport \\ :gen_tcp) do
     if String.starts_with?(initial_data, @http2_preface) do
       # We have at least the start of the preface
       if byte_size(initial_data) >= @http2_preface_length do
@@ -179,7 +201,7 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
         # Need to read more to get the full preface
         bytes_needed = @http2_preface_length - byte_size(initial_data)
 
-        case :gen_tcp.recv(socket, bytes_needed, 5000) do
+        case preface_recv(socket, transport, bytes_needed) do
           {:ok, more_data} ->
             full_preface = initial_data <> more_data
 
@@ -197,6 +219,12 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
       {:error, :invalid_preface}
     end
   end
+
+  defp preface_recv(socket, :gen_tcp, bytes_needed),
+    do: :gen_tcp.recv(socket, bytes_needed, 5000)
+
+  defp preface_recv(socket, :ssl, bytes_needed),
+    do: :ssl.recv(socket, bytes_needed, 5000)
 
   @doc """
   Checks if the given binary data looks like an HTTP/2 frame.

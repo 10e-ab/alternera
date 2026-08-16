@@ -324,6 +324,54 @@ reverse_proxy_overrides =
 if reverse_proxy_overrides != [],
   do: config(:reactive_proxy, :reverse_proxy, reverse_proxy_overrides)
 
+# Secure forward-proxy ingress overrides (feature 029).
+# Defaults live in config.exs under :secure_ingress; only explicitly set env
+# vars override them.
+secure_ingress_overrides =
+  [
+    case System.get_env("SECURE_INGRESS_PLAINTEXT") do
+      nil ->
+        nil
+
+      "deny" ->
+        {:plaintext, :deny}
+
+      "allow" ->
+        {:plaintext, :allow}
+
+      other ->
+        raise "SECURE_INGRESS_PLAINTEXT must be \"allow\" or \"deny\", got: #{inspect(other)}"
+    end,
+    if(val = System.get_env("SECURE_INGRESS_CERTFILE"), do: {:certfile, val}),
+    if(val = System.get_env("SECURE_INGRESS_KEYFILE"), do: {:keyfile, val}),
+    case System.get_env("SECURE_INGRESS_SESSION_RESUMPTION") do
+      nil ->
+        nil
+
+      "true" ->
+        {:session_resumption, true}
+
+      "false" ->
+        {:session_resumption, false}
+
+      other ->
+        raise "SECURE_INGRESS_SESSION_RESUMPTION must be \"true\" or \"false\", " <>
+                "got: #{inspect(other)}"
+    end,
+    case System.get_env("SECURE_INGRESS_HOSTNAMES") do
+      nil ->
+        nil
+
+      val ->
+        {:hostnames,
+         val |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))}
+    end
+  ]
+  |> Enum.reject(&is_nil/1)
+
+if secure_ingress_overrides != [],
+  do: config(:reactive_proxy, :secure_ingress, secure_ingress_overrides)
+
 # Inbound timeouts (client -> proxy) in milliseconds
 # Only set when environment variables are explicitly provided.
 #

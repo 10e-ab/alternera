@@ -61,7 +61,7 @@ defmodule ReactiveProxy.Observatory.TargetTest do
       assert {:error, %Ash.Error.Invalid{}} = create_target(%{phoenix_scheme: :ftp})
     end
 
-    test "test_auth_mode defaults to :auto and accepts :ip/:basic" do
+    test "test_auth_mode defaults to :auto and accepts :ip/:basic/:none" do
       assert {:ok, auto} = create_target(%{})
       assert auto.test_auth_mode == :auto
 
@@ -70,6 +70,9 @@ defmodule ReactiveProxy.Observatory.TargetTest do
 
       assert {:ok, ip} = create_target(%{test_auth_mode: :ip})
       assert ip.test_auth_mode == :ip
+
+      assert {:ok, none} = create_target(%{test_auth_mode: :none})
+      assert none.test_auth_mode == :none
     end
 
     test "test_auth_mode rejects invalid values" do

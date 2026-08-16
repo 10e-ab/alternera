@@ -470,8 +470,13 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
         headers
       end
 
+    # `client_bind_opts/1`, never a bare `[ip: client_ip]`: outside ip mode
+    # there is no source bind (`TestIdentity.client_ip/1` → nil) and
+    # `:gen_tcp.connect` answers `ip: nil` with :badarg — which surfaces as an
+    # unexplained `** (exit) :badarg` in every h2c-parameterised test rather
+    # than as a connection error.
     case Mint.HTTP2.connect(:http, @proxy_host, @proxy_port,
-           transport_opts: [ip: client_ip],
+           transport_opts: client_bind_opts(client_ip),
            mode: :passive
          ) do
       {:ok, conn} ->

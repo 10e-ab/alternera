@@ -276,7 +276,7 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
       resp =
         mcp_call(
           "create_proxy_user",
-          %{display_name: "MCP System Test User", auth_mode: "basic"},
+          %{display_name: "MCP System Test User", auth_methods: ["password"], auth_match: "any"},
           api_key
         )
 

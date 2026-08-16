@@ -122,7 +122,8 @@ defmodule ReactiveProxy.TestHelpers do
     default_attrs = %{
       tenant_id: tenant.id,
       display_name: "Proxy User #{System.unique_integer([:positive])}",
-      auth_mode: :basic,
+      auth_methods: [:password],
+      auth_match: :any,
       active: true
     }
 

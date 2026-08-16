@@ -520,6 +520,50 @@ defmodule ReactiveProxy.Mcp do
       description "Deactivate an upstream mTLS client certificate."
     end
 
+    tool :list_proxy_client_certs,
+         ReactiveProxy.Mcp.CertificateTools,
+         :list_proxy_client_certs do
+      description "List proxy-ingress client certificate registrations for the current tenant."
+    end
+
+    tool :create_proxy_client_cert,
+         ReactiveProxy.Mcp.CertificateTools,
+         :create_proxy_client_cert do
+      description """
+      Register a client certificate (public PEM, no key) for cert-based
+      authentication on the secure forward-proxy listener, bound to one
+      proxy user.
+      """
+    end
+
+    tool :generate_proxy_client_cert,
+         ReactiveProxy.Mcp.CertificateTools,
+         :generate_proxy_client_cert do
+      description """
+      Generate a proxy-ingress access certificate (RSA-2048, self-signed)
+      bound to one proxy user. The private key is returned once and never
+      stored.
+      """
+    end
+
+    tool :delete_proxy_client_cert,
+         ReactiveProxy.Mcp.CertificateTools,
+         :delete_proxy_client_cert do
+      description "Delete a proxy-ingress client certificate registration."
+    end
+
+    tool :activate_proxy_client_cert,
+         ReactiveProxy.Mcp.CertificateTools,
+         :activate_proxy_client_cert do
+      description "Activate a proxy-ingress client certificate registration."
+    end
+
+    tool :deactivate_proxy_client_cert,
+         ReactiveProxy.Mcp.CertificateTools,
+         :deactivate_proxy_client_cert do
+      description "Deactivate a proxy-ingress client certificate registration."
+    end
+
     # Reverse-proxy tools (feature 026)
     tool :list_reverse_sites, ReactiveProxy.Mcp.ReverseProxyTools, :list_reverse_sites do
       description "List reverse-proxy sites for the current tenant, including claimed hostnames."

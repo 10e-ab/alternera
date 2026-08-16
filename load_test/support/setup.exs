@@ -6,7 +6,8 @@ defmodule LoadTest.Setup do
   @moduledoc """
   Configuration and identity plumbing for load testing.
 
-  Two identity modes (FR-051/FR-054, feature 027), selected via TEST_AUTH_MODE:
+  Four identity modes (FR-051/FR-054, feature 027; `:cert` added for 029),
+  selected via TEST_AUTH_MODE:
 
     * `:ip` (default) — source-IP identity: every proxy-bound (and direct)
       connection binds to 127.0.0.4 so the proxy attributes traffic to the
@@ -16,6 +17,34 @@ defmodule LoadTest.Setup do
       test-mode API and every proxy-bound request/CONNECT carries a
       `proxy-authorization` header. Credentials live only in memory
       (:persistent_term), never on disk (FR-055).
+    * `:cert` (TEST_AUTH_MODE=cert) — client-certificate identity for the
+      secure forward proxy (029): no source binding, no credentials header.
+      `provision!/0` generates an RSA keypair **in this process**, registers
+      only the public certificate with the Load Test tenant, and presents it
+      on the TLS handshake to the proxy port. The private key never leaves
+      memory and is never written anywhere (same discipline as FR-055).
+    * `:none` (TEST_AUTH_MODE=none) — no identity of our own: no source
+      binding, no credentials header, nothing provisioned. Something in front
+      of the proxy authenticates on this run's behalf, typically the
+      companion tunnel relaying a local plaintext port to the secure ingress
+      over mTLS — the tunnel's client certificate is the identity the proxy
+      sees. (Do not confuse this with the ingress mode of the same name
+      below; the two axes are independent, though a tunnel run is usually
+      `:none` on both — plaintext to the tunnel, no identity of our own.)
+
+  Orthogonal to identity is the **proxy ingress mode** — how this run reaches
+  the proxy port itself, set by `configure_proxy_ingress/1` from the runner's
+  protocol name:
+
+    * `:none` (default) — plaintext to the proxy, what every pre-029 protocol
+      does.
+    * `:tls` — TLS to the proxy, no client certificate.
+    * `:mtls` — TLS to the proxy with the `:cert`-mode client certificate.
+
+  Ingress mode and identity mode are separate axes on purpose: `tls_proxy_http`
+  keeps source-IP identity so its delta against plain `http` is *only* the TLS
+  cost, while `mtls_proxy_http` swaps in certificate identity so its delta
+  against `tls_proxy_http` is *only* the client-cert cost.
 
   The actual tenant/user setup is done via the test-mode API by
   run_load_test.sh because it requires the Phoenix application context.
@@ -26,6 +55,10 @@ defmodule LoadTest.Setup do
   @load_test_ip "127.0.0.4"
   @load_test_ip_tuple {127, 0, 0, 4}
   @credentials_key {:load_test_setup, :proxy_credentials}
+  @client_cert_key {:load_test_setup, :proxy_client_cert}
+  @client_cert_common_name "Load Test Client"
+  @ingress_key {:load_test_setup, :proxy_ingress}
+  @tunnel_mode_key {:load_test_setup, :expected_tunnel_mode}
   # setup.exs lives at load_test/support/ — project root is two levels up.
   @project_root Path.expand("../..", __DIR__)
 
@@ -33,27 +66,39 @@ defmodule LoadTest.Setup do
   def proxy_user_display_name, do: @proxy_user_display_name
   def load_test_ip, do: @load_test_ip
 
-  @doc "Identity mode for this run: :basic when TEST_AUTH_MODE=basic, else :ip."
+  @doc """
+  Identity mode for this run: `:basic` when TEST_AUTH_MODE=basic, `:cert`
+  when TEST_AUTH_MODE=cert, `:none` when TEST_AUTH_MODE=none, else `:ip`.
+  """
   def auth_mode do
     case System.get_env("TEST_AUTH_MODE") do
       "basic" -> :basic
+      "cert" -> :cert
+      "none" -> :none
       _ -> :ip
     end
   end
 
   @doc """
-  Source-IP identity bind tuple. In basic-auth identity mode there is no
-  source-IP identity, so this returns nil — callers building socket options
-  must use `bind_opts/0` (which omits the bind entirely).
+  Source-IP identity bind tuple. The basic-auth, client-cert and none
+  identity modes have no source-IP identity, so this returns nil — callers
+  building socket options must use `bind_opts/0` (which omits the bind
+  entirely).
+
+  Cert mode deliberately does NOT bind: binding to the Load Test tenant's IP
+  would let source-IP auth satisfy the connection and we would be measuring
+  IP auth while believing we measured certificate auth.
   """
   def load_test_ip_tuple do
     case auth_mode() do
       :basic -> nil
+      :cert -> nil
+      :none -> nil
       :ip -> @load_test_ip_tuple
     end
   end
 
-  @doc "Socket bind options: `[ip: {127,0,0,4}]` in ip mode, `[]` in basic mode."
+  @doc "Socket bind options: `[ip: {127,0,0,4}]` in ip mode, `[]` otherwise."
   def bind_opts do
     case load_test_ip_tuple() do
       nil -> []
@@ -63,11 +108,17 @@ defmodule LoadTest.Setup do
 
   @doc """
   Proxy auth headers for proxy-bound requests/CONNECTs:
-  `[{"proxy-authorization", "Basic ..."}]` in basic mode, `[]` in ip mode.
+  `[{"proxy-authorization", "Basic ..."}]` in basic mode, `[]` otherwise.
   """
   def proxy_auth_headers do
     case auth_mode() do
       :ip ->
+        []
+
+      :cert ->
+        []
+
+      :none ->
         []
 
       :basic ->
@@ -93,16 +144,107 @@ defmodule LoadTest.Setup do
     end
   end
 
+  ## ── proxy ingress (029) ────────────────────────────────────────────────
+
+  @doc """
+  Records how this run reaches the proxy port: `:none` (plaintext), `:tls`
+  (TLS, no client cert) or `:mtls` (TLS + client cert). Called once at
+  startup, before any provisioning or traffic.
+  """
+  def configure_proxy_ingress(mode) when mode in [:none, :tls, :mtls] do
+    :persistent_term.put(@ingress_key, mode)
+    :ok
+  end
+
+  @doc "The configured ingress mode; `:none` unless `configure_proxy_ingress/1` said otherwise."
+  def proxy_ingress, do: :persistent_term.get(@ingress_key, :none)
+
+  @doc """
+  What the running protocol expects the proxy to do with a CONNECT tunnel's
+  inner TLS — `:intercepted`, `:passthrough`, or `nil` when this run opens no
+  tunnels. `LoadTest.SecureTunnelClient` checks the first tunnel against it.
+  """
+  def expected_tunnel_mode, do: :persistent_term.get(@tunnel_mode_key, nil)
+
+  @doc "Records the tunnel mode this run's protocol implies."
+  def configure_expected_tunnel_mode(mode) when mode in [:intercepted, :passthrough, nil] do
+    :persistent_term.put(@tunnel_mode_key, mode)
+    :ok
+  end
+
+  @doc "Scheme for the Mint `:proxy` tuple — `:https` under TLS ingress, else `:http`."
+  def proxy_scheme do
+    case proxy_ingress() do
+      :none -> :http
+      _tls_or_mtls -> :https
+    end
+  end
+
+  @doc """
+  Options for the Mint `:proxy` tuple's 4th element.
+
+  Mint merges these OVER the connection opts and hands them to the transport
+  that dials the proxy (`Mint.HTTP.connect/4`), so the bind address and the
+  TLS material have to travel together in one `:transport_opts` list — a
+  second `:transport_opts` elsewhere would be replaced wholesale, not merged.
+  """
+  def proxy_conn_opts, do: [transport_opts: proxy_transport_opts()]
+
+  @doc """
+  Transport options for the client→proxy leg: the source bind plus, under TLS
+  ingress, the TLS material. Also used by hand-written (non-Mint) clients.
+
+  `verify: :verify_none` — the proxy's endpoint certificate is operator- or
+  self-provisioned (SECURE_INGRESS_CERTFILE, else the in-app generated one)
+  and the load test is not the thing that should be asserting its trust
+  chain. Verification cost on the *client* would also land in our numbers.
+  """
+  def proxy_transport_opts do
+    bind_opts() ++
+      case proxy_ingress() do
+        :none -> []
+        :tls -> [verify: :verify_none]
+        :mtls -> [verify: :verify_none] ++ client_cert_opts()
+      end
+  end
+
+  @doc """
+  `:ssl` options presenting the minted client certificate, or `[]` when this
+  run has no certificate identity. Raises if cert ingress was configured but
+  provisioning never ran — a silent `[]` there would quietly downgrade the
+  run to an anonymous TLS connection and measure the wrong thing.
+  """
+  def client_cert_opts do
+    case :persistent_term.get(@client_cert_key, nil) do
+      {cert_der, key_der} ->
+        [cert: cert_der, key: {:RSAPrivateKey, key_der}]
+
+      nil ->
+        if proxy_ingress() == :mtls do
+          raise "client-cert identity mode: no minted certificate — " <>
+                  "LoadTest.Setup.provision!/0 must run before any proxy traffic"
+        else
+          []
+        end
+    end
+  end
+
   @doc """
   In basic mode, mints a fresh basic-auth proxy identity for the Load Test
   tenant via `POST /api/test/tenants/:id/test-identities` and stores the
-  credentials in :persistent_term (memory only — FR-055). No-op in ip mode.
-  Raises with a clear message on any failure.
+  credentials in :persistent_term (memory only — FR-055). In cert mode,
+  generates a keypair here and registers the public certificate via
+  `POST /api/test/tenants/:id/test-client-certs`. No-op in ip and none modes
+  (neither has anything to provision). Raises with a clear message on any
+  failure.
   """
   def provision! do
     case auth_mode() do
-      :ip ->
+      mode when mode in [:ip, :none] ->
         :ok
+
+      :cert ->
+        provision_client_cert!()
 
       :basic ->
         tenant_id = load_test_tenant_id!()
@@ -130,13 +272,64 @@ defmodule LoadTest.Setup do
     end
   end
 
+  # Generates an RSA-2048 keypair and a self-signed certificate in THIS
+  # process, registers only the public half with the Load Test tenant, and
+  # keeps the private key in memory. The proxy pins client identity by
+  # certificate fingerprint (029), so a self-signed leaf is exactly as valid
+  # to it as a CA-issued one — the issuer is irrelevant.
+  defp provision_client_cert! do
+    tenant_id = load_test_tenant_id!()
+    api_key = test_api_key!()
+    url = "#{api_base_url()}/api/test/tenants/#{tenant_id}/test-client-certs"
+
+    key = X509.PrivateKey.new_rsa(2048)
+    cert = X509.Certificate.self_signed(key, "/CN=#{@client_cert_common_name}", template: :server)
+
+    headers = [
+      {"authorization", "Bearer #{api_key}"},
+      {"content-type", "application/json"}
+    ]
+
+    body = Jason.encode!(%{cert_pem: X509.Certificate.to_pem(cert)})
+
+    case post_json(url, headers, body) do
+      {:ok, 200, response} ->
+        fingerprint = parse_client_cert!(response, url)
+
+        :persistent_term.put(
+          @client_cert_key,
+          {X509.Certificate.to_der(cert), X509.PrivateKey.to_der(key)}
+        )
+
+        IO.puts("✓ Client-cert identity mode: registered certificate #{fingerprint}")
+        :ok
+
+      {:ok, status, response} ->
+        raise "Failed to register test client certificate: HTTP #{status} from #{url}: #{response}"
+
+      {:error, reason} ->
+        raise "Failed to register test client certificate: could not complete POST #{url}: " <>
+                inspect(reason)
+    end
+  end
+
+  defp parse_client_cert!(body, url) do
+    case Jason.decode!(body) do
+      %{"fingerprint_sha256" => fingerprint} when is_binary(fingerprint) ->
+        fingerprint
+
+      _other ->
+        raise "Unexpected test-client-certs response shape from #{url}: #{body}"
+    end
+  end
+
   defp load_test_tenant_id! do
     case System.get_env("LOAD_TEST_TENANT_ID") do
       id when is_binary(id) and id != "" ->
         id
 
       _ ->
-        raise "basic-auth identity mode requires LOAD_TEST_TENANT_ID to be set " <>
+        raise "#{auth_mode()} identity mode requires LOAD_TEST_TENANT_ID to be set " <>
                 "(the Load Test tenant UUID)"
     end
   end
@@ -155,12 +348,12 @@ defmodule LoadTest.Setup do
         case File.read(key_file) do
           {:ok, contents} ->
             case String.trim(contents) do
-              "" -> raise "basic-auth identity mode: #{key_file} is empty and TEST_API_KEY unset"
+              "" -> raise "#{auth_mode()} identity mode: #{key_file} is empty and TEST_API_KEY unset"
               key -> key
             end
 
           {:error, reason} ->
-            raise "basic-auth identity mode requires TEST_API_KEY (env var unset and " <>
+            raise "#{auth_mode()} identity mode requires TEST_API_KEY (env var unset and " <>
                     "#{key_file} unreadable: #{inspect(reason)})"
         end
     end

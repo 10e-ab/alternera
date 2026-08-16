@@ -244,9 +244,13 @@ defmodule LoadTest.Http1Client do
 
     # Absolute-form requests through the proxy: in basic-auth identity mode
     # the proxy-authorization header is added per request (see make_request/5).
+    # Under TLS/mTLS ingress (029) the same call dials the proxy over TLS —
+    # Mint's UnsafeProxy path carries it, and the client certificate rides in
+    # the proxy tuple's transport opts.
     Mint.HTTP.connect(:http, Common.target_host(), port,
       mode: :passive,
-      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: LoadTest.Setup.bind_opts()]}
+      proxy:
+        {LoadTest.Setup.proxy_scheme(), @proxy_host, @proxy_port, LoadTest.Setup.proxy_conn_opts()}
     )
   end
 
@@ -264,6 +268,20 @@ defmodule LoadTest.Http1Client do
   defp connect(:https, port, :proxy) do
     Tracker.increment_new()
 
+    # CONNECT + inner TLS through a TLS proxy is TLS-in-TLS, which Mint
+    # refuses outright ("nested SSL sessions are not supported"), so the
+    # tunnel is driven by hand and Mint adopts the resulting socket.
+    if LoadTest.Setup.proxy_ingress() != :none do
+      LoadTest.SecureTunnelClient.connect(Common.target_host(), port,
+        protocols: [:http1],
+        mode: :passive
+      )
+    else
+      connect_https_via_plain_proxy(port)
+    end
+  end
+
+  defp connect_https_via_plain_proxy(port) do
     # Force HTTP/1.1 to avoid HTTP/2 negotiation (we have a separate HTTP/2 client)
     # Need explicit verify_fun to accept proxy's generated certificates
     # In basic-auth identity mode the proxy-authorization header rides the

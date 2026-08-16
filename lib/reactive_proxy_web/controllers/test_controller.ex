@@ -46,6 +46,10 @@ defmodule ReactiveProxyWeb.TestController do
   - GET  /api/test/routing-rules/compilation-status - Get compilation status
   - GET  /api/test/routing-rules/engine-stats - Get routing engine stats
 
+  ### Test Identities
+  - POST /api/test/tenants/:id/test-identities - Mint basic-auth proxy users
+  - POST /api/test/tenants/:id/test-client-certs - Register a client-certificate identity
+
   ### Auth & Rate Limiting
   - POST /api/test/auth/clear-rate-limit - Clear auth rate limit for an IP
   - POST /api/test/auth/invalidate-proxy-user-cache - Invalidate proxy user cache
@@ -78,7 +82,8 @@ defmodule ReactiveProxyWeb.TestController do
               :reset_tenant,
               :configure_passthrough,
               :clear_passthrough,
-              :mint_test_identities
+              :mint_test_identities,
+              :mint_test_client_cert
             ]
 
   plug :audit_log_request
@@ -369,6 +374,7 @@ defmodule ReactiveProxyWeb.TestController do
   # ============================================================================
 
   @minted_identity_prefix "Minted Test Identity"
+  @minted_cert_identity_prefix "Minted Test Cert Identity"
   @max_minted_identities 8
 
   @doc """
@@ -410,54 +416,71 @@ defmodule ReactiveProxyWeb.TestController do
   defp rotate_minted_identities(tenant_id, count) do
     actor = ReactiveProxy.SystemActor.new()
 
-    # One transaction for rotate+create: a mid-batch failure must not orphan
-    # already-created identities whose credentials were never returned
-    # (review finding on PR #70)
-    case ReactiveProxy.Repo.transaction(fn ->
-           with :ok <- destroy_previous_minted(tenant_id, actor),
-                {:ok, identities} <- create_minted_identities(tenant_id, count, actor) do
-             identities
-           else
-             {:error, error} -> ReactiveProxy.Repo.rollback(error)
-           end
-         end) do
-      {:ok, identities} -> {:ok, identities}
-      {:error, error} -> {:error, error}
+    # Deliberately NOT wrapped in a surrounding transaction.
+    #
+    # ProxyUser runs `InvalidateProxyUserAuthCache` and
+    # `RefreshProxyClientCertStore` as `after_transaction` hooks, which exist
+    # to take effect once a write has COMMITTED. Inside a surrounding
+    # transaction they run early — refreshing caches and the per-node cert
+    # store from uncommitted state — and Ash cannot dispatch their
+    # notifications at all. Silencing those warnings would leave both problems
+    # in place.
+    #
+    # PR #70 asked for atomicity so a mid-batch failure cannot leave identities
+    # whose credentials were never returned to the caller. That intent is kept
+    # by compensating explicitly instead: see `create_minted_identities/3`,
+    # which destroys what it created before returning the error.
+    with :ok <- destroy_previous_minted(tenant_id, actor) do
+      create_minted_identities(tenant_id, count, actor)
     end
   end
 
+  # Creates the batch one identity at a time, undoing its own work if any of
+  # them fails. This is what replaces the surrounding transaction: an identity
+  # whose credentials were never returned to the caller must not survive the
+  # failed request (PR #70). Compensation is best-effort — anything it cannot
+  # remove is rotated away by the next mint, since `destroy_previous_minted/2`
+  # matches on the display-name prefix.
   defp create_minted_identities(tenant_id, count, actor) do
-    results =
-      for n <- 1..count do
-        ReactiveProxy.Accounts.ProxyUser
-        |> Ash.Changeset.for_create(
-          :create,
-          %{
-            tenant_id: tenant_id,
-            display_name: "#{@minted_identity_prefix} #{n}",
-            auth_mode: :basic,
-            active: true
-          },
-          actor: actor
-        )
-        |> Ash.create(tenant: tenant_id)
-      end
+    1..count
+    |> Enum.reduce_while({:ok, []}, fn n, {:ok, created} ->
+      case create_minted_identity(tenant_id, n, actor) do
+        {:ok, proxy_user} ->
+          {:cont, {:ok, [proxy_user | created]}}
 
-    case Enum.find(results, &match?({:error, _}, &1)) do
-      nil ->
+        {:error, error} ->
+          Enum.each(created, &remove_or_deactivate_minted(&1, actor, tenant_id))
+          {:halt, {:error, error}}
+      end
+    end)
+    |> case do
+      {:ok, created} ->
         identities =
-          Enum.map(results, fn {:ok, proxy_user} ->
-            %{
-              username: proxy_user.username,
-              password: proxy_user.__metadata__[:plaintext_password]
-            }
-          end)
+          created
+          |> Enum.reverse()
+          |> Enum.map(&%{username: &1.username, password: &1.__metadata__[:plaintext_password]})
 
         {:ok, identities}
 
       {:error, error} ->
         {:error, error}
     end
+  end
+
+  defp create_minted_identity(tenant_id, n, actor) do
+    ReactiveProxy.Accounts.ProxyUser
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant_id,
+        display_name: "#{@minted_identity_prefix} #{n}",
+        auth_methods: [:password],
+        auth_match: :any,
+        active: true
+      },
+      actor: actor
+    )
+    |> Ash.create(tenant: tenant_id)
   end
 
   defp destroy_previous_minted(tenant_id, actor) do
@@ -485,6 +508,10 @@ defmodule ReactiveProxyWeb.TestController do
   # identity that carried a run gets DEACTIVATED, which is full revocation:
   # basic auth requires active == true and the update invalidates the auth
   # cache. Unused ones (mint-but-never-ran) are destroyed outright.
+  #
+  # Callers run outside any surrounding transaction, so Ash dispatches each
+  # write's notifications itself and its after_transaction hooks (auth-cache
+  # invalidation, cert-store refresh) fire against committed state.
   defp remove_or_deactivate_minted(proxy_user, actor, tenant_id) do
     case Ash.destroy(proxy_user, actor: actor, tenant: tenant_id) do
       :ok ->
@@ -503,6 +530,155 @@ defmodule ReactiveProxyWeb.TestController do
             )
         end
     end
+  end
+
+  @doc """
+  POST /api/test/tenants/:id/test-client-certs
+
+  Registers a caller-supplied public certificate as a client-certificate
+  identity for the tenant (029), so load and system tests can authenticate
+  on the secure forward proxy's TLS leg.
+
+  The caller generates the keypair and sends only `cert_pem` — the private
+  key never reaches this endpoint, which is why this exists instead of the
+  resource's own `:generate` action (that one mints the key server-side and
+  would have to ship it back over the wire).
+
+  Rotates on every call: previous minted certificates and their proxy users
+  are removed first, so a run never inherits an identity from an earlier one.
+  """
+  def mint_test_client_cert(conn, %{"id" => tenant_id} = params) do
+    case rotate_minted_client_cert(tenant_id, params["cert_pem"]) do
+      {:ok, certificate} ->
+        json(conn, %{
+          id: certificate.id,
+          fingerprint_sha256: certificate.fingerprint_sha256,
+          subject: certificate.subject,
+          valid_until: certificate.valid_until,
+          proxy_user_id: certificate.proxy_user_id
+        })
+
+      {:error, :cert_pem_required} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "cert_pem is required (PEM-encoded X.509 certificate)"})
+
+      {:error, reason} ->
+        Logger.error(
+          "Failed to mint test client certificate for tenant #{tenant_id}: #{inspect(reason)}"
+        )
+
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "Failed to mint test client certificate"})
+    end
+  end
+
+  defp rotate_minted_client_cert(_tenant_id, cert_pem)
+       when not is_binary(cert_pem) or cert_pem == "",
+       do: {:error, :cert_pem_required}
+
+  defp rotate_minted_client_cert(tenant_id, cert_pem) do
+    actor = ReactiveProxy.SystemActor.new()
+
+    # Deliberately NOT wrapped in a surrounding transaction, unlike
+    # rotate_minted_identities/2.
+    #
+    # `ProxyClientCertificate.create` refreshes the per-node
+    # `ProxyClientCertStore` from an `after_transaction` hook that reads the
+    # database IN THE CALLER PROCESS. Inside a surrounding transaction that
+    # read runs on the transaction's own connection, so it sees UNCOMMITTED
+    # rows and caches them before the commit — and a subsequent rollback would
+    # leave the node holding a certificate that does not exist, which the
+    # handshake path would happily authenticate. Atomicity here is worth much
+    # less than that: the failure it would prevent is a proxy user with no
+    # certificate, which authenticates nobody and is rotated away by the next
+    # call.
+    with :ok <- destroy_previous_minted_client_certs(tenant_id, actor),
+         {:ok, proxy_user} <- create_minted_cert_user(tenant_id, actor) do
+      create_minted_client_cert(tenant_id, cert_pem, proxy_user, actor)
+    end
+  end
+
+  defp create_minted_cert_user(tenant_id, actor) do
+    ReactiveProxy.Accounts.ProxyUser
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant_id,
+        display_name: @minted_cert_identity_prefix,
+        # Certificate identity ONLY: with :password or :ip also enabled, a
+        # run could authenticate by another route and the measurement would
+        # silently stop being about client certificates.
+        auth_methods: [:client_cert],
+        auth_match: :any,
+        active: true
+      },
+      actor: actor
+    )
+    |> Ash.create(tenant: tenant_id)
+  end
+
+  defp create_minted_client_cert(tenant_id, cert_pem, proxy_user, actor) do
+    ReactiveProxy.SSL.ProxyClientCertificate
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        name: @minted_cert_identity_prefix,
+        description: "Minted by the test API — rotated on every run",
+        cert_pem: cert_pem,
+        proxy_user_id: proxy_user.id
+      },
+      actor: actor
+    )
+    |> Ash.create(tenant: tenant_id)
+  end
+
+  # Certificates first, then their users: the certificate references the
+  # proxy user, so the reverse order would trip the foreign key.
+  defp destroy_previous_minted_client_certs(tenant_id, actor) do
+    require Ash.Query
+
+    with {:ok, certificates} <-
+           ReactiveProxy.SSL.ProxyClientCertificate
+           |> Ash.Query.filter(name == ^@minted_cert_identity_prefix)
+           |> Ash.read(actor: actor, tenant: tenant_id),
+         :ok <- destroy_all(certificates, tenant_id, actor, "client certificate") do
+      destroy_previous_minted_cert_users(tenant_id, actor)
+    end
+  end
+
+  defp destroy_previous_minted_cert_users(tenant_id, actor) do
+    require Ash.Query
+
+    case ReactiveProxy.Accounts.ProxyUser
+         |> Ash.Query.filter(contains(display_name, @minted_cert_identity_prefix))
+         |> Ash.read(actor: actor, tenant: tenant_id) do
+      {:ok, previous} ->
+        previous
+        # Multitenancy is attribute-based with global? true — same
+        # double-check as destroy_previous_minted/2.
+        |> Enum.filter(&(&1.tenant_id == tenant_id))
+        |> Enum.each(&remove_or_deactivate_minted(&1, actor, tenant_id))
+
+        :ok
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  defp destroy_all(records, tenant_id, actor, label) do
+    Enum.reduce_while(records, :ok, fn record, :ok ->
+      case Ash.destroy(record, actor: actor, tenant: tenant_id) do
+        :ok ->
+          {:cont, :ok}
+
+        {:error, error} ->
+          Logger.error("Failed to destroy previous minted #{label}: #{inspect(error)}")
+          {:halt, {:error, error}}
+      end
+    end)
   end
 
   # ============================================================================

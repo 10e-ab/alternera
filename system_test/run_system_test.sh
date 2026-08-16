@@ -242,10 +242,12 @@ for test_file in "${TEST_FILES[@]}"; do
     EXCLUDE_TAGS="--exclude requires_loopback_aliases --exclude requires_loopback_alias_127_0_0_99"
   fi
 
-  # Basic-auth identity mode (027, FR-051/053): no loopback aliases exist or
-  # are needed; tests whose SUBJECT is source-IP auth are excluded, as are
-  # h2c tests (h2c prior-knowledge has no credential path on the wire).
-  if [ "$TEST_AUTH_MODE" = "basic" ]; then
+  # Credential-less identity modes: basic-auth (027, FR-051/053) and none
+  # (the front-end authenticates for us, e.g. the companion tunnel's client
+  # cert). No loopback aliases exist or are needed; tests whose SUBJECT is
+  # source-IP auth are excluded, as are h2c tests (h2c prior-knowledge has
+  # no credential path on the wire).
+  if [ "$TEST_AUTH_MODE" = "basic" ] || [ "$TEST_AUTH_MODE" = "none" ]; then
     EXCLUDE_TAGS="$EXCLUDE_TAGS --exclude requires_ip_auth --exclude requires_loopback_aliases --exclude requires_loopback_alias_127_0_0_99"
   fi
 
@@ -261,30 +263,69 @@ for test_file in "${TEST_FILES[@]}"; do
   # Print the output
   echo "$TEST_OUTPUT"
 
-  # Parse test counts from output (e.g., "20 tests, 0 failures, 1 skipped" or "20 tests, 0 failures")
+  # Parse the ExUnit summary. Elixir >= 1.20 prints a "Result:" line:
+  #   Result: 11 passed[, 1 invalid][, 1 skipped][, 3 excluded]     all passed
+  #   Result: 140/175 passed[, ...]                                 some failed
+  #   Result: 0 tests[, 10 excluded]                                nothing ran
+  # optionally with a "(53/54 doctests, …)" breakdown after "passed" and a
+  # separate "Failed: …" line. Elixir < 1.20 printed "175 tests, 35 failures"
+  # instead — BOTH are accepted, so this script keeps working either side of an
+  # Elixir upgrade. (Matching only the pre-1.20 wording is what made a whole
+  # 170-file run report 0 passed / 170 failed: every file fell through to the
+  # "never ran" branch below while its tests had in fact passed.)
   FILE_TESTS=0
   FILE_FAILURES=0
   FILE_SKIPPED=0
-  if [[ "$TEST_OUTPUT" =~ ([0-9]+)\ tests?,\ ([0-9]+)\ failures? ]]; then
+  FILE_NO_SUMMARY=false
+
+  # Last summary-shaped line wins: test files print their own "Result: …"
+  # progress lines, and ExUnit's summary is the final one.
+  SUMMARY_LINE=$(printf '%s\n' "$TEST_OUTPUT" \
+    | grep -aE 'Result: [0-9]+(/[0-9]+)? (passed|tests)' | tail -1)
+
+  if [[ "$SUMMARY_LINE" =~ Result:\ ([0-9]+)/([0-9]+)\ passed ]]; then
+    FILE_PASSED="${BASH_REMATCH[1]}"
+    FILE_TESTS="${BASH_REMATCH[2]}"
+    FILE_FAILURES=$((FILE_TESTS - FILE_PASSED))
+  elif [[ "$SUMMARY_LINE" =~ Result:\ ([0-9]+)\ passed ]]; then
+    FILE_TESTS="${BASH_REMATCH[1]}"
+  elif [[ "$SUMMARY_LINE" =~ Result:\ ([0-9]+)\ tests ]]; then
+    FILE_TESTS="${BASH_REMATCH[1]}"
+  elif [[ "$TEST_OUTPUT" =~ ([0-9]+)\ tests?,\ ([0-9]+)\ failures? ]]; then
     FILE_TESTS="${BASH_REMATCH[1]}"
     FILE_FAILURES="${BASH_REMATCH[2]}"
-    TOTAL_TESTS=$((TOTAL_TESTS + FILE_TESTS))
-    TOTAL_FAILURES=$((TOTAL_FAILURES + FILE_FAILURES))
+    # Pre-1.20 counts sit in the summary block, not on one line.
+    SUMMARY_LINE="$TEST_OUTPUT"
+  else
+    # No ExUnit summary at all: the file loaded and exited 0 without ever
+    # running its tests — almost always a missing trailing runner:
+    #   %{failures: failures} = ExUnit.run()
+    #   System.halt(min(failures, 1))
+    # Reporting that as a pass reports green for tests that never executed, so
+    # it is a hard failure of the file. Counted as one synthetic test+failure so
+    # the summary arithmetic (passed = total - failures - skipped) stays sane.
+    FILE_NO_SUMMARY=true
+    FILE_TESTS=1
+    FILE_FAILURES=1
+    echo ""
+    echo "✗ No ExUnit summary in output — this file never ran its tests."
+    echo "  It must end with: %{failures: failures} = ExUnit.run(); System.halt(min(failures, 1))"
+  fi
 
-    # Check for skipped tests
-    if [[ "$TEST_OUTPUT" =~ ([0-9]+)\ skipped ]]; then
+  if [ "$FILE_NO_SUMMARY" = false ]; then
+    if [[ "$SUMMARY_LINE" =~ ([0-9]+)\ skipped ]]; then
       FILE_SKIPPED="${BASH_REMATCH[1]}"
-      TOTAL_SKIPPED=$((TOTAL_SKIPPED + FILE_SKIPPED))
     fi
 
-    # Check for invalid tests (setup_all failures)
-    if [[ "$TEST_OUTPUT" =~ ([0-9]+)\ invalid ]]; then
-      FILE_INVALID="${BASH_REMATCH[1]}"
-      # Count invalid tests as failures for reporting purposes
-      FILE_FAILURES=$((FILE_FAILURES + FILE_INVALID))
-      TOTAL_FAILURES=$((TOTAL_FAILURES + FILE_INVALID))
+    # Invalid tests (setup_all failures) count as failures for reporting.
+    if [[ "$SUMMARY_LINE" =~ ([0-9]+)\ invalid ]]; then
+      FILE_FAILURES=$((FILE_FAILURES + BASH_REMATCH[1]))
     fi
   fi
+
+  TOTAL_TESTS=$((TOTAL_TESTS + FILE_TESTS))
+  TOTAL_FAILURES=$((TOTAL_FAILURES + FILE_FAILURES))
+  TOTAL_SKIPPED=$((TOTAL_SKIPPED + FILE_SKIPPED))
 
   # Parse duration from ExUnit output (e.g., "Finished in 1.3 seconds")
   FILE_DURATION_MS=0
@@ -297,6 +338,10 @@ for test_file in "${TEST_FILES[@]}"; do
     PASSED_TESTS+=("$test_file")
     echo "✓ PASSED: $test_file"
     FILE_STATUS="pass"
+  elif [ "$FILE_NO_SUMMARY" = true ]; then
+    FAILED_TESTS+=("$test_file")
+    echo "✗ FAILED (no tests ran): $test_file"
+    FILE_STATUS="fail"
   else
     FAILED_TESTS+=("$test_file")
     echo "✗ FAILED: $test_file"

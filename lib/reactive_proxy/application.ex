@@ -12,11 +12,13 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Observatory.TestRun, as: ObservatoryTestRun
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.ConnectionCleanupWorker
+  alias ReactiveProxy.Proxy.SecureIngress
   alias ReactiveProxy.Proxy.Streaming.H1Connection
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
   alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SSL.CertificateManager
+  alias ReactiveProxy.SSL.EndpointCertificateProvisioner
   alias ReactiveProxy.Telemetry.PassthroughMetrics
   alias ReactiveProxy.Telemetry.RoutingRulesHandler
   alias ReactiveProxy.Testing.AuthHostMatcher
@@ -135,6 +137,10 @@ defmodule ReactiveProxy.Application do
       # outbound dial path reads on every TLS connect; must be up before
       # Proxy.Supervisor starts accepting traffic.
       ReactiveProxy.SSL.ClientIdentityStore,
+      # Inbound client-certificate registration cache (feature 029). Owns the
+      # fingerprint table the secure-ingress accept path reads after every
+      # client-cert TLS handshake; must be up before Proxy.Supervisor.
+      ReactiveProxy.SSL.ProxyClientCertStore,
 
       # Proxy infrastructure supervisor (manages all proxy-related processes)
       # Uses :rest_for_one strategy internally to handle dependencies
@@ -191,9 +197,35 @@ defmodule ReactiveProxy.Application do
           end)
         end
 
+        # Ensure the secure forward-proxy listener has an endpoint TLS
+        # identity (feature 029, amendment 4). Idempotent — no-op once an
+        # active EndpointCertificate row exists. Skipped when:
+        #   * :provision_endpoint_cert is explicitly false (test.exs — a
+        #     boot-time Task would commit OUTSIDE the ExUnit sandbox and
+        #     leak a row into the test DB, same rationale as the
+        #     Observatory seed above; EndpointCertificateProvisioner tests
+        #     call ensure_provisioned/1 directly instead)
+        #   * the operator already provisioned SECURE_INGRESS_CERTFILE/
+        #     KEYFILE — env-provisioned material always wins
+        #   * :secure_ingress is not licensed at boot
+        secure_ingress_cfg = Application.get_env(:reactive_proxy, :secure_ingress, [])
+
+        if Keyword.get(secure_ingress_cfg, :provision_endpoint_cert, true) and
+             SecureIngress.configured_cert_paths() == nil and
+             ReactiveProxy.Licensing.feature_enabled_at_boot?(:secure_ingress) do
+          Task.start(fn ->
+            EndpointCertificateProvisioner.ensure_provisioned()
+            # Also covers "active row exists but this node's files are gone"
+            # (fresh node, wiped data dir): re-materializes from the DB so
+            # the listener's per-connection file check starts succeeding.
+            _ = EndpointCertificateProvisioner.materialized_paths()
+          end)
+        end
+
         # Attach telemetry handlers after supervisor starts
         PassthroughMetrics.attach_handlers()
         RoutingRulesHandler.setup()
+        start_observatory_instance_queue()
         result
 
       error ->
@@ -207,6 +239,30 @@ defmodule ReactiveProxy.Application do
   def config_change(changed, _new, removed) do
     ReactiveProxyWeb.Endpoint.config_change(changed, removed)
     :ok
+  end
+
+  # Starts this instance's private Observatory run-execution queue — see
+  # `Observatory.instance_queue/0`. `local_only: true` because the default
+  # start_queue propagates to every Oban instance on the shared database,
+  # which is exactly what pinning must avoid. Skipped under Oban's testing
+  # modes, which run no queues at all.
+  defp start_observatory_instance_queue do
+    if Oban.config().testing == :disabled do
+      case Oban.start_queue(
+             queue: ReactiveProxy.Observatory.instance_queue(),
+             limit: 1,
+             local_only: true
+           ) do
+        :ok ->
+          :ok
+
+        {:error, reason} ->
+          Logger.error(
+            "Failed to start the Observatory instance queue — run pinning is broken " <>
+              "on this instance until restart: #{inspect(reason)}"
+          )
+      end
+    end
   end
 
   # Setup file logging with Erlang's built-in :logger_std_h handlers

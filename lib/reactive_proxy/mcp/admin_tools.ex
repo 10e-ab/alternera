@@ -321,7 +321,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       Create a new proxy user for proxy authentication.
 
       Returns the created user including the generated username and plaintext password
-      (password is only available at creation time).
+      (password is only available at creation time, and only when the password
+      method is selected).
       """
 
       argument :display_name, :string do
@@ -329,10 +330,21 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         allow_nil? false
       end
 
-      argument :auth_mode, :atom do
-        description "Authentication mode: basic (password), ip (IP address), or both"
-        default :basic
-        constraints one_of: [:basic, :ip, :both]
+      argument :auth_methods, {:array, :atom} do
+        description """
+        Authentication methods for this user: any subset of password, ip,
+        client_cert (at least one). client_cert refers to registered proxy
+        client certificates presented on the secure forward-proxy TLS port.
+        """
+
+        default [:password]
+        constraints items: [one_of: [:password, :ip, :client_cert]], min_length: 1
+      end
+
+      argument :auth_match, :atom do
+        description "How the selected methods combine: any (OR, default) or all (AND)"
+        default :any
+        constraints one_of: [:any, :all]
       end
 
       argument :active, :boolean do
@@ -347,7 +359,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
           attrs = %{
             tenant_id: tenant_id,
             display_name: input.arguments[:display_name],
-            auth_mode: input.arguments[:auth_mode] || :basic,
+            auth_methods: input.arguments[:auth_methods] || [:password],
+            auth_match: input.arguments[:auth_match] || :any,
             active: input.arguments[:active]
           }
 
@@ -377,7 +390,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
     end
 
     action :update_proxy_user, :map do
-      description "Update a proxy user's display name, active status, or auth mode."
+      description "Update a proxy user's display name, active status, or authentication methods."
 
       argument :proxy_user_id, :string do
         description "UUID of the proxy user"
@@ -387,9 +400,19 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       argument :display_name, :string, description: "Updated display name"
       argument :active, :boolean, description: "Updated active status"
 
-      argument :auth_mode, :atom do
-        description "Updated auth mode"
-        constraints one_of: [:basic, :ip, :both]
+      argument :auth_methods, {:array, :atom} do
+        description """
+        Updated authentication methods: any subset of password, ip,
+        client_cert (at least one). Adding password to a user that never
+        had one mints a new password, returned once in the response.
+        """
+
+        constraints items: [one_of: [:password, :ip, :client_cert]], min_length: 1
+      end
+
+      argument :auth_match, :atom do
+        description "How the selected methods combine: any (OR) or all (AND)"
+        constraints one_of: [:any, :all]
       end
 
       run fn input, context ->
@@ -408,7 +431,18 @@ defmodule ReactiveProxy.Mcp.AdminTools do
 
               case Ash.update(user, attrs, opts) do
                 {:ok, updated} ->
-                  {:ok, format_proxy_user(updated)}
+                  result = format_proxy_user(updated)
+
+                  # Enabling the password method on a previously
+                  # password-less user mints a password — surfaced once,
+                  # exactly like create.
+                  result =
+                    case updated.__metadata__[:plaintext_password] do
+                      nil -> result
+                      password -> Map.put(result, :password, password)
+                    end
+
+                  {:ok, result}
 
                 {:error, error} ->
                   Logger.error("Failed to update proxy user: #{inspect(error)}")
@@ -1390,7 +1424,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       username: user.username,
       display_name: user.display_name,
       active: user.active,
-      auth_mode: to_string(user.auth_mode),
+      auth_methods: Enum.map(user.auth_methods, &to_string/1),
+      auth_match: to_string(user.auth_match),
       mock_version: user.mock_version,
       spy_version: user.spy_version,
       rule_version: user.rule_version,

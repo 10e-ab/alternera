@@ -641,8 +641,14 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   # Connection admission defaults (DoS protection)
 
-  @doc "Max connections in TLS/HTTP handshake phase — prevents slowloris-style attacks"
-  def max_pending_handshakes, do: proxy_setting(:max_pending_handshakes, 500)
+  @doc """
+  Max connections in TLS/HTTP handshake phase — prevents slowloris-style attacks.
+
+  1000 rather than the original 500 because the TLS proxy leg holds a token for
+  a whole TLS handshake; see the note in `config/config.exs` and
+  docs/SECURE_INGRESS.md.
+  """
+  def max_pending_handshakes, do: proxy_setting(:max_pending_handshakes, 1_000)
 
   @doc "System-wide connection cap across all tenants"
   def max_total_connections, do: proxy_setting(:max_total_connections, 10_000)

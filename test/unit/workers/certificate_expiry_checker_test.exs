@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
   @moduledoc """
-  T021 — expiry-notification coverage for upstream mTLS client
+  T021 (028) — expiry-notification coverage for upstream mTLS client
   certificates (specs/028-upstream-mtls-client/tasks.md, contract test 7):
 
     * an active client certificate whose `valid_until` falls inside the
@@ -9,19 +9,21 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
     * deleting the certificate resolves (destroys) the notification on
       the next run
 
-  Certificates cannot be uploaded already-expired (`certificate_expired`),
-  so the soon-expiring identity is generated here with a validity window
-  ending 10 days out.
+  T028 (029) — the same coverage for proxy-ingress client certificate
+  registrations (`proxy_client_cert` type; links to the Proxy Users tab,
+  where the Access Certificates section lives).
 
-  Written TDD-first: fails until T022 teaches
-  `ReactiveProxy.Workers.CertificateExpiryChecker` about
-  `UpstreamClientCertificate`.
+  Certificates cannot be uploaded already-expired (`certificate_expired`),
+  so soon-expiring material is generated here with a validity window
+  ending 10 days out.
   """
   use ReactiveProxy.DataCase, async: true
 
   require Ash.Query
 
   alias ReactiveProxy.Accounts.Notification
+  alias ReactiveProxy.SSL.EndpointCertificateProvisioner, as: Provisioner
+  alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.SSL.UpstreamClientCertificate
   alias ReactiveProxy.TestHelpers
   alias ReactiveProxy.Workers.CertificateExpiryChecker
@@ -65,12 +67,32 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
     assert :ok = CertificateExpiryChecker.perform(%Oban.Job{args: %{}})
   end
 
-  defp expiry_notifications(tenant, cert_id) do
-    reference_id = "cert_expiry:upstream_client_cert:#{cert_id}"
+  defp expiry_notifications(tenant, cert_id, type \\ "upstream_client_cert") do
+    reference_id = "cert_expiry:#{type}:#{cert_id}"
 
     Notification
     |> Ash.Query.filter(reference_id == ^reference_id)
     |> Ash.read!(tenant: tenant.id, authorize?: false)
+  end
+
+  # T028 helper — a proxy-ingress registration whose leaf expires
+  # `days_left` days out (public cert only, bound to a proxy user).
+  defp create_proxy_client_cert!(tenant, days_left, overrides \\ %{}) do
+    proxy_user = TestHelpers.create_proxy_user(tenant)
+
+    params =
+      Map.merge(
+        %{
+          name: "soon-expiring-access-#{System.unique_integer([:positive])}",
+          cert_pem: expiring_in_params(days_left).cert_pem,
+          proxy_user_id: proxy_user.id
+        },
+        overrides
+      )
+
+    ProxyClientCertificate
+    |> Ash.Changeset.for_create(:create, params, tenant: tenant.id, authorize?: false)
+    |> Ash.create!()
   end
 
   test "client cert inside the warning window produces a notification of the new type", %{
@@ -119,5 +141,235 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
 
     run_checker!()
     assert [] = expiry_notifications(tenant, cert.id)
+  end
+
+  describe "proxy client certificates (T028, feature 029)" do
+    test "an active registration inside the warning window produces a proxy_client_cert notification",
+         %{tenant: tenant} do
+      cert = create_proxy_client_cert!(tenant, 10)
+
+      run_checker!()
+
+      assert [notification] = expiry_notifications(tenant, cert.id, "proxy_client_cert")
+      assert notification.category == :certificate_expiry
+      assert notification.severity == :warning
+      assert notification.title == "Certificate Expiring"
+      assert notification.message =~ "Access certificate"
+      assert notification.message =~ cert.name
+      assert notification.metadata["cert_type"] == "proxy_client_cert"
+      assert notification.metadata["cert_id"] == cert.id
+      assert notification.link == "/tenants/#{tenant.id}?tenants_tab=proxy"
+    end
+
+    test "inside the 7-day error threshold the severity escalates", %{tenant: tenant} do
+      cert = create_proxy_client_cert!(tenant, 3)
+
+      run_checker!()
+
+      assert [notification] = expiry_notifications(tenant, cert.id, "proxy_client_cert")
+      assert notification.severity == :error
+    end
+
+    test "a deactivated registration produces no notification", %{tenant: tenant} do
+      cert = create_proxy_client_cert!(tenant, 10)
+
+      cert
+      |> Ash.Changeset.for_update(:deactivate, %{}, tenant: tenant.id, authorize?: false)
+      |> Ash.update!()
+
+      run_checker!()
+
+      assert [] = expiry_notifications(tenant, cert.id, "proxy_client_cert")
+    end
+
+    test "deleting the registration resolves the notification", %{tenant: tenant} do
+      cert = create_proxy_client_cert!(tenant, 10)
+
+      run_checker!()
+      assert [_notification] = expiry_notifications(tenant, cert.id, "proxy_client_cert")
+
+      cert
+      |> Ash.Changeset.for_destroy(:destroy, %{}, tenant: tenant.id, authorize?: false)
+      |> Ash.destroy!()
+
+      run_checker!()
+      assert [] = expiry_notifications(tenant, cert.id, "proxy_client_cert")
+    end
+  end
+
+  describe "endpoint certificate (029 — installation-scoped)" do
+    # The secure-ingress endpoint certificate belongs to the INSTALLATION, not
+    # a tenant, so its notification carries `tenant_id: nil` and is read
+    # without a tenant. That is the whole point of the type: it is the one
+    # certificate here whose expiry takes the proxy down for every tenant at
+    # once, and nothing in the per-tenant loop could ever have found it.
+    setup do
+      tmp_dir =
+        Path.join(System.tmp_dir!(), "expiry_endpoint_cert_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(tmp_dir)
+      on_exit(fn -> File.rm_rf(tmp_dir) end)
+      Provisioner.put_test_storage_dir(tmp_dir)
+      :ok
+    end
+
+    test "an endpoint certificate inside the warning window notifies the installation" do
+      cert = create_endpoint_cert!(10)
+
+      run_checker!()
+
+      assert [notification] = installation_expiry_notifications(cert.id)
+
+      assert notification.tenant_id == nil,
+             "an installation-wide certificate must not be attributed to a tenant"
+
+      assert notification.severity == :warning
+      assert notification.message =~ "Endpoint certificate"
+      assert notification.message =~ "expires in"
+    end
+
+    test "running twice does not duplicate the notification" do
+      # Regression: the create action upserts on [:tenant_id, :reference_id],
+      # and Postgres treats NULLs as distinct — so without NULLS NOT DISTINCT
+      # on that index every daily run would insert another row.
+      cert = create_endpoint_cert!(10)
+
+      run_checker!()
+      run_checker!()
+
+      assert [_only_one] = installation_expiry_notifications(cert.id)
+    end
+
+    test "inside the 7-day error threshold the severity escalates" do
+      cert = create_endpoint_cert!(3)
+
+      run_checker!()
+
+      assert [%{severity: :error}] = installation_expiry_notifications(cert.id)
+    end
+
+    test "a certificate far from expiry produces no notification" do
+      cert = create_endpoint_cert!(90)
+
+      run_checker!()
+
+      assert [] = installation_expiry_notifications(cert.id)
+    end
+
+    test "the notification links to a route that actually exists" do
+      # The worker hardcodes this path (matching the file's existing
+      # cert_link/2 style), so nothing would otherwise catch the link rotting
+      # if the super-admin route is renamed — the notification would just
+      # quietly 404 the one person meant to act on it.
+      cert = create_endpoint_cert!(10)
+      run_checker!()
+
+      assert [%{link: link}] = installation_expiry_notifications(cert.id)
+      assert is_binary(link)
+
+      # The link carries the tab as a query param (?admin_tab=notifications),
+      # which route_info/4 does not accept — it matches on path alone.
+      path = URI.parse(link).path
+
+      assert %{route: _} =
+               Phoenix.Router.route_info(ReactiveProxyWeb.Router, "GET", path, "localhost"),
+             "the expiry notification links to #{link}, whose path matches no route"
+
+      assert URI.decode_query(URI.parse(link).query || "")["admin_tab"] == "notifications",
+             "the link must open the Admin Panel on the notifications tab, not its default one"
+    end
+
+    test "with no active certificate at all, a stale warning is still resolved" do
+      # The branch that runs when the certificate has been removed outright
+      # rather than merely deactivated. It reaches the sweep through a
+      # different path, and its correctness used to hinge on telling Ash's
+      # "no rows" error apart from a real read failure — get that wrong and a
+      # warning about a certificate that no longer exists never goes away.
+      refute active_endpoint_certificate_exists?(),
+             "precondition: this test needs no active endpoint certificate"
+
+      orphan_id = Ecto.UUID.generate()
+      create_installation_notification!("cert_expiry:endpoint_cert:#{orphan_id}")
+
+      assert [_stale] = installation_expiry_notifications(orphan_id)
+
+      run_checker!()
+
+      assert [] = installation_expiry_notifications(orphan_id)
+    end
+
+    test "the sweep leaves installation notifications from other producers alone" do
+      # `active_refs` only ever describes the endpoint certificate, so the
+      # sweep must key on the endpoint-certificate reference prefix. Without
+      # that, any future installation-wide certificate's notification would be
+      # deleted by the next endpoint run simply for being installation-scoped.
+      other = create_installation_notification!("cert_expiry:some_future_installation_cert:xyz")
+
+      run_checker!()
+
+      assert {:ok, _} = Ash.get(Notification, other.id, authorize?: false),
+             "a notification this check does not own must survive its sweep"
+    end
+
+    test "deactivating the certificate resolves the notification" do
+      cert = create_endpoint_cert!(10)
+
+      run_checker!()
+      assert [_notification] = installation_expiry_notifications(cert.id)
+
+      cert
+      |> Ash.Changeset.for_update(:deactivate, %{}, authorize?: false)
+      |> Ash.update!()
+
+      run_checker!()
+
+      assert [] = installation_expiry_notifications(cert.id),
+             "a certificate that no longer serves the port must not keep warning"
+    end
+  end
+
+  # Mint + activate an endpoint certificate expiring `days_left` days out.
+  # Installation-wide, so no tenant anywhere in this helper.
+  defp create_endpoint_cert!(days_left) do
+    {:ok, cert} =
+      Provisioner.generate_and_persist(
+        hostnames: ["proxy.test.local"],
+        validity_days: days_left
+      )
+
+    {:ok, active} = Provisioner.activate(cert)
+    active
+  end
+
+  defp active_endpoint_certificate_exists? do
+    ReactiveProxy.SSL.EndpointCertificate
+    |> Ash.Query.filter(active == true)
+    |> Ash.read!(authorize?: false)
+    |> Enum.any?()
+  end
+
+  # An installation-scoped notification in the shape the checker writes, used
+  # to stand in for one left behind by an earlier run.
+  defp create_installation_notification!(reference_id) do
+    Notification
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: nil,
+      category: :certificate_expiry,
+      severity: :warning,
+      title: "Certificate Expiring",
+      message: "left over from an earlier run",
+      reference_id: reference_id
+    })
+    |> Ash.create!(authorize?: false)
+  end
+
+  # Read without a `tenant:` option — what `global? true` on Notification
+  # enables, and the only way to see a nil-tenant row.
+  defp installation_expiry_notifications(cert_id) do
+    reference_id = "cert_expiry:endpoint_cert:#{cert_id}"
+
+    Notification
+    |> Ash.Query.filter(reference_id == ^reference_id)
+    |> Ash.read!(authorize?: false)
   end
 end

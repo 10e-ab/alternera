@@ -126,8 +126,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   defp dispatch_h1_via_pool(inbound_socket, ctx, _decision, opts) do
     # Scheme parity: TLS inbound (CONNECT-MITM) → TLS upstream; plaintext
     # → plaintext (FR-019b). The dispatcher above us doesn't always set
-    # :upstream_scheme in ctx, so derive from the inbound socket type.
-    derived_scheme = if tls_inbound?(inbound_socket), do: :https, else: :http
+    # :upstream_scheme in ctx, so derive from the inbound socket type —
+    # EXCEPT on the secure-ingress TLS leg (feature 029, ctx.proxy_leg_tls):
+    # there the :sslsocket is transport encryption to the PROXY, not a
+    # MITM'd HTTPS origin, and absolute-form `http://` requests must dial
+    # plain upstreams (contracts/listener_behavior.md §3).
+    derived_scheme =
+      cond do
+        Map.get(ctx, :proxy_leg_tls, false) -> :http
+        tls_inbound?(inbound_socket) -> :https
+        true -> :http
+      end
 
     pool_opts =
       Keyword.merge(

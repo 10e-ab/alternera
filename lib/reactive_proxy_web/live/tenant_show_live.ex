@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   # Tab components
   alias ReactiveProxyWeb.TenantShow.{
+    AccessCertificatesTab,
     ApiTab,
     AuthorizationTab,
     CertificatesTab,
@@ -194,7 +195,13 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     |> assign(:add_member_form, %{"email" => "", "role" => "log_viewer"})
     |> assign(:add_member_error, nil)
     |> assign(:show_create_proxy_user_modal, false)
-    |> assign(:create_proxy_user_form, %{"display_name" => "", "auth_mode" => "basic"})
+    |> assign(:create_proxy_user_form, %{
+      "display_name" => "",
+      "method_password" => "true",
+      "method_ip" => "false",
+      "method_client_cert" => "false",
+      "auth_match" => "any"
+    })
     |> assign(:create_proxy_user_error, nil)
     |> assign(:new_proxy_user, nil)
     |> assign(:show_proxy_password, false)
@@ -529,6 +536,20 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   def handle_info({:proxy_users_tab_notify, msg}, socket) do
+    # Mirror of the certificates -> users refresh below: creating or editing a
+    # proxy user can bind or release access certificates, which the sibling
+    # section renders.
+    case msg do
+      {:success, _} ->
+        send_update(AccessCertificatesTab,
+          id: "access-certificates-tab",
+          reload_certificates: true
+        )
+
+      _ ->
+        :ok
+    end
+
     handle_component_notification(socket, msg)
   end
 
@@ -585,6 +606,22 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   def handle_info({:client_certificates_tab_notify, msg}, socket) do
+    handle_component_notification(socket, msg)
+  end
+
+  def handle_info({:access_certificates_tab_notify, msg}, socket) do
+    # Both components render on the proxy tab. Every success from the access
+    # certificates section is a registration mutation (register/generate/
+    # delete/activate/deactivate), so refresh the sibling user rows' cert-count
+    # indicators and no-cert warnings.
+    case msg do
+      {:success, _} ->
+        send_update(ProxyUsersTab, id: "proxy-users-tab", reload_proxy_users: true)
+
+      _ ->
+        :ok
+    end
+
     handle_component_notification(socket, msg)
   end
 

@@ -112,7 +112,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
   end
 
   defp recv_one_frame(sock, %{pending: []} = ps) do
-    case :gen_tcp.recv(sock, 0, 5_000) do
+    # Generous: this waits on a full proxied round trip, and the assertions
+    # here are about protocol correctness, not latency. A tight budget just
+    # turns a loaded CI runner into a spurious "frame recv failed: timeout".
+    case :gen_tcp.recv(sock, 0, 30_000) do
       {:ok, bytes} ->
         case H2FrameRouter.feed(ps.router, bytes) do
           {:ok, frames, router} ->
@@ -214,7 +217,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
     send(upgrade_pid, :start)
 
     # Step 1: client reads the 101 response.
-    {:ok, response_101} = :gen_tcp.recv(client_sock, 0, 3_000)
+    {:ok, response_101} = :gen_tcp.recv(client_sock, 0, 30_000)
     assert response_101 =~ "HTTP/1.1 101 Switching Protocols"
     assert response_101 =~ ~r/Upgrade:\s*h2c/i
 

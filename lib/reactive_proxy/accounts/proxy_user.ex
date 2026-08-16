@@ -15,6 +15,8 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
   postgres do
     table "proxy_users"
     repo ReactiveProxy.Repo
+
+    migration_defaults auth_methods: "nil"
   end
 
   json_api do
@@ -24,7 +26,28 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       base "/tenants/:tenant_id/proxy-users"
       index :api_read
       get :read
-      patch :update
+
+      # Adding :password to a user that never had one mints a password (see
+      # the :update action). It exists only in the action's metadata, so the
+      # route must render it or the caller is left with password auth
+      # enabled and no password — the :generate precedent on
+      # SSL.ProxyClientCertificate.
+      patch :update do
+        metadata fn _subject, result, _request ->
+          case result.__metadata__[:plaintext_password] do
+            nil -> %{}
+            password -> %{plaintext_password: password}
+          end
+        end
+      end
+
+      patch :regenerate do
+        route "/:id/regenerate"
+
+        metadata fn _subject, result, _request ->
+          %{plaintext_password: result.__metadata__[:plaintext_password]}
+        end
+      end
     end
 
     default_fields [
@@ -32,7 +55,8 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       :username,
       :display_name,
       :active,
-      :auth_mode,
+      :auth_methods,
+      :auth_match,
       :mock_version,
       :spy_version,
       :rule_version,
@@ -104,44 +128,42 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
         :tenant_id,
         :display_name,
         :active,
-        :auth_mode,
+        :auth_methods,
+        :auth_match,
         :mock_version,
         :spy_version,
         :rule_version
       ]
 
       change fn changeset, _context ->
-        auth_mode = Ash.Changeset.get_attribute(changeset, :auth_mode)
+        auth_methods = Ash.Changeset.get_attribute(changeset, :auth_methods) || []
 
-        case auth_mode do
-          :ip ->
-            # For IP-only auth, generate username that matches the pattern but no real password
-            username = "proxy_user_#{:crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)}"
+        if :password in auth_methods do
+          # Password is one of the selected auth methods: generate username and password
+          username = "proxy_user_#{:crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)}"
+          password = :crypto.strong_rand_bytes(16) |> Base.encode64(padding: false)
 
-            changeset
-            |> Ash.Changeset.change_attribute(:username, username)
-            |> Ash.Changeset.change_attribute(:password_hash, "not_used")
+          changeset
+          |> Ash.Changeset.change_attribute(:username, username)
+          |> Ash.Changeset.change_attribute(:password_hash, Bcrypt.hash_pwd_salt(password))
+          |> Ash.Changeset.set_context(%{plaintext_password: password})
+        else
+          # Password is not a selected auth method: generate username that matches
+          # the pattern but no real password.
+          username = "proxy_user_#{:crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)}"
 
-          _ ->
-            # For basic or both, generate username and password
-            username = "proxy_user_#{:crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)}"
-            password = :crypto.strong_rand_bytes(16) |> Base.encode64(padding: false)
-
-            changeset
-            |> Ash.Changeset.change_attribute(:username, username)
-            |> Ash.Changeset.change_attribute(:password_hash, Bcrypt.hash_pwd_salt(password))
-            |> Ash.Changeset.set_context(%{plaintext_password: password})
+          changeset
+          |> Ash.Changeset.change_attribute(:username, username)
+          |> Ash.Changeset.change_attribute(:password_hash, "not_used")
         end
       end
 
-      # Make plaintext password available in metadata (only for basic/both auth modes)
+      # Make plaintext password available in metadata (only when :password is a
+      # selected auth method)
       change fn changeset, _context ->
-        auth_mode = Ash.Changeset.get_attribute(changeset, :auth_mode)
+        auth_methods = Ash.Changeset.get_attribute(changeset, :auth_methods) || []
 
-        if auth_mode == :ip do
-          # No password for IP-only auth
-          changeset
-        else
+        if :password in auth_methods do
           context = changeset.context || %{}
 
           case Map.get(context, :plaintext_password) do
@@ -154,13 +176,70 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
                 {:ok, %{result | __metadata__: metadata}}
               end)
           end
+        else
+          changeset
         end
       end
     end
 
     update :update do
       primary? true
-      accept [:display_name, :active, :auth_mode, :mock_version, :spy_version, :rule_version]
+      require_atomic? false
+
+      accept [
+        :display_name,
+        :active,
+        :auth_methods,
+        :auth_match,
+        :mock_version,
+        :spy_version,
+        :rule_version
+      ]
+
+      # Password lifecycle, kept symmetric so a password is only ever usable
+      # while :password is a selected method:
+      #
+      #   * removing :password retires the hash to the "not_used" sentinel.
+      #     Leaving the old hash in place would silently REACTIVATE that
+      #     forgotten (or compromised) password if :password were re-added
+      #     later — verify_from_database/2 gates only on membership + hash
+      #     match, so the admin gets no signal it is not a fresh credential.
+      #   * adding :password to a user holding the sentinel mints a real
+      #     password, exactly like :regenerate, revealed once via metadata.
+      #
+      # Never mint when :password was already effective with a real hash —
+      # that would rotate a live password on an unrelated edit.
+      change fn changeset, _context ->
+        new_methods = Ash.Changeset.get_attribute(changeset, :auth_methods) || []
+        previous_hash = changeset.data.password_hash
+
+        cond do
+          :password not in new_methods and previous_hash != "not_used" ->
+            Ash.Changeset.change_attribute(changeset, :password_hash, "not_used")
+
+          :password in new_methods and previous_hash == "not_used" ->
+            password = :crypto.strong_rand_bytes(16) |> Base.encode64(padding: false)
+
+            changeset
+            |> Ash.Changeset.change_attribute(:password_hash, Bcrypt.hash_pwd_salt(password))
+            # Optimistic lock on the hash we based the mint decision on:
+            # `previous_hash` is a pre-update snapshot, so two concurrent
+            # updates that both add :password would both mint, both hand
+            # their caller a "shown once" password, and only the last write
+            # would persist — leaving the other caller holding a credential
+            # that silently never verifies. This makes the loser fail loudly
+            # (stale record) instead.
+            |> Ash.Changeset.filter(Ash.Expr.expr(password_hash == ^previous_hash))
+            |> Ash.Changeset.set_context(%{plaintext_password: password})
+            |> Ash.Changeset.after_action(fn _changeset, result ->
+              metadata = Map.put(result.__metadata__ || %{}, :plaintext_password, password)
+              {:ok, %{result | __metadata__: metadata}}
+            end)
+
+          true ->
+            changeset
+        end
+      end
     end
 
     update :regenerate do
@@ -216,11 +295,11 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
 
     # Compiled proxy-user version pinning (mock_version/spy_version/rule_version)
     # is a licensed feature. `:create` and `:update` both accept these fields
-    # alongside free-tier fields (display_name, active, auth_mode), so this
-    # only engages when a pinned-version field is actually changing to a
-    # non-default (non-nil) value — clearing a pin back to nil stays free, so
-    # a downgraded install can unpin. This is an EXTRA gate on top of the
-    # tenant-admin role policy below.
+    # alongside free-tier fields (display_name, active, auth_methods,
+    # auth_match), so this only engages when a pinned-version field is
+    # actually changing to a non-default (non-nil) value — clearing a pin
+    # back to nil stays free, so a downgraded install can unpin. This is an
+    # EXTRA gate on top of the tenant-admin role policy below.
     policy [
       action_type([:create, :update]),
       {ReactiveProxy.Policies.ChangingAnyAttribute,
@@ -246,6 +325,16 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
     # take effect on the next request, not up to auth_cache_ttl_ms later.
     # :regenerate is an update action, so it is covered by :update.
     change {ReactiveProxy.Accounts.Changes.InvalidateProxyUserAuthCache, field: :id},
+      on: [:update, :destroy]
+
+    # ProxyClientCertStore entries denormalize `active`, `auth_methods`, and
+    # `auth_match` (feature 029, data-model.md §4), so a deactivated/deleted
+    # proxy user (or a change to auth_methods/auth_match) must stop being
+    # served stale to cert-handshake matching just like the auth cache above.
+    # This fires unconditionally on :update (any attribute change), so it
+    # covers auth_methods/auth_match edits too. :regenerate is covered by
+    # :update.
+    change ReactiveProxy.SSL.Changes.RefreshProxyClientCertStore,
       on: [:update, :destroy]
   end
 
@@ -286,12 +375,32 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       description "Whether these credentials are active"
     end
 
-    attribute :auth_mode, :atom do
+    attribute :auth_methods, {:array, :atom} do
       allow_nil? false
-      default :ip
+      default [:password]
       public? true
-      constraints one_of: [:basic, :ip, :both]
-      description "Authentication mode: basic (password), ip (IP address), or both"
+      constraints items: [one_of: [:password, :ip, :client_cert]], min_length: 1
+
+      description """
+      Authentication methods enabled for this proxy user: :password (basic
+      auth credentials), :ip (allowlisted source IP), and/or :client_cert
+      (mTLS client certificate bound to this user). Combined with
+      `auth_match` to determine how multiple selected methods combine.
+      """
+    end
+
+    attribute :auth_match, :atom do
+      allow_nil? false
+      default :any
+      public? true
+      constraints one_of: [:any, :all]
+
+      description """
+      How the selected `auth_methods` combine: :any means any single
+      selected method authenticates the request (logical OR); :all means
+      every selected method must pass AND resolve to the same proxy user
+      (logical AND).
+      """
     end
 
     attribute :mock_version, :integer do
@@ -327,6 +436,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
 
     has_many :http_exchanges, ReactiveProxy.Proxy.HttpExchange
     has_many :ip_addresses, ReactiveProxy.Accounts.ProxyIpAddress
+    has_many :client_certificates, ReactiveProxy.SSL.ProxyClientCertificate
   end
 
   aggregates do

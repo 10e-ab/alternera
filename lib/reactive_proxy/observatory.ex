@@ -23,15 +23,78 @@ defmodule ReactiveProxy.Observatory do
 
   @manifest_file "RUNNER_MANIFEST"
 
+  # Prefix for the per-instance run-execution queues. Kept distinct from the
+  # "observatory_scheduler" queue so prefix matching (cleanup sweeps, Oban Web
+  # filtering) cannot confuse the two.
+  @instance_queue_prefix "observatory_instance_"
+
   # Single source of truth for the load-test protocol list (027) — consumed
   # by TestWorker, the Observatory LiveView, and the MCP tools, which had
   # drifted apart when each kept its own copy.
-  @load_test_protocols ~w(http https http2 http2c http1_http2 http2_http1 https1_https2 https2_https1 websocket websocket_tls http_passthrough https_passthrough)
+  @default_load_test_protocols ~w(http https http2 http2c http1_http2 http2_http1 https1_https2 https2_https1 websocket websocket_tls http_passthrough https_passthrough)
+
+  # Secure forward-proxy ingress variants (029): the same traffic as `http`,
+  # reached over TLS / TLS + client certificate on the proxy port. They are
+  # selectable but NOT part of the default sweep, because they only run
+  # against a target whose proxy port actually terminates TLS — including
+  # them by default would fail every run on a target without secure ingress
+  # configured. Pick them explicitly (`protocols:` arg, OBSERVATORY_PROTOCOLS,
+  # or the LiveView's protocol picker) when comparing ingress cost.
+  @secure_ingress_protocols ~w(tls_proxy_http mtls_proxy_http mtls_proxy_https_passthrough mtls_proxy_https mtls_proxy_https2)
 
   @doc """
-  All load-test protocols, in display order.
+  All selectable load-test protocols, in display order.
+
+  This is the *validation* list: `TestWorker` filters any explicitly
+  requested protocol against it, so a protocol missing here cannot be run
+  even when named directly.
   """
-  def protocols, do: @load_test_protocols
+  def protocols, do: @default_load_test_protocols ++ @secure_ingress_protocols
+
+  @doc """
+  Protocols a run uses when it does not name any — i.e. the default sweep.
+
+  Deliberately narrower than `protocols/0`: see `@secure_ingress_protocols`.
+  """
+  def default_protocols, do: @default_load_test_protocols
+
+  @doc """
+  This instance's private Oban queue for Observatory run execution.
+
+  Run-execution jobs (`PullWorker`, `TestWorker`, `RestartWorker`) are pinned
+  to the instance that initiated the run by enqueuing onto this queue, which
+  only this instance polls (started at boot with `local_only: true`). Without
+  pinning, any instance sharing the database — another node of a
+  multi-instance deployment, or a stray second dev server — can grab the job,
+  and then every PubSub broadcast (run rows appearing live) and the
+  `LiveOutput` stream (node-local ETS) happen on the wrong node: the tab that
+  started the run never updates.
+
+  The name is only as unique as `InstanceIdentity.id/0` — set `INSTANCE_ID`
+  (or distinct node names) when running several instances against one
+  database, and keep it stable across restarts: the self-update flow enqueues
+  `RestartWorker` before restarting and relies on the rebooted instance
+  polling the same queue. Jobs pinned to an instance that never returns are
+  cancelled by `StuckRunCleanupWorker`.
+
+  `ScheduleWorker`'s own dispatch ticks must NOT be pinned: their uniqueness
+  (`keys: [:schedule_id]`) is what prevents two instances from dispatching
+  the same schedule, and unique fields include the queue by default.
+  """
+  def instance_queue do
+    @instance_queue_prefix <> ReactiveProxy.InstanceIdentity.id()
+  end
+
+  @doc """
+  Prefix shared by every instance queue, as a SQL LIKE pattern
+  (`observatory_instance_%` with the literal underscores escaped).
+
+  Deliberately distinct from the `observatory_scheduler` queue name so a
+  prefix match cannot sweep up schedule ticks.
+  """
+  def instance_queue_like_pattern do
+    String.replace(@instance_queue_prefix, "_", "\\_") <> "%"
+  end
 
   @doc """
   Root directory the runner scripts are spawned from.

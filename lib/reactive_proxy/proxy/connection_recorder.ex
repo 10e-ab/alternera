@@ -57,6 +57,9 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_put(:local_port, attrs[:local_port])
       |> maybe_put(:tls_session_resumed, attrs[:tls_session_resumed])
       |> maybe_put(:proxy_user_id, dump_uuid(attrs[:proxy_user_id]))
+      # Feature 029 (secure ingress): proxy-leg TLS + pinned client cert.
+      |> maybe_put(:tls_to_proxy, attrs[:tls_to_proxy])
+      |> maybe_put(:client_cert_fingerprint, attrs[:client_cert_fingerprint])
 
     spawn_writer("inbound connection insert", fn ->
       # on_conflict: :nothing — the id is client-generated (UUIDv7), so a retry
@@ -89,6 +92,10 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
          server_cert_issuer: attrs[:server_cert_issuer],
          handshake_duration_us: attrs[:handshake_duration_us],
          auth_method: attrs[:auth_method],
+         # Feature 029: without these keys live rows would diverge from
+         # DB-loaded rows (both sides must carry every recorded field).
+         tls_to_proxy: attrs[:tls_to_proxy],
+         client_cert_fingerprint: attrs[:client_cert_fingerprint],
          # display_name is broadcast-only (live rows show the name without a
          # DB roundtrip); persisted rows resolve it via a proxy_users join.
          proxy_user_id: attrs[:proxy_user_id],
@@ -103,6 +110,34 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
 
     id
   end
+
+  @doc """
+  Insert a TLS-leg inbound row whose recording was DEFERRED at handshake
+  (feature 029): with no client certificate there is no tenant yet, and
+  `inbound_connections.tenant_id` is NOT NULL — an insert at handshake would
+  be rejected by the database and the row silently lost. The TLS accept path
+  instead carries the handshake-time transport facts as `{:pending, attrs}`
+  and calls this once per-request auth has named the tenant (mirroring the
+  plain leg, which also records only after auth). An already-recorded id
+  (or nil) passes through unchanged.
+  """
+  @spec materialize_pending_inbound(
+          {:pending, map()} | binary() | nil,
+          binary(),
+          String.t() | nil,
+          map() | nil
+        ) :: binary() | nil
+  def materialize_pending_inbound({:pending, attrs}, tenant_id, auth_method, auth_info) do
+    record_inbound_open(
+      attrs
+      |> Map.put(:tenant_id, tenant_id)
+      |> Map.put(:auth_method, auth_method)
+      |> Map.merge(proxy_user_attrs(auth_info))
+    )
+  end
+
+  def materialize_pending_inbound(inbound_id, _tenant_id, _auth_method, _auth_info),
+    do: inbound_id
 
   @doc """
   Record inbound connection close with optional stats.
@@ -237,6 +272,41 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         ]
       )
     end)
+
+    :ok
+  end
+
+  @doc """
+  Stamp a connection's authentication outcome once it is actually
+  established.
+
+  The TLS leg (feature 029) opens its inbound row at handshake time, but a
+  proxy user whose `auth_match` is `:all` with `:password` selected still
+  owes credentials on the first request head — until those arrive, the row
+  must not claim the connection was authenticated. Called only on success,
+  so a connection that never authenticates keeps an unattributed row.
+  """
+  @spec update_inbound_auth(binary(), String.t() | nil, map() | nil) :: :ok
+  def update_inbound_auth(id, auth_method, auth_info) when is_binary(id) do
+    # inbound_connections carries only proxy_user_id (no display name), and
+    # raw table writes take dumped UUIDs — exactly like record_inbound_open/1.
+    proxy_user_id = auth_info |> proxy_user_attrs() |> Map.get(:proxy_user_id)
+
+    updates =
+      []
+      |> maybe_add_field(:auth_method, auth_method)
+      |> maybe_add_field(:proxy_user_id, dump_uuid(proxy_user_id))
+
+    if updates != [] do
+      spawn_writer("inbound auth stamp", fn ->
+        dumped_id = Ecto.UUID.dump!(id)
+
+        from(c in "inbound_connections",
+          where: c.id == ^dumped_id and is_nil(c.disconnected_at)
+        )
+        |> TrafficRepo.update_all(set: updates ++ [updated_at: DateTime.utc_now()])
+      end)
+    end
 
     :ok
   end

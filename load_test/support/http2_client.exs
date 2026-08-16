@@ -742,59 +742,82 @@ defmodule LoadTest.Http2Client do
   end
 
   defp connect(:proxy, port, scheme) do
-    # ip mode: bind to the load test IP so the proxy sees requests from this
-    # source. basic mode: no bind; auth rides the CONNECT (proxy_headers).
-    bind_opts = LoadTest.Setup.bind_opts()
+    cond do
+      scheme == :https and LoadTest.Setup.proxy_ingress() != :none ->
+        connect_proxy_secure_tunnel(port)
 
-    if scheme == :https do
-      # For HTTPS targets: use HTTP CONNECT to proxy, then TLS/HTTP/2 inside tunnel
-      # The proxy listens on plaintext HTTP/1.1 port 8888
-      proxy =
-        {:http, @proxy_host, @proxy_port,
-         [
-           transport_opts: bind_opts
-         ]}
+      scheme == :https ->
+        connect_proxy_connect_tunnel(port)
 
-      case Mint.HTTP.connect(:https, Common.target_host(), port,
-             mode: :active,
-             proxy: proxy,
-             proxy_headers: LoadTest.Setup.proxy_auth_headers(),
-             transport_opts: [
-               verify: :verify_none,
-               verify_fun: {fn _, _, state -> {:valid, state} end, []}
-             ],
-             timeout: 5_000
-           ) do
-        {:ok, conn} ->
-          if conn.__struct__ == Mint.HTTP2 do
-            process_initial_settings(conn)
-          else
-            Mint.HTTP.close(conn)
-            {:error, :not_http2}
-          end
+      true ->
+        connect_proxy_h2c(port)
+    end
+  end
 
-        error ->
-          error
-      end
-    else
-      # For HTTP targets: use h2c (HTTP/2 cleartext) to proxy.
-      # NOTE: h2c prior-knowledge has NO credential path — source-IP auth only.
-      # Basic-auth identity mode never reaches this branch (the harness skips
-      # h2c-to-proxy protocols at startup in load_test.exs).
-      # Store target info for later use in requests
-      case Mint.HTTP2.connect(:http, @proxy_host, @proxy_port,
-             mode: :active,
-             transport_opts: LoadTest.Setup.bind_opts(),
-             timeout: 5_000
-           ) do
-        {:ok, conn} ->
-          # Store target port in process dictionary for request building
-          Process.put(:h2c_target_port, port)
+  # TLS/mTLS ingress: the tunnel rides inside the proxy leg's TLS, which
+  # Mint cannot dial. SecureTunnelClient drives the nested handshake and
+  # asserts that ALPN really selected h2 before Mint adopts the socket.
+  defp connect_proxy_secure_tunnel(port) do
+    case LoadTest.SecureTunnelClient.connect(Common.target_host(), port,
+           protocols: [:http2],
+           mode: :active
+         ) do
+      {:ok, conn} -> process_initial_settings(conn)
+      error -> error
+    end
+  end
+
+  # For HTTPS targets: use HTTP CONNECT to proxy, then TLS/HTTP/2 inside tunnel
+  # The proxy listens on plaintext HTTP/1.1 port 8888.
+  # ip mode: bind to the load test IP so the proxy sees requests from this
+  # source. basic mode: no bind; auth rides the CONNECT (proxy_headers).
+  defp connect_proxy_connect_tunnel(port) do
+    proxy =
+      {:http, @proxy_host, @proxy_port,
+       [
+         transport_opts: LoadTest.Setup.bind_opts()
+       ]}
+
+    case Mint.HTTP.connect(:https, Common.target_host(), port,
+           mode: :active,
+           proxy: proxy,
+           proxy_headers: LoadTest.Setup.proxy_auth_headers(),
+           transport_opts: [
+             verify: :verify_none,
+             verify_fun: {fn _, _, state -> {:valid, state} end, []}
+           ],
+           timeout: 5_000
+         ) do
+      {:ok, conn} ->
+        if conn.__struct__ == Mint.HTTP2 do
           process_initial_settings(conn)
+        else
+          Mint.HTTP.close(conn)
+          {:error, :not_http2}
+        end
 
-        error ->
-          error
-      end
+      error ->
+        error
+    end
+  end
+
+  # For HTTP targets: use h2c (HTTP/2 cleartext) to proxy.
+  # NOTE: h2c prior-knowledge has NO credential path — source-IP auth only.
+  # Basic-auth identity mode never reaches this branch (the harness skips
+  # h2c-to-proxy protocols at startup in load_test.exs).
+  defp connect_proxy_h2c(port) do
+    case Mint.HTTP2.connect(:http, @proxy_host, @proxy_port,
+           mode: :active,
+           transport_opts: LoadTest.Setup.bind_opts(),
+           timeout: 5_000
+         ) do
+      {:ok, conn} ->
+        # Store target port in process dictionary for request building
+        Process.put(:h2c_target_port, port)
+        process_initial_settings(conn)
+
+      error ->
+        error
     end
   end
 

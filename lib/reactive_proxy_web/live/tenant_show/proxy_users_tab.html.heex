@@ -34,6 +34,7 @@
     <%!-- Create new proxy user --%>
     <div class="mb-6">
       <button
+        id="new-proxy-user"
         phx-click="show_create_proxy_user_modal"
         phx-target={@myself}
         class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
@@ -44,15 +45,14 @@
 
     <%!-- New proxy user credentials display --%>
     <%= if @new_proxy_user do %>
-      <div class="mb-6 p-4 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg">
+      <div
+        id="new-proxy-user-credentials"
+        class="mb-6 p-4 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg"
+      >
         <div class="flex items-start justify-between">
           <div class="flex-1">
             <p class="text-sm font-medium text-green-800 dark:text-green-200 mb-2">
-              <%= if @new_proxy_user.auth_mode == :ip do %>
-                Proxy user created! Configure IP addresses below to enable access.
-              <% else %>
-                Proxy user created! Save these credentials - the password won't be shown again.
-              <% end %>
+              {@new_proxy_user.message}
             </p>
             <div class="space-y-2">
               <div>
@@ -62,12 +62,12 @@
                 </code>
               </div>
               <div>
-                <span class="text-sm text-gray-600 dark:text-gray-400">Auth Mode:</span>
+                <span class="text-sm text-gray-600 dark:text-gray-400">Authentication:</span>
                 <code class="ml-2 px-2 py-1 bg-white dark:bg-gray-800 border border-green-300 dark:border-green-700 rounded text-sm">
-                  {format_auth_mode(@new_proxy_user.auth_mode)}
+                  {format_auth_summary(@new_proxy_user.auth_methods, @new_proxy_user.auth_match)}
                 </code>
               </div>
-              <%= if @new_proxy_user.auth_mode != :ip do %>
+              <%= if @new_proxy_user.password do %>
                 <div>
                   <span class="text-sm text-gray-600 dark:text-gray-400">Username:</span>
                   <code class="ml-2 px-2 py-1 bg-white dark:bg-gray-800 border border-green-300 dark:border-green-700 rounded text-sm font-mono">
@@ -84,6 +84,7 @@
                     <% end %>
                   </code>
                   <button
+                    id="toggle-proxy-password"
                     phx-click="toggle_proxy_password"
                     phx-target={@myself}
                     class="ml-2 text-blue-600 hover:text-blue-800 dark:text-blue-400"
@@ -109,6 +110,7 @@
             </div>
           </div>
           <button
+            id="close-new-proxy-user"
             phx-click="close_new_proxy_user"
             phx-target={@myself}
             class="ml-4 text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-200"
@@ -151,9 +153,38 @@
                       Inactive
                     </span>
                   <% end %>
-                  <span class="px-2 py-0.5 text-xs bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200 rounded">
-                    {format_auth_mode(user.auth_mode)}
-                  </span>
+                  <%= if length(user.auth_methods) > 1 do %>
+                    <span
+                      id={"proxy-user-auth-operator-#{user.id}"}
+                      class="px-2 py-0.5 text-xs bg-indigo-100 text-indigo-800 dark:bg-indigo-800 dark:text-indigo-200 rounded"
+                      title={
+                        if user.auth_match == :all,
+                          do: "All selected methods must pass (AND)",
+                          else: "Any selected method authenticates (OR)"
+                      }
+                    >
+                      {format_auth_match(user.auth_match)}
+                    </span>
+                  <% end %>
+                  <%= for method <- user.auth_methods do %>
+                    <span
+                      id={"proxy-user-auth-method-#{method}-#{user.id}"}
+                      class="px-2 py-0.5 text-xs bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200 rounded"
+                    >
+                      {format_auth_method(method)}
+                    </span>
+                  <% end %>
+                  <%= if (user.client_certificate_count || 0) > 0 do %>
+                    <span
+                      id={"proxy-user-cert-indicator-#{user.id}"}
+                      class="px-2 py-0.5 text-xs bg-purple-100 text-purple-800 dark:bg-purple-800 dark:text-purple-200 rounded inline-flex items-center gap-1"
+                      title={"#{user.client_certificate_count} registered access certificate(s)"}
+                    >
+                      <.icon name="hero-shield-check" class="w-3 h-3" />
+                      {user.client_certificate_count} cert{if user.client_certificate_count > 1,
+                        do: "s"}
+                    </span>
+                  <% end %>
                 </div>
                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                   Requests (24h): {user.total_requests || 0}
@@ -161,7 +192,23 @@
                     • Last used: {Calendar.strftime(user.last_used_at, "%Y-%m-%d %H:%M")}
                   <% end %>
                 </p>
-                <%= if user.auth_mode in [:ip, :both] do %>
+                <%= if :client_cert in user.auth_methods and (user.client_certificate_count || 0) == 0 do %>
+                  <p
+                    id={"proxy-user-no-cert-warning-#{user.id}"}
+                    class="text-xs text-amber-600 dark:text-amber-400 mt-1"
+                  >
+                    No registered certificate — this user cannot authenticate this way yet
+                  </p>
+                <% end %>
+                <%= if :client_cert in user.auth_methods and user.auth_match == :all do %>
+                  <p
+                    id={"proxy-user-tls-only-note-#{user.id}"}
+                    class="text-xs text-gray-500 dark:text-gray-400 mt-1"
+                  >
+                    Can only connect over TLS to the proxy port
+                  </p>
+                <% end %>
+                <%= if :ip in user.auth_methods do %>
                   <p class="text-xs text-blue-600 dark:text-blue-400 mt-1">
                     IP Addresses:
                     <%= if user.ip_addresses && length(user.ip_addresses) > 0 do %>
@@ -194,7 +241,7 @@
                           <option value="0" selected={user.mock_version == 0}>
                             Interpreted
                           </option>
-                          <%= for v <- Map.get(@available_versions, "mock", []) do %>
+                          <%= for v <- version_options(Map.get(@available_versions, "mock", []), user.mock_version) do %>
                             <option value={v} selected={user.mock_version == v}>
                               v{v}
                             </option>
@@ -222,7 +269,7 @@
                           <option value="0" selected={user.spy_version == 0}>
                             Interpreted
                           </option>
-                          <%= for v <- Map.get(@available_versions, "spy", []) do %>
+                          <%= for v <- version_options(Map.get(@available_versions, "spy", []), user.spy_version) do %>
                             <option value={v} selected={user.spy_version == v}>
                               v{v}
                             </option>
@@ -250,7 +297,7 @@
                           <option value="0" selected={user.rule_version == 0}>
                             Interpreted
                           </option>
-                          <%= for v <- @rule_available_versions do %>
+                          <%= for v <- version_options(@rule_available_versions, user.rule_version) do %>
                             <option value={v} selected={user.rule_version == v}>
                               v{v}
                             </option>
@@ -262,7 +309,17 @@
                 <% end %>
               </div>
               <div class="flex items-center gap-3 sm:gap-2 basis-full justify-end sm:basis-auto sm:justify-start">
-                <%= if user.auth_mode in [:ip, :both] do %>
+                <button
+                  id={"edit-proxy-user-#{user.id}"}
+                  phx-click="show_edit_proxy_user_modal"
+                  phx-target={@myself}
+                  phx-value-id={user.id}
+                  title="Edit proxy user"
+                  class="text-indigo-600 hover:text-indigo-800 dark:text-indigo-400"
+                >
+                  <.icon name="hero-pencil-square" class="w-4 h-4" />
+                </button>
+                <%= if :ip in user.auth_methods do %>
                   <button
                     phx-click="manage_ip_addresses"
                     phx-target={@myself}
@@ -273,8 +330,9 @@
                     <.icon name="hero-globe-alt" class="w-4 h-4" />
                   </button>
                 <% end %>
-                <%= if user.auth_mode in [:basic, :both] do %>
+                <%= if :password in user.auth_methods do %>
                   <button
+                    id={"regenerate-proxy-user-#{user.id}"}
                     phx-click="regenerate_proxy_password"
                     phx-target={@myself}
                     phx-value-id={user.id}
@@ -331,7 +389,7 @@
       >
         <div class="space-y-4">
           <%= if @create_proxy_user_error do %>
-            <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+            <div id="create-proxy-user-error" class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
               <p class="text-sm text-red-800 dark:text-red-200">{@create_proxy_user_error}</p>
             </div>
           <% end %>
@@ -357,33 +415,14 @@
             </p>
           </div>
 
-          <div>
-            <label
-              for="create_proxy_user_auth_mode"
-              class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-            >
-              Authentication Mode
-            </label>
-            <select
-              id="create_proxy_user_auth_mode"
-              name="create_proxy_user_form[auth_mode]"
-              value={@create_proxy_user_form["auth_mode"]}
-              class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            >
-              <option value="basic" selected={@create_proxy_user_form["auth_mode"] == "basic"}>
-                Password Only
-              </option>
-              <option value="ip" selected={@create_proxy_user_form["auth_mode"] == "ip"}>
-                IP Address Only
-              </option>
-              <option value="both" selected={@create_proxy_user_form["auth_mode"] == "both"}>
-                Password + IP Address
-              </option>
-            </select>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              How this proxy user will authenticate
-            </p>
-          </div>
+          <.auth_methods_fields
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+            cert_count={0}
+            assignable_certificates={@assignable_certificates}
+            selected_cert_ids={@create_proxy_user_form["cert_ids"] || []}
+          />
 
           <div class="flex justify-end space-x-3 pt-4">
             <button
@@ -403,6 +442,83 @@
           </div>
         </div>
       </form>
+    </:body>
+  </.reactive_modal>
+
+  <%!-- Edit Proxy User Modal --%>
+  <.reactive_modal
+    id="edit-proxy-user-modal"
+    show={@editing_proxy_user != nil}
+    title="Edit Proxy User"
+    on_cancel="hide_edit_proxy_user_modal"
+    on_cancel_target={@myself}
+    size="md"
+  >
+    <:body>
+      <%= if @editing_proxy_user do %>
+        <form
+          id="edit-proxy-user-form"
+          phx-submit="update_proxy_user_auth"
+          phx-change="update_edit_proxy_user_form"
+          phx-target={@myself}
+        >
+          <div class="space-y-4">
+            <%= if @edit_proxy_user_error do %>
+              <div id="edit-proxy-user-error" class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+                <p class="text-sm text-red-800 dark:text-red-200">{@edit_proxy_user_error}</p>
+              </div>
+            <% end %>
+
+            <div>
+              <label
+                for="edit_proxy_user_display_name"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Display Name <span class="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                id="edit_proxy_user_display_name"
+                name="edit_proxy_user_form[display_name]"
+                value={@edit_proxy_user_form["display_name"]}
+                required
+                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
+
+            <.auth_methods_fields
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+              cert_count={@editing_cert_count}
+              assignable_certificates={@assignable_certificates}
+              selected_cert_ids={@edit_proxy_user_form["cert_ids"] || []}
+            />
+
+            <p class="text-xs text-gray-500 dark:text-gray-400">
+              Enabling Password for a user that had no password generates new
+              credentials, shown once after saving.
+            </p>
+
+            <div class="flex justify-end space-x-3 pt-4">
+              <button
+                type="button"
+                phx-click="hide_edit_proxy_user_modal"
+                phx-target={@myself}
+                class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </form>
+      <% end %>
     </:body>
   </.reactive_modal>
 
@@ -514,7 +630,7 @@
                       </p>
                     <% end %>
                     <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                      Requests: {ip_addr.total_requests || 0}
+                      Requests (24h): {ip_addr.total_requests || 0}
                       <%= if ip_addr.last_used_at do %>
                         • Last used: {Calendar.strftime(ip_addr.last_used_at, "%Y-%m-%d %H:%M")}
                       <% end %>

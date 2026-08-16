@@ -1430,6 +1430,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp absolute_target_scheme("http://" <> _), do: :http
   defp absolute_target_scheme(_), do: nil
 
+  # The client-facing scheme: what the CLIENT asked for, which is not always
+  # the transport it asked over. Origin-form targets carry no scheme, so
+  # there the inbound transport is the only evidence and remains the answer.
+  defp original_scheme(target, inbound_transport) do
+    case absolute_target_scheme(target) do
+      nil -> if inbound_transport == :tls, do: "https", else: "http"
+      scheme -> to_string(scheme)
+    end
+  end
+
   defp build_request_target(req, original_target) do
     case Map.get(req, :path) do
       nil ->
@@ -1988,6 +1998,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # is malformed and waiting for more bytes is pointless. Reject
           # with `:invalid_request_line` so the caller sends 400.
           malformed_first_line?(buffer) ->
+            log_unparseable_head(state, buffer)
             {:error, :invalid_request_line}
 
           byte_size(buffer) > @max_request_head_size ->
@@ -2003,6 +2014,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             end
         end
     end
+  end
+
+  # The bare `:invalid_request_line` warning cannot distinguish a broken HTTP
+  # client from a TLS ClientHello that reached the plaintext path (which is
+  # answered with a plaintext 400, and which the client then reports as
+  # `{:unsupported_record_type, 72}` — the 'H' of "HTTP/1.1"). Naming the
+  # first bytes settles that at the next occurrence. Bounded to 8 bytes: it
+  # identifies the protocol shape without putting client payload in the log.
+  defp log_unparseable_head(state, buffer) do
+    prefix = binary_part(buffer, 0, min(8, byte_size(buffer)))
+
+    shape =
+      case prefix do
+        <<0x16, 0x03, _::binary>> -> "TLS handshake record"
+        _ -> "not TLS"
+      end
+
+    Logger.warning(
+      "[H1PoolForwarder] unparseable request head on #{state.inbound_transport} " <>
+        "transport (#{shape}), first #{byte_size(prefix)} bytes: #{inspect(prefix)}"
+    )
   end
 
   defp malformed_first_line?(buffer) do
@@ -2160,7 +2192,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # `:authority`, `:scheme`, AND `:path`.
       original_host: host,
       original_port: port,
-      original_scheme: if(inbound_transport == :tls, do: "https", else: "http"),
+      # An absolute-form target states the scheme outright, and it wins over
+      # the transport it arrived on. Deriving this from `inbound_transport`
+      # alone recorded `GET http://host/x` sent over the secure-ingress TLS
+      # leg as `https://host:80/x` — self-contradictory, and it overstated
+      # the upstream hop, which was dialed in cleartext. This is the same
+      # scheme rule the DIAL already follows (research R6,
+      # contracts/listener_behavior.md §3): the request form decides, and the
+      # transport is only the fallback for origin-form requests, which carry
+      # no scheme of their own (i.e. inside a CONNECT tunnel).
+      original_scheme: original_scheme(target, inbound_transport),
       original_host_header: extracted.host,
       original_target: target
     }

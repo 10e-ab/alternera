@@ -11,7 +11,9 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   Load test options (runtime):
 
-    * `OBSERVATORY_PROTOCOLS` - comma-separated protocols (default: all 11)
+    * `OBSERVATORY_PROTOCOLS` - comma-separated protocols (default:
+      `Observatory.default_protocols/0`; the 029 secure-ingress variants are
+      selectable but never default — see that module)
     * `OBSERVATORY_PAYLOAD` - comma-separated payload sizes: small, medium, large (default: `"small"`)
     * `OBSERVATORY_SCENARIOS` - comma-separated scenario numbers (default: `"1,2,3,4"`)
     * `OBSERVATORY_WARMUP_ROUNDS` - warmup rounds before measuring (default: `"1"`)
@@ -42,6 +44,12 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   @health_timeout_remote_ms 10_000
   @pubsub_topic "observatory:runs"
 
+  # Scenarios numbered >= this are overload scenarios: their pass rate is
+  # informational and never fails a run. Must stay in sync with
+  # `@overload_scenario_threshold` in ObservatoryLive and `overload_threshold`
+  # in load_test/load_test.exs.
+  @overload_scenario_threshold 5
+
   @default_payloads ["small"]
   @valid_payloads ~w(small medium large)
   @default_scenarios "1,2,3,4"
@@ -62,7 +70,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       end
     else
       {:error, reason} ->
-        handle_precheck_failure(run_id, reason)
+        handle_precheck_failure(run_id, args, reason)
     end
   end
 
@@ -210,8 +218,9 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
-  defp handle_precheck_failure(run_id, reason) do
+  defp handle_precheck_failure(run_id, args, reason) do
     message = health_failure_message(reason)
+    actor = ReactiveProxy.SystemActor.new()
     Logger.error("Observatory TestWorker: #{message} for run #{run_id}")
 
     log_ash_error(
@@ -223,10 +232,14 @@ defmodule ReactiveProxy.Observatory.TestWorker do
           raw_output: message,
           failure_summary: failure_summary(reason)
         },
-        actor: ReactiveProxy.SystemActor.new()
+        actor: actor
       ),
       "complete run #{run_id} (pre-run check failure)"
     )
+
+    # A load run fails here before any sub-run exists, and the parent is
+    # hidden — without this the whole run vanishes from the UI.
+    record_invisible_load_failure(run_id, args, message, failure_summary(reason), actor)
 
     broadcast_run_completed(run_id)
 
@@ -330,9 +343,12 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   # FR-052: how the suites authenticate to the target's proxy. :auto = the
   # local target keeps source-IP binding (pre-027 behavior, loopback aliases
   # work there); any other host gets basic auth (portable — a remote target
-  # can't see the suites' loopback source IPs). Explicit :ip/:basic override.
+  # can't see the suites' loopback source IPs). Explicit :ip/:basic/:none
+  # override; :none sends no proxy credentials at all (something in front of
+  # the proxy authenticates for us — e.g. the companion tunnel's client cert).
   defp resolved_auth_mode(%Target{test_auth_mode: :ip}), do: "ip"
   defp resolved_auth_mode(%Target{test_auth_mode: :basic}), do: "basic"
+  defp resolved_auth_mode(%Target{test_auth_mode: :none}), do: "none"
   defp resolved_auth_mode(%Target{is_local: true}), do: "ip"
   defp resolved_auth_mode(%Target{}), do: "basic"
 
@@ -703,6 +719,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     else
       {:error, reason} ->
         Logger.error("Observatory: load test prerequisites not met: #{inspect(reason)}")
+        message = "Load test prerequisites not met: #{inspect(reason)}"
 
         log_ash_error(
           TestRun.complete(
@@ -710,13 +727,17 @@ defmodule ReactiveProxy.Observatory.TestWorker do
             %{
               status: :error,
               finished_at: DateTime.utc_now(),
-              raw_output: "Load test prerequisites not met: #{inspect(reason)}",
+              raw_output: message,
               failure_summary: "Prerequisites not met"
             },
             actor: actor
           ),
           "complete run #{run_id} (prerequisites)"
         )
+
+        # No sub-run exists yet, so the hidden wrapper parent would be the
+        # only trace of this failure.
+        record_invisible_load_failure(run_id, args, message, "Prerequisites not met", actor)
 
         broadcast_run_completed(run_id)
         :ok
@@ -726,6 +747,14 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   defp do_run_load_tests(run_id, tenant_id, target, project_root, actor, args) do
     protocols = protocols_from_args(args)
     payloads = payloads_from_args(args)
+
+    # Requested vs accepted, always recorded: `protocols_from_args/1` silently
+    # DROPS anything not in `Observatory.protocols/0`, so a name the caller
+    # believes in can vanish here with no other trace.
+    Logger.info(
+      "Observatory: load run #{run_id} resolved protocols=#{inspect(protocols)} " <>
+        "payloads=#{inspect(payloads)} (requested protocols=#{inspect(Map.get(args, "protocols"))})"
+    )
 
     # Inherit trigger + 027 attribution from the parent run so sub-runs
     # reflect the actual trigger source, target, and schedule
@@ -758,9 +787,36 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         run_load_test_protocol(protocol, payload, load_test_opts, project_root, actor)
       end
 
-    # Determine parent status from sub-run outcomes
-    all_ok = Enum.all?(results, &(&1 == :ok))
+    # Determine parent status from sub-run outcomes.
+    #
+    # An EMPTY result set is a failure, not a pass. With no protocols (or no
+    # payloads) the comprehension above never runs, so `Enum.all?/2` on `[]`
+    # returns true and the run would complete green having executed nothing.
+    # Whatever emptied the list (a protocol the caller asked for that
+    # `Observatory.protocols/0` does not know) is a real failure and must say
+    # so — and since the UI hides wrapper parents, `record_empty_load_run/6`
+    # records it as a visible failed sub-run.
+    all_ok = results != [] and Enum.all?(results, &(&1 == :ok))
     parent_status = if all_ok, do: :passed, else: :failed
+
+    {raw_output, failure_summary} =
+      if results == [] do
+        message =
+          "Load run executed NOTHING: protocols=#{inspect(protocols)} " <>
+            "payloads=#{inspect(payloads)} (requested protocols=" <>
+            "#{inspect(Map.get(args, "protocols"))}, payloads=" <>
+            "#{inspect(Map.get(args, "payloads"))}). Protocols not in " <>
+            "Observatory.protocols/0 are dropped silently — a requested name " <>
+            "missing from the resolved list is the cause."
+
+        summary = "No protocol/payload combination to run"
+        Logger.error("Observatory: #{message} (run #{run_id})")
+        record_invisible_load_failure(run_id, args, message, summary, actor)
+        {message, summary}
+      else
+        {"Load tests completed for protocols: #{Enum.join(protocols, ", ")}, " <>
+           "payloads: #{Enum.join(payloads, ", ")}", nil}
+      end
 
     # Complete the original run reflecting aggregate outcome
     log_ash_error(
@@ -769,8 +825,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         %{
           status: parent_status,
           finished_at: DateTime.utc_now(),
-          raw_output:
-            "Load tests completed for protocols: #{Enum.join(protocols, ", ")}, payloads: #{Enum.join(payloads, ", ")}"
+          raw_output: raw_output,
+          failure_summary: failure_summary
         },
         actor: actor
       ),
@@ -780,6 +836,102 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     broadcast_run_completed(run_id)
 
     :ok
+  end
+
+  @doc """
+  Makes a load run's failure visible in the UI when it produced no sub-runs.
+
+  A load run is displayed through its per-protocol sub-runs; the parent is a
+  `protocol: nil` wrapper that the Observatory list hides unconditionally. So
+  any load failure that happens BEFORE the first sub-run exists — a pre-run
+  health/target check, missing prerequisites, or a resolution that yields zero
+  protocol/payload combinations — completes the parent and leaves nothing on
+  screen. The run is then invisible permanently, not just until reload.
+
+  This records the failure as a regular failed sub-run carrying the REQUESTED
+  protocol/payload names (resolution may have emptied the real ones, so what
+  the caller ASKED for is the informative thing to show). Attribution is
+  copied from the parent, which is also how a `:system` parent is detected and
+  skipped — those are visible on their own.
+
+  Returns `{:ok, run}`, `:ok` when no row was needed, or `{:error, reason}`.
+  Public for tests.
+  """
+  def record_invisible_load_failure(parent_run_id, args, message, failure_summary, actor) do
+    case Ash.get(TestRun, parent_run_id, actor: actor, error?: false) do
+      {:ok, %TestRun{type: :load} = parent} ->
+        do_record_invisible_load_failure(parent, args, message, failure_summary, actor)
+
+      # System runs render their parent directly — nothing to surface.
+      {:ok, %TestRun{}} ->
+        :ok
+
+      other ->
+        Logger.error(
+          "Observatory: cannot record visible failure for run #{parent_run_id}: #{inspect(other)}"
+        )
+
+        :ok
+    end
+  end
+
+  defp do_record_invisible_load_failure(parent, args, message, failure_summary, actor) do
+    attrs = %{
+      type: :load,
+      trigger: parent.trigger,
+      protocol: requested_names(args, "protocols"),
+      payload: requested_names(args, "payloads"),
+      # Carry the parent's target snapshot so the row survives the target
+      # filter (and stays attributable if the target is later deleted).
+      config: Map.take(parent.config || %{}, ["target_snapshot"]),
+      git_sha: parent.git_sha,
+      git_branch: parent.git_branch,
+      target_id: parent.target_id,
+      schedule_id: parent.schedule_id,
+      self_update_ran: parent.self_update_ran
+    }
+
+    case TestRun.create(attrs, actor: actor) do
+      {:ok, run} ->
+        log_ash_error(
+          TestRun.complete(
+            run.id,
+            %{
+              status: :failed,
+              finished_at: DateTime.utc_now(),
+              raw_output: message,
+              failure_summary: failure_summary
+            },
+            actor: actor
+          ),
+          "complete placeholder run #{run.id}"
+        )
+
+        broadcast_run_created(run.id)
+        broadcast_run_completed(run.id)
+        {:ok, run}
+
+      {:error, error} ->
+        Logger.error(
+          "Observatory: failed to record visible failure for parent #{parent.id}: " <>
+            inspect(error)
+        )
+
+        {:error, error}
+    end
+  end
+
+  # The requested (pre-resolution) names, joined for the placeholder row's
+  # protocol/payload columns — resolution emptied the list, so the REQUESTED
+  # names are the informative ones. "none" when nothing was requested at all.
+  defp requested_names(args, key) do
+    case Map.get(args, key) do
+      list when is_list(list) and list != [] ->
+        Enum.map_join(list, "+", &to_string/1)
+
+      _ ->
+        "none"
+    end
   end
 
   defp run_load_test_protocol(protocol, payload, load_test_opts, project_root, actor) do
@@ -921,7 +1073,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     # Uses the after-snapshot (best available for this protocol run)
     store_server_protocol_overhead(run.id, server_metrics_after, actor)
 
-    status = determine_load_test_status(exit_code, output)
+    status = determine_load_test_status(exit_code, output, parsed_metrics)
     scenario_count = count_unique_scenarios(parsed_metrics)
 
     log_ash_error(
@@ -1095,15 +1247,54 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     TestRun.broadcast_run_completed(run_id)
   end
 
-  defp determine_load_test_status(exit_code, output) do
+  @doc """
+  Classifies a finished load-test protocol run.
+
+  A run is only `:passed` when the script exited cleanly AND the traffic it
+  generated actually succeeded. `load_test.exs` prints
+  "✗ FAILED — nominal pass rate below 100%" but still exits 0, so the exit code
+  alone would mark a run where every request failed as passed.
+  """
+  def determine_load_test_status(exit_code, output, parsed_metrics) do
     failed_setup =
       String.contains?(output, "Failed to enable metrics") or
         String.contains?(output, "Test mode not enabled")
 
+    nominal_rate = nominal_pass_rate(parsed_metrics)
+
     cond do
-      exit_code != 0 -> :failed
-      failed_setup -> :error
-      true -> :passed
+      exit_code != 0 ->
+        :failed
+
+      failed_setup ->
+        :error
+
+      nominal_rate != nil and nominal_rate < 100.0 ->
+        Logger.warning(
+          "Observatory: load run marked failed — nominal pass rate #{nominal_rate}% (< 100%)"
+        )
+
+        :failed
+
+      true ->
+        :passed
+    end
+  end
+
+  # Minimum proxy-side success rate across the non-overload scenarios, or nil
+  # when the run produced no proxy success-rate metrics (e.g. proxy unavailable,
+  # overload-only scenario selection). Mirrors `print_pass_rate_summary/1` in
+  # load_test/load_test.exs and the Nom%/OL% split shown in the Observatory UI.
+  defp nominal_pass_rate(parsed_metrics) do
+    parsed_metrics
+    |> Enum.filter(fn metric ->
+      metric.metric_name == "success_rate" and
+        metric.scenario_number < @overload_scenario_threshold
+    end)
+    |> Enum.map(& &1.value)
+    |> case do
+      [] -> nil
+      rates -> Enum.min(rates)
     end
   end
 
@@ -1208,7 +1399,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   #   OBSERVATORY_LOAD_CRON:   cron schedule for load tests   (default: "0 2 * * *" = daily 2am UTC)
   #
   # Load test options (runtime):
-  #   OBSERVATORY_PROTOCOLS:     comma-separated list of protocols (default: all 10)
+  #   OBSERVATORY_PROTOCOLS:     comma-separated list of protocols (default: Observatory.default_protocols/0)
   #   OBSERVATORY_SCENARIOS:     comma-separated scenario numbers  (default: "1,2,3,4")
   #   OBSERVATORY_WARMUP_ROUNDS: warmup rounds before measuring    (default: "1")
   #   LOAD_TEST_MULTIPLIER:      request count multiplier           (default: none)
@@ -1235,10 +1426,10 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   defp configured_protocols do
     case System.get_env("OBSERVATORY_PROTOCOLS") do
       nil ->
-        Observatory.protocols()
+        Observatory.default_protocols()
 
       "" ->
-        Observatory.protocols()
+        Observatory.default_protocols()
 
       protocols ->
         protocols

@@ -419,7 +419,10 @@ defmodule LoadTest.Common do
 
     if Map.has_key?(direct, :ttfb_avg), do: display_ttfb_metrics(direct, proxy)
 
-    if direct[:integrity_verified] || (proxy && proxy[:integrity_verified]) do
+    # No `proxy &&` guard: the only caller matches on `not is_nil(proxy)` and
+    # every row above already dereferences it (proxy.requests_per_sec, …), so
+    # the guard is dead code the type checker now flags.
+    if direct[:integrity_verified] || proxy[:integrity_verified] do
       display_integrity_metrics(direct, proxy)
     end
 
@@ -577,11 +580,12 @@ defmodule LoadTest.Common do
 
   defp explain_rate_divergence(_, _), do: :ok
 
-  # Show "N/A" when 0% success rate
-  defp format_rps_value(_rate, 0.0), do: "N/A"
+  # Show "N/A" when 0% success rate. Guarded with `== 0` rather than matched on
+  # the literal 0.0: a literal only matches +0.0, missing -0.0 and integer 0.
+  defp format_rps_value(_rate, success_rate) when success_rate == 0, do: "N/A"
   defp format_rps_value(rate, _success_rate), do: format_number(rate)
 
-  defp format_time_value(_time, 0.0), do: "N/A"
+  defp format_time_value(_time, success_rate) when success_rate == 0, do: "N/A"
   defp format_time_value(time, _success_rate), do: "#{time}ms"
 
   def display_errors(label, results) do

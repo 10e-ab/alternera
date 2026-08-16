@@ -990,7 +990,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         client_max_concurrent_streams: c.client_max_concurrent_streams,
         client_initial_window_size: c.client_initial_window_size,
         close_initiator: c.close_initiator,
-        goaway_error_code: c.goaway_error_code
+        goaway_error_code: c.goaway_error_code,
+        client_cert_fingerprint: c.client_cert_fingerprint,
+        tls_to_proxy: c.tls_to_proxy
       }
     )
     |> Repo.one()
@@ -1107,7 +1109,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       goaway_error_code: c.goaway_error_code,
       tls_session_resumed: c.tls_session_resumed,
       proxy_user_id: type(c.proxy_user_id, :string),
-      proxy_user_display_name: pu.display_name
+      proxy_user_display_name: pu.display_name,
+      client_cert_fingerprint: c.client_cert_fingerprint,
+      tls_to_proxy: c.tls_to_proxy
     })
     |> Repo.all()
     |> Enum.map(&normalize_datetimes/1)

@@ -33,8 +33,12 @@ defmodule ReactiveProxy.Observatory.RestartWorker do
       |> Map.take(@load_config_keys)
       |> Map.merge(%{"run_id" => run_id, "test_type" => test_type})
 
+    # Pinned to this instance's queue: the code under test was pulled and
+    # compiled on THIS filesystem, and it is this instance the halt below
+    # reboots. `InstanceIdentity.id/0` is stable across restarts, so the
+    # rebooted instance polls the same queue and picks the job up.
     case worker_args
-         |> TestWorker.new(schedule_in: 60)
+         |> TestWorker.new(schedule_in: 60, queue: ReactiveProxy.Observatory.instance_queue())
          |> Oban.insert() do
       {:ok, _job} ->
         # Step 2: Notify connected clients, then halt BEAM with exit code 120.

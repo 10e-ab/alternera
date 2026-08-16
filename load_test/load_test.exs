@@ -29,7 +29,17 @@
       cores: :integer,
       summary: :boolean,
       list: :boolean,
-      help: :boolean
+      help: :boolean,
+      # 029: how this run reaches the proxy port — "none" (plaintext, the
+      # default and what every pre-029 protocol does), "tls", or "mtls".
+      # Set by run_load_test.sh from the protocol name; orthogonal to
+      # --protocol, which describes the traffic being proxied.
+      proxy_ingress: :string,
+      # Report label: names the JSON report and its "protocol" field. The
+      # Observatory finds a run's metrics by matching <label>_<timestamp>.json,
+      # so ingress variants MUST carry distinct labels or their metrics land
+      # on the wrong protocol. Defaults to --protocol.
+      label: :string
     ],
     aliases: [
       p: :protocol,
@@ -312,6 +322,12 @@ Code.require_file("support/common.exs", script_dir)
 Code.require_file("support/mock_server.exs", script_dir)
 Code.require_file("support/websocket_mock_server.exs", script_dir)
 Code.require_file("support/connection_tracker.exs", script_dir)
+# Nested-TLS transport (029 phase 2) — required BEFORE the clients, which dial
+# through it under TLS/mTLS ingress. Order matters: the callback module, then
+# the proxy process that answers it, then the tunnel client that drives both.
+Code.require_file("support/nested_tls_cb.exs", script_dir)
+Code.require_file("support/nested_tls.exs", script_dir)
+Code.require_file("support/secure_tunnel_client.exs", script_dir)
 Code.require_file("support/http1_client.exs", script_dir)
 Code.require_file("support/http2_client.exs", script_dir)
 Code.require_file("support/websocket_client.exs", script_dir)
@@ -323,11 +339,77 @@ Code.require_file("support/large_file_client.exs", script_dir)
 # guarantee independent of when `set_scenario_context/1` is called.
 _ = LoadTest.Common.run_id()
 
+# Proxy ingress mode (029) — plaintext, TLS, or TLS + client certificate to
+# the proxy port. Must be configured BEFORE provisioning: cert-mode
+# provisioning is what mints the certificate the :mtls ingress presents.
+proxy_ingress =
+  case opts[:proxy_ingress] do
+    nil ->
+      :none
+
+    "none" ->
+      :none
+
+    "tls" ->
+      :tls
+
+    "mtls" ->
+      :mtls
+
+    other ->
+      IO.puts("Error: Invalid --proxy-ingress '#{other}'. Must be none, tls, or mtls.")
+      System.halt(1)
+  end
+
+LoadTest.Setup.configure_proxy_ingress(proxy_ingress)
+
+# What the proxy should do with a CONNECT tunnel's inner TLS on this run.
+# `https_passthrough` forces passthrough via the tenant's ignored_hosts; the
+# other tunnel protocols expect interception, which silently degrades to
+# passthrough when the tenant has no ACTIVE CA — SecureTunnelClient checks the
+# first tunnel against this and says so loudly.
+# Claimed atomically by the first tunnel to report its mode (see
+# SecureTunnelClient) — created here, in the single startup process, so the
+# table itself is never raced into existence.
+:ets.new(:load_test_tunnel_mode, [:public, :named_table, :set])
+
+LoadTest.Setup.configure_expected_tunnel_mode(
+  case {proxy_ingress, protocol} do
+    {:none, _protocol} -> nil
+    {_tls, :https_passthrough} -> :passthrough
+    {_tls, :https} -> :intercepted
+    {_tls, :http2} -> :intercepted
+    {_tls, _other} -> nil
+  end
+)
+
+# Protocols whose client leg can run over a TLS/mTLS proxy leg. `:http` goes
+# through Mint's own proxy support; the CONNECT-based ones go through
+# LoadTest.SecureTunnelClient, which drives the nested TLS by hand. Everything
+# else (h2c prior-knowledge, WebSocket) has no TLS-ingress path yet — fail
+# here rather than deep inside a client.
+secure_ingress_capable = [:http, :https, :https_passthrough, :http2]
+
+if proxy_ingress != :none and protocol not in secure_ingress_capable do
+  IO.puts(
+    "Error: --proxy-ingress #{proxy_ingress} does not support the #{protocol} protocol. " <>
+      "Supported: #{Enum.map_join(secure_ingress_capable, ", ", &to_string/1)}."
+  )
+
+  System.halt(1)
+end
+
 # Identity-mode startup (FR-051/FR-054):
 #   :ip    — verify the 127.0.0.4 loopback alias exists (source-IP identity)
 #   :basic — no source binding at all; mint basic-auth credentials via the
 #            test-mode API instead (h2c has no credential path, so http2c is
 #            skipped in this mode)
+#   :cert  — no source binding either; generate a keypair and register the
+#            public certificate as this run's proxy identity (029)
+#   :none  — nothing to set up: no binding, no credentials, no registration.
+#            Something in front of the proxy authenticates for us (the
+#            companion tunnel's client certificate), so even h2c is fine —
+#            the identity does not ride on the inner protocol.
 case LoadTest.Setup.auth_mode() do
   :ip ->
     # Check if load test IP interface is configured (can we bind to 127.0.0.4?)
@@ -359,6 +441,24 @@ case LoadTest.Setup.auth_mode() do
         :ok
     end
 
+  :cert ->
+    # Certificate identity only makes sense on a TLS leg — the certificate is
+    # presented during the handshake, so a plaintext run would authenticate as
+    # nobody and every request would be refused.
+    if proxy_ingress != :mtls do
+      IO.puts(
+        "#{IO.ANSI.red()}Error: TEST_AUTH_MODE=cert requires --proxy-ingress mtls " <>
+          "(got #{proxy_ingress}) — a client certificate can only be presented on a " <>
+          "TLS handshake.#{IO.ANSI.reset()}"
+      )
+
+      System.halt(1)
+    end
+
+    # Generate the keypair and register the public certificate (raises with a
+    # clear message on failure).
+    LoadTest.Setup.provision!()
+
   :basic ->
     # h2c prior-knowledge to the proxy has no credential path (no CONNECT, no
     # per-request proxy-authorization is read) — protocols that reach the
@@ -377,6 +477,10 @@ case LoadTest.Setup.auth_mode() do
 
     # Mint the basic-auth proxy identity (raises with a clear message on failure).
     LoadTest.Setup.provision!()
+
+  :none ->
+    # No identity of our own — nothing to verify, mint or register.
+    :ok
 end
 
 # =============================================================================
@@ -982,6 +1086,14 @@ defmodule LoadTest.Runner do
   alias LoadTest.WebSocketClient
   alias LoadTest.WebSocketMockServer
 
+  @doc """
+  Runs one protocol's scenarios end to end.
+
+  Returns `:passed` or `:failed` — `:failed` when the nominal (non-overload)
+  pass rate is below 100%. The caller turns that into the process exit code, so
+  a run where the traffic never succeeded cannot be read as a clean run by
+  CI or by the Observatory.
+  """
   def run(protocol, opts \\ []) do
     cfg = build_run_config(protocol, opts)
     print_run_intro(cfg)
@@ -1013,22 +1125,31 @@ defmodule LoadTest.Runner do
         cfg.payload_mode
       )
 
-    display_results(
-      protocol,
-      results,
-      proxy_available,
-      base_port,
-      length(ports),
-      cfg.show_summary,
-      cfg.payload_mode
-    )
+    pass_status =
+      display_results(
+        protocol,
+        results,
+        proxy_available,
+        base_port,
+        length(ports),
+        cfg.show_summary,
+        cfg.payload_mode
+      )
 
-    save_json_results(protocol, results, cfg.payload_mode)
+    save_json_results(cfg.report_label, results, cfg.payload_mode)
 
     if mock_servers, do: MockServer.stop(mock_servers)
     if proxy_available, do: reset_tenant_settings()
 
-    IO.puts("\n✅ #{cfg.title} Load test completed")
+    case pass_status do
+      :passed ->
+        IO.puts("\n✅ #{cfg.title} Load test completed")
+
+      :failed ->
+        IO.puts("\n❌ #{cfg.title} Load test FAILED — nominal pass rate below 100%")
+    end
+
+    pass_status
   end
 
   defp build_run_config(protocol, opts) do
@@ -1043,7 +1164,11 @@ defmodule LoadTest.Runner do
       show_summary: Keyword.get(opts, :show_summary, false),
       cores_override: Keyword.get(opts, :cores_override),
       is_passthrough: protocol in [:http_passthrough, :https_passthrough],
-      title: protocol_title(protocol)
+      # Names the JSON report and its "protocol" field. Ingress variants share
+      # a protocol but MUST NOT share a label — the Observatory attributes
+      # metrics by matching <label>_<timestamp>.json.
+      report_label: Keyword.get(opts, :report_label) || to_string(protocol),
+      title: protocol_title(protocol) <> ingress_suffix()
     }
   end
 
@@ -1383,6 +1508,17 @@ defmodule LoadTest.Runner do
     end
   rescue
     _ -> :ok
+  end
+
+  # Ingress mode is not part of the protocol name, so the title has to say it
+  # — otherwise two runs whose only difference is the proxy leg print
+  # identical headers.
+  defp ingress_suffix do
+    case LoadTest.Setup.proxy_ingress() do
+      :none -> ""
+      :tls -> " over TLS to proxy"
+      :mtls -> " over mTLS to proxy"
+    end
   end
 
   defp protocol_title(:http), do: "HTTP"
@@ -2271,6 +2407,8 @@ defmodule LoadTest.Runner do
   # Small Payload Display
   # =============================================================================
 
+  # Returns :passed | :failed. Without proxy results there is no pass rate to
+  # judge, so the run stands on whether it completed at all.
   defp display_results(
          protocol,
          results,
@@ -2286,13 +2424,15 @@ defmodule LoadTest.Runner do
       display_one_scenario_result(result, protocol, proxy_available, payload_mode)
     end)
 
-    if proxy_available, do: print_pass_rate_summary(results)
+    pass_status = if proxy_available, do: print_pass_rate_summary(results), else: :passed
 
     IO.puts("\n" <> String.duplicate("=", 100))
 
     if proxy_available and show_summary do
       maybe_display_summary(protocol, base_port, num_ports, payload_mode)
     end
+
+    pass_status
   end
 
   defp print_results_header(protocol, results, :large) do
@@ -2380,6 +2520,7 @@ defmodule LoadTest.Runner do
   # Pass rate summary — shown whenever proxy results are available.
   # Nom%: min pass rate across all non-overload scenarios (must be 100%).
   # OL%:  min pass rate across overload scenarios (informational).
+  # Returns :passed | :failed — the run's exit code is driven by this.
   defp print_pass_rate_summary(results) do
     proxy_results =
       results
@@ -2408,6 +2549,8 @@ defmodule LoadTest.Runner do
     unless passed do
       IO.puts("  ✗ FAILED — nominal pass rate below 100%")
     end
+
+    if passed, do: :passed, else: :failed
   end
 
   defp format_nom_rate(nil), do: "n/a"
@@ -2574,16 +2717,37 @@ end
 show_summary = opts[:summary] == true
 
 # Run the test with the specified protocol and options
-LoadTest.Runner.run(protocol,
-  scenario_filter: scenario_filter,
-  request_multiplier: request_multiplier,
-  warmup_rounds: warmup_rounds,
-  delay_ms: delay_ms,
-  payload_mode: payload_mode,
-  http_methods: http_methods,
-  show_summary: show_summary,
-  cores_override: cores_override
-)
+run_status =
+  LoadTest.Runner.run(protocol,
+    scenario_filter: scenario_filter,
+    request_multiplier: request_multiplier,
+    warmup_rounds: warmup_rounds,
+    delay_ms: delay_ms,
+    payload_mode: payload_mode,
+    http_methods: http_methods,
+    show_summary: show_summary,
+    cores_override: cores_override,
+    report_label: opts[:label]
+  )
+
+# A run that expected tunnels but opened none reached the proxy by some other
+# path — the failure that hides an ingress-mode mislabel. Silence is exactly
+# what an un-wired client looks like, so say so explicitly rather than letting
+# a missing "Tunnel mode:" line pass for a clean run.
+tunnel_status =
+  if LoadTest.Setup.expected_tunnel_mode() != nil and
+       :ets.lookup(:load_test_tunnel_mode, :reported) == [] do
+    IO.puts(
+      "\n#{IO.ANSI.red()}⚠️  NO TUNNEL WAS OPENED, yet this protocol expects " <>
+        "#{LoadTest.Setup.expected_tunnel_mode()} tunnels.\n" <>
+        "    The client leg reached the proxy WITHOUT the secure tunnel — these " <>
+        "numbers are not\n    measuring the TLS ingress at all.#{IO.ANSI.reset()}\n"
+    )
+
+    :failed
+  else
+    :passed
+  end
 
 # Print server-side performance report
 defmodule LoadTest.ServerReport do
@@ -2618,4 +2782,12 @@ end
 # Check if we should print server metrics (passed from shell script via env var)
 if System.get_env("LOAD_TEST_METRICS") != "false" do
   LoadTest.ServerReport.print()
+end
+
+# Exit code is the machine-readable verdict: 0 only when the traffic actually
+# succeeded (nominal pass rate 100%) and, for secure-ingress protocols, actually
+# went through the tunnel it claims to measure. Everything above has already
+# printed and the reports are written, so halting here loses nothing.
+if run_status == :failed or tunnel_status == :failed do
+  System.halt(1)
 end

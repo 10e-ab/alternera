@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.SSL.TenantCertificate
   alias ReactiveProxy.SSL.UpstreamCaCertificate
   alias ReactiveProxy.SSL.UpstreamClientCertificate
@@ -507,6 +508,237 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
       end
     end
 
+    # --- Proxy Client Certificates (secure forward-proxy ingress, feature 029) ---
+
+    action :list_proxy_client_certs, :map do
+      description "List proxy-ingress client certificate registrations for the current tenant."
+
+      run fn _input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          import Ash.Query
+
+          query =
+            ProxyClientCertificate
+            |> sort(inserted_at: :desc)
+
+          case Ash.read(query, opts) do
+            {:ok, certs} ->
+              {:ok,
+               %{
+                 proxy_client_certificates: Enum.map(certs, &format_proxy_client_cert/1),
+                 count: length(certs)
+               }}
+
+            {:error, error} ->
+              Logger.error("Failed to list proxy client certs: #{inspect(error)}")
+              {:error, "Failed to list proxy client certificates: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in list_proxy_client_certs: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :create_proxy_client_cert, :map do
+      description """
+      Register a client certificate for cert-based authentication on the
+      secure forward-proxy listener. Clients presenting this certificate
+      during the TLS handshake authenticate as the bound proxy user.
+
+      Public certificate material only — no private key is ever uploaded.
+      The fingerprint is globally unique: one certificate resolves to
+      exactly one proxy user.
+      """
+
+      argument :name, :string do
+        description "Name for the registration"
+        allow_nil? false
+      end
+
+      argument :description, :string, description: "Optional description"
+
+      argument :cert_pem, :string do
+        description "PEM-encoded client certificate (exactly one certificate, public material only)"
+        allow_nil? false
+      end
+
+      argument :proxy_user_id, :string do
+        description "UUID of the proxy user this certificate authenticates as"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          ensure_secure_ingress_enabled!()
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          params =
+            %{
+              name: input.arguments[:name],
+              description: input.arguments[:description],
+              cert_pem: input.arguments[:cert_pem],
+              proxy_user_id: input.arguments[:proxy_user_id]
+            }
+            |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+          case Ash.create(ProxyClientCertificate, params, opts) do
+            {:ok, cert} ->
+              {:ok, format_proxy_client_cert(cert)}
+
+            {:error, error} ->
+              # inspect/1 is safe here: the typed SSL errors carry no key
+              # material (there is no key on this resource at all).
+              Logger.error("Failed to create proxy client cert: #{inspect(error)}")
+              {:error, "Failed to create: #{describe_error(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in create_proxy_client_cert: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :generate_proxy_client_cert, :map do
+      description """
+      Generate a proxy-ingress access certificate server-side: an RSA-2048
+      key and a self-signed certificate bound to one proxy user, registered
+      for cert-based authentication on the secure forward-proxy listener.
+
+      The private key is returned ONCE in this response (private_key_pem)
+      and is never stored — if lost, delete the certificate and generate a
+      new one. Uploading a certificate (create_proxy_client_cert) remains
+      the alternative where the private key never leaves the client.
+      """
+
+      argument :name, :string do
+        description "Name for the registration (also the certificate CN)"
+        allow_nil? false
+      end
+
+      argument :description, :string, description: "Optional description"
+
+      argument :proxy_user_id, :string do
+        description "UUID of the proxy user this certificate authenticates as"
+        allow_nil? false
+      end
+
+      argument :validity_days, :integer do
+        description "Certificate validity in days (1–1095, default 365)"
+        allow_nil? true
+        constraints min: 1, max: 1095
+      end
+
+      run fn input, context ->
+        try do
+          ensure_secure_ingress_enabled!()
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          params =
+            %{
+              name: input.arguments[:name],
+              description: input.arguments[:description],
+              proxy_user_id: input.arguments[:proxy_user_id],
+              validity_days: input.arguments[:validity_days]
+            }
+            |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+          case Ash.create(ProxyClientCertificate, params, Keyword.put(opts, :action, :generate)) do
+            {:ok, cert} ->
+              {:ok,
+               cert
+               |> format_proxy_client_cert()
+               |> Map.put(:cert_pem, cert.cert_pem)
+               |> Map.put(:private_key_pem, cert.__metadata__[:private_key_pem])}
+
+            {:error, error} ->
+              # Safe to inspect: generation failures never carry key material
+              # (the key exists only in changeset context, which typed SSL
+              # errors do not embed).
+              Logger.error("Failed to generate proxy client cert: #{inspect(error)}")
+              {:error, "Failed to generate: #{describe_error(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in generate_proxy_client_cert: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :delete_proxy_client_cert, :map do
+      description "Delete a proxy-ingress client certificate registration."
+
+      argument :certificate_id, :string do
+        description "UUID of the proxy client certificate registration"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          ensure_secure_ingress_enabled!()
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(
+                 ProxyClientCertificate,
+                 input.arguments[:certificate_id],
+                 get_opts(opts)
+               ) do
+            {:ok, nil} ->
+              {:error, "Certificate not found"}
+
+            {:ok, cert} ->
+              case Ash.destroy(cert, opts) do
+                :ok ->
+                  {:ok, %{deleted: true, certificate_id: input.arguments[:certificate_id]}}
+
+                {:error, error} ->
+                  Logger.error("Failed to delete proxy client cert: #{inspect(error)}")
+                  {:error, "Failed to delete: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to get proxy client cert: #{inspect(error)}")
+              {:error, "Failed to get certificate: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in delete_proxy_client_cert: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :activate_proxy_client_cert, :map do
+      description "Activate a proxy-ingress client certificate registration (include it in handshake matching)."
+
+      argument :certificate_id, :string do
+        description "UUID of the proxy client certificate registration"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        run_proxy_client_cert_update(input, context, :activate)
+      end
+    end
+
+    action :deactivate_proxy_client_cert, :map do
+      description "Deactivate a proxy-ingress client certificate registration (exclude it from handshake matching)."
+
+      argument :certificate_id, :string do
+        description "UUID of the proxy client certificate registration"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        run_proxy_client_cert_update(input, context, :deactivate)
+      end
+    end
+
     # --- Super Admin Tenant Management ---
 
     action :list_tenants, :map do
@@ -638,7 +870,8 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
              :list_tenant_certificates,
              :get_tenant_certificate,
              :list_upstream_ca_certs,
-             :list_upstream_client_certs
+             :list_upstream_client_certs,
+             :list_proxy_client_certs
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
@@ -654,7 +887,12 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
              :create_upstream_client_cert,
              :delete_upstream_client_cert,
              :activate_upstream_client_cert,
-             :deactivate_upstream_client_cert
+             :deactivate_upstream_client_cert,
+             :create_proxy_client_cert,
+             :generate_proxy_client_cert,
+             :delete_proxy_client_cert,
+             :activate_proxy_client_cert,
+             :deactivate_proxy_client_cert
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
@@ -666,6 +904,20 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
   end
 
   # Shared helpers
+
+  # Proxy-ingress client certificates are a licensed feature. These MCP tools
+  # run with `authorize?: false` (see extract_context/1), so the resource's
+  # own `forbid_unless {FeatureEnabled, feature: :secure_ingress}` policy
+  # never runs — without this the MCP surface would mint and revoke access
+  # certificates on installations where JSON:API correctly answers 403.
+  # (AdminTools.ensure_multi_tenant_enabled!/0 is the precedent; the raise is
+  # surfaced and logged by each action's rescue clause.)
+  defp ensure_secure_ingress_enabled! do
+    unless ReactiveProxy.Licensing.feature_enabled?(:secure_ingress) do
+      Logger.warning("Proxy client certificate MCP action blocked: :secure_ingress not enabled")
+      raise "Proxy client certificates require a license"
+    end
+  end
 
   defp extract_context(context) do
     actor = Map.get(context, :actor)
@@ -706,6 +958,35 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
   rescue
     error ->
       Logger.error("Error in #{action}_upstream_client_cert: #{Exception.message(error)}")
+      {:error, "Error: #{Exception.message(error)}"}
+  end
+
+  # Shared activate/deactivate body for proxy client certificate registrations.
+  defp run_proxy_client_cert_update(input, context, action) do
+    ensure_secure_ingress_enabled!()
+    {_actor, _tenant_id, opts} = extract_context(context)
+
+    case Ash.get(ProxyClientCertificate, input.arguments[:certificate_id], get_opts(opts)) do
+      {:ok, nil} ->
+        {:error, "Certificate not found"}
+
+      {:ok, cert} ->
+        case Ash.update(cert, %{}, Keyword.put(opts, :action, action)) do
+          {:ok, updated} ->
+            {:ok, format_proxy_client_cert(updated)}
+
+          {:error, error} ->
+            Logger.error("Failed to #{action} proxy client cert: #{inspect(error)}")
+            {:error, "Failed to #{action}: #{inspect(error)}"}
+        end
+
+      {:error, error} ->
+        Logger.error("Failed to get proxy client cert: #{inspect(error)}")
+        {:error, "Failed to get certificate: #{inspect(error)}"}
+    end
+  rescue
+    error ->
+      Logger.error("Error in #{action}_proxy_client_cert: #{Exception.message(error)}")
       {:error, "Error: #{Exception.message(error)}"}
   end
 
@@ -770,6 +1051,26 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
       active: cert.active,
       valid_from: cert.valid_from,
       valid_until: cert.valid_until,
+      inserted_at: cert.inserted_at,
+      updated_at: cert.updated_at
+    }
+  end
+
+  # Proxy client certificate registration metadata — the same field set as
+  # the JSON:API default_fields. cert_pem (while public material) is bulky
+  # and deliberately excluded, mirroring the JSON:API responses.
+  defp format_proxy_client_cert(cert) do
+    %{
+      id: cert.id,
+      name: cert.name,
+      description: cert.description,
+      subject: cert.subject,
+      serial_number: cert.serial_number,
+      fingerprint_sha256: cert.fingerprint_sha256,
+      valid_from: cert.valid_from,
+      valid_until: cert.valid_until,
+      active: cert.active,
+      proxy_user_id: cert.proxy_user_id,
       inserted_at: cert.inserted_at,
       updated_at: cert.updated_at
     }

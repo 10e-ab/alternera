@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.RoutingRules.Runtime, as: RoutingRulesRuntime
+  alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.Testing.{TestsRuntime, TestsStorage}
 
   @impl true
@@ -24,9 +25,17 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       |> assign(:new_proxy_user, nil)
       |> assign(:show_proxy_password, false)
       |> assign(:show_create_proxy_user_modal, false)
-      |> assign(:create_proxy_user_form, %{"display_name" => "", "auth_mode" => "basic"})
+      |> assign(:create_proxy_user_form, default_create_proxy_user_form())
       |> assign(:create_proxy_user_error, nil)
-      |> assign(:proxy_user_credentials, nil)
+      |> assign(:editing_proxy_user, nil)
+      |> assign(:edit_proxy_user_form, %{})
+      |> assign(:edit_proxy_user_error, nil)
+      |> assign(:editing_cert_count, 0)
+      |> assign(:assignable_certificates, [])
+      |> assign(
+        :secure_ingress_licensed?,
+        ReactiveProxy.Licensing.feature_enabled?(:secure_ingress)
+      )
       |> assign(:managing_ip_user, nil)
       |> assign(:managing_ip_addresses, [])
       |> assign(:ip_error, nil)
@@ -39,6 +48,15 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   end
 
   @impl true
+  # Access certificates are managed in a sibling section of this same tab, so
+  # the per-row cert-count indicator and no-cert warnings have to be refreshed
+  # when a registration is created, generated, deleted or (de)activated (the
+  # tenant-scoped clause below only reloads on a tenant change). Reuses the
+  # async Task loader, so the rows arrive via the __async_proxy_users__ clause.
+  def update(%{reload_proxy_users: true}, socket) do
+    {:ok, load_proxy_users_async(socket)}
+  end
+
   # Handle async data arriving from Task
   def update(%{__async_proxy_users__: proxy_users}, socket) do
     socket =
@@ -78,8 +96,12 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     socket =
       socket
       |> assign(:show_create_proxy_user_modal, true)
-      |> assign(:create_proxy_user_form, %{"display_name" => "", "auth_mode" => "basic"})
+      |> assign(:create_proxy_user_form, default_create_proxy_user_form())
       |> assign(:create_proxy_user_error, nil)
+      |> assign(
+        :assignable_certificates,
+        offerable_certificates(socket, nil)
+      )
 
     {:noreply, socket}
   end
@@ -99,51 +121,240 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
 
   def handle_event(
         "create_proxy_user",
-        %{
-          "create_proxy_user_form" => %{"display_name" => display_name, "auth_mode" => auth_mode}
-        },
+        %{"create_proxy_user_form" => %{"display_name" => display_name} = form_params},
         socket
       ) do
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
+    auth_methods = parse_auth_methods(form_params)
+    auth_match = parse_auth_match(form_params["auth_match"])
 
-    case ProxyUser.create(
-           %{
-             tenant_id: tenant.id,
-             display_name: display_name,
-             auth_mode: String.to_existing_atom(auth_mode),
-             active: true
-           },
-           actor: current_user,
-           tenant: tenant.id
-         ) do
+    if auth_methods == [] do
+      socket =
+        socket
+        |> assign(:create_proxy_user_form, form_params)
+        |> assign(:create_proxy_user_error, "Select at least one authentication method")
+
+      {:noreply, socket}
+    else
+      case ProxyUser.create(
+             %{
+               tenant_id: tenant.id,
+               display_name: display_name,
+               auth_methods: auth_methods,
+               auth_match: auth_match,
+               active: true
+             },
+             actor: current_user,
+             tenant: tenant.id
+           ) do
+        {:ok, proxy_user} ->
+          # Bind the certificates picked in the modal. This is the whole point
+          # of the cert-first flow: the user is created already able to
+          # authenticate, instead of being useless until someone remembers to
+          # go back and attach a certificate.
+          if :client_cert in auth_methods do
+            apply_certificate_selection(
+              socket.assigns.assignable_certificates,
+              selected_cert_ids(form_params),
+              proxy_user.id,
+              tenant.id,
+              current_user
+            )
+          end
+
+          new_proxy_user = %{
+            id: proxy_user.id,
+            username: proxy_user.username,
+            password: proxy_user.__metadata__[:plaintext_password],
+            display_name: proxy_user.display_name,
+            auth_methods: proxy_user.auth_methods,
+            auth_match: proxy_user.auth_match,
+            message: credentials_message(proxy_user.auth_methods, :created)
+          }
+
+          socket =
+            socket
+            |> assign(:show_create_proxy_user_modal, false)
+            |> assign(:new_proxy_user, new_proxy_user)
+            |> assign(:show_proxy_password, false)
+            |> load_proxy_users_async()
+
+          notify_parent({:success, "Proxy user created successfully"})
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to create proxy user: #{inspect(error)}")
+
+          socket =
+            socket
+            |> assign(:create_proxy_user_form, form_params)
+            |> assign(:create_proxy_user_error, format_changeset_errors(error))
+
+          {:noreply, socket}
+      end
+    end
+  end
+
+  def handle_event("show_edit_proxy_user_modal", %{"id" => proxy_user_id}, socket) do
+    tenant_id = socket.assigns.tenant.id
+    current_user = socket.assigns.current_user
+
+    case get_proxy_user(proxy_user_id, tenant_id, current_user) do
       {:ok, proxy_user} ->
-        new_proxy_user = %{
-          id: proxy_user.id,
-          username: proxy_user.username,
-          password: proxy_user.__metadata__[:plaintext_password],
-          display_name: proxy_user.display_name,
-          auth_mode: proxy_user.auth_mode
+        form = %{
+          "display_name" => proxy_user.display_name,
+          "method_password" => to_string(:password in proxy_user.auth_methods),
+          "method_ip" => to_string(:ip in proxy_user.auth_methods),
+          "method_client_cert" => to_string(:client_cert in proxy_user.auth_methods),
+          "auth_match" => Atom.to_string(proxy_user.auth_match)
         }
+
+        assignable = offerable_certificates(socket, proxy_user.id)
 
         socket =
           socket
-          |> assign(:show_create_proxy_user_modal, false)
-          |> assign(:new_proxy_user, new_proxy_user)
-          |> assign(:show_proxy_password, false)
-          |> load_proxy_users_async()
+          |> assign(:editing_proxy_user, proxy_user)
+          # Certificates already bound to this user start checked, so saving
+          # without touching them is a no-op rather than a mass unbind.
+          |> assign(
+            :edit_proxy_user_form,
+            Map.put(
+              form,
+              "cert_ids",
+              assignable |> Enum.filter(& &1.assigned?) |> Enum.map(& &1.id)
+            )
+          )
+          |> assign(:edit_proxy_user_error, nil)
+          |> assign(:assignable_certificates, assignable)
+          |> assign(
+            :editing_cert_count,
+            count_client_certificates(proxy_user.id, tenant_id, current_user)
+          )
 
-        notify_parent({:success, "Proxy user created successfully"})
+        {:noreply, socket}
+
+      {:error, :not_found} ->
+        Logger.warning(
+          "Proxy user #{proxy_user_id} not found for tenant #{tenant_id} — cannot open the edit modal"
+        )
+
+        notify_parent({:error, "That proxy user no longer exists"})
         {:noreply, socket}
 
       {:error, error} ->
-        Logger.error("Failed to create proxy user: #{inspect(error)}")
+        Logger.error("Failed to load proxy user #{proxy_user_id} for editing: #{inspect(error)}")
 
+        notify_parent({:error, "Could not open the proxy user for editing"})
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("hide_edit_proxy_user_modal", _params, socket) do
+    socket =
+      socket
+      |> assign(:editing_proxy_user, nil)
+      |> assign(:edit_proxy_user_form, %{})
+      |> assign(:edit_proxy_user_error, nil)
+
+    {:noreply, socket}
+  end
+
+  def handle_event(
+        "update_edit_proxy_user_form",
+        %{"edit_proxy_user_form" => form_params},
+        socket
+      ) do
+    {:noreply, assign(socket, :edit_proxy_user_form, form_params)}
+  end
+
+  def handle_event(
+        "update_proxy_user_auth",
+        %{"edit_proxy_user_form" => %{"display_name" => display_name} = form_params},
+        socket
+      ) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+    proxy_user = socket.assigns.editing_proxy_user
+    auth_methods = parse_auth_methods(form_params)
+    auth_match = parse_auth_match(form_params["auth_match"])
+
+    cond do
+      is_nil(proxy_user) ->
+        {:noreply, socket}
+
+      auth_methods == [] ->
         socket =
           socket
-          |> assign(:create_proxy_user_error, format_changeset_errors(error))
+          |> assign(:edit_proxy_user_form, form_params)
+          |> assign(:edit_proxy_user_error, "Select at least one authentication method")
 
         {:noreply, socket}
+
+      true ->
+        case ProxyUser.update(
+               proxy_user,
+               %{
+                 display_name: display_name,
+                 auth_methods: auth_methods,
+                 auth_match: auth_match
+               },
+               actor: current_user,
+               tenant: tenant.id
+             ) do
+          {:ok, updated} ->
+            # Bind/release the certificates ticked in the modal. Dropping
+            # :client_cert releases them all — leaving a certificate pointing
+            # at a user who can no longer present one is just confusing.
+            apply_certificate_selection(
+              socket.assigns.assignable_certificates,
+              if(:client_cert in auth_methods, do: selected_cert_ids(form_params), else: []),
+              updated.id,
+              tenant.id,
+              current_user
+            )
+
+            # When the update newly enabled password auth, a password was
+            # minted — surface it exactly once like the create flow does.
+            socket =
+              case updated.__metadata__[:plaintext_password] do
+                nil ->
+                  socket
+
+                password ->
+                  socket
+                  |> assign(:new_proxy_user, %{
+                    id: updated.id,
+                    username: updated.username,
+                    password: password,
+                    display_name: updated.display_name,
+                    auth_methods: updated.auth_methods,
+                    auth_match: updated.auth_match,
+                    message: credentials_message(updated.auth_methods, :password_enabled)
+                  })
+                  |> assign(:show_proxy_password, false)
+              end
+
+            socket =
+              socket
+              |> assign(:editing_proxy_user, nil)
+              |> assign(:edit_proxy_user_form, %{})
+              |> assign(:edit_proxy_user_error, nil)
+              |> load_proxy_users_async()
+
+            notify_parent({:success, "Proxy user updated successfully"})
+            {:noreply, socket}
+
+          {:error, error} ->
+            Logger.error("Failed to update proxy user #{proxy_user.id}: #{inspect(error)}")
+
+            socket =
+              socket
+              |> assign(:edit_proxy_user_form, form_params)
+              |> assign(:edit_proxy_user_error, format_changeset_errors(error))
+
+            {:noreply, socket}
+        end
     end
   end
 
@@ -224,29 +435,11 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     current_user = socket.assigns.current_user
 
     case get_proxy_user(proxy_user_id, socket.assigns.tenant.id, socket.assigns.current_user) do
-      {:ok, proxy_user} when proxy_user.auth_mode != :ip ->
-        case ProxyUser.regenerate(proxy_user, actor: current_user) do
-          {:ok, updated_proxy_user} ->
-            credentials = %{
-              username: updated_proxy_user.username,
-              password: updated_proxy_user.__metadata__[:plaintext_password]
-            }
-
-            socket =
-              socket
-              |> assign(:proxy_user_credentials, credentials)
-              |> load_proxy_users_async()
-
-            notify_parent({:success, "Password regenerated successfully"})
-            {:noreply, socket}
-
-          {:error, error} ->
-            Logger.error(
-              "Failed to regenerate password for proxy user #{proxy_user_id}: #{inspect(error)}"
-            )
-
-            notify_parent({:error, "Failed to regenerate password"})
-            {:noreply, socket}
+      {:ok, %{auth_methods: auth_methods} = proxy_user} when is_list(auth_methods) ->
+        if :password in auth_methods do
+          regenerate_proxy_password(socket, proxy_user, proxy_user_id, current_user)
+        else
+          {:noreply, socket}
         end
 
       _ ->
@@ -454,11 +647,195 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     send(self(), {:proxy_users_tab_notify, msg})
   end
 
+  defp regenerate_proxy_password(socket, proxy_user, proxy_user_id, current_user) do
+    case ProxyUser.regenerate(proxy_user, actor: current_user) do
+      {:ok, updated_proxy_user} ->
+        # Reveal through the SAME assign the template renders (and that
+        # "close_new_proxy_user" clears) — a regenerate that only toasted
+        # "success" invalidated the old password while showing nobody the
+        # new one, and left the plaintext sitting in an unrendered assign
+        # for the life of the LiveView.
+        socket =
+          socket
+          |> assign(:new_proxy_user, %{
+            id: updated_proxy_user.id,
+            username: updated_proxy_user.username,
+            password: updated_proxy_user.__metadata__[:plaintext_password],
+            display_name: updated_proxy_user.display_name,
+            auth_methods: updated_proxy_user.auth_methods,
+            auth_match: updated_proxy_user.auth_match,
+            message: credentials_message(updated_proxy_user.auth_methods, :regenerated)
+          })
+          |> assign(:show_proxy_password, false)
+          |> load_proxy_users_async()
+
+        notify_parent({:success, "Password regenerated successfully"})
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to regenerate password for proxy user #{proxy_user_id}: #{inspect(error)}"
+        )
+
+        notify_parent({:error, "Failed to regenerate password"})
+        {:noreply, socket}
+    end
+  end
+
+  defp default_create_proxy_user_form do
+    %{
+      "display_name" => "",
+      "method_password" => "true",
+      "method_ip" => "false",
+      "method_client_cert" => "false",
+      "auth_match" => "any"
+    }
+  end
+
+  # HTML checkboxes don't submit when unchecked — each checkbox is paired with
+  # a hidden "false" input, so every method key is always present as
+  # "true"/"false". Filtering on == "true" is robust to missing keys too.
+  defp parse_auth_methods(form_params) do
+    [
+      {"method_password", :password},
+      {"method_ip", :ip},
+      {"method_client_cert", :client_cert}
+    ]
+    |> Enum.filter(fn {key, _method} -> form_params[key] == "true" end)
+    |> Enum.map(fn {_key, method} -> method end)
+  end
+
+  defp parse_auth_match("all"), do: :all
+  defp parse_auth_match(_), do: :any
+
+  defp credentials_message(auth_methods, :created) do
+    if :password in auth_methods do
+      "Proxy user created! Save these credentials - the password won't be shown again."
+    else
+      "Proxy user created! Password authentication is not enabled for this user."
+    end
+  end
+
+  defp credentials_message(_auth_methods, :password_enabled) do
+    "Password authentication enabled! Save these credentials - the password won't be shown again."
+  end
+
+  defp credentials_message(_auth_methods, :regenerated) do
+    "Password regenerated! Save these credentials - the password won't be shown again."
+  end
+
+  # Binding a certificate goes through the resource's :update action, which is
+  # gated on the :secure_ingress licence — offering a picker that could only
+  # fail would be worse than not offering one.
+  defp offerable_certificates(socket, proxy_user_id) do
+    if socket.assigns.secure_ingress_licensed? do
+      assignable_certificates(
+        socket.assigns.tenant.id,
+        socket.assigns.current_user,
+        proxy_user_id
+      )
+    else
+      []
+    end
+  end
+
+  @doc false
+  # Certificates a proxy user may be given: every UNASSIGNED one, plus the
+  # ones already bound to this user (nil when creating). A certificate binds
+  # to exactly one user, so offering someone else's would mean silently
+  # stealing it.
+  defp assignable_certificates(tenant_id, current_user, proxy_user_id) do
+    ProxyClientCertificate
+    |> Ash.Query.new()
+    |> assignable_filter(proxy_user_id)
+    |> Ash.Query.sort(name: :asc)
+    |> Ash.read(actor: current_user, tenant: tenant_id)
+    |> case do
+      {:ok, certs} ->
+        Enum.map(certs, fn cert ->
+          %{id: cert.id, name: cert.name, assigned?: cert.proxy_user_id != nil}
+        end)
+
+      {:error, error} ->
+        Logger.error("Failed to load assignable client certificates: #{inspect(error)}")
+        []
+    end
+  end
+
+  # Creating a user (no id yet): only unassigned certificates are on offer.
+  defp assignable_filter(query, nil), do: Ash.Query.filter(query, is_nil(proxy_user_id))
+
+  defp assignable_filter(query, proxy_user_id),
+    do: Ash.Query.filter(query, is_nil(proxy_user_id) or proxy_user_id == ^proxy_user_id)
+
+  # Bind the selected certificates to this user and release the ones that were
+  # offered but left unchecked. Only certificates that were ON the form are
+  # touched, so a concurrent assignment elsewhere is never silently undone.
+  defp apply_certificate_selection(offered, selected_ids, proxy_user_id, tenant_id, current_user) do
+    Enum.each(offered, fn cert ->
+      desired = if cert.id in selected_ids, do: proxy_user_id, else: nil
+      currently = if cert.assigned?, do: proxy_user_id, else: nil
+
+      if desired != currently do
+        bind_certificate(cert, desired, tenant_id, current_user)
+      end
+    end)
+  end
+
+  defp bind_certificate(cert, proxy_user_id, tenant_id, current_user) do
+    with {:ok, record} <-
+           Ash.get(ProxyClientCertificate, cert.id, actor: current_user, tenant: tenant_id),
+         {:ok, _updated} <-
+           ProxyClientCertificate.update(record, %{proxy_user_id: proxy_user_id},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+      :ok
+    else
+      {:error, error} ->
+        Logger.error(
+          "Failed to bind client certificate #{cert.id} to proxy user " <>
+            "#{inspect(proxy_user_id)}: #{inspect(error)}"
+        )
+
+        :error
+    end
+  end
+
+  defp selected_cert_ids(form_params) do
+    case form_params["cert_ids"] do
+      ids when is_list(ids) -> ids
+      id when is_binary(id) -> [id]
+      _ -> []
+    end
+  end
+
+  defp count_client_certificates(proxy_user_id, tenant_id, current_user) do
+    ProxyClientCertificate
+    |> Ash.Query.new()
+    |> Ash.Query.do_filter(proxy_user_id: proxy_user_id)
+    |> Ash.count(actor: current_user, tenant: tenant_id)
+    |> case do
+      {:ok, count} ->
+        count
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to count client certificates for proxy user #{proxy_user_id}: #{inspect(error)}"
+        )
+
+        0
+    end
+  end
+
   defp load_version_data(socket, tenant_id) do
     {available_versions, active_versions} =
       case TestsStorage.get_compilation_status(tenant_id) do
         {:ok, status} ->
-          available = status.available_versions_by_type || %{}
+          available =
+            (status.available_versions_by_type || %{})
+            |> Map.new(fn {type, versions} -> {type, recent_versions(versions)} end)
+
           active = status.active_versions || %{}
           {available, active}
 
@@ -481,9 +858,40 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     socket
     |> assign(:available_versions, available_versions)
     |> assign(:active_versions, active_versions)
-    |> assign(:rule_available_versions, rule_available_versions)
+    |> assign(:rule_available_versions, recent_versions(rule_available_versions))
     |> assign(:rule_active_version, rule_active_version)
   end
+
+  # Each proxy-user row renders a mock/spy/rule <select> with one <option> per
+  # available version, so an unbounded version list gets multiplied by the row
+  # count. Measured on the System Test tenant: 7,922 rule versions × 30 users =
+  # 237,660 options (~10 MB of HTML), rebuilt on every `stream(..., reset: true)`
+  # — which a delete triggers. That froze the browser renderer for about a
+  # minute (Chrome reported the tab unresponsive) while the server sat idle.
+  #
+  # Only recent versions are realistically picked from an inline row control, so
+  # the list is capped here, once, rather than per row. `version_options/2` adds
+  # the version a row is actually pinned to back in when it falls outside the
+  # window, so an existing selection is never silently dropped from its own
+  # dropdown.
+  @version_dropdown_limit 25
+
+  defp recent_versions(versions) when is_list(versions) do
+    versions
+    |> Enum.sort(:desc)
+    |> Enum.take(@version_dropdown_limit)
+  end
+
+  defp recent_versions(_), do: []
+
+  # Options for one row's select: the capped list, plus this row's pinned
+  # version when it is older than the window. `nil` (tenant default) and `0`
+  # (interpreted) have their own static options in the template.
+  defp version_options(available, selected) when is_integer(selected) and selected > 0 do
+    if selected in available, do: available, else: Enum.sort([selected | available], :desc)
+  end
+
+  defp version_options(available, _selected), do: available
 
   # Async loading using send_update to avoid blocking UI
   defp load_proxy_users_async(socket) do
@@ -517,12 +925,16 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         :display_name,
         :username,
         :active,
-        :auth_mode,
+        :auth_methods,
+        :auth_match,
         :mock_version,
         :spy_version,
         :rule_version
       ])
       |> Ash.Query.load(ip_addresses: Ash.Query.select(ProxyIpAddress, [:id, :ip_address]))
+      # Registered-certificate indicator (029): ids only — cheap, and the
+      # row just needs "has any" plus a count.
+      |> Ash.Query.load(client_certificates: Ash.Query.select(ProxyClientCertificate, [:id]))
 
     case Ash.read(query, actor: current_user, tenant: tenant.id) do
       {:ok, results} ->
@@ -536,6 +948,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
           user
           |> Map.put(:total_requests, user_stats.total_requests)
           |> Map.put(:last_used_at, user_stats.last_used_at)
+          |> Map.put(:client_certificate_count, length(user.client_certificates || []))
         end)
 
       {:error, error} ->
@@ -636,7 +1049,20 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     query =
       ProxyUser
       |> Ash.Query.filter(id == ^proxy_user_id)
-      |> Ash.Query.select([:id, :display_name, :username, :active, :auth_mode, :tenant_id])
+      # :password_hash is needed by the :update action's "newly adds :password"
+      # detection (it compares against the "not_used" sentinel on
+      # changeset.data) — without selecting it here the edit flow would never
+      # mint a password. It is never rendered.
+      |> Ash.Query.select([
+        :id,
+        :display_name,
+        :username,
+        :active,
+        :auth_methods,
+        :auth_match,
+        :password_hash,
+        :tenant_id
+      ])
 
     case Ash.read_one(query, actor: current_user, tenant: tenant_id) do
       {:ok, nil} -> {:error, :not_found}
@@ -702,10 +1128,157 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
 
   defp format_changeset_errors(_), do: "Unknown error"
 
-  defp format_auth_mode(:basic), do: "Password"
-  defp format_auth_mode(:ip), do: "IP Only"
-  defp format_auth_mode(:both), do: "Password + IP"
-  defp format_auth_mode(_), do: "Unknown"
+  defp format_auth_method(:password), do: "Password"
+  defp format_auth_method(:ip), do: "IP"
+  defp format_auth_method(:client_cert), do: "Cert"
+  defp format_auth_method(other), do: to_string(other)
+
+  defp format_auth_match(:all), do: "all of"
+  defp format_auth_match(_), do: "any of"
+
+  # Summary line for the one-time credentials box, e.g. "Password" or
+  # "all of: Password + Cert".
+  defp format_auth_summary([method], _match), do: format_auth_method(method)
+
+  defp format_auth_summary(methods, match) when is_list(methods) do
+    "#{format_auth_match(match)}: " <> Enum.map_join(methods, " + ", &format_auth_method/1)
+  end
+
+  attr :form, :map, required: true
+  attr :name, :string, required: true
+  attr :id_prefix, :string, required: true
+  attr :cert_count, :integer, default: 0
+  attr :assignable_certificates, :list, default: []
+  attr :selected_cert_ids, :list, default: []
+
+  # Shared auth-method checkboxes + any/all control for the create and edit
+  # modals. Each checkbox is paired with a hidden "false" input so unchecked
+  # boxes still submit a value.
+  defp auth_methods_fields(assigns) do
+    ~H"""
+    <div>
+      <span class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+        Authentication Methods <span class="text-red-500">*</span>
+      </span>
+      <div class="mt-2 space-y-2">
+        <label class="flex items-center gap-2">
+          <input type="hidden" name={"#{@name}[method_password]"} value="false" />
+          <input
+            type="checkbox"
+            id={"#{@id_prefix}_method_password"}
+            name={"#{@name}[method_password]"}
+            value="true"
+            checked={@form["method_password"] == "true"}
+            class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+          />
+          <span class="text-sm text-gray-700 dark:text-gray-300">Password</span>
+        </label>
+        <label class="flex items-center gap-2">
+          <input type="hidden" name={"#{@name}[method_ip]"} value="false" />
+          <input
+            type="checkbox"
+            id={"#{@id_prefix}_method_ip"}
+            name={"#{@name}[method_ip]"}
+            value="true"
+            checked={@form["method_ip"] == "true"}
+            class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+          />
+          <span class="text-sm text-gray-700 dark:text-gray-300">IP address</span>
+        </label>
+        <label class="flex items-center gap-2">
+          <input type="hidden" name={"#{@name}[method_client_cert]"} value="false" />
+          <input
+            type="checkbox"
+            id={"#{@id_prefix}_method_client_cert"}
+            name={"#{@name}[method_client_cert]"}
+            value="true"
+            checked={@form["method_client_cert"] == "true"}
+            class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+          />
+          <span class="text-sm text-gray-700 dark:text-gray-300">Client certificate</span>
+        </label>
+      </div>
+      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+        Select at least one authentication method
+      </p>
+    </div>
+
+    <div>
+      <span class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+        Method Matching
+      </span>
+      <div class="mt-2 space-y-2">
+        <label class="flex items-center gap-2">
+          <input
+            type="radio"
+            id={"#{@id_prefix}_auth_match_any"}
+            name={"#{@name}[auth_match]"}
+            value="any"
+            checked={@form["auth_match"] != "all"}
+            class="h-4 w-4 border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+          />
+          <span class="text-sm text-gray-700 dark:text-gray-300">Any selected method (OR)</span>
+        </label>
+        <label class="flex items-center gap-2">
+          <input
+            type="radio"
+            id={"#{@id_prefix}_auth_match_all"}
+            name={"#{@name}[auth_match]"}
+            value="all"
+            checked={@form["auth_match"] == "all"}
+            class="h-4 w-4 border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+          />
+          <span class="text-sm text-gray-700 dark:text-gray-300">All selected methods (AND)</span>
+        </label>
+      </div>
+    </div>
+
+    <%= if @form["method_client_cert"] == "true" do %>
+      <div id={"#{@id_prefix}-certificates"}>
+        <span class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+          Certificates for this user
+        </span>
+        <%= if @assignable_certificates == [] do %>
+          <p
+            id={"#{@id_prefix}-no-cert-warning"}
+            class="mt-2 text-xs text-amber-600 dark:text-amber-400"
+          >
+            No certificate available to assign — this user cannot authenticate this way
+            yet. Register or generate one in the Access Certificates section above, then
+            come back and select it here.
+          </p>
+        <% else %>
+          <div class="mt-2 space-y-2">
+            <label :for={cert <- @assignable_certificates} class="flex items-center gap-2">
+              <input
+                type="checkbox"
+                id={"#{@id_prefix}_cert_#{cert.id}"}
+                name={"#{@name}[cert_ids][]"}
+                value={cert.id}
+                checked={cert.id in @selected_cert_ids}
+                class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+              />
+              <span class="text-sm text-gray-700 dark:text-gray-300">{cert.name}</span>
+              <span :if={cert.assigned?} class="text-xs text-gray-500 dark:text-gray-400">
+                (currently assigned)
+              </span>
+            </label>
+          </div>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            Unassigned certificates, plus any already assigned to this user. Unchecking one
+            releases it for another user; it is not deleted.
+          </p>
+        <% end %>
+      </div>
+    <% end %>
+    <%= if @form["method_client_cert"] == "true" and @form["auth_match"] == "all" do %>
+      <p id={"#{@id_prefix}-tls-only-note"} class="text-xs text-gray-500 dark:text-gray-400">
+        Note: with "all" matching and a client certificate required, this user can
+        only connect over TLS to the proxy port.
+      </p>
+    <% end %>
+    """
+  end
 
   defp has_any_versions?(available_versions, rule_available_versions)
        when is_map(available_versions) do
