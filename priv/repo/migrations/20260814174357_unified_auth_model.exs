@@ -15,10 +15,11 @@ defmodule ReactiveProxy.Repo.Migrations.UnifiedAuthModel do
     auth_mode 'basic'        -> auth_methods = {password},    auth_match 'any'
     auth_mode 'ip'           -> auth_methods = {ip},          auth_match 'any'
     auth_mode 'both'         -> auth_methods = {password,ip}, auth_match 'all'
-    legacy 'basic_only'      -> as 'basic'
     legacy 'ip_only'         -> as 'ip'
     legacy 'ip_and_basic'    -> as 'both'
-    anything else            -> as 'ip' (the old parser's default)
+    anything else            -> as 'ip' (the old parser's default), which
+                                includes 'basic_only' — the old parser had no
+                                clause for it either
   then, orthogonally:
     require_credentials_with_cert = true
       -> auth_methods = auth_methods || {client_cert}, auth_match = 'all'
@@ -41,6 +42,11 @@ defmodule ReactiveProxy.Repo.Migrations.UnifiedAuthModel do
     # names. Falling through to password-only would hand those users the
     # 'not_used' sentinel hash as their ONLY method — a silent lockout — so
     # the unknown-value default stays IP, matching the old parser.
+    #
+    # 'basic_only' deliberately has NO clause: the pre-029 parser had none
+    # either, so such a row logged "Unknown auth_mode" and authenticated by
+    # IP. Mapping it to password here would flip it from IP-only to a
+    # password it has never had — exactly the lockout described above.
     execute """
     UPDATE proxy_users
     SET auth_methods = CASE auth_mode
@@ -49,7 +55,6 @@ defmodule ReactiveProxy.Repo.Migrations.UnifiedAuthModel do
           WHEN 'both' THEN ARRAY['password', 'ip']::text[]
           WHEN 'ip_only' THEN ARRAY['ip']::text[]
           WHEN 'ip_and_basic' THEN ARRAY['password', 'ip']::text[]
-          WHEN 'basic_only' THEN ARRAY['password']::text[]
           ELSE ARRAY['ip']::text[]
         END,
         auth_match = CASE

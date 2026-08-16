@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTlsTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.SecureIngress.TlsInTls
+  alias ReactiveProxy.Proxy.SecureIngress.TlsInTlsCb
 
   @moduletag timeout: 60_000
 
@@ -89,6 +90,54 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTlsTest do
       :ok = :ssl.send(client, "late-arriving")
 
       assert {:ok, "late-arriving"} = Task.await(reader, 10_000)
+    end
+  end
+
+  describe "backpressure on the outer socket" do
+    test "goes passive instead of buffering without bound, and recovers", ctx do
+      {server_socket, client} = outer_pair!(ctx)
+
+      # A transport proxy with NO owner named: nothing can consume `buf`,
+      # which is the position the transport is in whenever the inner consumer
+      # reads slower than the client writes.
+      {:ok, proxy} = TlsInTls.start(server_socket)
+      on_exit(fn -> if Process.alive?(proxy), do: Process.exit(proxy, :kill) end)
+
+      assert eventually(fn ->
+               match?(
+                 {:ok, [active: n]} when is_integer(n),
+                 :ssl.getopts(server_socket, [:active])
+               )
+             end),
+             "the outer socket must be armed with a re-arming counter, never active: true"
+
+      # Well past the high-water mark. The writer blocks once the proxy stops
+      # reading — that blocking IS the backpressure being asserted.
+      chunk = :crypto.strong_rand_bytes(64 * 1024)
+      writer = spawn(fn -> Enum.each(1..128, fn _ -> :ssl.send(client, chunk) end) end)
+      on_exit(fn -> if Process.alive?(writer), do: Process.exit(writer, :kill) end)
+
+      assert eventually(
+               fn -> :ssl.getopts(server_socket, [:active]) == {:ok, [active: false]} end,
+               15_000
+             ),
+             "the outer socket must stop being re-armed once the buffer is over the mark"
+
+      # Naming an owner and arming delivery drains the buffer, which lifts the
+      # backpressure again.
+      :ok = TlsInTlsCb.controlling_process(proxy, self())
+      :ok = TlsInTlsCb.setopts(proxy, active: true)
+
+      assert_receive {:tls_in_tls, ^proxy, delivered}, 5_000
+      assert byte_size(delivered) > 0
+
+      assert eventually(fn ->
+               match?(
+                 {:ok, [active: n]} when is_integer(n),
+                 :ssl.getopts(server_socket, [:active])
+               )
+             end),
+             "the outer socket must be re-armed once the buffer has drained"
     end
   end
 
@@ -279,6 +328,25 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTlsTest do
         {:ok, bytes} -> recv_exactly(socket, size, timeout, acc <> bytes)
         {:error, reason} -> {:error, {reason, byte_size(acc)}}
       end
+    end
+  end
+
+  defp eventually(fun, timeout \\ 5_000) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    poll_until(fun, deadline)
+  end
+
+  defp poll_until(fun, deadline) do
+    cond do
+      fun.() ->
+        true
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        false
+
+      true ->
+        Process.sleep(50)
+        poll_until(fun, deadline)
     end
   end
 

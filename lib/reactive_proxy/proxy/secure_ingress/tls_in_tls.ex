@@ -58,6 +58,19 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTls do
 
   Cross-checked against Gun's `gun_tls_proxy` / `gun_tls_proxy_cb`, which
   solve the same problem client-side.
+
+  ## Backpressure
+
+  The outer socket is armed with `{active, 100}` and re-armed on
+  `{:ssl_passive, _}` — the same re-arming counter `Connect.tunnel_data`
+  uses — never with `active: true`. Re-arming is skipped while the internal
+  buffer sits at or above the high-water mark (1 MiB), which is what happens
+  when the inner consumer reads slower than the client writes (no owner named
+  yet, or active mode off because `:ssl` has not re-armed). The outer socket
+  then stays passive, TLS/TCP flow control pushes back on the client, and it
+  is re-armed as soon as the inner side has drained the buffer. Without that,
+  a slow or stalled inner consumer would let `buf` grow to whatever the client
+  cares to send.
   """
 
   require Logger
@@ -70,6 +83,14 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTls do
   @passive_tag :tls_in_tls_passive
 
   @cb_info {TlsInTlsCb, @data_tag, @closed_tag, @error_tag, @passive_tag}
+
+  # Re-arming counter for the OUTER socket, mirroring `Connect.tunnel_data`.
+  @outer_active 100
+
+  # Stop re-arming the outer socket once this much undelivered data has piled
+  # up, so a slow inner consumer backpressures the client instead of growing
+  # `buf` without bound.
+  @buf_high_water 1_048_576
 
   @typedoc "The proxy process that stands in for the inner transport socket."
   @type proxy :: pid()
@@ -121,7 +142,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTls do
         # simply that the handshake fails and the caller decides what to do.
         receive do
           {:tls_in_tls_owned, ^caller} ->
-            case :ssl.setopts(outer, active: true) do
+            case :ssl.setopts(outer, active: @outer_active) do
               :ok ->
                 loop(%{
                   outer: outer,
@@ -129,7 +150,8 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTls do
                   active: false,
                   buf: leftover,
                   pending: nil,
-                  closed: false
+                  closed: false,
+                  outer_armed: true
                 })
 
               {:error, reason} ->
@@ -193,6 +215,14 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTls do
       {:ssl, outer, data} when outer == state.outer ->
         %{state | buf: state.buf <> data}
         |> serve()
+        |> loop()
+
+      # The outer re-arming counter ran out. Re-arm only if the buffer is not
+      # already over the high-water mark; if it is, staying passive is the
+      # backpressure.
+      {:ssl_passive, outer} when outer == state.outer ->
+        %{state | outer_armed: false}
+        |> maybe_rearm()
         |> loop()
 
       {:ssl_closed, outer} when outer == state.outer ->
@@ -298,31 +328,52 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTls do
 
   # A pending passive read wins over active delivery; otherwise deliver to the
   # owner if one is named and active mode allows it. Called after every event
-  # that can change the buffer, the owner, or the active count.
+  # that can change the buffer, the owner, or the active count — draining may
+  # take the buffer back under the high-water mark, which is what lets the
+  # outer socket be re-armed.
+  defp serve(state), do: state |> drain() |> maybe_rearm()
 
   # A deferred read that can now be satisfied.
-  defp serve(%{pending: {from, ref, length}, buf: buf} = state)
+  defp drain(%{pending: {from, ref, length}, buf: buf} = state)
        when buf != <<>> and (length == 0 or byte_size(buf) >= length) do
     take = if length == 0, do: byte_size(buf), else: length
     <<chunk::binary-size(^take), rest::binary>> = buf
     reply(from, ref, {:ok, chunk})
-    serve(%{state | buf: rest, pending: nil})
+    drain(%{state | buf: rest, pending: nil})
   end
 
   # A deferred read that can never be satisfied now the peer is gone. Matches
   # `gen_tcp`: a partial buffer is discarded rather than short-returned.
-  defp serve(%{pending: {from, ref, _length}, closed: true} = state) do
+  defp drain(%{pending: {from, ref, _length}, closed: true} = state) do
     reply(from, ref, {:error, :closed})
-    serve(%{state | pending: nil})
+    drain(%{state | pending: nil})
   end
 
-  defp serve(%{buf: buf, owner: owner, active: active} = state)
+  defp drain(%{buf: buf, owner: owner, active: active} = state)
        when buf != <<>> and owner != nil and active != false do
     notify(state, {@data_tag, self(), buf})
-    serve(%{state | buf: <<>>, active: decrement_active(state, active)})
+    drain(%{state | buf: <<>>, active: decrement_active(state, active)})
   end
 
-  defp serve(state), do: state
+  defp drain(state), do: state
+
+  # Re-arm the outer socket once it has gone passive and the buffer has room
+  # again. A failure here is terminal for the transport — the inner side would
+  # simply stall — so it is logged and the connection is left to time out
+  # rather than silently hanging without explanation.
+  defp maybe_rearm(%{outer_armed: false, closed: false, buf: buf} = state)
+       when byte_size(buf) < @buf_high_water do
+    case :ssl.setopts(state.outer, active: @outer_active) do
+      :ok ->
+        %{state | outer_armed: true}
+
+      {:error, reason} ->
+        Logger.error("[TlsInTls] could not re-arm the outer socket: #{inspect(reason)}")
+        state
+    end
+  end
+
+  defp maybe_rearm(state), do: state
 
   defp decrement_active(state, :once) do
     notify(state, {@passive_tag, self()})

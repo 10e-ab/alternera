@@ -574,7 +574,14 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       _ -> nil
     end
   rescue
-    ArgumentError -> nil
+    # The table is missing — the store is not up yet or has been restarted.
+    ArgumentError ->
+      Logger.warning(
+        "[SecureIngress] cert store table unavailable while attributing a refusal " <>
+          "for #{inspect(fingerprint)}; the refusal is logged but not recorded"
+      )
+
+      nil
   end
 
   ## ── CONNECT over the TLS leg (intercept or passthrough) ────────────
