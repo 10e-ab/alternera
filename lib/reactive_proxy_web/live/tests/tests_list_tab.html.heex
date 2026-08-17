@@ -205,6 +205,21 @@
     <div :if={@view_mode != :labels}></div>
 
     <div class="flex items-center gap-2">
+      <%!-- Scoped to what this view has loaded: one page in the table, the
+           current load in the tree. --%>
+      <button
+        :if={@updates_available_count > 0}
+        type="button"
+        phx-click="review_updates"
+        phx-target={@myself}
+        title="Step through the pending updates shown on this page"
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 hover:bg-amber-200 dark:hover:bg-amber-900/60"
+      >
+        <.icon name="hero-clipboard-document-check" class="w-4 h-4" />
+        Review {@updates_available_count} update{if @updates_available_count == 1,
+          do: "",
+          else: "s"}
+      </button>
       <span class="text-xs text-gray-500 dark:text-gray-400">View:</span>
       <div class="inline-flex rounded-md shadow-sm">
         <button
@@ -548,8 +563,8 @@
                     class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
                   >
                     <.icon
-                      name="hero-arrow-path"
-                      class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
+                      name="hero-arrow-path-rounded-square"
+                      class="w-4 h-4 mr-2 text-gray-500 dark:text-gray-400"
                     />
                     <span>Check Staleness</span>
                   </button>
@@ -633,7 +648,7 @@
                         phx-value-test-id={test.id}
                         class="px-2 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
                       >
-                        View Diff
+                        Review
                       </button>
                     </div>
                   <% end %>
@@ -1144,34 +1159,114 @@
     size="3xl"
   >
     <:body>
-      <%= if @diff_candidate && @diff_test do %>
+      <%= if @diff_candidate && @diff_test && @diff_view do %>
+        <% states = diff_section_states(@diff_view, @diff_test, @diff_tenant) %>
         <div class="space-y-6">
+          <% position = review_position(assigns) %>
+          <div
+            :if={position}
+            class="flex items-center justify-between px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800"
+          >
+            <div class="text-xs text-amber-800 dark:text-amber-200">
+              <span class="font-semibold">{position}</span>
+              <span class="ml-2 text-amber-700 dark:text-amber-300">{@diff_test.name}</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                phx-click="review_previous"
+                phx-target={@myself}
+                disabled={@review_index == 0}
+                title="Go back to the previous update"
+                class={[
+                  "inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 bg-white dark:bg-gray-800",
+                  @review_index == 0 && "opacity-40 cursor-default",
+                  @review_index > 0 && "hover:bg-amber-100 dark:hover:bg-amber-900/40"
+                ]}
+              >
+                <.icon name="hero-arrow-left" class="w-3 h-3" /> Previous
+              </button>
+              <button
+                type="button"
+                phx-click="review_next"
+                phx-target={@myself}
+                title="Leave this one pending and move to the next"
+                class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 bg-white dark:bg-gray-800 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+              >
+                Next <.icon name="hero-arrow-right" class="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+          <%!-- Section states say what still differs; the candidate's own
+               applied/dismissed stamps say whether it is settled. Stepping back
+               through a queue can land on one that is already settled. --%>
+          <%= cond do %>
+            <% @diff_candidate.applied_at -> %>
+              <div class="p-4 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800">
+                <p class="text-sm font-medium text-green-800 dark:text-green-200">
+                  <.icon name="hero-check-circle" class="w-4 h-4 inline mr-1" />
+                  Nothing left to review — this update was applied.
+                </p>
+              </div>
+            <% @diff_candidate.dismissed_at -> %>
+              <div class="p-4 rounded-lg bg-gray-100 dark:bg-gray-800/60 border border-gray-300 dark:border-gray-700">
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-200">
+                  <.icon name="hero-x-circle" class="w-4 h-4 inline mr-1" />
+                  Nothing left to review — this update was dismissed.
+                </p>
+                <p
+                  :if={@diff_candidate.dismissed_reason}
+                  class="mt-1 text-xs text-gray-600 dark:text-gray-400"
+                >
+                  {@diff_candidate.dismissed_reason}
+                </p>
+              </div>
+            <% diff_resolved?(states) -> %>
+              <div class="p-4 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800">
+                <p class="text-sm font-medium text-green-800 dark:text-green-200">
+                  <.icon name="hero-check-circle" class="w-4 h-4 inline mr-1" />
+                  Nothing left to review.
+                </p>
+                <p class="mt-1 text-xs text-green-700 dark:text-green-300">
+                  Every section is either accepted or covered by ignore rules.
+                </p>
+              </div>
+            <% true -> %>
+          <% end %>
+
           <%!-- Status Code Changes --%>
-          <%= if @diff_candidate.status_code_changed do %>
-            <div class="p-4 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg">
-              <h4 class="font-semibold text-yellow-800 dark:text-yellow-200 mb-2">
-                Status Code Changed
+          <%= if states.status != :none do %>
+            <div class={[
+              "p-4 rounded-lg",
+              states.status == :ignored && "bg-gray-100 dark:bg-gray-800/60",
+              states.status == :changed && "bg-yellow-50 dark:bg-yellow-900/20"
+            ]}>
+              <h4 class="font-semibold text-yellow-800 dark:text-yellow-200 mb-2 flex items-center gap-2">
+                Status Code Changed <.section_badge state={states.status} />
               </h4>
-              <div class="flex items-center gap-4 text-sm">
+              <div class={[
+                "flex items-center gap-4 text-sm",
+                states.status == :ignored && "opacity-50"
+              ]}>
                 <span class="text-red-600">
-                  Old: {@diff_candidate[:status_code_old] || @diff_test.status_code}
+                  Old: {@diff_view[:status_code_old] || @diff_test.status_code}
                 </span>
                 <.icon name="hero-arrow-right" class="w-4 h-4 text-gray-400" />
                 <span class="text-green-600">
-                  New: {@diff_candidate[:status_code_new] || "Unknown"}
+                  New: {@diff_view[:status_code_new] || "Unknown"}
                 </span>
               </div>
               <div class="mt-3 flex gap-2">
-                <%= if @diff_candidate[:status_code_new] do %>
+                <%= if @diff_view[:status_code_new] do %>
                   <button
                     type="button"
                     phx-click="apply_status_code"
                     phx-target={@myself}
                     phx-value-test-id={@diff_test.id}
-                    phx-value-status-code={@diff_candidate[:status_code_new]}
+                    phx-value-status-code={@diff_view[:status_code_new]}
                     class="px-3 py-1.5 text-xs bg-green-600 text-white rounded hover:bg-green-700"
                   >
-                    Apply New Status
+                    Accept new status: {@diff_view[:status_code_new]}
                   </button>
                 <% end %>
                 <button
@@ -1188,13 +1283,17 @@
           <% end %>
 
           <%!-- Headers Changes --%>
-          <%= if @diff_candidate.headers_diff != %{} do %>
-            <div class="p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
-              <h4 class="font-semibold text-blue-800 dark:text-blue-200 mb-2">
-                Headers Changed
+          <%= if states.headers != :none do %>
+            <div class={[
+              "p-4 rounded-lg",
+              states.headers == :ignored && "bg-gray-100 dark:bg-gray-800/60",
+              states.headers == :changed && "bg-blue-50 dark:bg-blue-900/20"
+            ]}>
+              <h4 class="font-semibold text-blue-800 dark:text-blue-200 mb-2 flex items-center gap-2">
+                Headers Changed <.section_badge state={states.headers} />
               </h4>
               <div class="space-y-2 text-sm max-h-48 overflow-y-auto">
-                <%= for {header_name, change} <- @diff_candidate.headers_diff do %>
+                <%= for {header_name, change} <- @diff_view.headers_diff do %>
                   <% is_skipped = MapSet.member?(@skipped_headers, header_name) %>
                   <% ignore_source = Map.get(@ignored_header_names, header_name) %>
                   <% is_ignored = ignore_source != nil %>
@@ -1241,7 +1340,7 @@
                               class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-blue-300 dark:border-blue-600 text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-800/50 cursor-pointer transition-colors"
                               title={"Stop ignoring #{header_name} for this test only"}
                             >
-                              <.icon name="hero-eye" class="w-3 h-3 mr-1" />Unignore Test
+                              <.icon name="hero-eye" class="w-3 h-3 mr-1" />Unignore for this test
                             </button>
                           <% end %>
                           <%= if ignore_source in [:tenant, :both] && @is_tenant_admin do %>
@@ -1254,7 +1353,7 @@
                               class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-orange-300 dark:border-orange-600 text-orange-700 dark:text-orange-300 bg-orange-50 dark:bg-orange-900/30 hover:bg-orange-100 dark:hover:bg-orange-800/50 cursor-pointer transition-colors"
                               title={"Stop ignoring #{header_name} for all tests in this tenant"}
                             >
-                              <.icon name="hero-eye" class="w-3 h-3 mr-1" />Unignore All Tests
+                              <.icon name="hero-eye" class="w-3 h-3 mr-1" />Unignore for all tests
                             </button>
                           <% end %>
                         </div>
@@ -1273,7 +1372,7 @@
                               <.icon name="hero-plus-circle" class="w-3 h-3 mr-1" />Include
                             </button>
                           <% else %>
-                            <%!-- Not skipped: show Ignore, Ignore All Tests, and Skip --%>
+                            <%!-- Not skipped: show Ignore, Ignore for all tests, and Skip --%>
                             <button
                               type="button"
                               phx-click="ignore_single_header"
@@ -1294,7 +1393,7 @@
                                 class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-orange-300 dark:border-orange-700 text-orange-700 dark:text-orange-300 bg-orange-50 dark:bg-orange-900/30 hover:bg-orange-100 dark:hover:bg-orange-900/50"
                                 title={"Ignore changes to #{header_name} for all tests in this tenant"}
                               >
-                                <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" />Ignore All Tests
+                                <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" />Ignore for all tests
                               </button>
                             <% end %>
                             <button
@@ -1339,6 +1438,27 @@
                   </div>
                 <% end %>
               </div>
+              <%!-- Legend rather than per-button tooltips: the rows above sit in
+                   an overflow-y-auto box that would clip a hover popup, and the
+                   three per-row actions only make sense explained side by side. --%>
+              <dl class="mt-3 text-xs text-gray-600 dark:text-gray-400 space-y-0.5">
+                <div class="flex gap-1.5">
+                  <dt class="font-medium text-red-700 dark:text-red-300 shrink-0">Ignore</dt>
+                  <dd>— stop flagging this header on this mock, from now on.</dd>
+                </div>
+                <div class="flex gap-1.5">
+                  <dt class="font-medium text-orange-700 dark:text-orange-300 shrink-0">
+                    Ignore for all tests
+                  </dt>
+                  <dd>— stop flagging it on every mock in this tenant, from now on.</dd>
+                </div>
+                <div class="flex gap-1.5">
+                  <dt class="font-medium text-gray-700 dark:text-gray-300 shrink-0">Skip</dt>
+                  <dd>
+                    — leave this one header out of "Accept new headers" this time only. Nothing is saved.
+                  </dd>
+                </div>
+              </dl>
               <div class="mt-3 flex gap-2">
                 <button
                   type="button"
@@ -1348,32 +1468,36 @@
                   phx-value-test-id={@diff_test.id}
                   class="px-3 py-1.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
                 >
-                  Apply Headers
+                  Accept new headers
                 </button>
                 <button
                   type="button"
                   phx-click="ignore_header_diff"
                   phx-target={@myself}
                   phx-value-test-id={@diff_test.id}
+                  title="Never flag any header change on this mock again"
                   class="px-3 py-1.5 text-xs bg-gray-600 text-white rounded hover:bg-gray-700"
                 >
-                  Ignore All
+                  Ignore all header changes
                 </button>
               </div>
             </div>
           <% end %>
 
           <%!-- Body Changes --%>
-          <% body_has_changes =
-            @diff_candidate.response_diff && has_diff_changes?(@diff_candidate.response_diff) %>
-          <%= if body_has_changes do %>
+          <%= if states.body != :none do %>
             <% body_rules = get_in(@diff_test.ignored_diff_patterns || %{}, ["body"]) || %{} %>
-            <div class="p-4 bg-purple-50 dark:bg-purple-900/20 rounded-lg">
-              <h4 class="font-semibold text-purple-800 dark:text-purple-200 mb-2">
-                Body Changed
+            <% shown_diff = display_body_diff(@diff_view.response_diff, @diff_test, @diff_tenant) %>
+            <div class={[
+              "p-4 rounded-lg",
+              states.body == :ignored && "bg-gray-100 dark:bg-gray-800/60",
+              states.body == :changed && "bg-purple-50 dark:bg-purple-900/20"
+            ]}>
+              <h4 class="font-semibold text-purple-800 dark:text-purple-200 mb-2 flex items-center gap-2">
+                Body Changed <.section_badge state={states.body} />
               </h4>
               <div class="max-h-64 overflow-y-auto bg-gray-900 rounded">
-                <.colorized_diff diff={@diff_candidate.response_diff} context_lines={3} />
+                <.colorized_diff diff={shown_diff} context_lines={3} />
               </div>
               <%!-- Ignore Toggles --%>
               <div class="mt-3 space-y-2">
@@ -1388,7 +1512,8 @@
                     {"structural_changes", "Structural Changes",
                      body_rules["ignore_structural_changes"] == true},
                     {"array_length_changes", "Array Changes",
-                     body_rules["ignore_array_length_changes"] == true}
+                     body_rules["ignore_array_length_changes"] == true},
+                    {"whitespace", "Whitespace", body_rules["ignore_whitespace"] == true}
                   ] %>
                   <%= for {type, label, is_active} <- ignore_toggles do %>
                     <button
@@ -1502,7 +1627,6 @@
                   </button>
                 </form>
               </div>
-              <%!-- Apply Button --%>
               <div class="mt-3 pt-3 border-t border-purple-200 dark:border-purple-800">
                 <button
                   type="button"
@@ -1512,87 +1636,11 @@
                   phx-value-test-id={@diff_test.id}
                   class="px-3 py-1.5 text-xs bg-purple-600 text-white rounded hover:bg-purple-700"
                 >
-                  Apply Body
+                  Accept new body
                 </button>
               </div>
             </div>
           <% end %>
-
-          <%!-- Test Ignore Rules --%>
-          <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
-            <div class="flex items-center gap-3">
-              <button
-                type="button"
-                phx-click="test_ignore_rules"
-                phx-target={@myself}
-                phx-value-test-id={@diff_test.id}
-                phx-value-candidate-id={@diff_candidate.id}
-                class="inline-flex items-center px-3 py-1.5 text-xs font-medium bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 border border-gray-300 dark:border-gray-600 rounded hover:bg-gray-200 dark:hover:bg-gray-600"
-              >
-                <.icon name="hero-beaker" class="w-4 h-4 mr-1.5" /> Test Ignore Rules
-              </button>
-              <%= if @ignore_test_result do %>
-                <%= if @ignore_test_result.would_ignore do %>
-                  <span class="inline-flex items-center text-xs font-medium text-green-700 dark:text-green-300">
-                    <.icon name="hero-check-circle" class="w-4 h-4 mr-1" /> Would be ignored
-                  </span>
-                <% else %>
-                  <span class="inline-flex items-center text-xs font-medium text-amber-700 dark:text-amber-300">
-                    <.icon name="hero-exclamation-triangle" class="w-4 h-4 mr-1" />
-                    Would NOT be ignored
-                  </span>
-                <% end %>
-              <% end %>
-            </div>
-            <%= if @ignore_test_result do %>
-              <div class="mt-2 flex flex-wrap gap-2">
-                <span class={[
-                  "inline-flex items-center px-2 py-0.5 text-xs rounded-full",
-                  @ignore_test_result.body_ignored &&
-                    "bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300",
-                  !@ignore_test_result.body_ignored &&
-                    "bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300"
-                ]}>
-                  <.icon
-                    name={
-                      if @ignore_test_result.body_ignored, do: "hero-check", else: "hero-x-mark"
-                    }
-                    class="w-3 h-3 mr-1"
-                  /> Body
-                </span>
-                <span class={[
-                  "inline-flex items-center px-2 py-0.5 text-xs rounded-full",
-                  @ignore_test_result.headers_ignored &&
-                    "bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300",
-                  !@ignore_test_result.headers_ignored &&
-                    "bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300"
-                ]}>
-                  <.icon
-                    name={
-                      if @ignore_test_result.headers_ignored,
-                        do: "hero-check",
-                        else: "hero-x-mark"
-                    }
-                    class="w-3 h-3 mr-1"
-                  /> Headers
-                </span>
-                <span class={[
-                  "inline-flex items-center px-2 py-0.5 text-xs rounded-full",
-                  @ignore_test_result.status_ignored &&
-                    "bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300",
-                  !@ignore_test_result.status_ignored &&
-                    "bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300"
-                ]}>
-                  <.icon
-                    name={
-                      if @ignore_test_result.status_ignored, do: "hero-check", else: "hero-x-mark"
-                    }
-                    class="w-3 h-3 mr-1"
-                  /> Status
-                </span>
-              </div>
-            <% end %>
-          </div>
         </div>
       <% end %>
     </:body>
@@ -1605,7 +1653,12 @@
       >
         Close
       </button>
-      <%= if @diff_candidate && @diff_test do %>
+      <%!-- Candidate-scoped actions only; the per-section Accept buttons live
+           beside their sections and never close this modal. Both disappear once
+           the candidate is resolved. --%>
+      <%= if @diff_candidate && @diff_test && @diff_view &&
+               is_nil(@diff_candidate.applied_at) && is_nil(@diff_candidate.dismissed_at) &&
+               not diff_resolved?(diff_section_states(@diff_view, @diff_test, @diff_tenant)) do %>
         <button
           type="button"
           phx-click="dismiss_update"
@@ -1624,7 +1677,7 @@
           phx-value-test-id={@diff_test.id}
           class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-green-600 text-base font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 sm:w-auto sm:text-sm"
         >
-          Apply All Changes
+          Accept all changes
         </button>
       <% end %>
     </:actions>

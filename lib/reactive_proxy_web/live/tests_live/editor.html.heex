@@ -809,6 +809,7 @@
                   body_rules["ignore_value_changes"] == true or
                   body_rules["ignore_structural_changes"] == true or
                   body_rules["ignore_array_length_changes"] == true or
+                  body_rules["ignore_whitespace"] == true or
                   Map.get(body_rules, "ignored_field_patterns", []) != [] or
                   Map.get(body_rules, "ignored_xml_element_patterns", []) != [] or
                   Map.get(body_rules, "ignored_text_line_patterns", []) != [] %>
@@ -899,6 +900,33 @@
                     phx-target={@myself}
                     phx-value-rule-type="body"
                     phx-value-identifier="ignore_array_length_changes"
+                    class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                  >
+                    Remove
+                  </button>
+                </div>
+              <% end %>
+
+              <%= if body_rules["ignore_whitespace"] == true do %>
+                <div class="flex items-center justify-between p-2 bg-cyan-50 dark:bg-cyan-900/20 border border-cyan-200 dark:border-cyan-800 rounded">
+                  <div>
+                    <.icon
+                      name="hero-bars-3-bottom-left"
+                      class="w-4 h-4 inline mr-1 text-cyan-600"
+                    />
+                    <span class="text-sm text-cyan-800 dark:text-cyan-200">
+                      Whitespace changes ignored
+                    </span>
+                    <span class="ml-1 text-xs text-cyan-600 dark:text-cyan-400">
+                      (indentation, spacing and blank lines)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    phx-click="remove_ignore_rule"
+                    phx-target={@myself}
+                    phx-value-rule-type="body"
+                    phx-value-identifier="ignore_whitespace"
                     class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
                   >
                     Remove

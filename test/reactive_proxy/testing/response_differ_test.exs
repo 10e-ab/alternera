@@ -21,6 +21,156 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
   # Helper to build an exchange-like struct
   defp build_exchange(attrs), do: build_test(attrs)
 
+  describe "line alignment (Myers)" do
+    test "a removed line does not shift the remainder into false changes" do
+      # The classic regression: index-based comparison reported every line after
+      # a deletion as changed, turning one removed key into hundreds of edits.
+      old = ~s({"data":{"count":99,"languages":[{"language":"ab"},{"language":"ace"}]}})
+      new = ~s({"data":{"languages":[{"language":"ab"},{"language":"ace"}]}})
+
+      diff =
+        ResponseDiffer.diff_responses(
+          build_test(%{response_text_body: old}),
+          build_exchange(%{response_text_body: new})
+        )
+
+      changed = changed_lines(diff)
+
+      assert changed == [~s(-     "count": 99,)],
+             "expected exactly one removed line, got:\n#{Enum.join(changed, "\n")}"
+    end
+
+    test "an inserted line does not shift the remainder into false changes" do
+      old = "alpha\nbeta\ngamma\ndelta"
+      new = "alpha\nbeta\nINSERTED\ngamma\ndelta"
+
+      diff =
+        ResponseDiffer.diff_responses(
+          build_test(%{response_text_body: old, response_content_type: "text/plain"}),
+          build_exchange(%{response_text_body: new, response_content_type: "text/plain"})
+        )
+
+      assert changed_lines(diff) == ["+ INSERTED"]
+    end
+
+    test "emits removals before insertions for a changed line" do
+      diff =
+        ResponseDiffer.diff_responses(
+          build_test(%{response_text_body: "a\nb\nc", response_content_type: "text/plain"}),
+          build_exchange(%{response_text_body: "a\nB\nc", response_content_type: "text/plain"})
+        )
+
+      assert changed_lines(diff) == ["- b", "+ B"]
+    end
+
+    test "identical bodies produce no changed lines" do
+      body = "alpha\nbeta\ngamma"
+
+      diff =
+        ResponseDiffer.diff_responses(
+          build_test(%{response_text_body: body, response_content_type: "text/plain"}),
+          build_exchange(%{response_text_body: body, response_content_type: "text/plain"})
+        )
+
+      assert changed_lines(diff) == []
+    end
+
+    test "text summary counts only the real insertion" do
+      old = "alpha\nbeta\ngamma\ndelta"
+      new = "alpha\nbeta\nINSERTED\ngamma\ndelta"
+
+      summary =
+        ResponseDiffer.generate_summary(
+          build_test(%{response_text_body: old, response_content_type: "text/plain"}),
+          build_exchange(%{response_text_body: new, response_content_type: "text/plain"})
+        )
+
+      assert summary.fields_added == 1
+      assert summary.fields_removed == 0
+    end
+
+    test "text summary counts repeated lines instead of collapsing them" do
+      # Set difference used to report a single change no matter how many
+      # identical lines were added.
+      old = "header"
+      new = "header\ndup\ndup\ndup"
+
+      summary =
+        ResponseDiffer.generate_summary(
+          build_test(%{response_text_body: old, response_content_type: "text/plain"}),
+          build_exchange(%{response_text_body: new, response_content_type: "text/plain"})
+        )
+
+      assert summary.fields_added == 3
+    end
+  end
+
+  describe "oversized bodies" do
+    test "bodies past the line ceiling are summarised instead of diffed" do
+      old = Enum.map_join(1..6000, "\n", &"old line #{&1}")
+      new = Enum.map_join(1..6000, "\n", &"new line #{&1}")
+
+      diff =
+        ResponseDiffer.diff_responses(
+          build_test(%{response_text_body: old, response_content_type: "text/plain"}),
+          build_exchange(%{response_text_body: new, response_content_type: "text/plain"})
+        )
+
+      assert diff =~ "shown as a summary instead of a line diff"
+
+      # Still parses as a change, so the staleness checker cannot mistake an
+      # oversized body for "no changes".
+      assert changed_lines(diff) == [
+               "- <previous body: 6000 lines>",
+               "+ <new body: 6000 lines>"
+             ]
+    end
+
+    test "identical oversized bodies report no changes" do
+      body = Enum.map_join(1..6000, "\n", &"line #{&1}")
+      test = build_test(%{response_text_body: body, response_content_type: "text/plain"})
+
+      diff =
+        ResponseDiffer.diff_responses(
+          test,
+          build_exchange(%{response_text_body: body, response_content_type: "text/plain"})
+        )
+
+      assert changed_lines(diff) == []
+
+      summary =
+        ResponseDiffer.generate_summary(
+          test,
+          build_exchange(%{
+            response_text_body: body,
+            response_content_type: "text/plain"
+          })
+        )
+
+      assert summary.total_changes == 0
+    end
+
+    test "an oversized summary counts every line, not a small edit" do
+      old = Enum.map_join(1..6000, "\n", &"old #{&1}")
+      new = Enum.map_join(1..6001, "\n", &"new #{&1}")
+
+      summary =
+        ResponseDiffer.generate_summary(
+          build_test(%{response_text_body: old, response_content_type: "text/plain"}),
+          build_exchange(%{response_text_body: new, response_content_type: "text/plain"})
+        )
+
+      assert summary.fields_removed == 6000
+      assert summary.fields_added == 6001
+    end
+  end
+
+  defp changed_lines(diff) do
+    diff
+    |> String.split("\n")
+    |> Enum.filter(&(String.starts_with?(&1, "+ ") or String.starts_with?(&1, "- ")))
+  end
+
   describe "generate_diff/2" do
     test "detects status code changes" do
       test = build_test(%{status_code: 200})

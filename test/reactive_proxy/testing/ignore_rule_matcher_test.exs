@@ -304,6 +304,148 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcherTest do
     end
   end
 
+  describe "strip_whitespace_only_changes/1" do
+    test "collapses an indentation-only pair into a context line" do
+      diff = "  <root>\n-   <name>Ada</name>\n+     <name>Ada</name>\n  </root>"
+
+      assert IgnoreRuleMatcher.strip_whitespace_only_changes(diff) ==
+               "  <root>\n      <name>Ada</name>\n  </root>"
+    end
+
+    test "collapses internal spacing and trailing whitespace differences" do
+      diff = "- <a foo=\"1\"  bar=\"2\" />\n+ <a foo=\"1\" bar=\"2\" />\t"
+
+      assert IgnoreRuleMatcher.strip_whitespace_only_changes(diff) ==
+               "  <a foo=\"1\" bar=\"2\" />\t"
+    end
+
+    test "keeps pairs whose non-whitespace characters differ" do
+      diff = "- <name>Ada</name>\n+   <name>Grace</name>"
+
+      assert IgnoreRuleMatcher.strip_whitespace_only_changes(diff) == diff
+    end
+
+    test "keeps a real change that follows a whitespace-only pair" do
+      diff = "-   <a>1</a>\n+ <a>1</a>\n- <b>2</b>\n+ <b>3</b>"
+
+      assert IgnoreRuleMatcher.strip_whitespace_only_changes(diff) ==
+               "  <a>1</a>\n- <b>2</b>\n+ <b>3</b>"
+    end
+
+    test "drops lone blank added and removed lines" do
+      diff = "  <root>\n+ \n  <a>1</a>\n- \t\n  </root>"
+
+      assert IgnoreRuleMatcher.strip_whitespace_only_changes(diff) ==
+               "  <root>\n  <a>1</a>\n  </root>"
+    end
+
+    test "leaves a diff without whitespace-only changes untouched" do
+      diff = "  keep\n- gone\n+ new"
+
+      assert IgnoreRuleMatcher.strip_whitespace_only_changes(diff) == diff
+    end
+
+    test "pairs across grouped removal/insertion runs" do
+      # The Myers differ emits every removal of a change block before its
+      # insertions, so the two sides are not adjacent line by line.
+      diff = "-   <a>1</a>\n-   <b>2</b>\n+ <a>1</a>\n+ <b>2</b>"
+
+      assert IgnoreRuleMatcher.strip_whitespace_only_changes(diff) ==
+               "  <a>1</a>\n  <b>2</b>"
+    end
+
+    test "keeps the real change inside a grouped run and collapses the rest" do
+      diff = "-   <a>1</a>\n-   <b>2</b>\n+ <a>1</a>\n+ <b>3</b>"
+
+      assert IgnoreRuleMatcher.strip_whitespace_only_changes(diff) ==
+               "  <a>1</a>\n-   <b>2</b>\n+ <b>3</b>"
+    end
+
+    test "keeps unpaired removals when a run has more removals than insertions" do
+      diff = "-   <a>1</a>\n-   <b>2</b>\n+ <a>1</a>"
+
+      assert IgnoreRuleMatcher.strip_whitespace_only_changes(diff) ==
+               "  <a>1</a>\n-   <b>2</b>"
+    end
+  end
+
+  describe "body_diff_ignored?/2 with ignore_whitespace" do
+    test "returns true when every body change is whitespace-only" do
+      rules = %{"body" => %{"ignore_whitespace" => true}}
+
+      diff_result = %{
+        response_diff: "  <root>\n-   <name>Ada</name>\n+       <name>Ada</name>\n  </root>",
+        diff_summary: %{
+          content_type: "xml",
+          fields_added: 1,
+          fields_removed: 1,
+          fields_changed: 0,
+          size_change_bytes: 4
+        }
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "returns false for the same diff when the rule is not enabled" do
+      rules = %{"body" => %{}}
+
+      diff_result = %{
+        response_diff: "  <root>\n-   <name>Ada</name>\n+       <name>Ada</name>\n  </root>",
+        diff_summary: %{
+          content_type: "xml",
+          fields_added: 1,
+          fields_removed: 1,
+          fields_changed: 0,
+          size_change_bytes: 4
+        }
+      }
+
+      refute IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "returns false when a real change accompanies the whitespace changes" do
+      rules = %{"body" => %{"ignore_whitespace" => true}}
+
+      diff_result = %{
+        response_diff:
+          "-   <name>Ada</name>\n+ <name>Ada</name>\n- <age>36</age>\n+ <age>37</age>",
+        diff_summary: %{
+          content_type: "xml",
+          fields_added: 2,
+          fields_removed: 2,
+          fields_changed: 0,
+          size_change_bytes: 0
+        }
+      }
+
+      refute IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "combines with ignored text line patterns for the remaining changes" do
+      rules = %{
+        "body" => %{
+          "ignore_whitespace" => true,
+          "ignored_text_line_patterns" => [%{"regex" => "^Disallow: "}]
+        }
+      }
+
+      diff_result = %{
+        response_diff:
+          "  User-agent: *\n-   Allow: /\n+ Allow: /\n- Disallow: /a\n+ Disallow: /b",
+        diff_summary: %{
+          content_type: "text",
+          fields_added: 2,
+          fields_removed: 2,
+          fields_changed: 0,
+          size_change_bytes: 0
+        }
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+  end
+
   describe "headers_diff_ignored?/2" do
     test "returns true when no header changes exist" do
       rules = %{"headers" => %{}}
@@ -523,6 +665,14 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcherTest do
       assert result["body"]["ignore_array_length_changes"] == true
     end
 
+    test "adds body ignore_whitespace rule" do
+      test = %{ignored_diff_patterns: %{}}
+
+      result = IgnoreRuleMatcher.add_ignore_rule(test, "body", %{"ignore_whitespace" => true})
+
+      assert result["body"]["ignore_whitespace"] == true
+    end
+
     test "adds header ignore rule by name" do
       test = %{ignored_diff_patterns: %{}}
 
@@ -621,6 +771,13 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcherTest do
       result = IgnoreRuleMatcher.remove_ignore_rule(test, "body", "ignore_array_length_changes")
 
       assert result["body"]["ignore_array_length_changes"] == false
+    end
+
+    test "removes body ignore_whitespace" do
+      test = %{ignored_diff_patterns: %{"body" => %{"ignore_whitespace" => true}}}
+      result = IgnoreRuleMatcher.remove_ignore_rule(test, "body", "ignore_whitespace")
+
+      assert result["body"]["ignore_whitespace"] == false
     end
 
     test "removes body field pattern by path" do
@@ -1183,6 +1340,16 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcherTest do
 
       assert "root.a" in xml_paths and "root.b" in xml_paths
       assert "^a=" in text_keys and "^b=" in text_keys and 3 in text_keys
+    end
+
+    test "merges tenant-level ignore_whitespace into test rules" do
+      test = %{ignored_diff_patterns: %{"body" => %{"ignore_value_changes" => true}}}
+      tenant = %{ignored_diff_patterns: %{"body" => %{"ignore_whitespace" => true}}}
+
+      merged = IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
+
+      assert merged["body"]["ignore_whitespace"] == true
+      assert merged["body"]["ignore_value_changes"] == true
     end
   end
 end
