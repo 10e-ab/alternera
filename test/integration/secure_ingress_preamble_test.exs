@@ -592,6 +592,51 @@ defmodule ReactiveProxy.Integration.SecureIngressPreambleTest do
     end
   end
 
+  describe ":secure_relay licensing gates the rpsr/1 token" do
+    test "the token is offered when the relay is licensed", ctx do
+      put_boot_feature(:secure_relay, true)
+
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["rpsr/1", "http/1.1"])
+
+      assert {:ok, "rpsr/1"} = :ssl.negotiated_protocol(sock)
+      :ssl.close(sock)
+    end
+
+    test "an unlicensed install falls the relay back to http/1.1, not to a channel", ctx do
+      put_boot_feature(:secure_relay, false)
+
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["rpsr/1", "http/1.1"])
+
+      assert {:ok, "http/1.1"} = :ssl.negotiated_protocol(sock),
+             "withholding rpsr/1 must degrade to ordinary proxying, not break the TLS leg — " <>
+               "secure ingress itself is free"
+
+      # And the degraded connection is a plain 029 one: no channel identity,
+      # so the :all user's password comes per request.
+      resp =
+        request!(
+          sock,
+          absolute_get(
+            ctx.upstream.port,
+            "/unlicensed-relay-fallback",
+            [basic_auth_header(ctx.proxy_user.username, ctx.password)]
+          )
+        )
+
+      assert String.starts_with?(resp, "HTTP/1.1 200")
+      :ssl.close(sock)
+    end
+
+    test "a relay that speaks only rpsr/1 is refused at ALPN negotiation", ctx do
+      put_boot_feature(:secure_relay, false)
+
+      assert {:error, {:tls_alert, {:no_application_protocol, _}}} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["rpsr/1"])
+    end
+  end
+
   describe "limiter gate and transport classification (review findings 1+2)" do
     test "a blocked IP is refused before credential evaluation and not re-counted", ctx do
       for _ <- 1..12, do: AuthRateLimiter.record_failure("127.0.0.1")

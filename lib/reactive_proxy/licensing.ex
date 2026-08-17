@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Licensing do
     variables
     reverse_proxy
     secure_ingress
+    secure_relay
     version_history
     auth_profiles
     advanced_retention
@@ -44,8 +45,16 @@ defmodule ReactiveProxy.Licensing do
   # they can be re-gated later by simply removing them from this list. Absent an
   # explicit `config :reactive_proxy, :features` override, they are always on
   # (their fallback is `true` instead of `pro?()`).
+  #
+  # `secure_ingress` (TLS + client-certificate auth on the proxy port) is free
+  # deliberately: paywalling it would push unlicensed installs into sending
+  # `Proxy-Authorization` passwords in cleartext. The companion relay that
+  # rides the same TLS leg is licensed separately as `secure_relay` — that is
+  # the fleet-scale capability, and it is gated where the relay is named (the
+  # `rpsr/1` ALPN token, `Proxy.SecureIngress`), not on the transport.
   @free_features ~w(
     test_staleness
+    secure_ingress
   )a
 
   @doc """

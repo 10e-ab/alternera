@@ -34,6 +34,9 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   """
 
   require Logger
+  # Record macros for SAN extraction — the shared module exposes the OTP
+  # records and leaves reading them to each caller's policy code.
+  require ReactiveProxy.SSL.X509
 
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Proxy.Authenticator
@@ -71,6 +74,17 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   @http_method_first_bytes [?G, ?P, ?D, ?H, ?O, ?C, ?T]
   @default_connect_port 443
   @expiry_warning_days 30
+  # subjectAltName
+  @san_oid {2, 5, 29, 17}
+  # Names that only ever resolve on the box itself, so a certificate claiming
+  # nothing else is unusable to a remote client.
+  @loopback_names ~w(localhost 127.0.0.1 ::1 ip6-localhost)
+  # Both SAN warnings end here: the generated certificate is created once and
+  # never regenerated, so changing the env var alone fixes nothing.
+  @san_remedy "The generated certificate is never re-issued automatically — " <>
+                "either supply SECURE_INGRESS_CERTFILE/KEYFILE (they always win), or " <>
+                "deactivate the active SSL.EndpointCertificate row and restart to have " <>
+                "a fresh one generated."
 
   ## ── config ─────────────────────────────────────────────────────────
 
@@ -168,6 +182,14 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   regardless.
   """
   def log_boot_status do
+    log_endpoint_status()
+    log_relay_licence_status()
+    log_plaintext_policy()
+
+    :ok
+  end
+
+  defp log_endpoint_status do
     cond do
       not Licensing.feature_enabled_at_boot?(:secure_ingress) ->
         Logger.info("[SecureIngress] :secure_ingress not licensed — TLS on the proxy port is off")
@@ -192,6 +214,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         case validate_cert_files(cert_paths()) do
           :ok ->
             log_endpoint_expiry(cert_paths().certfile)
+            if configured_cert_paths() == nil, do: log_san_coverage(cert_paths().certfile)
 
             Logger.info(
               "[SecureIngress] TLS enabled on the proxy port " <>
@@ -205,14 +228,25 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
             )
         end
     end
+  end
 
+  defp log_relay_licence_status do
+    if Licensing.feature_enabled_at_boot?(:secure_ingress) and
+         not Licensing.feature_enabled_at_boot?(:secure_relay) do
+      Logger.info(
+        "[SecureIngress] :secure_relay not licensed — the rpsr/1 channel-auth token is not " <>
+          "offered; a companion relay still connects over http/1.1 but loses channel auth " <>
+          "and real-client attribution"
+      )
+    end
+  end
+
+  defp log_plaintext_policy do
     if plaintext_policy() == :deny do
       Logger.info(
         "[SecureIngress] plaintext ingress policy: DENY — unencrypted proxy connections will be refused"
       )
     end
-
-    :ok
   end
 
   ## ── TLS accept (contract §2) ───────────────────────────────────────
@@ -387,7 +421,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       # preamble. Server-preference selection means adding it FIRST changes
       # the outcome only for clients that offer it themselves — every
       # existing client keeps negotiating http/1.1 (or nothing).
-      alpn_preferred_protocols: ["rpsr/1", "http/1.1"],
+      alpn_preferred_protocols: alpn_offer(),
       mode: :binary,
       active: false,
       packet: :raw,
@@ -436,6 +470,23 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
         :gen_tcp.close(socket)
         {:error, :handshake_failed}
+    end
+  end
+
+  # The channel-auth relay is licensed separately (`:secure_relay`) from the
+  # TLS ingress it rides on (`:secure_ingress`, free). Withholding the token
+  # IS the gate, and ALPN is the right layer for it: a relay that offers only
+  # rpsr/1 gets a `no_application_protocol` alert — a refusal that names the
+  # thing it refused — while one that also offers http/1.1 simply falls back
+  # to ordinary per-request auth with no channel identity.
+  #
+  # Boot snapshot, like every other gate on this path: a license flip must
+  # not change what a half-open handshake negotiated.
+  defp alpn_offer do
+    if Licensing.feature_enabled_at_boot?(:secure_relay) do
+      ["rpsr/1", "http/1.1"]
+    else
+      ["http/1.1"]
     end
   end
 
@@ -504,11 +555,40 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
     case protocol do
       "rpsr/1" ->
-        channel_auth_rpsr(accept, client_ip)
+        # Unreachable while alpn_offer/0 withholds the token — negotiation
+        # can only select what we offered. Kept as the enforcement point of
+        # record: the preamble grants a connection-wide identity, so it must
+        # be impossible for a future ALPN change to open that path without
+        # the licence coming along.
+        if Licensing.feature_enabled_at_boot?(:secure_relay) do
+          channel_auth_rpsr(accept, client_ip)
+        else
+          refuse_unlicensed_relay(accept, client_ip)
+        end
 
       _ ->
         {:ok, Map.put(accept, :buffered, "")}
     end
+  end
+
+  # Zero bytes written, same as every other relay-channel refusal (D6): the
+  # peer forwards whatever we send to a client speaking some other protocol.
+  # Not an auth failure — the credential was never read — so the rate limiter
+  # stays out of it; this is a licensing misconfiguration and reads as one.
+  defp refuse_unlicensed_relay(%{ssl_socket: ssl_socket}, client_ip) do
+    Logger.warning(
+      "[SecureIngress] refusing rpsr/1 channel from #{client_ip}: " <>
+        ":secure_relay is not licensed on this installation"
+    )
+
+    :telemetry.execute(
+      [:reactive_proxy, :secure_ingress, :preamble],
+      %{count: 1},
+      %{result: :refused, reason: :relay_not_licensed}
+    )
+
+    :ssl.close(ssl_socket)
+    {:error, {:preamble_refused, :relay_not_licensed}}
   end
 
   @doc """
@@ -1860,4 +1940,136 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         )
     end
   end
+
+  ## ── generated-certificate SAN coverage ─────────────────────────────
+
+  # Only ever called for the IN-APP GENERATED certificate. It is generated
+  # exactly once — `ensure_provisioned/1` no-ops while an active row exists —
+  # so a `SECURE_INGRESS_HOSTNAMES` set after that first boot never reaches
+  # the certificate. The symptom is a client-side hostname-verification
+  # failure against a certificate the operator has correctly pinned, which is
+  # a miserable way to learn that the SANs are stale. Say it here instead.
+  #
+  # Silent when the certificate cannot be parsed: this is an advisory, and a
+  # decode failure already warns from the expiry check above.
+  # The `rescue` is the invariant, not belt-and-braces: this runs inside the
+  # listener's `init/1`, where a raise means the proxy's front door never
+  # binds. Nothing about an advisory log line is worth that, so any surprise
+  # in the certificate or the configuration degrades to "no advisory".
+  defp log_san_coverage(certfile) do
+    case generated_dns_names(certfile) do
+      [] -> :ok
+      dns_names -> warn_on_san_gap(dns_names)
+    end
+  rescue
+    error ->
+      Logger.warning(
+        "[SecureIngress] could not check the generated endpoint certificate's SAN coverage: " <>
+          "#{Exception.message(error)} — no hostname advisory will be issued"
+      )
+  end
+
+  defp warn_on_san_gap(dns_names) do
+    case Enum.reject(configured_hostnames(), &(&1 in dns_names)) do
+      [] ->
+        warn_if_loopback_only(dns_names)
+
+      missing ->
+        Logger.warning(
+          "[SecureIngress] SECURE_INGRESS_HOSTNAMES lists #{Enum.join(missing, ", ")}, which " <>
+            "the active generated endpoint certificate does not cover (it has: " <>
+            "#{Enum.join(dns_names, ", ")}) — clients reaching the proxy by those names will " <>
+            "fail hostname verification. #{@san_remedy}"
+        )
+    end
+  end
+
+  # No hostnames configured and the certificate only claims loopback, while
+  # the installation is plainly reachable elsewhere: the operator never set
+  # SECURE_INGRESS_HOSTNAMES and the default `localhost` cert is useless to
+  # every remote client. The web host is the best available evidence of "not
+  # a laptop" — it is read as a plain app-env key, and in a release
+  # runtime.exs has already folded PHX_HOST into it.
+  defp warn_if_loopback_only(dns_names) do
+    web_host = web_host()
+
+    if Enum.all?(dns_names, &loopback_name?/1) and not loopback_name?(web_host) do
+      Logger.warning(
+        "[SecureIngress] the generated endpoint certificate only covers " <>
+          "#{Enum.join(dns_names, ", ")}, but this installation is served at #{web_host} — " <>
+          "remote clients cannot verify it. Set SECURE_INGRESS_HOSTNAMES to the name(s) " <>
+          "clients use to reach the proxy. #{@san_remedy}"
+      )
+    end
+  end
+
+  # Same predicate as `EndpointCertificateProvisioner.normalize_hostnames/1`.
+  # The two must agree on what counts as a configured hostname or this check
+  # reports names the generator dropped. They agree today by luck rather than
+  # design — the provisioner only filters when hostnames arrive as explicit
+  # opts, and the boot path (`ensure_provisioned/0`) passes the config list
+  # through raw — so match the stricter of its two behaviours.
+  defp configured_hostnames do
+    case Keyword.get(config(), :hostnames, []) do
+      list when is_list(list) -> Enum.filter(list, &usable_hostname?/1)
+      _other -> []
+    end
+  end
+
+  defp usable_hostname?(name), do: is_binary(name) and String.trim(name) != ""
+
+  # Shape-guarded rather than trusting the endpoint config: an unexpected
+  # shape yields "localhost", which reads as a local installation and simply
+  # keeps the advisory quiet. Silence on bad evidence beats a false alarm.
+  defp web_host do
+    with cfg when is_list(cfg) <-
+           Application.get_env(:reactive_proxy, ReactiveProxyWeb.Endpoint, []),
+         url when is_list(url) <- Keyword.get(cfg, :url, []),
+         host when is_binary(host) <- Keyword.get(url, :host, "localhost") do
+      host
+    else
+      _other -> "localhost"
+    end
+  end
+
+  defp loopback_name?(name) when is_binary(name), do: name in @loopback_names
+  defp loopback_name?(_other), do: false
+
+  # The subjectAltName of an OTP-decoded certificate is already a general-name
+  # list, so there is no inner DER to unwrap. dNSName only: the provisioner
+  # encodes every configured hostname as one.
+  defp generated_dns_names(certfile) do
+    with {:ok, pem} <- File.read(certfile),
+         [der | _] <- cert_entries(pem),
+         {:ok, otp_cert} <-
+           UpstreamClientCertificateValidation.decode_otp_certificate(der) do
+      otp_cert
+      |> X509.otp_certificate(:tbsCertificate)
+      |> X509.otp_tbs_certificate(:extensions)
+      |> dns_names_from_extensions()
+    else
+      _other -> []
+    end
+  rescue
+    _ -> []
+  end
+
+  defp dns_names_from_extensions(extensions) when is_list(extensions) do
+    extensions
+    |> Enum.find(&(X509.extension(&1, :extnID) == @san_oid))
+    |> case do
+      nil ->
+        []
+
+      ext ->
+        ext
+        |> X509.extension(:extnValue)
+        |> Enum.flat_map(fn
+          {:dNSName, name} -> [to_string(name)]
+          _other -> []
+        end)
+    end
+  end
+
+  defp dns_names_from_extensions(_other), do: []
 end

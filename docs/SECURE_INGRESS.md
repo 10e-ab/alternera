@@ -10,12 +10,49 @@ to) proxy credentials.
 Phase 1 of a two-phase plan: phase 2 (a local companion agent that speaks
 this protocol) is not started.
 
+## Licensing
+
+Two flags, deliberately split:
+
+| Feature | Tier | Covers |
+| --- | --- | --- |
+| `:secure_ingress` | **free** | TLS on the proxy port, the endpoint certificate (operator-provided or in-app generated), and client-certificate authentication — registering, generating, and authenticating with access certificates |
+| `:secure_relay` | licensed | the companion relay's `rpsr/1` channel auth: connection-wide identity from a preamble, real-client attribution, and per-connection auth for inner protocols that cannot carry a header (h2c, raw tunnels) |
+
+Encrypting the hop to the proxy is hygiene, so it is free: paywalling it
+would only push installs into sending `Proxy-Authorization` passwords in
+cleartext. The relay is a separate deployable component with fleet-scale
+reach, and that is what the licence buys.
+
+The gate is the **ALPN token**, in `Proxy.SecureIngress`: an unlicensed
+installation does not offer `rpsr/1`.
+
+What an unlicensed install does to a real relay is *degrade* it, not break
+it. The companion relay advertises `["rpsr/1", "http/1.1"]`, so it negotiates
+`http/1.1` and keeps relaying bytes exactly as it did before feature 030 —
+and it says so, logging one downgrade warning per streak when channel
+credentials are configured. What it loses is what the licence buys: no
+connection-wide identity (auth reverts to per-request `Proxy-Authorization`,
+which h2c and raw tunnels cannot carry, so `auth_match: :all` users are
+refused there) and no real-client attribution (connections are recorded
+against the relay's own address). A client that offers *only* `rpsr/1` gets a
+`no_application_protocol` TLS alert.
+
+Both flags are read from the boot snapshot (`feature_enabled_at_boot?/1`), so
+a licence change takes effect on restart; the boot logs name which side is
+active.
+
 ## Enabling TLS on the proxy port
 
 TLS is off until all three hold:
 
-1. The `:secure_ingress` licensing feature is enabled (start dev servers with
-   `PRO=True`).
+1. The `:secure_ingress` licensing feature is enabled. **It is free** — on by
+   default on every installation, licensed or not, so no install is ever
+   pushed into sending proxy credentials in cleartext. (Client-certificate
+   auth is part of this and equally free; the separately licensed piece is
+   the companion relay — see [Licensing](#licensing) below.) An operator can
+   still force it off with
+   `config :reactive_proxy, :features, %{secure_ingress: false}`.
 2. An **endpoint certificate** exists. Two sources, in priority order:
 
    - **Operator-provisioned** (the real-CA / production path):
@@ -40,6 +77,18 @@ TLS is off until all three hold:
      Download the public PEM for pinning from
      `GET /api/certificates/endpoint/download` (authenticated). Boot logs
      name which source is active.
+
+     ⚠️ **Set `SECURE_INGRESS_HOSTNAMES` before the first boot.** The
+     certificate is generated exactly once — provisioning no-ops while an
+     active row exists — so setting the variable afterwards never reaches
+     it, and clients that correctly pin the certificate then fail *hostname*
+     verification against SANs that only say `localhost`. Boot warns when it
+     sees this: either the configured hostnames are missing from the active
+     certificate, or the certificate is loopback-only while the installation
+     is served at a real host. To recover, supply
+     `SECURE_INGRESS_CERTFILE`/`KEYFILE` (they always win), or deactivate the
+     active `SSL.EndpointCertificate` row and restart to have a fresh one
+     generated.
 
    A self-signed certificate works either way; clients pin it (curl:
    `--proxy-cacert`). The listener logs one loud error at boot if configured
@@ -187,12 +236,16 @@ curl -x https://proxy.example:8888 --proxy-cacert endpoint.cert.pem \
 ```
 
 The TLS leg's ALPN offers `rpsr/1` (the companion relay's channel-auth
-protocol, next section) and `http/1.1` — never h2. Ordinary clients negotiate
-HTTP/1.1 exactly as before. The upstream scheme follows the **request**, not
-the socket: absolute-form `http://` through the TLS leg dials the upstream
-with plain HTTP.
+protocol, next section — only when `:secure_relay` is licensed) and
+`http/1.1` — never h2. Ordinary clients negotiate HTTP/1.1 exactly as before.
+The upstream scheme follows the **request**, not the socket: absolute-form
+`http://` through the TLS leg dials the upstream with plain HTTP.
 
 ## Channel auth for the companion relay (rpsr/1)
+
+> Requires the `:secure_relay` licence (see [Licensing](#licensing)). Without
+> it the ingress never offers the `rpsr/1` token, and everything below is
+> inert — the TLS leg itself keeps working.
 
 The companion relay (`reactive-proxy-secure-relay`) authenticates its
 connections on the **channel** rather than inside the relayed bytes. When

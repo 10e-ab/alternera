@@ -128,6 +128,34 @@ defmodule ReactiveProxy.LicensingTest do
       end
     end
 
+    test "secure ingress is free but the companion relay is licensed" do
+      original_pro = Application.get_env(:reactive_proxy, :pro)
+      original_features = Application.get_env(:reactive_proxy, :features)
+
+      try do
+        Application.put_env(:reactive_proxy, :pro, false)
+        Application.delete_env(:reactive_proxy, :features)
+
+        # TLS + client-cert auth on the proxy port: free, so an unlicensed
+        # install is never pushed into cleartext proxy credentials.
+        assert Licensing.feature_enabled?(:secure_ingress)
+
+        # The companion relay riding that same TLS leg is the licensed part.
+        refute Licensing.feature_enabled?(:secure_relay)
+
+        Application.put_env(:reactive_proxy, :pro, true)
+        assert Licensing.feature_enabled?(:secure_relay)
+      after
+        if is_nil(original_pro),
+          do: Application.delete_env(:reactive_proxy, :pro),
+          else: Application.put_env(:reactive_proxy, :pro, original_pro)
+
+        if is_nil(original_features),
+          do: Application.delete_env(:reactive_proxy, :features),
+          else: Application.put_env(:reactive_proxy, :features, original_features)
+      end
+    end
+
     test "raises ArgumentError for unknown features" do
       assert_raise ArgumentError, ~r/Unknown feature: :invalid_feature_name/, fn ->
         Licensing.feature_enabled?(:invalid_feature_name)
