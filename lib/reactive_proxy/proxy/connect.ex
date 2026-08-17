@@ -1902,8 +1902,17 @@ defmodule ReactiveProxy.Proxy.Connect do
          should_record_based_on_rate_limit(tenant_id) do
       url = "https://#{host}:#{port}"
       connect_duration = System.monotonic_time(:microsecond) - Map.fetch!(ctx, :connect_start)
-      # Normalize headers to lowercase for consistency with other exchange recordings
-      normalized_request_data = downcase_request_headers(request_data)
+      # Normalize headers to lowercase for consistency with other exchange
+      # recordings, then drop the client's proxy credentials: this row is
+      # persisted and rendered in the monitor, and header redaction is
+      # opt-in per tenant, so a tenant that never enabled it would otherwise
+      # keep base64 proxy passwords at rest. Every forwarding path already
+      # strips these before the bytes leave the proxy; recording is the one
+      # place they could still land.
+      normalized_request_data =
+        request_data
+        |> downcase_request_headers()
+        |> strip_proxy_credentials()
 
       prepared_request =
         HttpExchangeRecorder.broadcast_request(
@@ -1945,6 +1954,27 @@ defmodule ReactiveProxy.Proxy.Connect do
   end
 
   defp downcase_request_headers(request_data), do: request_data
+
+  # Runs AFTER downcasing, so the keys are already normalized. Only the
+  # proxy's OWN credential is dropped — `authorization` belongs to the
+  # upstream exchange the user is here to inspect, and is the redactor's
+  # business, not this function's.
+  @recording_credential_headers ~w(proxy-authorization)
+
+  defp strip_proxy_credentials(%{headers: headers} = request_data) when is_map(headers) do
+    %{request_data | headers: Map.drop(headers, @recording_credential_headers)}
+  end
+
+  defp strip_proxy_credentials(%{headers: headers} = request_data) when is_list(headers) do
+    kept =
+      Enum.reject(headers, fn {k, _v} ->
+        String.downcase(to_string(k)) in @recording_credential_headers
+      end)
+
+    %{request_data | headers: kept}
+  end
+
+  defp strip_proxy_credentials(request_data), do: request_data
 
   # Update connection type using connection_id from Logger metadata
   defp update_connection_type(conn_type) do

@@ -117,5 +117,33 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
     test "returns :incomplete when head boundary is not present" do
       assert :incomplete = HttpProxyServer.peek_request_headers("GET / HTTP/1.1\r\nHost: x\r\n")
     end
+
+    test "a version-less request line is refused, not awaited" do
+      assert {:error, :malformed_head} = HttpProxyServer.peek_request_headers("GET /x\r\n")
+    end
+
+    test "an LF-only head is refused rather than held to the head deadline" do
+      # This stack terminates heads on CRLFCRLF only, so no number of extra
+      # bytes can ever make an LF-only head parse. Answering it fast is the
+      # whole point of the malformed-head classification.
+      assert {:error, :malformed_head} =
+               HttpProxyServer.peek_request_headers("GET /x HTTP/1.1\nHost: a\n\n")
+    end
+
+    test "colon-less padding cannot dodge the header-count limit" do
+      # The lenient parse DROPS colon-less lines, so counting surviving
+      # pairs let a head-bomb pad itself under the limit for free.
+      padding = String.duplicate("junk-line-without-a-colon\r\n", 500)
+      data = "GET / HTTP/1.1\r\nHost: x\r\n" <> padding <> "\r\n"
+
+      assert {:error, :too_many_headers} = HttpProxyServer.peek_request_headers(data)
+    end
+
+    test "colon-less lines are still dropped from the parsed headers" do
+      data = "GET / HTTP/1.1\r\nHost: x\r\ngarbage-line\r\nAccept: */*\r\n\r\n"
+
+      assert {:ok, headers} = HttpProxyServer.peek_request_headers(data)
+      assert Map.keys(headers) |> Enum.sort() == ["accept", "host"]
+    end
   end
 end

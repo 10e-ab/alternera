@@ -176,10 +176,25 @@ defmodule ReactiveProxy.Proxy.SecureIngress.Preamble do
 
   defp finalize_client_port(_value, nil), do: {:error, :client_port_without_ip}
 
+  # Digits only. `Integer.parse/1` alone would accept "+54321" and "0080",
+  # neither of which the contract's grammar permits — and this parser is
+  # the cross-repo gate, so quietly admitting them is how two conforming
+  # implementations end up disagreeing about what the protocol is.
   defp finalize_client_port(value, _client_ip) do
-    case Integer.parse(value) do
-      {port, ""} when port in 1..65_535 -> {:ok, port}
-      _ -> {:error, :bad_line}
+    with true <- canonical_port_digits?(value),
+         {port, ""} when port in 1..65_535 <- Integer.parse(value) do
+      {:ok, port}
+    else
+      _ -> {:error, :bad_client_port}
     end
+  end
+
+  defp canonical_port_digits?(""), do: false
+  # "0080" is all digits and parses to 80, but the grammar has no leading
+  # zeros, so accepting it would let two spellings mean the same port.
+  defp canonical_port_digits?(<<?0, _rest::binary-size(1), _::binary>>), do: false
+
+  defp canonical_port_digits?(value) do
+    for(<<c <- value>>, do: c) |> Enum.all?(&(&1 in ?0..?9))
   end
 end

@@ -490,15 +490,40 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   # relay's `rpsr/1` token, the first bytes inside TLS are the channel-auth
   # preamble. Every other negotiation outcome is byte-for-byte the 029
   # contract — no sniffing for preamble-shaped bytes is permitted.
+  # The negotiated protocol is stamped onto `accept` rather than re-read
+  # later: it decides the channel's ALPN recording AND whether the peer is a
+  # relay (which must never be written to — see relay_channel?/1).
   defp authenticate_channel(accept, client_ip) do
-    case :ssl.negotiated_protocol(accept.ssl_socket) do
-      {:ok, "rpsr/1"} ->
+    protocol =
+      case :ssl.negotiated_protocol(accept.ssl_socket) do
+        {:ok, protocol} -> protocol
+        {:error, _} -> nil
+      end
+
+    accept = Map.put(accept, :alpn_protocol, protocol)
+
+    case protocol do
+      "rpsr/1" ->
         channel_auth_rpsr(accept, client_ip)
 
       _ ->
         {:ok, Map.put(accept, :buffered, "")}
     end
   end
+
+  @doc """
+  True when the peer on this TLS leg is the companion relay rather than the
+  end client.
+
+  A relay is a verbatim byte relay: anything the proxy writes is forwarded
+  onward to a client that is speaking some other protocol entirely (h2c
+  preface, TLS ClientHello, …), where an HTTP/1.1 status line can only
+  surface as an opaque framing error. Refusals on such a channel close with
+  zero bytes — the same rule `refuse_preamble/3` follows.
+  """
+  @spec relay_channel?(map()) :: boolean()
+  def relay_channel?(%{alpn_protocol: "rpsr/1"}), do: true
+  def relay_channel?(_accept), do: false
 
   defp channel_auth_rpsr(%{ssl_socket: ssl_socket} = accept, client_ip) do
     # Same deadline discipline as read_connect_head/2: one budget for the
@@ -660,9 +685,19 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   # selected method — :client_cert can never pass (there is no cert), :ip is
   # checked against the OBSERVED peer address (never the asserted one, Q2).
   defp enforce_certless_policy(resolved, client_ip) do
+    unevaluated = unevaluated_methods(resolved.auth_methods)
+
     cond do
       resolved.auth_match == :any ->
         {:ok, channel_auth_info(resolved, client_ip)}
+
+      # FAIL CLOSED on anything this function does not know how to check.
+      # `bearer` is already reserved for Phase 2 (see require_basic_scheme/1),
+      # and a permissive fallthrough would admit an `:all` user on the
+      # password alone the moment that atom becomes selectable — an auth
+      # bypass introduced by widening an enum in another module.
+      unevaluated != [] ->
+        {:error, {:unsupported_auth_method, hd(unevaluated)}}
 
       :client_cert in resolved.auth_methods ->
         {:error, :client_cert_required_by_policy}
@@ -679,6 +714,12 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         {:ok, channel_auth_info(resolved, client_ip)}
     end
   end
+
+  # The methods the `:all` branches above actually evaluate. :password is
+  # evaluated by the credential resolution that precedes this function.
+  @evaluated_auth_methods [:password, :client_cert, :ip]
+
+  defp unevaluated_methods(methods), do: Enum.reject(methods, &(&1 in @evaluated_auth_methods))
 
   # The dispatch-shaped auth_info the streaming codecs expect — mirrors what
   # Authenticator.authenticate/2 produces for a basic-authenticated request,
@@ -735,10 +776,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
       AuthRateLimiter.record_failure(client_ip)
     else
-      Logger.debug(
-        "[SecureIngress] rpsr/1 channel from #{client_ip} refused before credential " <>
-          "evaluation: #{inspect(reason)}"
-      )
+      log_unlimited_refusal(reason, client_ip)
     end
 
     :telemetry.execute(
@@ -751,13 +789,53 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     {:error, {:preamble_refused, refusal_class(reason)}}
   end
 
+  # Exempt from the limiter, but not equally interesting: a relay
+  # misconfiguration needs an operator's attention, a vanished peer does
+  # not.
+  defp log_unlimited_refusal(:missing_channel_credential, client_ip) do
+    Logger.warning(
+      "[SecureIngress] refusing rpsr/1 channel from #{client_ip}: the preamble carried " <>
+        "no credential but the certificate's proxy user requires a password " <>
+        "(auth_match: :all) — enable channel credentials on the relay"
+    )
+  end
+
+  defp log_unlimited_refusal({:unsupported_auth_method, method}, client_ip) do
+    Logger.error(
+      "[SecureIngress] refusing rpsr/1 channel from #{client_ip}: the proxy user's " <>
+        "auth_match: :all policy selects #{inspect(method)}, which the channel-auth " <>
+        "path cannot evaluate — refusing rather than admitting on the password alone"
+    )
+  end
+
+  defp log_unlimited_refusal(reason, client_ip) do
+    Logger.debug(
+      "[SecureIngress] rpsr/1 channel from #{client_ip} refused before credential " <>
+        "evaluation: #{inspect(reason)}"
+    )
+  end
+
   defp refusal_class({:preamble_read, _detail}), do: :preamble_read
+  defp refusal_class({:unsupported_auth_method, _method}), do: :unsupported_auth_method
   defp refusal_class(reason) when is_atom(reason), do: reason
   defp refusal_class(_reason), do: :preamble_error
 
   defp preamble_auth_refusal?({:preamble_read, _detail}), do: false
   defp preamble_auth_refusal?(:preamble_timeout), do: false
   defp preamble_auth_refusal?(:rate_limited), do: false
+  # A preamble that carried NO credential presented nothing to be wrong
+  # about: it is a relay CONFIGURATION fault (channel credentials switched
+  # off against a user whose policy owes a password), and it repeats on
+  # every single connection. Counting it would drive the relay's shared
+  # source IP into a block within seconds, and `gate_credential_evaluation/2`
+  # would then refuse the credential-bearing channels of every OTHER user
+  # behind that relay — the blackhole that gate exists to avoid, entered
+  # through the back door. Loud warning, no limiter.
+  defp preamble_auth_refusal?(:missing_channel_credential), do: false
+  # Same shape of fault: the credential may be perfectly valid, but this
+  # node cannot evaluate the user's policy. Refuse, shout, do not punish
+  # the relay's address for it.
+  defp preamble_auth_refusal?({:unsupported_auth_method, _method}), do: false
   defp preamble_auth_refusal?(_reason), do: true
 
   @doc """

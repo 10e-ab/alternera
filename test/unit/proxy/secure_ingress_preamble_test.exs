@@ -163,6 +163,24 @@ defmodule ReactiveProxy.Proxy.SecureIngress.PreambleTest do
     test "an auth field without a scheme/value split is an error" do
       assert {:error, _reason} = Preamble.parse("RPSR/1\r\nauth: justonetoken\r\n\r\n")
     end
+
+    test "a non-canonical client-port is an error (contract §2 grammar is digits-only)" do
+      # `Integer.parse/1` alone accepts both of these. This parser is the
+      # cross-repo gate, so admitting forms the grammar forbids is how two
+      # conforming implementations end up disagreeing.
+      for port <- ["+54321", "0080", "04", "4e3", "-1", "443x"] do
+        assert {:error, _reason} =
+                 Preamble.parse("RPSR/1\r\nclient-ip: 10.0.0.1\r\nclient-port: #{port}\r\n\r\n"),
+               "expected #{inspect(port)} to be refused"
+      end
+    end
+
+    test "a canonical client-port still parses" do
+      assert {:ok, fields, ""} =
+               Preamble.parse("RPSR/1\r\nclient-ip: 10.0.0.1\r\nclient-port: 443\r\n\r\n")
+
+      assert fields.client_port == 443
+    end
   end
 
   describe "absent auth is the caller's policy, not the parser's (D5)" do

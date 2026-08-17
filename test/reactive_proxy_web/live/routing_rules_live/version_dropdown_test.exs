@@ -41,11 +41,35 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.VersionDropdownTest do
     assert has_element?(view, "#version-select option", "Version 2")
   end
 
+  test "a named version shows its name beside the number", %{conn: conn, tenant: tenant} do
+    # Names come from one query over (version, metadata) — never from a
+    # per-option row fetch, which would drag each version's BEAM bytecode
+    # out of the database just to print a label.
+    :ok =
+      Storage.store_bytecode(tenant.id, 1, :SomeModule, <<1, 2, 3>>, nil, %{
+        "compiler_options" => %{"version_name" => "golden-baseline"}
+      })
+
+    {:ok, _status} = Storage.record_successful_compilation(tenant.id, 1, 1_000)
+
+    {:ok, view, _html} = live(conn, "/routing-rules")
+
+    assert has_element?(view, "#version-select option", "Version 1 - golden-baseline")
+  end
+
+  test "an unnamed version renders without a dangling separator", %{conn: conn, tenant: tenant} do
+    :ok = Storage.store_bytecode(tenant.id, 1, :SomeModule, <<1, 2, 3>>, nil, %{})
+    {:ok, _status} = Storage.record_successful_compilation(tenant.id, 1, 1_000)
+
+    {:ok, view, _html} = live(conn, "/routing-rules")
+
+    assert has_element?(view, "#version-select option", "Version 1")
+    refute has_element?(view, "#version-select option", "Version 1 -")
+  end
+
   describe "the dropdown is capped" do
-    # Compiled versions are never pruned — the System Test tenant carries 8,040.
-    # Every rendered <option> resolves its name through a full
-    # `Storage.get_module/2` row fetch, so an uncapped list cost ~1.2 ms per
-    # version per render (~9.6 s) on top of an 8,040-element DOM.
+    # Compiled versions are never pruned — the System Test tenant carries
+    # 8,040 — and an uncapped list froze the browser on the DOM alone.
 
     test "only the newest 100 versions are offered", %{conn: conn, tenant: tenant} do
       for version <- 1..120 do

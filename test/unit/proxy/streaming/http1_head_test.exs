@@ -1,0 +1,65 @@
+defmodule ReactiveProxy.Proxy.Streaming.Http1HeadTest do
+  @moduledoc """
+  The head grammar is shared so that the auth peek and the serving path can
+  never disagree about which bytes are servable. These tests pin the
+  grammar itself; the two callers' own suites pin that they use it.
+  """
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Proxy.Streaming.Http1Head
+
+  describe "malformed_first_line?/1" do
+    test "a complete, versioned request line is fine" do
+      refute Http1Head.malformed_first_line?("GET /x HTTP/1.1\r\nHost: a\r\n\r\n")
+    end
+
+    test "an incomplete first line is awaited, not condemned" do
+      refute Http1Head.malformed_first_line?("GET /x HTTP/1")
+      refute Http1Head.malformed_first_line?("")
+    end
+
+    test "a version-less request line can never parse" do
+      # :erlang.decode_packet accepts this as HTTP/0.9 and then waits for
+      # headers the client will never send.
+      assert Http1Head.malformed_first_line?("GET /x\r\n")
+    end
+
+    test "a bare-LF line terminator can never parse" do
+      # Head reading splits on CRLFCRLF everywhere in this stack, so an
+      # LF-only head never completes no matter how many bytes arrive.
+      assert Http1Head.malformed_first_line?("GET /x HTTP/1.1\nHost: a\n\n")
+    end
+
+    test "a leading LF is malformed" do
+      assert Http1Head.malformed_first_line?("\nGET /x HTTP/1.1\r\n")
+    end
+
+    test "a lone CR without an LF is still incomplete" do
+      refute Http1Head.malformed_first_line?("GET /x HTTP/1.1\r")
+    end
+  end
+
+  describe "parse_headers/1" do
+    test "downcases keys and trims values" do
+      assert Http1Head.parse_headers("Host:  x.example \r\nPROXY-Authorization: Basic zz") ==
+               [{"host", "x.example"}, {"proxy-authorization", "Basic zz"}]
+    end
+
+    test "drops lines without a colon rather than failing" do
+      assert Http1Head.parse_headers("Host: x\r\ngarbage\r\nAccept: */*") ==
+               [{"host", "x"}, {"accept", "*/*"}]
+    end
+
+    test "keeps colons inside the value" do
+      assert Http1Head.parse_headers("Host: x.example:8443") == [{"host", "x.example:8443"}]
+    end
+  end
+
+  describe "http_versioned_request_line?/1" do
+    test "requires the version token" do
+      assert Http1Head.http_versioned_request_line?("GET /x HTTP/1.1")
+      refute Http1Head.http_versioned_request_line?("GET /x")
+      refute Http1Head.http_versioned_request_line?("GET")
+    end
+  end
+end
