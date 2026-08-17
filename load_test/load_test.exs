@@ -402,14 +402,16 @@ end
 # Identity-mode startup (FR-051/FR-054):
 #   :ip    — verify the 127.0.0.4 loopback alias exists (source-IP identity)
 #   :basic — no source binding at all; mint basic-auth credentials via the
-#            test-mode API instead (h2c has no credential path, so http2c is
-#            skipped in this mode)
+#            test-mode API instead (direct h2c carries them in its first
+#            HEADERS frame per 029 §8 — no protocol is skipped)
 #   :cert  — no source binding either; generate a keypair and register the
 #            public certificate as this run's proxy identity (029)
 #   :none  — nothing to set up: no binding, no credentials, no registration.
-#            Something in front of the proxy authenticates for us (the
-#            companion tunnel's client certificate), so even h2c is fine —
-#            the identity does not ride on the inner protocol.
+#            Something in front of the proxy authenticates for us — the
+#            companion relay's client certificate and/or its rpsr/1 channel
+#            credential (030), delivered before the first relayed byte — so
+#            even h2c is fine: the identity does not ride on the inner
+#            protocol at all.
 case LoadTest.Setup.auth_mode() do
   :ip ->
     # Check if load test IP interface is configured (can we bind to 127.0.0.4?)
@@ -460,22 +462,11 @@ case LoadTest.Setup.auth_mode() do
     LoadTest.Setup.provision!()
 
   :basic ->
-    # h2c prior-knowledge to the proxy has no credential path (no CONNECT, no
-    # per-request proxy-authorization is read) — protocols that reach the
-    # h2c-to-proxy client leg cannot authenticate with minted credentials.
-    h2c_to_proxy? = protocol == :http2c or (protocol == :http2_http1 and payload_mode != :large)
-
-    if h2c_to_proxy? do
-      IO.puts(
-        "#{IO.ANSI.yellow()}#{protocol} requires source-IP auth (h2c prior-knowledge to the " <>
-          "proxy has no credential path); skipped in basic-auth identity mode " <>
-          "(TEST_AUTH_MODE=basic).#{IO.ANSI.reset()}"
-      )
-
-      System.halt(0)
-    end
-
-    # Mint the basic-auth proxy identity (raises with a clear message on failure).
+    # Mint the basic-auth proxy identity (raises with a clear message on
+    # failure). Every protocol is fair game: direct h2c carries the
+    # credential in its first HEADERS frame (029 §8), and behind the relay
+    # the rpsr/1 channel preamble carries it before the first relayed byte
+    # (030) — the former "h2c has no credential path" skip is obsolete.
     LoadTest.Setup.provision!()
 
   :none ->

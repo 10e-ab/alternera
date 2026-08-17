@@ -321,6 +321,85 @@ defmodule ReactiveProxy.Integration.SecureIngressCertAuthTest do
     end
   end
 
+  describe "malformed heads answer fast on the password-check path (030 §10.2, D15)" do
+    # Defect 2: `tls_leg_require_password/6` treated a NEVER-parseable head as
+    # "more bytes coming" and sat silent for the whole head deadline (~20-30s,
+    # zero bytes to the client) while every other identity path answered in
+    # single-digit ms. The fix must reuse the rejection the other paths
+    # produce for the same bytes — behavior parity, not a new error shape.
+
+    test "cert+password :all answers malformed heads exactly like cert-only, fast", ctx do
+      # The second head carries SAME-user credentials, exactly like the
+      # relay-observed reproduction (spec §10.2: the injected
+      # Proxy-Authorization did not help — both heads still hung). With the
+      # credential present, the :all policy is satisfiable and the response
+      # must be byte-class-identical to the cert-only baseline; without one
+      # a 407 would be the (correct) policy answer, not a parity subject.
+      malformed_heads = [
+        {"unterminated request line", "GET http://localhost:9999/test\r\n"},
+        {"complete head with a colon-less header line",
+         "GET http://localhost:9999/test HTTP/1.1\r\nHost: localhost:9999\r\n" <>
+           basic_auth_header(ctx.proxy_user.username, ctx.password) <>
+           "\r\n" <>
+           "InvalidHeader without colon\r\n\r\n"}
+      ]
+
+      # Baseline: the SAME heads on the cert-only-sufficient (:any) policy —
+      # whatever rejection this path produces is the parity target.
+      baselines =
+        for {label, head} <- malformed_heads, into: %{} do
+          {status, elapsed_ms} = timed_response(ctx.port, head)
+
+          assert status != :none,
+                 "baseline (#{label}): the cert-only path must answer a malformed head"
+
+          assert elapsed_ms < 2_000,
+                 "baseline (#{label}): the cert-only path answers fast (got #{elapsed_ms}ms)"
+
+          {label, status}
+        end
+
+      require_all_methods!(ctx.proxy_user, ctx.tenant)
+
+      for {label, head} <- malformed_heads do
+        {status, elapsed_ms} = timed_response(ctx.port, head)
+
+        assert status == baselines[label],
+               "#{label}: the password-check path must produce the SAME rejection " <>
+                 "as the other identity paths (D15 behavior parity) — " <>
+                 "want #{inspect(baselines[label])}, got #{inspect(status)}"
+
+        assert elapsed_ms < 2_000,
+               "#{label}: a never-parseable head must be answered immediately, " <>
+                 "never held to the head deadline (took #{elapsed_ms}ms)"
+      end
+    end
+  end
+
+  # One TLS connection, one malformed head, one measured answer. Returns
+  # `{status_line | :none, elapsed_ms}` — `:none` when the connection
+  # closed (or timed out) with zero response bytes, which is exactly
+  # defect 2's signature.
+  defp timed_response(port, head) do
+    assert {:ok, sock} = MtlsFixtures.mtls_client(port, identity: :client, alpn: ["http/1.1"])
+
+    started = System.monotonic_time(:millisecond)
+    result = try_request(sock, head)
+    elapsed = System.monotonic_time(:millisecond) - started
+    :ssl.close(sock)
+
+    status =
+      case result do
+        {:ok, response} when byte_size(response) > 0 ->
+          response |> String.split("\r\n", parts: 2) |> hd()
+
+        _ ->
+          :none
+      end
+
+    {status, elapsed}
+  end
+
   # ── registration / store helpers ──────────────────────────────────────────
   # register_cert!/refresh_cert_store!/deactivate_registration! come from
   # ReactiveProxy.SecureIngressTestHelpers (shared with the sibling suites).

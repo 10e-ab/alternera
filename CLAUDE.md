@@ -268,6 +268,64 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
+**030-relay-channel-auth** (T001–T025 DONE — both repos implemented, tested,
+documented; T026–T028 live validation OPEN and user-gated (quickstart walk,
+Observatory `-s 1` sweep incl. http2c/http2_http1, six system-test files →
+target 281/0). ALL UNCOMMITTED: proxy changes on `main` (user decides the
+030 branch), relay changes in ~/projects/go/reactive-proxy-secure-relay) —
+channel auth for the companion relay: ALPN `rpsr/1` (server list
+`["rpsr/1","http/1.1"]` — additive, no flag day) negotiates a ≤4096-byte
+CRLF-text preamble (magic `RPSR/1`; fields `auth: basic <b64>`,
+`client-ip`, `client-port`; unknown keys ignored, duplicates refuse) sent
+by the relay as the first bytes inside TLS; after the blank-line terminator
+the stream is verbatim forever. Operator decisions: Q1 bespoke text (PROXY
+v2-in-TLS rejected), Q2 asserted client-ip = ATTRIBUTION ONLY (recording +
+auth_info[:ip]; never satisfies :ip auth — observed peer address feeds
+limiter/admission/ip-checks in every state), Q3 no-rpsr ⇒ proceed + warn
+once, Q4 relay head-injection DELETED same release; §3.5 connection
+pooling/warm-spare REJECTED (no idle relay→proxy connections, ever).
+**Mechanics:** parser `SecureIngress.Preamble.parse/1` (pure,
+`{:ok, fields, rest} | :incomplete | {:error, reason}`) — the OVER-READ is
+load-bearing: relay coalesces preamble+first client bytes into ONE write,
+`rest` must become the connection's initial data
+(`read_first_tls_leg_data/5` `buffered` param), never a fresh recv. Channel
+states (D3): cert-matched ⇒ credential is an extra factor (owed under :all
++password, must resolve SAME user, present-but-invalid ALWAYS refuses) ⇒
+identity gains `password_satisfied: true` + `preamble_client_ip`; no-cert +
+credential ⇒ credential-FIRST eval (D13 — never `authenticate/2`, its
+ip-first order would let an ambient allowlist hit override the credential;
+new `Authenticator.resolve_credential_identity/1` returns the full tuple,
+policy enforced in SecureIngress with observed-IP evidence) ⇒
+`%{channel_auth: auth_info, password_satisfied: true}` shape; no-cert
+no-credential ⇒ anonymous (asserted ip DROPPED — spoof guard). Enforcement:
+`password_satisfied` skips `tls_leg_require_password` (H1),
+`do_authorize_connect`'s password branch (CONNECT), and h2c's
+`password_owed_by` (Http2Handler `require_password_user_id` never arms);
+`channel_auth` shape has its own clauses in dispatch/claim-slot/h2c-identity/
+CONNECT-authorize/recording. Refusals: warn (class only, never credential),
+`AuthRateLimiter.record_failure(observed)`, close with ZERO bytes.
+Recording: authenticated channels born fully attributed (cert+basic / basic),
+`alpn_protocol: "rpsr/1"`. **Defect fixes folded in:** D14 h2c trio pinned in
+secure_ingress_h2c_test; D15 malformed-head hang —
+`peek_request_headers` now returns `{:error, :malformed_head}`; parity means
+FORWARDER-lenient: colon-less header lines are DROPPED (like
+`H1PoolForwarder.parse_headers/1`), only a version-less request line is
+fatal (⚠️ `:erlang.decode_packet` accepts `GET /x\r\n` as HTTP/0.9 and then
+awaits headers forever — `peek_malformed_first_line?` catches it). Relay
+side: `internal/relay/preamble.go` `BuildPreamble/3` (golden-vector 89
+bytes = proxy parser test, THE cross-repo gate), dialer NextProtos
++rpsr/1, `inject*.go` deleted, startup line `channel_credentials=on/off`,
+warn-once via `sync.Once`. **Test gotcha:** Authenticator's IP cache is
+global ETS; cleaning it from `on_exit` via `invalidate_proxy_user_cache/1`
+REINSERTS the entry — on_exit runs LIFO i.e. BEFORE the sandbox owner
+stops, so the reload still sees uncommitted rows; delete the ETS key
+directly (`scrub_ip_cache_on_exit` in secure_ingress_preamble_test).
+Amendment: SIXTH on 029 listener_behavior.md (§2 ALPN, §5 provenance, new
+§9→`specs/030-relay-channel-auth/contracts/preamble_protocol.md`). Docs:
+SECURE_INGRESS.md channel-auth section; relay README + specs/002-channel-auth
+stub. Load test: basic-mode h2c skip REMOVED (h2c carries credentials via
+029 §8 HEADERS or the preamble).
+
 **029-secure-forward-proxy** (T001–T031 DONE incl. two user-requested
 amendments; T032 live validation OPEN — needs the USER to start the server
 with `PRO=True SECURE_INGRESS_CERTFILE/KEYFILE` (quickstart §0), then

@@ -105,6 +105,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:show_test, false)
       |> assign(:compilation_status, nil)
       |> assign(:available_versions, [])
+      |> assign(:version_names, %{})
       |> assign(:active_version, nil)
       |> assign(:selected_version, nil)
       |> assign(:compiling, false)
@@ -2749,7 +2750,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         # Found a compilation status record
         socket
         |> assign(:compilation_status, status)
-        |> assign(:available_versions, status.available_versions || [])
+        |> assign(
+          :available_versions,
+          recent_versions(status.available_versions, status.active_version)
+        )
+        |> assign(:version_names, load_version_names(tenant_id))
         |> assign(:active_version, status.active_version)
         |> assign(:selected_version, status.active_version)
 
@@ -2758,6 +2763,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         socket
         |> assign(:compilation_status, nil)
         |> assign(:available_versions, [])
+        |> assign(:version_names, %{})
         |> assign(:active_version, nil)
         |> assign(:selected_version, nil)
 
@@ -2771,10 +2777,50 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         socket
         |> assign(:compilation_status, nil)
         |> assign(:available_versions, [])
+        |> assign(:version_names, %{})
         |> assign(:active_version, nil)
         |> assign(:selected_version, nil)
     end
   end
+
+  # One query for every option's label. Resolving names inside the render
+  # loop instead meant a full compiled-module row — BEAM bytecode included —
+  # per option, on every re-render of the status bar.
+  defp load_version_names(tenant_id) do
+    case Storage.list_version_names(tenant_id) do
+      {:ok, names} ->
+        names
+
+      {:error, _error} ->
+        # Already logged by Storage. Unnamed options still render.
+        %{}
+    end
+  end
+
+  # Compiled versions are never pruned, so a busy tenant accumulates thousands
+  # (the System Test tenant compiles on every suite run), and rendering an
+  # <option> for each one froze the browser on the DOM alone.
+  #
+  # Only recent versions are realistically picked here, so the list is capped.
+  # The active version is added back when it is older than the window, so a
+  # tenant pinned to an old version never loses it from its own dropdown.
+  @version_dropdown_limit 100
+
+  defp recent_versions(versions, active_version) when is_list(versions) do
+    recent =
+      versions
+      |> Enum.sort(:desc)
+      |> Enum.take(@version_dropdown_limit)
+
+    if is_integer(active_version) and active_version in versions and
+         active_version not in recent do
+      Enum.sort([active_version | recent], :desc)
+    else
+      recent
+    end
+  end
+
+  defp recent_versions(_versions, _active_version), do: []
 
   defp has_compile_permission?(user, tenant_id) do
     # Compilation requires the compiled_rules feature (PRO by default)
@@ -2810,17 +2856,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     end
   end
 
-  defp get_version_name(tenant_id, version) do
-    options = get_version_compiler_options(tenant_id, version)
-
-    # Try both atom and string keys
-    name =
-      Map.get(options, :version_name) ||
-        Map.get(options, "version_name", "")
-
-    if name && name != "", do: name, else: nil
-  end
-
   # Allowed sort fields for routing rules
   @sort_fields ~w(priority name host_pattern enabled continue inserted_at)a
 
@@ -2853,6 +2888,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   attr :selected_version, :integer, default: nil
   attr :active_version, :integer, default: nil
   attr :available_versions, :list, default: []
+  attr :version_names, :map, default: %{}
   attr :compilation_status, :map, default: nil
   attr :rules_changed, :boolean, default: false
 
@@ -2910,7 +2946,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             >
               <option value="" selected={@selected_version == nil}>None (Use Interpreted)</option>
               <%= for version <- @available_versions do %>
-                <% version_name = get_version_name(@tenant_id, version) %>
+                <% version_name = Map.get(@version_names, version) %>
                 <option value={to_string(version)} selected={@selected_version == version}>
                   Version {version}{if version_name, do: " - #{version_name}"}{if @active_version ==
                                                                                     version,

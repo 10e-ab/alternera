@@ -56,6 +56,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     H1Connection,
     H1ConnectionPool,
     H2cUpgrade,
+    Http1Head,
     InspectionBuffer,
     PathSelector,
     Recording,
@@ -2037,23 +2038,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     )
   end
 
-  defp malformed_first_line?(buffer) do
-    case :binary.match(buffer, "\r\n") do
-      :nomatch ->
-        false
-
-      {pos, 2} ->
-        first_line = binary_part(buffer, 0, pos)
-        not http_versioned_request_line?(first_line)
-    end
-  end
-
-  defp http_versioned_request_line?(line) do
-    case String.split(line, " ", parts: 3) do
-      [_method, _target, "HTTP/" <> _] -> true
-      _ -> false
-    end
-  end
+  defdelegate malformed_first_line?(buffer), to: Http1Head
 
   defp parse_request_head(raw, inbound_transport) do
     case :binary.split(raw, "\r\n") do
@@ -2389,16 +2374,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp parse_headers(bin) do
-    bin
-    |> String.split("\r\n", trim: true)
-    |> Enum.flat_map(fn line ->
-      case String.split(line, ":", parts: 2) do
-        [k, v] -> [{String.downcase(String.trim(k)), String.trim(v)}]
-        _ -> []
-      end
-    end)
-  end
+  defdelegate parse_headers(bin), to: Http1Head
 
   ## ── upstream target derivation ────────────────────────────────────────
 

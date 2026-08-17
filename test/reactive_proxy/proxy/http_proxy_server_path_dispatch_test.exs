@@ -57,9 +57,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
     end
 
     @tag :integration
-    test "parse-reserialize decision dispatches to existing handler" do
-      PathSelector.select(:http2, nil, [])
-      assert_receive {:telemetry, @telemetry_event, _, %{decision: :parse_reserialize}}
+    test "legacy decision is emitted for the one remaining deferral (h2c upgrade)" do
+      # Post-T076 every real protocol maps to streaming — `:http2` is not a
+      # legacy protocol label at all (it hits the unknown-protocol default
+      # and correctly selects streaming). The only decision that still
+      # defers to parse-reserialize is the h2c UPGRADE, so that is what the
+      # legacy telemetry label is asserted on.
+      assert PathSelector.select(:http1_h2c_upgrade, nil, []) == :parse_reserialize
+      assert_receive {:telemetry, @telemetry_event, _, %{decision: :legacy}}
     end
   end
 
@@ -111,6 +116,34 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
 
     test "returns :incomplete when head boundary is not present" do
       assert :incomplete = HttpProxyServer.peek_request_headers("GET / HTTP/1.1\r\nHost: x\r\n")
+    end
+
+    test "a version-less request line is refused, not awaited" do
+      assert {:error, :malformed_head} = HttpProxyServer.peek_request_headers("GET /x\r\n")
+    end
+
+    test "an LF-only head is refused rather than held to the head deadline" do
+      # This stack terminates heads on CRLFCRLF only, so no number of extra
+      # bytes can ever make an LF-only head parse. Answering it fast is the
+      # whole point of the malformed-head classification.
+      assert {:error, :malformed_head} =
+               HttpProxyServer.peek_request_headers("GET /x HTTP/1.1\nHost: a\n\n")
+    end
+
+    test "colon-less padding cannot dodge the header-count limit" do
+      # The lenient parse DROPS colon-less lines, so counting surviving
+      # pairs let a head-bomb pad itself under the limit for free.
+      padding = String.duplicate("junk-line-without-a-colon\r\n", 500)
+      data = "GET / HTTP/1.1\r\nHost: x\r\n" <> padding <> "\r\n"
+
+      assert {:error, :too_many_headers} = HttpProxyServer.peek_request_headers(data)
+    end
+
+    test "colon-less lines are still dropped from the parsed headers" do
+      data = "GET / HTTP/1.1\r\nHost: x\r\ngarbage-line\r\nAccept: */*\r\n\r\n"
+
+      assert {:ok, headers} = HttpProxyServer.peek_request_headers(data)
+      assert Map.keys(headers) |> Enum.sort() == ["accept", "host"]
     end
   end
 end

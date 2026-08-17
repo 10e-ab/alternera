@@ -26,6 +26,20 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Repo
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TestIdentity
+
+  # When the proxy endpoint is fronted (the companion relay terminates the
+  # client and dials the proxy over TLS — TestIdentity `:none` mode), the
+  # proxy's inbound leg genuinely IS TLS, so its row is recorded
+  # `connection_type: "https"` no matter what the client spoke to the relay.
+  # Direct runs keep the strict "http" expectation.
+  # Exactly one type per topology, never a union: a fronted run records
+  # "https" for EVERY relayed connection (the leg really is TLS), a direct
+  # run records "http". Accepting both would stop verifying the leg type
+  # altogether in the fronted mode.
+  defp plain_inbound_types do
+    if TestIdentity.mode() == :none, do: ["https"], else: ["http"]
+  end
 
   # Tenant IPs
   @tenant_1_ip {127, 0, 0, 3}
@@ -513,35 +527,26 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
 
       assert response.status == 200
 
-      # make_proxy_request closes the connection. Wait for async close recording.
-      Process.sleep(2500)
-
-      closed =
-        Repo.all(
-          from(c in "inbound_connections",
-            where:
-              c.tenant_id == type(^tenant.id, :binary_id) and
-                c.connection_type == "http" and
-                c.connected_at >= ^before and
-                not is_nil(c.disconnected_at),
-            select: %{
-              id: type(c.id, :binary_id),
-              total_request_count: c.total_request_count,
-              bytes_sent: c.bytes_sent,
-              bytes_received: c.bytes_received
-            },
-            order_by: [desc: c.connected_at],
-            limit: 5
-          )
+      # make_proxy_request closes the connection, but the close is recorded
+      # asynchronously (spawned writer + retry backoffs), and when the proxy
+      # endpoint is fronted there is a further hop before its own leg closes.
+      # Poll for the row that satisfies the assertion rather than sleeping a
+      # fixed 2.5s and taking one shot — the same flakiness, and the same
+      # remedy, as "connection close recording" above.
+      conn_with_stats =
+        wait_for_inbound_connection(
+          tenant.id,
+          fn c ->
+            c.connection_type in plain_inbound_types() and
+              not is_nil(c.disconnected_at) and
+              is_integer(c.total_request_count) and c.total_request_count > 0
+          end,
+          since: before,
+          timeout: 10_000
         )
 
-      assert closed != [], "Expected at least one closed HTTP inbound connection"
-
-      # Find the one with stats (may be multiple if prior connections exist)
-      conn_with_stats = Enum.find(closed, fn c -> c.total_request_count > 0 end)
-
       assert conn_with_stats != nil,
-             "Expected at least one inbound connection with total_request_count > 0, got: #{inspect(closed)}"
+             "Expected a closed inbound connection with total_request_count > 0"
 
       assert conn_with_stats.total_request_count >= 1
       # bytes_sent = response body to client (should include the 500-byte response body)
@@ -561,32 +566,21 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
       # Should get an error response (502 or similar)
       assert response.status >= 400
 
-      Process.sleep(2500)
-
-      closed =
-        Repo.all(
-          from(c in "inbound_connections",
-            where:
-              c.tenant_id == type(^tenant.id, :binary_id) and
-                c.connection_type == "http" and
-                c.connected_at >= ^before and
-                not is_nil(c.disconnected_at),
-            select: %{
-              id: type(c.id, :binary_id),
-              total_request_count: c.total_request_count,
-              bytes_sent: c.bytes_sent
-            },
-            order_by: [desc: c.connected_at],
-            limit: 5
-          )
+      # Poll rather than sleep-then-select; see the sibling test above.
+      conn_with_stats =
+        wait_for_inbound_connection(
+          tenant.id,
+          fn c ->
+            c.connection_type in plain_inbound_types() and
+              not is_nil(c.disconnected_at) and
+              is_integer(c.total_request_count) and c.total_request_count > 0
+          end,
+          since: before,
+          timeout: 10_000
         )
 
-      assert closed != [], "Expected at least one closed inbound connection"
-
-      conn_with_stats = Enum.find(closed, fn c -> c.total_request_count > 0 end)
-
       assert conn_with_stats != nil,
-             "Error responses should increment request_count, got: #{inspect(closed)}"
+             "Error responses should increment request_count on a closed inbound row"
 
       # Error response body should count as bytes_sent
       assert conn_with_stats.bytes_sent > 0,

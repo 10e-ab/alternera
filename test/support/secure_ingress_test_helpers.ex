@@ -206,6 +206,83 @@ defmodule ReactiveProxy.SecureIngressTestHelpers do
     refresh_cert_store!()
   end
 
+  ## ── rpsr/1 channel-auth preamble helpers (feature 030) ───────────────────
+
+  @doc """
+  Build an `rpsr/1` channel-auth preamble binary
+  (`specs/030-relay-channel-auth/contracts/preamble_protocol.md` §2–§3).
+
+  Options:
+
+    * `:auth` — `{username, password}` for a `basic` credential, or a raw
+      `"scheme value"` string; omitted ⇒ no auth line
+    * `:client_ip` / `:client_port` — attribution fields
+    * `:extra_lines` — raw `"key: value"` strings appended verbatim (for
+      malformed/unknown-key cases)
+  """
+  def build_preamble(opts \\ []) do
+    auth_line =
+      case Keyword.get(opts, :auth) do
+        nil -> []
+        {user, pass} -> ["auth: basic " <> Base.encode64("#{user}:#{pass}")]
+        raw when is_binary(raw) -> ["auth: " <> raw]
+      end
+
+    ip_line =
+      case Keyword.get(opts, :client_ip) do
+        nil -> []
+        ip -> ["client-ip: #{ip}"]
+      end
+
+    port_line =
+      case Keyword.get(opts, :client_port) do
+        nil -> []
+        port -> ["client-port: #{port}"]
+      end
+
+    lines = auth_line ++ ip_line ++ port_line ++ Keyword.get(opts, :extra_lines, [])
+
+    "RPSR/1\r\n" <> Enum.map_join(lines, "", &(&1 <> "\r\n")) <> "\r\n"
+  end
+
+  @doc """
+  TLS-connect to the listener the way the companion relay does: offer
+  `["rpsr/1", "http/1.1"]`, assert `rpsr/1` was negotiated, write the
+  preamble, return the socket.
+
+  Options (rest forwarded to `MtlsFixtures.mtls_client/2`):
+
+    * `:identity` — `:client` (default) / `:stranger` / `:none`
+    * `:preamble` — a prebuilt binary; otherwise built from `:auth` /
+      `:client_ip` / `:client_port` via `build_preamble/1`
+    * `:trailing` — bytes coalesced into the SAME send as the preamble
+      (the relay's deliberate over-read, contract §2)
+  """
+  def rpsr_connect!(port, opts \\ []) do
+    preamble = Keyword.get_lazy(opts, :preamble, fn -> build_preamble(opts) end)
+    trailing = Keyword.get(opts, :trailing, "")
+
+    client_opts =
+      opts
+      |> Keyword.drop([:preamble, :trailing, :auth, :client_ip, :client_port, :extra_lines])
+      |> Keyword.put(:alpn, ["rpsr/1", "http/1.1"])
+
+    case MtlsFixtures.mtls_client(port, client_opts) do
+      {:ok, sock} ->
+        case :ssl.negotiated_protocol(sock) do
+          {:ok, "rpsr/1"} ->
+            :ok = :ssl.send(sock, preamble <> trailing)
+            sock
+
+          other ->
+            flunk("expected the ingress to negotiate rpsr/1 when offered, got: #{inspect(other)}")
+        end
+
+      {:error, reason} ->
+        flunk("rpsr/1 TLS connect failed: #{inspect(reason)}")
+    end
+  end
+
   ## ── raw HTTP-over-TLS client helpers ─────────────────────────────────────
 
   @doc """

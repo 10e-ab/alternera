@@ -120,6 +120,35 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
     end
   end
 
+  describe "recording a CONNECT whose dial fails" do
+    test "a refused upstream answers 502 and still closes its inbound row", ctx do
+      # The plain leg records an http_exchange for an unreachable CONNECT
+      # target; this leg answered 502 and recorded nothing, so tunnel
+      # failures behind the companion relay left no trace. The recording call
+      # that closed that gap runs BETWEEN the 502 and the socket close, so a
+      # raise inside it (the first attempt passed a request_data map with no
+      # :body, which `broadcast_request/5` reads directly) kills the handler
+      # and leaves the row open forever. Asserting the close pins both.
+      refused_port = refused_port!()
+
+      assert {:ok, sock} = MtlsFixtures.mtls_client(ctx.port, identity: :client)
+
+      assert connect_response(sock, "127.0.0.1:#{refused_port}") =~ "HTTP/1.1 502",
+             "an unreachable CONNECT target must answer 502"
+
+      :ssl.close(sock)
+
+      assert {disconnected_at, close_reason} = await_inbound_close(ctx.tenant.id)
+
+      refute is_nil(disconnected_at),
+             "the failed dial left its inbound row open — the recording call raised " <>
+               "before close_connection/3 could run"
+
+      assert close_reason == "upstream_connection_failed",
+             "the close must say WHY the tunnel died; got: #{inspect(close_reason)}"
+    end
+  end
+
   describe "bracketed IPv6 CONNECT authorities" do
     test "[::1]:port parses as an authority instead of failing as a bad request", ctx do
       without_ssrf_allowlist(fn ->
@@ -254,6 +283,15 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listener)
     on_exit(fn -> :gen_tcp.close(listener) end)
+    port
+  end
+
+  # A port that is guaranteed to refuse: bound to learn the number, then
+  # closed before anything dials it.
+  defp refused_port! do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+    :ok = :gen_tcp.close(listener)
     port
   end
 

@@ -41,6 +41,73 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.VersionDropdownTest do
     assert has_element?(view, "#version-select option", "Version 2")
   end
 
+  test "a named version shows its name beside the number", %{conn: conn, tenant: tenant} do
+    # Names come from one query over (version, metadata) — never from a
+    # per-option row fetch, which would drag each version's BEAM bytecode
+    # out of the database just to print a label.
+    :ok =
+      Storage.store_bytecode(tenant.id, 1, :SomeModule, <<1, 2, 3>>, nil, %{
+        "compiler_options" => %{"version_name" => "golden-baseline"}
+      })
+
+    {:ok, _status} = Storage.record_successful_compilation(tenant.id, 1, 1_000)
+
+    {:ok, view, _html} = live(conn, "/routing-rules")
+
+    assert has_element?(view, "#version-select option", "Version 1 - golden-baseline")
+  end
+
+  test "an unnamed version renders without a dangling separator", %{conn: conn, tenant: tenant} do
+    :ok = Storage.store_bytecode(tenant.id, 1, :SomeModule, <<1, 2, 3>>, nil, %{})
+    {:ok, _status} = Storage.record_successful_compilation(tenant.id, 1, 1_000)
+
+    {:ok, view, _html} = live(conn, "/routing-rules")
+
+    assert has_element?(view, "#version-select option", "Version 1")
+    refute has_element?(view, "#version-select option", "Version 1 -")
+  end
+
+  describe "the dropdown is capped" do
+    # Compiled versions are never pruned — the System Test tenant carries
+    # 8,040 — and an uncapped list froze the browser on the DOM alone.
+
+    test "only the newest 100 versions are offered", %{conn: conn, tenant: tenant} do
+      for version <- 1..120 do
+        {:ok, _status} = Storage.record_successful_compilation(tenant.id, version, 1_000)
+      end
+
+      {:ok, view, _html} = live(conn, "/routing-rules")
+
+      assert has_element?(view, "#version-select option", "Version 120")
+      assert has_element?(view, "#version-select option", "Version 21")
+      refute has_element?(view, "#version-select option", "Version 20")
+      refute has_element?(view, "#version-select option", "Version 1 ")
+
+      # 100 versions + the static "None (Use Interpreted)" entry
+      assert view |> element("#version-select") |> render() |> count_options() == 101
+    end
+
+    test "an active version older than the cap is kept in the list", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      for version <- 1..120 do
+        {:ok, _status} = Storage.record_successful_compilation(tenant.id, version, 1_000)
+      end
+
+      {:ok, _status} = Storage.set_active_version(tenant.id, 5)
+
+      {:ok, view, _html} = live(conn, "/routing-rules")
+
+      assert has_element?(view, "#version-select option", "Version 5 ✓")
+      refute has_element?(view, "#version-select option", "Version 20")
+    end
+
+    defp count_options(html) do
+      html |> String.split("<option") |> length() |> Kernel.-(1)
+    end
+  end
+
   test "selecting and activating a version works", %{conn: conn, tenant: tenant} do
     {:ok, _status} = Storage.record_successful_compilation(tenant.id, 1, 1_000)
 

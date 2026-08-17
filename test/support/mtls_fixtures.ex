@@ -215,8 +215,12 @@ defmodule ReactiveProxy.Test.MtlsFixtures do
   @doc """
   A client identity UNRELATED to `fixtures/0` (own root, no shared trust),
   for feature 029 "presents a cert matching no registration" coverage.
-  Explicit validity 90 days — `pkix_test_data`'s ~7-day default sits inside
-  the 30-day expiry-warning window and would trip warning assertions.
+  Explicit validity — `pkix_test_data`'s ~7-day default sits inside the
+  30-day expiry-warning window and would trip warning assertions, so the end
+  is 90 days out. The start is YESTERDAY, not today: `pkix_test_data` stamps
+  a bare date tuple at 13:00:00 UTC, so a window opening "today" leaves the
+  cert `not_yet_valid` for every run before 13:00 UTC — a test that passes
+  in the afternoon and fails in the morning.
   Lazily built and cached. Shape:
 
       %{cert_der: der, key: {type, der}, cert_pem: pem, key_pem: pem,
@@ -225,7 +229,7 @@ defmodule ReactiveProxy.Test.MtlsFixtures do
   def stranger_client do
     lazy_cached(:stranger_client, fn ->
       today = Date.utc_today()
-      validity = {Date.to_erl(today), Date.to_erl(Date.add(today, 90))}
+      validity = {Date.to_erl(Date.add(today, -1)), Date.to_erl(Date.add(today, 90))}
 
       suite =
         :public_key.pkix_test_data(%{

@@ -158,6 +158,54 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   end
 
   @doc """
+  Maps every compiled version of a tenant to its operator-supplied version
+  name (versions compiled without a name are omitted).
+
+  Reads `:version` and `:metadata` ONLY. The alternative — asking
+  `get_module/2` for a name per version — loads the whole row including
+  `:beam_bytecode`, so rendering a dropdown of N versions dragged N BEAM
+  blobs (tens of KB each) out of the database to print N short strings.
+
+  ## Returns
+  - `{:ok, %{version => name}}`
+  - `{:error, reason}` - Query failed
+  """
+  @spec list_version_names(binary()) :: {:ok, %{integer() => String.t()}} | {:error, term()}
+  def list_version_names(tenant_id) do
+    query =
+      CompiledModule
+      |> Ash.Query.for_read(:versions_by_tenant, %{tenant_id: tenant_id},
+        actor: ReactiveProxy.SystemActor.new(),
+        tenant: tenant_id
+      )
+      |> Ash.Query.select([:version, :metadata])
+
+    case Ash.read(query) do
+      {:ok, modules} ->
+        {:ok, Map.new(modules, &{&1.version, version_name_from_metadata(&1.metadata)})}
+
+      {:error, error} ->
+        Logger.error("Failed to list version names for tenant #{tenant_id}: #{inspect(error)}")
+
+        {:error, error}
+    end
+  end
+
+  defp version_name_from_metadata(metadata) when is_map(metadata) do
+    options =
+      Map.get(metadata, :compiler_options) || Map.get(metadata, "compiler_options", %{})
+
+    name =
+      if is_map(options) do
+        Map.get(options, :version_name) || Map.get(options, "version_name")
+      end
+
+    if is_binary(name) and name != "", do: name
+  end
+
+  defp version_name_from_metadata(_metadata), do: nil
+
+  @doc """
   Gets the latest version number for a tenant.
 
   ## Returns

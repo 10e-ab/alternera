@@ -44,6 +44,7 @@ defmodule ReactiveProxyWeb.SignInLive do
     socket =
       socket
       |> assign(overrides: overrides)
+      |> assign(:page_title, "Sign In")
       |> assign_new(:otp_app, fn -> nil end)
       |> assign(:path, session["path"] || "/")
       |> assign(:reset_path, session["reset_path"])

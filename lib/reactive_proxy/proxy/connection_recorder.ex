@@ -614,22 +614,38 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   def socket_byte_stats(nil, _transport), do: %{}
 
   def socket_byte_stats(socket, transport) do
-    result =
-      case transport do
-        :tcp -> :inet.getstat(socket, [:send_oct, :recv_oct])
-        :tls -> :ssl.getstat(socket, [:send_oct, :recv_oct])
-      end
-
-    case result do
+    case read_socket_stats(socket, transport) do
       {:ok, stats} ->
         %{
           bytes_sent: Keyword.get(stats, :send_oct, 0),
           bytes_received: Keyword.get(stats, :recv_oct, 0)
         }
 
-      {:error, _} ->
+      _ ->
         %{}
     end
+  end
+
+  # Stats are best-effort, but a RAISE would take the whole connection-close
+  # path with it and leave the row never closed. Only the transport call is
+  # guarded, and only for the ways a transport can fail to answer: a custom
+  # `cb_info` module that does not export `getstat/2` raises rather than
+  # returning `{:error, _}` (the class of defect that made TlsInTlsCb's
+  # missing `shutdown/2` a fatal TLS alert). Anything else still crashes
+  # loudly, and the stacktrace is logged so the culprit is locatable.
+  defp read_socket_stats(socket, transport) do
+    case transport do
+      :tcp -> :inet.getstat(socket, [:send_oct, :recv_oct])
+      :tls -> :ssl.getstat(socket, [:send_oct, :recv_oct])
+    end
+  rescue
+    e in [UndefinedFunctionError, FunctionClauseError, ArgumentError] ->
+      Logger.warning(
+        "[ConnectionRecorder] socket byte stats unavailable on #{inspect(transport)}: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      :error
   end
 
   defp maybe_add_stat(updates, _key, nil), do: updates

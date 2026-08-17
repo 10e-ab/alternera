@@ -189,6 +189,13 @@ defmodule ReactiveProxy.SystemTest.ProxyUserRuleVersionTest do
       delete_rule(tenant.id, rule.id, api_key)
     end
 
+    # The subject is a per-proxy-user override on `system_test_user`, whose
+    # auth_methods are [:ip]. A fronted proxy endpoint (companion relay) sees
+    # the relay's address, and the preamble's asserted client-ip is
+    # attribution-only by decision Q2 — it never satisfies :ip auth — so this
+    # proxy user can never be the one serving the request. Excluded in the
+    # credential-less identity modes, like every other ip-auth-subject test.
+    @tag :requires_ip_auth
     test "rule_version 0 forces interpreted mode even when tenant has compiled active", %{
       tenant: tenant,
       proxy_user: proxy_user,
@@ -243,6 +250,7 @@ defmodule ReactiveProxy.SystemTest.ProxyUserRuleVersionTest do
       delete_rule(tenant.id, rule.id, api_key)
     end
 
+    @tag :requires_ip_auth
     test "specific rule_version uses that compiled version", %{
       tenant: tenant,
       proxy_user: proxy_user,

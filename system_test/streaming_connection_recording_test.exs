@@ -93,8 +93,17 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
     assert inbound != nil, "inbound_connections row missing"
     assert outbound != nil, "outbound_connections row missing"
 
-    assert inbound_transport(inbound) in [:tcp, "tcp"],
-           "Expected inbound transport :tcp, got #{inspect(inbound_transport(inbound))}"
+    # Fronted runs (companion relay, TestIdentity `:none`) terminate the
+    # client and dial the proxy over TLS, so the proxy's inbound leg really
+    # is TLS however the client reached the relay. Direct runs stay strict.
+    # Exactly one shape per topology, not a union — accepting both would stop
+    # verifying the inbound leg's transport in the fronted mode.
+    expected_transports =
+      if TestIdentity.mode() == :none, do: [:tls, "tls"], else: [:tcp, "tcp"]
+
+    assert inbound_transport(inbound) in expected_transports,
+           "Expected inbound transport in #{inspect(expected_transports)}, " <>
+             "got #{inspect(inbound_transport(inbound))}"
 
     refute is_nil(get(inbound, :client_ip)) and is_nil(get(inbound, "client_ip")),
            "inbound_connections.client_ip must be populated"
