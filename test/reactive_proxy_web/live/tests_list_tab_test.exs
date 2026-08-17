@@ -1108,6 +1108,32 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert html =~ c.name
     end
 
+    test "closing part-way through a queue refreshes every row it touched", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      a = create_test_record(tenant, %{name: "AAA first", update_available: true})
+      b = create_test_record(tenant, %{name: "ZZZ second", update_available: true})
+      candidate_for(tenant, a, "- a\n+ b")
+      candidate_for(tenant, b, "- c\n+ d")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+      assert render(view) =~ "Review 2 updates"
+
+      view |> element(~s(button[phx-click="review_updates"])) |> render_click()
+
+      # Resolve the first, landing on the second, then abandon the queue.
+      view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
+      assert render(view) =~ "2 of 2"
+
+      view |> element(~s(button[phx-click="close_diff_modal"])) |> render_click()
+
+      # The first test's row must not be left advertising an update it no longer has.
+      html = render(view)
+      assert html =~ "Review 1 update"
+      refute html =~ "Review 2 updates"
+    end
+
     test "resolving a single review updates the toolbar count", %{conn: conn, tenant: tenant} do
       a = create_test_record(tenant, %{update_available: true})
       b = create_test_record(tenant, %{update_available: true})

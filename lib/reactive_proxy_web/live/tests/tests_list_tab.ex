@@ -1446,18 +1446,23 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   def handle_event("close_diff_modal", _, socket) do
-    # Refresh the test in the tree/table so changes made in the modal are visible
+    # Refresh so changes made in the modal are visible. Closing part-way through
+    # a queue (Close, Escape, backdrop) means earlier items were resolved too, so
+    # refreshing only the open row would leave those rows showing stale badges —
+    # reload the list instead.
     socket =
-      if socket.assigns.diff_test do
-        test_id = to_string(socket.assigns.diff_test.id)
+      cond do
+        socket.assigns.review_index > 0 ->
+          refresh_after_review(socket)
 
-        if socket.assigns.view_mode == :labels do
-          load_tree_test_with_candidates(socket, test_id)
-        else
-          force_restream_test(socket, test_id)
-        end
-      else
-        socket
+        socket.assigns.diff_test && socket.assigns.view_mode == :labels ->
+          load_tree_test_with_candidates(socket, to_string(socket.assigns.diff_test.id))
+
+        socket.assigns.diff_test ->
+          force_restream_test(socket, to_string(socket.assigns.diff_test.id))
+
+        true ->
+          socket
       end
 
     socket =
@@ -3521,6 +3526,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :disable)) %>
           <% delete_running = MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :delete)) %>
           <% {enabled_count, total_count} = subtree_enabled_counts(group.children) %>
+          <% node_updates = updates_count(group.children) %>
           <% all_enabled = enabled_count == total_count and total_count > 0 %>
           <% all_disabled = enabled_count == 0 %>
           <div class={[
@@ -3559,7 +3565,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                 <button
                   :if={
                     ReactiveProxy.Licensing.feature_enabled?(:test_staleness) and
-                      updates_count(group.children) > 0
+                      node_updates > 0
                   }
                   type="button"
                   phx-click="node_review_updates"
@@ -3654,7 +3660,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   />
                 </button>
               </div>
-              <% node_updates = updates_count(group.children) %>
               <span
                 :if={node_updates > 0}
                 phx-click="toggle_labels_node"
