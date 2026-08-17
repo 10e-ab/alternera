@@ -51,6 +51,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.SSL.UpstreamClientCertificateValidation
   alias ReactiveProxy.SSL.X509
+  alias ReactiveProxy.Testing.TestMatcher
 
   @handshake_timeout_ms 2_000
   @connect_head_cap_bytes 16_384
@@ -507,6 +508,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     deadline = System.monotonic_time(:millisecond) + budget_ms
 
     with {:ok, fields, rest} <- read_preamble(ssl_socket, <<>>, deadline),
+         :ok <- gate_credential_evaluation(fields, client_ip),
          {:ok, identity} <- resolve_channel_state(accept.identity, fields, client_ip) do
       :telemetry.execute(
         [:reactive_proxy, :secure_ingress, :preamble],
@@ -519,6 +521,22 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       {:error, reason} ->
         refuse_preamble(ssl_socket, reason, client_ip)
     end
+  end
+
+  # The limiter guards CREDENTIAL EVALUATION only — a blocked peer must not
+  # be able to buy another bcrypt round (`authorize_connect/5`'s 429 gate
+  # exists for the same reason). A preamble carrying NO credential verifies
+  # nothing, so refusing it would buy no protection and cost a great deal:
+  # the peer is a relay whose address is shared by every client behind it,
+  # so one client's failures elsewhere would blackhole them all — while the
+  # identical client negotiating 029's `http/1.1` is admitted with no gate
+  # at all.
+  defp gate_credential_evaluation(%{auth: nil}, _client_ip), do: :ok
+
+  defp gate_credential_evaluation(_fields, client_ip) do
+    if AuthRateLimiter.blocked?(client_ip),
+      do: {:error, :rate_limited},
+      else: :ok
   end
 
   defp read_preamble(ssl_socket, buffer, deadline) do
@@ -556,7 +574,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         if :password in required_extras(entry) do
           {:error, :missing_channel_credential}
         else
-          {:ok, Map.put(identity, :preamble_client_ip, fields.client_ip)}
+          {:ok, put_preamble_attribution(identity, fields)}
         end
 
       {scheme, credential} ->
@@ -566,7 +584,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
           {:ok,
            identity
            |> Map.put(:password_satisfied, true)
-           |> Map.put(:preamble_client_ip, fields.client_ip)}
+           |> put_preamble_attribution(fields)}
         end
     end
   end
@@ -595,11 +613,13 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         with :ok <- require_basic_scheme(scheme),
              {:ok, auth_info} <- resolve_password_channel(credential, client_ip) do
           {:ok,
-           %{
-             channel_auth: override_attributed_ip(auth_info, fields.client_ip),
-             password_satisfied: true,
-             preamble_client_ip: fields.client_ip
-           }}
+           put_preamble_attribution(
+             %{
+               channel_auth: override_attributed_ip(auth_info, fields.client_ip),
+               password_satisfied: true
+             },
+             fields
+           )}
         end
     end
   end
@@ -681,6 +701,17 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   defp override_attributed_ip(auth_info, nil), do: auth_info
   defp override_attributed_ip(auth_info, client_ip), do: Map.put(auth_info, :ip, client_ip)
 
+  # The asserted attribution pair rides the identity so the inbound row can
+  # record the end client's real address. The port is carried only alongside
+  # its ip (the parser already refuses port-without-ip) — recording the
+  # asserted ip with the relay's observed ephemeral port would fabricate an
+  # ip:port pair that existed on neither side.
+  defp put_preamble_attribution(identity, fields) do
+    identity
+    |> Map.put(:preamble_client_ip, fields.client_ip)
+    |> Map.put(:preamble_client_port, fields.client_port)
+  end
+
   defp channel_kind(%{channel_auth: _}), do: :password
   defp channel_kind(%{entry: _}), do: :cert
   defp channel_kind(nil), do: :anonymous
@@ -691,11 +722,24 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   # (the peer is a relay; anything written would be relayed onward as
   # garbage).
   defp refuse_preamble(ssl_socket, reason, client_ip) do
-    Logger.warning(
-      "[SecureIngress] refusing rpsr/1 channel from #{client_ip}: #{inspect(reason)}"
-    )
+    # Only auth-shaped refusals feed the limiter. Transport failures (the
+    # peer vanished before the preamble arrived) are network weather, not
+    # credential evidence — counting them would let ordinary connection
+    # resets accumulate into a 60s block of a healthy relay's source IP,
+    # the same line the handshake-failure path draws. :rate_limited is the
+    # limiter itself refusing; re-recording it would extend the block.
+    if preamble_auth_refusal?(reason) do
+      Logger.warning(
+        "[SecureIngress] refusing rpsr/1 channel from #{client_ip}: #{inspect(reason)}"
+      )
 
-    AuthRateLimiter.record_failure(client_ip)
+      AuthRateLimiter.record_failure(client_ip)
+    else
+      Logger.debug(
+        "[SecureIngress] rpsr/1 channel from #{client_ip} refused before credential " <>
+          "evaluation: #{inspect(reason)}"
+      )
+    end
 
     :telemetry.execute(
       [:reactive_proxy, :secure_ingress, :preamble],
@@ -710,6 +754,11 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   defp refusal_class({:preamble_read, _detail}), do: :preamble_read
   defp refusal_class(reason) when is_atom(reason), do: reason
   defp refusal_class(_reason), do: :preamble_error
+
+  defp preamble_auth_refusal?({:preamble_read, _detail}), do: false
+  defp preamble_auth_refusal?(:preamble_timeout), do: false
+  defp preamble_auth_refusal?(:rate_limited), do: false
+  defp preamble_auth_refusal?(_reason), do: true
 
   @doc """
   The non-cert methods a cert-authenticated connection still owes under
@@ -880,6 +929,10 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     recorded_id = settled_inbound_id(inbound)
 
     with {:ok, head, leftover} <- read_connect_head(ssl_socket, head_data),
+         # Stamped AFTER the head read so a recorded failure measures the
+         # proxy's own dial, not how long the client took to finish sending
+         # its CONNECT — the plain leg's stamp has the same meaning.
+         connect_start = System.monotonic_time(:microsecond),
          {:ok, host, port, headers} <- parse_connect_head(head),
          {:ok, tenant_id, auth_stamp} <-
            authorize_connect(headers, client_ip, pre_auth, ssl_socket, recorded_id),
@@ -892,7 +945,13 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         inbound_id: inbound_id,
         client_ip: client_ip,
         auth_info: connect_auth_info(pre_auth, auth_stamp, client_ip, tenant_id, inbound_id),
-        plain_dispatch: plain_dispatch
+        plain_dispatch: plain_dispatch,
+        # Carried for failure recording: the plain leg records the CONNECT's
+        # own headers (the suite correlates rows by `x-test-id`) and the dial
+        # duration, so this leg has to keep both rather than drop the parsed
+        # head after authorize_connect.
+        headers: headers,
+        connect_start: connect_start
       })
     else
       # authorize_connect and the error paths below have already answered
@@ -1065,8 +1124,12 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   end
 
   # Feature 030 (D4): a password-authenticated rpsr/1 channel arrives fully
-  # authenticated — the CONNECT needs no credentials of its own. The row was
-  # recorded attributed at handshake, so no stamp is owed.
+  # authenticated — the CONNECT needs no credentials of its own, and a
+  # `Proxy-Authorization` on the CONNECT line is IGNORED for the same reason
+  # the streaming path ignores it (see `dispatch_tls_leg_streaming/5`): the
+  # relay authenticates the channel and is the identity for everything it
+  # carries. The row was recorded attributed at handshake, so no stamp is
+  # owed.
   defp do_authorize_connect(_headers, _client_ip, %{channel_auth: auth_info}, _ssl, _recorded) do
     {:ok, auth_info.tenant_id, nil}
   end
@@ -1173,9 +1236,15 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   # `HttpProxyServer.dispatch_cert_authenticated/6` for the cert case so an
   # intercepted request on the TLS leg carries the same rule/mock/spy versions
   # as one on the streaming path.
-  # Password-authenticated rpsr/1 channel (feature 030): the channel
-  # evaluation already produced the dispatch-shaped auth_info (asserted
-  # client-ip included, D7) — just attach the inbound row.
+  # Password-authenticated rpsr/1 channel (feature 030): a stamp means the
+  # CONNECT carried its own credential, which won over the channel identity
+  # (FR-015 parity) — the tunnel runs as the request-authenticated user,
+  # attributed to the asserted client-ip (the channel itself is still
+  # credential-authenticated, so its attribution stays trustworthy).
+  # The channel evaluation already produced the dispatch-shaped auth_info
+  # (asserted client-ip included, D7) — just attach the inbound row. A
+  # channel-authenticated CONNECT never carries a stamp: its credentials are
+  # the relay's, settled at handshake.
   defp connect_auth_info(%{channel_auth: auth_info}, _auth_stamp, _client_ip, _tenant, inbound_id) do
     Map.put(auth_info, :inbound_connection_id, inbound_id)
   end
@@ -1222,13 +1291,104 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   # The SSRF allowlist and the tenant connection quota have already run in
   # `handle_connect_over_tls/5`; nothing below may precede them.
   defp dial_and_relay(ssl_socket, host, port, leftover, ctx) do
-    case interception_certificate(ctx, host) do
-      {:ok, cert_file, key_file} ->
-        intercept_and_dispatch(ssl_socket, host, port, leftover, ctx, cert_file, key_file)
+    # A test-id on the CONNECT line means "serve this test's mock and never
+    # dial anything" — the plain leg branches on it in route_connect_request/7
+    # before any upstream work, and so must this one. Without the branch the
+    # tunnel was established to the REAL host and no mock was ever served.
+    #
+    # NOTE the ordering difference from the plain leg: SSRF validation and the
+    # tenant quota run BEFORE this branch (the `with` chain in
+    # handle_connect_over_tls/6), where the plain leg reaches the mock first.
+    # So the CONNECT target must still be resolvable and allowlisted here —
+    # an island target that resolves nowhere is refused 403 before the
+    # test-id is ever consulted. Keeping SSRF ahead of the branch is
+    # deliberate: a test header must not open a hole the normal path closes.
+    case TestMatcher.check_test_header(Map.get(ctx, :headers, %{})) do
+      {:test_id, test_id} ->
+        mocked_island(ssl_socket, host, port, leftover, ctx, test_id)
 
-      :passthrough ->
-        passthrough_relay(ssl_socket, host, port, leftover, ctx)
+      _other ->
+        case interception_certificate(ctx, host) do
+          {:ok, cert_file, key_file} ->
+            intercept_and_dispatch(ssl_socket, host, port, leftover, ctx, cert_file, key_file)
+
+          :passthrough ->
+            passthrough_relay(ssl_socket, host, port, leftover, ctx)
+        end
     end
+  end
+
+  # The mocked SSL island: forge a leaf for the requested host, complete the
+  # inner handshake through TlsInTls, then answer every request from the
+  # test's stored mock. `mitm_certificate_for/2` is the same minting the
+  # intercept path uses, but the tenant's interception SETTINGS are
+  # deliberately not consulted — an explicit test-id is the instruction.
+  defp mocked_island(ssl_socket, host, port, leftover, ctx, test_id) do
+    case Connect.mitm_certificate_for(host, ctx.tenant_id) do
+      {:ok, cert_file, key_file} ->
+        _ = :ssl.send(ssl_socket, "HTTP/1.1 200 Connection Established\r\n\r\n")
+
+        case TlsInTls.handshake(
+               ssl_socket,
+               mocked_island_tls_options(cert_file, key_file),
+               leftover,
+               @inner_handshake_timeout_ms
+             ) do
+          {:ok, inner, _proxy} ->
+            Connect.dispatch_mocked_stream(
+              inner,
+              host,
+              port,
+              test_id,
+              ctx.client_ip,
+              ctx.auth_info
+            )
+
+            :handled
+
+          {:error, reason} ->
+            Logger.warning(
+              "[SecureIngress] inner handshake for the mocked island #{host}:#{port} " <>
+                "failed: #{inspect(reason)} — closing"
+            )
+
+            ProxyHelpers.close_connection(ssl_socket, ctx.inbound_id, :handshake_error)
+            :handled
+        end
+
+      {:error, reason} ->
+        # No CA means nothing to forge with, and a mocked island cannot fall
+        # back to passthrough: the host may not exist at all. Refuse loudly
+        # rather than dial it.
+        Logger.warning(
+          "[SecureIngress] cannot serve the mocked island for #{host}:#{port} — no MITM " <>
+            "certificate (#{inspect(reason)})"
+        )
+
+        _ = :ssl.send(ssl_socket, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
+        ProxyHelpers.close_connection(ssl_socket, ctx.inbound_id, :error)
+        :handled
+    end
+  end
+
+  # Mocks are answered over HTTP/1.1 only, so the island offers just that
+  # rather than the tenant's ALPN list — the plain leg negotiates `h2` and
+  # then serves an HTTP/1.1 response anyway, which is a protocol violation
+  # this leg does not need to inherit.
+  defp mocked_island_tls_options(cert_file, key_file) do
+    [
+      certfile: cert_file,
+      keyfile: key_file,
+      verify: :verify_none,
+      fail_if_no_peer_cert: false,
+      mode: :binary,
+      active: false,
+      packet: :raw,
+      versions: [:"tlsv1.3", :"tlsv1.2"],
+      reuse_sessions: true,
+      session_tickets: :disabled,
+      alpn_preferred_protocols: ["http/1.1"]
+    ]
   end
 
   defp interception_certificate(ctx, host) do
@@ -1439,6 +1599,32 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         )
 
         _ = :ssl.send(ssl_socket, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
+
+        # Same row the plain leg records for the same failure — without it a
+        # tunnel that never reached its target left no trace in the traffic
+        # log, so failures behind the companion relay were invisible.
+        Connect.record_failed_connect_exchange(
+          # `broadcast_request/5` reads :method, :headers, :client_ip and
+          # :body directly — everything else it defaults. A CONNECT head has
+          # no body, but the key must exist.
+          %{
+            method: "CONNECT",
+            headers: Map.get(ctx, :headers, %{}),
+            client_ip: ctx.client_ip,
+            client_protocol: "HTTP/1.1",
+            body: ""
+          },
+          host,
+          port,
+          reason,
+          %{
+            tenant_id: ctx.tenant_id,
+            user_id: Map.get(ctx.auth_info, :proxy_user_id),
+            auth_info: ctx.auth_info,
+            connect_start: Map.get(ctx, :connect_start, System.monotonic_time(:microsecond))
+          }
+        )
+
         ProxyHelpers.close_connection(ssl_socket, ctx.inbound_id, :upstream_connection_failed)
         :handled
     end

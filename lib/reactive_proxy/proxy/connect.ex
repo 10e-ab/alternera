@@ -504,36 +504,12 @@ defmodule ReactiveProxy.Proxy.Connect do
         ProxyHelpers.send_error_response(socket, 502, "Bad Gateway", headers, reason)
 
         # Record the failed CONNECT exchange (after sending response to minimize client latency)
-        if tenant_id && should_record_exchange(request_data, tenant_id) &&
-             should_record_based_on_rate_limit(tenant_id) do
-          url = "https://#{host}:#{port}"
-          connect_duration = System.monotonic_time(:microsecond) - connect_start
-          # Normalize headers to lowercase for consistency with other exchange recordings
-          normalized_request_data = downcase_request_headers(request_data)
-
-          prepared_request =
-            HttpExchangeRecorder.broadcast_request(
-              normalized_request_data,
-              url,
-              user_id,
-              auth_info,
-              nil
-            )
-
-          error_message = "Failed to connect to upstream #{host}:#{port}: #{inspect(reason)}"
-
-          # Record the same detail the client received on the wire (the
-          # `send_error_response` above formats `reason` into the body) —
-          # a bare "Connection failed" row hid the concrete dial failure.
-          HttpExchangeRecorder.record_failed_exchange_async(
-            prepared_request,
-            error_message,
-            connect_duration,
-            502,
-            error_message,
-            "text/plain"
-          )
-        end
+        record_failed_connect_exchange(request_data, host, port, reason, %{
+          tenant_id: tenant_id,
+          user_id: user_id,
+          auth_info: auth_info,
+          connect_start: connect_start
+        })
 
         :gen_tcp.close(socket)
     end
@@ -805,6 +781,35 @@ defmodule ReactiveProxy.Proxy.Connect do
       bytes_sent: 0,
       bytes_received: 0
     })
+  end
+
+  @doc """
+  Serve a fully-mocked TLS island on an ALREADY-ESTABLISHED inner socket.
+
+  The mocked-island twin of `dispatch_intercepted_stream/6`, and it exists
+  for the same reason: on the TLS leg the inner TLS is terminated through
+  `SecureIngress.TlsInTls` (a `cb_info` transport over the outer socket)
+  rather than `:ssl.handshake/3` on a TCP port, so that leg cannot call
+  `handle_mocked_ssl_termination/9` — but everything AFTER the handshake is
+  identical and is shared here rather than reimplemented.
+
+  Never dials upstream: every request on this connection is answered from
+  the test's stored mock.
+  """
+  @spec dispatch_mocked_stream(
+          :ssl.sslsocket(),
+          String.t(),
+          non_neg_integer(),
+          String.t(),
+          String.t() | nil,
+          map()
+        ) :: any()
+  def dispatch_mocked_stream(ssl_socket, host, port, test_id, client_ip, auth_info) do
+    update_connection_type(:https)
+    set_connection_shutdown_target({:sync_socket, ssl_socket, :ssl})
+    :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
+
+    handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id, auth_info)
   end
 
   # Normalize certificate format to always return {cert_file, key_file}
@@ -1871,6 +1876,60 @@ defmodule ReactiveProxy.Proxy.Connect do
         }
       )
     end
+  end
+
+  @doc """
+  Record the 502 row an unreachable CONNECT target produces.
+
+  Public because BOTH front doors must record the same row for the same
+  failure: this leg's `connect_to_upstream/8` and the TLS leg's
+  `SecureIngress.passthrough_relay/5`. A second copy over there is exactly
+  how the two legs drift — the TLS leg answered 502 on the wire while
+  recording nothing at all, so tunnel failures behind the companion relay
+  left no trace in the traffic log.
+
+  `ctx` carries `:tenant_id`, `:user_id`, `:auth_info` and `:connect_start`
+  (a `System.monotonic_time(:microsecond)` stamp taken when the CONNECT
+  arrived). Recording is skipped when the tenant is unknown, the exchange is
+  filtered out, or the recording rate limit says so.
+  """
+  @spec record_failed_connect_exchange(map(), String.t(), :inet.port_number(), term(), map()) ::
+          :ok
+  def record_failed_connect_exchange(request_data, host, port, reason, ctx) do
+    tenant_id = Map.get(ctx, :tenant_id)
+
+    if tenant_id && should_record_exchange(request_data, tenant_id) &&
+         should_record_based_on_rate_limit(tenant_id) do
+      url = "https://#{host}:#{port}"
+      connect_duration = System.monotonic_time(:microsecond) - Map.fetch!(ctx, :connect_start)
+      # Normalize headers to lowercase for consistency with other exchange recordings
+      normalized_request_data = downcase_request_headers(request_data)
+
+      prepared_request =
+        HttpExchangeRecorder.broadcast_request(
+          normalized_request_data,
+          url,
+          Map.get(ctx, :user_id),
+          Map.get(ctx, :auth_info, %{}),
+          nil
+        )
+
+      error_message = "Failed to connect to upstream #{host}:#{port}: #{inspect(reason)}"
+
+      # Record the same detail the client received on the wire (the
+      # caller's error response formats `reason` into the body) — a bare
+      # "Connection failed" row hid the concrete dial failure.
+      HttpExchangeRecorder.record_failed_exchange_async(
+        prepared_request,
+        error_message,
+        connect_duration,
+        502,
+        error_message,
+        "text/plain"
+      )
+    end
+
+    :ok
   end
 
   defp downcase_request_headers(%{headers: headers} = request_data)

@@ -153,6 +153,36 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTlsTest do
              "expected the inner leg to report closure, got: #{inspect(reason)}"
     end
 
+    test "a half-close on the inner socket is forwarded, not a crash", ctx do
+      %{client: inner_client, inner: inner} = intercepted_pair!(ctx)
+
+      # `:ssl.shutdown/2` dispatches to the transport callback's shutdown/2.
+      # While that clause was missing, ssl_gen_statem raised an
+      # UndefinedFunctionError, the ssl process died, and the peer got a
+      # fatal internal_error alert instead of an orderly close — which is how
+      # every WebSocket close handshake through CONNECT-MITM on the TLS leg
+      # failed (system_test/streaming_websocket_close_test.exs).
+      assert :ok = :ssl.shutdown(inner, :write)
+
+      assert {:error, reason} = :ssl.recv(inner_client, 0, 5_000)
+
+      refute match?({:tls_alert, {:internal_error, _}}, reason),
+             "a half-close must not surface to the peer as a fatal internal_error " <>
+               "alert, got: #{inspect(reason)}"
+    end
+
+    test "getstat on the inner socket is answered from the outer connection", ctx do
+      %{inner: inner} = intercepted_pair!(ctx)
+
+      # Reached only via the public :ssl.getstat/2, but a missing callback
+      # raises instead of returning {:error, _} — the same shape as the
+      # shutdown/2 defect, and it would kill any close path that reads stats.
+      assert {:ok, stats} = :ssl.getstat(inner, [:send_oct, :recv_oct])
+
+      assert Keyword.has_key?(stats, :send_oct)
+      assert Keyword.has_key?(stats, :recv_oct)
+    end
+
     test "a failed inner handshake returns an error and stops the proxy", ctx do
       {server_socket, client} = outer_pair!(ctx)
 

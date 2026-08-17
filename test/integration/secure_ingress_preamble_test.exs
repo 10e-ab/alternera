@@ -592,6 +592,299 @@ defmodule ReactiveProxy.Integration.SecureIngressPreambleTest do
     end
   end
 
+  describe "limiter gate and transport classification (review findings 1+2)" do
+    test "a blocked IP is refused before credential evaluation and not re-counted", ctx do
+      for _ <- 1..12, do: AuthRateLimiter.record_failure("127.0.0.1")
+      assert AuthRateLimiter.blocked?("127.0.0.1")
+      failures_at_block = AuthRateLimiter.get_failure_count("127.0.0.1")
+
+      sock =
+        rpsr_connect!(ctx.port,
+          identity: :client,
+          auth: {ctx.proxy_user.username, ctx.password}
+        )
+
+      assert {:error, :closed} = :ssl.recv(sock, 0, 5_000),
+             "a blocked IP must be refused with zero bytes even with VALID " <>
+               "credentials — the gate runs before any bcrypt verification"
+
+      assert AuthRateLimiter.get_failure_count("127.0.0.1") == failures_at_block,
+             ":rate_limited is the limiter refusing — re-recording it would " <>
+               "extend the block indefinitely"
+    end
+
+    test "a blocked IP with NO credential is still admitted", ctx do
+      # The limiter guards credential evaluation, nothing else. A channel
+      # that presents no credential verifies nothing, and the peer is a relay
+      # whose address is shared by every client behind it — refusing it would
+      # let one client's failures elsewhere blackhole them all, while the
+      # identical client on 029's http/1.1 is admitted with no gate at all.
+      cert_only =
+        create_proxy_user(ctx.tenant, %{
+          auth_methods: [:client_cert],
+          auth_match: :any,
+          display_name: "Cert-only, nothing owed"
+        })
+
+      register_cert!(ctx.tenant, cert_only, cert_pem: MtlsFixtures.stranger_client().cert_pem)
+      refresh_cert_store!()
+
+      for _ <- 1..12, do: AuthRateLimiter.record_failure("127.0.0.1")
+      assert AuthRateLimiter.blocked?("127.0.0.1")
+
+      sock = rpsr_connect!(ctx.port, identity: :stranger)
+
+      resp = request!(sock, absolute_get(ctx.upstream.port, "/blocked-no-credential"))
+
+      assert String.starts_with?(resp, "HTTP/1.1 200"),
+             "a credential-less channel must not be refused by the limiter, " <>
+               "got: #{inspect(resp)}"
+
+      :ssl.close(sock)
+    end
+
+    test "a transport failure before the preamble does NOT feed the limiter", ctx do
+      failures_before = AuthRateLimiter.get_failure_count("127.0.0.1")
+
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port,
+                 identity: :client,
+                 alpn: ["rpsr/1", "http/1.1"]
+               )
+
+      assert {:ok, "rpsr/1"} = :ssl.negotiated_protocol(sock)
+      # Vanish before any preamble byte — the {:preamble_read, :closed}
+      # refusal is network weather, not credential evidence.
+      :ssl.close(sock)
+
+      :timer.sleep(500)
+
+      assert AuthRateLimiter.get_failure_count("127.0.0.1") == failures_before,
+             "a reset before the preamble must not count as an auth failure — " <>
+               "a flaky relay in a reconnect loop would 429-block all its users"
+    end
+  end
+
+  describe "per-request Proxy-Authorization is IGNORED on a relay channel" do
+    setup ctx do
+      channel_user =
+        create_proxy_user(ctx.tenant, %{
+          auth_methods: [:password],
+          auth_match: :any,
+          display_name: "Relay-configured channel user"
+        })
+
+      other_user =
+        create_proxy_user(ctx.tenant, %{
+          auth_methods: [:password],
+          auth_match: :any,
+          display_name: "Some other proxy user"
+        })
+
+      %{
+        channel_user: channel_user,
+        channel_password: channel_user.__metadata__[:plaintext_password],
+        other_user: other_user,
+        other_password: other_user.__metadata__[:plaintext_password]
+      }
+    end
+
+    test "H1: a VALID credential for another user does not re-point the connection", ctx do
+      # The relay authenticates the channel and IS the identity for
+      # everything it carries. Honoring a client-supplied credential would
+      # verify an arbitrary password on every request — an unmetered
+      # guessing oracle whose success is observable through the served
+      # tenant's rules — and could serve another tenant on a row and a
+      # connection-quota slot claimed for this one.
+      path = "/ignored-h1-#{System.unique_integer([:positive])}"
+
+      sock =
+        rpsr_connect!(ctx.port,
+          identity: :none,
+          auth: {ctx.channel_user.username, ctx.channel_password},
+          client_ip: "198.51.100.9"
+        )
+
+      resp =
+        request!(
+          sock,
+          absolute_get(ctx.upstream.port, path, [
+            basic_auth_header(ctx.other_user.username, ctx.other_password)
+          ])
+        )
+
+      assert String.starts_with?(resp, "HTTP/1.1 200"),
+             "the request must still be served, got: #{inspect(resp)}"
+
+      :ssl.close(sock)
+
+      row = assert_inbound_row_for(ctx.tenant.id, path)
+
+      assert row.proxy_user_id == ctx.channel_user.id,
+             "the CHANNEL user must serve — a client-supplied credential may never " <>
+               "select a different proxy user"
+
+      assert row.client_ip == "198.51.100.9"
+    end
+
+    test "H1: a WRONG password is ignored, not answered with 407", ctx do
+      # No credential verification happens on this path at all, so a wrong
+      # password is neither an error nor a guess that costs the proxy a
+      # bcrypt round.
+      path = "/ignored-h1-bad-#{System.unique_integer([:positive])}"
+
+      sock =
+        rpsr_connect!(ctx.port,
+          identity: :none,
+          auth: {ctx.channel_user.username, ctx.channel_password}
+        )
+
+      resp =
+        request!(
+          sock,
+          absolute_get(ctx.upstream.port, path, [
+            basic_auth_header(ctx.other_user.username, "definitely-not-the-password")
+          ])
+        )
+
+      assert String.starts_with?(resp, "HTTP/1.1 200"),
+             "a wrong per-request password must not turn an authenticated channel " <>
+               "into a 407, got: #{inspect(resp)}"
+
+      :ssl.close(sock)
+
+      row = assert_inbound_row_for(ctx.tenant.id, path)
+      assert row.proxy_user_id == ctx.channel_user.id
+    end
+
+    test "H1: an ip-only user's courtesy credential is ignored", ctx do
+      # The shape that broke system tests through the relay: basic-mode
+      # helpers attach proxy-authorization to every request, and an
+      # :ip-method user's credential can never verify.
+      ip_user =
+        create_proxy_user(ctx.tenant, %{
+          auth_methods: [:ip],
+          auth_match: :any,
+          display_name: "IP-authed client behind the relay"
+        })
+
+      path = "/ignored-h1-iponly-#{System.unique_integer([:positive])}"
+
+      sock =
+        rpsr_connect!(ctx.port,
+          identity: :none,
+          auth: {ctx.channel_user.username, ctx.channel_password}
+        )
+
+      resp =
+        request!(
+          sock,
+          absolute_get(ctx.upstream.port, path, [
+            basic_auth_header(ip_user.username, "anything")
+          ])
+        )
+
+      assert String.starts_with?(resp, "HTTP/1.1 200"),
+             "an :ip-method user's header must not refuse the channel, got: #{inspect(resp)}"
+
+      :ssl.close(sock)
+    end
+
+    test "H1: a credential-less request rides the channel identity", ctx do
+      path = "/ignored-h1-none-#{System.unique_integer([:positive])}"
+
+      sock =
+        rpsr_connect!(ctx.port,
+          identity: :none,
+          auth: {ctx.channel_user.username, ctx.channel_password}
+        )
+
+      resp = request!(sock, absolute_get(ctx.upstream.port, path))
+      assert String.starts_with?(resp, "HTTP/1.1 200")
+      :ssl.close(sock)
+
+      row = assert_inbound_row_for(ctx.tenant.id, path)
+      assert row.proxy_user_id == ctx.channel_user.id
+    end
+
+    test "CONNECT: a client-supplied credential does not re-point the tunnel", ctx do
+      sock =
+        rpsr_connect!(ctx.port,
+          identity: :none,
+          auth: {ctx.channel_user.username, ctx.channel_password}
+        )
+
+      connect_head =
+        "CONNECT 127.0.0.1:#{ctx.upstream.port} HTTP/1.1\r\n" <>
+          "Host: 127.0.0.1:#{ctx.upstream.port}\r\n" <>
+          basic_auth_header(ctx.other_user.username, ctx.other_password) <> "\r\n\r\n"
+
+      resp = request!(sock, connect_head)
+
+      assert String.starts_with?(resp, "HTTP/1.1 200"),
+             "the tunnel is established under the channel identity, got: #{inspect(resp)}"
+
+      :ssl.close(sock)
+    end
+  end
+
+  describe "over-read fragment routing and attribution (review findings 4+9)" do
+    test "a 2-byte h2c preface fragment in the over-read still routes to h2c", ctx do
+      # The relay coalesces preamble + whatever its first client Read
+      # returned; "PR" is a legal over-read. Without the read-more branch
+      # this dispatched to H1 permanently and the completed preface died as
+      # :invalid_request_line.
+      path = "/override-pri-#{System.unique_integer([:positive])}"
+
+      frames =
+        @preface <>
+          @empty_settings <>
+          h2_headers_frame(ctx.port, path, "127.0.0.1:#{ctx.upstream.port}")
+
+      <<fragment::binary-size(2), rest::binary>> = frames
+
+      sock =
+        rpsr_connect!(ctx.port,
+          identity: :client,
+          auth: {ctx.proxy_user.username, ctx.password},
+          trailing: fragment
+        )
+
+      # The rest of the preface arrives as a separate TLS record.
+      :ok = :ssl.send(sock, rest)
+
+      assert {:ok, "200"} = recv_h2_status(sock),
+             "a fragmented preface must be re-read and routed to h2c, not H1"
+
+      :ssl.close(sock)
+    end
+
+    test "the asserted client-port is recorded beside the asserted client-ip", ctx do
+      path = "/override-port-#{System.unique_integer([:positive])}"
+
+      sock =
+        rpsr_connect!(ctx.port,
+          identity: :client,
+          auth: {ctx.proxy_user.username, ctx.password},
+          client_ip: "203.0.113.9",
+          client_port: 61_235
+        )
+
+      resp = request!(sock, absolute_get(ctx.upstream.port, path))
+      assert String.starts_with?(resp, "HTTP/1.1 200")
+      :ssl.close(sock)
+
+      row = assert_inbound_row_for(ctx.tenant.id, path)
+
+      assert row.client_ip == "203.0.113.9"
+
+      assert row.client_port == 61_235,
+             "the asserted pair is recorded together — asserted ip beside the " <>
+               "relay's observed ephemeral port would be an address that existed " <>
+               "on neither side"
+    end
+  end
+
   ## ── minimal h2 client bits (SecureIngressH2cTest pattern) ────────────────
 
   defp h2_headers_frame(proxy_port, path, upstream_authority) do
@@ -706,16 +999,17 @@ defmodule ReactiveProxy.Integration.SecureIngressPreambleTest do
       fn ->
         rows =
           traffic_query(
-            "SELECT auth_method, client_ip, alpn_protocol, proxy_user_id " <>
+            "SELECT auth_method, client_ip, client_port, alpn_protocol, proxy_user_id " <>
               "FROM inbound_connections WHERE id = $1",
             [inbound_id]
           )
 
-        assert [[auth_method, client_ip, alpn, pu_id]] = rows
+        assert [[auth_method, client_ip, client_port, alpn, pu_id]] = rows
 
         %{
           auth_method: auth_method,
           client_ip: client_ip,
+          client_port: client_port,
           alpn_protocol: alpn,
           proxy_user_id: pu_id && Ecto.UUID.load!(pu_id)
         }

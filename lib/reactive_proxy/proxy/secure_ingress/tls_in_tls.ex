@@ -309,6 +309,19 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTls do
     exit(:normal)
   end
 
+  # Half-close: forwarded to the outer socket and, unlike :close, the proxy
+  # KEEPS RUNNING — a `:write` shutdown still has to serve reads until the
+  # peer closes its own direction.
+  defp handle_call(state, from, ref, {:shutdown, how}) do
+    reply(from, ref, :ssl.shutdown(state.outer, how))
+    state
+  end
+
+  defp handle_call(state, from, ref, {:getstat, options}) do
+    reply(from, ref, :ssl.getstat(state.outer, options))
+    state
+  end
+
   # `:ssl` reads these back and reasons about framing from them — real values
   # only. Unknown options answer `[]`, matching the proven spike.
   defp getopt(state, :active), do: {:active, state.active}

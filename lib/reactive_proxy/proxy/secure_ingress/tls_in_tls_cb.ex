@@ -84,6 +84,33 @@ defmodule ReactiveProxy.Proxy.SecureIngress.TlsInTlsCb do
   @spec close(socket()) :: :ok
   def close(proxy), do: call(proxy, :close)
 
+  @doc """
+  Half-close the transport, forwarded to the OUTER socket.
+
+  `:ssl` calls this whenever the connection above it half-closes — an
+  orderly WebSocket close handshake propagating a `:write` shutdown is the
+  common case. Omitting it does not degrade gracefully: `ssl_gen_statem`
+  invokes the callback unconditionally, so a missing clause raises inside
+  the ssl process, which dies and answers the peer with a fatal
+  `internal_error` alert instead of a clean close.
+  """
+  @spec shutdown(socket(), :read | :write | :read_write) :: :ok | {:error, term()}
+  def shutdown(proxy, how), do: call(proxy, {:shutdown, how})
+
+  @doc """
+  Wire-level counters, answered from the OUTER socket — the inner records
+  ride it, so its byte counts are the closest available truth.
+
+  Reached only through the public `:ssl.getstat/1,2` (nothing inside
+  `ssl_gen_statem` calls it). Today every caller in this codebase reads
+  stats from UPSTREAM sockets, so no inner socket arrives here — but the
+  callback exists because the miss would raise rather than return an
+  error, and `ConnectionRecorder.socket_byte_stats/2` promises a
+  best-effort `%{}` instead.
+  """
+  @spec getstat(socket(), [atom()]) :: {:ok, [{atom(), integer()}]} | {:error, term()}
+  def getstat(proxy, options), do: call(proxy, {:getstat, options})
+
   defp call(proxy, message), do: request(proxy, message, @call_timeout)
 
   # Monitored so a dead proxy fails fast as `:closed` instead of stalling

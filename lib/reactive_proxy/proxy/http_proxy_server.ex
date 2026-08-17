@@ -568,6 +568,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       |> Map.merge(ConnectionRecorder.local_addr_attrs(ssl_socket))
       |> Map.merge(TlsInfoExtractor.extract_tls_info(ssl_socket))
       |> Map.merge(tls_leg_alpn_attrs(ssl_socket))
+      |> Map.merge(tls_leg_proxy_cert_attrs())
 
     case accept.identity do
       nil ->
@@ -580,7 +581,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # carried one (D7; only ever honored on authenticated channels).
         ConnectionRecorder.record_inbound_open(
           base_attrs
-          |> Map.put(:client_ip, Map.get(identity, :preamble_client_ip) || client_ip)
+          |> apply_preamble_attribution(identity)
           |> Map.put(:tenant_id, auth_info.tenant_id)
           |> Map.put(:auth_method, ProxyHelpers.auth_method_to_string(auth_info.method))
           |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
@@ -610,7 +611,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         ConnectionRecorder.record_inbound_open(
           base_attrs
-          |> Map.put(:client_ip, Map.get(identity, :preamble_client_ip) || client_ip)
+          |> apply_preamble_attribution(identity)
           |> Map.put(:tenant_id, entry.tenant_id)
           |> Map.put(:auth_method, auth_method)
           |> Map.put(:client_cert_fingerprint, fingerprint)
@@ -623,11 +624,42 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       nil
   end
 
+  # D7: an authenticated channel's asserted client address replaces the
+  # observed relay address on the row — as a PAIR. Recording the asserted
+  # ip beside the relay's observed ephemeral port would fabricate an
+  # ip:port that existed on neither side; when the preamble asserted no
+  # port, the row's port is nil rather than borrowed.
+  defp apply_preamble_attribution(base_attrs, identity) do
+    case Map.get(identity, :preamble_client_ip) do
+      nil ->
+        base_attrs
+
+      asserted_ip ->
+        base_attrs
+        |> Map.put(:client_ip, asserted_ip)
+        |> Map.put(:client_port, Map.get(identity, :preamble_client_port))
+    end
+  end
+
   # The TLS-leg "inbound" handle is either a recorded row id (cert matched
   # at handshake), `{:pending, attrs}` (no cert — insert deferred until
   # auth), or nil (recording failed). Close paths need the id-or-nil view.
   defp tls_leg_inbound_id({:pending, _attrs}), do: nil
   defp tls_leg_inbound_id(inbound), do: inbound
+
+  # The certificate THIS proxy presented to terminate the connection the row
+  # describes — the ingress endpoint cert, matching the row's other TLS
+  # fields, which all come from the outer handshake. The plain leg records
+  # the equivalent for its MITM leaf in `perform_ssl_handshake/9`; the TLS
+  # leg recorded nothing, leaving `proxy_cert_fingerprint` nil on every
+  # secure-ingress row. `extract_proxy_cert_info/1` is cache-backed, so this
+  # is an ETS read per connection, not a file read.
+  defp tls_leg_proxy_cert_attrs do
+    case SecureIngress.cert_paths() do
+      %{certfile: certfile} -> TlsInfoExtractor.extract_proxy_cert_info(certfile)
+      _ -> %{}
+    end
+  end
 
   # TlsInfoExtractor doesn't cover ALPN (its MITM call sites record the
   # negotiated protocol separately) — same here.
@@ -666,6 +698,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       connect_head_prefix?(data) ->
         # Too short to decide the method — read more, then re-route.
+        case read_more_request_head_ssl(ssl_socket, data) do
+          {:ok, more} ->
+            route_tls_leg_data(ssl_socket, more, inbound, client_ip, identity)
+
+          {:error, _} ->
+            ProxyHelpers.close_connection(ssl_socket, tls_leg_inbound_id(inbound), :normal)
+        end
+
+      h2_preface_prefix?(data) ->
+        # A strict prefix of "PRI " that is too short to tell apart from an
+        # H1 method ("P" also opens POST/PUT/PATCH) — the preamble parser's
+        # over-read hands this branch relay-chosen fragment boundaries, so
+        # without a re-read a fragmented h2c preface would fall through to
+        # H1 dispatch permanently. Reading more is harmless for H1 clients:
+        # they are mid-write of their own head.
         case read_more_request_head_ssl(ssl_socket, data) do
           {:ok, more} ->
             route_tls_leg_data(ssl_socket, more, inbound, client_ip, identity)
@@ -981,6 +1028,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Password-authenticated rpsr/1 channel (feature 030, D4): the connection
   # arrived fully authenticated — dispatch with the connection-scoped
   # auth_info, no per-request auth. The row was recorded at handshake.
+  #
+  # A `Proxy-Authorization` header on the request is IGNORED (and stripped
+  # before upstream). The relay authenticates the channel and IS the
+  # identity for everything it carries, so a client-supplied credential
+  # cannot re-point the connection at another proxy user. Honoring it would
+  # mean verifying an arbitrary credential on every request — an unmetered
+  # password-guessing oracle whose success is observable through the served
+  # tenant's rules — and would let a credential from another tenant serve on
+  # a row and quota claimed for this one.
   defp dispatch_tls_leg_streaming(ssl_socket, data, inbound, client_ip, %{channel_auth: auth_info}) do
     auth_info = Map.put(auth_info, :inbound_connection_id, tls_leg_inbound_id(inbound))
 
@@ -1291,6 +1347,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp connect_head_prefix?(_), do: false
+
+  # The h2c twin of connect_head_prefix?: a strict prefix of "PRI " too
+  # short for route_tls_leg_data's `<<"PRI ", _>>` match to fire.
+  defp h2_preface_prefix?(data) when byte_size(data) > 0 and byte_size(data) < 4 do
+    data == binary_part("PRI ", 0, byte_size(data))
+  end
+
+  defp h2_preface_prefix?(_), do: false
 
   # Resolve tenant_id for streaming dispatch. IP-only first; if that yields
   # nothing, parse the request head from `initial_data` and retry with headers

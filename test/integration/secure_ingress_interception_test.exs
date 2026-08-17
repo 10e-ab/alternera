@@ -53,6 +53,7 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.SSL.TenantCaProvisioner
   alias ReactiveProxy.Test.MtlsFixtures
+  alias ReactiveProxy.Testing
   alias ReactiveProxy.TrafficRepo
 
   @moduletag :integration
@@ -207,6 +208,61 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
     end
   end
 
+  describe "fully-mocked SSL island on the TLS leg (plain-leg parity)" do
+    test "a test-id CONNECT serves the mock over TLS with no upstream at all", ctx do
+      # The target is a port nothing listens on: if the proxy dials it, the
+      # test fails the way it did before the TLS leg learned to branch on the
+      # test-id (it tunnelled to the real host instead). The ADDRESS must
+      # still resolve and be SSRF-allowlisted — on this leg SSRF runs BEFORE
+      # the test-id branch, so unlike the plain leg an island target that
+      # resolves nowhere is refused 403 and never reaches the mock.
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, dead_port} = :inet.port(listener)
+      :ok = :gen_tcp.close(listener)
+
+      {:ok, mock} =
+        Testing.Test
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: ctx.tenant.id,
+            name: "TLS-leg island mock",
+            type: :mock,
+            enabled: true,
+            priority: 100,
+            status_code: 200,
+            response_text_body: "ISLAND-MOCK-OK"
+          },
+          tenant: ctx.tenant.id,
+          authorize?: false
+        )
+        |> Ash.create(authorize?: false)
+
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
+
+      response =
+        connect_with_headers!(sock, dead_port, "REACTIVE-PROXY-TEST-ID: #{mock.id}\r\n")
+
+      assert response =~ "HTTP/1.1 200",
+             "the island CONNECT must be granted without dialing, got: #{inspect(response)}"
+
+      assert {:ok, inner} = inner_tls_connect(sock)
+
+      :ok = :ssl.send(inner, "GET /island-served HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+
+      served = recv_until(inner, "ISLAND-MOCK-OK")
+
+      assert served =~ "HTTP/1.1 200",
+             "the mock must be served over the inner TLS, got: #{inspect(served)}"
+
+      assert served =~ "ISLAND-MOCK-OK",
+             "the mock BODY must arrive, got: #{inspect(served)}"
+
+      close_inner(sock, inner)
+    end
+  end
+
   describe "cleartext inside an intercepted tunnel (plain-leg parity)" do
     # An intercepted tunnel does not have to carry TLS: `ws://` and plain
     # `http://` through a CONNECT open with a request head. Driving the inner
@@ -301,6 +357,40 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
 
       {:error, reason} ->
         flunk("inner TLS handshake through the tunnel failed: #{inspect(reason)}")
+    end
+  end
+
+  # The head and body arrive as separate TLS records, so a single recv sees
+  # only the status line.
+  defp recv_until(inner, marker, acc \\ <<>>, deadline \\ nil) do
+    deadline = deadline || System.monotonic_time(:millisecond) + 5_000
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    cond do
+      String.contains?(acc, marker) ->
+        acc
+
+      remaining <= 0 ->
+        acc
+
+      true ->
+        case :ssl.recv(inner, 0, remaining) do
+          {:ok, bytes} -> recv_until(inner, marker, acc <> bytes, deadline)
+          {:error, _reason} -> acc
+        end
+    end
+  end
+
+  defp connect_with_headers!(sock, origin_port, extra_headers) do
+    request =
+      "CONNECT 127.0.0.1:#{origin_port} HTTP/1.1\r\n" <>
+        "Host: 127.0.0.1:#{origin_port}\r\n" <> extra_headers <> "\r\n"
+
+    :ok = :ssl.send(sock, request)
+
+    case :ssl.recv(sock, 0, 5_000) do
+      {:ok, bytes} -> bytes
+      {:error, reason} -> flunk("CONNECT exchange failed: #{inspect(reason)}")
     end
   end
 
