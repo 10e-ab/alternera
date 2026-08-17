@@ -19,6 +19,10 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
 
   alias ReactiveProxy.BodyStorage
 
+  # Ceiling on the line-by-line diff. Above this the bodies are summarised
+  # rather than diffed - see `too_large_to_diff?/2`.
+  @max_diff_lines 5_000
+
   # Headers to exclude from diff (volatile/unstable values)
   @volatile_headers [
     "date",
@@ -292,36 +296,59 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
     end
   end
 
-  # Generate a unified diff format
+  # Generate a unified diff format.
+  #
+  # Uses the Myers algorithm (`List.myers_difference/2`) so the unchanged lines
+  # are the longest common subsequence of the two bodies. The previous
+  # implementation compared by line index, which meant a single inserted or
+  # removed line shifted every following line and reported the whole remainder
+  # of the body as changed — one deleted key could render as hundreds of edits.
+  #
+  # Emits the same column-0 `"  "` / `"- "` / `"+ "` prefixes as before: the
+  # ignore rules, the staleness checker and the diff viewer all parse them, and
+  # diffs already stored on update candidates are in this format. Removals are
+  # emitted before insertions, which `IgnoreRuleMatcher` relies on when pairing
+  # the two sides of a change.
   defp generate_text_diff(old_text, new_text) do
     old_lines = String.split(old_text, "\n")
     new_lines = String.split(new_text, "\n")
 
-    # Simple diff algorithm: line by line comparison
-    # This is a basic implementation - could be enhanced with Myers diff algorithm
-    max_lines = max(length(old_lines), length(new_lines))
+    cond do
+      old_text == new_text ->
+        Enum.map_join(old_lines, "\n", &("  " <> &1))
 
-    diff_lines =
-      for i <- 0..(max_lines - 1) do
-        old_line = Enum.at(old_lines, i)
-        new_line = Enum.at(new_lines, i)
+      too_large_to_diff?(old_lines, new_lines) ->
+        oversized_diff(old_lines, new_lines)
 
-        cond do
-          old_line == new_line and old_line != nil ->
-            "  #{old_line}"
+      true ->
+        old_lines
+        |> List.myers_difference(new_lines)
+        |> Enum.flat_map(fn
+          {:eq, lines} -> Enum.map(lines, &("  " <> &1))
+          {:del, lines} -> Enum.map(lines, &("- " <> &1))
+          {:ins, lines} -> Enum.map(lines, &("+ " <> &1))
+        end)
+        |> Enum.join("\n")
+    end
+  end
 
-          old_line == nil and new_line != nil ->
-            "+ #{new_line}"
+  # Myers is O(N x D) in the edit distance, so a large body that changed a lot
+  # can cost O(N^2). `ResponseDiffer` runs synchronously inside the LiveView
+  # when a review modal opens, where there is no timeout to catch it, so bail
+  # out above a line ceiling instead of freezing the page.
+  defp too_large_to_diff?(old_lines, new_lines) do
+    length(old_lines) > @max_diff_lines or length(new_lines) > @max_diff_lines
+  end
 
-          old_line != nil and new_line == nil ->
-            "- #{old_line}"
-
-          old_line != new_line ->
-            "- #{old_line}\n+ #{new_line}"
-        end
-      end
-
-    Enum.join(diff_lines, "\n")
+  # Keeps the `- ` / `+ ` prefixes so the change is still detected by
+  # `diff_has_changes?/1` and is not silently swallowed as "no changes".
+  defp oversized_diff(old_lines, new_lines) do
+    """
+    - <previous body: #{length(old_lines)} lines>
+    + <new body: #{length(new_lines)} lines>
+      Body exceeds #{@max_diff_lines} lines - shown as a summary instead of a line diff.
+    """
+    |> String.trim_trailing()
   end
 
   # Diff headers, excluding volatile ones. Header NAMES are case-insensitive
@@ -464,17 +491,39 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
   end
 
   # Count changes in text (line-based)
+  # Counted from the same Myers diff that `generate_text_diff/2` renders, so the
+  # summary and the visible diff agree. Set difference was used here before,
+  # which collapsed repeated lines into one and reported a pure reordering as no
+  # change at all.
+  #
+  # `changed` stays 0: text has no "changed" category, and `IgnoreRuleMatcher`
+  # treats a 1-added/1-removed text diff as a value change.
   defp count_text_changes(old_body, new_body) do
-    old_lines = String.split(old_body || "", "\n") |> MapSet.new()
-    new_lines = String.split(new_body || "", "\n") |> MapSet.new()
+    old_lines = String.split(old_body || "", "\n")
+    new_lines = String.split(new_body || "", "\n")
 
-    added = MapSet.difference(new_lines, old_lines) |> MapSet.size()
-    removed = MapSet.difference(old_lines, new_lines) |> MapSet.size()
+    cond do
+      old_body == new_body ->
+        {0, 0, 0}
 
-    # Changed is harder to determine for text, so we estimate it
-    changed = 0
+      # Same ceiling as the rendered diff. The counts are necessarily coarser
+      # here - every line counts as changed - so a capped body is never mistaken
+      # for a small edit by the granular ignore rules.
+      too_large_to_diff?(old_lines, new_lines) ->
+        {length(new_lines), 0, length(old_lines)}
 
-    {added, changed, removed}
+      true ->
+        {added, removed} =
+          old_lines
+          |> List.myers_difference(new_lines)
+          |> Enum.reduce({0, 0}, fn
+            {:eq, _lines}, acc -> acc
+            {:ins, lines}, {added, removed} -> {added + length(lines), removed}
+            {:del, lines}, {added, removed} -> {added, removed + length(lines)}
+          end)
+
+        {added, 0, removed}
+    end
   end
 
   # Flatten nested JSON structure for comparison

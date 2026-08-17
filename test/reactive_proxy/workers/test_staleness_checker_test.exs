@@ -277,6 +277,60 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
       assert count == 10, "Expected the default sample size of 10, got #{count}"
     end
 
+    test "a run that creates nothing keeps update_available true while a candidate is pending",
+         %{tenant: tenant} do
+      mock = create_mock_test(tenant)
+
+      # A pending candidate with no matching exchange left to re-detect: the run
+      # creates nothing, so the flag must come from a fresh count of what is
+      # actually pending — not from state captured before the run.
+      ReactiveProxy.Testing.TestUpdateCandidate
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          test_id: mock.id,
+          exchange_id: Uniq.UUID.uuid7(),
+          similarity_score: 0.95,
+          diff_summary: %{"content_type" => "json"},
+          response_diff: "  {\n- \"a\": 1\n+ \"a\": 2\n  }",
+          headers_diff: %{},
+          status_code_changed: false,
+          detected_at: DateTime.utc_now()
+        },
+        authorize?: false
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      Test.update(mock, %{update_available: false},
+        tenant: tenant.id,
+        actor: ReactiveProxy.SystemActor.new()
+      )
+
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => mock.id}}
+
+      assert {:ok, _} = TestStalenessChecker.perform(job)
+
+      reloaded = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
+      assert reloaded.update_available == true
+    end
+
+    test "a run clears update_available once no candidate is pending", %{tenant: tenant} do
+      mock = create_mock_test(tenant)
+
+      Test.update(mock, %{update_available: true},
+        tenant: tenant.id,
+        actor: ReactiveProxy.SystemActor.new()
+      )
+
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => mock.id}}
+
+      assert {:ok, _} = TestStalenessChecker.perform(job)
+
+      reloaded = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
+      assert reloaded.update_available == false
+    end
+
     test "respects the tenant's staleness_sample_size setting", %{tenant: tenant} do
       update_tenant_staleness!(tenant, %{staleness_sample_size: 3})
 

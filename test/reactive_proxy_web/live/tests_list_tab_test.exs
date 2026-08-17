@@ -4,8 +4,10 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Testing.IgnoreRuleMatcher
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Testing.TestUpdateCandidate
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "Test Tenant #{System.unique_integer([:positive])}"})
@@ -785,6 +787,573 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
     end
   end
 
+  describe "whitespace rule in the diff preview" do
+    test "the rendered body diff drops whitespace-only changes when the rule is on", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      # A pure re-indentation: same characters, different leading whitespace.
+      whitespace_only_diff =
+        "  <root>\n-   <name>Ada</name>\n+       <name>Ada</name>\n  </root>"
+
+      test_record =
+        create_test_record(tenant, %{
+          update_available: true,
+          response_content_type: "application/xml",
+          ignored_diff_patterns: %{"body" => %{"ignore_whitespace" => true}}
+        })
+
+      candidate =
+        TestUpdateCandidate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            test_id: test_record.id,
+            exchange_id: Uniq.UUID.uuid7(),
+            similarity_score: 0.95,
+            diff_summary: %{"content_type" => "xml"},
+            response_diff: whitespace_only_diff,
+            headers_diff: %{},
+            status_code_changed: false,
+            detected_at: DateTime.utc_now()
+          },
+          authorize?: false
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      expand_test_row(view, test_record.id)
+
+      view
+      |> element(
+        ~s(button[phx-click="view_diff"][phx-value-test-id="#{test_record.id}"][phx-value-candidate-id="#{candidate.id}"])
+      )
+      |> render_click()
+
+      html = render(view)
+
+      # Nothing to review: the whitespace rule covers the only change, so the
+      # candidate resolves as it opens and the modal never sticks around.
+      refute html =~ "Body Changed"
+
+      candidate =
+        Ash.get!(TestUpdateCandidate, candidate.id,
+          authorize?: false,
+          tenant: tenant.id
+        )
+
+      assert candidate.dismissed_reason == "Covered by ignore rules"
+
+      # And the checker agrees: nothing here would create an update candidate.
+      assert IgnoreRuleMatcher.should_ignore_candidate?(
+               test_record,
+               %{
+                 response_diff: whitespace_only_diff,
+                 headers_diff: %{},
+                 status_code_changed: false,
+                 diff_summary: %{content_type: "xml"}
+               }
+             )
+    end
+
+    test "the rendered body diff keeps real changes when the rule is on", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      test_record =
+        create_test_record(tenant, %{
+          update_available: true,
+          response_content_type: "application/xml",
+          ignored_diff_patterns: %{"body" => %{"ignore_whitespace" => true}}
+        })
+
+      candidate =
+        TestUpdateCandidate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            test_id: test_record.id,
+            exchange_id: Uniq.UUID.uuid7(),
+            similarity_score: 0.95,
+            diff_summary: %{"content_type" => "xml"},
+            response_diff: "-   <name>Ada</name>\n+ <name>Grace</name>",
+            headers_diff: %{},
+            status_code_changed: false,
+            detected_at: DateTime.utc_now()
+          },
+          authorize?: false
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      expand_test_row(view, test_record.id)
+
+      view
+      |> element(
+        ~s(button[phx-click="view_diff"][phx-value-test-id="#{test_record.id}"][phx-value-candidate-id="#{candidate.id}"])
+      )
+      |> render_click()
+
+      html = render(view)
+
+      assert html =~ "Body Changed"
+      refute html =~ "Covered by ignore rules"
+      assert html =~ "Grace"
+      assert html =~ "Accept new body"
+    end
+  end
+
+  describe "review queue" do
+    defp candidate_for(tenant, test_record, body_diff) do
+      TestUpdateCandidate
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          test_id: test_record.id,
+          exchange_id: Uniq.UUID.uuid7(),
+          similarity_score: 0.95,
+          diff_summary: %{"content_type" => "json"},
+          response_diff: body_diff,
+          headers_diff: %{},
+          status_code_changed: false,
+          detected_at: DateTime.utc_now()
+        },
+        authorize?: false
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+    end
+
+    test "the toolbar counts mocks with updates under the current filter", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      for _ <- 1..2 do
+        t = create_test_record(tenant, %{update_available: true})
+        candidate_for(tenant, t, "- a\n+ b")
+      end
+
+      create_test_record(tenant, %{update_available: false})
+
+      {:ok, _view, html} = live(conn, "/tests?tests_view=table")
+
+      assert html =~ "Review 2 updates"
+    end
+
+    test "the queue walks candidates and dismissing advances to the next", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      first = create_test_record(tenant, %{name: "AAA first", update_available: true})
+      second = create_test_record(tenant, %{name: "ZZZ second", update_available: true})
+      candidate_for(tenant, first, "- a\n+ b")
+      candidate_for(tenant, second, "- c\n+ d")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      view |> element(~s(button[phx-click="review_updates"])) |> render_click()
+
+      html = render(view)
+      assert html =~ "1 of 2"
+      assert html =~ "Review Changes"
+
+      # Dismissing moves on rather than closing the modal.
+      view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
+
+      html = render(view)
+      assert html =~ "2 of 2"
+
+      # Dismissing the last one ends the session.
+      view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
+
+      refute render(view) =~ "Review Changes"
+    end
+
+    test "Next leaves the candidate pending", %{conn: conn, tenant: tenant} do
+      a = create_test_record(tenant, %{update_available: true})
+      b = create_test_record(tenant, %{update_available: true})
+      candidate = candidate_for(tenant, a, "- a\n+ b")
+      candidate_for(tenant, b, "- c\n+ d")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      view |> element(~s(button[phx-click="review_updates"])) |> render_click()
+      view |> element(~s(button[phx-click="review_next"])) |> render_click()
+
+      assert render(view) =~ "2 of 2"
+
+      reloaded =
+        Ash.get!(TestUpdateCandidate, candidate.id,
+          authorize?: false,
+          tenant: tenant.id
+        )
+
+      assert is_nil(reloaded.applied_at)
+      assert is_nil(reloaded.dismissed_at)
+    end
+
+    test "Previous steps back, and is disabled on the first item", %{conn: conn, tenant: tenant} do
+      a = create_test_record(tenant, %{update_available: true})
+      b = create_test_record(tenant, %{update_available: true})
+      candidate_for(tenant, a, "- a\n+ b")
+      candidate_for(tenant, b, "- c\n+ d")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      view |> element(~s(button[phx-click="review_updates"])) |> render_click()
+
+      assert render(view) =~ ~s(phx-click="review_previous")
+      assert has_element?(view, ~s(button[phx-click="review_previous"][disabled]))
+
+      view |> element(~s(button[phx-click="review_next"])) |> render_click()
+      assert render(view) =~ "2 of 2"
+      refute has_element?(view, ~s(button[phx-click="review_previous"][disabled]))
+
+      view |> element(~s(button[phx-click="review_previous"])) |> render_click()
+      assert render(view) =~ "1 of 2"
+    end
+
+    test "Previous onto an already-resolved candidate stays there", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      a = create_test_record(tenant, %{update_available: true})
+      b = create_test_record(tenant, %{update_available: true})
+      candidate_for(tenant, a, "- a\n+ b")
+      candidate_for(tenant, b, "- c\n+ d")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      view |> element(~s(button[phx-click="review_updates"])) |> render_click()
+      # Resolve #1, which advances to #2.
+      view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
+      assert render(view) =~ "2 of 2"
+
+      # Stepping back shows #1 resolved instead of bouncing forward again.
+      view |> element(~s(button[phx-click="review_previous"])) |> render_click()
+
+      html = render(view)
+      assert html =~ "1 of 2"
+      assert html =~ "Nothing left to review"
+    end
+
+    test "the review scope is the loaded page, not the whole filter", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      # 25 mocks with updates: more than one page of 20.
+      for i <- 1..25 do
+        t = create_test_record(tenant, %{name: "Mock #{100 + i}", update_available: true})
+        candidate_for(tenant, t, "- a\n+ b")
+      end
+
+      {:ok, _view, html} = live(conn, "/tests?tests_view=table")
+
+      assert html =~ "Review 20 updates"
+      refute html =~ "Review 25 updates"
+    end
+
+    test "a candidate removed mid-queue is skipped, not fatal", %{conn: conn, tenant: tenant} do
+      a = create_test_record(tenant, %{name: "AAA first", update_available: true})
+      b = create_test_record(tenant, %{name: "MMM second", update_available: true})
+      c = create_test_record(tenant, %{name: "ZZZ third", update_available: true})
+      candidate_for(tenant, a, "- a\n+ b")
+      gone = candidate_for(tenant, b, "- c\n+ d")
+      candidate_for(tenant, c, "- e\n+ f")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      view |> element(~s(button[phx-click="review_updates"])) |> render_click()
+      assert render(view) =~ "1 of 3"
+
+      # Something else destroys the queued candidate while the review is open.
+      Ash.destroy!(gone, authorize?: false, tenant: tenant.id)
+
+      view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
+
+      html = render(view)
+      assert html =~ "3 of 3"
+      assert html =~ c.name
+    end
+
+    test "resolving a single review updates the toolbar count", %{conn: conn, tenant: tenant} do
+      a = create_test_record(tenant, %{update_available: true})
+      b = create_test_record(tenant, %{update_available: true})
+      candidate = candidate_for(tenant, a, "- a\n+ b")
+      candidate_for(tenant, b, "- c\n+ d")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+      assert render(view) =~ "Review 2 updates"
+
+      expand_test_row(view, a.id)
+
+      view
+      |> element(
+        ~s(button[phx-click="view_diff"][phx-value-test-id="#{a.id}"][phx-value-candidate-id="#{candidate.id}"])
+      )
+      |> render_click()
+
+      view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
+
+      assert render(view) =~ "Review 1 update"
+    end
+
+    test "candidates already covered by rules are stepped over", %{conn: conn, tenant: tenant} do
+      covered =
+        create_test_record(tenant, %{
+          update_available: true,
+          ignored_diff_patterns: %{"body" => %{"ignore_all" => true}}
+        })
+
+      real = create_test_record(tenant, %{update_available: true})
+      covered_candidate = candidate_for(tenant, covered, "- a\n+ b")
+      candidate_for(tenant, real, "- c\n+ d")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      view |> element(~s(button[phx-click="review_updates"])) |> render_click()
+
+      # The covered one never costs a step — the queue lands on the real one.
+      html = render(view)
+      assert html =~ "2 of 2"
+      assert html =~ real.name
+
+      resolved =
+        Ash.get!(TestUpdateCandidate, covered_candidate.id,
+          authorize?: false,
+          tenant: tenant.id
+        )
+
+      assert resolved.dismissed_reason == "Covered by ignore rules"
+    end
+  end
+
+  describe "per-section accept in diff modal" do
+    setup %{tenant: tenant} do
+      exchange =
+        ReactiveProxy.Proxy.HttpExchange
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          method: "GET",
+          url: "https://api.example.com/thing",
+          status_code: 201,
+          request_headers: %{"host" => "api.example.com"},
+          response_headers: %{"content-type" => "application/json", "x-new" => "yes"},
+          response_text_body: ~s({"name":"Bob"}),
+          response_content_type: "application/json",
+          response_time_us: 1000,
+          client_ip: "127.0.0.1",
+          requested_at: DateTime.utc_now()
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      test_record =
+        create_test_record(tenant, %{
+          update_available: true,
+          status_code: 200,
+          response_text_body: ~s({"name":"Alice"}),
+          response_content_type: "application/json",
+          response_headers: %{"content-type" => "application/json"}
+        })
+
+      candidate =
+        TestUpdateCandidate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            test_id: test_record.id,
+            exchange_id: exchange.id,
+            similarity_score: 0.95,
+            diff_summary: %{"content_type" => "json"},
+            response_diff: "- {\"name\":\"Alice\"}\n+ {\"name\":\"Bob\"}",
+            headers_diff: %{"x-new" => %{"change" => "added", "value" => "yes"}},
+            status_code_changed: true,
+            detected_at: DateTime.utc_now()
+          },
+          authorize?: false
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      %{test_record: test_record, candidate: candidate}
+    end
+
+    defp open_diff_modal(conn, test_record, candidate) do
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+      expand_test_row(view, test_record.id)
+
+      view
+      |> element(
+        ~s(button[phx-click="view_diff"][phx-value-test-id="#{test_record.id}"][phx-value-candidate-id="#{candidate.id}"])
+      )
+      |> render_click()
+
+      view
+    end
+
+    test "accepting the body keeps the modal open and leaves headers and status pending", %{
+      conn: conn,
+      tenant: tenant,
+      test_record: test_record,
+      candidate: candidate
+    } do
+      view = open_diff_modal(conn, test_record, candidate)
+
+      view
+      |> element(~s(button[phx-click="apply_body_only"]))
+      |> render_click()
+
+      html = render(view)
+
+      # Modal is still open with the untouched sections showing.
+      assert html =~ "Review Changes"
+      assert html =~ "Headers Changed"
+      assert html =~ "Status Code Changed"
+      # The body was taken, so it no longer reports a change.
+      refute html =~ "Body Changed"
+
+      # Body written; status and headers deliberately untouched.
+      reloaded = Ash.get!(Test, test_record.id, authorize?: false, tenant: tenant.id)
+      assert reloaded.response_text_body == ~s({"name":"Bob"})
+      assert reloaded.status_code == 200
+      refute Map.has_key?(reloaded.response_headers, "x-new")
+
+      # And the candidate is NOT closed out while sections remain.
+      candidate =
+        Ash.get!(TestUpdateCandidate, candidate.id,
+          authorize?: false,
+          tenant: tenant.id
+        )
+
+      assert is_nil(candidate.applied_at)
+      assert is_nil(candidate.dismissed_at)
+    end
+
+    test "the candidate is applied once every section has been accepted", %{
+      conn: conn,
+      tenant: tenant,
+      test_record: test_record,
+      candidate: candidate
+    } do
+      view = open_diff_modal(conn, test_record, candidate)
+
+      view |> element(~s(button[phx-click="apply_body_only"])) |> render_click()
+      view |> element(~s(button[phx-click="apply_status_code"])) |> render_click()
+      view |> element(~s(button[phx-click="apply_headers_only"])) |> render_click()
+
+      reloaded = Ash.get!(Test, test_record.id, authorize?: false, tenant: tenant.id)
+      assert reloaded.response_text_body == ~s({"name":"Bob"})
+      assert reloaded.status_code == 201
+      assert reloaded.response_headers["x-new"] == "yes"
+
+      candidate =
+        Ash.get!(TestUpdateCandidate, candidate.id,
+          authorize?: false,
+          tenant: tenant.id
+        )
+
+      assert candidate.applied_at != nil
+      assert is_nil(candidate.dismissed_at)
+
+      assert render(view) =~ "Nothing left to review"
+    end
+
+    test "a candidate resolved only by ignore rules is dismissed with a reason", %{
+      conn: conn,
+      tenant: tenant,
+      test_record: test_record,
+      candidate: candidate
+    } do
+      view = open_diff_modal(conn, test_record, candidate)
+
+      # Ignore all three dimensions via the in-modal rule controls.
+      view
+      |> element(~s(button[phx-click="toggle_body_ignore"][phx-value-ignore-type="all"]))
+      |> render_click()
+
+      view |> element(~s(button[phx-click="ignore_header_diff"])) |> render_click()
+      view |> element(~s(button[phx-click="ignore_status_code_diff"])) |> render_click()
+
+      candidate =
+        Ash.get!(TestUpdateCandidate, candidate.id,
+          authorize?: false,
+          tenant: tenant.id
+        )
+
+      assert is_nil(candidate.applied_at), "nothing was written to the mock"
+      assert candidate.dismissed_at != nil
+      assert candidate.dismissed_reason == "Covered by ignore rules"
+
+      # The mock itself is untouched.
+      reloaded = Ash.get!(Test, test_record.id, authorize?: false, tenant: tenant.id)
+      assert reloaded.response_text_body == ~s({"name":"Alice"})
+      assert reloaded.status_code == 200
+    end
+  end
+
+  describe "body ignore toggles in diff modal" do
+    test "toggling Whitespace persists ignore_whitespace on the test", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      test_record = create_test_record(tenant, %{update_available: true})
+
+      candidate =
+        TestUpdateCandidate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            test_id: test_record.id,
+            exchange_id: Uniq.UUID.uuid7(),
+            similarity_score: 0.95,
+            diff_summary: %{"content_type" => "json"},
+            response_diff: "  {\n-   \"ok\": true\n+     \"ok\": true\n  }",
+            headers_diff: %{},
+            status_code_changed: false,
+            detected_at: DateTime.utc_now()
+          },
+          authorize?: false
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      expand_test_row(view, test_record.id)
+
+      view
+      |> element(
+        ~s(button[phx-click="view_diff"][phx-value-test-id="#{test_record.id}"][phx-value-candidate-id="#{candidate.id}"])
+      )
+      |> render_click()
+
+      assert render(view) =~ ~s(phx-value-ignore-type="whitespace")
+
+      view
+      |> element(
+        ~s(button[phx-click="toggle_body_ignore"][phx-value-ignore-type="whitespace"][phx-value-test-id="#{test_record.id}"])
+      )
+      |> render_click()
+
+      reloaded = Ash.get!(Test, test_record.id, authorize?: false, tenant: tenant.id)
+      assert reloaded.ignored_diff_patterns["body"]["ignore_whitespace"] == true
+
+      # Toggling again clears it
+      view
+      |> element(
+        ~s(button[phx-click="toggle_body_ignore"][phx-value-ignore-type="whitespace"][phx-value-test-id="#{test_record.id}"])
+      )
+      |> render_click()
+
+      reloaded = Ash.get!(Test, test_record.id, authorize?: false, tenant: tenant.id)
+      assert reloaded.ignored_diff_patterns["body"]["ignore_whitespace"] == false
+    end
+  end
+
   defp create_test_with_update_candidate(tenant) do
     test_record =
       create_test_record(tenant, %{
@@ -793,7 +1362,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
     # Create an update candidate with header diff
     candidate =
-      ReactiveProxy.Testing.TestUpdateCandidate
+      TestUpdateCandidate
       |> Ash.Changeset.for_create(
         :create,
         %{
@@ -917,7 +1486,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       html = render(view)
       # Should now show as ignored with unignore button
       assert html =~ "ignored (test)"
-      assert html =~ "Unignore Test"
+      assert html =~ "Unignore for this test"
     end
 
     test "unignore_header_for_test removes header from test ignore list", %{
@@ -935,7 +1504,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
         })
 
       candidate =
-        ReactiveProxy.Testing.TestUpdateCandidate
+        TestUpdateCandidate
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -946,7 +1515,9 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
             diff_summary: %{"headers" => "changed"},
             response_diff: "",
             headers_diff: %{
-              "x-request-id" => %{"change" => "changed", "old" => "abc", "new" => "def"}
+              "x-request-id" => %{"change" => "changed", "old" => "abc", "new" => "def"},
+              # Keeps the section unresolved, so the modal stays open.
+              "x-other" => %{"change" => "added", "value" => "1"}
             },
             status_code_changed: false,
             detected_at: DateTime.utc_now()
@@ -999,7 +1570,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       )
       |> render_click()
 
-      # Click "Ignore All Tests" for connection header
+      # Click "Ignore for all tests" for connection header
       view
       |> element(
         ~s(button[phx-click="ignore_header_for_tenant"][phx-value-header-name="connection"])
@@ -1008,7 +1579,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
       html = render(view)
       assert html =~ "ignored (all tests)"
-      assert html =~ "Unignore All Tests"
+      assert html =~ "Unignore for all tests"
     end
 
     test "unignore_header_for_tenant removes from tenant ignore list", %{
@@ -1034,7 +1605,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
         })
 
       candidate =
-        ReactiveProxy.Testing.TestUpdateCandidate
+        TestUpdateCandidate
         |> Ash.Changeset.for_create(
           :create,
           %{
@@ -1045,7 +1616,9 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
             diff_summary: %{"headers" => "changed"},
             response_diff: "",
             headers_diff: %{
-              "x-request-id" => %{"change" => "changed", "old" => "abc", "new" => "def"}
+              "x-request-id" => %{"change" => "changed", "old" => "abc", "new" => "def"},
+              # Keeps the section unresolved, so the modal stays open.
+              "x-other" => %{"change" => "added", "value" => "1"}
             },
             status_code_changed: false,
             detected_at: DateTime.utc_now()

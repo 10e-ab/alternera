@@ -2916,6 +2916,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         if(body_rules["ignore_value_changes"] == true, do: 1, else: 0) +
         if(body_rules["ignore_structural_changes"] == true, do: 1, else: 0) +
         if(body_rules["ignore_array_length_changes"] == true, do: 1, else: 0) +
+        if(body_rules["ignore_whitespace"] == true, do: 1, else: 0) +
         length(Map.get(body_rules, "ignored_field_patterns", [])) +
         length(Map.get(body_rules, "ignored_xml_element_patterns", [])) +
         length(Map.get(body_rules, "ignored_text_line_patterns", []))

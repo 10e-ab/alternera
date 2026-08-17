@@ -24,6 +24,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   @page_size 20
 
+  # Recorded on a candidate that was resolved purely by ignore rules — nothing
+  # was written to the mock, so it is dismissed rather than applied, and this
+  # distinguishes it from a user rejecting the update outright.
+  @ignored_by_rules_reason "Covered by ignore rules"
+
   # URL param carrying the expanded TEST rows, so row expansion survives modals,
   # navigation away and back, and reloads. Handled by TestsLive's
   # `{:row_expansion_changed, key, set}` clause. Distinct from `tests_expanded`,
@@ -51,7 +56,12 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:diff_candidate, nil)
      |> assign(:diff_test, nil)
      |> assign(:diff_tenant, nil)
-     |> assign(:ignore_test_result, nil)
+     |> assign(:diff_view, nil)
+     |> assign(:diff_accepted?, false)
+     |> assign(:review_queue, [])
+     |> assign(:review_index, 0)
+     |> assign(:updates_available_count, 0)
+     |> assign(:updates_test_ids, [])
      |> assign(:skipped_headers, MapSet.new())
      |> assign(:ignored_header_names, [])
      |> assign(:sort_field, :priority)
@@ -451,7 +461,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
            tenant: tenant_id
          ) do
       {:ok, updated_test} ->
-        socket = socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
+        socket = after_rule_change(socket, updated_test)
 
         send(
           self(),
@@ -1399,60 +1409,40 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     start_node_bulk_update(socket, path, :delete)
   end
 
+  def handle_event("node_review_updates", %{"path" => path}, socket) do
+    test_ids =
+      socket.assigns.labels_tree
+      |> collect_subtree_tests(path)
+      |> Enum.filter(& &1.update_available)
+      |> Enum.map(&to_string(&1.id))
+
+    {:noreply, start_review(socket, test_ids)}
+  end
+
+  def handle_event("review_updates", _params, socket) do
+    {:noreply, start_review(socket, socket.assigns.updates_test_ids)}
+  end
+
+  def handle_event("review_next", _params, socket) do
+    {:noreply, advance_review(socket)}
+  end
+
+  def handle_event("review_previous", _params, socket) do
+    {:noreply, rewind_review(socket)}
+  end
+
   def handle_event("view_diff", %{"candidate-id" => candidate_id, "test-id" => test_id}, socket) do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
-
-    alias ReactiveProxy.Proxy.HttpExchange
-    alias ReactiveProxy.Testing.TestUpdateCandidate
-
-    try do
-      candidate =
-        Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
-
-      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
-
-      candidate =
-        if candidate.status_code_changed do
-          case Ash.get(HttpExchange, candidate.exchange_id,
-                 tenant: tenant_id,
-                 actor: current_user
-               ) do
-            {:ok, exchange} ->
-              candidate
-              |> Map.put(:status_code_old, test.status_code)
-              |> Map.put(:status_code_new, exchange.status_code)
-
-            {:error, error} ->
-              Logger.warning(
-                "[TestsListTab] Exchange not found for diff #{candidate.exchange_id}: #{inspect(error)}"
-              )
-
-              candidate
-              |> Map.put(:status_code_old, test.status_code)
-              |> Map.put(:status_code_new, nil)
-          end
-        else
-          candidate
-        end
-
-      socket =
-        socket
-        |> assign(:show_diff_modal, true)
-        |> assign(:diff_candidate, candidate)
-        |> assign(:diff_test, test)
-        |> assign(:diff_tenant, load_diff_tenant(tenant_id))
-        |> assign(:skipped_headers, MapSet.new())
-        |> assign(:ignore_test_result, nil)
-        |> recompute_ignored_headers()
-
+    # A single review is a queue of one, so both paths share the same code.
+    {:noreply,
+     socket
+     |> assign(:review_queue, [%{test_id: test_id, candidate_id: candidate_id}])
+     |> assign(:review_index, 0)
+     |> open_current_review()}
+  rescue
+    error ->
+      Logger.error("Failed to load diff data: #{inspect(error)}")
+      send(self(), {:tests_list_tab_notify, :error, "Failed to load diff data"})
       {:noreply, socket}
-    rescue
-      error ->
-        Logger.error("Failed to load diff data: #{inspect(error)}")
-        send(self(), {:tests_list_tab_notify, :error, "Failed to load diff data"})
-        {:noreply, socket}
-    end
   end
 
   def handle_event("close_diff_modal", _, socket) do
@@ -1472,12 +1462,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
     socket =
       socket
-      |> assign(:show_diff_modal, false)
-      |> assign(:diff_candidate, nil)
-      |> assign(:diff_test, nil)
-      |> assign(:diff_tenant, nil)
-      |> assign(:skipped_headers, MapSet.new())
-      |> assign(:ignore_test_result, nil)
+      |> assign(:review_queue, [])
+      |> assign(:review_index, 0)
+      |> close_diff_assigns()
 
     {:noreply, socket}
   end
@@ -1530,23 +1517,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
         case Test.update(test, update_params, actor: current_user, tenant: tenant_id) do
           {:ok, _updated_test} ->
-            TestUpdateCandidate.apply_update(candidate, actor: current_user, tenant: tenant_id)
-            update_test_update_available_flag(test_id, current_user, tenant_id)
-
-            socket =
-              socket
-              |> assign(:show_diff_modal, false)
-              |> assign(:diff_candidate, nil)
-              |> assign(:diff_test, nil)
-              |> assign(:diff_tenant, nil)
-              |> load_tests()
-
-            send(
-              self(),
-              {:tests_list_tab_notify, :success, "Test updated successfully from exchange"}
-            )
-
-            {:noreply, socket}
+            # The candidate is stamped by `refresh_diff_modal/2` once every
+            # section has gone quiet, not here — accepting is per-section now.
+            {:noreply, refresh_diff_modal(socket, true)}
 
           {:error, error} ->
             Logger.error("Failed to apply update: #{inspect(error)}")
@@ -1593,17 +1566,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
              ) do
           {:ok, _dismissed_candidate} ->
             update_test_update_available_flag(test_id, current_user, tenant_id)
-
-            socket =
-              socket
-              |> assign(:show_diff_modal, false)
-              |> assign(:diff_candidate, nil)
-              |> assign(:diff_test, nil)
-              |> assign(:diff_tenant, nil)
-              |> load_tests()
-
             send(self(), {:tests_list_tab_notify, :success, "Update dismissed"})
-            {:noreply, socket}
+
+            {:noreply, socket |> drop_from_updates_scope(test_id) |> advance_review()}
 
           {:error, error} ->
             Logger.error("Failed to dismiss update: #{inspect(error)}")
@@ -1660,19 +1625,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
         case Test.update(test, update_params, actor: current_user, tenant: tenant_id) do
           {:ok, _updated_test} ->
-            TestUpdateCandidate.apply_update(candidate, actor: current_user, tenant: tenant_id)
-            update_test_update_available_flag(test_id, current_user, tenant_id)
-
-            socket =
-              socket
-              |> assign(:show_diff_modal, false)
-              |> assign(:diff_candidate, nil)
-              |> assign(:diff_test, nil)
-              |> assign(:diff_tenant, nil)
-              |> load_tests()
-
-            send(self(), {:tests_list_tab_notify, :success, "Response body updated successfully"})
-            {:noreply, socket}
+            # Body only. The header and status changes stay on screen — this no
+            # longer stamps the candidate or closes the modal.
+            send(self(), {:tests_list_tab_notify, :success, "New response body accepted"})
+            {:noreply, refresh_diff_modal(socket, true)}
 
           {:error, error} ->
             Logger.error("Failed to apply body update: #{inspect(error)}")
@@ -1756,7 +1712,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
              tenant: tenant_id
            ) do
         {:ok, updated_test} ->
-          socket = socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
+          socket = after_rule_change(socket, updated_test)
           send(self(), {:tests_list_tab_notify, :success, success_message})
           {:noreply, socket}
 
@@ -1866,8 +1822,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                  "Header '#{header_name}' is no longer ignored for all tests"}
               )
 
-              {:noreply,
-               socket |> assign(:diff_tenant, updated_tenant) |> recompute_ignored_headers()}
+              {:noreply, after_tenant_rule_change(socket, updated_tenant)}
 
             {:error, error} ->
               Logger.error("Failed to remove tenant header ignore rule: #{inspect(error)}")
@@ -1914,11 +1869,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
              tenant: tenant_id
            ) do
         {:ok, updated_test} ->
-          socket =
-            socket
-            |> assign(:diff_test, updated_test)
-            |> assign(:ignore_test_result, nil)
-            |> recompute_ignored_headers()
+          socket = after_rule_change(socket, updated_test)
 
           send(
             self(),
@@ -1972,8 +1923,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                "Header '#{header_name}' will be ignored for all tests in this tenant"}
             )
 
-            {:noreply,
-             socket |> assign(:diff_tenant, updated_tenant) |> recompute_ignored_headers()}
+            {:noreply, after_tenant_rule_change(socket, updated_tenant)}
 
           {:error, error} ->
             Logger.error("Failed to add tenant-level header ignore rule: #{inspect(error)}")
@@ -2027,16 +1977,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                actor: current_user,
                tenant: tenant_id
              ) do
-          {:ok, updated_test} ->
-            socket =
-              socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
-
+          {:ok, _updated_test} ->
             send(
               self(),
-              {:tests_list_tab_notify, :success, "Status code updated to #{status_code}"}
+              {:tests_list_tab_notify, :success, "New status code accepted: #{status_code}"}
             )
 
-            {:noreply, socket}
+            {:noreply, refresh_diff_modal(socket, true)}
 
           {:error, error} ->
             Logger.error("Failed to apply status code: #{inspect(error)}")
@@ -2072,14 +2019,16 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
              actor: current_user,
              tenant: tenant_id
            ) do
-        {:ok, _updated_test} ->
+        {:ok, updated_test} ->
           send(
             self(),
             {:tests_list_tab_notify, :success,
              "Status code changes will be ignored in future diff checks"}
           )
 
-          {:noreply, socket}
+          # The updated test was previously discarded, so the modal kept the
+          # stale rules and the status section never showed as covered.
+          {:noreply, after_rule_change(socket, updated_test)}
 
         {:error, error} ->
           Logger.error("Failed to add status code ignore rule: #{inspect(error)}")
@@ -2116,10 +2065,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
              tenant: tenant_id
            ) do
         {:ok, updated_test} ->
-          socket =
-            socket
-            |> assign(:diff_test, updated_test)
-            |> assign(:ignore_test_result, nil)
+          socket = after_rule_change(socket, updated_test)
 
           send(self(), {:tests_list_tab_notify, :success, message})
           {:noreply, socket}
@@ -2211,7 +2157,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
              tenant: tenant_id
            ) do
         {:ok, updated_test} ->
-          socket = socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
+          socket = after_rule_change(socket, updated_test)
 
           send(
             self(),
@@ -2238,49 +2184,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
-  def handle_event(
-        "test_ignore_rules",
-        %{"test-id" => test_id, "candidate-id" => candidate_id},
-        socket
-      ) do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
-
-    try do
-      alias ReactiveProxy.Testing.IgnoreRuleMatcher
-
-      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
-
-      candidate =
-        Ash.get!(ReactiveProxy.Testing.TestUpdateCandidate, candidate_id,
-          actor: current_user,
-          tenant: tenant_id
-        )
-
-      diff_result = %{
-        response_diff: candidate.response_diff,
-        headers_diff: candidate.headers_diff,
-        status_code_changed: candidate.status_code_changed,
-        diff_summary: candidate.diff_summary
-      }
-
-      rules = IgnoreRuleMatcher.merge_ignore_rules(test, nil)
-
-      result = %{
-        would_ignore: IgnoreRuleMatcher.should_ignore_candidate?(test, diff_result),
-        body_ignored: IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result),
-        headers_ignored: IgnoreRuleMatcher.headers_diff_ignored?(rules, diff_result),
-        status_ignored: IgnoreRuleMatcher.status_diff_ignored?(rules, diff_result)
-      }
-
-      {:noreply, assign(socket, :ignore_test_result, result)}
-    rescue
-      e ->
-        Logger.error("Exception in test_ignore_rules: #{inspect(e)}")
-        send(self(), {:tests_list_tab_notify, :error, "Failed to test ignore rules"})
-        {:noreply, socket}
-    end
-  end
+  # "Test Ignore Rules" is gone: coverage is now reported inline on each
+  # section by `diff_section_states/3`, live as rules are toggled, and against
+  # the tenant's rules too — the old dry run passed `nil` for the tenant and so
+  # disagreed with the staleness checker.
 
   def handle_event(
         "add_allowed_status_codes",
@@ -2310,7 +2217,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
            ) do
         {:ok, updated_test} ->
           codes_str = Enum.join(codes, ", ")
-          socket = socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
+          socket = after_rule_change(socket, updated_test)
 
           send(
             self(),
@@ -2518,21 +2425,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
     case Test.update(test, update_params, actor: current_user, tenant: tenant_id) do
       {:ok, _updated_test} ->
-        TestUpdateCandidate.apply_update(candidate, actor: current_user, tenant: tenant_id)
-        update_test_update_available_flag(test_id, current_user, tenant_id)
-        message = build_headers_update_message(skipped_headers)
+        # Headers only. Body and status changes stay on screen — this no longer
+        # stamps the candidate or closes the modal.
+        send(
+          self(),
+          {:tests_list_tab_notify, :success, build_headers_update_message(skipped_headers)}
+        )
 
-        socket =
-          socket
-          |> assign(:show_diff_modal, false)
-          |> assign(:diff_candidate, nil)
-          |> assign(:diff_test, nil)
-          |> assign(:diff_tenant, nil)
-          |> assign(:skipped_headers, MapSet.new())
-          |> load_tests()
-
-        send(self(), {:tests_list_tab_notify, :success, message})
-        {:noreply, socket}
+        {:noreply, refresh_diff_modal(socket, true)}
 
       {:error, error} ->
         Logger.error("Failed to apply headers update: #{inspect(error)}")
@@ -2612,6 +2512,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp body_ignore_rule_key("value_changes"), do: "ignore_value_changes"
   defp body_ignore_rule_key("structural_changes"), do: "ignore_structural_changes"
   defp body_ignore_rule_key("array_length_changes"), do: "ignore_array_length_changes"
+  defp body_ignore_rule_key("whitespace"), do: "ignore_whitespace"
   defp body_ignore_rule_key(_), do: "ignore_all"
 
   defp build_body_ignore_toggle(test, rule_key) do
@@ -2643,10 +2544,16 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       tenant_id = socket.assigns.tenant_id
       current_user = socket.assigns.current_user
 
+      # `:update_candidates` must be loaded here: this replaces the tree's test
+      # struct wholesale, and the expanded row only renders "Updates Available"
+      # when the relationship is loaded. Without it, any restream of an expanded
+      # row (a second staleness check, a probe, an execution) silently hides
+      # still-pending candidates while the Update badge stays lit. The table-view
+      # path (`restream_test_into_list/2`) already loads them.
       case Ash.get(Test, test_id,
              actor: current_user,
              tenant: tenant_id,
-             load: [:match_count, :last_execution_result]
+             load: [:match_count, :last_execution_result, :update_candidates]
            ) do
         {:ok, updated_test} ->
           updated_tests =
@@ -2817,6 +2724,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:total_count, total_count)
     |> assign(:displayed_count, length(tests))
     |> assign(:total_pages, total_pages)
+    |> assign_updates_scope(tests)
   end
 
   # Keeps `expanded_rows` to the ids actually on the page and publishes the
@@ -3075,6 +2983,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:labels_view_tests, tests)
     |> assign(:displayed_count, length(tests))
     |> assign(:total_count, length(tests))
+    |> assign_updates_scope(tests)
   end
 
   defp load_tree_test_with_candidates(socket, test_id) do
@@ -3648,6 +3557,21 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                 if(node_busy, do: "flex", else: "hidden group-hover/node:flex")
               ]}>
                 <button
+                  :if={
+                    ReactiveProxy.Licensing.feature_enabled?(:test_staleness) and
+                      updates_count(group.children) > 0
+                  }
+                  type="button"
+                  phx-click="node_review_updates"
+                  phx-target={@myself}
+                  phx-value-path={group.path}
+                  aria-label={"Review updates in group #{group.key}: #{group.value}"}
+                  title="Review the pending updates in this group"
+                  class="inline-flex items-center text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300"
+                >
+                  <.icon name="hero-clipboard-document-check" class="h-4 w-4" />
+                </button>
+                <button
                   :if={ReactiveProxy.Licensing.feature_enabled?(:test_staleness)}
                   type="button"
                   phx-click="node_check_staleness"
@@ -3657,12 +3581,12 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   aria-label={"Check staleness for all tests in group #{group.key}: #{group.value}"}
                   title="Check staleness for all tests in this group"
                   class={[
-                    "inline-flex items-center text-blue-600 hover:text-blue-900 dark:text-blue-400 dark:hover:text-blue-300",
+                    "inline-flex items-center text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
                     node_busy && "cursor-default opacity-60"
                   ]}
                 >
                   <.icon
-                    name="hero-arrow-path"
+                    name="hero-arrow-path-rounded-square"
                     class={["h-4 w-4", staleness_running && "animate-spin"]}
                   />
                 </button>
@@ -3679,7 +3603,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                       else: "Enable all tests in this group"
                   }
                   class={[
-                    "inline-flex items-center text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300",
+                    "inline-flex items-center text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
                     (node_busy or all_enabled) && "cursor-default opacity-60"
                   ]}
                 >
@@ -3701,7 +3625,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                       else: "Disable all tests in this group"
                   }
                   class={[
-                    "inline-flex items-center text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300",
+                    "inline-flex items-center text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
                     (node_busy or all_disabled) && "cursor-default opacity-60"
                   ]}
                 >
@@ -3730,6 +3654,17 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   />
                 </button>
               </div>
+              <% node_updates = updates_count(group.children) %>
+              <span
+                :if={node_updates > 0}
+                phx-click="toggle_labels_node"
+                phx-target={@myself}
+                phx-value-path={group.path}
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 cursor-pointer hover:bg-amber-200 dark:hover:bg-amber-900/60"
+                title={"#{node_updates} mock(s) in this group have updates to review"}
+              >
+                <.icon name="hero-exclamation-circle" class="w-3 h-3" />{node_updates}
+              </span>
               <span
                 phx-click="toggle_labels_node"
                 phx-target={@myself}
@@ -3844,8 +3779,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   </div>
                 </div>
               </div>
+              <%!-- pl-3 keeps the first action clear of a long, truncated URL,
+                   which otherwise runs straight into the icon. --%>
               <div
-                class="flex items-center gap-3 sm:gap-2 basis-full justify-end sm:basis-auto sm:justify-start"
+                class="flex items-center gap-3 sm:gap-2 pl-3 basis-full justify-end sm:basis-auto sm:justify-start"
                 phx-click="noop"
                 phx-target={@myself}
               >
@@ -3873,13 +3810,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   aria-label={"Check staleness: #{test.name}"}
                   disabled={MapSet.member?(@staleness_checking, test.id)}
                   class={[
-                    "text-blue-600 hover:text-blue-900 dark:text-blue-400 dark:hover:text-blue-300",
+                    "text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
                     MapSet.member?(@staleness_checking, test.id) && "cursor-default opacity-60"
                   ]}
                   title="Check staleness"
                 >
                   <.icon
-                    name="hero-arrow-path"
+                    name="hero-arrow-path-rounded-square"
                     class={[
                       "h-4 w-4",
                       MapSet.member?(@staleness_checking, test.id) && "animate-spin"
@@ -3936,7 +3873,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   phx-target={@myself}
                   phx-value-test-id={test.id}
                   aria-label={"Edit test: #{test.name}"}
-                  class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
+                  class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
                   title="Edit"
                 >
                   <.icon name="hero-pencil" class="h-4 w-4" />
@@ -4060,7 +3997,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                     phx-value-test-id={@test.id}
                     class="px-2 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
                   >
-                    View Diff
+                    Review
                   </button>
                 </div>
               <% end %>
@@ -4247,6 +4184,437 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       String.starts_with?(line, "+ ") or String.starts_with?(line, "- ")
     end)
   end
+
+  @doc """
+  The live diff behind the review modal: the test as it stands right now,
+  compared against the exchange the candidate was detected from.
+
+  Rebuilt after every accept, so a section whose value has been taken simply
+  stops reporting changes. That keeps each section's state derived rather than
+  tracked, and it also means a candidate detected before a differ change renders
+  with today's diff instead of the one frozen on the record.
+
+  Falls back to the stored diff when the exchange has aged out of retention.
+  """
+  def build_diff_view(candidate, test, actor, tenant_id) do
+    alias ReactiveProxy.Testing.ResponseDiffer
+
+    case Ash.get(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
+           actor: actor,
+           tenant: tenant_id
+         ) do
+      {:ok, exchange} ->
+        ResponseDiffer.generate_diff(test, exchange)
+
+      {:error, reason} ->
+        Logger.warning(
+          "[TestsListTab] Exchange #{candidate.exchange_id} unavailable, " <>
+            "falling back to the stored diff: #{inspect(reason)}"
+        )
+
+        %{
+          status_code_changed: candidate.status_code_changed,
+          status_code_old: test.status_code,
+          status_code_new: nil,
+          response_diff: candidate.response_diff,
+          headers_diff: candidate.headers_diff || %{},
+          diff_summary: candidate.diff_summary || %{}
+        }
+    end
+  end
+
+  @doc """
+  State of each reviewable section: `:none` (nothing differs), `:ignored`
+  (differs, but the test's and tenant's rules cover it) or `:changed`.
+
+  A candidate is resolved once no section is `:changed`.
+  """
+  def diff_section_states(diff_view, test, tenant) do
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+    rules = IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
+    headers_diff = Map.get(diff_view, :headers_diff)
+
+    %{
+      status:
+        section_state(
+          diff_view.status_code_changed == true,
+          IgnoreRuleMatcher.status_diff_ignored?(rules, diff_view)
+        ),
+      headers:
+        section_state(
+          headers_diff not in [nil, %{}],
+          IgnoreRuleMatcher.headers_diff_ignored?(rules, diff_view)
+        ),
+      body:
+        section_state(
+          has_diff_changes?(Map.get(diff_view, :response_diff)),
+          IgnoreRuleMatcher.body_diff_ignored?(rules, diff_view)
+        )
+    }
+  end
+
+  defp section_state(false, _ignored?), do: :none
+  defp section_state(true, true), do: :ignored
+  defp section_state(true, false), do: :changed
+
+  # Re-reads the test, rebuilds the live diff and resolves the candidate if
+  # nothing is left to review. Never closes the modal: accepting one section
+  # leaves the others on screen to be dealt with.
+  defp refresh_diff_modal(socket, accepted?) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+    candidate = socket.assigns.diff_candidate
+
+    test = Ash.get!(Test, socket.assigns.diff_test.id, actor: current_user, tenant: tenant_id)
+
+    socket
+    |> assign(:diff_test, test)
+    |> assign(:diff_view, build_diff_view(candidate, test, current_user, tenant_id))
+    |> assign(:diff_accepted?, socket.assigns.diff_accepted? or accepted?)
+    |> recompute_ignored_headers()
+    |> resolve_and_maybe_advance()
+  end
+
+  # Rule toggles do not change the diff, only whether the rules cover it — so
+  # the section states re-derive on render and only resolution needs a nudge.
+  defp after_rule_change(socket, updated_test) do
+    socket
+    |> assign(:diff_test, updated_test)
+    |> recompute_ignored_headers()
+    |> resolve_and_maybe_advance()
+  end
+
+  # Same, for a rule saved on the tenant rather than the test — coverage is
+  # evaluated against the merged set, so a tenant-level ignore can resolve the
+  # last open section just as a test-level one can.
+  defp after_tenant_rule_change(socket, updated_tenant) do
+    socket
+    |> assign(:diff_tenant, updated_tenant)
+    |> recompute_ignored_headers()
+    |> resolve_and_maybe_advance()
+  end
+
+  # -- Review queue --
+
+  @doc false
+  def review_position(%{review_queue: queue, review_index: index}) when length(queue) > 1 do
+    "#{index + 1} of #{length(queue)}"
+  end
+
+  def review_position(_assigns), do: nil
+
+  defp review_queued?(socket), do: length(socket.assigns.review_queue) > 1
+
+  # Opens the candidate at the current index. A candidate the rules already
+  # cover resolves as it opens and the queue steps straight past it, so a rule
+  # added after detection never costs a review step.
+  defp open_current_review(socket) do
+    case Enum.at(socket.assigns.review_queue, socket.assigns.review_index) do
+      nil ->
+        finish_review(socket)
+
+      %{test_id: test_id, candidate_id: candidate_id} ->
+        case open_diff(socket, test_id, candidate_id) do
+          # Queued ids are captured up front, so by the time we reach one it may
+          # have been resolved in another tab or removed by cleanup. Skip it
+          # rather than letting Ash.get! take the LiveView down mid-review.
+          :gone ->
+            advance_review(socket)
+
+          socket ->
+            if candidate_resolved?(socket.assigns.diff_candidate) do
+              advance_review(socket)
+            else
+              socket
+            end
+        end
+    end
+  end
+
+  # Advance only when this action is what resolved the candidate. Stepping back
+  # onto an already-resolved one must not bounce forward again.
+  defp resolve_and_maybe_advance(socket) do
+    was_resolved? = candidate_resolved?(socket.assigns.diff_candidate)
+    socket = maybe_resolve_candidate(socket)
+
+    if not was_resolved? and candidate_resolved?(socket.assigns.diff_candidate) and
+         review_queued?(socket) do
+      advance_review(socket)
+    else
+      socket
+    end
+  end
+
+  # Previous navigates without skipping: a candidate resolved earlier in the
+  # session is shown in its resolved state rather than silently jumped over.
+  defp rewind_review(socket) do
+    index = socket.assigns.review_index - 1
+
+    # `Enum.at/2` counts from the END on a negative index, so index 0 would wrap
+    # to the last candidate. The disabled attribute on the button is only a
+    # client-side hint.
+    case index >= 0 && Enum.at(socket.assigns.review_queue, index) do
+      falsy when falsy in [false, nil] ->
+        socket
+
+      %{test_id: test_id, candidate_id: candidate_id} ->
+        socket
+        |> assign(:review_index, index)
+        |> open_diff(test_id, candidate_id)
+    end
+  end
+
+  defp advance_review(socket) do
+    socket
+    |> assign(:review_index, socket.assigns.review_index + 1)
+    |> open_current_review()
+  end
+
+  defp finish_review(socket) do
+    if review_queued?(socket) do
+      send(self(), {:tests_list_tab_notify, :success, "Review finished"})
+    end
+
+    socket
+    |> assign(:review_queue, [])
+    |> assign(:review_index, 0)
+    |> close_diff_assigns()
+    |> refresh_after_review()
+  end
+
+  defp open_diff(socket, test_id, candidate_id) do
+    alias ReactiveProxy.Testing.TestUpdateCandidate
+
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    with {:ok, candidate} <-
+           Ash.get(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id),
+         {:ok, test} <- Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
+      show_diff(socket, candidate, test, current_user, tenant_id)
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "[TestsListTab] Skipping queued candidate #{candidate_id}: #{inspect(reason)}"
+        )
+
+        :gone
+    end
+  end
+
+  defp show_diff(socket, candidate, test, current_user, tenant_id) do
+    socket
+    |> assign(:show_diff_modal, true)
+    |> assign(:diff_candidate, candidate)
+    |> assign(:diff_test, test)
+    |> assign(:diff_tenant, load_diff_tenant(tenant_id))
+    |> assign(:diff_view, build_diff_view(candidate, test, current_user, tenant_id))
+    |> assign(:diff_accepted?, false)
+    |> assign(:skipped_headers, MapSet.new())
+    |> recompute_ignored_headers()
+    |> maybe_resolve_candidate()
+  end
+
+  defp candidate_resolved?(nil), do: false
+  defp candidate_resolved?(c), do: c.applied_at != nil or c.dismissed_at != nil
+
+  defp close_diff_assigns(socket) do
+    socket
+    |> assign(:show_diff_modal, false)
+    |> assign(:diff_candidate, nil)
+    |> assign(:diff_test, nil)
+    |> assign(:diff_tenant, nil)
+    |> assign(:diff_view, nil)
+    |> assign(:diff_accepted?, false)
+    |> assign(:skipped_headers, MapSet.new())
+  end
+
+  # Pending candidates for the given tests, oldest first.
+  defp pending_review_items([], _current_user, _tenant_id), do: []
+
+  defp pending_review_items(test_ids, current_user, tenant_id) do
+    alias ReactiveProxy.Testing.TestUpdateCandidate
+
+    TestUpdateCandidate
+    |> Ash.Query.filter(test_id in ^test_ids and is_nil(applied_at) and is_nil(dismissed_at))
+    |> Ash.Query.sort(detected_at: :asc)
+    |> Ash.read!(actor: current_user, tenant: tenant_id)
+    |> Enum.map(&%{test_id: to_string(&1.test_id), candidate_id: to_string(&1.id)})
+  end
+
+  defp start_review(socket, test_ids) do
+    items =
+      pending_review_items(test_ids, socket.assigns.current_user, socket.assigns.tenant_id)
+
+    if items == [] do
+      send(self(), {:tests_list_tab_notify, :info, "No updates to review"})
+      socket
+    else
+      socket
+      |> assign(:review_queue, items)
+      |> assign(:review_index, 0)
+      |> open_current_review()
+    end
+  end
+
+  # Resolution happens inside the modal, which never reloads the list, so the
+  # toolbar scope has to be trimmed here or it keeps offering a test that has
+  # nothing left to review.
+  defp drop_from_updates_scope(socket, test_id) do
+    if test_has_pending_candidates?(test_id, socket.assigns.tenant_id) do
+      socket
+    else
+      ids = List.delete(socket.assigns.updates_test_ids, test_id)
+
+      socket
+      |> assign(:updates_test_ids, ids)
+      |> assign(:updates_available_count, length(ids))
+    end
+  end
+
+  defp test_has_pending_candidates?(test_id, tenant_id) do
+    import Ecto.Query
+
+    ReactiveProxy.Repo.exists?(
+      from(c in ReactiveProxy.Testing.TestUpdateCandidate,
+        where:
+          c.test_id == ^test_id and c.tenant_id == ^tenant_id and
+            is_nil(c.applied_at) and is_nil(c.dismissed_at)
+      )
+    )
+  end
+
+  # The review scope is whatever this view has loaded — one page in the table,
+  # the current tree load otherwise. Derived from tests already in hand, so it
+  # costs no query and stays correct as the list grows.
+  defp assign_updates_scope(socket, tests) do
+    ids = tests |> Enum.filter(& &1.update_available) |> Enum.map(&to_string(&1.id))
+
+    socket
+    |> assign(:updates_test_ids, ids)
+    |> assign(:updates_available_count, length(ids))
+  end
+
+  @doc false
+  def updates_count(nodes) do
+    Enum.reduce(nodes, 0, fn
+      {:group, group}, acc -> acc + updates_count(group.children)
+      {:test, test, _path}, acc -> if test.update_available, do: acc + 1, else: acc
+    end)
+  end
+
+  defp refresh_after_review(socket) do
+    if socket.assigns.view_mode == :labels do
+      socket |> load_labels_view_tests() |> build_labels_tree()
+    else
+      load_tests(socket)
+    end
+  end
+
+  defp maybe_resolve_candidate(%{assigns: %{diff_candidate: nil}} = socket), do: socket
+  defp maybe_resolve_candidate(%{assigns: %{diff_view: nil}} = socket), do: socket
+
+  defp maybe_resolve_candidate(socket) do
+    candidate = socket.assigns.diff_candidate
+
+    states =
+      diff_section_states(
+        socket.assigns.diff_view,
+        socket.assigns.diff_test,
+        socket.assigns.diff_tenant
+      )
+
+    already_resolved? = candidate.applied_at != nil or candidate.dismissed_at != nil
+
+    if diff_resolved?(states) and not already_resolved? do
+      resolve_candidate(socket, candidate, socket.assigns.diff_accepted?)
+    else
+      socket
+    end
+  end
+
+  defp resolve_candidate(socket, candidate, accepted?) do
+    alias ReactiveProxy.Testing.TestUpdateCandidate
+
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    result =
+      if accepted? do
+        TestUpdateCandidate.apply_update(candidate, actor: current_user, tenant: tenant_id)
+      else
+        TestUpdateCandidate.dismiss_update(
+          candidate,
+          %{dismissed_reason: @ignored_by_rules_reason},
+          actor: current_user,
+          tenant: tenant_id
+        )
+      end
+
+    case result do
+      {:ok, resolved} ->
+        update_test_update_available_flag(
+          to_string(socket.assigns.diff_test.id),
+          current_user,
+          tenant_id
+        )
+
+        socket = drop_from_updates_scope(socket, to_string(socket.assigns.diff_test.id))
+
+        message =
+          if accepted?,
+            do: "Update applied - nothing left to review",
+            else: "Nothing left to review - every change is covered by ignore rules"
+
+        send(self(), {:tests_list_tab_notify, :success, message})
+        assign(socket, :diff_candidate, resolved)
+
+      {:error, error} ->
+        Logger.error("Failed to resolve update candidate #{candidate.id}: #{inspect(error)}")
+        send(self(), {:tests_list_tab_notify, :error, "Failed to resolve the update"})
+        socket
+    end
+  end
+
+  @doc false
+  def diff_resolved?(states) do
+    Enum.all?([states.status, states.headers, states.body], &(&1 in [:none, :ignored]))
+  end
+
+  attr :state, :atom, required: true
+
+  defp section_badge(%{state: :ignored} = assigns) do
+    ~H"""
+    <span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300">
+      <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" /> Covered by ignore rules
+    </span>
+    """
+  end
+
+  defp section_badge(assigns), do: ~H""
+
+  @doc """
+  The body diff as it should be *displayed*.
+
+  The staleness checker evaluates the whitespace rule against a rewritten diff
+  (see `IgnoreRuleMatcher.strip_whitespace_only_changes/1`), so the preview has
+  to show the same rewritten diff — otherwise the modal keeps highlighting
+  changes the rule has already discounted.
+  """
+  def display_body_diff(diff, test, tenant) when is_binary(diff) do
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+    rules = IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
+
+    if get_in(rules, ["body", "ignore_whitespace"]) == true do
+      IgnoreRuleMatcher.strip_whitespace_only_changes(diff)
+    else
+      diff
+    end
+  end
+
+  def display_body_diff(diff, _test, _tenant), do: diff
 
   @doc false
   def get_ignored_header_names(test, cached_tenant \\ nil) do

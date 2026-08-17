@@ -438,24 +438,24 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
       candidates_created = Enum.count(results, &match?({:ok, _}, &1))
 
-      # Mark test as having updates available based on whether pending candidates actually exist
-      if candidates_created > 0 or pending_count > 0 do
-        mark_update_available(test, true)
-      else
-        mark_update_available(test, false)
-      end
+      refresh_update_available(test, tenant_id)
 
       {:ok, candidates_created}
     else
-      # No similar exchanges found - check existing pending candidates
-      if pending_count > 0 do
-        mark_update_available(test, true)
-      else
-        mark_update_available(test, false)
-      end
+      refresh_update_available(test, tenant_id)
 
       {:ok, 0}
     end
+  end
+
+  # Decide the flag from a FRESH count, never from the `pending_count` captured
+  # at the top of the run. That value is read before any candidate is created,
+  # so a repeated or concurrent check — which creates nothing new because the
+  # candidate already exists — would otherwise clear `update_available` while a
+  # candidate is still pending, making the "Updates Available" section vanish on
+  # the second press of "Check staleness".
+  defp refresh_update_available(test, tenant_id) do
+    mark_update_available(test, count_pending_candidates(test.id, tenant_id) > 0)
   end
 
   defp create_update_candidate(test, exchange, similarity_score, tenant_id, tenant) do

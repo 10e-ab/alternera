@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
       "ignore_value_changes" => false,        # Ignore when existing fields have different values
       "ignore_structural_changes" => false,   # Ignore when object fields are added or removed
       "ignore_array_length_changes" => false, # Ignore when arrays have different number of items
+      "ignore_whitespace" => false,           # Ignore indentation/spacing-only line changes
       "ignored_field_patterns" => [
         %{"path" => "$.metadata.timestamp", "reason" => "Dynamic field"}
       ],
@@ -105,12 +106,19 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
     - All changed fields match ignored field patterns
     - No actual body changes exist
 
+  When `ignore_whitespace` is enabled the diff text is rewritten first (see
+  `strip_whitespace_only_changes/1`), so every condition above is evaluated
+  against the remaining, non-whitespace changes.
   """
   @spec body_diff_ignored?(map(), map()) :: boolean()
   def body_diff_ignored?(rules, diff_result) do
     body_rules = Map.get(rules, "body", %{})
     diff_summary = Map.get(diff_result, :diff_summary, %{})
-    response_diff = Map.get(diff_result, :response_diff, "")
+
+    response_diff =
+      diff_result
+      |> Map.get(:response_diff, "")
+      |> maybe_strip_whitespace_only_changes(body_rules)
 
     cond do
       # If ignore_all is true, ignore all body changes
@@ -492,6 +500,7 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
     |> maybe_merge_bool("ignore_value_changes", tenant_rules)
     |> maybe_merge_bool("ignore_structural_changes", tenant_rules)
     |> maybe_merge_bool("ignore_array_length_changes", tenant_rules)
+    |> maybe_merge_bool("ignore_whitespace", tenant_rules)
     |> merge_list_field("ignored_field_patterns", tenant_rules, "path")
     |> merge_list_field("ignored_xml_element_patterns", tenant_rules, "path")
     |> merge_list_field("ignored_text_line_patterns", tenant_rules, &text_line_pattern_key/1)
@@ -578,6 +587,101 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
   end
 
   defp no_actual_diff_changes?(_), do: false
+
+  defp maybe_strip_whitespace_only_changes(response_diff, body_rules)
+       when is_binary(response_diff) do
+    if body_rules["ignore_whitespace"] == true do
+      strip_whitespace_only_changes(response_diff)
+    else
+      response_diff
+    end
+  end
+
+  defp maybe_strip_whitespace_only_changes(response_diff, _body_rules), do: response_diff
+
+  @doc """
+  Rewrites a diff so that whitespace-only changes read as unchanged.
+
+  Removed and added lines arrive in runs (the differ emits all removals of a
+  change block before its insertions). The two runs are paired up element-wise;
+  a pair whose sides are equal after whitespace normalization collapses into a
+  single context line (the new side is kept, so the indentation the JSON/XML
+  path extractors walk stays intact). Unpaired leftovers survive unless they are
+  blank, as do lone added or removed blank lines.
+
+  Normalization follows `diff -b`: leading and trailing whitespace is dropped and
+  internal whitespace runs collapse to a single space. Re-indentation, trailing
+  spaces, CRLF-vs-LF and blank-line churn therefore compare equal, while any
+  change to the non-whitespace characters does not.
+
+  Note that `ignored_text_line_patterns` entries keyed by `"line"` count lines in
+  the diff text, so with `ignore_whitespace` enabled they count lines in the
+  rewritten diff.
+  """
+  @spec strip_whitespace_only_changes(String.t()) :: String.t()
+  def strip_whitespace_only_changes(response_diff) when is_binary(response_diff) do
+    response_diff
+    |> String.split("\n")
+    |> drop_whitespace_only_lines([])
+    |> Enum.join("\n")
+  end
+
+  defp drop_whitespace_only_lines([], acc), do: Enum.reverse(acc)
+
+  defp drop_whitespace_only_lines(["- " <> _ | _] = lines, acc) do
+    {removed, rest} = take_prefixed(lines, "- ")
+    {added, rest} = take_prefixed(rest, "+ ")
+
+    drop_whitespace_only_lines(rest, collapse_change_block(removed, added, acc))
+  end
+
+  defp drop_whitespace_only_lines([line | rest], acc) do
+    if blank_change_line?(line) do
+      drop_whitespace_only_lines(rest, acc)
+    else
+      drop_whitespace_only_lines(rest, [line | acc])
+    end
+  end
+
+  defp take_prefixed(lines, prefix) do
+    {taken, rest} = Enum.split_while(lines, &String.starts_with?(&1, prefix))
+    {Enum.map(taken, &String.replace_prefix(&1, prefix, "")), rest}
+  end
+
+  # `acc` is in reverse order, so a surviving pair pushes the removal first.
+  defp collapse_change_block([], [], acc), do: acc
+
+  defp collapse_change_block([old | removed], [new | added], acc) do
+    acc =
+      if normalize_whitespace(old) == normalize_whitespace(new) do
+        ["  " <> new | acc]
+      else
+        ["+ " <> new, "- " <> old | acc]
+      end
+
+    collapse_change_block(removed, added, acc)
+  end
+
+  defp collapse_change_block([old | removed], [], acc) do
+    collapse_change_block(removed, [], keep_unless_blank(acc, "- ", old))
+  end
+
+  defp collapse_change_block([], [new | added], acc) do
+    collapse_change_block([], added, keep_unless_blank(acc, "+ ", new))
+  end
+
+  defp keep_unless_blank(acc, prefix, line) do
+    if normalize_whitespace(line) == "", do: acc, else: [prefix <> line | acc]
+  end
+
+  defp blank_change_line?("+ " <> line), do: normalize_whitespace(line) == ""
+  defp blank_change_line?(_), do: false
+
+  defp normalize_whitespace(line) do
+    line
+    |> String.replace(~r/\s+/u, " ")
+    |> String.trim()
+  end
 
   defp below_size_threshold?(body_rules, diff_summary) do
     threshold = body_rules["ignored_size_change_threshold"]
@@ -1048,6 +1152,9 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
   defp apply_body_rule(body_rules, %{"ignore_array_length_changes" => true}),
     do: Map.put(body_rules, "ignore_array_length_changes", true)
 
+  defp apply_body_rule(body_rules, %{"ignore_whitespace" => true}),
+    do: Map.put(body_rules, "ignore_whitespace", true)
+
   defp apply_body_rule(body_rules, %{"path" => path} = rule) when not is_nil(path) do
     append_pattern(body_rules, "ignored_field_patterns", %{
       "path" => path,
@@ -1189,6 +1296,9 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
 
   defp apply_body_removal(body_rules, "ignore_array_length_changes"),
     do: Map.put(body_rules, "ignore_array_length_changes", false)
+
+  defp apply_body_removal(body_rules, "ignore_whitespace"),
+    do: Map.put(body_rules, "ignore_whitespace", false)
 
   defp apply_body_removal(body_rules, "size_threshold"),
     do: Map.delete(body_rules, "ignored_size_change_threshold")
