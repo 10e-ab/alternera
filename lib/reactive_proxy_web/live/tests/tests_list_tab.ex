@@ -4349,19 +4349,30 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # Previous navigates without skipping: a candidate resolved earlier in the
   # session is shown in its resolved state rather than silently jumped over.
   defp rewind_review(socket) do
-    index = socket.assigns.review_index - 1
+    rewind_review(socket, socket.assigns.review_index - 1)
+  end
 
-    # `Enum.at/2` counts from the END on a negative index, so index 0 would wrap
-    # to the last candidate. The disabled attribute on the button is only a
-    # client-side hint.
-    case index >= 0 && Enum.at(socket.assigns.review_queue, index) do
-      falsy when falsy in [false, nil] ->
+  # A negative index would count from the END of the queue in `Enum.at/2`, so it
+  # has to stop here — the disabled attribute on the button is only a
+  # client-side hint.
+  defp rewind_review(socket, index) when index < 0, do: socket
+
+  defp rewind_review(socket, index) do
+    case Enum.at(socket.assigns.review_queue, index) do
+      nil ->
         socket
 
       %{test_id: test_id, candidate_id: candidate_id} ->
-        socket
-        |> assign(:review_index, index)
-        |> open_diff(test_id, candidate_id)
+        case open_diff(socket, test_id, candidate_id) do
+          # Gone from under us: keep stepping back rather than stranding the
+          # user on a candidate that can no longer be rendered.
+          :gone ->
+            rewind_review(socket, index - 1)
+
+          # The index only moves once the candidate actually opened.
+          opened ->
+            assign(opened, :review_index, index)
+        end
     end
   end
 

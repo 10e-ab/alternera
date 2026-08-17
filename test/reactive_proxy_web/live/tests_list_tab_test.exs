@@ -1057,6 +1057,34 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       refute html =~ "Review 25 updates"
     end
 
+    test "Previous over a removed candidate steps further back, not fatal", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      a = create_test_record(tenant, %{name: "AAA first", update_available: true})
+      b = create_test_record(tenant, %{name: "MMM second", update_available: true})
+      c = create_test_record(tenant, %{name: "ZZZ third", update_available: true})
+      candidate_for(tenant, a, "- a\n+ b")
+      gone = candidate_for(tenant, b, "- c\n+ d")
+      candidate_for(tenant, c, "- e\n+ f")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      view |> element(~s(button[phx-click="review_updates"])) |> render_click()
+      view |> element(~s(button[phx-click="review_next"])) |> render_click()
+      view |> element(~s(button[phx-click="review_next"])) |> render_click()
+      assert render(view) =~ "3 of 3"
+
+      # The one we would step back onto disappears from under us.
+      Ash.destroy!(gone, authorize?: false, tenant: tenant.id)
+
+      view |> element(~s(button[phx-click="review_previous"])) |> render_click()
+
+      html = render(view)
+      assert html =~ "1 of 3"
+      assert html =~ a.name
+    end
+
     test "a candidate removed mid-queue is skipped, not fatal", %{conn: conn, tenant: tenant} do
       a = create_test_record(tenant, %{name: "AAA first", update_available: true})
       b = create_test_record(tenant, %{name: "MMM second", update_available: true})
