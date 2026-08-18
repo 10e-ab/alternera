@@ -263,13 +263,27 @@ defmodule ReactiveProxyWeb.TenantShow.AccessCertificatesTab do
       {reveal, "p12"} ->
         download_p12(socket, reveal)
 
-      {reveal, "pem"} ->
+      {reveal, "cert_pem"} ->
         {:noreply,
          push_download(
            socket,
-           "#{slugify(reveal.name)}.pem",
+           "#{slugify(reveal.name)}-cert.pem",
            "application/x-pem-file",
-           reveal.cert_pem <> reveal.private_key_pem
+           reveal.cert_pem
+         )}
+
+      # Kept a separate click (and a separate file) from the certificate: the
+      # key file is the one that must be stored as a secret, and a single
+      # click emitting two downloads trips the browser's
+      # multiple-automatic-downloads block — which would silently drop the
+      # one file that can never be re-obtained.
+      {reveal, "key_pem"} ->
+        {:noreply,
+         push_download(
+           socket,
+           "#{slugify(reveal.name)}-key.pem",
+           "application/x-pem-file",
+           reveal.private_key_pem
          )}
 
       # `format` is client-supplied, so an unknown value must not raise: this
