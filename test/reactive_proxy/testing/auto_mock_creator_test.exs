@@ -1067,7 +1067,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
   end
 
   describe "update_mock/4 - response delay" do
-    test "does not change response_delay_ms when delay opt is absent", %{tenant: tenant} do
+    test "resets response_delay_ms to 0 when delay opt is absent", %{tenant: tenant} do
       exchange1 = create_exchange(tenant, %{response_time_us: 1_000_000})
 
       {:ok, mock} =
@@ -1100,7 +1100,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
           tenant: tenant.id
         )
 
-      assert reloaded.response_delay_ms == 500
+      assert reloaded.response_delay_ms == 0
     end
 
     test "updates response_delay_ms when delay: :real", %{tenant: tenant} do

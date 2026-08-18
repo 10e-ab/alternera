@@ -251,8 +251,8 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   Options:
   - `types` — list of types to update, e.g. `[:mock]`, `[:spy]`, `[:mock, :spy]` (default: all types)
   - `delay` — `:real` to mirror the exchange's upstream response time, or a
-    non-negative integer (ms) for an explicit delay; when omitted the existing
-    `response_delay_ms` value is left untouched
+    non-negative integer (ms) for an explicit delay; when omitted the mock is
+    updated with no delay (`response_delay_ms` set to `0`)
   """
   def update_mock(exchange_id, test_id, tenant_id, opts \\ []) do
     Logger.info(
@@ -617,12 +617,10 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         %{}
       end
 
-    delay_updates =
-      if is_nil(delay) do
-        %{}
-      else
-        %{response_delay_ms: resolve_response_delay_ms(delay, exchange)}
-      end
+    # No delay asked for means no delay: an UPDATE without
+    # REACTIVE-PROXY-TEST-DELAY refreshes the mock to answer immediately
+    # rather than silently keeping whatever delay it carried before.
+    delay_updates = %{response_delay_ms: resolve_response_delay_ms(delay, exchange)}
 
     build_response_updates(exchange, conditions, merged_labels)
     |> Map.merge(assertion_updates)

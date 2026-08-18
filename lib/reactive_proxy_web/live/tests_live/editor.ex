@@ -3052,15 +3052,24 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   defp prepare_test_params(params) do
     params
     |> Map.update("enabled", true, fn v -> v == "true" end)
-    |> Map.update("priority", 100, &to_integer/1)
-    |> Map.update("status_code", 200, &to_integer/1)
-    |> Map.update("response_delay_ms", 0, &to_integer/1)
+    |> Map.update("priority", 100, &to_integer(&1, 100))
+    |> Map.update("status_code", 200, &to_integer(&1, 200))
+    |> Map.update("response_delay_ms", 0, &to_integer(&1, 0))
     |> decode_json_fields()
   end
 
-  defp to_integer(value) when is_binary(value), do: String.to_integer(value)
-  defp to_integer(value) when is_integer(value), do: value
-  defp to_integer(_), do: 0
+  # A cleared number input arrives as "" — that is a legitimate way to say
+  # "use the default", so fall back to it instead of letting
+  # String.to_integer/1 take the LiveView down.
+  defp to_integer(value, default) when is_binary(value) do
+    case Integer.parse(String.trim(value)) do
+      {number, ""} -> number
+      _ -> default
+    end
+  end
+
+  defp to_integer(value, _default) when is_integer(value), do: value
+  defp to_integer(_value, default), do: default
 
   defp decode_json_fields(params) do
     params
