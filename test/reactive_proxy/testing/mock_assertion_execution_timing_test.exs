@@ -122,6 +122,37 @@ defmodule ReactiveProxy.Testing.MockAssertionExecutionTimingTest do
     assert recorded_row(ctx.test_id).matched_conditions["response_delay_us"] >= 40_000
   end
 
+  test "the two-phase call reports the lookup its caller measured", ctx do
+    # `execute_matched/5` cannot time a lookup that already happened, so a
+    # codec matching in one step and executing in another has to hand the
+    # duration back — otherwise every mock hit reports matching as free.
+    handler = "two-phase-timing-#{System.unique_integer([:positive])}"
+    parent = self()
+
+    :telemetry.attach(
+      handler,
+      [:reactive_proxy, :hot_path, :test_matching],
+      fn _event, measurements, _metadata, _config ->
+        send(parent, {:test_matching, measurements})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    assert {:ok, _response} =
+             TestExecutor.execute_matched(
+               mock(ctx.test_id),
+               %{tests_checked: 1},
+               request(),
+               ctx.tenant_id,
+               412
+             )
+
+    assert_receive {:test_matching, %{lookup_us: 412, match_us: 412}}
+    assert recorded_row(ctx.test_id).matching_duration_us == 412
+  end
+
   test "a mock with no assertions records no row here", ctx do
     # It is recorded by do_execute_with_timing/2 instead; writing one here too
     # would double-count the execution.

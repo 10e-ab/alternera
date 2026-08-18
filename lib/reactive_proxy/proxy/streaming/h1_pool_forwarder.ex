@@ -822,7 +822,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # Match first, execute second. Between the two we know WHICH test
       # matched, so a request body is only taken off the socket when that
       # test actually asserts on it — no tenant-wide buffering.
-      case TestExecutor.find_match(rule_request, state.tenant_id) do
+      # Timed, because `execute_matched/5` below cannot measure a lookup that
+      # already happened — without this the hot-path matching telemetry (and
+      # the recorded execution's match time) reads zero for every mock hit.
+      {match_result, lookup_us} = TestExecutor.find_match_timed(rule_request, state.tenant_id)
+
+      case match_result do
         {:ok, test, match_info} ->
           {state, parsed, rule_request, captured_body} =
             capture_request_body_for_assertions(state, parsed, rule_request, test)
@@ -834,7 +839,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             test,
             match_info,
             exchange_record_id,
-            captured_body
+            captured_body,
+            lookup_us
           )
 
         {:error, miss} when miss in [:no_match, :no_tests, :no_host_tests] ->
@@ -876,9 +882,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
          test,
          match_info,
          exchange_record_id,
-         captured_body
+         captured_body,
+         lookup_us
        ) do
-    case TestExecutor.execute_matched(test, match_info, rule_request, state.tenant_id) do
+    case TestExecutor.execute_matched(
+           test,
+           match_info,
+           rule_request,
+           state.tenant_id,
+           lookup_us
+         ) do
       {:ok, mock_response} ->
         parsed = Map.put(parsed, :mock_exchange_record_id, exchange_record_id)
 

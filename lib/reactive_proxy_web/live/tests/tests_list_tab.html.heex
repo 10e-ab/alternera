@@ -1074,6 +1074,17 @@
                           >
                             still fails
                           </span>
+                          <%!-- Nothing to re-run against: the observed value
+                                for this assertion type cannot be rebuilt from
+                                the execution record. Say so, rather than
+                                leaving a live failure looking settled. --%>
+                          <span
+                            :if={not accepted and not passed and assertion_state != :failing}
+                            class="ml-auto text-xs px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-700 dark:bg-gray-600 dark:text-gray-200"
+                            title="This assertion could not be re-checked against the recorded value"
+                          >
+                            not re-checked
+                          </span>
                         </div>
                         <%= if !passed do %>
                           <% actual_val = item["actual"] || item[:actual] %>

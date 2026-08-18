@@ -97,6 +97,37 @@ defmodule ReactiveProxyWeb.TestsLiveExecutionStreamTest do
       assert html =~ "Review 1 failure"
     end
 
+    test "a tab switch inside the flush window never feeds another tab", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      mock = create_mock(tenant)
+
+      {:ok, view, _html} = live(conn, "/tests")
+
+      record_execution(tenant, mock, :error)
+
+      Phoenix.PubSub.broadcast(
+        ReactiveProxy.PubSub,
+        "tenant:#{tenant.id}:tests",
+        {:test_execution, mock.id, :error}
+      )
+
+      # Leaving the tab before the batch flushes: the ids were queued for the
+      # mocks list and must not be handed to the probes list's component. The
+      # flush lands while the probes tab is up.
+      render_click(view, "select_tab", %{"tab" => "executions"})
+      assert_patch(view)
+      Process.sleep(500)
+      assert render(view) =~ "Executions"
+
+      # Coming back reloads the counts from the database, so nothing observed
+      # while away is lost.
+      render_click(view, "select_tab", %{"tab" => "mocks_spies"})
+      assert_patch(view)
+      wait_until(view, &(&1 =~ "View latest execution details"))
+    end
+
     test "a staleness result refreshes the updates button", %{conn: conn, tenant: tenant} do
       mock = create_mock(tenant)
 

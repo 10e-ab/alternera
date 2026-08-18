@@ -86,16 +86,51 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   @doc """
+  `find_match/2` plus the microseconds the lookup took.
+
+  The two-phase caller is the only one holding that number, and
+  `execute_matched/5` cannot measure a lookup that already happened — hand it
+  straight back, or the telemetry and the recorded execution report a match
+  that took no time at all.
+
+  A miss emits the `[:reactive_proxy, :hot_path, :test_matching]` event here,
+  since a caller that stops at a miss never reaches `execute_matched/5`; that
+  is the same event `execute/2` emits for an unmatched request.
+  """
+  def find_match_timed(request, tenant_id) do
+    started = System.monotonic_time(:microsecond)
+    result = find_match(request, tenant_id)
+    lookup_us = System.monotonic_time(:microsecond) - started
+
+    case result do
+      {:ok, _test, _match_info} ->
+        :ok
+
+      miss ->
+        emit_matching_telemetry(
+          miss,
+          %{lookup_us: lookup_us, match_us: 0, execute_us: 0, tests_checked: 0},
+          tenant_id,
+          started
+        )
+    end
+
+    {result, lookup_us}
+  end
+
+  @doc """
   Execute a test already resolved by `find_match/2`.
 
   Emits the same `[:reactive_proxy, :hot_path, :test_matching]` telemetry
-  `execute/2` does, so the two-phase call is invisible downstream.
+  `execute/2` does, so the two-phase call is invisible downstream. `lookup_us`
+  is the duration `find_match_timed/2` measured for the match that produced
+  `test`; leaving it out reports the match as free.
   """
-  def execute_matched(test, match_info, request, tenant_id) do
+  def execute_matched(test, match_info, request, tenant_id, lookup_us \\ 0) do
     telemetry_start = System.monotonic_time(:microsecond)
 
     {result, timing_details} =
-      run_matched_test(test, match_info, request, tenant_id, 0, 0)
+      run_matched_test(test, match_info, request, tenant_id, lookup_us, lookup_us)
 
     emit_matching_telemetry(result, timing_details, tenant_id, telemetry_start)
 

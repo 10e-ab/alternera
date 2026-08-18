@@ -347,8 +347,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   def check_test_header(_), do: :no_header
 
   # Resolves the request-body assertion headers into the opts every create /
-  # update carries. Absent means `:presence` — the assertion is on by default,
-  # so a mock records what the request looked like without anyone asking.
+  # update carries. Absent means `:auto` — the assertion is on by default, so
+  # a mock records what the request looked like without anyone asking.
   defp put_assert_request_body(opts, normalized_headers) do
     mode = parse_assert_mode(Map.get(normalized_headers, @test_assert_request_body_header))
     skip = parse_types(Map.get(normalized_headers, @test_assert_request_body_skip_header)) || []

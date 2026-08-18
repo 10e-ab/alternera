@@ -152,6 +152,71 @@ defmodule ReactiveProxyWeb.TestsFailureReviewTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
+  # `request_header` is a type the modal cannot rebuild an exchange for, so
+  # its state stays :unknown however the assertion is edited.
+  defp create_request_header_spy(tenant, name, expected) do
+    Test
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        name: name,
+        type: :spy,
+        enabled: true,
+        priority: 10,
+        status_code: 200,
+        conditions: %{
+          "0" => %{"type" => "method", "value" => "GET"},
+          "1" => %{"type" => "path", "pattern" => "/api/x", "operator" => "matches"}
+        },
+        assertions: %{
+          "assertions" => [
+            %{
+              "id" => "assert-header",
+              "type" => "request_header",
+              "header_name" => "x-trace",
+              "operator" => "equals",
+              "value" => expected
+            }
+          ],
+          "groups" => []
+        }
+      },
+      authorize?: false
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp record_failed_request_header_assertion(tenant, test, expected, actual) do
+    TestExecution
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        test_id: test.id,
+        execution_type: :spy,
+        execution_result: :failure,
+        match_type: :conditions,
+        assertion_results: %{
+          "passed_count" => 0,
+          "failed_count" => 1,
+          "assertions" => [
+            %{
+              "assertion_id" => "assert-header",
+              "assertion_type" => "request_header",
+              "operator" => "equals",
+              "passed" => false,
+              "expected" => expected,
+              "actual" => actual
+            }
+          ]
+        }
+      },
+      authorize?: false
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
   defp create_presence_spy(tenant, name, operator) do
     Test
     |> Ash.Changeset.for_create(
@@ -437,6 +502,38 @@ defmodule ReactiveProxyWeb.TestsFailureReviewTest do
       # Nothing outstanding left: the modal says so instead of vanishing.
       assert html =~ "All failures handled"
       refute html =~ "Assertion Results"
+    end
+
+    test "an accepted assertion that cannot be re-checked stays accepted", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      first = create_request_header_spy(tenant, "Aardvark Header Spy", "old-value")
+      second = create_spy(tenant, "Bison Spy", "old-value")
+
+      record_failed_request_header_assertion(tenant, first, "old-value", "new-value")
+      record_failed_assertion(tenant, second, "old-value", "new-value")
+
+      {:ok, view, _html} = live(conn, "/tests")
+
+      html = view |> element("button[phx-click=review_failures]") |> render_click()
+
+      assert html =~ "1 of 2"
+      # Nothing to re-run it against — say so rather than leaving a live
+      # failure looking settled.
+      assert html =~ "not re-checked"
+
+      html = view |> element("button[phx-click=update_assertion]") |> render_click()
+
+      assert html =~ "2 of 2"
+
+      html = view |> element("button[phx-click=failure_previous]") |> render_click()
+
+      # Back on the first item: accepting it was the only thing that could
+      # settle it, so it must not read as outstanding again.
+      assert html =~ "1 of 2"
+      assert html =~ "accepted"
+      refute html =~ "not re-checked"
     end
 
     test "steps through every failing mock and ends the queue", %{conn: conn, tenant: tenant} do

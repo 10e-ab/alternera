@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyAssertionTest do
 
   alias ReactiveProxy.Proxy.Streaming.{H2FrameRouter, H2HolderCodec, H2HpackCodecPair}
   alias ReactiveProxy.Settings.TenantFlags
+  alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.{Test, TestMatcher}
 
   defp loopback_pair do
@@ -189,6 +190,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyAssertionTest do
 
       assert header_value(decoded, "reactive-proxy-test-result") == "success",
              "expected the request-body assertion to pass, got: #{inspect(decoded)}"
+    end
+
+    test "holds the body only up to the tenant's inspection cap" do
+      tenant = create_tenant()
+      create_mock(tenant, "not_empty")
+
+      # The operator caps inspection buffering at 16 bytes. A larger payload is
+      # streamed rather than held, so the assertion evaluates without it — the
+      # point being that the cap is the OPERATOR's, not a hardcoded 1 MiB.
+      {:ok, tenant} =
+        tenant
+        |> Ash.Changeset.for_update(:update, %{body_inspect_max_bytes: 16}, authorize?: false)
+        |> Ash.update(authorize?: false)
+
+      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+      decoded = post_body(tenant, ~s({"well":"over the sixteen byte cap"}))
+
+      assert header_value(decoded, "reactive-proxy-test-result") == "failure",
+             "expected the over-cap body to be streamed, not buffered, got: #{inspect(decoded)}"
     end
 
     test "still fails when the payload contradicts the assertion" do

@@ -69,6 +69,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:failure_queue, [])
      |> assign(:failure_index, 0)
      |> assign(:failure_review_complete, false)
+     |> assign(:failure_resolved_by_test, %{})
+     |> assign(:failure_review_changed?, false)
      |> assign(:skipped_headers, MapSet.new())
      |> assign(:ignored_header_names, [])
      |> assign(:sort_field, :priority)
@@ -1161,15 +1163,19 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     # Leaving a failure queue refreshes the list: tests edited from inside the
     # modal stop being failures the moment they are saved, and their badges
     # have to go with them.
-    reviewed_failures? = socket.assigns.failure_queue != []
-
-    reviewed_failures? = reviewed_failures? or socket.assigns.failure_review_complete
+    # Only a review that actually changed something needs the list rebuilt.
+    # Closing the modal on the first failure without touching an assertion
+    # leaves every badge exactly as it was.
+    reviewed_failures? =
+      socket.assigns.failure_review_changed? or socket.assigns.failure_review_complete
 
     socket =
       socket
       |> assign(:failure_queue, [])
       |> assign(:failure_index, 0)
       |> assign(:failure_review_complete, false)
+      |> assign(:failure_resolved_by_test, %{})
+      |> assign(:failure_review_changed?, false)
       |> then(fn s -> if reviewed_failures?, do: refresh_after_review(s), else: s end)
 
     case socket.assigns[:execution_return_to] do
@@ -4706,11 +4712,29 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   defp mark_assertions_resolved(socket, assertion_ids) do
-    assign(
-      socket,
-      :resolved_assertions,
+    resolved =
       Enum.reduce(assertion_ids, socket.assigns.resolved_assertions, &MapSet.put(&2, &1))
-    )
+
+    socket
+    |> assign(:resolved_assertions, resolved)
+    |> assign(:failure_review_changed?, true)
+    |> remember_resolved_assertions(resolved)
+  end
+
+  # Accepting is the only thing that settles an assertion the modal cannot
+  # re-check, so it has to outlive a step to the next failure and back.
+  defp remember_resolved_assertions(socket, resolved) do
+    case Enum.at(socket.assigns.failure_queue, socket.assigns.failure_index) do
+      nil ->
+        socket
+
+      test_id ->
+        assign(
+          socket,
+          :failure_resolved_by_test,
+          Map.put(socket.assigns.failure_resolved_by_test, test_id, resolved)
+        )
+    end
   end
 
   @doc false
@@ -4762,8 +4786,17 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # to the evaluator is the smallest one that assertion type reads. Request
   # assertions read the REQUEST — handing them an empty one would fail every
   # body check regardless of what was seen.
-  defp synthetic_exchange(%{"type" => "request_body"}, actual),
-    do: {:ok, %{body: body_string(actual)}, %{}}
+  # A request that carried no body is a real, re-checkable state (`is_empty`
+  # passes) — but a value `body_string/1` cannot render is NOT: reporting it
+  # as an empty body would answer "passes now" for something never evaluated.
+  defp synthetic_exchange(%{"type" => "request_body"}, nil), do: {:ok, %{body: nil}, %{}}
+
+  defp synthetic_exchange(%{"type" => "request_body"}, actual) do
+    case body_string(actual) do
+      nil -> :unsupported
+      body -> {:ok, %{body: body}, %{}}
+    end
+  end
 
   defp synthetic_exchange(%{"type" => "response_body"}, actual) when not is_nil(actual) do
     case body_string(actual) do
@@ -4886,6 +4919,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:failure_queue, test_ids)
     |> assign(:failure_index, 0)
     |> assign(:failure_review_complete, false)
+    |> assign(:failure_resolved_by_test, %{})
+    |> assign(:failure_review_changed?, false)
     |> open_current_failure()
   end
 
@@ -4899,9 +4934,15 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         # step past it rather than opening an empty modal.
         case load_latest_failed_execution(socket, test_id) do
           {:ok, execution} ->
+            # Stepping back to a failure restores what was already accepted on
+            # it. Assertion ids are only unique WITHIN a test, so they are kept
+            # per test id rather than in one flat set.
             socket
             |> assign(:selected_execution, enrich_assertion_results(execution))
-            |> assign(:resolved_assertions, MapSet.new())
+            |> assign(
+              :resolved_assertions,
+              Map.get(socket.assigns.failure_resolved_by_test, test_id, MapSet.new())
+            )
             |> put_assertion_states()
             |> assign(:execution_from_exchange, false)
 

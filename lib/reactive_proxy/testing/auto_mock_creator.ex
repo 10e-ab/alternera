@@ -225,10 +225,22 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         base
         |> Map.put("operator", "equals")
         |> Map.put("value", body)
-        |> Map.put("normalize_json", true)
+        |> Map.put("normalize_json", json_body?(body))
 
       true ->
         Map.put(base, "operator", "not_empty")
+    end
+  end
+
+  # `normalize_json` makes `equals` compare the two sides as parsed JSON, so
+  # key order and whitespace stop mattering. It only holds for a body that IS
+  # JSON: `RequestBodyAssertion.compare_json_bodies/2` fails outright on
+  # anything Jason can't decode, so a form-encoded, XML or plain-text payload
+  # would fail against the very bytes the assertion was generated from.
+  defp json_body?(body) when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, _} -> true
+      _ -> false
     end
   end
 
@@ -534,29 +546,96 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   end
 
   # Both test types get their auto-generated assertions re-pointed at the new
-  # exchange: a spy's live at the top level, a mock's under "request".
-  defp rebaselined_assertions(%{type: :spy, assertions: assertions}, exchange, assert_mode)
-       when assertions not in [nil, %{}] do
-    %{assertions: rebaseline_assertion_values(assertions, exchange, assert_mode)}
+  # exchange: a spy's live at the top level, a mock's under "request". A test
+  # that carries no request-body assertion yet gains one, so an UPDATE asking
+  # for it is never a silent no-op.
+  defp rebaselined_assertions(test, exchange, assert_mode) do
+    rebaselined =
+      test
+      |> rebaseline_existing_assertions(exchange, assert_mode)
+      |> ensure_auto_request_body_assertion(exchange, assert_mode)
+
+    if rebaselined == (Map.get(test, :assertions) || %{}) do
+      %{}
+    else
+      %{assertions: rebaselined}
+    end
   end
 
-  defp rebaselined_assertions(
+  defp rebaseline_existing_assertions(
+         %{type: :spy, assertions: assertions},
+         exchange,
+         assert_mode
+       )
+       when assertions not in [nil, %{}] do
+    rebaseline_assertion_values(assertions, exchange, assert_mode)
+  end
+
+  defp rebaseline_existing_assertions(
          %{type: :mock, assertions: %{"request" => request} = assertions},
          exchange,
          assert_mode
        )
        when is_map(request) do
-    %{
-      assertions:
+    Map.put(assertions, "request", rebaseline_assertion_values(request, exchange, assert_mode))
+  end
+
+  defp rebaseline_existing_assertions(test, _exchange, _assert_mode),
+    do: Map.get(test, :assertions) || %{}
+
+  # A mock created with `ASSERT-REQUEST-BODY: off` — or one predating the
+  # feature entirely — carries no request-body assertion for
+  # `rebaseline_assertion_values/3` to re-point. Turning the header on in a
+  # later UPDATE has to ADD one, or the header does nothing at all.
+  #
+  # A test that ALREADY asserts on the request body is left alone, whoever
+  # wrote that assertion: ours gets re-pointed above, and a hand-written one
+  # is the operator's call — adding a second, value-pinning assertion beside
+  # it would tighten a test they deliberately kept loose.
+  defp ensure_auto_request_body_assertion(assertions, _exchange, :off), do: assertions
+
+  defp ensure_auto_request_body_assertion(assertions, exchange, assert_mode) do
+    if request_body_assertion?(assertions) do
+      assertions
+    else
+      put_request_assertion(assertions, auto_request_body_assertion(assert_mode, exchange))
+    end
+  end
+
+  defp request_body_assertion?(structure) when is_map(structure) do
+    Enum.any?(
+      structure["assertions"] || [],
+      &(is_map(&1) and &1["type"] == "request_body")
+    ) or
+      Enum.any?(structure["groups"] || [], &request_body_assertion?/1) or
+      request_body_assertion?(structure["request"])
+  end
+
+  defp request_body_assertion?(_), do: false
+
+  # Request assertions hang off "request" for both types — same slot
+  # `request_assertions_section/2` builds at CREATE time.
+  defp put_request_assertion(assertions, assertion) do
+    case Map.get(assertions, "request") do
+      %{} = section ->
         Map.put(
           assertions,
           "request",
-          rebaseline_assertion_values(request, exchange, assert_mode)
+          Map.put(section, "assertions", (section["assertions"] || []) ++ [assertion])
         )
-    }
-  end
 
-  defp rebaselined_assertions(_test, _exchange, _assert_mode), do: %{}
+      _ ->
+        Map.merge(assertions, %{
+          "request" => %{
+            "enabled" => true,
+            "combinator" => "and",
+            "not" => false,
+            "groups" => [],
+            "assertions" => [assertion]
+          }
+        })
+    end
+  end
 
   # Everything the operator wrote themselves: values refresh, shapes stay.
   defp rebaseline_authored_assertion(assertion, exchange) do
@@ -606,13 +685,28 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         Map.put(assertion, "operator", if(present?, do: "not_empty", else: "is_empty"))
 
       "equals" ->
-        if present? and is_binary(body) do
-          Map.put(assertion, "value", body)
-        else
-          # Nothing to pin any more: fall back to asserting the absence.
-          assertion
-          |> Map.put("operator", "is_empty")
-          |> Map.delete("value")
+        cond do
+          present? and is_binary(body) and body != "" ->
+            assertion
+            |> Map.put("value", body)
+            |> Map.put("normalize_json", json_body?(body))
+
+          present? ->
+            # A payload we can't pin any more (binary, file-backed, over the
+            # cap): assert it is THERE, exactly as CREATE does for the same
+            # data. Asserting its absence would fail every request from here
+            # on, since every request to this endpoint still carries one.
+            assertion
+            |> Map.put("operator", "not_empty")
+            |> Map.delete("value")
+            |> Map.delete("normalize_json")
+
+          true ->
+            # No payload any more: assert the absence.
+            assertion
+            |> Map.put("operator", "is_empty")
+            |> Map.delete("value")
+            |> Map.delete("normalize_json")
         end
 
       _ ->

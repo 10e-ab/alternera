@@ -3,6 +3,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
 
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Testing.Assertions.RequestBodyAssertion
   alias ReactiveProxy.Testing.AutoMockCreator
   alias ReactiveProxy.Testing.Test
 
@@ -480,6 +481,136 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
       # under an older one is upgraded rather than left behind.
       assert [%{"operator" => "equals", "value" => ~s({"now":"present"})}] =
                request_assertions(reloaded)
+    end
+
+    test "a non-JSON payload is pinned as exact bytes, not as JSON", %{tenant: tenant} do
+      form_body = "username=bob&sku=A1"
+
+      exchange =
+        create_exchange(tenant, %{
+          method: "POST",
+          request_text_body: form_body,
+          request_body_size: byte_size(form_body)
+        })
+
+      {:ok, mock} = AutoMockCreator.create_test(exchange.id, "form-body", tenant.id)
+
+      # JSON normalization would decode both sides and fail outright here, so
+      # the generated assertion would reject the very bytes it was built from.
+      assert [
+               %{
+                 "operator" => "equals",
+                 "value" => ^form_body,
+                 "normalize_json" => false
+               }
+             ] = request_assertions(mock)
+
+      assert {:ok, _} =
+               RequestBodyAssertion.evaluate(
+                 hd(request_assertions(mock)),
+                 %{body: form_body},
+                 %{}
+               )
+    end
+
+    test "UPDATE asserts a payload it cannot pin is THERE, not absent", %{tenant: tenant} do
+      exchange1 =
+        create_exchange(tenant, %{
+          method: "POST",
+          request_text_body: ~s({"a":1}),
+          request_body_size: 7
+        })
+
+      {:ok, mock} = AutoMockCreator.create_test(exchange1.id, "unpinnable", tenant.id)
+      assert [%{"operator" => "equals"}] = request_assertions(mock)
+
+      # Present, but nothing recordable as text — binary, file-backed, or over
+      # the cap. Asserting emptiness here would fail every later request.
+      exchange2 =
+        create_exchange(tenant, %{
+          method: "POST",
+          request_binary_body: <<0, 1, 2, 3>>,
+          request_body_size: 4
+        })
+
+      {:ok, updated} =
+        AutoMockCreator.update_mock(exchange2.id, "unpinnable", tenant.id,
+          request_data: update_request_data("unpinnable")
+        )
+
+      reloaded =
+        Ash.get!(Test, updated.id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+
+      assert [%{"operator" => "not_empty"} = assertion] = request_assertions(reloaded)
+      refute Map.has_key?(assertion, "value")
+    end
+
+    test "UPDATE adds the assertion to a mock created without one", %{tenant: tenant} do
+      exchange1 = create_exchange(tenant, %{method: "POST"})
+
+      {:ok, mock} =
+        AutoMockCreator.create_test(exchange1.id, "was-off", tenant.id, assert_request_body: :off)
+
+      assert [] = request_assertions(mock)
+
+      exchange2 =
+        create_exchange(tenant, %{
+          method: "POST",
+          request_text_body: ~s({"now":"present"}),
+          request_body_size: 18
+        })
+
+      {:ok, updated} =
+        AutoMockCreator.update_mock(exchange2.id, "was-off", tenant.id,
+          request_data: update_request_data("was-off"),
+          assert_request_body: :auto
+        )
+
+      reloaded =
+        Ash.get!(Test, updated.id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+
+      assert [%{"operator" => "equals", "value" => ~s({"now":"present"})}] =
+               request_assertions(reloaded)
+    end
+
+    test "UPDATE with the assertion off leaves a mock without one alone", %{tenant: tenant} do
+      exchange1 = create_exchange(tenant, %{method: "POST"})
+
+      {:ok, _mock} =
+        AutoMockCreator.create_test(exchange1.id, "stays-off", tenant.id,
+          assert_request_body: :off
+        )
+
+      exchange2 =
+        create_exchange(tenant, %{
+          method: "POST",
+          request_text_body: ~s({"now":"present"}),
+          request_body_size: 18
+        })
+
+      {:ok, updated} =
+        AutoMockCreator.update_mock(exchange2.id, "stays-off", tenant.id,
+          request_data: update_request_data("stays-off"),
+          assert_request_body: :off
+        )
+
+      reloaded =
+        Ash.get!(Test, updated.id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+
+      assert [] = request_assertions(reloaded)
+    end
+
+    defp update_request_data(test_id) do
+      %{
+        method: "POST",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/users/123",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => test_id
+        }
+      }
     end
 
     test "UPDATE leaves an operator-authored assertion's shape alone", %{tenant: tenant} do

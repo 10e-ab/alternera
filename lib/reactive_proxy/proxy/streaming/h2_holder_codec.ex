@@ -837,34 +837,52 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # executor with the buffered body. Only the matched test's own assertions
     # decide this; no tenant-wide inspection involved.
     case match_before_dispatch(state, decoded, original_decoded) do
-      {:ok, test, _match_info} ->
+      {:matched, test, matched} ->
         if SpyInjection.assertions_touch_request_body?(Map.get(test, :assertions)) and
              body_deferrable?(state, decoded, end_stream?) do
+          # This test reads a body that hasn't arrived; the deferred path
+          # re-runs the executor once it has, against the real bytes.
           defer_phase_b(state, sid, decoded)
         else
-          dispatch_executed(state, sid, decoded, end_stream?, original_decoded)
+          dispatch_executed(state, sid, decoded, end_stream?, matched)
         end
 
       :no_match ->
-        dispatch_executed(state, sid, decoded, end_stream?, original_decoded)
+        dispatch_executed(state, sid, decoded, end_stream?, :no_match)
     end
   end
 
-  # Match only — the execution happens in `run_test_executor/4` once the
-  # deferral question is settled. A miss here costs the same lookup the
-  # executor would have done anyway.
+  # Match only — the execution happens once the deferral question is settled.
+  # The resolved test travels with the answer so the non-deferred path FINISHES
+  # this match (`TestExecutor.execute_matched/5`) instead of repeating the whole
+  # lookup, and a miss here is a miss for the same request the executor would
+  # have built, so it short-circuits rather than looking twice.
   defp match_before_dispatch(%{tenant_id: nil}, _decoded, _original_decoded), do: :no_match
 
   defp match_before_dispatch(state, decoded, original_decoded) do
-    rule_request =
-      state
-      |> build_rule_request(decoded)
-      |> with_original_identity(original_decoded)
-      |> Map.put(:body, <<>>)
+    exchange_record_id = Uniq.UUID.uuid7()
+    rule_request = build_test_request(state, decoded, <<>>, original_decoded, exchange_record_id)
 
-    case TestExecutor.find_match(rule_request, state.tenant_id) do
-      {:ok, test, match_info} -> {:ok, test, match_info}
-      _ -> :no_match
+    case TestExecutor.find_match_timed(rule_request, state.tenant_id) do
+      {{:ok, test, match_info}, lookup_us} ->
+        {:matched, test, {test, match_info, rule_request, exchange_record_id, lookup_us}}
+
+      {{:error, miss}, _lookup_us} when miss in [:no_match, :no_tests, :no_host_tests] ->
+        # Ordinary misses: no test matched, or the tenant/host has none at all.
+        :no_match
+
+      {{:error, reason}, _lookup_us} ->
+        # A real match failure means mocks/spies silently stopped firing for
+        # this tenant on H2 — same reasoning as `H1PoolForwarder`'s W8.19.
+        Logger.warning(
+          "[H2HolderCodec] TestExecutor mock dispatch failed: #{inspect(reason)} — " <>
+            "forwarding without mock"
+        )
+
+        :no_match
+
+      _ ->
+        :no_match
     end
   rescue
     e ->
@@ -875,8 +893,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       :no_match
   end
 
-  defp dispatch_executed(state, sid, decoded, end_stream?, original_decoded) do
-    case run_test_executor(state, decoded, <<>>, original_decoded) do
+  defp dispatch_executed(state, sid, decoded, end_stream?, matched) do
+    case execute_matched_test(state, matched) do
       {:mock, mock_response} ->
         test_response = TestExecutor.create_response(mock_response)
         payload = response_to_mock_payload(test_response)
@@ -1088,7 +1106,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp body_deferrable?(state, decoded, _end_stream?) do
     case content_length_for(decoded) do
-      {:ok, n} -> n >= 0 and n <= inspection_cap_bytes(state.streaming_decision)
+      {:ok, n} -> n >= 0 and n <= inspection_cap_bytes(state)
       _ -> false
     end
   end
@@ -1096,8 +1114,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp body_inspection_required?(%{inspection_buffer: :allocate}), do: true
   defp body_inspection_required?(_), do: false
 
-  defp inspection_cap_bytes(%{inspection_cap_bytes: n}) when is_integer(n) and n > 0, do: n
-  defp inspection_cap_bytes(_), do: 1_048_576
+  # `streaming_decision` only carries a cap when the tenant needs a
+  # tenant-wide inspection buffer. Per-match assertion deferral happens
+  # without that, so fall back to the operator's own `body_inspect_max_bytes`
+  # rather than a hardcoded ceiling — same source `H1PoolForwarder.inspection_buf_cap/1`
+  # reads, so the two protocols cap the same request the same way.
+  defp inspection_cap_bytes(%{streaming_decision: %{inspection_cap_bytes: n}})
+       when is_integer(n) and n > 0,
+       do: n
+
+  defp inspection_cap_bytes(%{tenant_id: tenant_id}) when not is_nil(tenant_id) do
+    case ReactiveProxy.Settings.get_body_inspect_max_bytes(tenant_id) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> BodyStorage.inline_threshold()
+    end
+  end
+
+  defp inspection_cap_bytes(_state), do: BodyStorage.inline_threshold()
 
   defp content_length_for(decoded) do
     case h2_header_value(decoded, "content-length") do
@@ -1132,7 +1165,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp defer_phase_b(state, sid, decoded) do
-    cap = inspection_cap_bytes(state.streaming_decision)
+    cap = inspection_cap_bytes(state)
     # encoding from Content-Encoding (if present); :identity by default.
     encoding =
       case h2_header_value(decoded, "content-encoding") do
@@ -1925,41 +1958,61 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   def run_test_executor(%{tenant_id: nil}, _headers, _body, _original_decoded), do: :no_mock
 
   def run_test_executor(state, headers, body, original_decoded) do
-    # Pre-generate the exchange record id and expose it as `request[:id]` so a
-    # mock execution recorded inside TestExecutor links to the exchange row
-    # (`test_executions.http_exchange_id`). On a mock match the SAME id must be
-    # used as the recording `record_id` (see `serve_mock_stream/6`); for
-    # spy/no-match it is simply unused. Without this, mock executions record
-    # `http_exchange_id: nil` and the UI can't cross-link them.
     exchange_record_id = Uniq.UUID.uuid7()
+    rule_request = build_test_request(state, headers, body, original_decoded, exchange_record_id)
 
-    rule_request =
-      state
-      |> build_rule_request(headers)
-      |> with_original_identity(original_decoded)
-      |> Map.put(:body, body)
-      |> Map.put(:id, exchange_record_id)
+    run_executor(state, rule_request, exchange_record_id, fn ->
+      TestExecutor.execute(rule_request, state.tenant_id)
+    end)
+  end
 
-    try do
-      case TestExecutor.execute(rule_request, state.tenant_id) do
-        {:ok, mock_response} ->
-          {:mock, Map.put(mock_response, :exchange_record_id, exchange_record_id)}
+  # Pre-generate the exchange record id and expose it as `request[:id]` so a
+  # mock execution recorded inside TestExecutor links to the exchange row
+  # (`test_executions.http_exchange_id`). On a mock match the SAME id must be
+  # used as the recording `record_id` (see `serve_mock_stream/6`); for
+  # spy/no-match it is simply unused. Without this, mock executions record
+  # `http_exchange_id: nil` and the UI can't cross-link them.
+  defp build_test_request(state, headers, body, original_decoded, exchange_record_id) do
+    state
+    |> build_rule_request(headers)
+    |> with_original_identity(original_decoded)
+    |> Map.put(:body, body)
+    |> Map.put(:id, exchange_record_id)
+  end
 
-        {:spy_and_continue, spy_info} ->
-          {:spy, Map.put(spy_info, :rule_request, rule_request)}
+  # Finish a match `match_before_dispatch/3` already made. The lookup it
+  # measured is handed back so the hot-path matching telemetry (and the
+  # recorded execution's match time) reports what the match actually cost.
+  defp execute_matched_test(_state, :no_match), do: :no_mock
 
-        _ ->
-          :no_mock
-      end
-    rescue
-      e ->
-        Logger.warning(
-          "[H2HolderCodec] TestExecutor error: " <>
-            Exception.format(:error, e, __STACKTRACE__)
-        )
+  defp execute_matched_test(
+         state,
+         {test, match_info, rule_request, exchange_record_id, lookup_us}
+       ) do
+    run_executor(state, rule_request, exchange_record_id, fn ->
+      TestExecutor.execute_matched(test, match_info, rule_request, state.tenant_id, lookup_us)
+    end)
+  end
 
+  defp run_executor(_state, rule_request, exchange_record_id, execute) do
+    case execute.() do
+      {:ok, mock_response} ->
+        {:mock, Map.put(mock_response, :exchange_record_id, exchange_record_id)}
+
+      {:spy_and_continue, spy_info} ->
+        {:spy, Map.put(spy_info, :rule_request, rule_request)}
+
+      _ ->
         :no_mock
     end
+  rescue
+    e ->
+      Logger.warning(
+        "[H2HolderCodec] TestExecutor error: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      :no_mock
   end
 
   # Override a rule_request's identity (scheme/authority/host/port/path/url +
