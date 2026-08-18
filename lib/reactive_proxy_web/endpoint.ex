@@ -12,18 +12,19 @@ defmodule ReactiveProxyWeb.Endpoint do
     same_site: "Lax"
   ]
 
+  # WebSocket only — no longpoll transport (and no longPollFallbackMs in
+  # app.js): a client that cannot open a websocket gets no LiveView
+  # connection rather than silently degrading to long polling.
   socket "/live", Phoenix.LiveView.Socket,
     websocket: [connect_info: [:peer_data, session: @session_options]],
-    longpoll: [connect_info: [:peer_data, session: @session_options]],
     # Reduce the socket drainer shutdown timeout from the 30s default.
-    # The drainer waits for connected LiveView/long-poll clients to
-    # finish before letting the Endpoint terminate. 5s is enough for
-    # graceful disconnect; the proxy shutdown drain runs after this.
+    # The drainer waits for connected LiveView clients to finish before
+    # letting the Endpoint terminate. 5s is enough for graceful
+    # disconnect; the proxy shutdown drain runs after this.
     drainer: [shutdown: 5_000, batch_interval: 1_000]
 
   socket "/ws/gql", ReactiveProxyWeb.GraphqlSocket,
     websocket: true,
-    longpoll: true,
     drainer: [shutdown: 5_000, batch_interval: 1_000]
 
   # Serve at "/" the static files from "priv/static" directory.
