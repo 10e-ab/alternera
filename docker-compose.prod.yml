@@ -73,6 +73,10 @@ services:
       - app_priv:/app/priv
       # Rotated log files (LOG_DIR defaults to ./logs)
       - app_logs:/app/logs
+      # Installation-specific certificates (same drop-in dir caddy uses), for
+      # e.g. SECURE_INGRESS_CERTFILE/KEYFILE. The app runs as nobody — key
+      # files need group-read for gid 65534 (nogroup).
+      - ./deploy/caddy.d:/certs:ro
 
   # TLS termination for the web UI. Currently a self-signed cert via Caddy's
   # internal CA (this server has no public IP / DNS name yet). When a real
