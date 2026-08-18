@@ -21,3 +21,10 @@ with `cert.pem` (full chain) and `key.pem` (mode 0600) alongside it, and
 The IP/self-signed fallback in the main Caddyfile keeps working next to any
 site added here. Certificates in this directory are managed manually —
 track their expiry yourself.
+
+**Key file permissions:** keep `key.pem` at mode **0640**. The app container
+runs as `nobody` and reads it through the deploy user's group (compose
+`group_add`), so ownership doesn't matter but group-read does. When renewing,
+remember `cp -p` preserves a 0600 source mode — run `chmod 640 key.pem`
+after copying or the proxy's TLS leg starts refusing connections with
+`{:keyfile, :eacces}`.

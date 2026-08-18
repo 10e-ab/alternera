@@ -58,6 +58,11 @@ services:
     # IP-based tenant identification). Web UI listens on :4000 (loopback use
     # only — Caddy fronts it on :443), proxy on :8888.
     network_mode: host
+    # The app runs as nobody; joining the deploy user's group lets it read
+    # group-readable (0640) key files in the /certs mount without per-file
+    # chown — survives the files being recreated/re-owned by the deploy user.
+    group_add:
+      - "1000"
     ulimits:
       nofile:
         soft: 65536
@@ -74,8 +79,8 @@ services:
       # Rotated log files (LOG_DIR defaults to ./logs)
       - app_logs:/app/logs
       # Installation-specific certificates (same drop-in dir caddy uses), for
-      # e.g. SECURE_INGRESS_CERTFILE/KEYFILE. The app runs as nobody — key
-      # files need group-read for gid 65534 (nogroup).
+      # e.g. SECURE_INGRESS_CERTFILE/KEYFILE. The app runs as nobody and
+      # reads key files (mode 0640) via group_add above.
       - ./deploy/caddy.d:/certs:ro
 
   # TLS termination for the web UI. Currently a self-signed cert via Caddy's
@@ -89,7 +94,8 @@ services:
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       # Installation-specific drop-in site configs and certificates
-      # (git-ignored) — see deploy/caddy.d/README.md
+      # (git-ignored) — see deploy/caddy.d/README.md. Key files must be
+      # mode 0640; the app service reads them via group_add.
       - ./deploy/caddy.d:/etc/caddy/caddy.d:ro
       - caddy_data:/data
       - caddy_config:/config
