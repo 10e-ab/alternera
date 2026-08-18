@@ -10,6 +10,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Testing.Assertions.Evaluator
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Scenario
   alias ReactiveProxy.Testing.Test
@@ -60,8 +61,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:diff_accepted?, false)
      |> assign(:review_queue, [])
      |> assign(:review_index, 0)
+     |> assign(:review_complete, false)
      |> assign(:updates_available_count, 0)
      |> assign(:updates_test_ids, [])
+     |> assign(:failing_count, 0)
+     |> assign(:failing_test_ids, [])
+     |> assign(:failure_queue, [])
+     |> assign(:failure_index, 0)
+     |> assign(:failure_review_complete, false)
      |> assign(:skipped_headers, MapSet.new())
      |> assign(:ignored_header_names, [])
      |> assign(:sort_field, :priority)
@@ -75,6 +82,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:labels_view_tests, [])
      |> assign(:labels_expanded, MapSet.new())
      |> assign(:selected_execution, nil)
+     |> assign(:resolved_assertions, MapSet.new())
+     |> assign(:assertion_states, %{})
      |> assign(:execution_return_to, nil)
      |> assign(:execution_from_exchange, false)
      |> assign(:running_probes, MapSet.new())
@@ -177,6 +186,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp maybe_handle_test_execution(socket, %{test_execution: data}),
     do: handle_test_execution(socket, data)
 
+  # Coalesced hits from the parent: one refresh per test, however many times it
+  # was served in the window.
+  defp maybe_handle_test_execution(socket, %{test_execution_batch: %{test_ids: test_ids}}),
+    do: Enum.reduce(test_ids, socket, &refresh_executed_test(&2, to_string(&1)))
+
   defp maybe_handle_test_execution(socket, _), do: socket
 
   defp maybe_update_core_assigns(socket, %{tenant_id: tenant_id} = assigns) do
@@ -240,6 +254,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
         socket
         |> assign(:selected_execution, execution)
+        |> assign(:resolved_assertions, MapSet.new())
+        |> put_assertion_states()
         |> assign(:execution_return_to, return_to)
         # Deep links come from an exchange's details — hide the circular
         # "View Exchange" action in the modal for this case.
@@ -361,9 +377,12 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     assign(socket, :running_probes, running_probes)
   end
 
-  defp handle_test_execution(socket, %{test_id: test_id, execution_result: _execution_result}) do
-    test_id_string = to_string(test_id)
+  defp handle_test_execution(socket, %{test_id: test_id, execution_result: _execution_result}),
+    do: refresh_executed_test(socket, to_string(test_id))
 
+  # Pulls the row's fresh match count and last result, plus the recent
+  # executions behind it when that row is expanded.
+  defp refresh_executed_test(socket, test_id_string) do
     # Reload executions if the test's executions are currently loaded (visible in any view mode)
     socket =
       if Map.has_key?(socket.assigns.test_executions, test_id_string) do
@@ -372,13 +391,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         socket
       end
 
-    # In labels/tree mode, skip the expensive stream update + tree rebuild since
-    # the table stream isn't visible. Tree data refreshes on user interaction.
-    if socket.assigns.view_mode == :labels do
-      socket
-    else
-      force_restream_test(socket, test_id_string)
-    end
+    # In labels/tree mode the table stream isn't visible, but the tree row still
+    # renders the counts, so `force_restream_test` refreshes it there too.
+    force_restream_test(socket, test_id_string)
   end
 
   # Handle row expand forwarded from parent LiveView via send_update
@@ -1021,6 +1036,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         {:noreply,
          socket
          |> assign(:selected_execution, execution)
+         |> assign(:resolved_assertions, MapSet.new())
+         |> put_assertion_states()
          |> assign(:execution_from_exchange, false)}
 
       {:ok, nil} ->
@@ -1052,6 +1069,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         {:noreply,
          socket
          |> assign(:selected_execution, execution)
+         |> assign(:resolved_assertions, MapSet.new())
+         |> put_assertion_states()
          |> assign(:execution_from_exchange, false)}
 
       {:error, error} ->
@@ -1139,6 +1158,20 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   def handle_event("close_execution_details", _params, socket) do
+    # Leaving a failure queue refreshes the list: tests edited from inside the
+    # modal stop being failures the moment they are saved, and their badges
+    # have to go with them.
+    reviewed_failures? = socket.assigns.failure_queue != []
+
+    reviewed_failures? = reviewed_failures? or socket.assigns.failure_review_complete
+
+    socket =
+      socket
+      |> assign(:failure_queue, [])
+      |> assign(:failure_index, 0)
+      |> assign(:failure_review_complete, false)
+      |> then(fn s -> if reviewed_failures?, do: refresh_after_review(s), else: s end)
+
     case socket.assigns[:execution_return_to] do
       nil ->
         {:noreply, assign(socket, :selected_execution, nil)}
@@ -1183,13 +1216,20 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                tenant: tenant_id,
                actor: current_user
              ) do
-          {:ok, _updated_test} ->
+          {:ok, updated_test} ->
             send(
               self(),
               {:tests_list_tab_notify, :success, "Assertion updated to match actual value"}
             )
 
-            {:noreply, socket}
+            # The modal has to carry the SAVED test forward: a second accept
+            # built from the stale struct would write the old assertions back
+            # and silently undo the first one.
+            {:noreply,
+             socket
+             |> put_modal_test(updated_test)
+             |> mark_assertions_resolved([assertion_id])
+             |> maybe_complete_failure_review()}
 
           {:error, error} ->
             Logger.error("[TestsListTab] Failed to update assertion: #{inspect(error)}")
@@ -1197,6 +1237,54 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             {:noreply, socket}
         end
       end
+    end
+  end
+
+  def handle_event("accept_all_assertions", _params, socket) do
+    execution = socket.assigns.selected_execution
+    test = execution && execution.test
+    pairs = acceptable_assertions(execution)
+
+    cond do
+      is_nil(test) ->
+        Logger.error("[TestsListTab] Cannot accept assertions: test not loaded")
+        send(self(), {:tests_list_tab_notify, :error, "Could not load test"})
+        {:noreply, socket}
+
+      pairs == [] ->
+        send(self(), {:tests_list_tab_notify, :info, "Nothing to accept"})
+        {:noreply, socket}
+
+      true ->
+        # One write for the whole set — folding first keeps the accepts from
+        # overwriting each other.
+        updated_assertions =
+          Enum.reduce(pairs, test.assertions, fn {id, actual}, acc ->
+            update_assertion_value(acc, id, actual)
+          end)
+
+        case Test.update(test, %{assertions: updated_assertions},
+               tenant: socket.assigns.tenant_id,
+               actor: socket.assigns.current_user
+             ) do
+          {:ok, updated_test} ->
+            send(
+              self(),
+              {:tests_list_tab_notify, :success,
+               "#{length(pairs)} assertion(s) updated to match actual values"}
+            )
+
+            {:noreply,
+             socket
+             |> put_modal_test(updated_test)
+             |> mark_assertions_resolved(Enum.map(pairs, fn {id, _} -> id end))
+             |> maybe_complete_failure_review()}
+
+          {:error, error} ->
+            Logger.error("[TestsListTab] Failed to accept assertions: #{inspect(error)}")
+            send(self(), {:tests_list_tab_notify, :error, "Failed to update assertions"})
+            {:noreply, socket}
+        end
     end
   end
 
@@ -1222,13 +1310,17 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                tenant: tenant_id,
                actor: current_user
              ) do
-          {:ok, _updated_test} ->
+          {:ok, updated_test} ->
             send(
               self(),
               {:tests_list_tab_notify, :success, "JSON normalization enabled on assertion"}
             )
 
-            {:noreply, socket}
+            {:noreply,
+             socket
+             |> put_modal_test(updated_test)
+             |> mark_assertions_resolved([assertion_id])
+             |> maybe_complete_failure_review()}
 
           {:error, error} ->
             Logger.error("[TestsListTab] Failed to enable normalize_json: #{inspect(error)}")
@@ -1423,6 +1515,28 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     {:noreply, start_review(socket, socket.assigns.updates_test_ids)}
   end
 
+  def handle_event("review_failures", _params, socket) do
+    {:noreply, start_failure_review(socket, socket.assigns.failing_test_ids)}
+  end
+
+  def handle_event("node_review_failures", %{"path" => path}, socket) do
+    test_ids =
+      socket.assigns.labels_tree
+      |> collect_subtree_tests(path)
+      |> Enum.filter(&failing?/1)
+      |> Enum.map(&to_string(&1.id))
+
+    {:noreply, start_failure_review(socket, test_ids)}
+  end
+
+  def handle_event("failure_next", _params, socket) do
+    {:noreply, advance_failure_review(socket)}
+  end
+
+  def handle_event("failure_previous", _params, socket) do
+    {:noreply, rewind_failure_review(socket)}
+  end
+
   def handle_event("review_next", _params, socket) do
     {:noreply, advance_review(socket)}
   end
@@ -1437,6 +1551,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      socket
      |> assign(:review_queue, [%{test_id: test_id, candidate_id: candidate_id}])
      |> assign(:review_index, 0)
+     |> assign(:review_complete, false)
      |> open_current_review()}
   rescue
     error ->
@@ -1469,6 +1584,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       socket
       |> assign(:review_queue, [])
       |> assign(:review_index, 0)
+      |> assign(:review_complete, false)
       |> close_diff_assigns()
 
     {:noreply, socket}
@@ -2572,6 +2688,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           socket
           |> assign(:labels_view_tests, updated_tests)
           |> assign(:labels_tree, tree)
+          |> sync_review_scopes(updated_test)
 
         _ ->
           socket |> load_labels_view_tests() |> build_labels_tree()
@@ -2609,7 +2726,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
          ])
          |> Ash.read_one(actor: current_user, tenant: tenant_id) do
       {:ok, test} when not is_nil(test) ->
-        stream_insert(socket, :tests, test)
+        socket
+        |> sync_review_scopes(test)
+        |> stream_insert(:tests, test)
 
       _ ->
         socket
@@ -2730,6 +2849,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:displayed_count, length(tests))
     |> assign(:total_pages, total_pages)
     |> assign_updates_scope(tests)
+    |> assign_failures_scope(tests)
   end
 
   # Keeps `expanded_rows` to the ids actually on the page and publishes the
@@ -2989,6 +3109,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:displayed_count, length(tests))
     |> assign(:total_count, length(tests))
     |> assign_updates_scope(tests)
+    |> assign_failures_scope(tests)
   end
 
   defp load_tree_test_with_candidates(socket, test_id) do
@@ -3527,6 +3648,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           <% delete_running = MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :delete)) %>
           <% {enabled_count, total_count} = subtree_enabled_counts(group.children) %>
           <% node_updates = updates_count(group.children) %>
+          <% node_failures = failures_count(group.children) %>
           <% all_enabled = enabled_count == total_count and total_count > 0 %>
           <% all_disabled = enabled_count == 0 %>
           <div class={[
@@ -3576,6 +3698,18 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   class="inline-flex items-center text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300"
                 >
                   <.icon name="hero-clipboard-document-check" class="h-4 w-4" />
+                </button>
+                <button
+                  :if={node_failures > 0}
+                  type="button"
+                  phx-click="node_review_failures"
+                  phx-target={@myself}
+                  phx-value-path={group.path}
+                  aria-label={"Review failures in group #{group.key}: #{group.value}"}
+                  title="Review the failing mocks in this group"
+                  class="inline-flex items-center text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
+                >
+                  <.icon name="hero-x-circle" class="h-4 w-4" />
                 </button>
                 <button
                   :if={ReactiveProxy.Licensing.feature_enabled?(:test_staleness)}
@@ -3660,6 +3794,16 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   />
                 </button>
               </div>
+              <span
+                :if={node_failures > 0}
+                phx-click="toggle_labels_node"
+                phx-target={@myself}
+                phx-value-path={group.path}
+                class="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium rounded-full bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-200 cursor-pointer hover:bg-red-200 dark:hover:bg-red-900/60"
+                title={"#{node_failures} mock(s) in this group are failing"}
+              >
+                <.icon name="hero-x-circle" class="w-3 h-3" />{node_failures}
+              </span>
               <span
                 :if={node_updates > 0}
                 phx-click="toggle_labels_node"
@@ -4278,7 +4422,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:diff_view, build_diff_view(candidate, test, current_user, tenant_id))
     |> assign(:diff_accepted?, socket.assigns.diff_accepted? or accepted?)
     |> recompute_ignored_headers()
-    |> resolve_and_maybe_advance()
+    |> maybe_complete_review()
   end
 
   # Rule toggles do not change the diff, only whether the rules cover it — so
@@ -4287,7 +4431,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     socket
     |> assign(:diff_test, updated_test)
     |> recompute_ignored_headers()
-    |> resolve_and_maybe_advance()
+    |> maybe_complete_review()
   end
 
   # Same, for a rule saved on the tenant rather than the test — coverage is
@@ -4297,10 +4441,40 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     socket
     |> assign(:diff_tenant, updated_tenant)
     |> recompute_ignored_headers()
-    |> resolve_and_maybe_advance()
+    |> maybe_complete_review()
   end
 
   # -- Review queue --
+
+  @doc false
+  # Labels the list is organized by, in that exact order — the header then
+  # reads like the tree branch the operator navigated to get here. Keys the
+  # test does not carry are simply absent from the path.
+  def review_label_path(test, group_by_keys) do
+    labels = test.labels || %{}
+
+    Enum.flat_map(group_by_keys || [], fn key ->
+      case Map.fetch(labels, key) do
+        {:ok, value} -> [{key, value}]
+        :error -> []
+      end
+    end)
+  end
+
+  @doc false
+  # Everything the path did not already show, capped so a heavily labelled
+  # mock cannot push the diff off the screen.
+  def review_other_labels(test, group_by_keys, limit \\ 6) do
+    labels = test.labels || %{}
+    in_path = MapSet.new(review_label_path(test, group_by_keys), fn {key, _} -> key end)
+
+    others =
+      labels
+      |> Enum.reject(fn {key, _} -> MapSet.member?(in_path, key) end)
+      |> Enum.sort()
+
+    {Enum.take(others, limit), max(length(others) - limit, 0)}
+  end
 
   @doc false
   def review_position(%{review_queue: queue, review_index: index}) when length(queue) > 1 do
@@ -4308,8 +4482,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   def review_position(_assigns), do: nil
-
-  defp review_queued?(socket), do: length(socket.assigns.review_queue) > 1
 
   # Opens the candidate at the current index. A candidate the rules already
   # cover resolves as it opens and the queue steps straight past it, so a rule
@@ -4334,20 +4506,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               socket
             end
         end
-    end
-  end
-
-  # Advance only when this action is what resolved the candidate. Stepping back
-  # onto an already-resolved one must not bounce forward again.
-  defp resolve_and_maybe_advance(socket) do
-    was_resolved? = candidate_resolved?(socket.assigns.diff_candidate)
-    socket = maybe_resolve_candidate(socket)
-
-    if not was_resolved? and candidate_resolved?(socket.assigns.diff_candidate) and
-         review_queued?(socket) do
-      advance_review(socket)
-    else
-      socket
     end
   end
 
@@ -4387,14 +4545,44 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> open_current_review()
   end
 
-  defp finish_review(socket) do
-    if review_queued?(socket) do
-      send(self(), {:tests_list_tab_notify, :success, "Review finished"})
-    end
+  # Resolving a queued candidate steps to the next one; resolving the LAST one
+  # ends the review on the "everything handled" panel rather than closing the
+  # modal out from under the click. Only fires on the transition, so stepping
+  # back onto an already-resolved candidate stays put.
+  defp maybe_complete_review(socket) do
+    was_resolved? = candidate_resolved?(socket.assigns.diff_candidate)
+    socket = maybe_resolve_candidate(socket)
 
+    cond do
+      was_resolved? or not candidate_resolved?(socket.assigns.diff_candidate) ->
+        socket
+
+      last_review_item?(socket) ->
+        finish_review(socket)
+
+      queued_review?(socket) ->
+        advance_review(socket)
+
+      true ->
+        socket
+    end
+  end
+
+  defp queued_review?(socket), do: length(socket.assigns.review_queue) > 1
+
+  # Only a real queue ends on the completion panel. A single review keeps its
+  # sections on screen after resolving, so an ignore rule set by mistake can be
+  # toggled straight back off.
+  defp last_review_item?(socket) do
+    length(socket.assigns.review_queue) > 1 and
+      socket.assigns.review_index == length(socket.assigns.review_queue) - 1
+  end
+
+  defp finish_review(socket) do
     socket
     |> assign(:review_queue, [])
     |> assign(:review_index, 0)
+    |> assign(:review_complete, true)
     |> close_diff_assigns()
     |> refresh_after_review()
   end
@@ -4429,7 +4617,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:diff_accepted?, false)
     |> assign(:skipped_headers, MapSet.new())
     |> recompute_ignored_headers()
-    |> maybe_resolve_candidate()
+    |> maybe_complete_review()
   end
 
   defp candidate_resolved?(nil), do: false
@@ -4444,6 +4632,290 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:diff_view, nil)
     |> assign(:diff_accepted?, false)
     |> assign(:skipped_headers, MapSet.new())
+  end
+
+  # -- Failure review queue --
+  #
+  # One item per failing TEST, not per failed execution: the queue then has a
+  # natural end (the badge clears when the test is saved) and never re-serves
+  # the same mock a hundred times because it was hit a hundred times.
+
+  # Keeps the open modal pointed at the saved test, then re-checks the failed
+  # assertions against it.
+  defp put_modal_test(socket, test) do
+    case socket.assigns.selected_execution do
+      nil ->
+        socket
+
+      execution ->
+        socket
+        |> assign(:selected_execution, %{execution | test: test})
+        |> put_assertion_states()
+    end
+  end
+
+  defp put_assertion_states(socket) do
+    assign(
+      socket,
+      :assertion_states,
+      reevaluate_failed_assertions(socket.assigns.selected_execution)
+    )
+  end
+
+  defp mark_assertions_resolved(socket, assertion_ids) do
+    assign(
+      socket,
+      :resolved_assertions,
+      Enum.reduce(assertion_ids, socket.assigns.resolved_assertions, &MapSet.put(&2, &1))
+    )
+  end
+
+  @doc false
+  # Re-runs each failed assertion's CURRENT config against the value that was
+  # actually observed, so the modal can say whether the condition passes now —
+  # the failure-side equivalent of re-deriving the diff sections against the
+  # current test. Types whose observed value cannot be reconstructed from the
+  # execution record stay `:unknown` and fall back to the accepted marker.
+  def reevaluate_failed_assertions(nil), do: %{}
+
+  def reevaluate_failed_assertions(execution) do
+    case execution_test(execution) do
+      nil ->
+        %{}
+
+      test ->
+        execution
+        |> assertion_result_list()
+        |> Enum.reject(&(&1["passed"] == true or &1[:passed] == true))
+        |> Enum.reduce(%{}, fn item, acc ->
+          id = item["assertion_id"] || item[:assertion_id]
+          actual = item["actual"] || item[:actual]
+
+          if id do
+            Map.put(acc, id, assertion_state(test.assertions, id, actual))
+          else
+            acc
+          end
+        end)
+    end
+  end
+
+  defp assertion_state(assertions, id, actual) do
+    with config when is_map(config) <- find_assertion_config(assertions, id),
+         {:ok, response} <- synthetic_response(config, actual) do
+      case Evaluator.evaluate_single_assertion(config, %{}, response) do
+        {:ok, _details} -> :passing
+        {:error, _details} -> :failing
+      end
+    else
+      _ -> :unknown
+    end
+  end
+
+  defp find_assertion_config(assertions, id) when is_map(assertions) do
+    direct =
+      assertions
+      |> Map.get("assertions", [])
+      |> Enum.find(fn assertion -> is_map(assertion) and Map.get(assertion, "id") == id end)
+
+    direct ||
+      assertions
+      |> Map.get("groups", [])
+      |> Enum.find_value(&find_assertion_config(&1, id))
+  end
+
+  defp find_assertion_config(_assertions, _id), do: nil
+
+  # Only the observed value is available, so the response handed to the
+  # evaluator is the smallest one that assertion type reads.
+  defp synthetic_response(%{"type" => "response_body"}, actual) when is_binary(actual),
+    do: {:ok, %{response_text_body: actual}}
+
+  defp synthetic_response(%{"type" => "response_body"}, actual) when not is_nil(actual) do
+    case Jason.encode(actual) do
+      {:ok, encoded} -> {:ok, %{response_text_body: encoded}}
+      {:error, _} -> :unsupported
+    end
+  end
+
+  defp synthetic_response(%{"type" => "status_code"}, actual) when is_integer(actual),
+    do: {:ok, %{status: actual}}
+
+  defp synthetic_response(%{"type" => "status_code"}, actual) when is_binary(actual) do
+    case Integer.parse(actual) do
+      {status, ""} -> {:ok, %{status: status}}
+      _ -> :unsupported
+    end
+  end
+
+  defp synthetic_response(%{"type" => "response_header", "header_name" => name}, actual)
+       when is_binary(name) and is_binary(actual),
+       do: {:ok, %{headers: %{name => actual}}}
+
+  defp synthetic_response(_config, _actual), do: :unsupported
+
+  @doc false
+  # Failing assertions that carry an observed value — the ones "Accept all
+  # values" can settle in a single write.
+  def acceptable_assertions(nil), do: []
+
+  def acceptable_assertions(execution) do
+    execution
+    |> assertion_result_list()
+    |> Enum.reject(&(&1["passed"] == true or &1[:passed] == true))
+    |> Enum.flat_map(fn item ->
+      id = item["assertion_id"] || item[:assertion_id]
+      actual = item["actual"] || item[:actual]
+
+      if id && not is_nil(actual), do: [{id, actual}], else: []
+    end)
+  end
+
+  @doc false
+  def failure_review_resolved?(execution, resolved_assertions, assertion_states \\ %{}) do
+    case acceptable_assertions(execution) do
+      [] ->
+        false
+
+      pairs ->
+        Enum.all?(pairs, fn {id, _} ->
+          Map.get(assertion_states, id) == :passing or MapSet.member?(resolved_assertions, id)
+        end)
+    end
+  end
+
+  @doc false
+  # Assertion results are stored either as a bare list or wrapped in a summary
+  # map, and with string or atom keys depending on the writer.
+  def assertion_result_list(%{assertion_results: results}), do: assertion_result_list(results)
+  def assertion_result_list(nil), do: []
+  def assertion_result_list(results) when is_list(results), do: results
+
+  def assertion_result_list(results) when is_map(results) do
+    cond do
+      is_list(results["assertions"]) -> results["assertions"]
+      is_list(results[:assertions]) -> results[:assertions]
+      true -> []
+    end
+  end
+
+  def assertion_result_list(_results), do: []
+
+  @doc false
+  # The test behind an execution, when it is loaded and still exists — the
+  # failure header shows its labels the same way the update header does.
+  def execution_test(%{test: %Test{} = test}), do: test
+  def execution_test(_execution), do: nil
+
+  @doc false
+  def failure_position(%{failure_queue: queue, failure_index: index}) when length(queue) > 1 do
+    "#{index + 1} of #{length(queue)}"
+  end
+
+  def failure_position(_assigns), do: nil
+
+  defp start_failure_review(socket, []) do
+    send(self(), {:tests_list_tab_notify, :info, "No failures to review"})
+    socket
+  end
+
+  defp start_failure_review(socket, test_ids) do
+    socket
+    |> assign(:failure_queue, test_ids)
+    |> assign(:failure_index, 0)
+    |> assign(:failure_review_complete, false)
+    |> open_current_failure()
+  end
+
+  defp open_current_failure(socket) do
+    case Enum.at(socket.assigns.failure_queue, socket.assigns.failure_index) do
+      nil ->
+        finish_failure_review(socket)
+
+      test_id ->
+        # The test may have been fixed, deleted or pruned since the list loaded;
+        # step past it rather than opening an empty modal.
+        case load_latest_failed_execution(socket, test_id) do
+          {:ok, execution} ->
+            socket
+            |> assign(:selected_execution, enrich_assertion_results(execution))
+            |> assign(:resolved_assertions, MapSet.new())
+            |> put_assertion_states()
+            |> assign(:execution_from_exchange, false)
+
+          :none ->
+            advance_failure_review(socket)
+        end
+    end
+  end
+
+  defp advance_failure_review(socket) do
+    socket
+    |> assign(:failure_index, socket.assigns.failure_index + 1)
+    |> open_current_failure()
+  end
+
+  defp rewind_failure_review(%{assigns: %{failure_index: 0}} = socket), do: socket
+
+  defp rewind_failure_review(socket) do
+    socket
+    |> assign(:failure_index, socket.assigns.failure_index - 1)
+    |> open_current_failure()
+  end
+
+  # Settling a queued failure steps to the next one; settling the LAST one ends
+  # the review on the "everything handled" panel.
+  defp maybe_complete_failure_review(socket) do
+    settled? =
+      failure_review_resolved?(
+        socket.assigns.selected_execution,
+        socket.assigns.resolved_assertions,
+        socket.assigns.assertion_states
+      )
+
+    cond do
+      not settled? -> socket
+      last_failure_item?(socket) -> finish_failure_review(socket)
+      length(socket.assigns.failure_queue) > 1 -> advance_failure_review(socket)
+      true -> socket
+    end
+  end
+
+  # As above: a single failure review stays open on the settled execution.
+  defp last_failure_item?(socket) do
+    length(socket.assigns.failure_queue) > 1 and
+      socket.assigns.failure_index == length(socket.assigns.failure_queue) - 1
+  end
+
+  defp finish_failure_review(socket) do
+    socket
+    |> assign(:selected_execution, nil)
+    |> assign(:failure_queue, [])
+    |> assign(:failure_index, 0)
+    |> assign(:failure_review_complete, true)
+    |> refresh_after_review()
+  end
+
+  defp load_latest_failed_execution(socket, test_id) do
+    case ReactiveProxy.Testing.TestExecution
+         |> Ash.Query.filter(test_id == ^test_id and execution_result in [:error, :failure])
+         |> Ash.Query.sort(inserted_at: :desc)
+         |> Ash.Query.limit(1)
+         |> Ash.Query.load([:test_name, :test_type, :test])
+         |> Ash.read_one(actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id) do
+      {:ok, execution} when not is_nil(execution) ->
+        {:ok, execution}
+
+      {:ok, nil} ->
+        :none
+
+      {:error, error} ->
+        Logger.error(
+          "[TestsListTab] Failed to load latest failure for test #{test_id}: #{inspect(error)}"
+        )
+
+        :none
+    end
   end
 
   # Pending candidates for the given tests, oldest first.
@@ -4470,6 +4942,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       socket
       |> assign(:review_queue, items)
       |> assign(:review_index, 0)
+      |> assign(:review_complete, false)
       |> open_current_review()
     end
   end
@@ -4510,6 +4983,64 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     socket
     |> assign(:updates_test_ids, ids)
     |> assign(:updates_available_count, length(ids))
+  end
+
+  # The toolbar counts are computed when the list loads. A row refreshed on its
+  # own — an execution arriving, a staleness check finishing — has to fold its
+  # own state back in, or the review buttons only show up after a page reload.
+  defp sync_review_scopes(socket, test) do
+    socket
+    |> sync_review_scope(
+      :updates_test_ids,
+      :updates_available_count,
+      test,
+      test.update_available == true
+    )
+    |> sync_review_scope(:failing_test_ids, :failing_count, test, failing?(test))
+  end
+
+  defp sync_review_scope(socket, ids_key, count_key, test, in_scope?) do
+    id = to_string(test.id)
+    ids = socket.assigns[ids_key] || []
+
+    ids =
+      cond do
+        in_scope? and id not in ids -> ids ++ [id]
+        not in_scope? -> List.delete(ids, id)
+        true -> ids
+      end
+
+    socket
+    |> assign(ids_key, ids)
+    |> assign(count_key, length(ids))
+  end
+
+  # Same shape as the updates scope: derived from the rows this view already
+  # holds, so a failure count costs no query.
+  defp assign_failures_scope(socket, tests) do
+    ids = tests |> Enum.filter(&failing?/1) |> Enum.map(&to_string(&1.id))
+
+    socket
+    |> assign(:failing_test_ids, ids)
+    |> assign(:failing_count, length(ids))
+  end
+
+  @doc false
+  # A disabled mock cannot fail again, and `last_execution_result` is scoped to
+  # executions newer than the test's own `updated_at` — so saving a test clears
+  # it here without any extra state to track.
+  def failing?(%{enabled: true, last_execution_result: result})
+      when result in [:error, :failure],
+      do: true
+
+  def failing?(_test), do: false
+
+  @doc false
+  def failures_count(nodes) do
+    Enum.reduce(nodes, 0, fn
+      {:group, group}, acc -> acc + failures_count(group.children)
+      {:test, test, _path}, acc -> if failing?(test), do: acc + 1, else: acc
+    end)
   end
 
   @doc false

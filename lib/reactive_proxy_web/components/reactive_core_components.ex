@@ -40,7 +40,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
 
   attr :size, :string,
     default: "md",
-    doc: "modal size: sm, md, lg, xl, 2xl, full"
+    doc: "modal size: sm, md, lg, xl, 2xl, 3xl, 4xl, full"
 
   slot :body, required: true, doc: "modal body content"
   slot :actions, doc: "modal action buttons (footer)"
@@ -54,6 +54,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
         "xl" -> "sm:max-w-2xl"
         "2xl" -> "sm:max-w-4xl"
         "3xl" -> "sm:max-w-6xl"
+        "4xl" -> "sm:max-w-[92%] max-w-[1600px]"
         "full" -> "sm:max-w-[98%] max-w-[2000px]"
         _ -> "sm:max-w-lg"
       end

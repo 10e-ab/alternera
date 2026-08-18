@@ -48,6 +48,16 @@ defmodule ReactiveProxyWeb.TestsLive do
   # Memory check interval (5 seconds)
   @memory_check_interval 30_000
 
+  # Tabs rendered by TestsListTab. These are the ids from @all_tabs — the list
+  # used to read ["mocks", "spies", ...], names that no longer exist, so every
+  # message guarded by it silently went nowhere.
+  @tests_list_tabs ["mocks_spies", "probes"]
+
+  # Executions arrive one PubSub message per served mock. A busy tenant can
+  # produce thousands a second, and each one costs a test reload, so they are
+  # coalesced per test id and flushed on this interval.
+  @test_execution_flush_ms 400
+
   @impl true
   def mount(_params, _session, socket) do
     Logger.info("[Tests] Mounting TestsLive")
@@ -134,6 +144,9 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:expanded_sections, %{})
       |> assign(:test_executions, %{})
+      # Live execution counters, coalesced before reaching TestsListTab
+      |> assign(:pending_execution_test_ids, MapSet.new())
+      |> assign(:test_execution_flush_scheduled, false)
       # Compilation state - used by compilation controls in parent template
       |> assign(:compilation_status, nil)
       |> assign(:compiling, false)
@@ -1496,7 +1509,7 @@ defmodule ReactiveProxyWeb.TestsLive do
         send_update(ScenariosTab, id: "scenarios-tab", expanded_row_id: id, action: :expand)
         {:noreply, socket}
 
-      active_tab in ["mocks", "spies", "probes"] ->
+      active_tab in @tests_list_tabs ->
         # Forward to TestsListTab component
         Logger.debug("[Tests] Forwarding client_expanded_row to TestsListTab for test_id: #{id}")
         component_id = "tests-list-tab-#{active_tab}"
@@ -1523,7 +1536,7 @@ defmodule ReactiveProxyWeb.TestsLive do
         send_update(ScenariosTab, id: "scenarios-tab", collapsed_row_id: id, action: :collapse)
         {:noreply, socket}
 
-      active_tab in ["mocks", "spies", "probes"] ->
+      active_tab in @tests_list_tabs ->
         # Forward to TestsListTab component
         Logger.debug("[Tests] Forwarding client_collapsed_row to TestsListTab for test_id: #{id}")
         component_id = "tests-list-tab-#{active_tab}"
@@ -1856,7 +1869,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     # The component manages the :tests stream, not the parent LiveView
     active_tab = socket.assigns.active_tab
 
-    if active_tab == "mocks" do
+    if active_tab in @tests_list_tabs do
       component_id = "tests-list-tab-#{active_tab}"
 
       send_update(TestsListTab,
@@ -1868,21 +1881,27 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
-  def handle_info({:test_execution, test_id, execution_result}, socket) do
-    # Forward to TestsListTab component if we're on a test tab
-    # The component manages the :tests stream, not the parent LiveView
+  def handle_info({:test_execution, test_id, _execution_result}, socket) do
+    # The component manages the :tests stream, not the parent LiveView, so the
+    # hit is queued here and handed over in a batch.
+    {:noreply, queue_test_execution(socket, test_id)}
+  end
+
+  def handle_info(:flush_test_executions, socket) do
+    test_ids = socket.assigns.pending_execution_test_ids
     active_tab = socket.assigns.active_tab
 
-    if active_tab in ["mocks", "spies", "probes"] do
-      component_id = "tests-list-tab-#{active_tab}"
-
+    if MapSet.size(test_ids) > 0 and active_tab in @tests_list_tabs do
       send_update(TestsListTab,
-        id: component_id,
-        test_execution: %{test_id: test_id, execution_result: execution_result}
+        id: "tests-list-tab-#{active_tab}",
+        test_execution_batch: %{test_ids: MapSet.to_list(test_ids)}
       )
     end
 
-    {:noreply, socket}
+    {:noreply,
+     socket
+     |> assign(:pending_execution_test_ids, MapSet.new())
+     |> assign(:test_execution_flush_scheduled, false)}
   end
 
   # Handle ScenariosTab notifications
@@ -2278,6 +2297,28 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   # Private functions
+
+  # Collects executed test ids and schedules a single flush. Work is skipped
+  # entirely off the list tabs — nothing there renders a match count.
+  defp queue_test_execution(socket, test_id) do
+    if socket.assigns.active_tab in @tests_list_tabs do
+      socket =
+        assign(
+          socket,
+          :pending_execution_test_ids,
+          MapSet.put(socket.assigns.pending_execution_test_ids, to_string(test_id))
+        )
+
+      if socket.assigns.test_execution_flush_scheduled do
+        socket
+      else
+        Process.send_after(self(), :flush_test_executions, @test_execution_flush_ms)
+        assign(socket, :test_execution_flush_scheduled, true)
+      end
+    else
+      socket
+    end
+  end
 
   # Opens the compile-options modal for the given test type (licensing gated,
   # same gate the direct compile used to enforce).

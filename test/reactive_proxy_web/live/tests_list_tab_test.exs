@@ -967,10 +967,54 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       html = render(view)
       assert html =~ "2 of 2"
 
-      # Dismissing the last one ends the session.
+      # Dismissing the last one ends the session on the all-handled panel.
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
 
-      refute render(view) =~ "Review Changes"
+      html = render(view)
+      assert html =~ "All updates handled"
+      refute html =~ "Body Changed"
+    end
+
+    test "resolving a queued candidate steps to the next one", %{conn: conn, tenant: tenant} do
+      a = create_test_record(tenant, %{update_available: true})
+      b = create_test_record(tenant, %{update_available: true})
+      candidate_for(tenant, a, "- a\n+ b")
+      candidate_for(tenant, b, "- c\n+ d")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      view |> element(~s(button[phx-click="review_updates"])) |> render_click()
+      assert render(view) =~ "1 of 2"
+
+      # An ignore-all-body rule settles this candidate outright.
+      view
+      |> element(
+        ~s(button[phx-click="toggle_body_ignore"][phx-value-ignore-type="all"][phx-value-test-id="#{a.id}"])
+      )
+      |> render_click()
+
+      assert render(view) =~ "2 of 2"
+    end
+
+    test "dismissing the last candidate lands on the all-handled panel", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      a = create_test_record(tenant, %{update_available: true})
+      b = create_test_record(tenant, %{update_available: true})
+      candidate_for(tenant, a, "- a\n+ b")
+      candidate_for(tenant, b, "- c\n+ d")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      view |> element(~s(button[phx-click="review_updates"])) |> render_click()
+      view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
+      assert render(view) =~ "2 of 2"
+
+      view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
+
+      # The modal reports the end of the review instead of vanishing.
+      assert render(view) =~ "All updates handled"
     end
 
     test "Next leaves the candidate pending", %{conn: conn, tenant: tenant} do
