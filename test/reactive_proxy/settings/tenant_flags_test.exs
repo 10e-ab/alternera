@@ -137,6 +137,46 @@ defmodule ReactiveProxy.Settings.TenantFlagsTest do
 
       assert %{body_inspection_required: true} = TenantFlags.compute(input)
     end
+
+    test "a mock's request assertion sets body_inspection_required" do
+      # Mock request assertions hang off assertions["request"], one level
+      # deeper than a spy's. Missing that nesting leaves the body unbuffered,
+      # so the assertion reads an empty body and passes on anything.
+      mock = %{
+        type: :mock,
+        assertions: %{
+          "request" => %{
+            "combinator" => "and",
+            "groups" => [],
+            "assertions" => [%{"type" => "request_body", "operator" => "is_empty"}]
+          }
+        }
+      }
+
+      assert %{body_inspection_required: true} =
+               TenantFlags.compute(%{empty_collections() | mocks: [mock]})
+    end
+
+    test "a body assertion nested inside an assertion group counts" do
+      mock = %{
+        type: :mock,
+        assertions: %{
+          "request" => %{
+            "combinator" => "and",
+            "assertions" => [],
+            "groups" => [
+              %{
+                "combinator" => "or",
+                "assertions" => [%{"type" => "request_body", "operator" => "not_empty"}]
+              }
+            ]
+          }
+        }
+      }
+
+      assert %{body_inspection_required: true} =
+               TenantFlags.compute(%{empty_collections() | mocks: [mock]})
+    end
   end
 
   # --- Recomputation -----------------------------------------------------

@@ -277,38 +277,23 @@ defmodule ReactiveProxy.Settings.TenantFlags do
     |> Enum.any?(&body_inspection_type?/1)
   end
 
+  # Conditions, matchers and assertions are free-form JSONB: flat lists,
+  # groups nested under "groups", and — for a mock's request assertions — a
+  # whole structure parked under "request". Walking every nested map instead
+  # of enumerating known shapes means a new nesting cannot silently stop the
+  # request body from being buffered, which would leave a body matcher or
+  # assertion reading an empty body and quietly passing.
   defp body_inspection_candidates(entity) do
-    [
-      get_list(entity, :conditions),
-      get_list(entity, :matchers),
-      get_list(entity, :assertions),
-      # Test.conditions in the Ash schema is a JSONB map. Body matchers may
-      # live under a "matchers" or "conditions" key inside it.
-      get_nested_list(entity, :conditions, "matchers"),
-      get_nested_list(entity, :conditions, "conditions"),
-      # Test.conditions / Test.assertions are also frequently stored as a
-      # map keyed by matcher name (e.g. `%{"request_body_json" => %{...}}`),
-      # where each value is the matcher spec itself. Treat those values as
-      # candidates too.
-      get_map_values(entity, :conditions),
-      get_map_values(entity, :assertions),
-      # Test.assertions in the Ash schema is a JSONB map. Inline assertions
-      # may live under an "assertions" or "checks" key inside it.
-      get_nested_list(entity, :assertions, "assertions"),
-      get_nested_list(entity, :assertions, "checks")
-    ]
-    |> Enum.concat()
+    [:conditions, :matchers, :assertions]
+    |> Enum.flat_map(fn key -> entity |> fetch_field(key) |> nested_maps() end)
   end
 
-  # Return the values of a map field on `entity`, filtering to maps only.
-  # Used for the Ash JSONB shape where Test.conditions is a map keyed by
-  # matcher name and each value is a matcher spec with its own "type" key.
-  defp get_map_values(entity, key) when is_atom(key) do
-    case fetch_field(entity, key) do
-      %{} = m -> for {_k, v} <- m, is_map(v), do: v
-      _ -> []
-    end
+  defp nested_maps(%{} = map) do
+    [map | map |> Map.values() |> Enum.flat_map(&nested_maps/1)]
   end
+
+  defp nested_maps(list) when is_list(list), do: Enum.flat_map(list, &nested_maps/1)
+  defp nested_maps(_other), do: []
 
   defp body_inspection_type?(%{} = entry) do
     type_string(entry) in @body_inspection_types
@@ -317,36 +302,6 @@ defmodule ReactiveProxy.Settings.TenantFlags do
   defp body_inspection_type?(_), do: false
 
   ## Shape helpers ----------------------------------------------------------
-
-  # Return a list at `key` (atom or stringified) on `entity`. Nil/non-list
-  # values resolve to []. Tolerates plain maps and structs alike.
-  defp get_list(entity, key) when is_atom(key) do
-    value =
-      cond do
-        is_map(entity) and Map.has_key?(entity, key) -> Map.get(entity, key)
-        is_map(entity) -> Map.get(entity, Atom.to_string(key))
-        true -> nil
-      end
-
-    List.wrap(value)
-  end
-
-  # Return a list at `outer.inner` on `entity` where `outer` is a map. Used
-  # for the Ash JSONB shape where Test.conditions is a map containing a
-  # "matchers" array.
-  defp get_nested_list(entity, outer_key, inner_key)
-       when is_atom(outer_key) and is_binary(inner_key) do
-    case fetch_field(entity, outer_key) do
-      %{} = m ->
-        case Map.get(m, inner_key) || Map.get(m, String.to_atom(inner_key)) do
-          list when is_list(list) -> list
-          _ -> []
-        end
-
-      _ ->
-        []
-    end
-  end
 
   defp fetch_field(entity, key) when is_map(entity) and is_atom(key) do
     Map.get(entity, key) || Map.get(entity, Atom.to_string(key))

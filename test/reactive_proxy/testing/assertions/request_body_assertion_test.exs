@@ -107,6 +107,73 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertionTest do
     end
   end
 
+  describe "evaluate/3 with is_empty operator" do
+    test "passes when there is no body at all" do
+      config = %{"operator" => "is_empty"}
+
+      assert {:ok, message} = RequestBodyAssertion.evaluate(config, %{}, %{})
+      assert message =~ "empty as expected"
+    end
+
+    test "passes for an empty or whitespace-only body" do
+      config = %{"operator" => "is_empty"}
+
+      assert {:ok, _} = RequestBodyAssertion.evaluate(config, %{body: ""}, %{})
+      assert {:ok, _} = RequestBodyAssertion.evaluate(config, %{body: "   \n"}, %{})
+    end
+
+    test "passes for a bare JSON null" do
+      config = %{"operator" => "is_empty"}
+
+      assert {:ok, _} = RequestBodyAssertion.evaluate(config, %{body: "null"}, %{})
+    end
+
+    test "fails when a payload was sent, and says what it was" do
+      config = %{"operator" => "is_empty"}
+
+      assert {:error, reason} =
+               RequestBodyAssertion.evaluate(config, %{body: ~s({"a":1})}, %{})
+
+      assert reason =~ "Expected no request body"
+      # inspect/1, so the exact bytes are unambiguous in the failure line.
+      assert reason =~ ~s(got "{\\"a\\":1}")
+    end
+
+    test "truncates a long body in the failure reason" do
+      config = %{"operator" => "is_empty"}
+      body = String.duplicate("x", 500)
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, %{body: body}, %{})
+      assert reason =~ "..."
+      assert String.length(reason) < 200
+    end
+
+    test "an empty object is a payload, not an empty body" do
+      config = %{"operator" => "is_empty"}
+
+      assert {:error, _} = RequestBodyAssertion.evaluate(config, %{body: "{}"}, %{})
+    end
+  end
+
+  describe "evaluate/3 with not_empty operator" do
+    test "passes when a payload is present" do
+      config = %{"operator" => "not_empty"}
+
+      assert {:ok, message} = RequestBodyAssertion.evaluate(config, %{body: ~s({"a":1})}, %{})
+      assert message =~ "present as expected"
+    end
+
+    test "fails when the body is missing, blank or null" do
+      config = %{"operator" => "not_empty"}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, %{}, %{})
+      assert reason =~ "Expected a request body"
+      assert {:error, _} = RequestBodyAssertion.evaluate(config, %{body: ""}, %{})
+      assert {:error, _} = RequestBodyAssertion.evaluate(config, %{body: "  "}, %{})
+      assert {:error, _} = RequestBodyAssertion.evaluate(config, %{body: "null"}, %{})
+    end
+  end
+
   describe "evaluate/3 with contains operator" do
     test "passes when body contains substring" do
       config = %{"operator" => "contains", "value" => "test"}
@@ -496,7 +563,9 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertionTest do
       assert "matches" in operators
       assert "json_path_equals" in operators
       assert "json_schema" in operators
-      assert length(operators) == 5
+      assert "is_empty" in operators
+      assert "not_empty" in operators
+      assert length(operators) == 7
     end
   end
 

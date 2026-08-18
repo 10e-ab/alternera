@@ -687,6 +687,12 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   defp response_body_inputs(assigns) do
     ~H"""
     <%= cond do %>
+      <% @operator in ["is_empty", "not_empty"] -> %>
+        <span class="text-sm text-gray-500 dark:text-gray-400">
+          {if @operator == "is_empty",
+            do: "Passes when the request carries no payload.",
+            else: "Passes when the request carries a payload."}
+        </span>
       <% @operator == "equals" -> %>
         <div class="flex flex-col gap-2 w-full">
           <textarea
@@ -919,7 +925,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
     do: ["exists", "not_exists", "equals", "contains", "matches_regex"]
 
   defp get_operators_for_type("request_body"),
-    do: ["equals", "contains", "json_path_equals", "json_schema"]
+    do: ["is_empty", "not_empty", "equals", "contains", "json_path_equals", "json_schema"]
 
   defp get_operators_for_type("request_method"),
     do: ["equals", "one_of"]
@@ -939,6 +945,8 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   defp format_operator_label("not_exists"), do: "Does Not Exist"
   defp format_operator_label("contains"), do: "Contains"
   defp format_operator_label("matches_regex"), do: "Matches Regex"
+  defp format_operator_label("is_empty"), do: "Is Empty"
+  defp format_operator_label("not_empty"), do: "Is Not Empty"
   defp format_operator_label("json_path_equals"), do: "JSONPath Equals"
   defp format_operator_label("json_schema"), do: "JSON Schema"
   defp format_operator_label(op), do: op
