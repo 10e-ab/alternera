@@ -152,6 +152,176 @@ defmodule ReactiveProxyWeb.TestsFailureReviewTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
+  defp create_presence_spy(tenant, name, operator) do
+    Test
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        name: name,
+        type: :spy,
+        enabled: true,
+        priority: 50,
+        status_code: 200,
+        conditions: %{
+          "0" => %{"type" => "method", "value" => "GET"},
+          "1" => %{"type" => "path", "pattern" => "/api/x", "operator" => "matches"}
+        },
+        assertions: %{
+          "assertions" => [
+            %{"id" => "assert-1", "type" => "request_body", "operator" => operator}
+          ],
+          "groups" => []
+        }
+      },
+      authorize?: false
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp record_presence_failure(tenant, test, operator, actual) do
+    TestExecution
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        test_id: test.id,
+        execution_type: :spy,
+        execution_result: :failure,
+        match_type: :conditions,
+        assertion_results: %{
+          "passed_count" => 0,
+          "failed_count" => 1,
+          "assertions" => [
+            %{
+              "assertion_id" => "assert-1",
+              "assertion_type" => "request_body",
+              "operator" => operator,
+              "passed" => false,
+              "actual" => actual,
+              "reason" => "Expected a request body, got none"
+            }
+          ]
+        }
+      },
+      authorize?: false
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  # A mock parks its request assertions one level deeper than a spy does.
+  defp create_mock_with_request_assertion(tenant, name, operator) do
+    Test
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        name: name,
+        type: :mock,
+        enabled: true,
+        priority: 50,
+        status_code: 200,
+        response_text_body: ~s({"ok": true}),
+        conditions: %{
+          "0" => %{"type" => "method", "value" => "GET"},
+          "1" => %{"type" => "path", "pattern" => "/api/x", "operator" => "matches"}
+        },
+        assertions: %{
+          "request" => %{
+            "combinator" => "and",
+            "groups" => [],
+            "assertions" => [
+              %{"id" => "assert-1", "type" => "request_body", "operator" => operator}
+            ]
+          }
+        }
+      },
+      authorize?: false
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  describe "accepting an emptiness assertion" do
+    test "reaches a mock's request assertion under \"request\"", %{conn: conn, tenant: tenant} do
+      mock =
+        create_mock_with_request_assertion(tenant, "Mock With Request Assertion", "not_empty")
+
+      record_presence_failure(tenant, mock, "not_empty", nil)
+
+      {:ok, view, _html} = live(conn, "/tests")
+
+      view |> element("button[phx-click=review_failures]") |> render_click()
+      html = view |> element("button[phx-click=accept_assertion_operator]") |> render_click()
+
+      refute html =~ "Assertion not found in test"
+      assert html =~ "passes now"
+
+      reloaded =
+        Ash.get!(Test, mock.id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+
+      assert [%{"operator" => "is_empty"}] =
+               get_in(reloaded.assertions, ["request", "assertions"])
+    end
+
+    test "flips not_empty to is_empty when no payload was sent", %{conn: conn, tenant: tenant} do
+      spy = create_presence_spy(tenant, "Presence Spy", "not_empty")
+      record_presence_failure(tenant, spy, "not_empty", nil)
+
+      {:ok, view, _html} = live(conn, "/tests")
+
+      html = view |> element("button[phx-click=review_failures]") |> render_click()
+
+      # Nothing to copy, so the accept action is the opposite operator.
+      assert html =~ "Expect no request body"
+      refute html =~ "Update assertion to match actual"
+
+      html = view |> element("button[phx-click=accept_assertion_operator]") |> render_click()
+
+      # Re-run against the observed (absent) body: the condition holds now.
+      assert html =~ "passes now"
+
+      reloaded =
+        Ash.get!(Test, spy.id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+
+      assert [%{"operator" => "is_empty"}] = reloaded.assertions["assertions"]
+    end
+
+    test "flips is_empty to not_empty when a payload was sent", %{conn: conn, tenant: tenant} do
+      spy = create_presence_spy(tenant, "Payload Spy", "is_empty")
+      record_presence_failure(tenant, spy, "is_empty", ~s({"a":1}))
+
+      {:ok, view, _html} = live(conn, "/tests")
+
+      html = view |> element("button[phx-click=review_failures]") |> render_click()
+
+      assert html =~ "Expect a request body"
+
+      view |> element("button[phx-click=accept_assertion_operator]") |> render_click()
+
+      reloaded =
+        Ash.get!(Test, spy.id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+
+      assert [%{"operator" => "not_empty"}] = reloaded.assertions["assertions"]
+    end
+
+    test "accept all settles an emptiness assertion too", %{conn: conn, tenant: tenant} do
+      spy = create_presence_spy(tenant, "Bulk Presence Spy", "not_empty")
+      record_presence_failure(tenant, spy, "not_empty", nil)
+
+      {:ok, view, _html} = live(conn, "/tests")
+
+      view |> element("button[phx-click=review_failures]") |> render_click()
+      html = view |> element("button[phx-click=accept_all_assertions]") |> render_click()
+
+      assert html =~ "passes now"
+
+      reloaded =
+        Ash.get!(Test, spy.id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+
+      assert [%{"operator" => "is_empty"}] = reloaded.assertions["assertions"]
+    end
+  end
+
   describe "accepting values from the failure review" do
     test "accept all writes the observed values back to the test", %{
       conn: conn,

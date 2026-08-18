@@ -1168,7 +1168,30 @@
                               else
                                 actual_val != nil
                               end %>
-                            <%= if has_real_diff && assertion_id && @selected_execution.test && !passes_now do %>
+                            <%!-- An emptiness check has no value to copy: the
+                                  accept action is the opposite operator, which
+                                  is what the request actually did. --%>
+                            <% item_operator = item["operator"] || item[:operator] %>
+                            <%= if presence_operator?(item_operator) && assertion_id &&
+                                     @selected_execution.test && !passes_now do %>
+                              <div class="mt-2 pt-2 border-t border-red-200 dark:border-red-800">
+                                <button
+                                  type="button"
+                                  phx-click="accept_assertion_operator"
+                                  phx-target={@myself}
+                                  phx-value-assertion-id={assertion_id}
+                                  phx-value-operator={flip_presence(item_operator)}
+                                  class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+                                >
+                                  <.icon name="hero-arrow-path" class="w-3.5 h-3.5" />
+                                  {if flip_presence(item_operator) == "is_empty",
+                                    do: "Expect no request body",
+                                    else: "Expect a request body"}
+                                </button>
+                              </div>
+                            <% end %>
+                            <%= if not presence_operator?(item_operator) && has_real_diff &&
+                                     assertion_id && @selected_execution.test && !passes_now do %>
                               <div class="mt-2 pt-2 border-t border-red-200 dark:border-red-800">
                                 <button
                                   type="button"

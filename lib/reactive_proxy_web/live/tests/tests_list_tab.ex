@@ -1259,8 +1259,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         # One write for the whole set — folding first keeps the accepts from
         # overwriting each other.
         updated_assertions =
-          Enum.reduce(pairs, test.assertions, fn {id, actual}, acc ->
-            update_assertion_value(acc, id, actual)
+          Enum.reduce(pairs, test.assertions, fn {id, edit}, acc ->
+            apply_assertion_edit(acc, id, edit)
           end)
 
         case Test.update(test, %{assertions: updated_assertions},
@@ -1277,7 +1277,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             {:noreply,
              socket
              |> put_modal_test(updated_test)
-             |> mark_assertions_resolved(Enum.map(pairs, fn {id, _} -> id end))
+             |> mark_assertions_resolved(Enum.map(pairs, fn {id, _edit} -> id end))
              |> maybe_complete_failure_review()}
 
           {:error, error} ->
@@ -1285,6 +1285,49 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             send(self(), {:tests_list_tab_notify, :error, "Failed to update assertions"})
             {:noreply, socket}
         end
+    end
+  end
+
+  # An emptiness assertion has no value to copy: accepting it means asserting
+  # what the request actually did.
+  def handle_event(
+        "accept_assertion_operator",
+        %{"assertion-id" => assertion_id, "operator" => operator},
+        socket
+      ) do
+    execution = socket.assigns.selected_execution
+    test = execution && execution.test
+
+    if is_nil(test) do
+      Logger.error("[TestsListTab] Cannot update assertion operator: test not loaded")
+      send(self(), {:tests_list_tab_notify, :error, "Could not load test"})
+      {:noreply, socket}
+    else
+      updated_assertions = update_assertion_operator(test.assertions, assertion_id, operator)
+
+      if updated_assertions == test.assertions do
+        send(self(), {:tests_list_tab_notify, :error, "Assertion not found in test"})
+        {:noreply, socket}
+      else
+        case Test.update(test, %{assertions: updated_assertions},
+               tenant: socket.assigns.tenant_id,
+               actor: socket.assigns.current_user
+             ) do
+          {:ok, updated_test} ->
+            send(self(), {:tests_list_tab_notify, :success, "Assertion updated to #{operator}"})
+
+            {:noreply,
+             socket
+             |> put_modal_test(updated_test)
+             |> mark_assertions_resolved([assertion_id])
+             |> maybe_complete_failure_review()}
+
+          {:error, error} ->
+            Logger.error("[TestsListTab] Failed to update assertion operator: #{inspect(error)}")
+            send(self(), {:tests_list_tab_notify, :error, "Failed to update assertion"})
+            {:noreply, socket}
+        end
+      end
     end
   end
 
@@ -4702,8 +4745,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   defp assertion_state(assertions, id, actual) do
     with config when is_map(config) <- find_assertion_config(assertions, id),
-         {:ok, response} <- synthetic_response(config, actual) do
-      case Evaluator.evaluate_single_assertion(config, %{}, response) do
+         {:ok, request, response} <- synthetic_exchange(config, actual) do
+      case Evaluator.evaluate_single_assertion(config, request, response) do
         {:ok, _details} -> :passing
         {:error, _details} -> :failing
       end
@@ -4712,51 +4755,56 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
-  defp find_assertion_config(assertions, id) when is_map(assertions) do
-    direct =
-      assertions
-      |> Map.get("assertions", [])
-      |> Enum.find(fn assertion -> is_map(assertion) and Map.get(assertion, "id") == id end)
+  defp find_assertion_config(assertions, id),
+    do: AssertionHelpers.find_assertion_by_id(assertions, id)
 
-    direct ||
-      assertions
-      |> Map.get("groups", [])
-      |> Enum.find_value(&find_assertion_config(&1, id))
-  end
+  # Only the observed value is available, so the request/response pair handed
+  # to the evaluator is the smallest one that assertion type reads. Request
+  # assertions read the REQUEST — handing them an empty one would fail every
+  # body check regardless of what was seen.
+  defp synthetic_exchange(%{"type" => "request_body"}, actual),
+    do: {:ok, %{body: body_string(actual)}, %{}}
 
-  defp find_assertion_config(_assertions, _id), do: nil
-
-  # Only the observed value is available, so the response handed to the
-  # evaluator is the smallest one that assertion type reads.
-  defp synthetic_response(%{"type" => "response_body"}, actual) when is_binary(actual),
-    do: {:ok, %{response_text_body: actual}}
-
-  defp synthetic_response(%{"type" => "response_body"}, actual) when not is_nil(actual) do
-    case Jason.encode(actual) do
-      {:ok, encoded} -> {:ok, %{response_text_body: encoded}}
-      {:error, _} -> :unsupported
+  defp synthetic_exchange(%{"type" => "response_body"}, actual) when not is_nil(actual) do
+    case body_string(actual) do
+      nil -> :unsupported
+      body -> {:ok, %{}, %{response_text_body: body}}
     end
   end
 
-  defp synthetic_response(%{"type" => "status_code"}, actual) when is_integer(actual),
-    do: {:ok, %{status: actual}}
+  defp synthetic_exchange(%{"type" => "status_code"}, actual) when is_integer(actual),
+    do: {:ok, %{}, %{status: actual}}
 
-  defp synthetic_response(%{"type" => "status_code"}, actual) when is_binary(actual) do
+  defp synthetic_exchange(%{"type" => "status_code"}, actual) when is_binary(actual) do
     case Integer.parse(actual) do
-      {status, ""} -> {:ok, %{status: status}}
+      {status, ""} -> {:ok, %{}, %{status: status}}
       _ -> :unsupported
     end
   end
 
-  defp synthetic_response(%{"type" => "response_header", "header_name" => name}, actual)
+  defp synthetic_exchange(%{"type" => "response_header", "header_name" => name}, actual)
        when is_binary(name) and is_binary(actual),
-       do: {:ok, %{headers: %{name => actual}}}
+       do: {:ok, %{}, %{headers: %{name => actual}}}
 
-  defp synthetic_response(_config, _actual), do: :unsupported
+  defp synthetic_exchange(_config, _actual), do: :unsupported
+
+  defp body_string(nil), do: nil
+  defp body_string(actual) when is_binary(actual), do: actual
+
+  defp body_string(actual) do
+    case Jason.encode(actual) do
+      {:ok, encoded} -> encoded
+      {:error, _} -> nil
+    end
+  end
+
+  @presence_operators ~w(is_empty not_empty)
 
   @doc false
-  # Failing assertions that carry an observed value — the ones "Accept all
-  # values" can settle in a single write.
+  # Failing assertions this modal can settle, each with the edit that settles
+  # it: a new expected value, or — for an emptiness check, where there is no
+  # value to copy — the opposite operator, since the observation is exactly
+  # what the assertion said would not happen.
   def acceptable_assertions(nil), do: []
 
   def acceptable_assertions(execution) do
@@ -4765,11 +4813,25 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> Enum.reject(&(&1["passed"] == true or &1[:passed] == true))
     |> Enum.flat_map(fn item ->
       id = item["assertion_id"] || item[:assertion_id]
+      operator = item["operator"] || item[:operator]
       actual = item["actual"] || item[:actual]
 
-      if id && not is_nil(actual), do: [{id, actual}], else: []
+      cond do
+        is_nil(id) -> []
+        operator in @presence_operators -> [{id, {:operator, flip_presence(operator)}}]
+        not is_nil(actual) -> [{id, {:value, actual}}]
+        true -> []
+      end
     end)
   end
+
+  @doc false
+  def presence_operator?(operator), do: operator in @presence_operators
+
+  @doc false
+  def flip_presence("is_empty"), do: "not_empty"
+  def flip_presence("not_empty"), do: "is_empty"
+  def flip_presence(operator), do: operator
 
   @doc false
   def failure_review_resolved?(execution, resolved_assertions, assertion_states \\ %{}) do
@@ -5316,6 +5378,15 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           false
       end
   end
+
+  defp apply_assertion_edit(assertions, id, {:value, value}),
+    do: update_assertion_value(assertions, id, value)
+
+  defp apply_assertion_edit(assertions, id, {:operator, operator}),
+    do: update_assertion_operator(assertions, id, operator)
+
+  defp update_assertion_operator(assertions, assertion_id, operator),
+    do: AssertionHelpers.update_assertion_operator(assertions, assertion_id, operator)
 
   defp update_assertion_value(assertions, assertion_id, new_value),
     do: AssertionHelpers.update_assertion_value(assertions, assertion_id, new_value)
