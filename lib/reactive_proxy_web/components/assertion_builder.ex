@@ -161,9 +161,11 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           phx-click="remove_assertion_group"
           phx-value-path={@path}
           phx-target={@target}
-          class="ml-auto text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 text-sm font-medium"
+          class="ml-auto inline-flex items-center gap-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 text-sm font-medium"
+          title="Remove group"
+          aria-label="Remove group"
         >
-          Remove Group
+          <.icon name="hero-trash" class="w-4 h-4" /> Remove Group
         </button>
       </div>
 
@@ -310,7 +312,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           </select>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 sm:flex-1">
           <%!-- Operator selector --%>
           <select
             id={"assertion-operator-#{@path}-#{@index}"}
@@ -371,24 +373,18 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             <span>{if @evaluation_result.passed, do: "Pass", else: "Fail"}</span>
           </div>
 
-          <%!-- Remove button --%>
+          <%!-- Remove button, flush right like the condition/header rows --%>
           <button
             type="button"
             phx-click="remove_assertion"
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="flex-shrink-0 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 p-1"
+            class="ml-auto shrink-0 inline-flex items-center justify-center p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
             title="Remove assertion"
+            aria-label="Remove assertion"
           >
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M6 18L18 6M6 6l12 12"
-              />
-            </svg>
+            <.icon name="hero-trash" class="w-4 h-4" />
           </button>
         </div>
       </div>

@@ -831,6 +831,51 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # drives upstream forwarding.
     original_decoded = pending_meta_for(state, sid).original_decoded
 
+    # Match first. A matched test that asserts on the REQUEST body needs the
+    # DATA frames that haven't arrived yet, so hold the stream until
+    # END_STREAM instead of answering it here — the deferred path re-runs the
+    # executor with the buffered body. Only the matched test's own assertions
+    # decide this; no tenant-wide inspection involved.
+    case match_before_dispatch(state, decoded, original_decoded) do
+      {:ok, test, _match_info} ->
+        if SpyInjection.assertions_touch_request_body?(Map.get(test, :assertions)) and
+             body_deferrable?(state, decoded, end_stream?) do
+          defer_phase_b(state, sid, decoded)
+        else
+          dispatch_executed(state, sid, decoded, end_stream?, original_decoded)
+        end
+
+      :no_match ->
+        dispatch_executed(state, sid, decoded, end_stream?, original_decoded)
+    end
+  end
+
+  # Match only — the execution happens in `run_test_executor/4` once the
+  # deferral question is settled. A miss here costs the same lookup the
+  # executor would have done anyway.
+  defp match_before_dispatch(%{tenant_id: nil}, _decoded, _original_decoded), do: :no_match
+
+  defp match_before_dispatch(state, decoded, original_decoded) do
+    rule_request =
+      state
+      |> build_rule_request(decoded)
+      |> with_original_identity(original_decoded)
+      |> Map.put(:body, <<>>)
+
+    case TestExecutor.find_match(rule_request, state.tenant_id) do
+      {:ok, test, match_info} -> {:ok, test, match_info}
+      _ -> :no_match
+    end
+  rescue
+    e ->
+      Logger.warning(
+        "[H2HolderCodec] test match error: " <> Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      :no_match
+  end
+
+  defp dispatch_executed(state, sid, decoded, end_stream?, original_decoded) do
     case run_test_executor(state, decoded, <<>>, original_decoded) do
       {:mock, mock_response} ->
         test_response = TestExecutor.create_response(mock_response)
@@ -1032,20 +1077,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   ## ── Phase B body-matcher dispatch (T011) ──────────────────────────────
 
   defp phase_b_eligible?(state, decoded, end_stream?) do
-    cond do
-      end_stream? ->
-        # No request body — body matchers cannot fire; URL/header check
-        # already ran via T009. Just forward.
-        false
+    body_inspection_required?(state.streaming_decision) and
+      body_deferrable?(state, decoded, end_stream?)
+  end
 
-      not body_inspection_required?(state.streaming_decision) ->
-        false
+  # Can this stream's body be held at all? END_STREAM means there is no body;
+  # a body without a declared length, or one over the cap, is streamed rather
+  # than buffered (same limit body matchers live with).
+  defp body_deferrable?(_state, _decoded, true), do: false
 
-      true ->
-        case content_length_for(decoded) do
-          {:ok, n} -> n >= 0 and n <= inspection_cap_bytes(state.streaming_decision)
-          _ -> false
-        end
+  defp body_deferrable?(state, decoded, _end_stream?) do
+    case content_length_for(decoded) do
+      {:ok, n} -> n >= 0 and n <= inspection_cap_bytes(state.streaming_decision)
+      _ -> false
     end
   end
 

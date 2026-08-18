@@ -34,7 +34,14 @@ defmodule ReactiveProxy.Settings.TenantFlags do
     * Any rule condition of type `"request_body"`, `"request_body_json"`,
       `"request_body_xml"`, or `"request_body_contains"`.
     * Any mock or test matcher of those same types.
-    * Any inline test assertion of those same types.
+
+  Body **assertions** are deliberately NOT a source. A matcher decides which
+  test matches, so the body must be buffered before matching — tenant-wide.
+  An assertion runs after its test already matched, and the codecs capture
+  the body for that one exchange (H1
+  `capture_request_body_for_assertions/4`, H2's deferral in
+  `dispatch_after_rules/4`), so it costs nothing on requests it doesn't
+  apply to.
 
   ## Caching
 
@@ -277,14 +284,22 @@ defmodule ReactiveProxy.Settings.TenantFlags do
     |> Enum.any?(&body_inspection_type?/1)
   end
 
-  # Conditions, matchers and assertions are free-form JSONB: flat lists,
-  # groups nested under "groups", and — for a mock's request assertions — a
-  # whole structure parked under "request". Walking every nested map instead
-  # of enumerating known shapes means a new nesting cannot silently stop the
-  # request body from being buffered, which would leave a body matcher or
-  # assertion reading an empty body and quietly passing.
+  # MATCHERS only — not assertions.
+  #
+  # A body matcher decides WHICH test matches, so the body has to be buffered
+  # before matching, for every request in the tenant. An assertion runs after
+  # a test has already matched, and the codecs take the body off the socket
+  # then (H1 `capture_request_body_for_assertions/4`, H2's deferral in
+  # `dispatch_after_rules/4`) — per exchange, only for the test that asked.
+  # Counting assertions here would pin the whole tenant to buffering for
+  # something that applies to a single matched test.
+  #
+  # Conditions and matchers are free-form JSONB — flat lists, groups nested
+  # under "groups", per-key maps — so every nested map is walked rather than a
+  # list of known shapes: a nesting this function doesn't recognise would
+  # silently leave a body matcher reading an empty body and passing.
   defp body_inspection_candidates(entity) do
-    [:conditions, :matchers, :assertions]
+    [:conditions, :matchers]
     |> Enum.flat_map(fn key -> entity |> fetch_field(key) |> nested_maps() end)
   end
 

@@ -813,7 +813,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
       default false
       public? true
 
-      description "Derived flag (written by TenantFlags). True when any rule/mock/test for this tenant inspects bodies; tells the streaming forwarder whether to allocate an inspection buffer."
+      description "Derived flag (written by TenantFlags). True when any rule/mock/test for this tenant MATCHES on a request body; tells the streaming forwarder whether to buffer request bodies before matching. Body assertions do not set it — those are captured per exchange once their test has matched."
     end
 
     # Partition-based retention (weeks) for table partitioning

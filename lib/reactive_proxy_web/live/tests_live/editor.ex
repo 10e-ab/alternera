@@ -3103,7 +3103,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   def request_assertions_column(assigns) do
     ~H"""
     <div
-      :if={to_string(Map.get(@test, :type)) == "mock"}
+      :if={to_string(Map.get(@test, :type)) in ["mock", "spy"]}
       class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start"
     >
       <h3 class="xl:hidden text-lg font-bold text-gray-900 dark:text-white">
@@ -3131,14 +3131,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       </div>
 
       <p class="text-xs text-gray-500 dark:text-gray-400">
-        Validate incoming requests and record failures. Mock response is always returned.
+        {if to_string(Map.get(@test, :type)) == "spy",
+          do: "Validate incoming requests and record failures. The request is forwarded either way.",
+          else: "Validate incoming requests and record failures. Mock response is always returned."}
       </p>
     </div>
     """
   end
 
   @doc """
-  Renders the Response Assertions section - for spy, assert, and probe tests.
+  Renders the Assertions section - for spy, assert, and probe tests.
   """
   attr :test, :map, required: true
   attr :myself, :any, required: true

@@ -3,6 +3,85 @@ defmodule ReactiveProxy.Testing.TestMatcherDelayHeaderTest do
 
   alias ReactiveProxy.Testing.TestMatcher
 
+  describe "check_test_header/1 - REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY parsing" do
+    test "defaults to auto when the header is absent" do
+      headers = %{
+        "REACTIVE-PROXY-TEST-ID" => "session-1",
+        "REACTIVE-PROXY-TEST-CREATE" => "mock"
+      }
+
+      assert {:auto_create, _id, opts} = TestMatcher.check_test_header(headers)
+      assert opts.assert_request_body == :auto
+      assert opts.assert_request_body_skip == []
+    end
+
+    test "each mode is honoured" do
+      base = %{
+        "REACTIVE-PROXY-TEST-ID" => "session-1",
+        "REACTIVE-PROXY-TEST-CREATE" => "mock"
+      }
+
+      for {value, expected} <- [
+            {"off", :off},
+            {"none", :off},
+            {"presence", :presence},
+            {"auto", :auto},
+            {"equals", :auto},
+            {"  EQUALS  ", :auto}
+          ] do
+        headers = Map.put(base, "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY", value)
+        assert {:auto_create, _id, opts} = TestMatcher.check_test_header(headers)
+        assert opts.assert_request_body == expected, "for #{inspect(value)}"
+      end
+    end
+
+    test "an unknown value falls back to the default rather than dropping the assertion" do
+      headers = %{
+        "REACTIVE-PROXY-TEST-ID" => "session-1",
+        "REACTIVE-PROXY-TEST-CREATE" => "mock",
+        "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY" => "sometimes"
+      }
+
+      assert {:auto_create, _id, opts} = TestMatcher.check_test_header(headers)
+      assert opts.assert_request_body == :auto
+    end
+
+    test "the skip list takes the same type vocabulary as CREATE" do
+      headers = %{
+        "REACTIVE-PROXY-TEST-ID" => "session-1",
+        "REACTIVE-PROXY-TEST-CREATE" => "mock,spy",
+        "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP" => "spy"
+      }
+
+      assert {:auto_create, _id, opts} = TestMatcher.check_test_header(headers)
+      assert opts.assert_request_body_skip == [:spy]
+    end
+
+    test "UPDATE carries the same options" do
+      headers = %{
+        "REACTIVE-PROXY-TEST-ID" => "session-1",
+        "REACTIVE-PROXY-TEST-UPDATE" => "true",
+        "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY" => "equals"
+      }
+
+      assert {:auto_update, _id, opts} = TestMatcher.check_test_header(headers)
+      assert opts.assert_request_body == :auto
+    end
+
+    test "the assert headers never become labels" do
+      headers = %{
+        "REACTIVE-PROXY-TEST-ID" => "session-1",
+        "REACTIVE-PROXY-TEST-CREATE" => "mock",
+        "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY" => "off",
+        "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP" => "mock"
+      }
+
+      assert {:auto_create, _id, opts} = TestMatcher.check_test_header(headers)
+      refute Map.has_key?(opts.labels, "assert-request-body")
+      refute Map.has_key?(opts.labels, "assert-request-body-skip")
+    end
+  end
+
   describe "check_test_header/1 - REACTIVE-PROXY-TEST-DELAY parsing" do
     test "parses 'real' as :real delay" do
       headers = %{

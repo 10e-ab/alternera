@@ -30,6 +30,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   @test_spy_url_header "REACTIVE-PROXY-TEST-SPY-URL"
   @test_mock_url_header "REACTIVE-PROXY-TEST-MOCK-URL"
   @test_delay_header "REACTIVE-PROXY-TEST-DELAY"
+  @test_assert_request_body_header "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY"
+  @test_assert_request_body_skip_header "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP"
 
   # Headers that are control actions, not labels
   @control_headers MapSet.new([
@@ -43,8 +45,19 @@ defmodule ReactiveProxy.Testing.TestMatcher do
                      "REACTIVE-PROXY-TEST-MOCK-URL",
                      "REACTIVE-PROXY-TEST-LABELS",
                      "REACTIVE-PROXY-TEST-SEQ",
-                     "REACTIVE-PROXY-TEST-DELAY"
+                     "REACTIVE-PROXY-TEST-DELAY",
+                     "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY",
+                     "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP"
                    ])
+
+  @doc """
+  The header names the proxy treats as control actions rather than labels.
+
+  Public so the settings page's header reference can be checked against the
+  real list — a header that ships undocumented is a header nobody finds.
+  """
+  @spec control_headers() :: [String.t()]
+  def control_headers, do: MapSet.to_list(@control_headers)
 
   # ETS table for host no-match cache
   @no_match_cache :test_no_match_cache
@@ -267,6 +280,18 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   The `REACTIVE-PROXY-TEST-DELAY` header accepts:
   - `real` or `auto` — match the observed upstream response time
   - a non-negative integer — explicit delay in milliseconds
+
+  The `REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY` header accepts:
+  - `auto` (the default when the header is absent) — mirror the observed
+    request: no payload asserts `is_empty`, a payload asserts `equals` against
+    the exact bytes that were sent
+  - `presence` — assert only WHETHER a payload was sent (`is_empty` /
+    `not_empty`), never its content
+  - `off` — create no request-body assertion at all
+
+  `REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP` takes the same
+  `mock`/`spy`/`mock,spy` list the CREATE header does, and suppresses the
+  assertion for those types only.
   """
   def check_test_header(headers) when is_map(headers) do
     normalized_headers = Map.new(headers, fn {k, v} -> {String.upcase(k), v} end)
@@ -298,6 +323,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
             |> maybe_put(:spy_url, spy_url)
             |> maybe_put(:mock_url, mock_url)
             |> maybe_put(:delay, delay)
+            |> put_assert_request_body(normalized_headers)
 
           {:auto_create, test_id, opts}
 
@@ -308,6 +334,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
           update_info =
             %{labels: labels, types: update_types}
             |> maybe_put(:delay, delay)
+            |> put_assert_request_body(normalized_headers)
 
           {:auto_update, test_id, update_info}
 
@@ -318,6 +345,43 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   def check_test_header(_), do: :no_header
+
+  # Resolves the request-body assertion headers into the opts every create /
+  # update carries. Absent means `:presence` — the assertion is on by default,
+  # so a mock records what the request looked like without anyone asking.
+  defp put_assert_request_body(opts, normalized_headers) do
+    mode = parse_assert_mode(Map.get(normalized_headers, @test_assert_request_body_header))
+    skip = parse_types(Map.get(normalized_headers, @test_assert_request_body_skip_header)) || []
+
+    opts
+    |> Map.put(:assert_request_body, mode)
+    |> Map.put(:assert_request_body_skip, skip)
+  end
+
+  defp parse_assert_mode(nil), do: :auto
+
+  defp parse_assert_mode(value) when is_binary(value) do
+    case value |> String.trim() |> String.downcase() do
+      mode when mode in ["off", "none", "false", "no"] ->
+        :off
+
+      mode when mode in ["presence", "empty_only"] ->
+        :presence
+
+      mode when mode in ["auto", "equals", "exact", "value", "on", "true", "yes", ""] ->
+        :auto
+
+      other ->
+        Logger.warning(
+          "[TestMatcher] unknown #{@test_assert_request_body_header} value #{inspect(other)} " <>
+            "— using the default (auto)"
+        )
+
+        :auto
+    end
+  end
+
+  defp parse_assert_mode(_value), do: :auto
 
   # Parses the REACTIVE-PROXY-TEST-DELAY header.
   #

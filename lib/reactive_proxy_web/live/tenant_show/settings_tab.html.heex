@@ -800,7 +800,10 @@
                   {@form_data["body_inspection_required"]}
                 </div>
                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  Derived flag — true when any rule, mock, or test reads the request body. Written by the rule compiler; read-only here.
+                  Derived flag — true when any rule, mock, or test <em>matches</em>
+                  on the request body, which makes the proxy buffer request bodies before matching. Body
+                  <em>assertions</em>
+                  don't set it: their body is captured per request, only for the test that matched. Written by the rule compiler; read-only here.
                 </p>
               </div>
             </div>
@@ -3149,13 +3152,13 @@
               </div>
               <div>
                 <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">
-                  REACTIVE-PROXY-TEST-INCLUDE-URL
+                  REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL
                 </span>
                 <span class="ml-1">Regex filter: only create for matching URLs.</span>
               </div>
               <div>
                 <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">
-                  REACTIVE-PROXY-TEST-EXCLUDE-URL
+                  REACTIVE-PROXY-TEST-CREATE-EXCLUDE-URL
                 </span>
                 <span class="ml-1">
                   Regex filter: skip creation for matching URLs (overrides include).
@@ -3170,6 +3173,39 @@
                   REACTIVE-PROXY-TEST-SPY-URL
                 </span>
                 <span class="ml-1">Regex: route matching URLs to mock or spy type.</span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">
+                  REACTIVE-PROXY-TEST-DELAY
+                </span>
+                <span class="ml-1">
+                  Mock response delay: <code class="font-mono text-xs">real</code>
+                  / <code class="font-mono text-xs">auto</code>
+                  (mirror the observed upstream time) or milliseconds. Absent means no delay — an
+                  UPDATE without it resets the mock to answer immediately.
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">
+                  REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY
+                </span>
+                <span class="ml-1">
+                  Request-body assertion on the created test.
+                  <code class="font-mono text-xs">auto</code>
+                  (default) mirrors the observed request — no payload asserts empty, a payload
+                  asserts equals; <code class="font-mono text-xs">presence</code>
+                  asserts only whether a payload was sent;
+                  <code class="font-mono text-xs">off</code>
+                  creates none.
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">
+                  REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP
+                </span>
+                <span class="ml-1">
+                  Suppress that assertion for one type. Same values as CREATE.
+                </span>
               </div>
             </div>
             <p class="mt-3 text-xs text-blue-600 dark:text-blue-400">

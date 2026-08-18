@@ -76,10 +76,10 @@ defmodule ReactiveProxy.Settings.TenantFlagsTest do
     }
   end
 
-  defp inline_request_body_test do
+  defp inline_request_body_matcher_test do
     %{
       type: :test,
-      assertions: [%{"type" => "request_body_contains", "value" => "expected"}],
+      conditions: [%{"type" => "request_body_contains", "value" => "expected"}],
       inline?: true
     }
   end
@@ -92,6 +92,24 @@ defmodule ReactiveProxy.Settings.TenantFlagsTest do
   describe "compute/1 — body_inspection_required = false" do
     test "tenant with no body-touching rules/mocks/tests has the flag false" do
       assert %{body_inspection_required: false} = TenantFlags.compute(empty_collections())
+    end
+
+    test "a request-body ASSERTION does not set the flag (mock or spy)" do
+      # Assertions run after a test matched, and the codecs capture the body
+      # for that one exchange. Only matchers force tenant-wide buffering.
+      spy = %{type: :test, assertions: [%{"type" => "request_body", "operator" => "is_empty"}]}
+
+      mock = %{
+        type: :mock,
+        assertions: %{
+          "request" => %{
+            "assertions" => [%{"type" => "request_body", "operator" => "not_empty"}]
+          }
+        }
+      }
+
+      assert %{body_inspection_required: false} =
+               TenantFlags.compute(%{empty_collections() | tests: [spy], mocks: [mock]})
     end
 
     test "tenant with header-only routing rule and url-only mock has the flag false" do
@@ -126,56 +144,16 @@ defmodule ReactiveProxy.Settings.TenantFlagsTest do
       assert %{body_inspection_required: true} = TenantFlags.compute(input)
     end
 
+    test "inline test request-body MATCHER sets body_inspection_required" do
+      input = %{empty_collections() | tests: [inline_request_body_matcher_test()]}
+
+      assert %{body_inspection_required: true} = TenantFlags.compute(input)
+    end
+
     test "mock with request_body_xml matcher sets body_inspection_required" do
       input = %{empty_collections() | mocks: [mock_with_request_body_xml_matcher()]}
 
       assert %{body_inspection_required: true} = TenantFlags.compute(input)
-    end
-
-    test "inline test request-body assertion sets body_inspection_required" do
-      input = %{empty_collections() | tests: [inline_request_body_test()]}
-
-      assert %{body_inspection_required: true} = TenantFlags.compute(input)
-    end
-
-    test "a mock's request assertion sets body_inspection_required" do
-      # Mock request assertions hang off assertions["request"], one level
-      # deeper than a spy's. Missing that nesting leaves the body unbuffered,
-      # so the assertion reads an empty body and passes on anything.
-      mock = %{
-        type: :mock,
-        assertions: %{
-          "request" => %{
-            "combinator" => "and",
-            "groups" => [],
-            "assertions" => [%{"type" => "request_body", "operator" => "is_empty"}]
-          }
-        }
-      }
-
-      assert %{body_inspection_required: true} =
-               TenantFlags.compute(%{empty_collections() | mocks: [mock]})
-    end
-
-    test "a body assertion nested inside an assertion group counts" do
-      mock = %{
-        type: :mock,
-        assertions: %{
-          "request" => %{
-            "combinator" => "and",
-            "assertions" => [],
-            "groups" => [
-              %{
-                "combinator" => "or",
-                "assertions" => [%{"type" => "request_body", "operator" => "not_empty"}]
-              }
-            ]
-          }
-        }
-      }
-
-      assert %{body_inspection_required: true} =
-               TenantFlags.compute(%{empty_collections() | mocks: [mock]})
     end
   end
 

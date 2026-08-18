@@ -65,6 +65,44 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
     {result, timing_details} = do_execute_with_timing(request, tenant_id)
 
+    emit_matching_telemetry(result, timing_details, tenant_id, telemetry_start)
+
+    result
+  end
+
+  @doc """
+  Find the test that matches a request without executing it.
+
+  Split out of `execute/2` for callers that need to do something between the
+  match and the execution — a codec whose matched test asserts on the request
+  body has to take that body off the socket first, and only once it knows a
+  test that wants it actually matched.
+
+  Returns whatever `TestMatcher.find_matching_test/2` returns:
+  `{:ok, test, match_info}` or `{:error, reason}`.
+  """
+  def find_match(request, tenant_id) do
+    TestMatcher.find_matching_test(request, tenant_id)
+  end
+
+  @doc """
+  Execute a test already resolved by `find_match/2`.
+
+  Emits the same `[:reactive_proxy, :hot_path, :test_matching]` telemetry
+  `execute/2` does, so the two-phase call is invisible downstream.
+  """
+  def execute_matched(test, match_info, request, tenant_id) do
+    telemetry_start = System.monotonic_time(:microsecond)
+
+    {result, timing_details} =
+      run_matched_test(test, match_info, request, tenant_id, 0, 0)
+
+    emit_matching_telemetry(result, timing_details, tenant_id, telemetry_start)
+
+    result
+  end
+
+  defp emit_matching_telemetry(result, timing_details, tenant_id, telemetry_start) do
     duration = System.monotonic_time(:microsecond) - telemetry_start
 
     {matched, test_type} =
@@ -74,7 +112,6 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         _ -> {false, nil}
       end
 
-    # Emit detailed telemetry
     measurements = %{
       duration: duration,
       lookup_us: Map.get(timing_details, :lookup_us, 0),
@@ -94,8 +131,6 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       measurements,
       metadata
     )
-
-    result
   end
 
   defp do_execute_with_timing(request, tenant_id) do
@@ -534,6 +569,22 @@ defmodule ReactiveProxy.Testing.TestExecutor do
      }}
   end
 
+  @doc false
+  # A spy's request assertions are edited in their own panel and stored under
+  # "request", the same place a mock keeps them; the evaluator only walks
+  # "assertions" and "groups", so the request structure joins the top level as
+  # one more group. Request-type assertions written directly into the flat list
+  # (older spies, and anything hand-authored) keep working untouched.
+  def merge_request_assertions(%{"request" => %{} = request_structure} = assertions) do
+    groups = Map.get(assertions, "groups", [])
+
+    assertions
+    |> Map.put("groups", groups ++ [request_structure])
+    |> Map.delete("request")
+  end
+
+  def merge_request_assertions(assertions), do: assertions
+
   @doc """
   Evaluates assertions against the actual request and response.
 
@@ -595,7 +646,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     # Evaluate all assertions using the Evaluator (with variable substitution)
     {status, assertion_results} =
       Evaluator.evaluate(
-        test.assertions,
+        merge_request_assertions(test.assertions),
         request,
         response_with_body,
         variables: variables

@@ -101,6 +101,14 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
       actual_body == nil or actual_body == "" ->
         {:error, "Request body not available or empty"}
 
+      true ->
+        evaluate_content_operator(operator, actual_body, config)
+    end
+  end
+
+  # Everything that needs an actual body to compare against.
+  defp evaluate_content_operator(operator, actual_body, config) do
+    cond do
       operator == "equals" ->
         evaluate_equals(actual_body, config)
 
