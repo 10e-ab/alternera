@@ -252,6 +252,35 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
   def assertions_touch_body?(_), do: false
 
   @doc """
+  True when an assertions structure contains a `request_body` assertion.
+
+  Walks every nested map rather than the two known keys: a spy keeps its
+  assertions at the top level, a mock parks its request assertions under
+  "request", and either can nest further under "groups".
+  """
+  @spec assertions_touch_request_body?(term()) :: boolean()
+  def assertions_touch_request_body?(%{assertions: assertions}) when not is_nil(assertions),
+    do: assertions_touch_request_body?(assertions)
+
+  def assertions_touch_request_body?(%{} = node) do
+    request_body_assertion?(node) or
+      Enum.any?(node, fn {_key, value} -> assertions_touch_request_body?(value) end)
+  end
+
+  def assertions_touch_request_body?(list) when is_list(list),
+    do: Enum.any?(list, &assertions_touch_request_body?/1)
+
+  def assertions_touch_request_body?(_other), do: false
+
+  defp request_body_assertion?(%{} = node) do
+    case Map.get(node, "type") || Map.get(node, :type) do
+      "request_body" -> true
+      :request_body -> true
+      _ -> false
+    end
+  end
+
+  @doc """
   Upper bound on bytes accumulated for a spy's body assertion. Reads
   `ReactiveProxy.Settings.get_body_inspect_max_bytes/1` so the per-tenant
   body-inspection cap also governs spy buffering. Falls back to

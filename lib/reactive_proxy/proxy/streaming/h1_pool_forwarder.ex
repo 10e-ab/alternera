@@ -479,18 +479,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # URL/header-only mock dispatch (TestExecutor against an empty body) + the
   # no-mock forward tail. Shared by the no-inspection path and the over-cap
   # fallbacks (where body matchers can't run).
+  # `state` and `parsed` come back from the match: a matched test that
+  # asserts on the request body has already had that body read off the
+  # socket, and the forward legs must continue from there.
   defp dispatch_url_header_mock(state, parsed) do
     case maybe_serve_url_header_mock(state, parsed) do
       {:served, decision, state} ->
         incr_counter(state, @ctr_requests, 1)
         if decision == :keep_alive, do: loop(state), else: :ok
 
-      {:spy, spy_info} ->
+      {:spy, spy_info, state, parsed} ->
         # `parsed` has no `:spy_info` key from `parse_request_head/1`,
         # so map-update syntax would raise KeyError — use Map.put.
         forward_after_mock_check(state, Map.put(parsed, :spy_info, spy_info))
 
-      :no_mock ->
+      {:no_mock, state, parsed} ->
         forward_after_mock_check(state, parsed)
     end
   end
@@ -791,7 +794,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # Tenant-less requests never match a mock (TestExecutor short-circuits)
   # and `nil` tenant is the dispatcher's fall-through case anyway.
-  defp maybe_serve_url_header_mock(%{tenant_id: nil}, _parsed), do: :no_mock
+  defp maybe_serve_url_header_mock(%{tenant_id: nil} = state, parsed),
+    do: {:no_mock, state, parsed}
 
   defp maybe_serve_url_header_mock(state, parsed) do
     # Match on the ORIGINAL client-facing request (pre-rewrite), the same
@@ -815,28 +819,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       |> Map.put(:id, exchange_record_id)
 
     try do
-      case TestExecutor.execute(rule_request, state.tenant_id) do
-        {:ok, mock_response} ->
-          serve_url_header_mock(
-            state,
-            Map.put(parsed, :mock_exchange_record_id, exchange_record_id),
-            mock_response
-          )
+      # Match first, execute second. Between the two we know WHICH test
+      # matched, so a request body is only taken off the socket when that
+      # test actually asserts on it — no tenant-wide buffering.
+      # Timed, because `execute_matched/5` below cannot measure a lookup that
+      # already happened — without this the hot-path matching telemetry (and
+      # the recorded execution's match time) reads zero for every mock hit.
+      {match_result, lookup_us} = TestExecutor.find_match_timed(rule_request, state.tenant_id)
 
-        {:spy_and_continue, spy_info} ->
-          # T103: spy match at HEADERS time (URL/header-only assertions).
-          # Thread spy_info through to the exchange so `recv_phase/4` can
-          # inject `reactive-proxy-test-*` headers into the response head
-          # and `evaluate_spy_assertions/4` can score the result post-
-          # response. Mirrors H2HolderCodec's `put_spy_info/3` arm.
-          {:spy, Map.put(spy_info, :rule_request, rule_request)}
+      case match_result do
+        {:ok, test, match_info} ->
+          {state, parsed, rule_request, captured_body} =
+            capture_request_body_for_assertions(state, parsed, rule_request, test)
+
+          run_matched_mock(
+            state,
+            parsed,
+            rule_request,
+            test,
+            match_info,
+            exchange_record_id,
+            captured_body,
+            lookup_us
+          )
 
         {:error, miss} when miss in [:no_match, :no_tests, :no_host_tests] ->
           # Ordinary misses, not failures: TestMatcher returns :no_match for
           # every unmatched request, and :no_tests / :no_host_tests on cold
           # cache when the tenant/host has no mocks or spies at all. Regular
           # forward path, not worth a log line.
-          :no_mock
+          {:no_mock, state, parsed}
 
         {:error, reason} ->
           # W8.19: falling through to the regular forward path is right,
@@ -847,10 +859,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
               "(#{parsed.method} #{parsed.host}): #{inspect(reason)} — forwarding without mock"
           )
 
-          :no_mock
+          {:no_mock, state, parsed}
 
         _ ->
-          :no_mock
+          {:no_mock, state, parsed}
       end
     rescue
       e ->
@@ -859,7 +871,129 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             Exception.format(:error, e, __STACKTRACE__)
         )
 
-        :no_mock
+        {:no_mock, state, parsed}
+    end
+  end
+
+  defp run_matched_mock(
+         state,
+         parsed,
+         rule_request,
+         test,
+         match_info,
+         exchange_record_id,
+         captured_body,
+         lookup_us
+       ) do
+    case TestExecutor.execute_matched(
+           test,
+           match_info,
+           rule_request,
+           state.tenant_id,
+           lookup_us
+         ) do
+      {:ok, mock_response} ->
+        parsed = Map.put(parsed, :mock_exchange_record_id, exchange_record_id)
+
+        case captured_body do
+          # The body is already consumed, so serve through the path that
+          # records the buffered bytes instead of draining the socket again.
+          # That helper answers with a bare keep-alive decision (it is called
+          # straight from the inspection path), so wrap it in the
+          # `{:served, decision, state}` shape this function contracts for.
+          {:captured, raw_body} ->
+            {:served, serve_body_matcher_mock(state, parsed, mock_response, raw_body), state}
+
+          :none ->
+            serve_url_header_mock(state, parsed, mock_response)
+        end
+
+      {:spy_and_continue, spy_info} ->
+        # T103: spy match at HEADERS time (URL/header-only assertions).
+        # Thread spy_info through to the exchange so `recv_phase/4` can
+        # inject `reactive-proxy-test-*` headers into the response head
+        # and `evaluate_spy_assertions/4` can score the result post-
+        # response. Mirrors H2HolderCodec's `put_spy_info/3` arm.
+        {:spy, Map.put(spy_info, :rule_request, rule_request), state, parsed}
+
+      _ ->
+        {:no_mock, state, parsed}
+    end
+  end
+
+  # Take the request body off the socket for a test that asserts on it.
+  #
+  # Only reached once a test has MATCHED, so an assertion never costs the
+  # tenant anything on requests it doesn't apply to. The mock path drains
+  # this body anyway (`drain_request_body_for_mock/2`) and the forward path
+  # replays it from `:prebuffered_body`, so the bytes are read exactly once
+  # either way.
+  #
+  # Returns the (possibly advanced) socket state, `parsed` carrying the raw
+  # bytes for replay, the rule request carrying the DECODED body for
+  # evaluation, and whether anything was captured.
+  defp capture_request_body_for_assertions(state, parsed, rule_request, test) do
+    no_capture = {state, parsed, rule_request, :none}
+
+    cond do
+      not SpyInjection.assertions_touch_request_body?(Map.get(test, :assertions)) ->
+        no_capture
+
+      parsed.body_mode == :none ->
+        no_capture
+
+      # The inspection path already buffered and evaluated with the body.
+      Map.has_key?(parsed, :prebuffered_body) or Map.get(parsed, :skip_body_inspection) ->
+        no_capture
+
+      not body_inspection_eligible?(state, parsed) ->
+        # Declared larger than the cap: the assertion evaluates against the
+        # empty default rather than half a payload, and the skip is visible.
+        emit_body_inspection_skipped(state, parsed, declared_body_size(parsed), :over_cap)
+        no_capture
+
+      true ->
+        prebuffer_body_for_assertions(state, parsed, rule_request)
+    end
+  end
+
+  defp prebuffer_body_for_assertions(state, parsed, rule_request) do
+    buf =
+      InspectionBuffer.allocate(
+        inspection_buf_cap(state),
+        inspection_content_encoding(parsed),
+        tenant_id: state.tenant_id
+      )
+
+    case prebuffer_request_body(state, parsed, buf) do
+      {:ok, state, raw_body, fed_buf} ->
+        decoded =
+          case InspectionBuffer.complete(fed_buf) do
+            {:ok, body} -> body
+            {:skip, _} -> <<>>
+          end
+
+        parsed =
+          parsed
+          |> Map.put(:prebuffered_body, raw_body)
+          |> Map.put(:body_received_mono, System.monotonic_time(:microsecond))
+
+        {state, parsed, Map.put(rule_request, :body, decoded), {:captured, raw_body}}
+
+      {:over_cap, state, prefix_raw} ->
+        _ = InspectionBuffer.release(buf)
+        emit_body_inspection_skipped(state, parsed, byte_size(prefix_raw), :over_cap)
+        {%{state | recv_buffer: prefix_raw <> state.recv_buffer}, parsed, rule_request, :none}
+
+      {:error, reason} ->
+        _ = InspectionBuffer.release(buf)
+
+        Logger.warning(
+          "[H1PoolForwarder] could not read request body for assertions " <>
+            "(#{parsed.method} #{parsed.host}): #{inspect(reason)}"
+        )
+
+        {state, parsed, rule_request, :none}
     end
   end
 

@@ -69,7 +69,7 @@
         </div>
       </div>
       <div
-        :if={to_string(Map.get(@test, :type)) == "mock"}
+        :if={to_string(Map.get(@test, :type)) in ["mock", "spy"]}
         class="hidden xl:block xl:flex-1 xl:min-w-[300px]"
       >
         <h3 class="text-lg font-bold text-gray-900 dark:text-white">
@@ -753,7 +753,7 @@
       </div>
       <%!-- End MIDDLE COLUMN --%>
 
-      <%!-- THIRD COLUMN: Request Assertions (Mocks only) --%>
+      <%!-- THIRD COLUMN: Request Assertions (mocks and spies) --%>
       <.request_assertions_column test={@test} myself={@myself} exchange_data={@exchange_data} />
       <%!-- End THIRD COLUMN --%>
     </div>

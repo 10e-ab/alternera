@@ -161,9 +161,11 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           phx-click="remove_assertion_group"
           phx-value-path={@path}
           phx-target={@target}
-          class="ml-auto text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 text-sm font-medium"
+          class="ml-auto inline-flex items-center gap-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 text-sm font-medium"
+          title="Remove group"
+          aria-label="Remove group"
         >
-          Remove Group
+          <.icon name="hero-trash" class="w-4 h-4" /> Remove Group
         </button>
       </div>
 
@@ -310,7 +312,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           </select>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 sm:flex-1">
           <%!-- Operator selector --%>
           <select
             id={"assertion-operator-#{@path}-#{@index}"}
@@ -371,24 +373,18 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             <span>{if @evaluation_result.passed, do: "Pass", else: "Fail"}</span>
           </div>
 
-          <%!-- Remove button --%>
+          <%!-- Remove button, flush right like the condition/header rows --%>
           <button
             type="button"
             phx-click="remove_assertion"
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="flex-shrink-0 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 p-1"
+            class="ml-auto shrink-0 inline-flex items-center justify-center p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
             title="Remove assertion"
+            aria-label="Remove assertion"
           >
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M6 18L18 6M6 6l12 12"
-              />
-            </svg>
+            <.icon name="hero-trash" class="w-4 h-4" />
           </button>
         </div>
       </div>
@@ -687,6 +683,12 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   defp response_body_inputs(assigns) do
     ~H"""
     <%= cond do %>
+      <% @operator in ["is_empty", "not_empty"] -> %>
+        <span class="text-sm text-gray-500 dark:text-gray-400">
+          {if @operator == "is_empty",
+            do: "Passes when the request carries no payload.",
+            else: "Passes when the request carries a payload."}
+        </span>
       <% @operator == "equals" -> %>
         <div class="flex flex-col gap-2 w-full">
           <textarea
@@ -919,7 +921,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
     do: ["exists", "not_exists", "equals", "contains", "matches_regex"]
 
   defp get_operators_for_type("request_body"),
-    do: ["equals", "contains", "json_path_equals", "json_schema"]
+    do: ["is_empty", "not_empty", "equals", "contains", "json_path_equals", "json_schema"]
 
   defp get_operators_for_type("request_method"),
     do: ["equals", "one_of"]
@@ -939,6 +941,8 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   defp format_operator_label("not_exists"), do: "Does Not Exist"
   defp format_operator_label("contains"), do: "Contains"
   defp format_operator_label("matches_regex"), do: "Matches Regex"
+  defp format_operator_label("is_empty"), do: "Is Empty"
+  defp format_operator_label("not_empty"), do: "Is Not Empty"
   defp format_operator_label("json_path_equals"), do: "JSONPath Equals"
   defp format_operator_label("json_schema"), do: "JSON Schema"
   defp format_operator_label(op), do: op

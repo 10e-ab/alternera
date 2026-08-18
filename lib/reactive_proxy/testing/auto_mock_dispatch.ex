@@ -89,6 +89,8 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
       |> put_opt(:mock_url, opts[:mock_url])
       |> put_opt(:labels, opts[:labels])
       |> put_opt(:delay, opts[:delay])
+      |> put_opt(:assert_request_body, opts[:assert_request_body])
+      |> put_opt(:assert_request_body_skip, opts[:assert_request_body_skip])
       # Duplicate detection in `AutoMockCreator.do_create_test/6` only runs
       # when `:request_data` is present — without it, repeated CREATE
       # requests for the same pattern each insert a new test. The streaming
@@ -135,5 +137,7 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
 
   defp put_opt(opts, _key, nil), do: opts
   defp put_opt(opts, :labels, map) when map_size(map) == 0, do: opts
+  # An empty skip list is the default; carrying it adds nothing.
+  defp put_opt(opts, :assert_request_body_skip, []), do: opts
   defp put_opt(opts, key, value), do: Keyword.put(opts, key, value)
 end

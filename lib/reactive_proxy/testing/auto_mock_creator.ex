@@ -18,6 +18,9 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   """
 
   require Logger
+
+  # Stable id so UPDATE can find and re-baseline the assertion it created.
+  @auto_request_body_assertion_id "auto-request-body-presence"
   require Ash.Query
 
   alias ReactiveProxy.Proxy.HeaderUtils
@@ -124,6 +127,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     delay = Keyword.get(opts, :delay)
 
     test_type = determine_test_type(exchange.url, types, spy_url, mock_url)
+    assert_mode = assert_request_body_mode(opts, test_type)
 
     cond do
       exclude_url != nil and url_matches_regex?(exchange.url, exclude_url) ->
@@ -154,10 +158,104 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         )
 
         case test_type do
-          :mock -> create_mock_from_exchange(exchange, test_id, tenant_id, actor, labels, delay)
-          :spy -> create_spy_from_exchange(exchange, test_id, tenant_id, actor, labels, delay)
+          :mock ->
+            create_mock_from_exchange(
+              exchange,
+              test_id,
+              tenant_id,
+              actor,
+              labels,
+              delay,
+              assert_mode
+            )
+
+          :spy ->
+            create_spy_from_exchange(
+              exchange,
+              test_id,
+              tenant_id,
+              actor,
+              labels,
+              delay,
+              assert_mode
+            )
         end
     end
+  end
+
+  # The request-body assertion is on by default; the mode header turns it off
+  # or upgrades it to an exact-value check, and the skip list drops it for one
+  # test type while leaving the other alone.
+  defp assert_request_body_mode(opts, test_type) do
+    mode = Keyword.get(opts, :assert_request_body, :auto)
+    skip = Keyword.get(opts, :assert_request_body_skip, [])
+
+    if test_type in skip, do: :off, else: mode
+  end
+
+  # The auto-generated request-body assertion, mirroring what the observed
+  # request actually carried. `nil` when the mode is `:off`.
+  #
+  # `:auto` (the default) pins the payload it saw — a request that carried one
+  # asserts `equals` against those bytes, a request that carried none asserts
+  # `is_empty`. `:presence` stops at whether a payload was there, which is the
+  # softer option for endpoints whose payload legitimately varies per call.
+  #
+  # A payload we couldn't record as text (binary, file-backed, over the cap)
+  # falls back to `not_empty`: there is no value to pin, and inventing one
+  # would fail every request from here on.
+  defp auto_request_body_assertion(:off, _exchange), do: nil
+
+  defp auto_request_body_assertion(mode, exchange) do
+    body = Map.get(exchange, :request_text_body)
+    present? = request_body_present?(exchange)
+
+    base = %{
+      "id" => @auto_request_body_assertion_id,
+      "type" => "request_body",
+      "enabled" => true,
+      "description" => "Auto-generated: request body matches what was observed"
+    }
+
+    cond do
+      not present? ->
+        Map.put(base, "operator", "is_empty")
+
+      mode == :auto and is_binary(body) and body != "" ->
+        base
+        |> Map.put("operator", "equals")
+        |> Map.put("value", body)
+        |> Map.put("normalize_json", json_body?(body))
+
+      true ->
+        Map.put(base, "operator", "not_empty")
+    end
+  end
+
+  # `normalize_json` makes `equals` compare the two sides as parsed JSON, so
+  # key order and whitespace stop mattering. It only holds for a body that IS
+  # JSON: `RequestBodyAssertion.compare_json_bodies/2` fails outright on
+  # anything Jason can't decode, so a form-encoded, XML or plain-text payload
+  # would fail against the very bytes the assertion was generated from.
+  defp json_body?(body) when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, _} -> true
+      _ -> false
+    end
+  end
+
+  # A body can be recorded as text, as binary, or as a size with the payload
+  # stored elsewhere — any of those means the request carried one.
+  defp request_body_present?(exchange) do
+    text = Map.get(exchange, :request_text_body)
+    binary = Map.get(exchange, :request_binary_body)
+    size = Map.get(exchange, :request_body_size)
+    path = Map.get(exchange, :request_body_file_path)
+
+    (is_binary(text) and String.trim(text) not in ["", "null"]) or
+      (is_binary(binary) and binary != "") or
+      (is_integer(size) and size > 0) or
+      is_binary(path)
   end
 
   # Resolves the :delay opt against an exchange to a concrete response_delay_ms value.
@@ -251,8 +349,8 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   Options:
   - `types` — list of types to update, e.g. `[:mock]`, `[:spy]`, `[:mock, :spy]` (default: all types)
   - `delay` — `:real` to mirror the exchange's upstream response time, or a
-    non-negative integer (ms) for an explicit delay; when omitted the existing
-    `response_delay_ms` value is left untouched
+    non-negative integer (ms) for an explicit delay; when omitted the mock is
+    updated with no delay (`response_delay_ms` set to `0`)
   """
   def update_mock(exchange_id, test_id, tenant_id, opts \\ []) do
     Logger.info(
@@ -332,7 +430,8 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
               actor,
               labels,
               test_id,
-              delay
+              delay,
+              assert_request_body_mode(opts, test.type)
             )
           end)
 
@@ -364,8 +463,11 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     end
   end
 
-  defp create_spy_from_exchange(exchange, test_id, tenant_id, actor, labels, delay) do
-    assertions = build_default_spy_assertions(exchange)
+  defp create_spy_from_exchange(exchange, test_id, tenant_id, actor, labels, delay, assert_mode) do
+    assertions =
+      exchange
+      |> build_default_spy_assertions()
+      |> Map.merge(request_assertions_section(assert_mode, exchange))
 
     create_test_from_exchange(
       :spy,
@@ -419,29 +521,197 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
 
   # Updates assertion values in-place to match the latest exchange response.
   # Keeps the same assertion structure (no adding/removing), only updates values.
-  defp update_spy_assertion_values(assertions_structure, exchange) do
+  defp rebaseline_assertion_values(assertions_structure, exchange, assert_mode) do
     updated_assertions =
       (assertions_structure["assertions"] || [])
       |> Enum.map(fn assertion ->
-        case assertion["type"] do
-          "status_code" ->
-            Map.put(assertion, "value", to_string(exchange.status_code || 200))
-
-          "response_body" ->
-            Map.put(assertion, "value", exchange.response_text_body || "")
-
-          _ ->
-            assertion
+        # OUR assertion: rebuild it from the current mode, so a mock recorded
+        # under an older default picks up the newer one on the next UPDATE.
+        # Anything the operator wrote keeps its shape.
+        if assertion["id"] == @auto_request_body_assertion_id and assert_mode != :off do
+          auto_request_body_assertion(assert_mode, exchange)
+        else
+          rebaseline_authored_assertion(assertion, exchange)
         end
       end)
 
     updated_groups =
       (assertions_structure["groups"] || [])
-      |> Enum.map(&update_spy_assertion_values(&1, exchange))
+      |> Enum.map(&rebaseline_assertion_values(&1, exchange, assert_mode))
 
     assertions_structure
     |> Map.put("assertions", updated_assertions)
     |> Map.put("groups", updated_groups)
+    |> rebaseline_request_section(exchange, assert_mode)
+  end
+
+  # Both test types get their auto-generated assertions re-pointed at the new
+  # exchange: a spy's live at the top level, a mock's under "request". A test
+  # that carries no request-body assertion yet gains one, so an UPDATE asking
+  # for it is never a silent no-op.
+  defp rebaselined_assertions(test, exchange, assert_mode) do
+    rebaselined =
+      test
+      |> rebaseline_existing_assertions(exchange, assert_mode)
+      |> ensure_auto_request_body_assertion(exchange, assert_mode)
+
+    if rebaselined == (Map.get(test, :assertions) || %{}) do
+      %{}
+    else
+      %{assertions: rebaselined}
+    end
+  end
+
+  defp rebaseline_existing_assertions(
+         %{type: :spy, assertions: assertions},
+         exchange,
+         assert_mode
+       )
+       when assertions not in [nil, %{}] do
+    rebaseline_assertion_values(assertions, exchange, assert_mode)
+  end
+
+  defp rebaseline_existing_assertions(
+         %{type: :mock, assertions: %{"request" => request} = assertions},
+         exchange,
+         assert_mode
+       )
+       when is_map(request) do
+    Map.put(assertions, "request", rebaseline_assertion_values(request, exchange, assert_mode))
+  end
+
+  defp rebaseline_existing_assertions(test, _exchange, _assert_mode),
+    do: Map.get(test, :assertions) || %{}
+
+  # A mock created with `ASSERT-REQUEST-BODY: off` — or one predating the
+  # feature entirely — carries no request-body assertion for
+  # `rebaseline_assertion_values/3` to re-point. Turning the header on in a
+  # later UPDATE has to ADD one, or the header does nothing at all.
+  #
+  # A test that ALREADY asserts on the request body is left alone, whoever
+  # wrote that assertion: ours gets re-pointed above, and a hand-written one
+  # is the operator's call — adding a second, value-pinning assertion beside
+  # it would tighten a test they deliberately kept loose.
+  defp ensure_auto_request_body_assertion(assertions, _exchange, :off), do: assertions
+
+  defp ensure_auto_request_body_assertion(assertions, exchange, assert_mode) do
+    if request_body_assertion?(assertions) do
+      assertions
+    else
+      put_request_assertion(assertions, auto_request_body_assertion(assert_mode, exchange))
+    end
+  end
+
+  defp request_body_assertion?(structure) when is_map(structure) do
+    Enum.any?(
+      structure["assertions"] || [],
+      &(is_map(&1) and &1["type"] == "request_body")
+    ) or
+      Enum.any?(structure["groups"] || [], &request_body_assertion?/1) or
+      request_body_assertion?(structure["request"])
+  end
+
+  defp request_body_assertion?(_), do: false
+
+  # Request assertions hang off "request" for both types — same slot
+  # `request_assertions_section/2` builds at CREATE time.
+  defp put_request_assertion(assertions, assertion) do
+    case Map.get(assertions, "request") do
+      %{} = section ->
+        Map.put(
+          assertions,
+          "request",
+          Map.put(section, "assertions", (section["assertions"] || []) ++ [assertion])
+        )
+
+      _ ->
+        Map.merge(assertions, %{
+          "request" => %{
+            "enabled" => true,
+            "combinator" => "and",
+            "not" => false,
+            "groups" => [],
+            "assertions" => [assertion]
+          }
+        })
+    end
+  end
+
+  # Everything the operator wrote themselves: values refresh, shapes stay.
+  defp rebaseline_authored_assertion(assertion, exchange) do
+    case assertion["type"] do
+      "status_code" ->
+        Map.put(assertion, "value", to_string(exchange.status_code || 200))
+
+      "response_body" ->
+        Map.put(assertion, "value", exchange.response_text_body || "")
+
+      # An UPDATE re-baselines what CREATE recorded: a request that used to
+      # carry a payload and no longer does (or the reverse) flips the
+      # operator instead of failing on every request from here on.
+      "request_body" ->
+        rebaseline_request_body_assertion(assertion, exchange)
+
+      _ ->
+        assertion
+    end
+  end
+
+  # Request assertions hang off "request" for both types; recurse into it so an
+  # UPDATE re-baselines them wherever they live.
+  defp rebaseline_request_section(
+         %{"request" => %{} = request_section} = structure,
+         exchange,
+         assert_mode
+       ) do
+    Map.put(
+      structure,
+      "request",
+      rebaseline_assertion_values(request_section, exchange, assert_mode)
+    )
+  end
+
+  defp rebaseline_request_section(structure, _exchange, _assert_mode), do: structure
+
+  # Re-point a request-body assertion at the newly observed request. Only the
+  # operators this module generates are touched — a hand-written `contains`,
+  # `matches` or JSONPath assertion is left exactly as the operator wrote it.
+  defp rebaseline_request_body_assertion(assertion, exchange) do
+    present? = request_body_present?(exchange)
+    body = Map.get(exchange, :request_text_body)
+
+    case assertion["operator"] do
+      op when op in ["is_empty", "not_empty"] ->
+        Map.put(assertion, "operator", if(present?, do: "not_empty", else: "is_empty"))
+
+      "equals" ->
+        cond do
+          present? and is_binary(body) and body != "" ->
+            assertion
+            |> Map.put("value", body)
+            |> Map.put("normalize_json", json_body?(body))
+
+          present? ->
+            # A payload we can't pin any more (binary, file-backed, over the
+            # cap): assert it is THERE, exactly as CREATE does for the same
+            # data. Asserting its absence would fail every request from here
+            # on, since every request to this endpoint still carries one.
+            assertion
+            |> Map.put("operator", "not_empty")
+            |> Map.delete("value")
+            |> Map.delete("normalize_json")
+
+          true ->
+            # No payload any more: assert the absence.
+            assertion
+            |> Map.put("operator", "is_empty")
+            |> Map.delete("value")
+            |> Map.delete("normalize_json")
+        end
+
+      _ ->
+        assertion
+    end
   end
 
   # Check if a test of the given type already exists for this request.
@@ -575,9 +845,10 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
          actor,
          labels,
          test_id,
-         delay
+         delay,
+         assert_mode
        ) do
-    updates = build_update_map(test, exchange, labels, test_id, delay)
+    updates = build_update_map(test, exchange, labels, test_id, delay, assert_mode)
 
     case Ash.update(test, updates, actor: actor, tenant: tenant_id) do
       {:ok, updated_test} ->
@@ -593,7 +864,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     end
   end
 
-  defp build_update_map(test, exchange, labels, test_id, delay) do
+  defp build_update_map(test, exchange, labels, test_id, delay, assert_mode) do
     conditions = maybe_add_seq_condition(test.conditions || %{}, exchange.request_headers)
 
     uri = URI.parse(exchange.url || "/")
@@ -610,19 +881,12 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
 
     merged_labels = Map.merge(test.labels || %{}, Map.merge(auto_labels, labels))
 
-    assertion_updates =
-      if test.type == :spy and test.assertions != nil and test.assertions != %{} do
-        %{assertions: update_spy_assertion_values(test.assertions, exchange)}
-      else
-        %{}
-      end
+    assertion_updates = rebaselined_assertions(test, exchange, assert_mode)
 
-    delay_updates =
-      if is_nil(delay) do
-        %{}
-      else
-        %{response_delay_ms: resolve_response_delay_ms(delay, exchange)}
-      end
+    # No delay asked for means no delay: an UPDATE without
+    # REACTIVE-PROXY-TEST-DELAY refreshes the mock to answer immediately
+    # rather than silently keeping whatever delay it carried before.
+    delay_updates = %{response_delay_ms: resolve_response_delay_ms(delay, exchange)}
 
     build_response_updates(exchange, conditions, merged_labels)
     |> Map.merge(assertion_updates)
@@ -649,16 +913,32 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     }
   end
 
-  defp create_mock_from_exchange(exchange, test_id, tenant_id, actor, labels, delay) do
+  defp create_mock_from_exchange(exchange, test_id, tenant_id, actor, labels, delay, assert_mode) do
     if is_nil(exchange.status_code) do
       Logger.error("[AutoMockCreator] Exchange #{exchange.id} has no response")
       {:error, :no_response}
     else
-      do_create_mock_from_exchange(exchange, test_id, tenant_id, actor, labels, delay)
+      do_create_mock_from_exchange(
+        exchange,
+        test_id,
+        tenant_id,
+        actor,
+        labels,
+        delay,
+        assert_mode
+      )
     end
   end
 
-  defp do_create_mock_from_exchange(exchange, test_id, tenant_id, actor, labels, delay) do
+  defp do_create_mock_from_exchange(
+         exchange,
+         test_id,
+         tenant_id,
+         actor,
+         labels,
+         delay,
+         assert_mode
+       ) do
     create_test_from_exchange(
       :mock,
       exchange,
@@ -666,9 +946,31 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       tenant_id,
       actor,
       labels,
-      %{},
+      request_assertions_section(assert_mode, exchange),
       delay
     )
+  end
+
+  # Request assertions live under "request" for BOTH types — that is the panel
+  # the editor renders and, for a spy, the structure
+  # `TestExecutor.merge_request_assertions/1` folds back in at evaluation time.
+  # For a mock they are validation only: the response is served either way.
+  defp request_assertions_section(assert_mode, exchange) do
+    case auto_request_body_assertion(assert_mode, exchange) do
+      nil ->
+        %{}
+
+      assertion ->
+        %{
+          "request" => %{
+            "enabled" => true,
+            "combinator" => "and",
+            "not" => false,
+            "groups" => [],
+            "assertions" => [assertion]
+          }
+        }
+    end
   end
 
   # Shared helper for creating mock or spy tests from an exchange.

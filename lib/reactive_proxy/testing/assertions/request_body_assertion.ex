@@ -13,6 +13,8 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
 
   ## Supported Operators
 
+  - `is_empty`: Request must carry no payload at all
+  - `not_empty`: Request must carry a payload
   - `equals`: Body must exactly match the expected value (supports JSON normalization)
   - `contains`: Body must contain the substring
   - `matches`: Body must match regex pattern
@@ -20,6 +22,13 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
   - `json_schema`: Validate request body against a JSON Schema
 
   ## Configuration Examples
+
+      # No payload (methods that must not send one)
+      %{
+        "type" => "request_body",
+        "operator" => "is_empty",
+        "description" => "GET must not carry a body"
+      }
 
       # Exact match
       %{
@@ -80,9 +89,26 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
     operator = Map.get(config, "operator", "equals")
 
     cond do
+      # The emptiness operators are answered BEFORE the guard below: they are
+      # the only ones for which "no body" is the passing case, so they cannot
+      # sit behind a check that turns an absent body into an error.
+      operator == "is_empty" ->
+        evaluate_is_empty(actual_body)
+
+      operator == "not_empty" ->
+        evaluate_not_empty(actual_body)
+
       actual_body == nil or actual_body == "" ->
         {:error, "Request body not available or empty"}
 
+      true ->
+        evaluate_content_operator(operator, actual_body, config)
+    end
+  end
+
+  # Everything that needs an actual body to compare against.
+  defp evaluate_content_operator(operator, actual_body, config) do
+    cond do
       operator == "equals" ->
         evaluate_equals(actual_body, config)
 
@@ -436,6 +462,39 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
   end
 
   # Helper to get request body from request map
+  defp evaluate_is_empty(body) do
+    if empty_body?(body) do
+      {:ok, "Request body is empty as expected"}
+    else
+      {:error, "Expected no request body, got #{inspect(truncate(body))}"}
+    end
+  end
+
+  defp evaluate_not_empty(body) do
+    if empty_body?(body) do
+      {:error, "Expected a request body, got none"}
+    else
+      {:ok, "Request body is present as expected"}
+    end
+  end
+
+  # A body of whitespace or a bare JSON `null` is what "no payload" looks like
+  # on the wire often enough that treating it as content would make the
+  # assertion useless.
+  defp empty_body?(nil), do: true
+
+  defp empty_body?(body) when is_binary(body) do
+    String.trim(body) in ["", "null"]
+  end
+
+  defp empty_body?(_body), do: false
+
+  defp truncate(body) when is_binary(body) and byte_size(body) > 80 do
+    binary_part(body, 0, 80) <> "..."
+  end
+
+  defp truncate(body), do: body
+
   defp get_request_body(request) do
     # Try different possible body field names
     cond do
@@ -458,5 +517,13 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
 
   @impl true
   def supported_operators,
-    do: ["equals", "contains", "matches", "json_path_equals", "json_schema"]
+    do: [
+      "is_empty",
+      "not_empty",
+      "equals",
+      "contains",
+      "matches",
+      "json_path_equals",
+      "json_schema"
+    ]
 end

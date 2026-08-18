@@ -220,6 +220,17 @@
           do: "",
           else: "s"}
       </button>
+      <button
+        :if={@failing_count > 0}
+        type="button"
+        phx-click="review_failures"
+        phx-target={@myself}
+        title="Step through the failing mocks shown on this page"
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-200 border border-red-300 dark:border-red-700 hover:bg-red-200 dark:hover:bg-red-900/60"
+      >
+        <.icon name="hero-x-circle" class="w-4 h-4" />
+        Review {@failing_count} failure{if @failing_count == 1, do: "", else: "s"}
+      </button>
       <span class="text-xs text-gray-500 dark:text-gray-400">View:</span>
       <div class="inline-flex rounded-md shadow-sm">
         <button
@@ -785,15 +796,138 @@
   <%!-- Execution Details Modal --%>
   <.reactive_modal
     id="test-execution-details-modal"
-    show={@selected_execution != nil}
-    title="Execution Details"
+    show={@selected_execution != nil or @failure_review_complete}
+    title={
+      if @failure_queue != [] or @failure_review_complete,
+        do: "Review Failure",
+        else: "Execution Details"
+    }
     on_cancel="close_execution_details"
     on_cancel_target={@myself}
-    size="3xl"
+    size={if @failure_queue != [], do: "4xl", else: "3xl"}
   >
     <:body>
+      <%!-- Reviewing the last failure lands here instead of the modal vanishing
+            mid-click. --%>
+      <div
+        :if={@failure_review_complete}
+        class="p-6 text-center rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800"
+      >
+        <.icon name="hero-check-circle" class="w-8 h-8 text-green-600 dark:text-green-400" />
+        <p class="mt-2 text-sm font-medium text-green-800 dark:text-green-200">
+          All failures handled
+        </p>
+        <p class="mt-1 text-xs text-green-700 dark:text-green-300">
+          Nothing left in this review.
+        </p>
+      </div>
       <%= if @selected_execution do %>
         <div class="space-y-4 max-h-[70vh] overflow-y-auto">
+          <%!-- Failure queue header: names the failing mock and steps through
+                the rest, same chrome as the update review. --%>
+          <% failure_position = failure_position(assigns) %>
+          <div
+            :if={@failure_queue != []}
+            class="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800"
+          >
+            <div class="min-w-0 flex-1 text-xs text-red-800 dark:text-red-200">
+              <div :if={failure_position} class="font-semibold">{failure_position}</div>
+              <div
+                class={[
+                  "truncate",
+                  failure_position && "text-red-700 dark:text-red-300",
+                  !failure_position && "font-semibold"
+                ]}
+                title={@selected_execution.test_name}
+              >
+                {@selected_execution.test_name}
+              </div>
+              <% failure_test = execution_test(@selected_execution) %>
+              <%= if failure_test do %>
+                <% {other_labels, hidden_labels} =
+                  review_other_labels(failure_test, @group_by_keys) %>
+                <div :if={other_labels != []} class="mt-1 flex flex-wrap items-center gap-1">
+                  <span
+                    :for={{key, value} <- other_labels}
+                    title={"#{key}: #{value}"}
+                    class="inline-block max-w-[14rem] truncate px-1.5 py-0.5 text-[10px] rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300"
+                  >
+                    <span class="opacity-70">{key}:</span> {value}
+                  </span>
+                  <span :if={hidden_labels > 0} class="text-[10px] text-red-700 dark:text-red-300">
+                    +{hidden_labels} more
+                  </span>
+                </div>
+                <% label_path = review_label_path(failure_test, @group_by_keys) %>
+                <div :if={label_path != []} class="mt-1 flex flex-wrap items-center gap-1">
+                  <span
+                    :for={{{key, value}, index} <- Enum.with_index(label_path)}
+                    class="flex items-center gap-1 min-w-0"
+                  >
+                    <span :if={index > 0} class="text-blue-400 dark:text-blue-500">/</span>
+                    <span
+                      title={"#{key}: #{value}"}
+                      class="inline-block max-w-[14rem] truncate px-2 py-0.5 text-[10px] font-medium rounded-full bg-blue-600 text-white"
+                    >
+                      {value}
+                    </span>
+                  </span>
+                </div>
+              <% end %>
+            </div>
+            <div :if={failure_position} class="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                phx-click="failure_previous"
+                phx-target={@myself}
+                disabled={@failure_index == 0}
+                title="Go back to the previous failure"
+                class={[
+                  "inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-red-300 dark:border-red-700 text-red-800 dark:text-red-200 bg-white dark:bg-gray-800",
+                  @failure_index == 0 && "opacity-40 cursor-default",
+                  @failure_index > 0 && "hover:bg-red-100 dark:hover:bg-red-900/40"
+                ]}
+              >
+                <.icon name="hero-arrow-left" class="w-3 h-3" /> Previous
+              </button>
+              <% failure_settled =
+                failure_review_resolved?(
+                  @selected_execution,
+                  @resolved_assertions,
+                  @assertion_states
+                ) %>
+              <button
+                type="button"
+                phx-click="failure_next"
+                phx-target={@myself}
+                title="Move to the next failing mock"
+                class={[
+                  "inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border",
+                  !failure_settled &&
+                    "border-red-300 dark:border-red-700 text-red-800 dark:text-red-200 bg-white dark:bg-gray-800 hover:bg-red-100 dark:hover:bg-red-900/40",
+                  failure_settled && "border-transparent bg-red-600 text-white hover:bg-red-700"
+                ]}
+              >
+                Next <.icon name="hero-arrow-right" class="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+          <div
+            :if={
+              @failure_queue != [] and
+                failure_review_resolved?(
+                  @selected_execution,
+                  @resolved_assertions,
+                  @assertion_states
+                )
+            }
+            class="p-4 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800"
+          >
+            <p class="text-sm font-medium text-green-800 dark:text-green-200">
+              <.icon name="hero-check-circle" class="w-4 h-4 inline mr-1" />
+              Nothing left to review — every failing assertion is settled.
+            </p>
+          </div>
           <%!-- Header with badges --%>
           <div class="flex items-center gap-3">
             <span class={[
@@ -885,8 +1019,14 @@
                   <div class="space-y-3">
                     <%= for item <- assertion_list do %>
                       <% passed = item["passed"] == true || item[:passed] == true %>
+                      <% assertion_id_for_state = item["assertion_id"] || item[:assertion_id] %>
+                      <% assertion_state = Map.get(@assertion_states, assertion_id_for_state) %>
+                      <% passes_now = assertion_state == :passing %>
+                      <% accepted =
+                        passes_now or MapSet.member?(@resolved_assertions, assertion_id_for_state) %>
                       <div class={[
                         "p-3 rounded-lg border",
+                        accepted && "opacity-60",
                         if(passed,
                           do:
                             "bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800",
@@ -919,6 +1059,32 @@
                               ({item["operator"] || item[:operator]})
                             </span>
                           <% end %>
+                          <%!-- Re-run against the value that was actually
+                                observed: "passes now" is verified, "accepted"
+                                only means the value was written back. --%>
+                          <span
+                            :if={accepted}
+                            class="ml-auto text-xs px-1.5 py-0.5 rounded-full bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+                          >
+                            {if passes_now, do: "passes now", else: "accepted"}
+                          </span>
+                          <span
+                            :if={not accepted and assertion_state == :failing}
+                            class="ml-auto text-xs px-1.5 py-0.5 rounded-full bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+                          >
+                            still fails
+                          </span>
+                          <%!-- Nothing to re-run against: the observed value
+                                for this assertion type cannot be rebuilt from
+                                the execution record. Say so, rather than
+                                leaving a live failure looking settled. --%>
+                          <span
+                            :if={not accepted and not passed and assertion_state != :failing}
+                            class="ml-auto text-xs px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-700 dark:bg-gray-600 dark:text-gray-200"
+                            title="This assertion could not be re-checked against the recorded value"
+                          >
+                            not re-checked
+                          </span>
                         </div>
                         <%= if !passed do %>
                           <% actual_val = item["actual"] || item[:actual] %>
@@ -953,14 +1119,13 @@
                                 <div class="text-xs text-amber-600 dark:text-amber-400">
                                   Content is identical — failed due to whitespace/formatting difference only.
                                 </div>
-                                <%= if assertion_id && @selected_execution.test do %>
+                                <%= if assertion_id && @selected_execution.test && !passes_now do %>
                                   <div class="mt-1">
                                     <button
                                       type="button"
                                       phx-click="enable_normalize_json"
                                       phx-target={@myself}
                                       phx-value-assertion-id={assertion_id}
-                                      data-confirm="Enable JSON normalization on this assertion? This will ignore whitespace and key ordering differences."
                                       class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md bg-blue-100 text-blue-800 hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:hover:bg-blue-900/50 transition-colors"
                                     >
                                       <.icon name="hero-wrench-screwdriver" class="w-3.5 h-3.5" />
@@ -1014,7 +1179,30 @@
                               else
                                 actual_val != nil
                               end %>
-                            <%= if has_real_diff && assertion_id && @selected_execution.test do %>
+                            <%!-- An emptiness check has no value to copy: the
+                                  accept action is the opposite operator, which
+                                  is what the request actually did. --%>
+                            <% item_operator = item["operator"] || item[:operator] %>
+                            <%= if presence_operator?(item_operator) && assertion_id &&
+                                     @selected_execution.test && !passes_now do %>
+                              <div class="mt-2 pt-2 border-t border-red-200 dark:border-red-800">
+                                <button
+                                  type="button"
+                                  phx-click="accept_assertion_operator"
+                                  phx-target={@myself}
+                                  phx-value-assertion-id={assertion_id}
+                                  phx-value-operator={flip_presence(item_operator)}
+                                  class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+                                >
+                                  <.icon name="hero-arrow-path" class="w-3.5 h-3.5" />
+                                  {if flip_presence(item_operator) == "is_empty",
+                                    do: "Expect no request body",
+                                    else: "Expect a request body"}
+                                </button>
+                              </div>
+                            <% end %>
+                            <%= if not presence_operator?(item_operator) && has_real_diff &&
+                                     assertion_id && @selected_execution.test && !passes_now do %>
                               <div class="mt-2 pt-2 border-t border-red-200 dark:border-red-800">
                                 <button
                                   type="button"
@@ -1026,7 +1214,6 @@
                                       do: actual_val,
                                       else: Jason.encode!(actual_val)
                                   }
-                                  data-confirm="Update this assertion's expected value to match the actual value?"
                                   class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-600 dark:text-white dark:hover:bg-blue-700 transition-colors"
                                 >
                                   <.icon name="hero-arrow-path" class="w-3.5 h-3.5" />
@@ -1117,6 +1304,26 @@
       <% end %>
     </:body>
     <:actions>
+      <%!-- Same place as "Accept all changes" in the update review, and only
+            while a failure queue is open: outside it this modal is a read-only
+            record of what happened. --%>
+      <button
+        :if={
+          @failure_queue != [] and @selected_execution != nil and
+            acceptable_assertions(@selected_execution) != [] and
+            not failure_review_resolved?(
+              @selected_execution,
+              @resolved_assertions,
+              @assertion_states
+            )
+        }
+        type="button"
+        phx-click="accept_all_assertions"
+        phx-target={@myself}
+        class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-green-600 text-base font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 sm:ml-3 sm:w-auto sm:text-sm"
+      >
+        Accept all values
+      </button>
       <button
         type="button"
         phx-click="close_execution_details"
@@ -1152,26 +1359,83 @@
   <%!-- Diff Modal --%>
   <.reactive_modal
     id="diff-review-modal"
-    show={@show_diff_modal && @diff_candidate != nil && @diff_test != nil}
+    show={(@show_diff_modal && @diff_candidate != nil && @diff_test != nil) or @review_complete}
     title="Review Changes"
     on_cancel="close_diff_modal"
     on_cancel_target={@myself}
-    size="3xl"
+    size="4xl"
   >
     <:body>
+      <%!-- Resolving the last candidate lands here rather than closing the
+            modal out from under the click. --%>
+      <div
+        :if={@review_complete}
+        class="p-6 text-center rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800"
+      >
+        <.icon name="hero-check-circle" class="w-8 h-8 text-green-600 dark:text-green-400" />
+        <p class="mt-2 text-sm font-medium text-green-800 dark:text-green-200">
+          All updates handled
+        </p>
+        <p class="mt-1 text-xs text-green-700 dark:text-green-300">
+          Nothing left in this review.
+        </p>
+      </div>
       <%= if @diff_candidate && @diff_test && @diff_view do %>
         <% states = diff_section_states(@diff_view, @diff_test, @diff_tenant) %>
         <div class="space-y-6">
           <% position = review_position(assigns) %>
-          <div
-            :if={position}
-            class="flex items-center justify-between px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800"
-          >
-            <div class="text-xs text-amber-800 dark:text-amber-200">
-              <span class="font-semibold">{position}</span>
-              <span class="ml-2 text-amber-700 dark:text-amber-300">{@diff_test.name}</span>
+          <%!-- The header names the test under review whether it came from a
+                queue or from a single test; the position and the step buttons
+                only mean something for a queue. --%>
+          <div class="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
+            <div class="min-w-0 flex-1 text-xs text-amber-800 dark:text-amber-200">
+              <div :if={position} class="font-semibold">{position}</div>
+              <div
+                class={[
+                  "truncate",
+                  position && "text-amber-700 dark:text-amber-300",
+                  !position && "font-semibold"
+                ]}
+                title={@diff_test.name}
+              >
+                {@diff_test.name}
+              </div>
+              <%!-- The labels the mock carries, then the branch the list is
+                    organized by — same order as the tree, so the header reads
+                    like the path the operator navigated to get here. --%>
+              <% label_path = review_label_path(@diff_test, @group_by_keys) %>
+              <% {other_labels, hidden_labels} = review_other_labels(@diff_test, @group_by_keys) %>
+              <div :if={other_labels != []} class="mt-1 flex flex-wrap items-center gap-1">
+                <span
+                  :for={{key, value} <- other_labels}
+                  title={"#{key}: #{value}"}
+                  class="inline-block max-w-[14rem] truncate px-1.5 py-0.5 text-[10px] rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300"
+                >
+                  <span class="opacity-70">{key}:</span> {value}
+                </span>
+                <span
+                  :if={hidden_labels > 0}
+                  class="text-[10px] text-amber-700 dark:text-amber-300"
+                >
+                  +{hidden_labels} more
+                </span>
+              </div>
+              <div :if={label_path != []} class="mt-1 flex flex-wrap items-center gap-1">
+                <span
+                  :for={{{key, value}, index} <- Enum.with_index(label_path)}
+                  class="flex items-center gap-1 min-w-0"
+                >
+                  <span :if={index > 0} class="text-blue-400 dark:text-blue-500">/</span>
+                  <span
+                    title={"#{key}: #{value}"}
+                    class="inline-block max-w-[14rem] truncate px-2 py-0.5 text-[10px] font-medium rounded-full bg-blue-600 text-white"
+                  >
+                    {value}
+                  </span>
+                </span>
+              </div>
             </div>
-            <div class="flex items-center gap-1.5">
+            <div :if={position} class="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 phx-click="review_previous"
@@ -1292,7 +1556,7 @@
               <h4 class="font-semibold text-blue-800 dark:text-blue-200 mb-2 flex items-center gap-2">
                 Headers Changed <.section_badge state={states.headers} />
               </h4>
-              <div class="space-y-2 text-sm max-h-48 overflow-y-auto">
+              <div class="space-y-2 text-sm max-h-[45vh] overflow-y-auto">
                 <%= for {header_name, change} <- @diff_view.headers_diff do %>
                   <% is_skipped = MapSet.member?(@skipped_headers, header_name) %>
                   <% ignore_source = Map.get(@ignored_header_names, header_name) %>
@@ -1496,7 +1760,7 @@
               <h4 class="font-semibold text-purple-800 dark:text-purple-200 mb-2 flex items-center gap-2">
                 Body Changed <.section_badge state={states.body} />
               </h4>
-              <div class="max-h-64 overflow-y-auto bg-gray-900 rounded">
+              <div class="max-h-[55vh] overflow-y-auto bg-gray-900 rounded">
                 <.colorized_diff diff={shown_diff} context_lines={3} />
               </div>
               <%!-- Ignore Toggles --%>

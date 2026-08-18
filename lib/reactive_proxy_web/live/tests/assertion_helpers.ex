@@ -2,36 +2,63 @@ defmodule ReactiveProxyWeb.Tests.AssertionHelpers do
   @moduledoc false
 
   @doc """
-  Recursively find and update an assertion's value by its id in the assertions structure.
+  Update an assertion's expected value by id.
   """
-  def update_assertion_value(nil, _assertion_id, _new_value), do: nil
+  def update_assertion_value(assertions, assertion_id, new_value),
+    do: update_assertion(assertions, assertion_id, &Map.put(&1, "value", new_value))
 
-  def update_assertion_value(assertions, _assertion_id, _new_value) when assertions == %{},
-    do: %{}
+  @doc """
+  Replace the operator on an assertion by id.
 
-  def update_assertion_value(assertions, assertion_id, new_value) when is_map(assertions) do
-    updated_assertions =
-      assertions
-      |> Map.get("assertions", [])
-      |> Enum.map(fn assertion ->
-        if Map.get(assertion, "id") == assertion_id do
-          Map.put(assertion, "value", new_value)
-        else
-          assertion
-        end
-      end)
+  Used to accept a failing emptiness check: the observation contradicts the
+  assertion, so the fix is the opposite operator rather than a new value.
+  """
+  def update_assertion_operator(assertions, assertion_id, operator),
+    do: update_assertion(assertions, assertion_id, &Map.put(&1, "operator", operator))
 
-    updated_groups =
-      assertions
-      |> Map.get("groups", [])
-      |> Enum.map(&update_assertion_value(&1, assertion_id, new_value))
+  @doc """
+  Enable the normalize_json flag on an assertion by id.
+  """
+  def enable_normalize_json_on_assertion(assertions, assertion_id),
+    do: update_assertion(assertions, assertion_id, &Map.put(&1, "normalize_json", true))
 
-    assertions
-    |> Map.put("assertions", updated_assertions)
-    |> Map.put("groups", updated_groups)
+  @doc """
+  Find an assertion by its id anywhere in an assertions structure.
+  """
+  def find_assertion_by_id(assertions, assertion_id) do
+    reduce_assertions(assertions, nil, fn node, acc ->
+      if is_nil(acc) and Map.get(node, "id") == assertion_id, do: node, else: acc
+    end)
   end
 
-  def update_assertion_value(other, _assertion_id, _new_value), do: other
+  # Assertions nest in more than one way: a spy keeps them at the top level,
+  # a mock parks its request assertions under "request", and either can nest
+  # further under "groups". Walking every map instead of the two known keys is
+  # what keeps "Assertion not found in test" from firing on a shape that is
+  # perfectly valid.
+  defp update_assertion(node, assertion_id, fun) when is_map(node) do
+    if Map.get(node, "id") == assertion_id do
+      fun.(node)
+    else
+      Map.new(node, fn {key, value} -> {key, update_assertion(value, assertion_id, fun)} end)
+    end
+  end
+
+  defp update_assertion(list, assertion_id, fun) when is_list(list),
+    do: Enum.map(list, &update_assertion(&1, assertion_id, fun))
+
+  defp update_assertion(other, _assertion_id, _fun), do: other
+
+  defp reduce_assertions(node, acc, fun) when is_map(node) do
+    Enum.reduce(node, fun.(node, acc), fn {_key, value}, inner ->
+      reduce_assertions(value, inner, fun)
+    end)
+  end
+
+  defp reduce_assertions(list, acc, fun) when is_list(list),
+    do: Enum.reduce(list, acc, &reduce_assertions(&1, &2, fun))
+
+  defp reduce_assertions(_other, acc, _fun), do: acc
 
   @doc """
   Enrich assertion results with expected/actual values for old executions
@@ -65,51 +92,6 @@ defmodule ReactiveProxyWeb.Tests.AssertionHelpers do
       execution
     end
   end
-
-  @doc """
-  Find an assertion by its id in a nested assertions structure.
-  """
-  def find_assertion_by_id(assertions, assertion_id) when is_map(assertions) do
-    found =
-      assertions
-      |> Map.get("assertions", [])
-      |> Enum.find(fn a -> a["id"] == assertion_id end)
-
-    if found do
-      found
-    else
-      assertions
-      |> Map.get("groups", [])
-      |> Enum.find_value(fn group -> find_assertion_by_id(group, assertion_id) end)
-    end
-  end
-
-  def find_assertion_by_id(_, _), do: nil
-
-  @doc """
-  Enable normalize_json flag on a specific assertion by id.
-  """
-  def enable_normalize_json_on_assertion(assertions, assertion_id) when is_map(assertions) do
-    updated_assertions =
-      (assertions["assertions"] || [])
-      |> Enum.map(fn assertion ->
-        if assertion["id"] == assertion_id do
-          Map.put(assertion, "normalize_json", true)
-        else
-          assertion
-        end
-      end)
-
-    updated_groups =
-      (assertions["groups"] || [])
-      |> Enum.map(&enable_normalize_json_on_assertion(&1, assertion_id))
-
-    assertions
-    |> Map.put("assertions", updated_assertions)
-    |> Map.put("groups", updated_groups)
-  end
-
-  def enable_normalize_json_on_assertion(other, _assertion_id), do: other
 
   # Private helpers for enrich_assertion_results
 
