@@ -50,6 +50,10 @@ defmodule ReactiveProxy.MixProject do
   defp deps do
     [
       {:usage_rules, "~> 1.2", only: :dev, runtime: false},
+      # Direct dependency: used by prod code (SSL cert generation/validation,
+      # secure ingress endpoint provisioning). Previously only transitive via
+      # a dev-only dep, so prod releases shipped without it (UndefinedFunctionError).
+      {:x509, "~> 0.9"},
       {:bcrypt_elixir, "~> 3.0"},
       {:picosat_elixir, "~> 0.2"},
       {:absinthe_phoenix, "~> 2.0"},
