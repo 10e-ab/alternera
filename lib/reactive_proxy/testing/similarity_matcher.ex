@@ -501,14 +501,14 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
       )
     end
 
+    test_body_loader = memoized_test_body_loader(test, sampled)
+
     {matches, drift} =
       Enum.reduce(sampled, {[], []}, fn %{exchange: exchange, score: score}, {matches, drift} ->
         request =
           RequestIdentity.build_request(exchange, fn -> ResponseDiffer.request_body(exchange) end)
 
-        case RequestIdentity.evaluate(test, request,
-               test_body_loader: fn -> ResponseDiffer.request_body(test) end
-             ) do
+        case RequestIdentity.evaluate(test, request, test_body_loader: test_body_loader) do
           {:adoptable, explanation} ->
             explanation = Map.put(explanation, "dimensions", dimension_scores_for(test, exchange))
             {[%{exchange: exchange, score: score, explanation: explanation} | matches], drift}
@@ -524,6 +524,24 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
       end)
 
     {Enum.reverse(matches), Enum.reverse(drift)}
+  end
+
+  # The mock's recorded request body is the SAME bytes for every exchange in
+  # the batch, so it is read at most once per run instead of once per gated
+  # exchange (up to @gate_cap storage reads for a file-backed body).
+  #
+  # Laziness is preserved where it matters: `RequestIdentity` only asks for the
+  # body on body-carrying methods, so the read is skipped entirely unless some
+  # sampled exchange actually carries one.
+  defp memoized_test_body_loader(test, sampled) do
+    if Enum.any?(sampled, fn %{exchange: exchange} ->
+         RequestIdentity.body_method?(exchange.method)
+       end) do
+      body = ResponseDiffer.request_body(test)
+      fn -> body end
+    else
+      fn -> nil end
+    end
   end
 
   # Display-only score breakdown for the pairing explanation (string keys —

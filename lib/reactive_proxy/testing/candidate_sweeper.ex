@@ -178,9 +178,36 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
           @cross_class_reason
         end
 
-      {:error, _reason} ->
+      {:error, reason} ->
+        log_exchange_load_failure(candidate, reason)
         covered_reason(test, tenant, stored_diff(candidate, test))
     end
+  end
+
+  # The expected case is retention: the exchange aged out and the stored diff is
+  # all that is left, which is normal and only worth a debug line. Anything else
+  # (a DB blip, a policy error) is a real failure that silently downgrades the
+  # judgement to stale stored data — notably skipping the status-class check
+  # above — so it must be visible.
+  defp log_exchange_load_failure(candidate, %Ash.Error.Invalid{errors: errors} = reason) do
+    if Enum.any?(errors, &match?(%Ash.Error.Query.NotFound{}, &1)) do
+      Logger.debug(
+        "[CandidateSweeper] Exchange #{candidate.exchange_id} for candidate #{candidate.id} " <>
+          "is gone (aged out of retention) - judging on the stored diff"
+      )
+    else
+      warn_exchange_load_failure(candidate, reason)
+    end
+  end
+
+  defp log_exchange_load_failure(candidate, reason),
+    do: warn_exchange_load_failure(candidate, reason)
+
+  defp warn_exchange_load_failure(candidate, reason) do
+    Logger.warning(
+      "[CandidateSweeper] Failed to load exchange #{candidate.exchange_id} for candidate " <>
+        "#{candidate.id}: #{inspect(reason)} - falling back to the stored diff"
+    )
   end
 
   defp covered_reason(test, tenant, diff) do

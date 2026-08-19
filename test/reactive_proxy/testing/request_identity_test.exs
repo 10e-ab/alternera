@@ -36,6 +36,27 @@ defmodule ReactiveProxy.Testing.RequestIdentityTest do
 
   defp never_loaded, do: fn -> raise "body loader must not be invoked" end
 
+  describe "body_method?/1" do
+    # Callers use this to decide up front whether a body loader will ever be
+    # asked for — `SimilarityMatcher` reads the mock's request body once per
+    # batch instead of once per gated exchange on the strength of it, so it has
+    # to agree exactly with the ladder in `body_identity/3`.
+    test "matches the methods the body identity ladder gates on" do
+      for method <- ~w(POST PUT PATCH post put patch) do
+        assert RequestIdentity.body_method?(method)
+      end
+
+      for method <- ~w(GET HEAD DELETE OPTIONS get) do
+        refute RequestIdentity.body_method?(method)
+      end
+    end
+
+    test "handles a missing method" do
+      refute RequestIdentity.body_method?(nil)
+      refute RequestIdentity.body_method?("")
+    end
+  end
+
   describe "build_request/2" do
     test "reconstructs the request map from an exchange" do
       exchange =

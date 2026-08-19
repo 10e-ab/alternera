@@ -119,10 +119,15 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
         })
 
       true ->
+        # Read once, use twice — a file-backed body would otherwise be fetched
+        # from storage four times per candidate.
+        test_body = get_response_body(test)
+        exchange_body = get_response_body(exchange)
+
         Map.merge(base, %{
-          response_diff: diff_responses(test, exchange),
+          response_diff: diff_responses(test, exchange, test_body, exchange_body),
           headers_diff: diff_headers(test.response_headers, exchange.response_headers),
-          diff_summary: generate_summary(test, exchange),
+          diff_summary: generate_summary(test, exchange, test_body, exchange_body),
           skipped_comparison: nil
         })
     end
@@ -171,8 +176,13 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
   - Binary: hash comparison with size change
   """
   def diff_responses(test, exchange) do
-    test_body = get_response_body(test)
-    exchange_body = get_response_body(exchange)
+    diff_responses(test, exchange, get_response_body(test), get_response_body(exchange))
+  end
+
+  # Bodies can be file-backed, so `generate_diff/3` reads each one once and
+  # hands them to both the diff and the summary rather than letting each helper
+  # fetch its own copy.
+  defp diff_responses(test, exchange, test_body, exchange_body) do
     test_content_type = test.response_content_type || ""
     exchange_content_type = exchange.response_content_type || ""
 
@@ -210,8 +220,10 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
   - `size_change_bytes`: change in response body size
   """
   def generate_summary(test, exchange) do
-    test_body = get_response_body(test)
-    exchange_body = get_response_body(exchange)
+    generate_summary(test, exchange, get_response_body(test), get_response_body(exchange))
+  end
+
+  defp generate_summary(test, exchange, test_body, exchange_body) do
     size_delta = byte_size(exchange_body || "") - byte_size(test_body || "")
 
     test_ct = test.response_content_type || ""

@@ -469,6 +469,73 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
       assert pending(tenant, mock) == []
     end
 
+    test "a newly added path is reported even when its value churns", %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"status":"ok"})})
+
+      # $.trace_id is ADDED by the upstream and its value differs between live
+      # samples. Only the VALUE churns; its presence is stable and is real
+      # drift. Suppressing it here would hide it completely - the body-drift
+      # finding reads the drift pool, and these are identity matches.
+      for trace <- ~w(a1 b2 c3) do
+        create_exchange(tenant, %{
+          response_text_body: ~s({"status":"ok","trace_id":"#{trace}"}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, %{candidates_created: created}} = run_check(tenant, mock)
+      assert created >= 1
+
+      candidates = Enum.filter(pending(tenant, mock), &is_nil(&1.diff_summary["comparison"]))
+      assert candidates != []
+
+      # Presence differences are not values, so they are not offered as
+      # volatile chips either.
+      for candidate <- candidates do
+        refute Map.has_key?(candidate.diff_summary, "volatile_paths")
+      end
+    end
+
+    test "a cross-class sibling response never feeds the drift finding, even when a rule allows the status change",
+         %{tenant: tenant} do
+      mock =
+        create_mock_test(tenant, %{
+          response_text_body: ~s({"name":"Alice"}),
+          # The blanket rule makes any status change "comparable" — it must
+          # still not promote a 500 incident payload into shape evidence.
+          ignored_diff_patterns: %{"status_code" => %{"ignore_changes" => true}}
+        })
+
+      for _ <- 1..5 do
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          status_code: 500,
+          response_text_body: ~s({"error":"boom","trace":"t1"}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, _} = run_check(tenant, mock)
+      assert drift_findings(tenant, mock) == []
+    end
+
+    test "a same-class sibling response still feeds the drift finding", %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice"})})
+
+      for _ <- 1..5 do
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          status_code: 200,
+          response_text_body: ~s({"name":"Sib","vat_id":"SE1"}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, _} = run_check(tenant, mock)
+      assert [finding] = drift_findings(tenant, mock)
+      assert finding.diff_summary["paths_added"]["$.vat_id"] == 5
+    end
+
     test "a partially-volatile candidate is created with its volatile subset annotated",
          %{tenant: tenant} do
       mock =

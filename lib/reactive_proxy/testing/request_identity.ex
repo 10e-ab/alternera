@@ -29,6 +29,14 @@ defmodule ReactiveProxy.Testing.RequestIdentity do
   @body_condition_types ~w(request_body request_body_json request_body_xml)
 
   @doc """
+  Whether a method carries a request body for identity purposes — the same set
+  `body_identity/3` gates on. Public so callers can decide up front whether a
+  body loader will be asked for at all.
+  """
+  @spec body_method?(term()) :: boolean()
+  def body_method?(method), do: String.upcase(to_string(method || "")) in @body_methods
+
+  @doc """
   Reconstructs the `ConditionEvaluator`-shaped request map from an exchange.
 
   `body_loader` is a zero-arity fun returning the exchange's request body
@@ -127,9 +135,7 @@ defmodule ReactiveProxy.Testing.RequestIdentity do
   # -- Body identity ---------------------------------------------------------------
 
   defp body_identity(test, request, opts) do
-    method = String.upcase(to_string(request[:method] || Map.get(test, :method) || ""))
-
-    if method in @body_methods do
+    if body_method?(request[:method] || Map.get(test, :method)) do
       request = ensure_body(request)
       exchange_body = request[:body]
       test_body = load_test_body(opts)

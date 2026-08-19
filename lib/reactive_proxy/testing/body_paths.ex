@@ -4,8 +4,11 @@ defmodule ReactiveProxy.Testing.BodyPaths do
 
   The drift finding never compares values — it compares which key-paths exist,
   and how often, across a window of live responses. Paths use the ignore-rule
-  syntax (`$.a.b`, array indexes collapsed to `[]`) so `ignored_field_patterns`
-  apply to drift paths without translation.
+  syntax (`$.a.b`, array indexes collapsed to `[]`), and `IgnoreRuleMatcher`
+  strips array subscripts on both sides when matching, so
+  `ignored_field_patterns` apply to drift paths without translation — including
+  rules written from the regular diff modal, whose paths carry no array
+  segment at all (`data.languages.language`).
 
   All thresholds live here as module attributes by design (no tenant knobs,
   contract §7):
