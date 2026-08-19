@@ -137,6 +137,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp do_update(assigns, socket) do
     socket
     |> maybe_handle_staleness_check(assigns)
+    |> maybe_handle_candidates_swept(assigns)
     |> maybe_handle_node_staleness_complete(assigns)
     |> maybe_handle_node_bulk_complete(assigns)
     |> maybe_handle_probe_complete(assigns)
@@ -151,6 +152,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     do: handle_staleness_check_complete(socket, data)
 
   defp maybe_handle_staleness_check(socket, _), do: socket
+
+  # Candidates the ignore rules already cover were retired in the background.
+  # Restreaming the row re-derives `update_available` and the review scopes, so
+  # a test with nothing left to decide simply stops advertising an update.
+  defp maybe_handle_candidates_swept(socket, %{candidates_swept: %{test_id: test_id}}),
+    do: force_restream_test(socket, test_id)
+
+  defp maybe_handle_candidates_swept(socket, _), do: socket
 
   defp maybe_handle_node_staleness_complete(socket, %{node_staleness_complete: %{path: path}}) do
     assign(
@@ -2174,6 +2183,30 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # "Allow 200 and 201": the operator's answer that both outcomes are the same
+  # thing for this mock. It writes the existing `allowed_status_codes` rule,
+  # whose meaning is unchanged - what changes is that the differ now treats an
+  # allowed pair as comparable, so those exchanges start contributing body and
+  # header candidates again. The mock keeps serving the status it records.
+  def handle_event(
+        "allow_status_codes",
+        %{"test-id" => test_id, "status-codes" => codes_param},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    case parse_status_codes(codes_param) do
+      [] ->
+        Logger.error("[TestsListTab] allow_status_codes got no usable codes: #{codes_param}")
+        send(self(), {:tests_list_tab_notify, :error, "Failed to allow those status codes"})
+        {:noreply, socket}
+
+      codes ->
+        allow_status_codes_for_test(socket, test_id, codes, current_user, tenant_id)
+    end
+  end
+
   def handle_event("ignore_status_code_diff", %{"test-id" => test_id}, socket) do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
@@ -2558,6 +2591,54 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # Private functions
 
   # True (after logging) when the licensed :test_staleness feature is off.
+  defp parse_status_codes(codes_param) do
+    codes_param
+    |> to_string()
+    |> String.split(",", trim: true)
+    |> Enum.flat_map(fn part ->
+      case Integer.parse(String.trim(part)) do
+        {code, ""} when code >= 100 and code < 600 -> [code]
+        _ -> []
+      end
+    end)
+    |> Enum.uniq()
+  end
+
+  defp allow_status_codes_for_test(socket, test_id, codes, current_user, tenant_id) do
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+    test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+
+    updated_rules =
+      IgnoreRuleMatcher.add_ignore_rule(test, "status_code", %{
+        "set_allowed_status_codes" => codes
+      })
+
+    case Test.update(test, %{ignored_diff_patterns: updated_rules},
+           actor: current_user,
+           tenant: tenant_id
+         ) do
+      {:ok, updated_test} ->
+        send(
+          self(),
+          {:tests_list_tab_notify, :success,
+           "#{Enum.join(codes, " and ")} are now treated as the same outcome for this mock"}
+        )
+
+        {:noreply, after_rule_change(socket, updated_test)}
+
+      {:error, error} ->
+        Logger.error("Failed to allow status codes #{inspect(codes)}: #{inspect(error)}")
+        send(self(), {:tests_list_tab_notify, :error, "Failed to allow those status codes"})
+        {:noreply, socket}
+    end
+  rescue
+    e ->
+      Logger.error("Exception in allow_status_codes: #{inspect(e)}")
+      send(self(), {:tests_list_tab_notify, :error, "An error occurred while allowing statuses"})
+      {:noreply, socket}
+  end
+
   # Predicate form so the staleness handlers keep their deny branch first
   # without a negated if-else condition.
   defp staleness_blocked?(context) do
@@ -4394,15 +4475,20 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   Falls back to the stored diff when the exchange has aged out of retention.
   """
-  def build_diff_view(candidate, test, actor, tenant_id) do
-    alias ReactiveProxy.Testing.ResponseDiffer
+  def build_diff_view(candidate, test, actor, tenant_id, tenant \\ nil) do
+    alias ReactiveProxy.Testing.{IgnoreRuleMatcher, ResponseDiffer}
+
+    # The same merged rules the checker and the sweeper use, so all three agree
+    # on what was compared - notably whether the statuses are close enough for
+    # the body and headers to mean anything.
+    rules = IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
 
     case Ash.get(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
            actor: actor,
            tenant: tenant_id
          ) do
       {:ok, exchange} ->
-        ResponseDiffer.generate_diff(test, exchange)
+        ResponseDiffer.generate_diff(test, exchange, rules)
 
       {:error, reason} ->
         Logger.warning(
@@ -4416,7 +4502,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           status_code_new: nil,
           response_diff: candidate.response_diff,
           headers_diff: candidate.headers_diff || %{},
-          diff_summary: candidate.diff_summary || %{}
+          diff_summary: candidate.diff_summary || %{},
+          skipped_comparison: nil
         }
     end
   end
@@ -4468,17 +4555,23 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
     socket
     |> assign(:diff_test, test)
-    |> assign(:diff_view, build_diff_view(candidate, test, current_user, tenant_id))
+    |> assign(
+      :diff_view,
+      build_diff_view(candidate, test, current_user, tenant_id, socket.assigns[:diff_tenant])
+    )
     |> assign(:diff_accepted?, socket.assigns.diff_accepted? or accepted?)
     |> recompute_ignored_headers()
     |> maybe_complete_review()
   end
 
-  # Rule toggles do not change the diff, only whether the rules cover it — so
-  # the section states re-derive on render and only resolution needs a nudge.
+  # A rule change can alter what was *compared*, not just what is covered:
+  # allowing two status codes reopens the body and headers that were held back
+  # while the statuses were an open question. So the diff is rebuilt rather
+  # than merely re-rendered.
   defp after_rule_change(socket, updated_test) do
     socket
     |> assign(:diff_test, updated_test)
+    |> rebuild_diff_view()
     |> recompute_ignored_headers()
     |> maybe_complete_review()
   end
@@ -4489,8 +4582,32 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp after_tenant_rule_change(socket, updated_tenant) do
     socket
     |> assign(:diff_tenant, updated_tenant)
+    |> rebuild_diff_view()
     |> recompute_ignored_headers()
     |> maybe_complete_review()
+  end
+
+  # The in-row ignore controls share these handlers, so the modal assigns are
+  # not always present.
+  defp rebuild_diff_view(socket) do
+    candidate = socket.assigns[:diff_candidate]
+    test = socket.assigns[:diff_test]
+
+    if candidate && test do
+      assign(
+        socket,
+        :diff_view,
+        build_diff_view(
+          candidate,
+          test,
+          socket.assigns.current_user,
+          socket.assigns.tenant_id,
+          socket.assigns[:diff_tenant]
+        )
+      )
+    else
+      socket
+    end
   end
 
   # -- Review queue --
@@ -4657,12 +4774,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   defp show_diff(socket, candidate, test, current_user, tenant_id) do
+    tenant = load_diff_tenant(tenant_id)
+
     socket
     |> assign(:show_diff_modal, true)
     |> assign(:diff_candidate, candidate)
     |> assign(:diff_test, test)
-    |> assign(:diff_tenant, load_diff_tenant(tenant_id))
-    |> assign(:diff_view, build_diff_view(candidate, test, current_user, tenant_id))
+    |> assign(:diff_tenant, tenant)
+    |> assign(:diff_view, build_diff_view(candidate, test, current_user, tenant_id, tenant))
     |> assign(:diff_accepted?, false)
     |> assign(:skipped_headers, MapSet.new())
     |> recompute_ignored_headers()
@@ -5225,6 +5344,81 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         send(self(), {:tests_list_tab_notify, :error, "Failed to resolve the update"})
         socket
     end
+  end
+
+  @doc """
+  The evidence line under a status finding.
+
+  Counts come off the candidate, where the staleness run recorded them over the
+  whole window; the modal must not recount from the sample it happens to hold.
+  Returns nil for anything that is not a status finding.
+  """
+  def status_evidence(candidate, diff_view) do
+    summary = (candidate && candidate.diff_summary) || %{}
+    observed = Map.get(summary, "observed") || %{}
+    examined = Map.get(summary, "examined")
+    window = Map.get(summary, "window_hours")
+    new_status = diff_view[:status_code_new]
+
+    count = Map.get(observed, to_string(new_status))
+
+    if Map.get(summary, "comparison") == "status_only" and is_integer(count) and
+         is_integer(examined) and examined > 0 do
+      "In the last #{window}h, #{count} of #{examined} matching exchanges returned " <>
+        "#{new_status}.#{other_observed_statuses(observed, summary, new_status)}"
+    end
+  end
+
+  defp other_observed_statuses(observed, summary, new_status) do
+    recorded = Map.get(summary, "recorded_status")
+
+    others =
+      observed
+      |> Enum.reject(fn {code, _n} -> code in [to_string(new_status), to_string(recorded)] end)
+      |> Enum.sort_by(fn {_code, n} -> n end, :desc)
+      |> Enum.map_join(", ", fn {code, n} -> "#{code} x#{n}" end)
+
+    if others == "", do: "", else: " Also seen: #{others}."
+  end
+
+  @doc false
+  # The set the "Allow" button would put in force: whatever the mock already
+  # allows, plus the recorded status and the one observed.
+  def allowed_status_codes(test, diff_view) do
+    existing =
+      get_in(test.ignored_diff_patterns || %{}, ["status_code", "allowed_status_codes"]) || []
+
+    [diff_view[:status_code_old] || test.status_code, diff_view[:status_code_new]]
+    |> Enum.concat(existing)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  @doc false
+  def allowed_status_codes_param(test, diff_view),
+    do: test |> allowed_status_codes(diff_view) |> Enum.join(",")
+
+  @doc false
+  def allowed_status_codes_label(test, diff_view) do
+    case allowed_status_codes(test, diff_view) do
+      [a, b] -> "#{a} and #{b}"
+      codes -> Enum.join(codes, ", ")
+    end
+  end
+
+  @doc false
+  # The exchange's content type, as recorded on the candidate's diff. Only the
+  # headers carry it once the body comparison has been skipped.
+  def exchange_content_type(diff_view) do
+    diff_view
+    |> Map.get(:headers_diff, %{})
+    |> Enum.find_value(fn {name, change} ->
+      if String.downcase(to_string(name)) == "content-type" do
+        Map.get(change, "new") || Map.get(change, :new) || Map.get(change, "value") ||
+          Map.get(change, :value)
+      end
+    end)
   end
 
   @doc false

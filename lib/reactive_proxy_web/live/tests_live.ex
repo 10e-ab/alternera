@@ -1881,6 +1881,21 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  # A rule change (or a staleness run) retired candidates the ignore rules now
+  # cover — refresh the row so the update badge and the review counts drop it.
+  def handle_info({:candidates_swept, test_id, _count}, socket) do
+    active_tab = socket.assigns.active_tab
+
+    if active_tab in @tests_list_tabs do
+      send_update(TestsListTab,
+        id: "tests-list-tab-#{active_tab}",
+        candidates_swept: %{test_id: test_id}
+      )
+    end
+
+    {:noreply, socket}
+  end
+
   def handle_info({:test_execution, test_id, _execution_result}, socket) do
     # The component manages the :tests stream, not the parent LiveView, so the
     # hit is queued here and handed over in a batch.

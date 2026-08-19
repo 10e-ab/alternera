@@ -154,6 +154,124 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
     end
   end
 
+  describe "status class and status findings" do
+    defp pending_candidates(tenant, test) do
+      import Ecto.Query
+
+      ReactiveProxy.Repo.all(
+        from(c in ReactiveProxy.Testing.TestUpdateCandidate,
+          where:
+            c.test_id == ^test.id and c.tenant_id == ^tenant.id and
+              is_nil(c.applied_at) and is_nil(c.dismissed_at)
+        )
+      )
+    end
+
+    defp check(tenant, test) do
+      TestStalenessChecker.perform(%Oban.Job{
+        args: %{"tenant_id" => tenant.id, "test_id" => test.id}
+      })
+    end
+
+    test "an exchange in another status class is never an update source", %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{status_code: 200})
+
+      # Same request, but it failed. Adopting its body would paste an incident
+      # into the mock; more often it is simply a different request entirely.
+      create_exchange(tenant, %{
+        status_code: 500,
+        response_text_body: ~s({"error":"boom"}),
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{candidates_created: 0}} = check(tenant, mock)
+      assert pending_candidates(tenant, mock) == []
+    end
+
+    test "a same-class difference raises one status finding, not a body candidate",
+         %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{status_code: 200})
+
+      # A body change too - it must NOT be offered while the status question
+      # is open, because a 201 payload may be a different shape entirely.
+      create_exchange(tenant, %{
+        status_code: 201,
+        response_text_body: ~s({"name":"Bob","created":true}),
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{candidates_created: 1}} = check(tenant, mock)
+
+      assert [candidate] = pending_candidates(tenant, mock)
+      assert candidate.status_code_changed
+      assert candidate.response_diff == nil
+      assert candidate.headers_diff == %{}
+      assert candidate.diff_summary["comparison"] == "status_only"
+      assert candidate.diff_summary["recorded_status"] == 200
+      assert candidate.diff_summary["observed"]["201"] >= 1
+      assert candidate.diff_summary["examined"] >= 1
+    end
+
+    test "the finding is raised once per test and its counts stay current",
+         %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{status_code: 200})
+
+      create_exchange(tenant, %{status_code: 201, requested_at: DateTime.utc_now()})
+
+      assert {:ok, %{candidates_created: 1}} = check(tenant, mock)
+      assert [first] = pending_candidates(tenant, mock)
+
+      create_exchange(tenant, %{status_code: 201, requested_at: DateTime.utc_now()})
+
+      # A second run must refresh the evidence rather than stack a second
+      # finding - the operator still has exactly one decision to make.
+      assert {:ok, %{candidates_created: 0}} = check(tenant, mock)
+      assert [refreshed] = pending_candidates(tenant, mock)
+      assert refreshed.id == first.id
+      assert refreshed.diff_summary["observed"]["201"] > first.diff_summary["observed"]["201"]
+    end
+
+    test "allowing both statuses lets the body through", %{tenant: tenant} do
+      mock =
+        create_mock_test(tenant, %{
+          status_code: 200,
+          ignored_diff_patterns: %{"status_code" => %{"allowed_status_codes" => [200, 201]}}
+        })
+
+      create_exchange(tenant, %{
+        status_code: 201,
+        response_text_body: ~s({"name":"Bob"}),
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{candidates_created: 1}} = check(tenant, mock)
+
+      assert [candidate] = pending_candidates(tenant, mock)
+      assert candidate.diff_summary["comparison"] != "status_only"
+      assert candidate.response_diff =~ "Bob"
+    end
+
+    test "a content-type change is surfaced without diffing the bodies",
+         %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{status_code: 200})
+
+      create_exchange(tenant, %{
+        response_text_body: "<html>Blocked by WAF</html>",
+        response_content_type: "text/html",
+        response_headers: %{"content-type" => "text/html"},
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{candidates_created: 1}} = check(tenant, mock)
+
+      assert [candidate] = pending_candidates(tenant, mock)
+      assert candidate.response_diff == nil
+      assert candidate.diff_summary["comparison"] == "body_not_compared"
+      # The change itself stays visible in the headers.
+      assert candidate.headers_diff["content-type"]
+    end
+  end
+
   describe "staleness detection with candidates" do
     test "creates update candidate when exchange has different response", %{tenant: tenant} do
       mock =

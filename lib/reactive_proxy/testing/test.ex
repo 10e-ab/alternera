@@ -241,6 +241,10 @@ defmodule ReactiveProxy.Testing.Test do
         end
       end
 
+      # A rule written during review must retire the candidates it already
+      # covers, not leave them pending for someone to open and watch resolve.
+      change {ReactiveProxy.Testing.Changes.SweepCoveredCandidates, scope: :test}
+
       # Invalidate test matcher caches after update (after_transaction to avoid
       # race where a concurrent reader repopulates the cache before the commit)
       change after_transaction(fn

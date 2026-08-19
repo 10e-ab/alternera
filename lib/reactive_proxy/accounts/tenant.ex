@@ -325,6 +325,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
       # A partition_interval change is deferred while old-interval partitions
       # still cover future dates — warn on every write path, not just the UI
       change ReactiveProxy.Accounts.Changes.WarnPendingIntervalTransition
+
+      # Tenant-wide ignore rules can cover candidates of any test — retire them
+      # instead of leaving each one to resolve itself when opened
+      change {ReactiveProxy.Testing.Changes.SweepCoveredCandidates, scope: :tenant}
     end
 
     # Focused update actions for specific concerns
@@ -398,6 +402,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
       accept @testing_fields
       require_atomic? false
       description "Update testing and auto-mock settings"
+
+      change {ReactiveProxy.Testing.Changes.SweepCoveredCandidates, scope: :tenant}
     end
 
     update :update_reverse_proxy do

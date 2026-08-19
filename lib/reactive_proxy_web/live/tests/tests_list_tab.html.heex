@@ -1506,21 +1506,31 @@
               states.status == :changed && "bg-yellow-50 dark:bg-yellow-900/20"
             ]}>
               <h4 class="font-semibold text-yellow-800 dark:text-yellow-200 mb-2 flex items-center gap-2">
-                Status Code Changed <.section_badge state={states.status} />
+                Status Code Differs <.section_badge state={states.status} />
               </h4>
               <div class={[
                 "flex items-center gap-4 text-sm",
                 states.status == :ignored && "opacity-50"
               ]}>
                 <span class="text-red-600">
-                  Old: {@diff_view[:status_code_old] || @diff_test.status_code}
+                  This mock records: {@diff_view[:status_code_old] || @diff_test.status_code}
                 </span>
                 <.icon name="hero-arrow-right" class="w-4 h-4 text-gray-400" />
                 <span class="text-green-600">
-                  New: {@diff_view[:status_code_new] || "Unknown"}
+                  Observed: {@diff_view[:status_code_new] || "Unknown"}
                 </span>
               </div>
-              <div class="mt-3 flex gap-2">
+              <%!-- The evidence behind the finding, counted over the whole
+                   staleness window rather than the handful of exchanges this
+                   candidate was sampled from. One stray 201 and an endpoint
+                   that has actually moved need different answers. --%>
+              <p
+                :if={status_evidence(@diff_candidate, @diff_view)}
+                class="mt-2 text-xs text-gray-600 dark:text-gray-300"
+              >
+                {status_evidence(@diff_candidate, @diff_view)}
+              </p>
+              <div class="mt-3 flex flex-wrap gap-2">
                 <%= if @diff_view[:status_code_new] do %>
                   <button
                     type="button"
@@ -1530,7 +1540,17 @@
                     phx-value-status-code={@diff_view[:status_code_new]}
                     class="px-3 py-1.5 text-xs bg-green-600 text-white rounded hover:bg-green-700"
                   >
-                    Accept new status: {@diff_view[:status_code_new]}
+                    Change this mock to {@diff_view[:status_code_new]}
+                  </button>
+                  <button
+                    type="button"
+                    phx-click="allow_status_codes"
+                    phx-target={@myself}
+                    phx-value-test-id={@diff_test.id}
+                    phx-value-status-codes={allowed_status_codes_param(@diff_test, @diff_view)}
+                    class="px-3 py-1.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
+                  >
+                    Allow {allowed_status_codes_label(@diff_test, @diff_view)}
                   </button>
                 <% end %>
                 <button
@@ -1540,9 +1560,30 @@
                   phx-value-test-id={@diff_test.id}
                   class="px-3 py-1.5 text-xs bg-gray-600 text-white rounded hover:bg-gray-700"
                 >
-                  Ignore Changes
+                  Ignore all status changes
                 </button>
               </div>
+              <dl class="mt-3 text-xs text-gray-600 dark:text-gray-400 space-y-0.5">
+                <div class="flex gap-2">
+                  <dt class="font-medium shrink-0">Change this mock</dt>
+                  <dd>— the endpoint has moved; serve the new status from now on.</dd>
+                </div>
+                <div class="flex gap-2">
+                  <dt class="font-medium shrink-0">Allow</dt>
+                  <dd>
+                    — both are the same outcome. This mock keeps serving the status it records;
+                    their responses are compared as one from now on. Only if the two carry the
+                    same kind of body — otherwise the other status's payload can be offered as an
+                    update to this mock.
+                  </dd>
+                </div>
+              </dl>
+              <p
+                :if={@diff_view[:skipped_comparison] == :status_mismatch}
+                class="mt-3 text-xs italic text-gray-600 dark:text-gray-400"
+              >
+                Body and headers are not compared while the statuses differ.
+              </p>
             </div>
           <% end %>
 
@@ -1748,6 +1789,23 @@
             </div>
           <% end %>
 
+          <%!-- Body not compared. Rendered outside the body section because
+               there is no diff to hang it on: saying nothing here would read as
+               "the body is unchanged", which is the opposite of the truth. --%>
+          <div
+            :if={@diff_view[:skipped_comparison] == :content_type_mismatch}
+            class="p-4 rounded-lg bg-gray-100 dark:bg-gray-800/60"
+          >
+            <h4 class="font-semibold text-gray-700 dark:text-gray-200 mb-1">Body Not Compared</h4>
+            <p class="text-sm text-gray-600 dark:text-gray-300">
+              The content type changed from
+              <span class="font-mono">{@diff_test.response_content_type || "unknown"}</span>
+              to <span class="font-mono">{exchange_content_type(@diff_view) || "unknown"}</span>
+              — diffing the two bodies would say nothing useful. The change itself is in the
+              headers above.
+            </p>
+          </div>
+
           <%!-- Body Changes --%>
           <%= if states.body != :none do %>
             <% body_rules = get_in(@diff_test.ignored_diff_patterns || %{}, ["body"]) || %{} %>
@@ -1920,6 +1978,10 @@
       <%!-- Candidate-scoped actions only; the per-section Accept buttons live
            beside their sections and never close this modal. Both disappear once
            the candidate is resolved. --%>
+      <%!-- "Accept all changes" is deliberately absent whenever part of the
+           response was not compared: it copies the whole exchange onto the
+           mock, which would write back exactly the body the modal just refused
+           to look at. The per-section buttons still apply what was reviewed. --%>
       <%= if @diff_candidate && @diff_test && @diff_view &&
                is_nil(@diff_candidate.applied_at) && is_nil(@diff_candidate.dismissed_at) &&
                not diff_resolved?(diff_section_states(@diff_view, @diff_test, @diff_tenant)) do %>
@@ -1934,6 +1996,7 @@
           Dismiss
         </button>
         <button
+          :if={is_nil(@diff_view[:skipped_comparison])}
           type="button"
           phx-click="apply_update"
           phx-target={@myself}

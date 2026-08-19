@@ -1249,13 +1249,18 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
         })
         |> Ash.create!(authorize?: false, tenant: tenant.id)
 
+      # The exchange came back 201 where the mock records 200. Body and headers
+      # are only comparable once the operator has declared the two statuses the
+      # same outcome, so these per-section tests start from that answer already
+      # given - the un-answered case is covered by its own test below.
       test_record =
         create_test_record(tenant, %{
           update_available: true,
           status_code: 200,
           response_text_body: ~s({"name":"Alice"}),
           response_content_type: "application/json",
-          response_headers: %{"content-type" => "application/json"}
+          response_headers: %{"content-type" => "application/json"},
+          ignored_diff_patterns: %{"status_code" => %{"allowed_status_codes" => [200, 201]}}
         })
 
       candidate =
@@ -1310,7 +1315,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       # Modal is still open with the untouched sections showing.
       assert html =~ "Review Changes"
       assert html =~ "Headers Changed"
-      assert html =~ "Status Code Changed"
+      assert html =~ "Status Code Differs"
       # The body was taken, so it no longer reports a change.
       refute html =~ "Body Changed"
 
@@ -1358,6 +1363,122 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert is_nil(candidate.dismissed_at)
 
       assert render(view) =~ "Nothing left to review"
+    end
+
+    test "an unanswered status difference shows the finding alone, with no accept-all", %{
+      conn: conn,
+      tenant: tenant,
+      candidate: candidate
+    } do
+      # Same fixture without the operator's answer: the statuses are still an
+      # open question, so nothing below them has been compared.
+      plain =
+        create_test_record(tenant, %{
+          update_available: true,
+          status_code: 200,
+          response_text_body: ~s({"name":"Alice"}),
+          response_content_type: "application/json",
+          response_headers: %{"content-type" => "application/json"}
+        })
+
+      moved =
+        TestUpdateCandidate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            test_id: plain.id,
+            exchange_id: candidate.exchange_id,
+            similarity_score: 0.95,
+            diff_summary: %{
+              "comparison" => "status_only",
+              "recorded_status" => 200,
+              "observed" => %{"200" => 46, "201" => 14},
+              "examined" => 60,
+              "window_hours" => 24
+            },
+            response_diff: nil,
+            headers_diff: %{},
+            status_code_changed: true,
+            detected_at: DateTime.utc_now()
+          },
+          authorize?: false
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      view = open_diff_modal(conn, plain, moved)
+      html = render(view)
+
+      assert html =~ "Status Code Differs"
+      assert html =~ "14 of 60 matching exchanges returned 201"
+      assert html =~ "Body and headers are not compared while the statuses differ"
+
+      # Nothing was compared below the status, so nothing below it is offered.
+      refute html =~ "Body Changed"
+      refute html =~ "Headers Changed"
+
+      # And the button that copies the whole exchange onto the mock is gone -
+      # it would write back exactly the body the modal refused to look at.
+      refute html =~ ~s(phx-click="apply_update")
+
+      # The two answers are both on offer.
+      assert html =~ ~s(phx-click="apply_status_code")
+      assert html =~ ~s(phx-click="allow_status_codes")
+    end
+
+    test "allowing both statuses records the rule and reopens comparison", %{
+      conn: conn,
+      tenant: tenant,
+      test_record: test_record,
+      candidate: candidate
+    } do
+      plain =
+        create_test_record(tenant, %{
+          update_available: true,
+          status_code: 200,
+          response_text_body: ~s({"name":"Alice"}),
+          response_content_type: "application/json",
+          response_headers: %{"content-type" => "application/json"}
+        })
+
+      moved =
+        TestUpdateCandidate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            test_id: plain.id,
+            exchange_id: candidate.exchange_id,
+            similarity_score: 0.95,
+            diff_summary: %{"comparison" => "status_only"},
+            headers_diff: %{},
+            status_code_changed: true,
+            detected_at: DateTime.utc_now()
+          },
+          authorize?: false
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      view = open_diff_modal(conn, plain, moved)
+
+      view |> element(~s(button[phx-click="allow_status_codes"])) |> render_click()
+
+      reloaded = Ash.get!(Test, plain.id, authorize?: false, tenant: tenant.id)
+
+      assert get_in(reloaded.ignored_diff_patterns, ["status_code", "allowed_status_codes"]) ==
+               [200, 201]
+
+      # The mock still serves what it records - allowing is a comparison
+      # decision, not a response change.
+      assert reloaded.status_code == 200
+
+      # With the question answered, the body is compared again.
+      html = render(view)
+      assert html =~ "Body Changed"
+      refute html =~ "Body and headers are not compared while the statuses differ"
+
+      # Unused in this test but kept explicit: the shared fixture is untouched.
+      assert test_record.status_code == 200
     end
 
     test "a candidate resolved only by ignore rules is dismissed with a reason", %{

@@ -77,7 +77,10 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
   alias ReactiveProxy.Accounts.Tenant
 
+  alias ReactiveProxy.Testing.ResponseComparability, as: Comparability
+
   alias ReactiveProxy.Testing.{
+    CandidateSweeper,
     IgnoreRuleMatcher,
     ResponseDiffer,
     SimilarityMatcher,
@@ -390,6 +393,11 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   defp process_test(test, tenant_id, tenant) do
     settings = effective_staleness_settings(tenant)
 
+    # Retire whatever the rules already cover before counting: a candidate a
+    # rule has since answered must not occupy a pending slot, keep the update
+    # badge lit, or block this run against `max_pending`.
+    CandidateSweeper.sweep_test(test, tenant_id, tenant)
+
     # Skip if we already have enough pending candidates for this test
     pending_count = count_pending_candidates(test.id, tenant_id)
 
@@ -414,9 +422,15 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     remaining_slots = settings.max_pending - pending_count
     fetch_limit = min(settings.sample_size, remaining_slots)
 
+    rules = IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
+
     # Find similar exchanges (randomly sampled across the window by the matcher)
-    similar_exchanges =
-      SimilarityMatcher.find_similar_exchanges(test,
+    # plus the status histogram behind them. Exchanges outside the test's own
+    # status class are already gone: a 500 answering a request this mock
+    # records as a 200 is an incident or a mismatched request, never a newer
+    # version of the response.
+    analysis =
+      SimilarityMatcher.analyze(test,
         tenant_id: tenant_id,
         threshold: settings.threshold,
         limit: fetch_limit,
@@ -426,6 +440,16 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     # Update last_staleness_check_at timestamp
     update_check_timestamp(test)
 
+    # The status question comes first and stands on its own. Until it is
+    # answered, the exchanges carrying the other status contribute no body or
+    # header candidates - see `ResponseComparability`.
+    status_findings = record_status_finding(test, tenant_id, rules, analysis, settings)
+
+    similar_exchanges =
+      Enum.filter(analysis.matches, fn %{exchange: exchange} ->
+        Comparability.statuses_comparable?(test.status_code, exchange.status_code, rules)
+      end)
+
     if similar_exchanges != [] do
       Logger.debug("Found #{length(similar_exchanges)} similar exchanges for test #{test.id}")
 
@@ -433,10 +457,10 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
       # fetch_limit, so this can never exceed the pending-candidate cap)
       results =
         Enum.map(similar_exchanges, fn %{exchange: exchange, score: score} ->
-          create_update_candidate(test, exchange, score, tenant_id, tenant)
+          create_update_candidate(test, exchange, score, tenant_id, tenant, rules)
         end)
 
-      candidates_created = Enum.count(results, &match?({:ok, _}, &1))
+      candidates_created = Enum.count(results, &match?({:ok, _}, &1)) + status_findings
 
       refresh_update_available(test, tenant_id)
 
@@ -444,8 +468,136 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     else
       refresh_update_available(test, tenant_id)
 
-      {:ok, 0}
+      {:ok, status_findings}
     end
+  end
+
+  # The status question, raised once per test rather than once per exchange.
+  #
+  # A mock records one status. When matching traffic in the same class comes
+  # back with a different one, the operator has a single decision to make - has
+  # the endpoint moved, or are both outcomes the same thing? - and the counts
+  # are the evidence for it. Answering it is what unlocks body and header
+  # comparison for those exchanges.
+  #
+  # Returns the number of NEW findings (0 or 1) so a refresh of an existing
+  # one does not inflate the run's "candidates created".
+  defp record_status_finding(test, tenant_id, rules, analysis, settings) do
+    case drifted_statuses(test, rules, analysis) do
+      [] ->
+        0
+
+      drifted ->
+        store_status_finding(test, tenant_id, drifted, analysis, settings)
+    end
+  end
+
+  # Statuses worth asking about: same class as the test (other classes were
+  # dropped as sources entirely), different from what the test records, and not
+  # already declared equivalent by the test's or tenant's rules.
+  defp drifted_statuses(test, rules, analysis) do
+    analysis.status_counts
+    |> Enum.filter(fn {status, _count} ->
+      status != test.status_code and
+        Comparability.sourceable?(test.status_code, status) and
+        not Comparability.statuses_comparable?(test.status_code, status, rules)
+    end)
+    |> Enum.sort_by(fn {_status, count} -> count end, :desc)
+  end
+
+  defp store_status_finding(test, tenant_id, drifted, analysis, settings) do
+    {dominant, _count} = hd(drifted)
+    summary = status_finding_summary(test, analysis, settings)
+
+    case pending_status_finding(test.id, tenant_id) do
+      nil ->
+        create_status_finding(test, tenant_id, dominant, analysis, summary)
+
+      existing ->
+        refresh_status_finding(existing, tenant_id, summary)
+        0
+    end
+  end
+
+  defp status_finding_summary(test, analysis, settings) do
+    %{
+      "comparison" => "status_only",
+      "recorded_status" => test.status_code,
+      "observed" => Map.new(analysis.status_counts, fn {code, n} -> {to_string(code), n} end),
+      "examined" => analysis.examined,
+      "window_hours" => settings.window_hours
+    }
+  end
+
+  defp create_status_finding(test, tenant_id, dominant, analysis, summary) do
+    case Map.get(analysis.status_examples, dominant) do
+      nil ->
+        0
+
+      exchange ->
+        params = %{
+          tenant_id: tenant_id,
+          test_id: test.id,
+          exchange_id: exchange.id,
+          similarity_score: 1.0,
+          diff_summary: summary,
+          response_diff: nil,
+          headers_diff: %{},
+          status_code_changed: true,
+          detected_at: DateTime.utc_now()
+        }
+
+        case TestUpdateCandidate.create(params, tenant: tenant_id) do
+          {:ok, _} ->
+            Logger.info(
+              "Recorded status finding for test #{test.id}: records #{test.status_code}, " <>
+                "observed #{inspect(analysis.status_counts)}"
+            )
+
+            1
+
+          {:error, error} ->
+            Logger.error("Failed to record status finding for test #{test.id}: #{inspect(error)}")
+            0
+        end
+    end
+  end
+
+  # The evidence grows between runs, so the counts on the open finding are kept
+  # current rather than frozen at first detection - "1 of 60" and "55 of 60" ask
+  # for very different answers.
+  defp refresh_status_finding(candidate, tenant_id, summary) do
+    if candidate.diff_summary == summary do
+      :ok
+    else
+      case TestUpdateCandidate.update(candidate, %{diff_summary: summary},
+             tenant: tenant_id,
+             authorize?: false
+           ) do
+        {:ok, _} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error("Failed to refresh status finding #{candidate.id}: #{inspect(error)}")
+
+          :error
+      end
+    end
+  end
+
+  defp pending_status_finding(test_id, tenant_id) do
+    import Ecto.Query
+
+    ReactiveProxy.Repo.one(
+      from(c in ReactiveProxy.Testing.TestUpdateCandidate,
+        where:
+          c.test_id == ^test_id and c.tenant_id == ^tenant_id and
+            is_nil(c.applied_at) and is_nil(c.dismissed_at) and
+            fragment("? ->> 'comparison' = 'status_only'", c.diff_summary),
+        order_by: [desc: c.detected_at],
+        limit: 1
+      )
+    )
   end
 
   # Decide the flag from a FRESH count, never from the `pending_count` captured
@@ -458,7 +610,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     mark_update_available(test, count_pending_candidates(test.id, tenant_id) > 0)
   end
 
-  defp create_update_candidate(test, exchange, similarity_score, tenant_id, tenant) do
+  defp create_update_candidate(test, exchange, similarity_score, tenant_id, tenant, rules) do
     if candidate_exists?(test.id, exchange.id, tenant_id) do
       Logger.debug(
         "Skipping update candidate for test #{test.id}, exchange #{exchange.id} - candidate already exists"
@@ -466,7 +618,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
       {:skipped, :already_exists}
     else
-      diff_result = ResponseDiffer.generate_diff(test, exchange)
+      diff_result = ResponseDiffer.generate_diff(test, exchange, rules)
 
       evaluate_and_store_candidate(
         test,
@@ -495,7 +647,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
          tenant
        ) do
     cond do
-      not diff_has_changes?(diff_result) ->
+      not ResponseDiffer.has_changes?(diff_result) ->
         Logger.debug(
           "Skipping update candidate for test #{test.id}, exchange #{exchange.id} - no actual changes detected"
         )
@@ -532,19 +684,6 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
           tenant: tenant_id
         )
     end
-  end
-
-  defp diff_has_changes?(diff_result) do
-    has_body =
-      diff_result.response_diff != nil and
-        diff_result.response_diff != "" and
-        (String.contains?(diff_result.response_diff, ["\n+ ", "\n- "]) or
-           String.starts_with?(diff_result.response_diff, ["+ ", "- "]))
-
-    has_headers = diff_result.headers_diff != nil and diff_result.headers_diff != %{}
-    has_status = diff_result.status_code_changed == true
-
-    has_body or has_headers or has_status
   end
 
   # Check if a candidate already exists for this test+exchange pair

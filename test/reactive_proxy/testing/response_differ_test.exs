@@ -580,7 +580,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       assert is_binary(result.response_diff)
     end
 
-    test "handles mixed content types (text vs JSON)" do
+    test "does not diff mixed content types (text vs JSON)" do
       test = build_test(%{response_text_body: "plain text", response_content_type: "text/plain"})
 
       exchange =
@@ -589,9 +589,12 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "application/json"
         })
 
-      # text? returns true for text/plain, so text diff is used
+      # Diffing plain text against JSON says nothing: this is a WAF page or a
+      # login redirect, not a newer version of the recorded body. The change is
+      # reported through the headers instead - see `ResponseComparability`.
       result = ResponseDiffer.generate_diff(test, exchange)
-      assert is_binary(result.response_diff)
+      assert result.response_diff == nil
+      assert result.skipped_comparison == :content_type_mismatch
     end
 
     test "handles HTML content type as text" do

@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
   require Logger
 
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Testing.ResponseComparability, as: Comparability
 
   # Ceiling on the line-by-line diff. Above this the bodies are summarised
   # rather than diffed - see `too_large_to_diff?/2`.
@@ -58,6 +59,14 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
   - `response_diff`: text diff of response bodies
   - `headers_diff`: map of header changes
   - `diff_summary`: high-level summary of changes
+  - `skipped_comparison`: `nil`, or why body/headers were not compared
+
+  `rules` are the merged test + tenant ignore rules
+  (`IgnoreRuleMatcher.merge_ignore_rules/2`). They decide whether two different
+  status codes count as the same outcome; without them only an exact status
+  match allows the body and headers to be compared. Every caller — the
+  staleness checker, the candidate sweeper and the review modal — passes the
+  same rules, so all three agree on what was compared.
 
   ## Example
 
@@ -73,15 +82,84 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
         diff_summary: %{fields_added: 1, fields_changed: 2, fields_removed: 0}
       }
   """
-  def generate_diff(test, exchange) do
-    %{
+  def generate_diff(test, exchange, rules \\ %{}) do
+    base = %{
       status_code_changed: test.status_code != exchange.status_code,
       status_code_old: test.status_code,
-      status_code_new: exchange.status_code,
-      response_diff: diff_responses(test, exchange),
-      headers_diff: diff_headers(test.response_headers, exchange.response_headers),
-      diff_summary: generate_summary(test, exchange)
+      status_code_new: exchange.status_code
     }
+
+    cond do
+      # The statuses are still an open question for the operator, so nothing
+      # below them is compared yet — a 201 payload may be a different shape,
+      # and offering it as an update to a 200 mock mixes two response shapes
+      # into one mock. See `ResponseComparability`.
+      not Comparability.statuses_comparable?(test.status_code, exchange.status_code, rules) ->
+        Map.merge(base, %{
+          response_diff: nil,
+          headers_diff: %{},
+          diff_summary: %{"comparison" => "status_only"},
+          skipped_comparison: :status_mismatch
+        })
+
+      # JSON against an HTML block page says nothing. Headers still compare —
+      # `content-type` is not volatile, so the change itself stays visible.
+      not Comparability.bodies_comparable?(
+        test.response_content_type,
+        exchange.response_content_type
+      ) ->
+        Map.merge(base, %{
+          response_diff: nil,
+          headers_diff: diff_headers(test.response_headers, exchange.response_headers),
+          # A constant summary on purpose: every exchange whose content type has
+          # moved tells the same story, so `identical_diff_exists?` collapses
+          # them into one candidate instead of one per sampled exchange.
+          diff_summary: %{"comparison" => "body_not_compared"},
+          skipped_comparison: :content_type_mismatch
+        })
+
+      true ->
+        Map.merge(base, %{
+          response_diff: diff_responses(test, exchange),
+          headers_diff: diff_headers(test.response_headers, exchange.response_headers),
+          diff_summary: generate_summary(test, exchange),
+          skipped_comparison: nil
+        })
+    end
+  end
+
+  @doc """
+  Why a section of a diff was not compared, in words fit for the review modal.
+  """
+  @spec skip_reason(map()) :: binary() | nil
+  def skip_reason(%{skipped_comparison: :status_mismatch}),
+    do: "the status codes differ"
+
+  def skip_reason(%{skipped_comparison: :content_type_mismatch}),
+    do: "the content type changed"
+
+  def skip_reason(_diff_result), do: nil
+
+  @doc """
+  Whether a diff result carries anything reviewable at all.
+
+  A diff with no body, header or status change needs no decision from anyone,
+  so callers use this before offering it as an update candidate (see
+  `ReactiveProxy.Workers.TestStalenessChecker` and
+  `ReactiveProxy.Testing.CandidateSweeper`).
+  """
+  @spec has_changes?(map()) :: boolean()
+  def has_changes?(diff_result) do
+    body = Map.get(diff_result, :response_diff)
+    headers = Map.get(diff_result, :headers_diff)
+
+    body_changed? =
+      is_binary(body) and
+        (String.contains?(body, ["\n+ ", "\n- "]) or String.starts_with?(body, ["+ ", "- "]))
+
+    headers_changed? = headers not in [nil, %{}]
+
+    body_changed? or headers_changed? or Map.get(diff_result, :status_code_changed) == true
   end
 
   @doc """

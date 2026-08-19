@@ -49,6 +49,8 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   require Ash.Query
   import Ash.Expr
 
+  alias ReactiveProxy.Testing.ResponseComparability, as: Comparability
+
   @default_threshold 0.7
   @default_limit 100
   # Max rows fetched per check when a URL narrows the pool DB-side. The final
@@ -107,6 +109,25 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
       ]
   """
   def find_similar_exchanges(test, opts \\ []) do
+    analyze(test, opts).matches
+  end
+
+  @doc """
+  The same search, plus the evidence needed to talk about status drift.
+
+  Returns:
+
+    * `:matches` - scored exchanges that may serve as update sources, i.e. only
+      those in the test's own status class (see
+      `ReactiveProxy.Testing.ResponseComparability`), sampled down to `:limit`.
+    * `:status_counts` - how many matching exchanges came back with each status
+      code, across *all* classes. This is the honest denominator for "this mock
+      records 200, but 14 of 60 matching exchanges returned 201"; it must not be
+      derived from `:matches`, which is a small random sample.
+    * `:status_examples` - one representative (newest) exchange per status code.
+    * `:examined` - how many exchanges scored above the threshold in total.
+  """
+  def analyze(test, opts \\ []) do
     tenant_id = Keyword.fetch!(opts, :tenant_id)
     threshold = Keyword.get(opts, :threshold, @default_threshold)
     limit = Keyword.get(opts, :limit, @default_limit)
@@ -138,7 +159,7 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
 
       {:error, error} ->
         Logger.error("Failed to query exchanges for similarity: #{inspect(error)}")
-        []
+        %{matches: [], status_counts: %{}, status_examples: %{}, examined: 0}
     end
   end
 
@@ -278,9 +299,46 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
 
     log_top_scores_if_empty(above_threshold, scored_exchanges, exchanges)
 
-    above_threshold
-    |> sample_with_recency_bias(limit)
-    |> Enum.sort_by(fn %{score: score} -> score end, :desc)
+    # The status histogram is taken BEFORE the class gate and before sampling:
+    # it is the evidence for the status finding, so it has to see every status
+    # this request came back with, not just the usable ones.
+    status_counts = Enum.frequencies_by(above_threshold, fn %{exchange: e} -> e.status_code end)
+
+    # One representative (newest) exchange per status, so a caller that wants to
+    # raise a finding about a status has something concrete to point at even
+    # when the sample below never happened to draw one.
+    status_examples =
+      above_threshold
+      |> Enum.sort_by(fn %{exchange: e} -> e.created_at end, {:desc, DateTime})
+      |> Enum.reduce(%{}, fn %{exchange: e}, acc ->
+        Map.put_new(acc, e.status_code, e)
+      end)
+
+    sourceable =
+      Enum.filter(above_threshold, fn %{exchange: exchange} ->
+        Comparability.sourceable?(test.status_code, exchange.status_code)
+      end)
+
+    dropped = length(above_threshold) - length(sourceable)
+
+    if dropped > 0 do
+      Logger.info(
+        "[SimilarityMatcher] Dropped #{dropped} exchange(s) outside the test's status class " <>
+          "(test status #{inspect(test.status_code)})"
+      )
+    end
+
+    matches =
+      sourceable
+      |> sample_with_recency_bias(limit)
+      |> Enum.sort_by(fn %{score: score} -> score end, :desc)
+
+    %{
+      matches: matches,
+      status_counts: status_counts,
+      status_examples: status_examples,
+      examined: length(above_threshold)
+    }
   end
 
   # Random sample across the whole window instead of taking the newest matches,
