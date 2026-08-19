@@ -68,17 +68,14 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
   end
 
   describe "perform/1 - tenant dispatch" do
-    test "queues individual jobs for each tenant when no tenant_id given" do
-      job = %Oban.Job{args: %{}}
+    # The rescue this test used to carry hid a real defect for a long time: the
+    # fan-out named an Oban instance (`ReactiveProxy.Oban`) that is not
+    # registered - the supervisor uses Oban's default name - so every scheduled
+    # scan raised here instead of enqueueing anything.
+    test "queues individual jobs for each tenant when no tenant_id given", %{tenant: tenant} do
+      _mock = create_mock_test(tenant)
 
-      # This may fail with Oban not running or licensing disabled in test
-      # Just verify it doesn't crash with an unhandled exception
-      try do
-        result = TestStalenessChecker.perform(job)
-        assert result == :ok or match?({:error, _}, result)
-      rescue
-        RuntimeError -> :ok
-      end
+      assert :ok = TestStalenessChecker.perform(%Oban.Job{args: %{}})
     end
   end
 

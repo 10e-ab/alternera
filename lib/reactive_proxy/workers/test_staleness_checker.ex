@@ -67,10 +67,15 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   # silently swallows subsequent cron inserts (the old 23h period reduced the
   # nominal 4x/day schedule to ~once a day). 55 minutes still dedupes
   # duplicate inserts and same-tick pile-ups without eating the next tick.
+  #
+  # A bare `:period` integer is SECONDS, so `:timer.minutes(55)` was a 38-DAY
+  # window in disguise and swallowed every cron insert after the first — this
+  # scan last ran on the day the schedule was deployed. The unit tuple below
+  # cannot be misread.
   use Oban.Worker,
     queue: :maintenance,
     max_attempts: 3,
-    unique: [period: :timer.minutes(55)]
+    unique: [period: {55, :minutes}]
 
   require Logger
   require Ash.Query
@@ -205,20 +210,29 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
       {:ok, tenants} ->
         jobs = Enum.map(tenants, fn tenant -> __MODULE__.new(%{tenant_id: tenant.id}) end)
 
-        case Oban.insert_all(ReactiveProxy.Oban, jobs) do
-          {count, _} ->
-            Logger.info("Queued #{count} mock staleness check jobs")
-            :ok
-
-          error ->
-            Logger.error("Failed to queue staleness check jobs: #{inspect(error)}")
-            {:error, :failed_to_queue}
-        end
+        # Two defects lived here. The instance is supervised under Oban's
+        # default name (config/config.exs sets no `:name`), so naming
+        # `ReactiveProxy.Oban` raised instead of enqueuing; and `insert_all/1`
+        # returns a LIST of jobs, not Ecto's `{count, rows}`, so even the
+        # success path fell through to the error branch. Neither surfaced,
+        # because the uniqueness bug above meant this was never reached.
+        insert_all_tenant_jobs(jobs)
 
       {:error, error} ->
         Logger.error("Failed to list tenants: #{inspect(error)}")
         {:error, error}
     end
+  end
+
+  defp insert_all_tenant_jobs(jobs) do
+    inserted = Oban.insert_all(jobs)
+    Logger.info("Queued #{length(inserted)} mock staleness check jobs")
+    :ok
+  rescue
+    error ->
+      Logger.error("Failed to queue staleness check jobs: #{Exception.message(error)}")
+
+      {:error, :failed_to_queue}
   end
 
   # Private functions

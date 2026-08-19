@@ -16,10 +16,14 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   - Batched deletion prevents memory issues with large datasets
   """
 
+  # Must stay under this worker's hourly cron tick, or the completed run
+  # swallows the next insert. A bare integer here is SECONDS, so the previous
+  # `:timer.minutes(50)` was a 35-day window that stopped the schedule after
+  # its first run.
   use Oban.Worker,
     queue: :maintenance,
     max_attempts: 3,
-    unique: [period: :timer.minutes(50)]
+    unique: [period: {50, :minutes}]
 
   require Logger
   require Ash.Query
