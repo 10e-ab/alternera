@@ -1,4 +1,4 @@
-<div>
+<div id={@id}>
   <%!-- Filter Panel (collapsible) --%>
   <.reactive_filter_panel
     id={"tests-filter-form-#{if is_list(@test_type), do: Enum.join(@test_type, "-"), else: @test_type}"}
@@ -640,16 +640,25 @@
                 <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 space-y-2">
                   <%= for candidate <- pending do %>
                     <div class="flex items-center justify-between text-sm">
-                      <span class="text-gray-600 dark:text-gray-400">
-                        <% changes =
-                          [
-                            if(has_diff_changes?(candidate.response_diff), do: "Body"),
-                            if(candidate.headers_diff != %{}, do: "Headers"),
-                            if(candidate.status_code_changed, do: "Status")
-                          ]
-                          |> Enum.reject(&is_nil/1)
-                          |> Enum.join(", ") %> Changes: {changes}
-                      </span>
+                      <%= if drift_finding?(candidate) do %>
+                        <span
+                          id={"drift-finding-#{candidate.id}"}
+                          class="text-gray-600 dark:text-gray-400"
+                        >
+                          {drift_row_label(candidate.diff_summary)}
+                        </span>
+                      <% else %>
+                        <span class="text-gray-600 dark:text-gray-400">
+                          <% changes =
+                            [
+                              if(has_diff_changes?(candidate.response_diff), do: "Body"),
+                              if(candidate.headers_diff != %{}, do: "Headers"),
+                              if(candidate.status_code_changed, do: "Status")
+                            ]
+                            |> Enum.reject(&is_nil/1)
+                            |> Enum.join(", ") %> Changes: {changes}
+                        </span>
+                      <% end %>
                       <button
                         type="button"
                         data-no-expand
@@ -1304,7 +1313,7 @@
       <% end %>
     </:body>
     <:actions>
-      <%!-- Same place as "Accept all changes" in the update review, and only
+      <%!-- Same place as "Update mock with all changes" in the update review, and only
             while a failure queue is open: outside it this modal is a read-only
             record of what happened. --%>
       <button
@@ -1366,8 +1375,9 @@
     size="4xl"
   >
     <:body>
-      <%!-- Resolving the last candidate lands here rather than closing the
-            modal out from under the click. --%>
+      <%!-- Reached only by the user pressing Next once nothing remains in
+            the queue — never automatically on resolution, so the resolved
+            banner always gets seen first. --%>
       <div
         :if={@review_complete}
         class="p-6 text-center rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800"
@@ -1454,16 +1464,68 @@
                 type="button"
                 phx-click="review_next"
                 phx-target={@myself}
-                title="Leave this one pending and move to the next"
-                class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 bg-white dark:bg-gray-800 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+                disabled={not review_next_enabled?(assigns)}
+                title="Move to the next update"
+                class={[
+                  "inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 bg-white dark:bg-gray-800",
+                  !review_next_enabled?(assigns) && "opacity-40 cursor-default",
+                  review_next_enabled?(assigns) && "hover:bg-amber-100 dark:hover:bg-amber-900/40"
+                ]}
               >
                 Next <.icon name="hero-arrow-right" class="w-3 h-3" />
               </button>
             </div>
           </div>
+          <%!-- Why the checker paired this candidate's exchange with this mock.
+               Read off the candidate, where the staleness run recorded it — the
+               rebuilt diff view regenerates its summary and does not carry it. --%>
+          <% match = candidate_match(@diff_candidate) %>
+          <div
+            :if={match}
+            id="candidate-match-explanation"
+            class="p-3 rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 text-xs text-blue-800 dark:text-blue-200"
+          >
+            <span class="font-semibold">Paired on:</span>
+            {Enum.join(Map.get(match, "conditions") || [], ", ")}
+            <span :if={Map.get(match, "query_identity")}>
+              &middot; {query_identity_label(match["query_identity"])}
+            </span>
+            <span :if={Map.get(match, "body_identity")}>
+              &middot; {body_identity_label(match["body_identity"])}
+            </span>
+          </div>
+          <%!-- Paths whose values also differ between live responses: the diff
+               below flags them, but they are churn, not drift. Each chip is the
+               same per-path ignore shortcut as the input in the body section. --%>
+          <% volatile_paths = candidate_volatile_paths(@diff_candidate) %>
+          <div
+            :if={volatile_paths != []}
+            id="volatile-path-chips"
+            class="p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800"
+          >
+            <p class="text-xs text-amber-800 dark:text-amber-200 mb-1.5">
+              These values also differ between live responses — likely volatile, consider ignoring them:
+            </p>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                :for={path <- volatile_paths}
+                type="button"
+                phx-click="add_body_ignore_path"
+                phx-target={@myself}
+                phx-value-test-id={@diff_test.id}
+                phx-value-path={path}
+                title={"Always ignore #{path} for this test"}
+                class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono rounded-full border border-amber-300 dark:border-amber-600 text-amber-800 dark:text-amber-200 bg-white dark:bg-gray-800 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+              >
+                <.icon name="hero-eye-slash" class="w-3 h-3" /> {path}
+              </button>
+            </div>
+          </div>
           <%!-- Section states say what still differs; the candidate's own
                applied/dismissed stamps say whether it is settled. Stepping back
-               through a queue can land on one that is already settled. --%>
+               through a queue can land on one that is already settled. A drift
+               finding has no live sections, so "resolved" would be meaningless
+               for it — its own panel below carries the evidence instead. --%>
           <%= cond do %>
             <% @diff_candidate.applied_at -> %>
               <div class="p-4 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800">
@@ -1485,7 +1547,7 @@
                   {@diff_candidate.dismissed_reason}
                 </p>
               </div>
-            <% diff_resolved?(states) -> %>
+            <% not drift_finding?(@diff_candidate) && diff_resolved?(states) -> %>
               <div class="p-4 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800">
                 <p class="text-sm font-medium text-green-800 dark:text-green-200">
                   <.icon name="hero-check-circle" class="w-4 h-4 inline mr-1" />
@@ -1496,6 +1558,102 @@
                 </p>
               </div>
             <% true -> %>
+          <% end %>
+
+          <%!-- Endpoint drift finding. Evidence over a window of sampled
+               responses, never an adoptable update: no Accept anywhere, only
+               Dismiss and per-path ignore shortcuts. The sweeper dismisses it
+               on its own once every reported path is covered by ignore rules. --%>
+          <%= if drift_finding?(@diff_candidate) && is_nil(@diff_candidate.applied_at) && is_nil(@diff_candidate.dismissed_at) do %>
+            <%!-- drift_finding? matched on diff_summary, so it is a map here --%>
+            <% summary = @diff_candidate.diff_summary %>
+            <% sampled = Map.get(summary, "sampled") %>
+            <div
+              id={"drift-review-#{@diff_candidate.id}"}
+              class="p-4 rounded-lg bg-purple-50 dark:bg-purple-900/20"
+            >
+              <h4 class="font-semibold text-purple-800 dark:text-purple-200 mb-2">
+                Endpoint Drift
+              </h4>
+              <p class="text-sm text-gray-700 dark:text-gray-300">
+                Over the last {Map.get(summary, "window_hours")}h, {sampled} live {if sampled == 1,
+                  do: "response",
+                  else: "responses"} for this endpoint were
+                compared against the shape this mock records ({Map.get(summary, "recorded_paths")} paths).
+                The response shape has drifted:
+              </p>
+              <p
+                :if={drift_low_sample?(summary)}
+                id="drift-low-sample-notice"
+                class="mt-2 px-3 py-2 rounded border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 text-sm font-semibold text-amber-800 dark:text-amber-200"
+              >
+                Low evidence — based on {sampled} responses.
+              </p>
+              <div class="mt-3 space-y-1.5">
+                <div
+                  :for={{path, count} <- drift_paths(summary, "paths_added")}
+                  class="flex items-center justify-between gap-2 text-sm"
+                >
+                  <span class="min-w-0 truncate font-mono text-green-700 dark:text-green-300">
+                    <span class="select-none text-gray-500">+ </span>{path}
+                  </span>
+                  <span class="shrink-0 text-xs text-gray-600 dark:text-gray-400">
+                    in {count} of {sampled} responses
+                  </span>
+                  <button
+                    type="button"
+                    phx-click="add_body_ignore_path"
+                    phx-target={@myself}
+                    phx-value-test-id={@diff_test.id}
+                    phx-value-path={path}
+                    title={"Always ignore #{path} for this test"}
+                    class="shrink-0 inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-purple-300 dark:border-purple-600 text-purple-700 dark:text-purple-300 bg-white dark:bg-gray-800 hover:bg-purple-100 dark:hover:bg-purple-900/40"
+                  >
+                    <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" /> Ignore this path
+                  </button>
+                </div>
+                <div
+                  :for={{path, count} <- drift_paths(summary, "paths_removed")}
+                  class="flex items-center justify-between gap-2 text-sm"
+                >
+                  <span class="min-w-0 truncate font-mono text-red-700 dark:text-red-300">
+                    <span class="select-none text-gray-500">- </span>{path}
+                  </span>
+                  <span class="shrink-0 text-xs text-gray-600 dark:text-gray-400">
+                    missing in {count} of {sampled} responses
+                  </span>
+                  <button
+                    type="button"
+                    phx-click="add_body_ignore_path"
+                    phx-target={@myself}
+                    phx-value-test-id={@diff_test.id}
+                    phx-value-path={path}
+                    title={"Always ignore #{path} for this test"}
+                    class="shrink-0 inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-purple-300 dark:border-purple-600 text-purple-700 dark:text-purple-300 bg-white dark:bg-gray-800 hover:bg-purple-100 dark:hover:bg-purple-900/40"
+                  >
+                    <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" /> Ignore this path
+                  </button>
+                </div>
+              </div>
+              <p
+                :if={(Map.get(summary, "map_guarded") || []) != []}
+                class="mt-3 text-xs text-gray-600 dark:text-gray-400"
+              >
+                Open-ended maps excluded from per-key reporting:
+                <span class="font-mono">
+                  {Enum.join(Map.get(summary, "map_guarded") || [], ", ")}
+                </span>
+              </p>
+              <div class="mt-3 pt-3 border-t border-purple-200 dark:border-purple-800">
+                <.link
+                  navigate={"/search?exchange_id=#{@diff_candidate.exchange_id}"}
+                  class="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5" />
+                  View a representative exchange
+                </.link>
+              </div>
+            </div>
           <% end %>
 
           <%!-- Status Code Changes --%>
@@ -1760,7 +1918,7 @@
                 <div class="flex gap-1.5">
                   <dt class="font-medium text-gray-700 dark:text-gray-300 shrink-0">Skip</dt>
                   <dd>
-                    — leave this one header out of "Accept new headers" this time only. Nothing is saved.
+                    — leave this one header out of "Update mock headers" this time only. Nothing is saved.
                   </dd>
                 </div>
               </dl>
@@ -1773,7 +1931,7 @@
                   phx-value-test-id={@diff_test.id}
                   class="px-3 py-1.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
                 >
-                  Accept new headers
+                  Update mock headers
                 </button>
                 <button
                   type="button"
@@ -1958,7 +2116,7 @@
                   phx-value-test-id={@diff_test.id}
                   class="px-3 py-1.5 text-xs bg-purple-600 text-white rounded hover:bg-purple-700"
                 >
-                  Accept new body
+                  Update mock body
                 </button>
               </div>
             </div>
@@ -1975,16 +2133,35 @@
       >
         Close
       </button>
+      <%!-- Jump straight into editing the mock under review. Deliberately
+           available whenever the modal has a test in context — findings and
+           already-resolved candidates included — so it must not sit behind
+           the applied_at/dismissed_at guard below. --%>
+      <button
+        :if={@diff_candidate && @diff_test}
+        type="button"
+        id="diff-modal-edit-test"
+        phx-click="edit_test"
+        phx-target={@myself}
+        phx-value-test-id={@diff_test.id}
+        class="mt-3 w-full inline-flex justify-center items-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:mt-0 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
+      >
+        <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Test
+      </button>
       <%!-- Candidate-scoped actions only; the per-section Accept buttons live
            beside their sections and never close this modal. Both disappear once
            the candidate is resolved. --%>
-      <%!-- "Accept all changes" is deliberately absent whenever part of the
+      <%!-- "Update mock with all changes" is deliberately absent whenever part of the
            response was not compared: it copies the whole exchange onto the
            mock, which would write back exactly the body the modal just refused
            to look at. The per-section buttons still apply what was reviewed. --%>
+      <%!-- A drift finding's view has no live sections, so it always reads as
+           "resolved" — Dismiss is its one candidate-scoped action and must not
+           be hidden by that. Accept never applies to findings at all. --%>
       <%= if @diff_candidate && @diff_test && @diff_view &&
                is_nil(@diff_candidate.applied_at) && is_nil(@diff_candidate.dismissed_at) &&
-               not diff_resolved?(diff_section_states(@diff_view, @diff_test, @diff_tenant)) do %>
+               (drift_finding?(@diff_candidate) ||
+                  not diff_resolved?(diff_section_states(@diff_view, @diff_test, @diff_tenant))) do %>
         <button
           type="button"
           phx-click="dismiss_update"
@@ -1996,7 +2173,7 @@
           Dismiss
         </button>
         <button
-          :if={is_nil(@diff_view[:skipped_comparison])}
+          :if={is_nil(@diff_view[:skipped_comparison]) && not drift_finding?(@diff_candidate)}
           type="button"
           phx-click="apply_update"
           phx-target={@myself}
@@ -2004,7 +2181,7 @@
           phx-value-test-id={@diff_test.id}
           class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-green-600 text-base font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 sm:w-auto sm:text-sm"
         >
-          Accept all changes
+          Update mock with all changes
         </button>
       <% end %>
     </:actions>

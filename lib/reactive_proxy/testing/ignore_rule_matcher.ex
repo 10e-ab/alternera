@@ -418,6 +418,23 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
     end
   end
 
+  @doc """
+  Whether a single JSON body path is covered by the given (already merged)
+  ignore rules — either by a structural blanket (`ignore_all`,
+  `ignore_structural_changes`) or by an `ignored_field_patterns` entry.
+
+  Used by the body-drift finding (feature 032): drift paths use the same
+  ignore-rule syntax, so existing rules apply to them without translation.
+  """
+  @spec body_path_ignored?(String.t(), map() | nil) :: boolean()
+  def body_path_ignored?(path, rules) when is_binary(path) do
+    body_rules = Map.get(rules || %{}, "body", %{})
+
+    body_rules["ignore_all"] == true or
+      body_rules["ignore_structural_changes"] == true or
+      field_matches_ignored_pattern?(path, Map.get(body_rules, "ignored_field_patterns", []))
+  end
+
   # Private helper functions
 
   defp get_ignore_rules(%{ignored_diff_patterns: rules}) when is_map(rules), do: rules

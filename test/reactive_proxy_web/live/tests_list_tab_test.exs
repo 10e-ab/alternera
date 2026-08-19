@@ -903,7 +903,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert html =~ "Body Changed"
       refute html =~ "Covered by ignore rules"
       assert html =~ "Grace"
-      assert html =~ "Accept new body"
+      assert html =~ "Update mock body"
     end
   end
 
@@ -944,7 +944,10 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert html =~ "Review 2 updates"
     end
 
-    test "the queue walks candidates and dismissing advances to the next", %{
+    # Deliberate behavior change: resolving a candidate used to auto-advance
+    # the queue. It no longer does — the resolved candidate stays on screen
+    # and the queue only moves on the user's own Next click.
+    test "dismissing stays on the dismissed candidate until the user presses Next", %{
       conn: conn,
       tenant: tenant
     } do
@@ -961,42 +964,45 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert html =~ "1 of 2"
       assert html =~ "Review Changes"
 
-      # Dismissing moves on rather than closing the modal.
+      # Dismissing keeps the modal on this candidate, now showing its
+      # dismissed state — and the candidate leaves the queue, so the label
+      # switches to the remaining count right away.
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
 
       html = render(view)
-      assert html =~ "2 of 2"
+      assert html =~ "1 remaining"
+      refute html =~ "1 of 2"
+      assert html =~ "this update was dismissed"
+      assert html =~ "User dismissed"
 
-      # Dismissing the last one ends the session on the all-handled panel.
+      # Only the user's own Next moves to the second candidate — which is now
+      # the only one left. The nav header stays for the whole session even
+      # though the queue shrank below two.
+      view |> element(~s(button[phx-click="review_next"])) |> render_click()
+
+      html = render(view)
+      assert html =~ "1 of 1"
+      assert html =~ second.name
+      assert has_element?(view, ~s(button[phx-click="review_previous"][disabled]))
+
+      # Resolving the last remaining candidate: "0 remaining", no panel yet.
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
 
       html = render(view)
-      assert html =~ "All updates handled"
-      refute html =~ "Body Changed"
+      assert html =~ "0 remaining"
+      assert html =~ "this update was dismissed"
+      refute html =~ "All updates handled"
+
+      # The end panel is reached only by the user's own Next.
+      refute has_element?(view, ~s(button[phx-click="review_next"][disabled]))
+      view |> element(~s(button[phx-click="review_next"])) |> render_click()
+      assert render(view) =~ "All updates handled"
     end
 
-    test "resolving a queued candidate steps to the next one", %{conn: conn, tenant: tenant} do
-      a = create_test_record(tenant, %{update_available: true})
-      b = create_test_record(tenant, %{update_available: true})
-      candidate_for(tenant, a, "- a\n+ b")
-      candidate_for(tenant, b, "- c\n+ d")
-
-      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
-
-      view |> element(~s(button[phx-click="review_updates"])) |> render_click()
-      assert render(view) =~ "1 of 2"
-
-      # An ignore-all-body rule settles this candidate outright.
-      view
-      |> element(
-        ~s(button[phx-click="toggle_body_ignore"][phx-value-ignore-type="all"][phx-value-test-id="#{a.id}"])
-      )
-      |> render_click()
-
-      assert render(view) =~ "2 of 2"
-    end
-
-    test "dismissing the last candidate lands on the all-handled panel", %{
+    # Deliberate behavior change: a rule that settles the open candidate no
+    # longer auto-advances the queue — it stays on screen in its resolved
+    # state until the user presses Next.
+    test "resolving a queued candidate via a rule stays on it until Next", %{
       conn: conn,
       tenant: tenant
     } do
@@ -1008,13 +1014,165 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
       view |> element(~s(button[phx-click="review_updates"])) |> render_click()
-      view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
+      assert render(view) =~ "1 of 2"
+
+      # An ignore-all-body rule settles this candidate outright — the view
+      # stays on its resolved state while the item leaves the queue.
+      view
+      |> element(
+        ~s(button[phx-click="toggle_body_ignore"][phx-value-ignore-type="all"][phx-value-test-id="#{a.id}"])
+      )
+      |> render_click()
+
+      html = render(view)
+      assert html =~ "1 remaining"
+      assert html =~ "Nothing left to review"
+
+      view |> element(~s(button[phx-click="review_next"])) |> render_click()
+      assert render(view) =~ "1 of 1"
+    end
+
+    # Next is disabled while the LAST pending candidate is on screen; once
+    # everything BEHIND is still pending, resolving the last one keeps Next
+    # disabled too — the "All updates handled" panel may only appear when
+    # nothing remains anywhere.
+    test "Next dead-ends while anything is still pending, and only then ends the review", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      a = create_test_record(tenant, %{name: "AAA first", update_available: true})
+      b = create_test_record(tenant, %{name: "ZZZ second", update_available: true})
+      candidate_for(tenant, a, "- a\n+ b")
+      candidate_for(tenant, b, "- c\n+ d")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      view |> element(~s(button[phx-click="review_updates"])) |> render_click()
+      refute has_element?(view, ~s(button[phx-click="review_next"][disabled]))
+
+      # Skip to the last pending item: nothing ahead, so Next greys out.
+      view |> element(~s(button[phx-click="review_next"])) |> render_click()
       assert render(view) =~ "2 of 2"
+      assert has_element?(view, ~s(button[phx-click="review_next"][disabled]))
 
+      # Resolving it stays on it. The first candidate is still pending
+      # (behind us), so Next must NOT lead to the "all handled" panel.
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
 
-      # The modal reports the end of the review instead of vanishing.
+      html = render(view)
+      assert html =~ "1 remaining"
+      assert html =~ "this update was dismissed"
+      refute html =~ "All updates handled"
+      assert has_element?(view, ~s(button[phx-click="review_next"][disabled]))
+
+      # The disabled attribute is only a client-side hint — pushing the event
+      # straight to the component must be a no-op too.
+      view
+      |> with_target("#tests-list-tab-mocks_spies")
+      |> render_click("review_next", %{})
+
+      html = render(view)
+      assert html =~ "1 remaining"
+      assert html =~ "this update was dismissed"
+
+      # Previous is the way back to the one still pending.
+      view |> element(~s(button[phx-click="review_previous"])) |> render_click()
+      html = render(view)
+      assert html =~ "1 of 1"
+      assert html =~ a.name
+
+      # Resolving the last remaining candidate re-enables Next, which now
+      # ends the review — by the user's click, never automatically.
+      view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
+
+      html = render(view)
+      assert html =~ "0 remaining"
+      refute html =~ "All updates handled"
+      refute has_element?(view, ~s(button[phx-click="review_next"][disabled]))
+
+      view |> element(~s(button[phx-click="review_next"])) |> render_click()
       assert render(view) =~ "All updates handled"
+    end
+
+    test "Next over an all-resolved tail finds nothing openable and stays put", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      a = create_test_record(tenant, %{name: "AAA first", update_available: true})
+      b = create_test_record(tenant, %{name: "MMM second", update_available: true})
+      c = create_test_record(tenant, %{name: "ZZZ third", update_available: true})
+      candidate_for(tenant, a, "- a\n+ b")
+      cand_b = candidate_for(tenant, b, "- c\n+ d")
+      cand_c = candidate_for(tenant, c, "- e\n+ f")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      view |> element(~s(button[phx-click="review_updates"])) |> render_click()
+      assert render(view) =~ "1 of 3"
+
+      # Everything after the open candidate gets resolved elsewhere.
+      for cand <- [cand_b, cand_c] do
+        {:ok, _} =
+          TestUpdateCandidate.dismiss_update(cand, %{dismissed_reason: "elsewhere"},
+            authorize?: false,
+            tenant: tenant.id
+          )
+      end
+
+      # Next prunes the resolved tail from the queue, finds nothing openable,
+      # and stays where it was — the label now counts only what really
+      # remains.
+      view |> element(~s(button[phx-click="review_next"])) |> render_click()
+
+      html = render(view)
+      assert html =~ "1 of 1"
+      assert html =~ a.name
+
+      # Resolving it leaves nothing anywhere; the end panel appears only via
+      # the user's own Next.
+      view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
+
+      html = render(view)
+      assert html =~ "0 remaining"
+      refute html =~ "All updates handled"
+
+      view |> element(~s(button[phx-click="review_next"])) |> render_click()
+      assert render(view) =~ "All updates handled"
+    end
+
+    test "a review where every candidate resolves on open never opens the modal", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      covered_attrs = %{
+        update_available: true,
+        ignored_diff_patterns: %{"body" => %{"ignore_all" => true}}
+      }
+
+      covered1 = create_test_record(tenant, covered_attrs)
+      covered2 = create_test_record(tenant, covered_attrs)
+      cand1 = candidate_for(tenant, covered1, "- a\n+ b")
+      cand2 = candidate_for(tenant, covered2, "- c\n+ d")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+      assert render(view) =~ "Review 2 updates"
+
+      view |> element(~s(button[phx-click="review_updates"])) |> render_click()
+
+      # Nothing was left to show: no review position, no diff, no end panel.
+      html = render(view)
+      refute html =~ "1 of 2"
+      refute html =~ "2 of 2"
+      refute html =~ "remaining"
+      refute html =~ "All updates handled"
+
+      # The walk still resolved both candidates and refreshed the toolbar.
+      for cand <- [cand1, cand2] do
+        reloaded = Ash.get!(TestUpdateCandidate, cand.id, authorize?: false, tenant: tenant.id)
+        assert reloaded.dismissed_reason == "Covered by ignore rules"
+      end
+
+      refute render(view) =~ "Review 2 updates"
     end
 
     test "Next leaves the candidate pending", %{conn: conn, tenant: tenant} do
@@ -1061,7 +1219,9 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert render(view) =~ "1 of 2"
     end
 
-    test "Previous onto an already-resolved candidate stays there", %{
+    # Deliberate behavior change: resolved candidates drop out of navigation
+    # entirely — Previous never leads back to one.
+    test "resolved candidates drop out of Previous", %{
       conn: conn,
       tenant: tenant
     } do
@@ -1073,16 +1233,20 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
       view |> element(~s(button[phx-click="review_updates"])) |> render_click()
-      # Resolve #1, which advances to #2.
+      # Resolve #1 (which stays put), then move to #2 by hand.
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
-      assert render(view) =~ "2 of 2"
+      view |> element(~s(button[phx-click="review_next"])) |> render_click()
+      assert render(view) =~ "1 of 1"
 
-      # Stepping back shows #1 resolved instead of bouncing forward again.
-      view |> element(~s(button[phx-click="review_previous"])) |> render_click()
+      # #1 left the queue when it resolved, so there is nothing behind.
+      assert has_element?(view, ~s(button[phx-click="review_previous"][disabled]))
 
-      html = render(view)
-      assert html =~ "1 of 2"
-      assert html =~ "Nothing left to review"
+      # And pushing the event anyway is a server-side no-op.
+      view
+      |> with_target("#tests-list-tab-mocks_spies")
+      |> render_click("review_previous", %{})
+
+      assert render(view) =~ "1 of 1"
     end
 
     test "the review scope is the loaded page, not the whole filter", %{
@@ -1124,8 +1288,9 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
       view |> element(~s(button[phx-click="review_previous"])) |> render_click()
 
+      # The vanished entry is pruned as Previous walks past it.
       html = render(view)
-      assert html =~ "1 of 3"
+      assert html =~ "1 of 2"
       assert html =~ a.name
     end
 
@@ -1146,9 +1311,14 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       Ash.destroy!(gone, authorize?: false, tenant: tenant.id)
 
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
+      assert render(view) =~ "2 remaining"
+
+      # Next prunes the vanished entry on the way past and lands on the last
+      # real one.
+      view |> element(~s(button[phx-click="review_next"])) |> render_click()
 
       html = render(view)
-      assert html =~ "3 of 3"
+      assert html =~ "1 of 1"
       assert html =~ c.name
     end
 
@@ -1166,9 +1336,10 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
       view |> element(~s(button[phx-click="review_updates"])) |> render_click()
 
-      # Resolve the first, landing on the second, then abandon the queue.
+      # Resolve the first, step to the second, then abandon the queue.
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
-      assert render(view) =~ "2 of 2"
+      view |> element(~s(button[phx-click="review_next"])) |> render_click()
+      assert render(view) =~ "1 of 1"
 
       view |> element(~s(button[phx-click="close_diff_modal"])) |> render_click()
 
@@ -1200,25 +1371,62 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert render(view) =~ "Review 1 update"
     end
 
-    test "candidates already covered by rules are stepped over", %{conn: conn, tenant: tenant} do
+    test "dismissing in a single-candidate review keeps the modal open on the dismissed state",
+         %{conn: conn, tenant: tenant} do
+      a = create_test_record(tenant, %{update_available: true})
+      candidate = candidate_for(tenant, a, "- a\n+ b")
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      expand_test_row(view, a.id)
+
+      view
+      |> element(
+        ~s(button[phx-click="view_diff"][phx-value-test-id="#{a.id}"][phx-value-candidate-id="#{candidate.id}"])
+      )
+      |> render_click()
+
+      view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
+
+      html = render(view)
+      assert html =~ "Review Changes"
+      assert html =~ "this update was dismissed"
+      assert html =~ "User dismissed"
+      # Single-item reviews get neither the nav header nor the end panel.
+      refute html =~ "All updates handled"
+      refute html =~ "remaining"
+      refute has_element?(view, ~s(button[phx-click="review_next"]))
+
+      reloaded = Ash.get!(TestUpdateCandidate, candidate.id, authorize?: false, tenant: tenant.id)
+      assert reloaded.dismissed_at != nil
+    end
+
+    test "candidates already covered by rules are pruned as the review starts", %{
+      conn: conn,
+      tenant: tenant
+    } do
       covered =
         create_test_record(tenant, %{
+          name: "AAA covered",
           update_available: true,
           ignored_diff_patterns: %{"body" => %{"ignore_all" => true}}
         })
 
-      real = create_test_record(tenant, %{update_available: true})
+      real1 = create_test_record(tenant, %{name: "MMM real one", update_available: true})
+      real2 = create_test_record(tenant, %{name: "ZZZ real two", update_available: true})
       covered_candidate = candidate_for(tenant, covered, "- a\n+ b")
-      candidate_for(tenant, real, "- c\n+ d")
+      candidate_for(tenant, real1, "- c\n+ d")
+      candidate_for(tenant, real2, "- e\n+ f")
 
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
       view |> element(~s(button[phx-click="review_updates"])) |> render_click()
 
-      # The covered one never costs a step — the queue lands on the real one.
+      # The covered one never costs a step OR a queue slot — the review
+      # starts on the first real one and counts only the two real ones.
       html = render(view)
-      assert html =~ "2 of 2"
-      assert html =~ real.name
+      assert html =~ "1 of 2"
+      assert html =~ real1.name
 
       resolved =
         Ash.get!(TestUpdateCandidate, covered_candidate.id,
@@ -1870,6 +2078,262 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       html = render(view)
       refute html =~ "ignored (all tests)"
       assert html =~ "phx-click=\"ignore_single_header\""
+    end
+  end
+
+  describe "staleness findings and pairing explanation (032 part 2)" do
+    # A body-drift finding: response_diff/headers_diff/status carry nothing,
+    # everything the UI shows lives in diff_summary.
+    defp drift_summary(overrides) do
+      Map.merge(
+        %{
+          "comparison" => "body_drift",
+          "recorded_paths" => 41,
+          "sampled" => 50,
+          "window_hours" => 24,
+          "paths_added" => %{"$.customer.vat_id" => 14},
+          "paths_removed" => %{"$.legacy_ref" => 50},
+          "map_guarded" => []
+        },
+        overrides
+      )
+    end
+
+    defp drift_candidate_for(tenant, test_record, summary_overrides \\ %{}) do
+      TestUpdateCandidate
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          test_id: test_record.id,
+          exchange_id: Uniq.UUID.uuid7(),
+          similarity_score: 1.0,
+          diff_summary: drift_summary(summary_overrides),
+          response_diff: nil,
+          headers_diff: %{},
+          status_code_changed: false,
+          detected_at: DateTime.utc_now()
+        },
+        authorize?: false
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+    end
+
+    defp drift_test_record(tenant) do
+      create_test_record(tenant, %{
+        update_available: true,
+        response_content_type: "application/json",
+        response_headers: %{"content-type" => "application/json"}
+      })
+    end
+
+    test "a pending body-drift finding renders in the row as endpoint drift", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      test_record = drift_test_record(tenant)
+      candidate = drift_candidate_for(tenant, test_record)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+      expand_test_row(view, test_record.id)
+
+      assert has_element?(view, "#drift-finding-#{candidate.id}")
+
+      html = render(view)
+      assert html =~ "Endpoint drift"
+      assert html =~ "1 added / 1 removed"
+      # Not the generic adoptable-candidate chips.
+      refute html =~ "Changes:"
+    end
+
+    test "the drift review modal shows counts, window, exchange link, Dismiss — and no Accept",
+         %{conn: conn, tenant: tenant} do
+      test_record = drift_test_record(tenant)
+      candidate = drift_candidate_for(tenant, test_record)
+
+      view = open_diff_modal(conn, test_record, candidate)
+
+      assert has_element?(view, "#drift-review-#{candidate.id}")
+
+      html = render(view)
+      # Added and removed paths with "n of sampled" counts.
+      assert html =~ "$.customer.vat_id"
+      assert html =~ "14 of 50"
+      assert html =~ "$.legacy_ref"
+      assert html =~ "50 of 50"
+      # The window the evidence was collected over.
+      assert html =~ "last 24h"
+
+      # Representative exchange link.
+      assert has_element?(
+               view,
+               ~s(a[href="/search?exchange_id=#{candidate.exchange_id}"])
+             )
+
+      # Dismiss is offered; findings are never adoptable, so the apply-all
+      # button (labeled "Update mock with all changes") must not be.
+      assert has_element?(view, ~s(button[phx-click="dismiss_update"]))
+      refute has_element?(view, ~s(button[phx-click="apply_update"]))
+      refute html =~ "Update mock with all changes"
+
+      # Opening the modal must not silently resolve the finding.
+      reloaded =
+        Ash.get!(TestUpdateCandidate, candidate.id, authorize?: false, tenant: tenant.id)
+
+      assert is_nil(reloaded.dismissed_at)
+      assert is_nil(reloaded.applied_at)
+    end
+
+    test "a low-sample drift finding says so prominently", %{conn: conn, tenant: tenant} do
+      test_record = drift_test_record(tenant)
+
+      candidate =
+        drift_candidate_for(tenant, test_record, %{
+          "sampled" => 2,
+          "paths_added" => %{"$.customer.vat_id" => 2},
+          "paths_removed" => %{}
+        })
+
+      view = open_diff_modal(conn, test_record, candidate)
+
+      assert has_element?(view, "#drift-low-sample-notice")
+      assert render(view) =~ "based on 2 responses"
+    end
+
+    test "the per-path ignore shortcut persists a body ignore rule on the test", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      test_record = drift_test_record(tenant)
+      candidate = drift_candidate_for(tenant, test_record)
+
+      view = open_diff_modal(conn, test_record, candidate)
+
+      view
+      |> element(~s(button[phx-click="add_body_ignore_path"][phx-value-path="$.customer.vat_id"]))
+      |> render_click()
+
+      reloaded = Ash.get!(Test, test_record.id, authorize?: false, tenant: tenant.id)
+      patterns = get_in(reloaded.ignored_diff_patterns, ["body", "ignored_field_patterns"]) || []
+
+      assert Enum.any?(patterns, fn p -> p["path"] == "$.customer.vat_id" end)
+    end
+
+    test "a regular candidate with match metadata renders the pairing explanation and volatile chips",
+         %{conn: conn, tenant: tenant} do
+      test_record = drift_test_record(tenant)
+
+      candidate =
+        TestUpdateCandidate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            test_id: test_record.id,
+            exchange_id: Uniq.UUID.uuid7(),
+            similarity_score: 0.95,
+            diff_summary: %{
+              "content_type" => "json",
+              "match" => %{
+                "conditions" => ["method", "url", "request_body_json"],
+                "query_identity" => "equal",
+                "body_identity" => "json_equal",
+                "dimensions" => %{"method" => 1.0, "path" => 1.0}
+              },
+              "volatile_paths" => ["$.data.requestId"]
+            },
+            response_diff: "- {\"a\":1}\n+ {\"a\":2}",
+            headers_diff: %{},
+            status_code_changed: false,
+            detected_at: DateTime.utc_now()
+          },
+          authorize?: false
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      view = open_diff_modal(conn, test_record, candidate)
+
+      assert has_element?(view, "#candidate-match-explanation")
+
+      html = render(view)
+      assert html =~ "method"
+      assert html =~ "request_body_json"
+      assert html =~ "identical query parameters"
+      assert html =~ "JSON-equal request body"
+
+      # The volatile path is pre-flagged as an ignore-shortcut chip.
+      assert has_element?(view, "#volatile-path-chips")
+
+      assert has_element?(
+               view,
+               ~s(#volatile-path-chips button[phx-click="add_body_ignore_path"][phx-value-path="$.data.requestId"])
+             )
+    end
+
+    test "a regular candidate without match metadata renders as before", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      test_record = drift_test_record(tenant)
+
+      candidate =
+        TestUpdateCandidate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            test_id: test_record.id,
+            exchange_id: Uniq.UUID.uuid7(),
+            similarity_score: 0.95,
+            diff_summary: %{"content_type" => "json"},
+            response_diff: "- {\"a\":1}\n+ {\"a\":2}",
+            headers_diff: %{},
+            status_code_changed: false,
+            detected_at: DateTime.utc_now()
+          },
+          authorize?: false
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      view = open_diff_modal(conn, test_record, candidate)
+
+      html = render(view)
+      assert html =~ "Body Changed"
+      refute has_element?(view, "#candidate-match-explanation")
+      refute has_element?(view, "#volatile-path-chips")
+    end
+  end
+
+  describe "Edit Test button in the review modal" do
+    test "the review modal offers Edit Test and clicking it navigates to the edit page", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      {test_record, candidate} = create_test_with_update_candidate(tenant)
+
+      view = open_diff_modal(conn, test_record, candidate)
+
+      assert has_element?(view, "#diff-modal-edit-test")
+
+      view
+      |> element("#diff-modal-edit-test")
+      |> render_click()
+
+      {path, _flash} = assert_redirect(view)
+      assert path =~ "/tests/#{test_record.id}/edit"
+    end
+
+    test "Edit Test is present on a body-drift finding modal", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      test_record = drift_test_record(tenant)
+      candidate = drift_candidate_for(tenant, test_record)
+
+      view = open_diff_modal(conn, test_record, candidate)
+
+      assert has_element?(view, "#drift-review-#{candidate.id}")
+      assert has_element?(view, "#diff-modal-edit-test")
     end
   end
 end

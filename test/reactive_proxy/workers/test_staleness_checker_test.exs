@@ -269,6 +269,263 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
     end
   end
 
+  describe "relevance gate, body drift findings and volatility (feature 032)" do
+    defp pending(tenant, test) do
+      import Ecto.Query
+
+      ReactiveProxy.Repo.all(
+        from(c in ReactiveProxy.Testing.TestUpdateCandidate,
+          where:
+            c.test_id == ^test.id and c.tenant_id == ^tenant.id and
+              is_nil(c.applied_at) and is_nil(c.dismissed_at),
+          order_by: [asc: c.detected_at]
+        )
+      )
+    end
+
+    defp run_check(tenant, test) do
+      TestStalenessChecker.perform(%Oban.Job{
+        args: %{"tenant_id" => tenant.id, "test_id" => test.id}
+      })
+    end
+
+    defp drift_findings(tenant, test) do
+      Enum.filter(pending(tenant, test), &(&1.diff_summary["comparison"] == "body_drift"))
+    end
+
+    defp body_asserted_mock(tenant, attrs) do
+      create_mock_test(
+        tenant,
+        Map.merge(
+          %{
+            request_text_body: ~s({"type":"order"}),
+            request_content_type: "application/json",
+            response_text_body: ~s({"status":"ok"}),
+            conditions: %{
+              "0" => %{"type" => "method", "operator" => "equals", "value" => "POST"},
+              "1" => %{
+                "type" => "url",
+                "operator" => "equals_without_query",
+                "pattern" => "https://api.example.com/orders"
+              },
+              "2" => %{
+                "type" => "request_body_json",
+                "operator" => "json_path",
+                "json_path" => "$.type",
+                "expected_value" => "order"
+              }
+            }
+          },
+          attrs
+        )
+      )
+    end
+
+    test "traffic failing the mock's own conditions never becomes an adoptable candidate",
+         %{tenant: tenant} do
+      mock = body_asserted_mock(tenant, %{})
+
+      # Same URL and method, but a request body the mock would never have
+      # answered — its different response is a different interaction, not a
+      # newer version of this mock's response.
+      create_exchange(tenant, %{
+        method: "POST",
+        url: "https://api.example.com/orders",
+        request_text_body: ~s({"type":"refund"}),
+        response_text_body: ~s({"status":"totally-different-value"}),
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{candidates_created: 0}} = run_check(tenant, mock)
+      assert pending(tenant, mock) == []
+    end
+
+    test "consistent sibling-endpoint drift creates exactly one body_drift finding that refreshes",
+         %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice"})})
+
+      for _ <- 1..3 do
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          response_text_body: ~s({"name":"Sib","vat_id":"SE1"}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, %{candidates_created: 1}} = run_check(tenant, mock)
+
+      assert [finding] = pending(tenant, mock)
+      assert finding.diff_summary["comparison"] == "body_drift"
+      assert finding.diff_summary["paths_added"]["$.vat_id"] == 3
+      assert finding.diff_summary["sampled"] == 3
+      assert finding.diff_summary["window_hours"] == 24
+      assert finding.diff_summary["recorded_paths"] == 1
+      assert finding.response_diff == nil
+      assert finding.similarity_score == Decimal.new("1.0") or finding.similarity_score == 1.0
+
+      # More evidence arrives; a re-run refreshes the counts on the SAME
+      # finding without inflating the created count.
+      for _ <- 1..2 do
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          response_text_body: ~s({"name":"Sib","vat_id":"SE1"}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, %{candidates_created: 0}} = run_check(tenant, mock)
+
+      assert [refreshed] = drift_findings(tenant, mock)
+      assert refreshed.id == finding.id
+      assert refreshed.diff_summary["paths_added"]["$.vat_id"] == 5
+      assert refreshed.diff_summary["sampled"] == 5
+    end
+
+    test "a below-threshold path is not reported", %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice"})})
+
+      # 2 of 10 sampled bodies carry the new path — under the >= 3 floor.
+      for i <- 1..10 do
+        body =
+          if i <= 2,
+            do: ~s({"name":"Sib","vat_id":"SE1"}),
+            else: ~s({"name":"Sib"})
+
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          response_text_body: body,
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, _} = run_check(tenant, mock)
+      assert drift_findings(tenant, mock) == []
+    end
+
+    test "an optional field absent from some samples is never reported as removed",
+         %{tenant: tenant} do
+      mock =
+        create_mock_test(tenant, %{
+          response_text_body: ~s({"name":"Alice","legacy_ref":"L"})
+        })
+
+      # Present in one sample, absent from nine: optionality, not removal.
+      for i <- 1..10 do
+        body =
+          if i == 1,
+            do: ~s({"name":"Sib","legacy_ref":"L"}),
+            else: ~s({"name":"Sib"})
+
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          response_text_body: body,
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, _} = run_check(tenant, mock)
+      assert drift_findings(tenant, mock) == []
+    end
+
+    test "a field absent from ALL of >= 5 samples is reported as removed", %{tenant: tenant} do
+      mock =
+        create_mock_test(tenant, %{
+          response_text_body: ~s({"name":"Alice","legacy_ref":"L"})
+        })
+
+      for _ <- 1..5 do
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          response_text_body: ~s({"name":"Sib"}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, %{candidates_created: 1}} = run_check(tenant, mock)
+
+      assert [finding] = drift_findings(tenant, mock)
+      assert finding.diff_summary["paths_removed"]["$.legacy_ref"] == 5
+    end
+
+    test "a candidate whose every differing path is volatile is not created", %{tenant: tenant} do
+      mock =
+        create_mock_test(tenant, %{
+          response_text_body: ~s({"name":"Alice","ts":"1"})
+        })
+
+      # The live samples disagree with EACH OTHER on $.ts — that is churn,
+      # not staleness.
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Alice","ts":"2"}),
+        requested_at: DateTime.utc_now()
+      })
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Alice","ts":"3"}),
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{candidates_created: 0}} = run_check(tenant, mock)
+      assert pending(tenant, mock) == []
+    end
+
+    test "a partially-volatile candidate is created with its volatile subset annotated",
+         %{tenant: tenant} do
+      mock =
+        create_mock_test(tenant, %{
+          response_text_body: ~s({"name":"Alice","ts":"1"})
+        })
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob","ts":"2"}),
+        requested_at: DateTime.utc_now()
+      })
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob","ts":"3"}),
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{candidates_created: created}} = run_check(tenant, mock)
+      assert created >= 1
+
+      candidates =
+        Enum.filter(pending(tenant, mock), &is_nil(&1.diff_summary["comparison"]))
+
+      assert candidates != []
+
+      for candidate <- candidates do
+        assert candidate.diff_summary["volatile_paths"] == ["$.ts"]
+        assert is_map(candidate.diff_summary["match"])
+        assert candidate.diff_summary["match"]["query_identity"] == "no_params"
+      end
+    end
+
+    test "ignore-rule-covered paths are excluded from the drift finding before thresholds",
+         %{tenant: tenant} do
+      mock =
+        create_mock_test(tenant, %{
+          response_text_body: ~s({"name":"Alice"}),
+          ignored_diff_patterns: %{
+            "body" => %{
+              "ignored_field_patterns" => [%{"path" => "$.vat_id", "reason" => "noise"}]
+            }
+          }
+        })
+
+      for _ <- 1..3 do
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          response_text_body: ~s({"name":"Sib","vat_id":"SE1"}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, %{candidates_created: 0}} = run_check(tenant, mock)
+      assert drift_findings(tenant, mock) == []
+    end
+  end
+
   describe "staleness detection with candidates" do
     test "creates update candidate when exchange has different response", %{tenant: tenant} do
       mock =
@@ -497,14 +754,18 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
         actor: ReactiveProxy.SystemActor.new()
       )
 
-      # Create exchanges with DIFFERENT response bodies — each produces a unique diff
+      # Create exchanges with DIFFERENT response bodies — each produces a
+      # unique diff. The differences are structural (a path added in one, a
+      # path removed in the other): value differences between the two live
+      # samples would be live-vs-live volatility and are suppressed by design
+      # since feature 032 (contract §4.2).
       create_exchange(tenant, %{
-        response_text_body: ~s({"name":"Bob","version":2}),
+        response_text_body: ~s({"name":"Alice","version":1,"extra":"x"}),
         requested_at: DateTime.utc_now()
       })
 
       create_exchange(tenant, %{
-        response_text_body: ~s({"name":"Charlie","version":3}),
+        response_text_body: ~s({"name":"Alice"}),
         requested_at: DateTime.utc_now()
       })
 

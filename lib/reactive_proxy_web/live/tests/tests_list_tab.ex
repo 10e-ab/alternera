@@ -61,6 +61,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:diff_accepted?, false)
      |> assign(:review_queue, [])
      |> assign(:review_index, 0)
+     |> assign(:review_started_count, 0)
      |> assign(:review_complete, false)
      |> assign(:updates_available_count, 0)
      |> assign(:updates_test_ids, [])
@@ -1605,12 +1606,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   def handle_event("view_diff", %{"candidate-id" => candidate_id, "test-id" => test_id}, socket) do
     # A single review is a queue of one, so both paths share the same code.
-    {:noreply,
-     socket
-     |> assign(:review_queue, [%{test_id: test_id, candidate_id: candidate_id}])
-     |> assign(:review_index, 0)
-     |> assign(:review_complete, false)
-     |> open_current_review()}
+    {:noreply, begin_review(socket, [%{test_id: test_id, candidate_id: candidate_id}])}
   rescue
     error ->
       Logger.error("Failed to load diff data: #{inspect(error)}")
@@ -1620,12 +1616,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   def handle_event("close_diff_modal", _, socket) do
     # Refresh so changes made in the modal are visible. Closing part-way through
-    # a queue (Close, Escape, backdrop) means earlier items were resolved too, so
-    # refreshing only the open row would leave those rows showing stale badges —
-    # reload the list instead.
+    # a queue (Close, Escape, backdrop) after items were resolved — the queue
+    # shrank — or after navigating means earlier rows may show stale badges, so
+    # the whole list is reloaded rather than just the open row.
     socket =
       cond do
-        socket.assigns.review_index > 0 ->
+        socket.assigns.review_index > 0 or
+            length(socket.assigns.review_queue) < socket.assigns.review_started_count ->
           refresh_after_review(socket)
 
         socket.assigns.diff_test && socket.assigns.view_mode == :labels ->
@@ -1642,6 +1639,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       socket
       |> assign(:review_queue, [])
       |> assign(:review_index, 0)
+      |> assign(:review_started_count, 0)
       |> assign(:review_complete, false)
       |> close_diff_assigns()
 
@@ -1743,11 +1741,19 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                actor: current_user,
                tenant: tenant_id
              ) do
-          {:ok, _dismissed_candidate} ->
+          {:ok, dismissed_candidate} ->
             update_test_update_available_flag(test_id, current_user, tenant_id)
             send(self(), {:tests_list_tab_notify, :success, "Update dismissed"})
 
-            {:noreply, socket |> drop_from_updates_scope(test_id) |> advance_review()}
+            # Stay on the dismissed candidate so its banner is visible — the
+            # queue only moves when the user presses Next or Previous. The
+            # candidate does give up its queue slot, so the remaining count
+            # drops right away.
+            {:noreply,
+             socket
+             |> drop_from_updates_scope(test_id)
+             |> prune_from_queue(candidate_id)
+             |> assign(:diff_candidate, dismissed_candidate)}
 
           {:error, error} ->
             Logger.error("Failed to dismiss update: #{inspect(error)}")
@@ -4258,16 +4264,25 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 space-y-2">
               <%= for candidate <- pending do %>
                 <div class="flex items-center justify-between text-sm">
-                  <span class="text-gray-600 dark:text-gray-400">
-                    <% changes =
-                      [
-                        if(has_diff_changes?(candidate.response_diff), do: "Body"),
-                        if(candidate.headers_diff != %{}, do: "Headers"),
-                        if(candidate.status_code_changed, do: "Status")
-                      ]
-                      |> Enum.reject(&is_nil/1)
-                      |> Enum.join(", ") %> Changes: {changes}
-                  </span>
+                  <%= if drift_finding?(candidate) do %>
+                    <span
+                      id={"drift-finding-#{candidate.id}"}
+                      class="text-gray-600 dark:text-gray-400"
+                    >
+                      {drift_row_label(candidate.diff_summary)}
+                    </span>
+                  <% else %>
+                    <span class="text-gray-600 dark:text-gray-400">
+                      <% changes =
+                        [
+                          if(has_diff_changes?(candidate.response_diff), do: "Body"),
+                          if(candidate.headers_diff != %{}, do: "Headers"),
+                          if(candidate.status_code_changed, do: "Status")
+                        ]
+                        |> Enum.reject(&is_nil/1)
+                        |> Enum.join(", ") %> Changes: {changes}
+                    </span>
+                  <% end %>
                   <button
                     type="button"
                     phx-click="view_diff"
@@ -4475,7 +4490,26 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   Falls back to the stored diff when the exchange has aged out of retention.
   """
-  def build_diff_view(candidate, test, actor, tenant_id, tenant \\ nil) do
+  def build_diff_view(candidate, test, actor, tenant_id, tenant \\ nil)
+
+  def build_diff_view(%{diff_summary: %{"comparison" => "body_drift"}} = candidate, test, _, _, _) do
+    # A drift finding is evidence over a window of samples, not a diff against
+    # one exchange - re-diffing its representative exchange would invent a
+    # single-exchange "update" the finding deliberately is not. Everything the
+    # modal shows lives in diff_summary; the empty view below keeps the regular
+    # sections silent.
+    %{
+      status_code_changed: false,
+      status_code_old: test.status_code,
+      status_code_new: nil,
+      response_diff: nil,
+      headers_diff: %{},
+      diff_summary: candidate.diff_summary,
+      skipped_comparison: nil
+    }
+  end
+
+  def build_diff_view(candidate, test, actor, tenant_id, tenant) do
     alias ReactiveProxy.Testing.{IgnoreRuleMatcher, ResponseDiffer}
 
     # The same merged rules the checker and the sweeper use, so all three agree
@@ -4561,7 +4595,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     )
     |> assign(:diff_accepted?, socket.assigns.diff_accepted? or accepted?)
     |> recompute_ignored_headers()
-    |> maybe_complete_review()
+    |> maybe_resolve_candidate()
   end
 
   # A rule change can alter what was *compared*, not just what is covered:
@@ -4573,7 +4607,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:diff_test, updated_test)
     |> rebuild_diff_view()
     |> recompute_ignored_headers()
-    |> maybe_complete_review()
+    |> maybe_resolve_candidate()
   end
 
   # Same, for a rule saved on the tenant rather than the test — coverage is
@@ -4584,7 +4618,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:diff_tenant, updated_tenant)
     |> rebuild_diff_view()
     |> recompute_ignored_headers()
-    |> maybe_complete_review()
+    |> maybe_resolve_candidate()
   end
 
   # The in-row ignore controls share these handlers, so the modal assigns are
@@ -4643,107 +4677,185 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   @doc false
-  def review_position(%{review_queue: queue, review_index: index}) when length(queue) > 1 do
-    "#{index + 1} of #{length(queue)}"
+  # The header's position label. Only review sessions that STARTED with more
+  # than one item get a header at all — and they keep it for the whole
+  # session, even once the queue shrinks below two. While the displayed
+  # candidate still holds its queue slot the label reads "N of M"; resolving
+  # removes it from the queue, so the label switches to what is left:
+  # "K remaining".
+  def review_position(%{review_started_count: started} = assigns) when started > 1 do
+    queue = assigns.review_queue
+
+    if candidate_resolved?(assigns.diff_candidate) do
+      "#{length(queue)} remaining"
+    else
+      "#{assigns.review_index + 1} of #{length(queue)}"
+    end
   end
 
   def review_position(_assigns), do: nil
 
-  # Opens the candidate at the current index. A candidate the rules already
-  # cover resolves as it opens and the queue steps straight past it, so a rule
-  # added after detection never costs a review step.
-  defp open_current_review(socket) do
-    case Enum.at(socket.assigns.review_queue, socket.assigns.review_index) do
+  @doc false
+  # Whether Next has anywhere to go: another queued item ahead, or — once the
+  # displayed candidate is resolved and nothing remains anywhere — the
+  # "All updates handled" panel. A resolved candidate with pending items only
+  # BEHIND it dead-ends Next (Previous is the way back); the panel must never
+  # claim everything is handled while something is not. Client-side hint
+  # only: `advance_review/1` carries the matching server-side guard.
+  def review_next_enabled?(%{review_queue: queue, review_index: index} = assigns) do
+    if candidate_resolved?(assigns.diff_candidate) do
+      index < length(queue) or queue == []
+    else
+      index < length(queue) - 1
+    end
+  end
+
+  # The queue holds only still-pending items; a candidate leaves it the
+  # moment it resolves (see `prune_from_queue/2`), while the resolved
+  # candidate keeps the screen. `review_index` is therefore either the
+  # displayed pending candidate's own slot, or — once it resolved and left —
+  # the gap it left behind: Next reads the slot AT the index, Previous the
+  # one before it.
+
+  # Opens the first still-pending entry at or after `slot`, pruning entries
+  # that cannot or need not be shown as it walks: ones removed or resolved in
+  # another tab, and ones the rules already cover — those resolve as they
+  # open, so a rule added after detection never costs a review step. Returns
+  # {:none, socket} when nothing at or after `slot` opens; the prunes made
+  # along the way survive either way.
+  defp open_ahead(socket, slot) do
+    case Enum.at(socket.assigns.review_queue, slot) do
       nil ->
-        finish_review(socket)
+        {:none, socket}
 
       %{test_id: test_id, candidate_id: candidate_id} ->
         case open_diff(socket, test_id, candidate_id) do
-          # Queued ids are captured up front, so by the time we reach one it may
-          # have been resolved in another tab or removed by cleanup. Skip it
-          # rather than letting Ash.get! take the LiveView down mid-review.
+          # Queued ids are captured up front, so by the time we reach one it
+          # may have been removed by cleanup. Prune it rather than letting
+          # Ash.get! take the LiveView down mid-review.
           :gone ->
-            advance_review(socket)
+            open_ahead(prune_from_queue(socket, candidate_id), slot)
 
-          socket ->
-            if candidate_resolved?(socket.assigns.diff_candidate) do
-              advance_review(socket)
+          opened ->
+            if candidate_resolved?(opened.assigns.diff_candidate) do
+              # Pruning shifts the next entry down into this same slot.
+              open_ahead(prune_from_queue(opened, candidate_id), slot)
             else
-              socket
+              {:ok, assign(opened, :review_index, slot)}
             end
         end
     end
   end
 
-  # Previous navigates without skipping: a candidate resolved earlier in the
-  # session is shown in its resolved state rather than silently jumped over.
-  defp rewind_review(socket) do
-    rewind_review(socket, socket.assigns.review_index - 1)
-  end
+  # The backward twin of `open_ahead/2`. Resolved items are never navigated
+  # back to — they left the queue — so Previous lands on the nearest item
+  # that is still pending. Pruning an entry BEHIND the current slot shifts
+  # the slot itself down, hence the index adjustment.
+  defp open_behind(socket, slot) when slot < 0, do: {:none, socket}
 
-  # A negative index would count from the END of the queue in `Enum.at/2`, so it
-  # has to stop here — the disabled attribute on the button is only a
-  # client-side hint.
-  defp rewind_review(socket, index) when index < 0, do: socket
-
-  defp rewind_review(socket, index) do
-    case Enum.at(socket.assigns.review_queue, index) do
+  defp open_behind(socket, slot) do
+    case Enum.at(socket.assigns.review_queue, slot) do
       nil ->
-        socket
+        {:none, socket}
 
       %{test_id: test_id, candidate_id: candidate_id} ->
         case open_diff(socket, test_id, candidate_id) do
-          # Gone from under us: keep stepping back rather than stranding the
-          # user on a candidate that can no longer be rendered.
           :gone ->
-            rewind_review(socket, index - 1)
+            open_behind(prune_behind(socket, candidate_id), slot - 1)
 
-          # The index only moves once the candidate actually opened.
           opened ->
-            assign(opened, :review_index, index)
+            if candidate_resolved?(opened.assigns.diff_candidate) do
+              open_behind(prune_behind(opened, candidate_id), slot - 1)
+            else
+              {:ok, assign(opened, :review_index, slot)}
+            end
         end
     end
   end
 
-  defp advance_review(socket) do
+  defp prune_behind(socket, candidate_id) do
     socket
-    |> assign(:review_index, socket.assigns.review_index + 1)
-    |> open_current_review()
+    |> prune_from_queue(candidate_id)
+    |> assign(:review_index, socket.assigns.review_index - 1)
   end
 
-  # Resolving a queued candidate steps to the next one; resolving the LAST one
-  # ends the review on the "everything handled" panel rather than closing the
-  # modal out from under the click. Only fires on the transition, so stepping
-  # back onto an already-resolved candidate stays put.
-  defp maybe_complete_review(socket) do
-    was_resolved? = candidate_resolved?(socket.assigns.diff_candidate)
-    socket = maybe_resolve_candidate(socket)
+  # A resolving candidate keeps the screen but gives up its queue slot, so
+  # the position label reflects the removal immediately. Rejecting by id
+  # makes the resolution-time and walk-time prunes idempotent.
+  defp prune_from_queue(socket, candidate_id) do
+    cid = to_string(candidate_id)
 
-    cond do
-      was_resolved? or not candidate_resolved?(socket.assigns.diff_candidate) ->
-        socket
+    assign(
+      socket,
+      :review_queue,
+      Enum.reject(socket.assigns.review_queue, &(&1.candidate_id == cid))
+    )
+  end
 
-      last_review_item?(socket) ->
-        finish_review(socket)
+  # Next opens the nearest still-queued item ahead, pruning out-of-band
+  # resolutions on the way past. With nothing left ahead the review stays
+  # put — except when the user is looking at a resolved candidate and the
+  # queue is completely empty, where Next ends the review on the "All
+  # updates handled" panel. That panel is only ever reached HERE, by the
+  # user's own click — never automatically on resolution. This is also the
+  # server-side guard behind the Next button's disabled hint.
+  defp advance_review(socket) do
+    current = socket.assigns.diff_candidate
+    current_test = socket.assigns.diff_test
 
-      queued_review?(socket) ->
-        advance_review(socket)
+    slot =
+      if candidate_resolved?(current),
+        do: socket.assigns.review_index,
+        else: socket.assigns.review_index + 1
 
-      true ->
-        socket
+    case open_ahead(socket, slot) do
+      {:ok, opened} ->
+        opened
+
+      {:none, walked} ->
+        if candidate_resolved?(current) and walked.assigns.review_queue == [] do
+          finish_review(walked)
+        else
+          reshow_current(walked, current, current_test)
+        end
     end
   end
 
-  defp queued_review?(socket), do: length(socket.assigns.review_queue) > 1
+  defp rewind_review(socket) do
+    current = socket.assigns.diff_candidate
+    current_test = socket.assigns.diff_test
 
-  # Only a real queue ends on the completion panel. A single review keeps its
-  # sections on screen after resolving, so an ignore rule set by mistake can be
-  # toggled straight back off.
-  defp last_review_item?(socket) do
-    length(socket.assigns.review_queue) > 1 and
-      socket.assigns.review_index == length(socket.assigns.review_queue) - 1
+    case open_behind(socket, socket.assigns.review_index - 1) do
+      {:ok, opened} -> opened
+      {:none, walked} -> reshow_current(walked, current, current_test)
+    end
   end
 
+  # A stay-put walk may have opened (and pruned) entries while looking for
+  # somewhere to go, clobbering the diff assigns — put the candidate the
+  # user was looking at back on screen. The review index is untouched:
+  # forward walks only prune at or after it, and backward walks adjusted it
+  # per prune already.
+  defp reshow_current(walked, current, current_test) do
+    cond do
+      is_nil(current) ->
+        walked
+
+      walked.assigns.diff_candidate && walked.assigns.diff_candidate.id == current.id ->
+        walked
+
+      true ->
+        case open_diff(walked, to_string(current_test.id), to_string(current.id)) do
+          :gone -> walked
+          opened -> opened
+        end
+    end
+  end
+
+  # The end-of-review panel. Only ever user-driven: `advance_review/1` calls
+  # this when the user presses Next while looking at a resolved candidate
+  # and nothing at all remains in the queue — never as a side effect of
+  # resolving, so the user always sees the resolved banner first.
   defp finish_review(socket) do
     socket
     |> assign(:review_queue, [])
@@ -4785,7 +4897,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:diff_accepted?, false)
     |> assign(:skipped_headers, MapSet.new())
     |> recompute_ignored_headers()
-    |> maybe_complete_review()
+    |> maybe_resolve_candidate()
   end
 
   defp candidate_resolved?(nil), do: false
@@ -5161,11 +5273,38 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       send(self(), {:tests_list_tab_notify, :info, "No updates to review"})
       socket
     else
+      begin_review(socket, items)
+    end
+  end
+
+  # Opens the first reviewable candidate of `items`. The opening walk prunes
+  # entries that resolve or vanish as they open (rules covered them, or
+  # another tab got there first), so the initial count only counts things the
+  # user will actually review — `review_started_count` is captured AFTER the
+  # prune and gates the nav header for the whole session. When nothing at all
+  # is left to show the modal never opens, but the walk may have stamped
+  # candidates resolved, so the list is reloaded rather than left advertising
+  # updates that no longer exist.
+  defp begin_review(socket, items) do
+    socket =
       socket
       |> assign(:review_queue, items)
       |> assign(:review_index, 0)
       |> assign(:review_complete, false)
-      |> open_current_review()
+
+    case open_ahead(socket, 0) do
+      {:ok, opened} ->
+        assign(opened, :review_started_count, length(opened.assigns.review_queue))
+
+      {:none, walked} ->
+        send(self(), {:tests_list_tab_notify, :info, "No updates to review"})
+
+        walked
+        |> assign(:review_queue, [])
+        |> assign(:review_index, 0)
+        |> assign(:review_started_count, 0)
+        |> close_diff_assigns()
+        |> refresh_after_review()
     end
   end
 
@@ -5281,12 +5420,30 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # Stamps the candidate applied/dismissed once every section is accepted or
+  # covered by ignore rules — but never navigates: the resolved candidate
+  # stays on screen with its applied/dismissed banner (though it gives up its
+  # queue slot), and the queue only moves when the user presses Next or
+  # Previous. (The one exception is OPENING a queue position: `open_ahead/2`
+  # steps past a candidate that is already resolved as it opens, so a rule
+  # added after detection never costs a review step.)
   defp maybe_resolve_candidate(%{assigns: %{diff_candidate: nil}} = socket), do: socket
   defp maybe_resolve_candidate(%{assigns: %{diff_view: nil}} = socket), do: socket
 
   defp maybe_resolve_candidate(socket) do
     candidate = socket.assigns.diff_candidate
 
+    if drift_finding?(candidate) do
+      # A finding's view has no live sections, so section states would read
+      # "resolved" the moment it opens. Findings only close via an explicit
+      # Dismiss here or the sweeper once every reported path is covered.
+      socket
+    else
+      do_maybe_resolve_candidate(socket, candidate)
+    end
+  end
+
+  defp do_maybe_resolve_candidate(socket, candidate) do
     states =
       diff_section_states(
         socket.assigns.diff_view,
@@ -5337,7 +5494,12 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             else: "Nothing left to review - every change is covered by ignore rules"
 
         send(self(), {:tests_list_tab_notify, :success, message})
-        assign(socket, :diff_candidate, resolved)
+
+        # Resolved means out of the queue — the count drops immediately,
+        # while the candidate itself stays on screen with its banner.
+        socket
+        |> prune_from_queue(resolved.id)
+        |> assign(:diff_candidate, resolved)
 
       {:error, error} ->
         Logger.error("Failed to resolve update candidate #{candidate.id}: #{inspect(error)}")
@@ -5380,6 +5542,65 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
     if others == "", do: "", else: " Also seen: #{others}."
   end
+
+  @doc false
+  # A body-drift finding: evidence that the endpoint's response shape has
+  # moved, never an adoptable update. The row, the modal and the footer all
+  # branch on this.
+  def drift_finding?(%{diff_summary: %{"comparison" => "body_drift"}}), do: true
+  def drift_finding?(_), do: false
+
+  @doc false
+  # Added/removed paths off a drift summary, most frequent first, as
+  # `{path, count}` tuples. Counts were taken over the sampled bodies by the
+  # staleness run; the UI never recounts.
+  def drift_paths(summary, key) when key in ["paths_added", "paths_removed"] do
+    (Map.get(summary || %{}, key) || %{})
+    |> Enum.sort_by(fn {_path, count} -> count end, :desc)
+  end
+
+  @doc false
+  # Contract 6.3: below five sampled bodies the finding must say how thin the
+  # evidence is, prominently.
+  def drift_low_sample?(summary) do
+    case Map.get(summary || %{}, "sampled") do
+      sampled when is_integer(sampled) -> sampled < 5
+      _ -> false
+    end
+  end
+
+  @doc false
+  def drift_row_label(summary) do
+    added = map_size(Map.get(summary || %{}, "paths_added") || %{})
+    removed = map_size(Map.get(summary || %{}, "paths_removed") || %{})
+    "Endpoint drift: #{added} added / #{removed} removed paths"
+  end
+
+  @doc false
+  # The pairing explanation the checker recorded when it created the
+  # candidate. Read off the candidate, not the rebuilt diff view - the live
+  # re-diff regenerates its summary and does not carry it.
+  def candidate_match(%{diff_summary: %{"match" => match}}) when is_map(match), do: match
+  def candidate_match(_), do: nil
+
+  @doc false
+  def candidate_volatile_paths(%{diff_summary: %{"volatile_paths" => paths}})
+      when is_list(paths),
+      do: paths
+
+  def candidate_volatile_paths(_), do: []
+
+  @doc false
+  def query_identity_label("equal"), do: "identical query parameters"
+  def query_identity_label("no_params"), do: "no query parameters"
+  def query_identity_label(other), do: to_string(other)
+
+  @doc false
+  def body_identity_label("exact"), do: "byte-identical request body"
+  def body_identity_label("json_equal"), do: "JSON-equal request body"
+  def body_identity_label("structural"), do: "same request body structure"
+  def body_identity_label("no_body"), do: "no request body"
+  def body_identity_label(other), do: to_string(other)
 
   @doc false
   # The set the "Allow" button would put in force: whatever the mock already

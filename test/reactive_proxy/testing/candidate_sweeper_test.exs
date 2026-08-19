@@ -172,6 +172,145 @@ defmodule ReactiveProxy.Testing.CandidateSweeperTest do
     end
   end
 
+  # A pending body-drift finding as the staleness checker records it
+  # (feature 032): evidence-only, no diff, paths in the summary.
+  defp create_drift_finding(tenant, test, exchange, paths) do
+    finding =
+      TestUpdateCandidate
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          test_id: test.id,
+          exchange_id: exchange.id,
+          similarity_score: 1.0,
+          diff_summary: %{
+            "comparison" => "body_drift",
+            "recorded_paths" => 2,
+            "sampled" => 5,
+            "window_hours" => 24,
+            "paths_added" => Map.get(paths, :added, %{}),
+            "paths_removed" => Map.get(paths, :removed, %{}),
+            "map_guarded" => []
+          },
+          response_diff: nil,
+          headers_diff: %{},
+          status_code_changed: false,
+          detected_at: DateTime.utc_now()
+        },
+        tenant: tenant.id
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    {:ok, _} =
+      Test.update(test, %{update_available: true},
+        tenant: tenant.id,
+        actor: ReactiveProxy.SystemActor.new()
+      )
+
+    finding
+  end
+
+  describe "body drift findings (feature 032)" do
+    test "a finding whose every reported path is covered by rules is dismissed",
+         %{tenant: tenant} do
+      mock =
+        create_mock_test(tenant, %{
+          ignored_diff_patterns: %{
+            "body" => %{"ignored_field_patterns" => [%{"path" => "$.vat_id"}]}
+          }
+        })
+
+      # The representative exchange also differs in VALUES the rules do not
+      # cover — the finding must still retire, because the finding is only
+      # about its reported paths.
+      exchange =
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          response_text_body: ~s({"name":"Sib","vat_id":"SE1"})
+        })
+
+      finding =
+        create_drift_finding(tenant, mock, exchange, %{added: %{"$.vat_id" => 5}})
+
+      assert {:ok, 1} = CandidateSweeper.sweep_test(mock, tenant.id)
+
+      swept = reload(finding, tenant)
+      assert swept.dismissed_at
+      assert swept.dismissed_reason == CandidateSweeper.dismissed_reason()
+      refute reload_test(mock, tenant).update_available
+    end
+
+    test "a finding with one uncovered path survives the sweep", %{tenant: tenant} do
+      mock =
+        create_mock_test(tenant, %{
+          ignored_diff_patterns: %{
+            "body" => %{"ignored_field_patterns" => [%{"path" => "$.vat_id"}]}
+          }
+        })
+
+      exchange =
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          response_text_body: ~s({"name":"Sib","vat_id":"SE1","tier":"gold"})
+        })
+
+      finding =
+        create_drift_finding(tenant, mock, exchange, %{
+          added: %{"$.vat_id" => 5, "$.tier" => 4}
+        })
+
+      assert {:ok, 0} = CandidateSweeper.sweep_test(mock, tenant.id)
+      assert is_nil(reload(finding, tenant).dismissed_at)
+      assert reload_test(mock, tenant).update_available
+    end
+
+    test "removed paths count as reported paths too", %{tenant: tenant} do
+      mock =
+        create_mock_test(tenant, %{
+          ignored_diff_patterns: %{
+            "body" => %{"ignored_field_patterns" => [%{"path" => "$.legacy_ref"}]}
+          }
+        })
+
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/users/456"})
+
+      finding =
+        create_drift_finding(tenant, mock, exchange, %{removed: %{"$.legacy_ref" => 5}})
+
+      assert {:ok, 1} = CandidateSweeper.sweep_test(mock, tenant.id)
+      assert reload(finding, tenant).dismissed_at
+    end
+
+    test "the ignored_diff_patterns write hook sweeps covered findings", %{tenant: tenant} do
+      mock = create_mock_test(tenant)
+
+      exchange =
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          response_text_body: ~s({"name":"Sib","vat_id":"SE1"})
+        })
+
+      finding =
+        create_drift_finding(tenant, mock, exchange, %{added: %{"$.vat_id" => 5}})
+
+      {:ok, _} =
+        Test.update(
+          mock,
+          %{
+            ignored_diff_patterns: %{
+              "body" => %{"ignored_field_patterns" => [%{"path" => "$.vat_id"}]}
+            }
+          },
+          tenant: tenant.id,
+          actor: ReactiveProxy.SystemActor.new()
+        )
+
+      assert reload(finding, tenant).dismissed_at
+      refute reload_test(mock, tenant).update_available
+    end
+  end
+
   describe "sweep_tenant/1" do
     test "sweeps every test that still advertises an update" do
       # Value changes only — covers the version bump, not the added field.

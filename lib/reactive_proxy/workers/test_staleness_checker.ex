@@ -85,6 +85,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   alias ReactiveProxy.Testing.ResponseComparability, as: Comparability
 
   alias ReactiveProxy.Testing.{
+    BodyPaths,
     CandidateSweeper,
     IgnoreRuleMatcher,
     ResponseDiffer,
@@ -95,6 +96,12 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
   @batch_size 50
   @test_timeout_ms 30_000
+
+  # Body-sample ceiling for the drift finding (contract §5.1): at most this
+  # many drift-pool response bodies are fetched and analyzed per test per run.
+  @drift_body_sample_cap 50
+  # Of those, this many slots always go to the newest evidence.
+  @drift_newest_bias_slots 2
 
   # Fallbacks for the per-tenant staleness_* settings, used only when no
   # tenant record is available (e.g. tenant load failure on the per-test path).
@@ -357,6 +364,12 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         :query_params,
         :request_headers,
         :status_code,
+        :conditions,
+        :environment_id,
+        :request_text_body,
+        :request_binary_body,
+        :request_body_file_path,
+        :request_content_type,
         :response_headers,
         :response_text_body,
         :response_binary_body,
@@ -459,22 +472,42 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     # header candidates - see `ResponseComparability`.
     status_findings = record_status_finding(test, tenant_id, rules, analysis, settings)
 
+    # Endpoint drift is the second standing question: what does same-endpoint
+    # traffic that is NOT this mock's request say about the response shape?
+    drift_findings = record_body_drift_finding(test, tenant_id, rules, analysis, settings)
+
     similar_exchanges =
       Enum.filter(analysis.matches, fn %{exchange: exchange} ->
         Comparability.statuses_comparable?(test.status_code, exchange.status_code, rules)
       end)
 
+    findings = status_findings + drift_findings
+
     if similar_exchanges != [] do
       Logger.debug("Found #{length(similar_exchanges)} similar exchanges for test #{test.id}")
+
+      # Live-vs-live churn baseline over the identity-matched samples: paths
+      # whose values disagree among the samples themselves are noise, not
+      # staleness (contract §4).
+      volatile = volatile_paths_for(test, similar_exchanges)
 
       # Create update candidates for all matches (the matcher samples down to
       # fetch_limit, so this can never exceed the pending-candidate cap)
       results =
-        Enum.map(similar_exchanges, fn %{exchange: exchange, score: score} ->
-          create_update_candidate(test, exchange, score, tenant_id, tenant, rules)
+        Enum.map(similar_exchanges, fn %{exchange: exchange, score: score} = match ->
+          create_update_candidate(
+            test,
+            exchange,
+            score,
+            Map.get(match, :explanation),
+            volatile,
+            tenant_id,
+            tenant,
+            rules
+          )
         end)
 
-      candidates_created = Enum.count(results, &match?({:ok, _}, &1)) + status_findings
+      candidates_created = Enum.count(results, &match?({:ok, _}, &1)) + findings
 
       refresh_update_available(test, tenant_id)
 
@@ -482,7 +515,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     else
       refresh_update_available(test, tenant_id)
 
-      {:ok, status_findings}
+      {:ok, findings}
     end
   end
 
@@ -523,12 +556,12 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     {dominant, _count} = hd(drifted)
     summary = status_finding_summary(test, analysis, settings)
 
-    case pending_status_finding(test.id, tenant_id) do
+    case pending_finding(test.id, tenant_id, "status_only") do
       nil ->
         create_status_finding(test, tenant_id, dominant, analysis, summary)
 
       existing ->
-        refresh_status_finding(existing, tenant_id, summary)
+        refresh_finding(existing, tenant_id, summary)
         0
     end
   end
@@ -577,10 +610,10 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     end
   end
 
-  # The evidence grows between runs, so the counts on the open finding are kept
+  # The evidence grows between runs, so the counts on an open finding are kept
   # current rather than frozen at first detection - "1 of 60" and "55 of 60" ask
-  # for very different answers.
-  defp refresh_status_finding(candidate, tenant_id, summary) do
+  # for very different answers. Shared by the status and body-drift findings.
+  defp refresh_finding(candidate, tenant_id, summary) do
     if candidate.diff_summary == summary do
       :ok
     else
@@ -592,14 +625,14 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
           :ok
 
         {:error, error} ->
-          Logger.error("Failed to refresh status finding #{candidate.id}: #{inspect(error)}")
+          Logger.error("Failed to refresh finding #{candidate.id}: #{inspect(error)}")
 
           :error
       end
     end
   end
 
-  defp pending_status_finding(test_id, tenant_id) do
+  defp pending_finding(test_id, tenant_id, comparison) do
     import Ecto.Query
 
     ReactiveProxy.Repo.one(
@@ -607,12 +640,226 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         where:
           c.test_id == ^test_id and c.tenant_id == ^tenant_id and
             is_nil(c.applied_at) and is_nil(c.dismissed_at) and
-            fragment("? ->> 'comparison' = 'status_only'", c.diff_summary),
+            fragment("? ->> 'comparison' = ?", c.diff_summary, ^comparison),
         order_by: [desc: c.detected_at],
         limit: 1
       )
     )
   end
+
+  # -- Body-drift finding (feature 032, contract §5) ---------------------------
+
+  # One evidence-only finding per test: which JSON key-paths does
+  # same-endpoint traffic (relevance-gate failures + sibling-id matches)
+  # consistently carry — or consistently lack — compared to the mock's
+  # recorded response? Values are never compared, only path presence.
+  #
+  # Returns the number of NEW findings (0 or 1); refreshing the pending one
+  # does not count as created.
+  defp record_body_drift_finding(test, tenant_id, rules, analysis, settings) do
+    drift_pool = drift_evidence(test, rules, Map.get(analysis, :drift_pool, []))
+
+    cond do
+      drift_pool == [] ->
+        0
+
+      not json_content_type?(test.response_content_type) ->
+        Logger.debug(
+          "Skipping body drift for test #{test.id} - mock body kind is not JSON " <>
+            "(#{inspect(test.response_content_type)})"
+        )
+
+        0
+
+      true ->
+        compute_and_store_drift_finding(test, tenant_id, rules, drift_pool, settings)
+    end
+  end
+
+  # Only status-comparable, JSON-bodied evidence feeds the drift analysis
+  # (contract §5.1). Status drift still goes through the Part 1 finding.
+  defp drift_evidence(test, rules, drift_pool) do
+    Enum.filter(drift_pool, fn %{exchange: exchange} ->
+      Comparability.statuses_comparable?(test.status_code, exchange.status_code, rules) and
+        json_content_type?(exchange.response_content_type)
+    end)
+  end
+
+  defp compute_and_store_drift_finding(test, tenant_id, rules, drift_pool, settings) do
+    case decode_body(ResponseDiffer.response_body(test)) do
+      {:ok, mock_json} ->
+        samples =
+          drift_pool
+          |> sample_drift_pool(test)
+          |> Enum.flat_map(fn %{exchange: exchange} ->
+            case decoded_response_body(exchange) do
+              nil -> []
+              json -> [{exchange, json}]
+            end
+          end)
+
+        store_drift_finding(test, tenant_id, rules, mock_json, samples, settings)
+
+      {:error, reason} ->
+        Logger.warning(
+          "Cannot analyze body drift for test #{test.id}: mock body is not decodable JSON " <>
+            "(#{inspect(reason)})"
+        )
+
+        0
+    end
+  end
+
+  defp store_drift_finding(_test, _tenant_id, _rules, _mock_json, [], _settings), do: 0
+
+  defp store_drift_finding(test, tenant_id, rules, mock_json, samples, settings) do
+    drifted = BodyPaths.drifted_paths(mock_json, sample_jsons(samples))
+
+    added = reject_ignored_paths(drifted.added, rules)
+    removed = reject_ignored_paths(drifted.removed, rules)
+
+    if added == %{} and removed == %{} do
+      Logger.debug(
+        "No reportable body drift for test #{test.id} " <>
+          "(#{map_size(drifted.added)} added / #{map_size(drifted.removed)} removed before ignore rules)"
+      )
+
+      0
+    else
+      summary = %{
+        "comparison" => "body_drift",
+        "recorded_paths" => drifted.recorded_paths,
+        "sampled" => length(samples),
+        "window_hours" => settings.window_hours,
+        "paths_added" => added,
+        "paths_removed" => removed,
+        "map_guarded" => drifted.map_guarded
+      }
+
+      case pending_finding(test.id, tenant_id, "body_drift") do
+        nil ->
+          create_drift_finding(test, tenant_id, samples, added, summary)
+
+        existing ->
+          refresh_finding(existing, tenant_id, summary)
+          0
+      end
+    end
+  end
+
+  defp sample_jsons(samples), do: Enum.map(samples, &elem(&1, 1))
+
+  defp create_drift_finding(test, tenant_id, samples, added, summary) do
+    exchange = representative_drift_exchange(samples, added)
+
+    params = %{
+      tenant_id: tenant_id,
+      test_id: test.id,
+      exchange_id: exchange.id,
+      similarity_score: 1.0,
+      diff_summary: summary,
+      response_diff: nil,
+      headers_diff: %{},
+      status_code_changed: false,
+      detected_at: DateTime.utc_now()
+    }
+
+    case TestUpdateCandidate.create(params, tenant: tenant_id) do
+      {:ok, _} ->
+        Logger.info(
+          "Recorded body drift finding for test #{test.id}: " <>
+            "#{map_size(summary["paths_added"])} added / #{map_size(summary["paths_removed"])} removed " <>
+            "path(s) across #{summary["sampled"]} sampled response(s)"
+        )
+
+        1
+
+      {:error, error} ->
+        Logger.error("Failed to record body drift finding for test #{test.id}: #{inspect(error)}")
+        0
+    end
+  end
+
+  # The newest sampled exchange exhibiting the top added path; the newest
+  # sample when only removals are reported (data-model.md).
+  defp representative_drift_exchange(samples, added) do
+    by_newest =
+      Enum.sort_by(samples, fn {exchange, _json} -> exchange.created_at end, {:desc, DateTime})
+
+    case top_added_path(added) do
+      nil ->
+        {exchange, _} = hd(by_newest)
+        exchange
+
+      top_path ->
+        by_newest
+        |> Enum.find(hd(by_newest), fn {_exchange, json} ->
+          MapSet.member?(BodyPaths.extract_paths(json), top_path)
+        end)
+        |> elem(0)
+    end
+  end
+
+  defp top_added_path(added) when added == %{}, do: nil
+
+  defp top_added_path(added) do
+    {path, _count} = Enum.max_by(added, fn {_path, count} -> count end)
+    path
+  end
+
+  defp reject_ignored_paths(paths, rules) do
+    paths
+    |> Enum.reject(fn {path, _count} -> IgnoreRuleMatcher.body_path_ignored?(path, rules) end)
+    |> Map.new()
+  end
+
+  # Random across the window with the newest evidence always included —
+  # the same shape as SimilarityMatcher's pool sampling.
+  defp sample_drift_pool(entries, _test) when length(entries) <= @drift_body_sample_cap do
+    entries
+  end
+
+  defp sample_drift_pool(entries, test) do
+    Logger.info(
+      "Body-sample cap for test #{test.id}: analyzing #{@drift_body_sample_cap} of " <>
+        "#{length(entries)} drift-pool exchanges"
+    )
+
+    {newest, rest} =
+      entries
+      |> Enum.sort_by(fn %{exchange: exchange} -> exchange.created_at end, {:desc, DateTime})
+      |> Enum.split(@drift_newest_bias_slots)
+
+    newest ++ Enum.take_random(rest, @drift_body_sample_cap - @drift_newest_bias_slots)
+  end
+
+  defp decoded_response_body(exchange) do
+    if json_content_type?(exchange.response_content_type) do
+      case decode_body(ResponseDiffer.response_body(exchange)) do
+        {:ok, json} ->
+          json
+
+        {:error, reason} ->
+          Logger.warning(
+            "Skipping undecodable response body of exchange #{exchange.id} for drift/volatility " <>
+              "analysis: #{inspect(reason)}"
+          )
+
+          nil
+      end
+    else
+      nil
+    end
+  end
+
+  defp decode_body(nil), do: {:error, :missing_body}
+  defp decode_body(body) when is_binary(body), do: Jason.decode(body)
+
+  defp json_content_type?(content_type) when is_binary(content_type) do
+    String.contains?(String.downcase(content_type), "json")
+  end
+
+  defp json_content_type?(_), do: false
 
   # Decide the flag from a FRESH count, never from the `pending_count` captured
   # at the top of the run. That value is read before any candidate is created,
@@ -624,7 +871,16 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     mark_update_available(test, count_pending_candidates(test.id, tenant_id) > 0)
   end
 
-  defp create_update_candidate(test, exchange, similarity_score, tenant_id, tenant, rules) do
+  defp create_update_candidate(
+         test,
+         exchange,
+         similarity_score,
+         explanation,
+         volatile,
+         tenant_id,
+         tenant,
+         rules
+       ) do
     if candidate_exists?(test.id, exchange.id, tenant_id) do
       Logger.debug(
         "Skipping update candidate for test #{test.id}, exchange #{exchange.id} - candidate already exists"
@@ -639,6 +895,8 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         exchange,
         diff_result,
         similarity_score,
+        explanation,
+        volatile,
         tenant_id,
         tenant
       )
@@ -657,9 +915,23 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
          exchange,
          diff_result,
          similarity_score,
+         explanation,
+         volatile,
          tenant_id,
          tenant
        ) do
+    differing = differing_body_paths(test, exchange)
+
+    # Enriched BEFORE the duplicate check: stored candidates carry the
+    # enriched summary, so comparing the bare one would never match and the
+    # dedup would silently stop working.
+    diff_result =
+      Map.put(
+        diff_result,
+        :diff_summary,
+        enrich_summary(diff_result.diff_summary, explanation, differing, volatile)
+      )
+
     cond do
       not ResponseDiffer.has_changes?(diff_result) ->
         Logger.debug(
@@ -674,6 +946,14 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         )
 
         {:skipped, :ignored_by_rules}
+
+      all_changes_volatile?(diff_result, differing, volatile) ->
+        Logger.debug(
+          "Skipping update candidate for test #{test.id}, exchange #{exchange.id} - " <>
+            "every differing path is live-vs-live volatile: #{inspect(differing)}"
+        )
+
+        {:skipped, :volatile_only}
 
       identical_diff_exists?(test.id, tenant_id, diff_result) ->
         Logger.debug(
@@ -697,6 +977,80 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
           },
           tenant: tenant_id
         )
+    end
+  end
+
+  # Whether the whole diff is explained by live-vs-live churn: every differing
+  # body path is volatile, and there is nothing else (headers, status) to
+  # decide on. `differing == nil` means the bodies could not be compared as
+  # JSON — never suppress in that case (contract §4.4: absence of judgment is
+  # not a judgment).
+  defp all_changes_volatile?(diff_result, differing, volatile) do
+    is_list(differing) and differing != [] and volatile != [] and
+      Enum.all?(differing, &(&1 in volatile)) and
+      diff_result.headers_diff in [nil, %{}] and
+      diff_result.status_code_changed != true
+  end
+
+  # The pairing explanation and the volatile subset ride the summary map so
+  # the review modal can render them (data-model.md). String keys only — the
+  # payload round-trips through JSONB.
+  defp enrich_summary(diff_summary, explanation, differing, volatile) do
+    volatile_subset =
+      case differing do
+        paths when is_list(paths) -> Enum.sort(Enum.filter(paths, &(&1 in volatile)))
+        nil -> []
+      end
+
+    diff_summary
+    |> then(fn summary ->
+      if is_map(explanation), do: Map.put(summary, "match", explanation), else: summary
+    end)
+    |> then(fn summary ->
+      if volatile_subset != [],
+        do: Map.put(summary, "volatile_paths", volatile_subset),
+        else: summary
+    end)
+  end
+
+  # Live-vs-live volatility baseline: value-paths that disagree among the
+  # identity-matched samples themselves. JSON-only; non-JSON or undecodable
+  # bodies contribute nothing (and are logged by the decode helper).
+  defp volatile_paths_for(test, similar_exchanges) do
+    if json_content_type?(test.response_content_type) do
+      samples =
+        similar_exchanges
+        |> Enum.map(fn %{exchange: exchange} -> decoded_response_body(exchange) end)
+        |> Enum.reject(&is_nil/1)
+
+      BodyPaths.volatile_paths(samples)
+    else
+      []
+    end
+  end
+
+  # The body paths on which this candidate's diff turns: presence differences
+  # plus value differences between the mock's recorded body and the exchange's.
+  # `nil` when either side is not decodable JSON.
+  defp differing_body_paths(test, exchange) do
+    with true <- json_content_type?(test.response_content_type),
+         true <- json_content_type?(exchange.response_content_type),
+         {:ok, test_json} <- decode_body(ResponseDiffer.response_body(test)),
+         {:ok, exchange_json} <- decode_body(ResponseDiffer.response_body(exchange)) do
+      test_paths = BodyPaths.extract_paths(test_json)
+      exchange_paths = BodyPaths.extract_paths(exchange_json)
+
+      presence_diff =
+        MapSet.union(
+          MapSet.difference(test_paths, exchange_paths),
+          MapSet.difference(exchange_paths, test_paths)
+        )
+
+      value_diff = BodyPaths.volatile_paths([test_json, exchange_json])
+
+      presence_diff |> MapSet.to_list() |> Enum.concat(value_diff) |> Enum.uniq() |> Enum.sort()
+    else
+      _ -> nil
     end
   end
 

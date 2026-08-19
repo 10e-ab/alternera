@@ -143,6 +143,27 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
 
   # Same source of truth as the review modal (`TestsListTab.build_diff_view/5`):
   # the test as it stands now against the exchange the candidate came from.
+  #
+  # Body-drift findings (feature 032) are judged on their own terms first:
+  # they are evidence about reported paths, not a diff against one exchange —
+  # regenerating the representative exchange's diff would answer the wrong
+  # question.
+  defp retirement_reason(
+         %{diff_summary: %{"comparison" => "body_drift"}} = candidate,
+         _test,
+         _tenant,
+         rules,
+         _tenant_id
+       ) do
+    reported =
+      Map.keys(candidate.diff_summary["paths_added"] || %{}) ++
+        Map.keys(candidate.diff_summary["paths_removed"] || %{})
+
+    if reported != [] and Enum.all?(reported, &IgnoreRuleMatcher.body_path_ignored?(&1, rules)) do
+      @dismissed_reason
+    end
+  end
+
   defp retirement_reason(candidate, test, tenant, rules, tenant_id) do
     case Ash.get(HttpExchange, candidate.exchange_id,
            tenant: tenant_id,

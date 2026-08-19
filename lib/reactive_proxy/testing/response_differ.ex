@@ -281,28 +281,55 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
     }
   end
 
+  @doc """
+  The stored response body of a test or exchange record, whatever its storage
+  (inline text, inline binary, or file-backed). Read failures are logged at
+  warning and return `nil` — absence is never treated as an empty body.
+  """
+  @spec response_body(map()) :: binary() | nil
+  def response_body(%{response_text_body: body}) when is_binary(body), do: body
+  def response_body(%{response_binary_body: body}) when is_binary(body), do: body
+
+  def response_body(%{response_body_file_path: path}) when is_binary(path) do
+    read_body_file(path, "response")
+  end
+
+  def response_body(_), do: nil
+
+  @doc """
+  The stored request body of a test or exchange record — the request-side twin
+  of `response_body/1`, with the same storage handling and nil-on-failure
+  contract. Used by the staleness relevance gate's lazy body loaders.
+  """
+  @spec request_body(map()) :: binary() | nil
+  def request_body(%{request_text_body: body}) when is_binary(body), do: body
+  def request_body(%{request_binary_body: body}) when is_binary(body), do: body
+
+  def request_body(%{request_body_file_path: path}) when is_binary(path) do
+    read_body_file(path, "request")
+  end
+
+  def request_body(_), do: nil
+
   # Private helper functions
 
-  defp get_response_body(%{response_text_body: body}) when is_binary(body), do: body
-  defp get_response_body(%{response_binary_body: body}) when is_binary(body), do: body
-
-  defp get_response_body(%{response_body_file_path: path}) when is_binary(path) do
-    # BodyStorage enforces storage-root containment; the column is API-writable
-    # and the content is rendered back in the diff UI.
+  # BodyStorage enforces storage-root containment; the column is API-writable
+  # and the content is rendered back in the diff UI.
+  defp read_body_file(path, kind) do
     case BodyStorage.retrieve_body(%{storage_type: :file, file_path: path}) do
       {:ok, content} ->
         content
 
       {:error, reason} ->
         Logger.warning(
-          "[ResponseDiffer] Failed to read response body file #{path}: #{inspect(reason)}"
+          "[ResponseDiffer] Failed to read #{kind} body file #{path}: #{inspect(reason)}"
         )
 
-        ""
+        nil
     end
   end
 
-  defp get_response_body(_), do: ""
+  defp get_response_body(record), do: response_body(record)
 
   defp json?(content_type) when is_binary(content_type) do
     String.contains?(String.downcase(content_type), "json")
