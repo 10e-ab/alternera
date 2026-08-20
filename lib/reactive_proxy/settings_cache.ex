@@ -730,7 +730,10 @@ defmodule ReactiveProxy.SettingsCache do
       default_test_organize_by: tenant.default_test_organize_by || [],
       auto_mock_create_enabled: tenant.auto_mock_create_enabled == true,
       auto_mock_update_enabled: tenant.auto_mock_update_enabled == true,
-      auto_mock_delete_enabled: tenant.auto_mock_delete_enabled == true
+      auto_mock_delete_enabled: tenant.auto_mock_delete_enabled == true,
+      # Read on the assertion hot path, so it rides the ETS cache rather than
+      # costing a tenant load per evaluated request.
+      assertion_ignored_field_patterns: tenant.assertion_ignored_field_patterns || []
     }
   end
 

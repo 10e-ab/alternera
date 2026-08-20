@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Testing.Assertions.Evaluator
+  alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Scenario
   alias ReactiveProxy.Testing.Test
@@ -85,6 +86,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:labels_view_tests, [])
      |> assign(:labels_expanded, MapSet.new())
      |> assign(:selected_execution, nil)
+     |> assign(:assertion_ignore_globals, [])
      |> assign(:resolved_assertions, MapSet.new())
      |> assign(:assertion_states, %{})
      |> assign(:execution_return_to, nil)
@@ -1388,6 +1390,64 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             {:noreply, socket}
         end
       end
+    end
+  end
+
+  # Stop comparing one or more JSON paths on a failing body assertion. The
+  # paths arrive comma-separated so a single chip and "Ignore all" share this
+  # handler; they are appended to whatever the assertion already ignores.
+  def handle_event(
+        "ignore_assertion_field",
+        %{"assertion-id" => assertion_id, "path" => path},
+        socket
+      ) do
+    execution = socket.assigns.selected_execution
+    test = execution.test
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+    paths = IgnoreFields.parse(path)
+
+    cond do
+      is_nil(test) ->
+        Logger.error("[TestsListTab] Cannot ignore assertion field: test not loaded")
+        send(self(), {:tests_list_tab_notify, :error, "Could not load test"})
+        {:noreply, socket}
+
+      paths == [] ->
+        Logger.error("[TestsListTab] ignore_assertion_field got no usable path: #{inspect(path)}")
+        send(self(), {:tests_list_tab_notify, :error, "No field to ignore"})
+        {:noreply, socket}
+
+      true ->
+        apply_ignore_fields(socket, test, assertion_id, paths, current_user, tenant_id)
+    end
+  end
+
+  # The tenant-wide twin of "ignore_assertion_field": the same paths, written to
+  # the tenant so every test stops comparing them, rather than to this one
+  # assertion.
+  #
+  # The button is hidden from non-admins, but that is only a hint — the real
+  # gate is Tenant's `action_type(:update)` policy, which requires tenant_admin
+  # membership and runs because the write passes `actor: current_user`.
+  def handle_event(
+        "globally_ignore_assertion_field",
+        %{"path" => path},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+    paths = IgnoreFields.parse(path)
+
+    if paths == [] do
+      Logger.error(
+        "[TestsListTab] globally_ignore_assertion_field got no usable path: #{inspect(path)}"
+      )
+
+      send(self(), {:tests_list_tab_notify, :error, "No field to ignore"})
+      {:noreply, socket}
+    else
+      apply_global_ignore_fields(socket, paths, current_user, tenant_id)
     end
   end
 
@@ -4938,7 +4998,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     assign(
       socket,
       :assertion_states,
-      reevaluate_failed_assertions(socket.assigns.selected_execution)
+      reevaluate_failed_assertions(
+        socket.assigns.selected_execution,
+        socket.assigns[:assertion_ignore_globals] || []
+      )
     )
   end
 
@@ -4974,9 +5037,16 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # the failure-side equivalent of re-deriving the diff sections against the
   # current test. Types whose observed value cannot be reconstructed from the
   # execution record stay `:unknown` and fall back to the accepted marker.
-  def reevaluate_failed_assertions(nil), do: %{}
+  #
+  # `globals` are the tenant-wide ignore paths. They change what an assertion
+  # compares without touching the test, so the re-check has to see them or a
+  # "globally ignore" click would leave the row saying "still fails" against a
+  # rule that is no longer in force.
+  def reevaluate_failed_assertions(execution, globals \\ [])
 
-  def reevaluate_failed_assertions(execution) do
+  def reevaluate_failed_assertions(nil, _globals), do: %{}
+
+  def reevaluate_failed_assertions(execution, globals) do
     case execution_test(execution) do
       nil ->
         %{}
@@ -4990,7 +5060,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           actual = item["actual"] || item[:actual]
 
           if id do
-            Map.put(acc, id, assertion_state(test.assertions, id, actual))
+            Map.put(acc, id, assertion_state(test.assertions, id, actual, globals))
           else
             acc
           end
@@ -4998,8 +5068,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
-  defp assertion_state(assertions, id, actual) do
+  defp assertion_state(assertions, id, actual, globals) do
     with config when is_map(config) <- find_assertion_config(assertions, id),
+         config = IgnoreFields.apply_global(config, globals),
          {:ok, request, response} <- synthetic_exchange(config, actual) do
       case Evaluator.evaluate_single_assertion(config, request, response) do
         {:ok, _details} -> :passing
@@ -5117,13 +5188,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   def assertion_result_list(nil), do: []
   def assertion_result_list(results) when is_list(results), do: results
 
-  def assertion_result_list(results) when is_map(results) do
-    cond do
-      is_list(results["assertions"]) -> results["assertions"]
-      is_list(results[:assertions]) -> results[:assertions]
-      true -> []
-    end
-  end
+  # Includes assertions nested in groups: this list drives re-evaluation and
+  # "Accept all values", so a grouped failure that is missing here is one the
+  # modal can neither re-check nor settle.
+  def assertion_result_list(results) when is_map(results),
+    do: AssertionHelpers.flatten_assertion_results(results)
 
   def assertion_result_list(_results), do: []
 
@@ -5174,6 +5243,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               :resolved_assertions,
               Map.get(socket.assigns.failure_resolved_by_test, test_id, MapSet.new())
             )
+            |> load_assertion_ignore_globals()
             |> put_assertion_states()
             |> assign(:execution_from_exchange, false)
 
@@ -5846,6 +5916,163 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   defp update_assertion_value(assertions, assertion_id, new_value),
     do: AssertionHelpers.update_assertion_value(assertions, assertion_id, new_value)
+
+  # The tenant's assertion-wide ignore paths, for the failure modal. Read from
+  # the record rather than the settings ETS cache: the cache is refreshed
+  # asynchronously, and this has to reflect a "globally ignore" click
+  # immediately.
+  defp load_assertion_ignore_globals(socket) do
+    assign(
+      socket,
+      :assertion_ignore_globals,
+      case load_diff_tenant(socket.assigns.tenant_id) do
+        nil -> []
+        tenant -> IgnoreFields.paths(tenant.assertion_ignored_field_patterns || [])
+      end
+    )
+  end
+
+  # Adds paths to the TENANT's assertion ignore list, so every test stops
+  # comparing them. The per-assertion twin is `apply_ignore_fields/6`; this one
+  # writes nothing to the test itself.
+  defp apply_global_ignore_fields(socket, paths, current_user, tenant_id) do
+    case load_diff_tenant(tenant_id) do
+      nil ->
+        Logger.error("[TestsListTab] Cannot globally ignore: tenant #{tenant_id} not loaded")
+        send(self(), {:tests_list_tab_notify, :error, "Could not load tenant"})
+        {:noreply, socket}
+
+      tenant ->
+        existing = IgnoreFields.paths(tenant.assertion_ignored_field_patterns || [])
+
+        merged =
+          (existing ++ paths)
+          |> Enum.uniq()
+          |> Enum.map(fn path -> %{"path" => path, "reason" => "Ignored from failure review"} end)
+
+        write_global_ignore_fields(socket, tenant, merged, paths, current_user, tenant_id)
+    end
+  end
+
+  defp write_global_ignore_fields(socket, tenant, merged, paths, current_user, tenant_id) do
+    result =
+      tenant
+      |> Ash.Changeset.for_update(:update_testing, %{assertion_ignored_field_patterns: merged},
+        actor: current_user
+      )
+      |> Ash.update(actor: current_user)
+
+    case result do
+      {:ok, _updated} ->
+        send(
+          self(),
+          {:tests_list_tab_notify, :success,
+           "Now ignoring #{Enum.join(paths, ", ")} in every test in this tenant"}
+        )
+
+        # The settings ETS cache feeds the serving path and refreshes on its own
+        # schedule; the modal re-reads the record so the panel is correct now.
+        {:noreply,
+         socket
+         |> touch_reviewed_test(current_user, tenant_id)
+         |> load_assertion_ignore_globals()
+         |> refresh_selected_execution_states(tenant_id)}
+
+      {:error, error} ->
+        Logger.error("[TestsListTab] Failed to write tenant ignore fields: #{inspect(error)}")
+        send(self(), {:tests_list_tab_notify, :error, "Failed to update tenant ignore rules"})
+        {:noreply, socket}
+    end
+  end
+
+  # `failing?/1` reads `last_execution_result`, which only counts executions
+  # NEWER than the test's own `updated_at` — so saving a test is what clears its
+  # failing state. The per-assertion ignore gets that for free because it writes
+  # to the test; a tenant-level rule writes to the TENANT, so without this the
+  # settled assertion kept coming back in the failure queue forever.
+  #
+  # Only the test under review is touched. The tenant rule applies to every
+  # test, but the others have not been reviewed and may be failing for entirely
+  # different reasons — they clear on their next run, when the new rule is
+  # actually applied to them.
+  defp touch_reviewed_test(socket, current_user, tenant_id) do
+    case socket.assigns.selected_execution do
+      %{test: %Test{} = test} ->
+        result =
+          test
+          |> Ash.Changeset.for_update(:update, %{}, actor: current_user, tenant: tenant_id)
+          |> Ash.Changeset.force_change_attribute(:updated_at, DateTime.utc_now())
+          |> Ash.update(actor: current_user, tenant: tenant_id)
+
+        case result do
+          {:ok, updated} ->
+            put_modal_test(socket, updated)
+
+          {:error, error} ->
+            Logger.error(
+              "[TestsListTab] Tenant ignore rule saved, but clearing the failing state " <>
+                "of test #{test.id} failed: #{inspect(error)}"
+            )
+
+            socket
+        end
+
+      _ ->
+        socket
+    end
+  end
+
+  # A tenant-level rule changes what the assertion compares without touching the
+  # test, so the re-check has to run against the test PLUS the new globals.
+  defp refresh_selected_execution_states(socket, _tenant_id) do
+    socket
+    |> assign(:failure_review_changed?, true)
+    |> put_assertion_states()
+    |> maybe_complete_failure_review()
+  end
+
+  # Writes the merged ignore_fields back onto the test.
+  #
+  # Deliberately does NOT mark the assertion resolved the way accepting a value
+  # does. Ignoring one path out of several changes what gets compared without
+  # necessarily settling anything, and `resolved_assertions` suppresses the
+  # "still fails" badge — so marking it here would leave a live failure looking
+  # handled. `put_modal_test/2` re-runs the new config against the value that
+  # was actually observed instead, and the badge reports that verdict:
+  # "passes now" when the ignore genuinely fixed it, "still fails" when a real
+  # difference is left.
+  defp apply_ignore_fields(socket, test, assertion_id, paths, current_user, tenant_id) do
+    updated_assertions =
+      AssertionHelpers.add_ignore_fields_to_assertion(test.assertions, assertion_id, paths)
+
+    if updated_assertions == test.assertions do
+      send(self(), {:tests_list_tab_notify, :error, "Assertion not found in test"})
+      {:noreply, socket}
+    else
+      case Test.update(test, %{assertions: updated_assertions},
+             tenant: tenant_id,
+             actor: current_user
+           ) do
+        {:ok, updated_test} ->
+          send(
+            self(),
+            {:tests_list_tab_notify, :success,
+             "Now ignoring #{Enum.join(paths, ", ")} on this assertion"}
+          )
+
+          {:noreply,
+           socket
+           |> put_modal_test(updated_test)
+           |> assign(:failure_review_changed?, true)
+           |> maybe_complete_failure_review()}
+
+        {:error, error} ->
+          Logger.error("[TestsListTab] Failed to add ignore_fields: #{inspect(error)}")
+          send(self(), {:tests_list_tab_notify, :error, "Failed to update assertion"})
+          {:noreply, socket}
+      end
+    end
+  end
 
   defp enrich_assertion_results(execution),
     do: AssertionHelpers.enrich_assertion_results(execution)

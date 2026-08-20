@@ -81,6 +81,9 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
   """
 
   require Logger
+
+  alias ReactiveProxy.Testing.Assertions.IgnoreFields
+
   @behaviour ReactiveProxy.Testing.Assertions.Assertion
 
   @impl true
@@ -133,13 +136,17 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
   defp evaluate_equals(actual_body, config) do
     expected_value = Map.get(config, "value")
     normalize_json = Map.get(config, "normalize_json", false)
+    ignore_fields = Map.get(config, "ignore_fields", "")
+    has_ignore_fields = ignore_fields != "" and ignore_fields != nil
 
     cond do
       expected_value == nil ->
         {:error, "value is required for 'equals' operator"}
 
-      normalize_json ->
-        compare_json_bodies(actual_body, expected_value)
+      # Ignored fields can only be removed from parsed JSON, so their presence
+      # forces the JSON comparison path exactly as it does for response bodies.
+      normalize_json or has_ignore_fields ->
+        compare_json_bodies(actual_body, expected_value, ignore_fields)
 
       actual_body == expected_value ->
         {:ok, "Request body matches expected value"}
@@ -154,10 +161,15 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
     end
   end
 
-  # Compare JSON bodies with normalization
-  defp compare_json_bodies(actual, expected) do
-    with {:ok, actual_json} <- Jason.decode(actual),
-         {:ok, expected_json} <- Jason.decode(expected),
+  # Compare JSON bodies with normalization, after deleting any ignored fields
+  # from BOTH sides. `IgnoreFields` is the same remover the response-body
+  # assertion uses, so a path suggested in the review modal strips identically
+  # on either side of the exchange.
+  defp compare_json_bodies(actual, expected, ignore_fields) do
+    with {:ok, actual_decoded} <- Jason.decode(actual),
+         {:ok, expected_decoded} <- Jason.decode(expected),
+         actual_json = IgnoreFields.strip(actual_decoded, ignore_fields),
+         expected_json = IgnoreFields.strip(expected_decoded, ignore_fields),
          {:ok, actual_normalized} <- Jason.encode(actual_json),
          {:ok, expected_normalized} <- Jason.encode(expected_json) do
       if actual_normalized == expected_normalized do

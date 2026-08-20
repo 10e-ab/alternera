@@ -1,6 +1,48 @@
 defmodule ReactiveProxyWeb.Tests.AssertionHelpers do
   @moduledoc false
 
+  alias ReactiveProxy.Testing.Assertions.IgnoreFields
+
+  @doc """
+  Every assertion in an execution's `assertion_results`, including the ones
+  nested inside groups.
+
+  `Assertions.Evaluator` returns a TREE: a group holds its own `assertions`
+  plus nested `groups`, and its `passed_count`/`failed_count` count the nested
+  groups as units. Reading only the top-level `assertions` list therefore shows
+  fewer rows than the header counts, and a failure that happens to sit in a
+  group renders nowhere at all — invisible, and unreachable by the accept and
+  ignore actions, which key off `assertion_id`.
+
+  Order is depth-first: this level's assertions, then each nested group's.
+  """
+  def flatten_assertion_results(results) do
+    results
+    |> assertion_nodes()
+    |> Enum.reject(&(&1 == %{}))
+  end
+
+  defp assertion_nodes(nil), do: []
+
+  defp assertion_nodes(results) when is_list(results), do: results
+
+  defp assertion_nodes(results) when is_map(results) do
+    own = list_at(results, "assertions", :assertions)
+    nested = list_at(results, "groups", :groups)
+
+    own ++ Enum.flat_map(nested, &assertion_nodes/1)
+  end
+
+  defp assertion_nodes(_), do: []
+
+  defp list_at(map, string_key, atom_key) do
+    cond do
+      is_list(map[string_key]) -> map[string_key]
+      is_list(map[atom_key]) -> map[atom_key]
+      true -> []
+    end
+  end
+
   @doc """
   Update an assertion's expected value by id.
   """
@@ -21,6 +63,56 @@ defmodule ReactiveProxyWeb.Tests.AssertionHelpers do
   """
   def enable_normalize_json_on_assertion(assertions, assertion_id),
     do: update_assertion(assertions, assertion_id, &Map.put(&1, "normalize_json", true))
+
+  @doc """
+  Add ignore-field paths to an assertion by id.
+
+  Appends to whatever the assertion already ignores rather than replacing it —
+  the existing value may have been typed and curated in the editor.
+  """
+  def add_ignore_fields_to_assertion(assertions, assertion_id, paths) when is_list(paths) do
+    update_assertion(assertions, assertion_id, fn assertion ->
+      Map.put(
+        assertion,
+        "ignore_fields",
+        IgnoreFields.merge(Map.get(assertion, "ignore_fields"), paths)
+      )
+    end)
+  end
+
+  @doc """
+  The paths an assertion already ignores, as a list.
+  """
+  def ignored_fields_for(assertions, assertion_id) do
+    case find_assertion_by_id(assertions, assertion_id) do
+      nil -> []
+      assertion -> IgnoreFields.parse(Map.get(assertion, "ignore_fields"))
+    end
+  end
+
+  @doc """
+  Ignore-field paths worth offering for a failing assertion: the ones on which
+  its expected and actual bodies disagree, minus anything already ignored.
+
+  Only the body assertions strip ignored fields, and only under `equals`, so
+  every other assertion offers nothing rather than a control that would not
+  change the outcome.
+  """
+  def suggested_ignore_fields(item, already_ignored \\ []) do
+    type = item["assertion_type"] || item[:assertion_type]
+    operator = item["operator"] || item[:operator]
+
+    if type in ["request_body", "response_body"] and operator in ["equals", nil] do
+      expected = item["expected"] || item[:expected]
+      actual = item["actual"] || item[:actual]
+
+      expected
+      |> IgnoreFields.suggest(actual)
+      |> Enum.reject(&(&1 in already_ignored))
+    else
+      []
+    end
+  end
 
   @doc """
   Find an assertion by its id anywhere in an assertions structure.
@@ -68,28 +160,43 @@ defmodule ReactiveProxyWeb.Tests.AssertionHelpers do
     results = execution.assertion_results
 
     if is_map(results) && is_list(results["assertions"]) do
-      test = execution.test
-      response_snapshot = execution.response_snapshot
-
-      enriched_assertions =
-        Enum.map(results["assertions"], fn item ->
-          has_expected = not is_nil(item["expected"])
-          has_actual = not is_nil(item["actual"])
-          passed = item["passed"] == true
-
-          if passed || (has_expected && has_actual) do
-            item
-          else
-            item
-            |> maybe_add_expected(test)
-            |> maybe_add_actual(item["assertion_type"], response_snapshot, execution)
-          end
-        end)
-
-      enriched_results = Map.put(results, "assertions", enriched_assertions)
-      Map.put(execution, :assertion_results, enriched_results)
+      enriched = enrich_group(results, execution)
+      Map.put(execution, :assertion_results, enriched)
     else
       execution
+    end
+  end
+
+  # Groups are enriched with the same rule as the top level, and recursively:
+  # a grouped failure is rendered like any other, so it needs its expected and
+  # actual reconstructed or its diff comes up empty.
+  defp enrich_group(group, execution) when is_map(group) do
+    test = execution.test
+    response_snapshot = execution.response_snapshot
+
+    group
+    |> maybe_map_list("assertions", fn item ->
+      has_expected = not is_nil(item["expected"])
+      has_actual = not is_nil(item["actual"])
+      passed = item["passed"] == true
+
+      if passed || (has_expected && has_actual) do
+        item
+      else
+        item
+        |> maybe_add_expected(test)
+        |> maybe_add_actual(item["assertion_type"], response_snapshot, execution)
+      end
+    end)
+    |> maybe_map_list("groups", &enrich_group(&1, execution))
+  end
+
+  defp enrich_group(other, _execution), do: other
+
+  defp maybe_map_list(map, key, fun) do
+    case Map.get(map, key) do
+      list when is_list(list) -> Map.put(map, key, Enum.map(list, fun))
+      _ -> map
     end
   end
 

@@ -40,6 +40,7 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
   require Logger
 
   alias ReactiveProxy.Testing.Assertions
+  alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.VariableSubstitutor
 
   # Map assertion types to their evaluator modules
@@ -66,6 +67,10 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
   ## Options
 
   - `:variables` - A map of variables for `{{VARIABLE}}` substitution in assertion values
+  - `:global_ignore_fields` - Tenant-wide JSON paths dropped from both sides of
+    every body `equals` assertion (see `ReactiveProxy.Testing.Assertions.IgnoreFields`).
+    Folded into the structure up front, so nothing below this function needs to
+    know tenant-level rules exist.
 
   ## Examples
 
@@ -84,7 +89,13 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
     start_time = System.monotonic_time(:microsecond)
     variables = Keyword.get(opts, :variables, %{})
 
-    result = evaluate_group(assertions_structure, request, response, variables)
+    structure =
+      IgnoreFields.apply_global(
+        assertions_structure,
+        Keyword.get(opts, :global_ignore_fields, [])
+      )
+
+    result = evaluate_group(structure, request, response, variables)
 
     evaluation_duration = System.monotonic_time(:microsecond) - start_time
 

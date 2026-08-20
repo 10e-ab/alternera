@@ -17,6 +17,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   alias ReactiveProxy.Testing.AuthTokenCache
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Testing.TestExecutor
   alias ReactiveProxy.Testing.VariableSubstitutor
 
   # Distinct failure marker for host-auth token acquisition failures so the
@@ -168,7 +169,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     {execution_result, assertion_results, failure_reason, response_snapshot} =
       case result do
         {:ok, response} ->
-          evaluate_response(original_test, response, variables)
+          evaluate_response(original_test, response, variables, tenant_id)
 
         {:error, :timeout, message} ->
           {:timeout, %{}, message, %{}}
@@ -336,7 +337,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     end
   end
 
-  defp evaluate_response(test, response, variables) do
+  defp evaluate_response(test, response, variables, tenant_id) do
     # Build response map for evaluator
     # Keys must match what assertions expect:
     # - :status (StatusCodeAssertion)
@@ -358,7 +359,12 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     }
 
     # Evaluate assertions if any (with variable substitution)
-    case Evaluator.evaluate(test.assertions, %{}, response_map, variables: variables) do
+    # Probes assert like any other test, so the tenant's global ignore paths
+    # apply here too.
+    case Evaluator.evaluate(test.assertions, %{}, response_map,
+           variables: variables,
+           global_ignore_fields: TestExecutor.tenant_assertion_ignore_patterns(tenant_id)
+         ) do
       {:success, details} ->
         {:success, details, nil, response_snapshot}
 

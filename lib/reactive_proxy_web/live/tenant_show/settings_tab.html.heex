@@ -2912,6 +2912,37 @@
                 </div>
               </div>
             </div>
+
+            <%!-- Assertion Ignore Rules --%>
+            <div class="border-t border-gray-200 dark:border-gray-700 pt-4 mt-2">
+              <h4 class="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-3">
+                Assertion Ignore Rules
+              </h4>
+              <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">
+                These JSON paths are dropped from BOTH sides of every request and response body
+                <code class="font-mono">equals</code>
+                assertion across all tests in this tenant, before the two are compared. Use it for
+                fields that change on every call — timestamps, correlation ids, generated uuids —
+                so the rest of the body still has to match.
+              </p>
+
+              <div>
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Ignored Assertion Body Fields (JSON Paths)
+                </label>
+                <textarea
+                  id="tenant-assertion-ignored-fields"
+                  name="form[assertion_ignored_fields]"
+                  rows="3"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                  placeholder="$.created_date&#10;$.correlation_id&#10;$.items[*].id"
+                >{@form_data["assertion_ignored_fields"]}</textarea>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  One JSON path per line. Use <code class="font-mono">[*]</code>
+                  to match every element of an array, e.g. <code class="font-mono">$.items[*].id</code>.
+                </p>
+              </div>
+            </div>
           </div>
           <:actions>
             <button

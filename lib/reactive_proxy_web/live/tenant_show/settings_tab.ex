@@ -331,6 +331,11 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
         extract_pattern_list(patterns, ["body", "ignored_xml_element_patterns"], "path"),
       "ignored_diff_text_lines" =>
         extract_text_line_pattern_list(patterns, ["body", "ignored_text_line_patterns"]),
+      "assertion_ignored_fields" =>
+        (tenant.assertion_ignored_field_patterns || [])
+        |> Enum.map(&(&1["path"] || ""))
+        |> Enum.reject(&(&1 == ""))
+        |> Enum.join("\n"),
       "staleness_sample_size" => to_string(tenant.staleness_sample_size || 10),
       "staleness_similarity_threshold" => to_string(tenant.staleness_similarity_threshold || 0.7),
       "staleness_window_hours" => to_string(tenant.staleness_window_hours || 24),
@@ -559,7 +564,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       auto_mock_create_enabled: params["auto_mock_create_enabled"] == "true",
       auto_mock_update_enabled: params["auto_mock_update_enabled"] == "true",
       auto_mock_delete_enabled: params["auto_mock_delete_enabled"] == "true",
-      ignored_diff_patterns: ignored_diff_patterns
+      ignored_diff_patterns: ignored_diff_patterns,
+      assertion_ignored_field_patterns: build_assertion_ignore_patterns(params)
     }
     |> Map.merge(staleness_update_params(params))
   end
@@ -615,6 +621,16 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     %{}
     |> put_if_not_empty("ignored", ignored_headers)
     |> put_if_not_empty("ignored_patterns", ignored_header_patterns)
+  end
+
+  # Assertion ignore paths are stored on their own attribute, NOT folded into
+  # ignored_diff_patterns: staleness ignoring and assertion ignoring are
+  # separate decisions, and merging them would change test outcomes for every
+  # tenant that had only configured staleness rules.
+  defp build_assertion_ignore_patterns(params) do
+    params["assertion_ignored_fields"]
+    |> parse_lines()
+    |> Enum.map(fn path -> %{"path" => path, "reason" => "Tenant-level ignore"} end)
   end
 
   defp build_testing_body_map(params) do

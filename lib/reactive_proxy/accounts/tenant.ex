@@ -178,6 +178,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :auto_mock_update_enabled,
     :auto_mock_delete_enabled,
     :ignored_diff_patterns,
+    :assertion_ignored_field_patterns,
     :staleness_sample_size,
     :staleness_similarity_threshold,
     :staleness_window_hours,
@@ -1232,6 +1233,18 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "Tenant-wide ignore rules for staleness diff checking. Same structure as test-level ignored_diff_patterns."
       public? true
       default %{}
+    end
+
+    # Deliberately SEPARATE from ignored_diff_patterns above. Staleness
+    # ignoring answers "don't tell me this mock is stale"; assertion ignoring
+    # answers "don't fail my test". A tenant may well want one without the
+    # other, and folding assertions into the staleness list would silently
+    # change test outcomes for every tenant that already configured one.
+    attribute :assertion_ignored_field_patterns, {:array, :map} do
+      description "Tenant-wide JSON paths dropped from BOTH sides of every request/response body equals assertion before comparing. Each entry is a map with a path key (e.g. $.created_date) and an optional reason."
+      allow_nil? false
+      default []
+      public? true
     end
 
     attribute :staleness_sample_size, :integer do
