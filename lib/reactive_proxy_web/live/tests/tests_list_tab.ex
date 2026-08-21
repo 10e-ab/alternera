@@ -22,6 +22,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
+  alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.Tests.AssertionHelpers
 
   @page_size 20
@@ -373,6 +374,106 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       _ ->
         nil
     end)
+  end
+
+  # `:unchanged` means the recursive rule had nothing to do here, and the caller
+  # falls back to the node's plain click. The case that matters: a CLOSED leaf
+  # row with no open siblings. Its scope is the parent, the parent is already
+  # open, and one level down from the parent is leaf rows — which a recursive
+  # expand deliberately does not open. Without the fallback, Option-clicking a
+  # closed row does nothing at all and the gesture looks broken.
+  defp recursive_toggle(socket, path) do
+    case recursive_scope(socket.assigns[:labels_tree] || [], path) do
+      :none ->
+        :unchanged
+
+      {scope, children} ->
+        expanded = socket.assigns.labels_expanded
+
+        # The collapse branch runs only when something below IS open, so it
+        # always changes the set; only the expand branch can come out empty.
+        if TreePaths.any_descendant?(expanded, scope) do
+          socket
+          |> drop_test_execution_cache(collect_subtree_test_ids(children))
+          |> apply_expanded(TreePaths.collapse_children(expanded, scope))
+        else
+          case MapSet.union(expanded, MapSet.new([scope | child_group_paths(children)])) do
+            ^expanded -> :unchanged
+            next -> apply_expanded(socket, next)
+          end
+        end
+    end
+  end
+
+  defp apply_expanded(socket, expanded) do
+    send(self(), {:tests_list_tab_expanded_changed, expanded})
+    assign(socket, :labels_expanded, expanded)
+  end
+
+  # A group acts on its own subtree. A LEAF has nothing below it, so it acts on
+  # its parent's — Option-clicking one of the rows you want closed closes it and
+  # its siblings, without scrolling back up to the group header. Same set of
+  # rows either way; the leaf is just the closer target.
+  #
+  # `:none` is an ungrouped row (no parent to act on): with no grouping there
+  # are no levels, and the Collapse all button covers clearing the view.
+  defp recursive_scope(tree, path) do
+    case subtree_children(tree, path) do
+      nil ->
+        case TreePaths.parent(path) do
+          nil -> :none
+          parent -> {parent, subtree_children(tree, parent) || []}
+        end
+
+      children ->
+        {path, children}
+    end
+  end
+
+  # The child node list of the group at `path`, or nil when the path names a
+  # leaf or no longer exists (the tree is rebuilt on every regroup, so a path
+  # held in the expansion set can outlive the node it named).
+  defp subtree_children(nodes, path) do
+    Enum.find_value(nodes, fn
+      {:group, group} ->
+        cond do
+          group.path == path -> group.children
+          TreePaths.subtree?(path, group.path) -> subtree_children(group.children, path)
+          true -> nil
+        end
+
+      _ ->
+        nil
+    end)
+  end
+
+  # ONE level: the node's direct child groups, not its whole subtree. Expanding
+  # a deep branch in a single click opens more than anyone asked for and the
+  # amount varies per branch, so the gesture stops being predictable — you
+  # cannot tell why it opened three levels here and one there. Collapse still
+  # takes everything below, because "shut this up" has no such ambiguity.
+  defp child_group_paths(children) do
+    Enum.flat_map(children, fn
+      {:group, group} -> [group.path]
+      _ -> []
+    end)
+  end
+
+  defp collect_subtree_test_ids(nodes) do
+    Enum.flat_map(nodes, fn
+      {:group, group} -> collect_subtree_test_ids(group.children)
+      {:test, test, _path} -> [to_string(test.id)]
+      _ -> []
+    end)
+  end
+
+  # Frees the executions cached for rows a collapse just hid, matching what the
+  # single-row collapse paths do. `test_executions` is shared with the TABLE
+  # view's row expansion, so anything still expanded there keeps its entry —
+  # otherwise collapsing the tree would blank rows in the other view mode.
+  defp drop_test_execution_cache(socket, test_ids) do
+    droppable = Enum.reject(test_ids, &MapSet.member?(socket.assigns.expanded_rows, &1))
+    assign(socket, :test_executions, Map.drop(socket.assigns.test_executions, droppable))
   end
 
   defp handle_probe_complete(socket, %{test_id: test_id, execution: _execution}) do
@@ -739,6 +840,50 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       notify_group_by_changed(socket)
       {:noreply, socket}
     end
+  end
+
+  # Alt/Option-click: acts on everything BELOW the clicked node.
+  #
+  # Collapsing leaves the node itself open — the branch is tidied in place
+  # rather than folded away, so you keep looking at the level you were working
+  # on with the rows under it closed.
+  #
+  # Which direction it goes is decided by the DESCENDANTS, not by the node: a
+  # children-only collapse leaves the node expanded, so "am I open?" would
+  # answer yes forever and the gesture would only ever collapse.
+  #
+  # Expanding opens the groups below the node but leaves the test rows
+  # themselves closed — each expanded row loads its executions and update
+  # candidates, so a recursive expand that included leaves would fire one query
+  # per test in the subtree.
+  def handle_event("toggle_labels_node", %{"path" => path, "recursive" => "1"} = params, socket) do
+    case recursive_toggle(socket, path) do
+      :unchanged -> handle_event("toggle_labels_node", Map.delete(params, "recursive"), socket)
+      socket -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("toggle_tree_expand", %{"path" => path, "recursive" => "1"} = params, socket) do
+    case recursive_toggle(socket, path) do
+      :unchanged -> handle_event("toggle_tree_expand", Map.delete(params, "recursive"), socket)
+      socket -> {:noreply, socket}
+    end
+  end
+
+  # Toolbar button. The keyboard-reachable counterpart to Alt-click, and the
+  # only way to clear the whole tree at once — which also drops `tests_expanded`
+  # from the URL entirely, since TestsLive deletes the key on an empty set.
+  def handle_event("collapse_all_labels_nodes", _params, socket) do
+    tree = socket.assigns[:labels_tree] || []
+    labels_expanded = MapSet.new()
+
+    socket =
+      socket
+      |> drop_test_execution_cache(collect_subtree_test_ids(tree))
+      |> assign(:labels_expanded, labels_expanded)
+
+    send(self(), {:tests_list_tab_expanded_changed, labels_expanded})
+    {:noreply, socket}
   end
 
   def handle_event("toggle_labels_node", %{"path" => path}, socket) do
@@ -3859,6 +4004,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                 phx-click="toggle_labels_node"
                 phx-target={@myself}
                 phx-value-path={group.path}
+                data-tree-node="group"
                 aria-label={"Expand group: #{group.key}: #{group.value}"}
                 class={[
                   "flex-1 flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
@@ -4046,6 +4192,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               phx-target={@myself}
               phx-value-path={test_path}
               phx-value-test-id={test.id}
+              data-tree-node="leaf"
               aria-label={"Expand test: #{test.name}"}
             >
               <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">

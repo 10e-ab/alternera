@@ -604,55 +604,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionTest do
     end
   end
 
-  describe "reverse-trusted SSRF bypass (feature 026)" do
-    setup do
-      # Empty allowlist → SsrfProtection blocks loopback/private addresses.
-      # (dev/test config normally allowlists 127.0.0.1, which would hide the bug.)
-      prev = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
-      Application.put_env(:reactive_proxy, :ssrf_connect_allowlist, [])
-      on_exit(fn -> Application.put_env(:reactive_proxy, :ssrf_connect_allowlist, prev) end)
-      :ok
-    end
-
-    defp loopback_listener do
-      {:ok, listener} =
-        :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
-
-      {:ok, port} = :inet.port(listener)
-      on_exit(fn -> :gen_tcp.close(listener) end)
-      {listener, port}
-    end
-
-    test "a reverse_trusted? conn reaches a loopback upstream despite an empty allowlist" do
-      {listener, port} = loopback_listener()
-
-      spawn(fn ->
-        {:ok, sock} = :gen_tcp.accept(listener, 1_000)
-        Process.sleep(200)
-        :gen_tcp.close(sock)
-      end)
-
-      conn =
-        H1Connection.new(
-          host: "127.0.0.1",
-          port: port,
-          scheme: :http,
-          reverse_trusted?: true,
-          connect_timeout_ms: 500
-        )
-
-      assert {:ok, _conn} = H1Connection.connect(conn)
-    end
-
-    test "a forward conn to the same loopback upstream is still SSRF-blocked (no contamination)" do
-      {_listener, port} = loopback_listener()
-
-      conn =
-        H1Connection.new(host: "127.0.0.1", port: port, scheme: :http, connect_timeout_ms: 500)
-
-      assert {:error, {:ssrf_blocked, _}, _conn} = H1Connection.connect(conn)
-    end
-  end
+  # The feature-026 "reverse-trusted SSRF bypass" describe block lived here.
+  # It empties the VM-global `:ssrf_connect_allowlist`, which is incompatible
+  # with `async: true`, so it now lives in `h1_connection_ssrf_test.exs`
+  # (`async: false`).
 
   describe "lazy connect" do
     test "conn with unreachable upstream errors on first send and reports :discard" do
