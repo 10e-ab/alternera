@@ -364,27 +364,38 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end)
   end
 
+  # `:unchanged` means the recursive rule had nothing to do here, and the caller
+  # falls back to the node's plain click. The case that matters: a CLOSED leaf
+  # row with no open siblings. Its scope is the parent, the parent is already
+  # open, and one level down from the parent is leaf rows — which a recursive
+  # expand deliberately does not open. Without the fallback, Option-clicking a
+  # closed row does nothing at all and the gesture looks broken.
   defp recursive_toggle(socket, path) do
     case recursive_scope(socket.assigns[:labels_tree] || [], path) do
       :none ->
-        socket
+        :unchanged
 
       {scope, children} ->
         expanded = socket.assigns.labels_expanded
 
-        {expanded, socket} =
-          if TreePaths.any_descendant?(expanded, scope) do
-            {TreePaths.collapse_children(expanded, scope),
-             drop_test_execution_cache(socket, collect_subtree_test_ids(children))}
-          else
-            {MapSet.union(expanded, MapSet.new([scope | collect_subtree_group_paths(children)])),
-             socket}
+        # The collapse branch runs only when something below IS open, so it
+        # always changes the set; only the expand branch can come out empty.
+        if TreePaths.any_descendant?(expanded, scope) do
+          socket
+          |> drop_test_execution_cache(collect_subtree_test_ids(children))
+          |> apply_expanded(TreePaths.collapse_children(expanded, scope))
+        else
+          case MapSet.union(expanded, MapSet.new([scope | child_group_paths(children)])) do
+            ^expanded -> :unchanged
+            next -> apply_expanded(socket, next)
           end
-
-        socket = assign(socket, :labels_expanded, expanded)
-        send(self(), {:tests_list_tab_expanded_changed, expanded})
-        socket
+        end
     end
+  end
+
+  defp apply_expanded(socket, expanded) do
+    send(self(), {:tests_list_tab_expanded_changed, expanded})
+    assign(socket, :labels_expanded, expanded)
   end
 
   # A group acts on its own subtree. A LEAF has nothing below it, so it acts on
@@ -424,9 +435,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end)
   end
 
-  defp collect_subtree_group_paths(nodes) do
-    Enum.flat_map(nodes, fn
-      {:group, group} -> [group.path | collect_subtree_group_paths(group.children)]
+  # ONE level: the node's direct child groups, not its whole subtree. Expanding
+  # a deep branch in a single click opens more than anyone asked for and the
+  # amount varies per branch, so the gesture stops being predictable — you
+  # cannot tell why it opened three levels here and one there. Collapse still
+  # takes everything below, because "shut this up" has no such ambiguity.
+  defp child_group_paths(children) do
+    Enum.flat_map(children, fn
+      {:group, group} -> [group.path]
       _ -> []
     end)
   end
@@ -828,12 +844,18 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # themselves closed — each expanded row loads its executions and update
   # candidates, so a recursive expand that included leaves would fire one query
   # per test in the subtree.
-  def handle_event("toggle_labels_node", %{"path" => path, "recursive" => "1"}, socket) do
-    {:noreply, recursive_toggle(socket, path)}
+  def handle_event("toggle_labels_node", %{"path" => path, "recursive" => "1"} = params, socket) do
+    case recursive_toggle(socket, path) do
+      :unchanged -> handle_event("toggle_labels_node", Map.delete(params, "recursive"), socket)
+      socket -> {:noreply, socket}
+    end
   end
 
-  def handle_event("toggle_tree_expand", %{"path" => path, "recursive" => "1"}, socket) do
-    {:noreply, recursive_toggle(socket, path)}
+  def handle_event("toggle_tree_expand", %{"path" => path, "recursive" => "1"} = params, socket) do
+    case recursive_toggle(socket, path) do
+      :unchanged -> handle_event("toggle_tree_expand", Map.delete(params, "recursive"), socket)
+      socket -> {:noreply, socket}
+    end
   end
 
   # Toolbar button. The keyboard-reachable counterpart to Alt-click, and the

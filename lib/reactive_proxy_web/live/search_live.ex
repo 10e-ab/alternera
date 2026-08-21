@@ -863,12 +863,18 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Expanding opens the groups below the node but leaves the exchange rows
   # closed; each expanded leaf fetches its own body
   # (`maybe_fetch_tree_exchange_details/2`).
-  def handle_event("toggle_tree_node", %{"path" => path, "recursive" => "1"}, socket) do
-    {:noreply, recursive_toggle(socket, path)}
+  def handle_event("toggle_tree_node", %{"path" => path, "recursive" => "1"} = params, socket) do
+    case recursive_toggle(socket, path) do
+      :unchanged -> handle_event("toggle_tree_node", Map.delete(params, "recursive"), socket)
+      socket -> {:noreply, socket}
+    end
   end
 
-  def handle_event("toggle_tree_exchange", %{"path" => path, "recursive" => "1"}, socket) do
-    {:noreply, recursive_toggle(socket, path)}
+  def handle_event("toggle_tree_exchange", %{"path" => path, "recursive" => "1"} = params, socket) do
+    case recursive_toggle(socket, path) do
+      :unchanged -> handle_event("toggle_tree_exchange", Map.delete(params, "recursive"), socket)
+      socket -> {:noreply, socket}
+    end
   end
 
   # Toolbar button — clears the tree in one step. The prune then takes the leaf
@@ -5298,28 +5304,34 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
+  # `:unchanged` sends the caller back to the node's plain click — see
+  # `TestsListTab` for the case that needs it (a closed exchange row with no
+  # open siblings, where the recursive rule has nothing to do).
   defp recursive_toggle(socket, path) do
     case recursive_scope(socket.assigns.tree_nodes, path) do
       :none ->
-        socket
+        :unchanged
 
       {scope, children} ->
         expanded = socket.assigns.tree_expanded
 
-        socket =
-          if TreePaths.any_descendant?(expanded, scope) or open_exchange?(socket, children) do
-            socket
-            |> assign(:tree_expanded, TreePaths.collapse_children(expanded, scope))
-            |> close_subtree_exchanges(children)
-          else
-            assign(
-              socket,
-              :tree_expanded,
-              MapSet.union(expanded, MapSet.new([scope | collect_subtree_group_paths(children)]))
-            )
-          end
+        # The collapse branch runs only when its predicate found something open
+        # below, so it always changes state; only the expand branch can come
+        # out empty.
+        if TreePaths.any_descendant?(expanded, scope) or open_exchange?(socket, children) do
+          socket
+          |> assign(:tree_expanded, TreePaths.collapse_children(expanded, scope))
+          |> close_subtree_exchanges(children)
+          |> push_view_state_to_url()
+        else
+          case MapSet.union(expanded, MapSet.new([scope | child_group_paths(children)])) do
+            ^expanded ->
+              :unchanged
 
-        push_view_state_to_url(socket)
+            next ->
+              socket |> assign(:tree_expanded, next) |> push_view_state_to_url()
+          end
+        end
     end
   end
 
@@ -5387,9 +5399,14 @@ defmodule ReactiveProxyWeb.SearchLive do
     end)
   end
 
-  defp collect_subtree_group_paths(nodes) do
-    Enum.flat_map(nodes, fn
-      {:group, group} -> [group.path | collect_subtree_group_paths(group.children)]
+  # ONE level: the node's direct child groups, not its whole subtree. Expanding
+  # a deep branch in a single click opens more than anyone asked for and the
+  # amount varies per branch, so the gesture stops being predictable — you
+  # cannot tell why it opened three levels here and one there. Collapse still
+  # takes everything below, because "shut this up" has no such ambiguity.
+  defp child_group_paths(children) do
+    Enum.flat_map(children, fn
+      {:group, group} -> [group.path]
       _ -> []
     end)
   end

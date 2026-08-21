@@ -95,6 +95,25 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
       assert param(path, "tests_expanded") |> MapSet.equal?(MapSet.new(~w(0 0.0)))
     end
 
+    # Regression: this did nothing at all. A leaf's scope is its parent, the
+    # parent is already open, and one level down from it is leaf rows — which a
+    # recursive expand does not open — so the set came out identical and the
+    # click was swallowed for no effect.
+    test "alt-click on a CLOSED row opens it, like a plain click", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      row = create_labeled_test(tenant, %{"api" => "billing", "env" => "prod"}, "closed")
+
+      {:ok, view, _html} = live(conn, tests_tree_url())
+      expand(view, "#tree-group-toggle-0")
+      expand(view, "#tree-group-toggle-0-0")
+
+      path = alt_click(view, leaf_selector(row))
+
+      assert param(path, "tests_expanded") |> Enum.any?(&String.contains?(&1, ".t"))
+    end
+
     test "alt-click toggles: a second one re-opens the groups below", %{conn: conn} do
       {:ok, view, _html} = live(conn, tests_tree_url())
 
@@ -110,12 +129,41 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
              |> MapSet.equal?(MapSet.new(~w(0 0.0 0.1)))
     end
 
-    test "alt-click on a collapsed group opens every group below it", %{conn: conn} do
+    test "alt-click on a collapsed group opens it and its direct children", %{conn: conn} do
       {:ok, view, _html} = live(conn, tests_tree_url())
 
       path = alt_click(view, "#tree-group-toggle-0")
 
       assert param(path, "tests_expanded") |> MapSet.equal?(MapSet.new(~w(0 0.0 0.1)))
+    end
+
+    test "the expand stops one level down, however deep the branch goes", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      # api → env → method, so there is a third level for the expand to skip.
+      for method <- ["GET", "POST"] do
+        create_labeled_test(
+          tenant,
+          %{"api" => "billing", "env" => "prod", "method" => method},
+          "deep-#{method}"
+        )
+      end
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=labels&tests_group_by=api,env,method")
+
+      path = alt_click(view, "#tree-group-toggle-0")
+
+      # The env groups open; their method groups do not. Opening the whole
+      # branch at once varies per branch, so you could never predict how much
+      # one click would give you.
+      # The set is the proof, not the markup: a collapsed group still renders
+      # its toggle, so `has_element?` cannot tell the two states apart.
+      assert param(path, "tests_expanded") |> MapSet.equal?(MapSet.new(~w(0 0.0 0.1)))
+
+      # A second click on the env group opens ITS children — one level at a time.
+      path = alt_click(view, "#tree-group-toggle-0-0")
+      assert param(path, "tests_expanded") |> Enum.any?(&(&1 =~ ~r/^0\.0\.\d+$/))
     end
 
     test "a recursive expand leaves the test rows themselves closed", %{conn: conn} do
@@ -254,13 +302,7 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
       expand(view, "#rules-tree-group-toggle-0")
       expand(view, "#rules-tree-group-toggle-0-0")
 
-      rows =
-        view
-        |> render()
-        |> Floki.parse_fragment!()
-        |> Floki.find(~s([data-tree-node="leaf"]))
-        |> Floki.attribute("phx-value-path")
-
+      rows = leaf_paths(view)
       assert length(rows) == 2
       for row <- rows, do: expand(view, ~s([data-tree-node="leaf"][phx-value-path="#{row}"]))
 
@@ -269,8 +311,27 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
       assert param(path, "rules_expanded") |> MapSet.equal?(MapSet.new(~w(0 0.0)))
     end
 
-    test "alt-click on a collapsed group opens every group below it", %{conn: conn} do
+    test "alt-click on a collapsed group opens it and its direct children", %{conn: conn} do
       {:ok, view, _html} = live(conn, rules_tree_url())
+
+      path = alt_click(view, "#rules-tree-group-toggle-0")
+
+      assert param(path, "rules_expanded") |> MapSet.equal?(MapSet.new(~w(0 0.0 0.1)))
+    end
+
+    test "the expand stops one level down, however deep the branch goes", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      create_labeled_rule(
+        tenant,
+        %{"api" => "billing", "env" => "prod", "method" => "GET"},
+        "deep",
+        9
+      )
+
+      {:ok, view, _html} =
+        live(conn, "/routing-rules?rules_view=labels&rules_group_by=api,env,method")
 
       path = alt_click(view, "#rules-tree-group-toggle-0")
 
@@ -287,7 +348,27 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
       refute assert_patch(view) =~ "rules_expanded"
     end
 
+    test "alt-click on a CLOSED row opens it, like a plain click", %{conn: conn} do
+      {:ok, view, _html} = live(conn, rules_tree_url())
+
+      expand(view, "#rules-tree-group-toggle-0")
+      expand(view, "#rules-tree-group-toggle-0-0")
+
+      row = hd(leaf_paths(view))
+      path = alt_click(view, ~s([data-tree-node="leaf"][phx-value-path="#{row}"]))
+
+      assert param(path, "rules_expanded") |> Enum.member?(row)
+    end
+
     defp rules_tree_url, do: "/routing-rules?rules_view=labels&rules_group_by=api,env"
+
+    defp leaf_paths(view) do
+      view
+      |> render()
+      |> Floki.parse_fragment!()
+      |> Floki.find(~s([data-tree-node="leaf"]))
+      |> Floki.attribute("phx-value-path")
+    end
 
     # `insert_routing_rule/1` builds a fixed attribute map and drops `:labels`,
     # so the tree would put every rule in one "(no env)" group.
@@ -419,6 +500,24 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
 
       refute assert_patch(view) =~ "search_tree_expanded"
       refute has_element?(view, "#search-tree-collapse-all")
+    end
+
+    test "alt-click on a CLOSED exchange row opens it, like a plain click", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      host = "closed-row.example.test"
+      ex1 = create_http_exchange(tenant, %{url: "https://#{host}/one?q=1"})
+      create_http_exchange(tenant, %{url: "https://#{host}/one?q=2"})
+
+      view = mount_tree(conn)
+
+      expand(view, search_group_toggle([{"host", host}]))
+      expand(view, search_group_toggle([{"host", host}, {"path", "/one"}]))
+
+      path = alt_click(view, "#search-tree-exchange-#{ex1.id}")
+
+      assert path =~ "search_tree_exchanges"
     end
 
     # Mounts /search and switches to tree mode, which loads the current result

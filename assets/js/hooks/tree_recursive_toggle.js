@@ -41,7 +41,7 @@ function modifierHints() {
     const modifier = window.ReactiveProxy?.isMac ? "Option" : "Alt";
 
     hints = {
-      group: `${modifier}-click to collapse everything below`,
+      group: `${modifier}-click to collapse everything below, or open one more level`,
       leaf: `${modifier}-click to collapse this row and its siblings`,
     };
   }
