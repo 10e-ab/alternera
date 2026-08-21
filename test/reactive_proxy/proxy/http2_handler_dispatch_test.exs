@@ -4,6 +4,13 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
   alias ReactiveProxy.Proxy.Http2Handler
   alias ReactiveProxy.Proxy.Streaming.PathSelector
 
+  # The one thing `legacy_protocol_for_entry_point/1` logs is its catch-all
+  # clause. Both tests below key off this phrase — the "unknown entry point"
+  # test proves the catch-all really emits it, and the exhaustiveness test
+  # proves nothing else reaches it — so a reworded warning fails loudly here
+  # rather than silently disarming the exhaustiveness check.
+  @catch_all_marker "unknown entry point"
+
   defp attach(events) do
     parent = self()
     handler_id = {:http2_dispatch_test, System.unique_integer()}
@@ -80,8 +87,17 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
     test "covers every entry point PathSelector.select/3 can return" do
       # The @spec on select/3 is the authority. Asserting the VALUE is only
       # half of it — the catch-all returns a plausible atom too, so a missing
-      # clause would pass a value check. The silence is the real assertion:
-      # nothing here may reach the fallback.
+      # clause would pass a value check. The absence of the catch-all's
+      # warning is the real assertion: nothing here may reach the fallback.
+      #
+      # It has to be the catch-all's OWN phrase, not "the capture came back
+      # empty". `capture_log/1` installs a VM-wide handler: it records every
+      # log event from every process, not just this one's. Raising the level
+      # (the test env pins `config :logger, level: :none`) opens that firehose
+      # for the duration — a periodic app worker, or a process leaked by an
+      # earlier test emitting a crash report, lands its line in whichever
+      # window happens to be open. That made an assertion about a static
+      # 4-clause mapping fail on some seeds and not others.
       previous = Logger.level()
       Logger.configure(level: :warning)
       on_exit(fn -> Logger.configure(level: previous) end)
@@ -99,7 +115,7 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
             assert Http2Handler.legacy_protocol_for_entry_point(entry_point) == expected
           end)
 
-        assert log == "",
+        refute log =~ @catch_all_marker,
                "#{inspect(entry_point)} fell through to the catch-all instead of " <>
                  "having an explicit clause"
       end
@@ -118,7 +134,7 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
                    :http2_prior_knowledge
         end)
 
-      assert log =~ "unknown entry point"
+      assert log =~ @catch_all_marker
       assert log =~ ":h3_quic"
     end
   end
