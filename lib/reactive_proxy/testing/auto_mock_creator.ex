@@ -848,6 +848,60 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
          delay,
          assert_mode
        ) do
+    if test.type == :mock and truncated_response?(exchange) do
+      # Same contract as the create path: a truncated capture must never
+      # become a replayable "complete" response. Refusing leaves the previous
+      # (good) mock body in place rather than overwriting it with a prefix.
+      Logger.error(
+        "[AutoMockCreator] Refusing to update mock #{test.id} from exchange #{exchange_id}: " <>
+          "the recorded response body is TRUNCATED (#{truncation_detail(exchange)}). Keeping " <>
+          "the existing mock body."
+      )
+
+      {:error, :truncated_response_body}
+    else
+      do_apply_exchange_update(
+        test,
+        exchange,
+        exchange_id,
+        tenant_id,
+        actor,
+        labels,
+        test_id,
+        delay,
+        assert_mode
+      )
+    end
+  end
+
+  # A recorded body that is a PREFIX of what actually crossed the wire.
+  # `BodyTee`'s `:truncate` overflow cuts at exactly the inline threshold, so
+  # neither the bytes nor their size give this away — only the flag does.
+  defp truncated_response?(exchange) do
+    Map.get(exchange, :response_is_truncated) == true
+  end
+
+  defp truncation_detail(exchange) do
+    stored =
+      case Map.get(exchange, :response_text_body) do
+        body when is_binary(body) -> byte_size(body)
+        _ -> 0
+      end
+
+    "stored #{stored} of #{Map.get(exchange, :response_body_size) || 0} bytes"
+  end
+
+  defp do_apply_exchange_update(
+         test,
+         exchange,
+         exchange_id,
+         tenant_id,
+         actor,
+         labels,
+         test_id,
+         delay,
+         assert_mode
+       ) do
     updates = build_update_map(test, exchange, labels, test_id, delay, assert_mode)
 
     case Ash.update(test, updates, actor: actor, tenant: tenant_id) do
@@ -914,23 +968,29 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   end
 
   defp create_mock_from_exchange(exchange, test_id, tenant_id, actor, labels, delay, assert_mode) do
-    if is_nil(exchange.status_code) do
-      Logger.error("[AutoMockCreator] Exchange #{exchange.id} has no response")
-      {:error, :no_response}
-    else
-      do_create_mock_from_exchange(
-        exchange,
-        test_id,
-        tenant_id,
-        actor,
-        labels,
-        delay,
-        assert_mode
-      )
+    cond do
+      is_nil(exchange.status_code) ->
+        Logger.error("[AutoMockCreator] Exchange #{exchange.id} has no response")
+        {:error, :no_response}
+
+      truncated_response?(exchange) ->
+        Logger.error(
+          "[AutoMockCreator] Refusing to create a mock from exchange #{exchange.id}: the " <>
+            "recorded response body is TRUNCATED (#{truncation_detail(exchange)}). A mock built " <>
+            "from a prefix replays it as a complete response, so consumers fail mid-parse " <>
+            "instead of seeing an error. Requests carrying REACTIVE-PROXY-TEST-CREATE/UPDATE " <>
+            "spill the full body to disk; a truncated capture here means the body was recorded " <>
+            "without that header."
+        )
+
+        {:error, :truncated_response_body}
+
+      true ->
+        do_create_mock(exchange, test_id, tenant_id, actor, labels, delay, assert_mode)
     end
   end
 
-  defp do_create_mock_from_exchange(
+  defp do_create_mock(
          exchange,
          test_id,
          tenant_id,

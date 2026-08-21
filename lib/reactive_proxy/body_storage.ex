@@ -147,6 +147,8 @@ defmodule ReactiveProxy.BodyStorage do
           map(),
           String.t(),
           map() | nil,
+          boolean(),
+          non_neg_integer() | nil,
           boolean()
         ) ::
           {:ok, storage_result()} | {:error, term()}
@@ -159,7 +161,8 @@ defmodule ReactiveProxy.BodyStorage do
         url,
         tenant \\ nil,
         was_decompressed \\ false,
-        original_body_size \\ nil
+        original_body_size \\ nil,
+        already_truncated \\ false
       )
       when is_binary(body) and is_binary(url) do
     # Body is already decompressed by caller if needed
@@ -187,8 +190,25 @@ defmodule ReactiveProxy.BodyStorage do
         {:error, :body_too_large}
 
       decision_size <= threshold ->
-        # Small payloads always stored inline
-        store_inline(body_to_store, content_type, reported_size, headers, false, was_decompressed)
+        # Small payloads always stored inline.
+        #
+        # `already_truncated` is NOT always false here: the streaming
+        # `Recording` path can hand us a body that was ALREADY cut to the
+        # inline threshold by `BodyTee` (`:truncate` overflow) together with
+        # the true wire size on `original_body_size`. Such a body is exactly
+        # `threshold` bytes, so it lands in this "small payload" branch and
+        # would otherwise be stored with `is_truncated: false` while `size`
+        # claims the full length — a row that lies about completeness, and
+        # the reason auto-created mocks replayed a 64 KB prefix as if it were
+        # the whole response.
+        store_inline(
+          body_to_store,
+          content_type,
+          reported_size,
+          headers,
+          already_truncated,
+          was_decompressed
+        )
 
       # Large payload - check if domain is allowed to store to file
       should_store_to_file?(url, tenant) ->

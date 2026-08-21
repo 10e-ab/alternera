@@ -214,16 +214,43 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         nil
 
       overflow when overflow in [:spill_to_file, :truncate, :discard] ->
+        tenant_id = Keyword.get(opts, :tenant_id)
+
         %{
-          on_overflow: overflow,
+          on_overflow:
+            mock_recording_overflow(overflow, tenant_id, Keyword.get(opts, :request_headers, [])),
           threshold: Keyword.get(opts, :threshold, BodyStorage.inline_threshold()),
-          tenant_id: Keyword.get(opts, :tenant_id),
+          tenant_id: tenant_id,
           url: Keyword.get(opts, :url) || Keyword.get(opts, :request_url),
           request_content_type: Keyword.get(opts, :request_content_type),
           response_content_type: Keyword.get(opts, :response_content_type)
         }
     end
   end
+
+  # A request carrying one of the auto-mock headers is going to have its
+  # response body COPIED INTO A MOCK that later replays as a real response.
+  # `:truncate` would cut that body at the inline threshold and the mock
+  # would serve a 64 KB prefix as a complete 200 — valid-looking, silently
+  # corrupt (a JSON consumer dies mid-token). The tenant's
+  # `save_large_payload_to_file_domains` allowlist governs how much of a
+  # body is worth RETAINING for the monitor; it must not decide how much of
+  # a body a mock gets, so upgrade to `:spill_to_file` for exactly these
+  # requests regardless of the allowlist.
+  #
+  # The exchange ROW is unaffected: `emit/2` realizes the spilled bytes and
+  # hands them to the recorder, which still applies the allowlist and
+  # truncates the persisted row when the host isn't listed — now honestly
+  # marked (see `realize_body_if_needed/4`).
+  #
+  # Spilling needs a tenant to build the staging path, so a tenant-less
+  # accumulator keeps whatever it asked for.
+  defp mock_recording_overflow(:truncate, tenant_id, request_headers)
+       when is_binary(tenant_id) do
+    if auto_mock_view_consumer?(request_headers), do: :spill_to_file, else: :truncate
+  end
+
+  defp mock_recording_overflow(overflow, _tenant_id, _request_headers), do: overflow
 
   @doc "Append more decoded request headers (e.g. trailing-headers block)."
   @spec append_request_headers(Accumulator.t(), [{binary(), binary()}]) :: Accumulator.t()
@@ -865,11 +892,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     # (codec) process on File.read.
     sync_view? = auto_mock_view_consumer?(acc.request_headers)
 
-    {request_body, request_original_size, request_body_storage, request_content_type_for_storage} =
+    {request_body, request_original_size, request_body_storage, request_content_type_for_storage,
+     request_body_truncated?} =
       BodyTee.to_recording_result(acc.request_body_tee, request_headers_map)
       |> realize_body_if_needed(ctx.tenant_id, sync_view?, false)
 
-    {response_body, response_tee_size, response_body_storage0, response_content_type_for_storage} =
+    {response_body, response_tee_size, response_body_storage0, response_content_type_for_storage,
+     response_body_truncated?} =
       BodyTee.to_recording_result(acc.response_body_tee, response_headers_map)
       |> realize_body_if_needed(ctx.tenant_id, sync_view?, acc.response_decompressed?)
 
@@ -942,6 +971,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       }
       |> maybe_put(:first_byte_response_time_us, first_byte_response_time_us)
       |> maybe_put(:request_body_received_us, request_body_received_us)
+      # Realizing a truncated-inline capture drops the pre-baked storage map
+      # (the recorder must re-run decompression/redaction), so the fact that
+      # the bytes are a PREFIX travels separately — otherwise the row records
+      # a 64 KB body as complete while `size` reports the full length.
+      |> maybe_put(:body_truncated, request_body_truncated? || nil)
       |> maybe_put(:body_storage, request_body_storage)
       |> maybe_put(:content_type, request_content_type_for_storage)
       # T098: when the streaming-path codec evaluated a spy, the ctx
@@ -966,7 +1000,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         response_body,
         response_body_storage,
         response_content_type_for_storage,
-        response_original_size
+        response_original_size,
+        response_body_truncated?
       )
 
     case HttpExchangeRecorder.build_and_record_async(
@@ -1007,7 +1042,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
          response_body,
          response_body_storage,
          response_content_type_for_storage,
-         response_original_size
+         response_original_size,
+         response_body_truncated?
        ) do
     response_status = acc.response_status || 0
 
@@ -1051,7 +1087,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         # True when this module already decompressed the body at capture (so the
         # tee holds decoded bytes). Signals the recorder to skip its commit-time
         # decompression — mirrors the collector's `was_decompressed`.
-        body_decompressed: acc.response_decompressed?
+        body_decompressed: acc.response_decompressed?,
+        # True when `body` is a PREFIX of the real response (BodyTee cut it at
+        # the inline threshold) and the pre-baked storage map carrying
+        # `is_truncated` had to be dropped so the recorder could redact. See
+        # `realize_body_if_needed/4`.
+        body_truncated: response_body_truncated?
       }
     }
     |> maybe_put_response_storage(response_body_storage)
@@ -1199,7 +1240,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
          _sync_view?,
          _decompressed?
        ),
-       do: {body, original_size, nil, ct}
+       do: {body, original_size, nil, ct, false}
 
   defp realize_body_if_needed(
          {body, original_size, {:ok, storage} = bs, ct},
@@ -1209,7 +1250,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
        ) do
     cond do
       not needs_recorder_pipeline?(storage, tenant_id, decompressed?) ->
-        {body, original_size, bs, ct}
+        {body, original_size, bs, ct, false}
 
       # A spilled body past the realization ceiling is stored VERBATIM (the
       # file already holds the full bytes) instead of being read back into
@@ -1218,15 +1259,21 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # (docs/WS_RECORDER_DROP_RETHINK.md audit). Same trade as truncated
       # compressed captures: we can't redact what we won't inflate.
       Map.get(storage, :storage_type) == :file and staged_too_large?(storage) ->
-        {body, original_size, bs, ct}
+        {body, original_size, bs, ct, false}
 
       Map.get(storage, :storage_type) == :file and not sync_view? ->
-        {body, original_size, {:ok, Map.put(storage, :realize_before_store, true)}, ct}
+        {body, original_size, {:ok, Map.put(storage, :realize_before_store, true)}, ct, false}
 
       true ->
         content = read_body_storage(storage)
         drop_staging_file(storage)
-        {content, original_size, nil, ct}
+        # Returning `nil` storage hands the bytes to the recorder's
+        # decompression/redaction pipeline, which builds its own storage
+        # result — and would stamp `is_truncated: false`. Carry the marker
+        # out separately so the caller can thread it through; a truncated
+        # capture is exactly `inline_threshold` bytes, so the recorder's own
+        # "is this over the threshold?" test can never re-derive it.
+        {content, original_size, nil, ct, Map.get(storage, :is_truncated, false) == true}
     end
   end
 

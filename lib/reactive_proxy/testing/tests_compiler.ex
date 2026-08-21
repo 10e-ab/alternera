@@ -1478,7 +1478,12 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     |> DateTime.to_unix(:microsecond)
   end
 
-  defp build_inline_test_data(test, test_type) do
+  # Public for tests: the baked-data shape is a contract with
+  # `TestMatcher.servable_from_compiled_data?/1` and `TestExecutor`, and a
+  # missing field there means a mock serves the wrong body rather than
+  # failing to compile.
+  @doc false
+  def build_inline_test_data(test, test_type) do
     base_data = %{
       id: get_field(test, "id"),
       name: get_field(test, "name"),
@@ -1501,7 +1506,23 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       response_text_body: get_field(test, "response_text_body"),
       response_binary_body: get_field(test, "response_binary_body"),
       response_delay_ms: get_field(test, "response_delay_ms") || 0,
-      response_content_type: get_field(test, "response_content_type")
+      response_content_type: get_field(test, "response_content_type"),
+      # File-backed bodies (`Test.maybe_store_large_response_body_to_file/1`
+      # spills anything over the inline threshold) live ONLY on disk —
+      # `response_text_body` is nil for them. Baking just the inline fields
+      # made `TestExecutor.retrieve_response_body/1` fall through to
+      # `inline_body_fallback/1` and serve an EMPTY 200, because
+      # `TestMatcher.servable_from_compiled_data?/1` short-circuits before the
+      # Ash record is ever loaded. Bake the storage triple so the compiled
+      # path can stream the file exactly like the interpreted one.
+      #
+      # The KEY must always be present, even when nil — same contract as the
+      # spy branch's `environment_id`: its presence is how
+      # `servable_from_compiled_data?/1` tells modules compiled after this fix
+      # from ones compiled before, which must fall back rather than serve air.
+      response_storage_type: get_field(test, "response_storage_type"),
+      response_body_file_path: get_field(test, "response_body_file_path"),
+      response_body_size: get_field(test, "response_body_size")
     }
   end
 

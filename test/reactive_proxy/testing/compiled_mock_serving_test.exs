@@ -3,8 +3,13 @@ defmodule ReactiveProxy.Testing.CompiledMockServingTest do
   A COMPILED mock with inline response data is served straight from the
   module's baked map — `TestMatcher.find_matching_test/2` returns it without
   loading the Ash record (that is the point of inlining). That map has only
-  the response fields the compiler bakes in: no :response_storage_type, no
-  :conditions, no :inserted_at.
+  the response fields the compiler bakes in: no :conditions, no
+  :inserted_at, no :created_from_request_id.
+
+  `:response_storage_type` IS baked (with its file path and size): a mock
+  whose body spilled to disk has no inline body at all, so a module without
+  those fields served an empty 200. Its presence doubles as the version
+  marker `TestMatcher.servable_from_compiled_data?/1` keys on.
 
   Serving code must therefore not use dot access on those keys. It did, and
   a compiled mock crashed the forwarder with
@@ -59,10 +64,19 @@ defmodule ReactiveProxy.Testing.CompiledMockServingTest do
   test "the baked map really lacks the keys the serving code used to demand", %{tenant: tenant} do
     data = compiled_mock_data(tenant)
 
-    refute Map.has_key?(data, :response_storage_type)
     refute Map.has_key?(data, :conditions)
     refute Map.has_key?(data, :inserted_at)
     refute Map.has_key?(data, :created_from_request_id)
+  end
+
+  test "the baked map carries the body-storage fields", %{tenant: tenant} do
+    data = compiled_mock_data(tenant)
+
+    # Present even for an inline mock (value nil here) — the KEY is what
+    # tells a module compiled after this fix from one compiled before.
+    assert Map.has_key?(data, :response_storage_type)
+    assert Map.has_key?(data, :response_body_file_path)
+    assert Map.has_key?(data, :response_body_size)
   end
 
   test "a compiled mock serves its inline body without raising", %{tenant: tenant} do

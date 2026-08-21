@@ -659,9 +659,73 @@ defmodule ReactiveProxy.Testing.Test do
   # refresh; skip gracefully instead of crashing the action's after_transaction.
   defp refresh_tenant_flags(_), do: :ok
 
+  # Two independent normalizations of a mock's response body:
+  #
+  #   1. an inline body over the threshold is spilled to disk, and
+  #   2. a file path that points OUTSIDE this mock's own storage directory
+  #      (chiefly `AutoMockCreator` copying an http_exchange's body file) is
+  #      copied in, so the mock owns its bytes.
+  #
+  # (2) matters because exchange body files live under the partitioned
+  # `tenants/<id>/body_storage/<date>/` tree that `Partition.FileCleanup`
+  # deletes wholesale on the retention schedule. A mock that merely
+  # REFERENCED one kept working until retention ran and then started serving
+  # an empty body — with no error anywhere, since the path is still inside
+  # the storage root and only the file is gone.
+  defp maybe_store_large_response_body_to_file(changeset) do
+    changeset
+    |> spill_large_inline_response_body()
+    |> adopt_foreign_response_body_file()
+  end
+
+  # Copy a newly-supplied body file into this mock's own directory. Only a
+  # CHANGING path is considered — same rationale as `validate_body_file_paths/1`:
+  # re-adopting the persisted value on every unrelated edit would copy the file
+  # again on each `enabled` toggle.
+  defp adopt_foreign_response_body_file(changeset) do
+    path = Ash.Changeset.get_attribute(changeset, :response_body_file_path)
+    tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+
+    with true <- Ash.Changeset.changing_attribute?(changeset, :response_body_file_path),
+         true <- is_binary(path) and path != "",
+         false <- owned_body_file?(path, tenant_id),
+         true <- BodyStorage.within_storage_root?(path) do
+      copy_body_file_into_mock_storage(changeset, path, tenant_id)
+    else
+      _ -> changeset
+    end
+  end
+
+  defp owned_body_file?(path, tenant_id) do
+    Path.expand(Path.dirname(path)) == Path.expand(mock_body_dir(tenant_id))
+  end
+
+  defp copy_body_file_into_mock_storage(changeset, source_path, tenant_id) do
+    destination = mock_body_file_path(tenant_id)
+
+    # `File.cp/2` streams — a mock body can be tens of MB and must not be
+    # read into memory just to be written back out.
+    with :ok <- File.mkdir_p(Path.dirname(destination)),
+         :ok <- File.cp(source_path, destination),
+         {:ok, %File.Stat{size: size}} <- File.stat(destination) do
+      changeset
+      |> Ash.Changeset.change_attribute(:response_body_file_path, destination)
+      |> Ash.Changeset.change_attribute(:response_body_size, size)
+      |> Ash.Changeset.change_attribute(:response_storage_type, :file)
+    else
+      {:error, reason} ->
+        Logger.error(
+          "Failed to copy mock response body #{source_path} -> #{destination}: " <>
+            "#{inspect(reason)}. Keeping the original path."
+        )
+
+        changeset
+    end
+  end
+
   # Check if response_text_body exceeds threshold and store to file if needed
   # This enables chunked streaming for large mock response bodies
-  defp maybe_store_large_response_body_to_file(changeset) do
+  defp spill_large_inline_response_body(changeset) do
     response_text_body = Ash.Changeset.get_attribute(changeset, :response_text_body)
     tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
 
@@ -699,20 +763,23 @@ defmodule ReactiveProxy.Testing.Test do
 
   # Store response body to file and return the file path
   defp store_response_body_to_file(body, tenant_id) do
-    storage_dir = body_storage_dir()
-    tenant_dir = Path.join(storage_dir, tenant_id || "default")
-    File.mkdir_p!(tenant_dir)
-
-    # Generate unique filename
-    timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
-    random = :crypto.strong_rand_bytes(8) |> Base.url_encode64(padding: false)
-    filename = "mock_response_#{timestamp}_#{random}.bin"
-    file_path = Path.join(tenant_dir, filename)
+    file_path = mock_body_file_path(tenant_id)
+    File.mkdir_p!(Path.dirname(file_path))
 
     case File.write(file_path, body) do
       :ok -> {:ok, file_path}
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  # The directory this tenant's mock bodies live in — deliberately NOT the
+  # partitioned exchange-body tree, which retention deletes on a schedule.
+  defp mock_body_dir(tenant_id), do: Path.join(body_storage_dir(), tenant_id || "default")
+
+  defp mock_body_file_path(tenant_id) do
+    timestamp = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
+    random = :crypto.strong_rand_bytes(8) |> Base.url_encode64(padding: false)
+    Path.join(mock_body_dir(tenant_id), "mock_response_#{timestamp}_#{random}.bin")
   end
 
   defp body_storage_dir do

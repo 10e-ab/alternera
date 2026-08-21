@@ -84,8 +84,19 @@ defmodule ReactiveProxy.Testing.CompiledSpyInlineTest do
     end
 
     test "a mock is served inline when it has an inline response" do
-      assert TestMatcher.servable_from_compiled_data?(%{type: :mock, status_code: 200})
+      assert TestMatcher.servable_from_compiled_data?(%{
+               type: :mock,
+               status_code: 200,
+               response_storage_type: :inline_text
+             })
+
       refute TestMatcher.servable_from_compiled_data?(%{type: :mock})
+    end
+
+    test "a mock from a module compiled BEFORE the storage fields were baked still fetches" do
+      # These modules bake only the inline body, so a file-backed mock would
+      # be served as an empty 200. Missing KEY ⇒ take the slow path.
+      refute TestMatcher.servable_from_compiled_data?(%{type: :mock, status_code: 200})
     end
 
     test "an unknown type is never served inline" do

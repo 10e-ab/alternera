@@ -793,7 +793,12 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   # Retrieve response body for sending to client
   # For file-backed bodies, returns {:stream_file, path, size} to enable streaming
   # without loading the full file into memory. The proxy will stream in 64KB chunks.
-  defp retrieve_response_body(test) do
+  #
+  # Public for tests: whether a mock serves its bytes, a file handle, or
+  # silently nothing depends on the storage fields lining up across the
+  # resource, the compiler and this function.
+  @doc false
+  def retrieve_response_body(test) do
     # Map.get, not dot access: a COMPILED mock arrives as a plain map of the
     # baked response fields and has no :response_storage_type key at all, so
     # `test.response_storage_type` raised KeyError instead of falling into
