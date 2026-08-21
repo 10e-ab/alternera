@@ -975,7 +975,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # (the recorder must re-run decompression/redaction), so the fact that
       # the bytes are a PREFIX travels separately — otherwise the row records
       # a 64 KB body as complete while `size` reports the full length.
-      |> maybe_put(:body_truncated, request_body_truncated? || nil)
+      |> put_when_truncated(request_body_truncated?)
       |> maybe_put(:body_storage, request_body_storage)
       |> maybe_put(:content_type, request_content_type_for_storage)
       # T098: when the streaming-path codec evaluated a spy, the ctx
@@ -1191,6 +1191,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
+
+  # Only a TRUE truncation is worth recording; clauses rather than `|| nil` so
+  # `do_emit/2` keeps its branch count down.
+  defp put_when_truncated(map, true), do: Map.put(map, :body_truncated, true)
+  defp put_when_truncated(map, _), do: map
 
   defp maybe_put_response_storage(response, nil), do: response
 
