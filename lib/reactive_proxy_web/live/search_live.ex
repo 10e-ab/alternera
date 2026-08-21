@@ -14,6 +14,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
+  alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [rule_execution_details: 1]
@@ -852,6 +853,31 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> push_tree_view_state_to_url()
 
     {:noreply, socket}
+  end
+
+  # Alt/Option-click: acts on everything BELOW the clicked node. Collapsing
+  # tidies the branch in place (the node itself stays open) and the direction is
+  # decided by the descendants, so the gesture stays a true toggle — see
+  # `TestsListTab` for the full reasoning.
+  #
+  # Expanding opens the groups below the node but leaves the exchange rows
+  # closed; each expanded leaf fetches its own body
+  # (`maybe_fetch_tree_exchange_details/2`).
+  def handle_event("toggle_tree_node", %{"path" => path, "recursive" => "1"}, socket) do
+    {:noreply, recursive_toggle(socket, path)}
+  end
+
+  def handle_event("toggle_tree_exchange", %{"path" => path, "recursive" => "1"}, socket) do
+    {:noreply, recursive_toggle(socket, path)}
+  end
+
+  # Toolbar button — clears the tree in one step. The prune then takes the leaf
+  # ids and their cached bodies with it, and both tree params drop out of the URL.
+  def handle_event("collapse_all_tree_nodes", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:tree_expanded, MapSet.new())
+     |> push_view_state_to_url()}
   end
 
   def handle_event("toggle_tree_node", %{"path" => path}, socket) do
@@ -5272,6 +5298,102 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
+  defp recursive_toggle(socket, path) do
+    case recursive_scope(socket.assigns.tree_nodes, path) do
+      :none ->
+        socket
+
+      {scope, children} ->
+        expanded = socket.assigns.tree_expanded
+
+        socket =
+          if TreePaths.any_descendant?(expanded, scope) or open_exchange?(socket, children) do
+            socket
+            |> assign(:tree_expanded, TreePaths.collapse_children(expanded, scope))
+            |> close_subtree_exchanges(children)
+          else
+            assign(
+              socket,
+              :tree_expanded,
+              MapSet.union(expanded, MapSet.new([scope | collect_subtree_group_paths(children)]))
+            )
+          end
+
+        push_view_state_to_url(socket)
+    end
+  end
+
+  # The expanded exchange ROWS live in their own id-keyed set, so the path-based
+  # `any_descendant?/2` cannot see them. Without this, alt-clicking a group
+  # whose rows are open — the whole point of the gesture — reads as "nothing
+  # below is open" and takes the expand branch instead.
+  defp open_exchange?(socket, children) do
+    Enum.any?(
+      collect_subtree_exchange_ids(children),
+      &MapSet.member?(socket.assigns.tree_expanded_exchanges, &1)
+    )
+  end
+
+  # `prune_expansion_state/1` cannot do this one. It drops leaf state that is no
+  # longer REACHABLE, but a children-only collapse leaves the scope itself
+  # expanded, so the exchange rows sitting directly under it still count as
+  # visible and would keep their expanded state and their cached bodies.
+  defp close_subtree_exchanges(socket, children) do
+    ids = collect_subtree_exchange_ids(children)
+
+    socket
+    |> assign(
+      :tree_expanded_exchanges,
+      Enum.reduce(ids, socket.assigns.tree_expanded_exchanges, &MapSet.delete(&2, &1))
+    )
+    |> assign(:tree_exchange_details, Map.drop(socket.assigns.tree_exchange_details, ids))
+  end
+
+  defp collect_subtree_exchange_ids(nodes) do
+    Enum.flat_map(nodes, fn
+      {:group, group} -> collect_subtree_exchange_ids(group.children)
+      {:exchange, exchange, _path} -> [exchange.id]
+    end)
+  end
+
+  # A group acts on its own subtree; an exchange row acts on its parent's, so
+  # clicking one of the rows you want closed closes it and its siblings.
+  defp recursive_scope(tree, path) do
+    case subtree_children(tree, path) do
+      nil ->
+        case TreePaths.parent(path) do
+          nil -> :none
+          parent -> {parent, subtree_children(tree, parent) || []}
+        end
+
+      children ->
+        {path, children}
+    end
+  end
+
+  # The child node list of the group at `path`, or nil when the path names a
+  # leaf or no longer exists (the tree is rebuilt on every search).
+  defp subtree_children(nodes, path) do
+    Enum.find_value(nodes, fn
+      {:group, group} ->
+        cond do
+          group.path == path -> group.children
+          TreePaths.subtree?(path, group.path) -> subtree_children(group.children, path)
+          true -> nil
+        end
+
+      _ ->
+        nil
+    end)
+  end
+
+  defp collect_subtree_group_paths(nodes) do
+    Enum.flat_map(nodes, fn
+      {:group, group} -> [group.path | collect_subtree_group_paths(group.children)]
+      _ -> []
+    end)
+  end
+
   # Walks the tree collecting what is on screen: a node is visible only when
   # every ancestor group is expanded. Returns {visible expanded group paths,
   # visible leaf ids}.
@@ -5546,6 +5668,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               id={"search-tree-group-toggle-#{tree_dom_path(group.path)}"}
               phx-click="toggle_tree_node"
               phx-value-path={group.path}
+              data-tree-node="group"
               aria-label={"#{if is_expanded, do: "Collapse", else: "Expand"} group: #{group.key}: #{group.value}"}
               aria-expanded={to_string(is_expanded)}
               class={[
@@ -5601,7 +5724,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               />
             </div>
           </div>
-        <% {:exchange, exchange, _path} -> %>
+        <% {:exchange, exchange, exchange_path} -> %>
           <% is_exchange_expanded = MapSet.member?(@expanded_exchanges, exchange.id) %>
           <div>
             <button
@@ -5609,6 +5732,8 @@ defmodule ReactiveProxyWeb.SearchLive do
               id={"search-tree-exchange-#{exchange.id}"}
               phx-click="toggle_tree_exchange"
               phx-value-id={exchange.id}
+              phx-value-path={exchange_path}
+              data-tree-node="leaf"
               aria-expanded={to_string(is_exchange_expanded)}
               class="w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-md transition-colors"
               style={"padding-left: #{@depth * 20 + 12}px"}

@@ -40,6 +40,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab
   alias RoutingRules.{CompilationSupervisor, RoutingRule, Runtime, Storage}
@@ -737,6 +738,25 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
       {:noreply, push_view_state_to_url(socket)}
     end
+  end
+
+  # Alt/Option-click: acts on everything BELOW the clicked node. See
+  # `TestsListTab` for the full reasoning — collapsing tidies the branch in
+  # place (the node itself stays open), and the direction is decided by the
+  # descendants rather than by the node, so the gesture stays a true toggle.
+  def handle_event("toggle_labels_node", %{"path" => path, "recursive" => "1"}, socket) do
+    {:noreply, recursive_toggle(socket, path)}
+  end
+
+  def handle_event("toggle_tree_expand", %{"path" => path, "recursive" => "1"}, socket) do
+    {:noreply, recursive_toggle(socket, path)}
+  end
+
+  # Toolbar button — the keyboard-reachable way to clear the tree, and the only
+  # thing that drops `rules_expanded` from the URL in one step.
+  def handle_event("collapse_all_labels_nodes", _params, socket) do
+    socket = assign(socket, :labels_expanded, MapSet.new())
+    {:noreply, push_view_state_to_url(socket)}
   end
 
   def handle_event("toggle_labels_node", %{"path" => path}, socket) do
@@ -1722,8 +1742,65 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     end)
   end
 
-  defp node_paths_overlap?(p1, p2) do
-    p1 == p2 or String.starts_with?(p1, p2 <> ".") or String.starts_with?(p2, p1 <> ".")
+  defp node_paths_overlap?(p1, p2), do: TreePaths.overlap?(p1, p2)
+
+  defp recursive_toggle(socket, path) do
+    case recursive_scope(socket.assigns.labels_tree || [], path) do
+      :none ->
+        socket
+
+      {scope, children} ->
+        expanded = socket.assigns.labels_expanded
+
+        expanded =
+          if TreePaths.any_descendant?(expanded, scope) do
+            TreePaths.collapse_children(expanded, scope)
+          else
+            MapSet.union(expanded, MapSet.new([scope | collect_subtree_group_paths(children)]))
+          end
+
+        socket
+        |> assign(:labels_expanded, expanded)
+        |> push_view_state_to_url()
+    end
+  end
+
+  # A group acts on its own subtree; a leaf acts on its parent's, so clicking
+  # one of the rows you want closed closes it and its siblings.
+  defp recursive_scope(tree, path) do
+    case subtree_children(tree, path) do
+      nil ->
+        case TreePaths.parent(path) do
+          nil -> :none
+          parent -> {parent, subtree_children(tree, parent) || []}
+        end
+
+      children ->
+        {path, children}
+    end
+  end
+
+  # The child node list of the group at `path`, or nil when the path names a
+  # leaf or no longer exists.
+  defp subtree_children(nodes, path) do
+    Enum.find_value(nodes, fn
+      {:group, group} ->
+        cond do
+          group.path == path -> group.children
+          TreePaths.subtree?(path, group.path) -> subtree_children(group.children, path)
+          true -> nil
+        end
+
+      _ ->
+        nil
+    end)
+  end
+
+  defp collect_subtree_group_paths(nodes) do
+    Enum.flat_map(nodes, fn
+      {:group, group} -> [group.path | collect_subtree_group_paths(group.children)]
+      _ -> []
+    end)
   end
 
   # Collects the rule structs under the group node identified by target_path.
@@ -1885,6 +1962,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 id={"rules-tree-group-toggle-#{String.replace(group.path, ".", "-")}"}
                 phx-click="toggle_labels_node"
                 phx-value-path={group.path}
+                data-tree-node="group"
                 aria-label={"Expand group: #{group.key}: #{group.value}"}
                 class={[
                   "flex-1 flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
@@ -1994,6 +2072,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               style={"padding-left: #{@depth * 20 + 12}px"}
               phx-click="toggle_tree_expand"
               phx-value-path={rule_path}
+              data-tree-node="leaf"
               aria-label={"Expand rule: #{rule.name}"}
             >
               <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">

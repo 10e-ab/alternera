@@ -201,6 +201,18 @@
           </select>
         </form>
       <% end %>
+      <%!-- Keyboard-reachable counterpart to Alt-clicking a chevron. Hidden
+           when nothing is expanded so it never offers a no-op. --%>
+      <button
+        :if={MapSet.size(@labels_expanded) > 0}
+        type="button"
+        phx-click="collapse_all_labels_nodes"
+        phx-target={@myself}
+        title="Collapse every group in the tree"
+        class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+      >
+        <.icon name="hero-chevron-double-up" class="w-3.5 h-3.5" /> Collapse all
+      </button>
     </div>
     <div :if={@view_mode != :labels}></div>
 
@@ -294,7 +306,13 @@
   </div>
 
   <%!-- Labels Tree View --%>
-  <div :if={@view_mode == :labels} class="space-y-1" data-palette-section="Labels View">
+  <div
+    :if={@view_mode == :labels}
+    id="tests-labels-tree"
+    phx-hook="TreeRecursiveToggle"
+    class="space-y-1"
+    data-palette-section="Labels View"
+  >
     <%= if @labels_tree == [] do %>
       <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4">
         <.icon name="hero-tag" class="mx-auto h-12 w-12 text-gray-400" />

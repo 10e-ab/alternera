@@ -21,6 +21,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
+  alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.Tests.AssertionHelpers
 
   @page_size 20
@@ -361,6 +362,90 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       _ ->
         nil
     end)
+  end
+
+  defp recursive_toggle(socket, path) do
+    case recursive_scope(socket.assigns[:labels_tree] || [], path) do
+      :none ->
+        socket
+
+      {scope, children} ->
+        expanded = socket.assigns.labels_expanded
+
+        {expanded, socket} =
+          if TreePaths.any_descendant?(expanded, scope) do
+            {TreePaths.collapse_children(expanded, scope),
+             drop_test_execution_cache(socket, collect_subtree_test_ids(children))}
+          else
+            {MapSet.union(expanded, MapSet.new([scope | collect_subtree_group_paths(children)])),
+             socket}
+          end
+
+        socket = assign(socket, :labels_expanded, expanded)
+        send(self(), {:tests_list_tab_expanded_changed, expanded})
+        socket
+    end
+  end
+
+  # A group acts on its own subtree. A LEAF has nothing below it, so it acts on
+  # its parent's — Option-clicking one of the rows you want closed closes it and
+  # its siblings, without scrolling back up to the group header. Same set of
+  # rows either way; the leaf is just the closer target.
+  #
+  # `:none` is an ungrouped row (no parent to act on): with no grouping there
+  # are no levels, and the Collapse all button covers clearing the view.
+  defp recursive_scope(tree, path) do
+    case subtree_children(tree, path) do
+      nil ->
+        case TreePaths.parent(path) do
+          nil -> :none
+          parent -> {parent, subtree_children(tree, parent) || []}
+        end
+
+      children ->
+        {path, children}
+    end
+  end
+
+  # The child node list of the group at `path`, or nil when the path names a
+  # leaf or no longer exists (the tree is rebuilt on every regroup, so a path
+  # held in the expansion set can outlive the node it named).
+  defp subtree_children(nodes, path) do
+    Enum.find_value(nodes, fn
+      {:group, group} ->
+        cond do
+          group.path == path -> group.children
+          TreePaths.subtree?(path, group.path) -> subtree_children(group.children, path)
+          true -> nil
+        end
+
+      _ ->
+        nil
+    end)
+  end
+
+  defp collect_subtree_group_paths(nodes) do
+    Enum.flat_map(nodes, fn
+      {:group, group} -> [group.path | collect_subtree_group_paths(group.children)]
+      _ -> []
+    end)
+  end
+
+  defp collect_subtree_test_ids(nodes) do
+    Enum.flat_map(nodes, fn
+      {:group, group} -> collect_subtree_test_ids(group.children)
+      {:test, test, _path} -> [to_string(test.id)]
+      _ -> []
+    end)
+  end
+
+  # Frees the executions cached for rows a collapse just hid, matching what the
+  # single-row collapse paths do. `test_executions` is shared with the TABLE
+  # view's row expansion, so anything still expanded there keeps its entry —
+  # otherwise collapsing the tree would blank rows in the other view mode.
+  defp drop_test_execution_cache(socket, test_ids) do
+    droppable = Enum.reject(test_ids, &MapSet.member?(socket.assigns.expanded_rows, &1))
+    assign(socket, :test_executions, Map.drop(socket.assigns.test_executions, droppable))
   end
 
   defp handle_probe_complete(socket, %{test_id: test_id, execution: _execution}) do
@@ -727,6 +812,44 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       notify_group_by_changed(socket)
       {:noreply, socket}
     end
+  end
+
+  # Alt/Option-click: acts on everything BELOW the clicked node.
+  #
+  # Collapsing leaves the node itself open — the branch is tidied in place
+  # rather than folded away, so you keep looking at the level you were working
+  # on with the rows under it closed.
+  #
+  # Which direction it goes is decided by the DESCENDANTS, not by the node: a
+  # children-only collapse leaves the node expanded, so "am I open?" would
+  # answer yes forever and the gesture would only ever collapse.
+  #
+  # Expanding opens the groups below the node but leaves the test rows
+  # themselves closed — each expanded row loads its executions and update
+  # candidates, so a recursive expand that included leaves would fire one query
+  # per test in the subtree.
+  def handle_event("toggle_labels_node", %{"path" => path, "recursive" => "1"}, socket) do
+    {:noreply, recursive_toggle(socket, path)}
+  end
+
+  def handle_event("toggle_tree_expand", %{"path" => path, "recursive" => "1"}, socket) do
+    {:noreply, recursive_toggle(socket, path)}
+  end
+
+  # Toolbar button. The keyboard-reachable counterpart to Alt-click, and the
+  # only way to clear the whole tree at once — which also drops `tests_expanded`
+  # from the URL entirely, since TestsLive deletes the key on an empty set.
+  def handle_event("collapse_all_labels_nodes", _params, socket) do
+    tree = socket.assigns[:labels_tree] || []
+    labels_expanded = MapSet.new()
+
+    socket =
+      socket
+      |> drop_test_execution_cache(collect_subtree_test_ids(tree))
+      |> assign(:labels_expanded, labels_expanded)
+
+    send(self(), {:tests_list_tab_expanded_changed, labels_expanded})
+    {:noreply, socket}
   end
 
   def handle_event("toggle_labels_node", %{"path" => path}, socket) do
@@ -3712,6 +3835,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                 phx-click="toggle_labels_node"
                 phx-target={@myself}
                 phx-value-path={group.path}
+                data-tree-node="group"
                 aria-label={"Expand group: #{group.key}: #{group.value}"}
                 class={[
                   "flex-1 flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
@@ -3899,6 +4023,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               phx-target={@myself}
               phx-value-path={test_path}
               phx-value-test-id={test.id}
+              data-tree-node="leaf"
               aria-label={"Expand test: #{test.name}"}
             >
               <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">
