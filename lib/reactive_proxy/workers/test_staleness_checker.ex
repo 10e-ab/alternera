@@ -619,6 +619,13 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   # The evidence grows between runs, so the counts on an open finding are kept
   # current rather than frozen at first detection - "1 of 60" and "55 of 60" ask
   # for very different answers. Shared by the status and body-drift findings.
+  defp carry_representative_reason(summary, existing) do
+    case Map.get(existing.diff_summary || %{}, "representative_reason") do
+      reason when is_binary(reason) -> Map.put(summary, "representative_reason", reason)
+      _ -> summary
+    end
+  end
+
   defp refresh_finding(candidate, tenant_id, summary) do
     if candidate.diff_summary == summary do
       :ok
@@ -706,10 +713,10 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         samples =
           drift_pool
           |> sample_drift_pool(test)
-          |> Enum.flat_map(fn %{exchange: exchange} ->
+          |> Enum.flat_map(fn %{exchange: exchange} = entry ->
             case decoded_response_body(exchange) do
               nil -> []
-              json -> [{exchange, json}]
+              json -> [{exchange, json, Map.get(entry, :reason)}]
             end
           end)
 
@@ -756,7 +763,10 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
           create_drift_finding(test, tenant_id, samples, added, summary)
 
         existing ->
-          refresh_finding(existing, tenant_id, summary)
+          # The pending finding keeps its own `exchange_id`, so its recorded
+          # `representative_reason` describes THAT exchange and must survive a
+          # refresh — the recomputed summary has no reason of its own.
+          refresh_finding(existing, tenant_id, carry_representative_reason(summary, existing))
           0
       end
     end
@@ -765,7 +775,13 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   defp sample_jsons(samples), do: Enum.map(samples, &elem(&1, 1))
 
   defp create_drift_finding(test, tenant_id, samples, added, summary) do
-    exchange = representative_drift_exchange(samples, added)
+    {exchange, reason} = representative_drift_exchange(samples, added)
+
+    # Why this sample was drift evidence rather than an update source. The
+    # review modal shows it verbatim next to the "update the mock from this
+    # response" override, so the operator can see WHICH part of the request
+    # identity did not match before repointing the mock at it.
+    summary = Map.put(summary, "representative_reason", to_string(reason || "unknown"))
 
     params = %{
       tenant_id: tenant_id,
@@ -796,23 +812,29 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   end
 
   # The newest sampled exchange exhibiting the top added path; the newest
-  # sample when only removals are reported (data-model.md).
+  # sample when only removals are reported (data-model.md). Returns the
+  # exchange with the gate reason that made it drift evidence.
   defp representative_drift_exchange(samples, added) do
     by_newest =
-      Enum.sort_by(samples, fn {exchange, _json} -> exchange.created_at end, {:desc, DateTime})
+      Enum.sort_by(
+        samples,
+        fn {exchange, _json, _reason} -> exchange.created_at end,
+        {:desc, DateTime}
+      )
 
-    case top_added_path(added) do
-      nil ->
-        {exchange, _} = hd(by_newest)
-        exchange
+    chosen =
+      case top_added_path(added) do
+        nil ->
+          hd(by_newest)
 
-      top_path ->
-        by_newest
-        |> Enum.find(hd(by_newest), fn {_exchange, json} ->
-          MapSet.member?(BodyPaths.extract_paths(json), top_path)
-        end)
-        |> elem(0)
-    end
+        top_path ->
+          Enum.find(by_newest, hd(by_newest), fn {_exchange, json, _reason} ->
+            MapSet.member?(BodyPaths.extract_paths(json), top_path)
+          end)
+      end
+
+    {exchange, _json, reason} = chosen
+    {exchange, reason}
   end
 
   defp top_added_path(added) when added == %{}, do: nil

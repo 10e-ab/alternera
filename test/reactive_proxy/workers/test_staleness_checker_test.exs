@@ -496,6 +496,58 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
       end
     end
 
+    test "the finding records why its representative sample was not an update source",
+         %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice"})})
+
+      for _ <- 1..3 do
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          response_text_body: ~s({"name":"Sib","vat_id":"SE1"}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, _} = run_check(tenant, mock)
+      assert [finding] = drift_findings(tenant, mock)
+
+      # Sibling-id traffic: the endpoint template matched, the URL did not.
+      # The review modal names this next to the "update from this response"
+      # override, so the operator can see what they are overriding.
+      assert finding.diff_summary["representative_reason"] == "template_only"
+    end
+
+    test "a refresh keeps the representative reason, which describes the stored exchange",
+         %{tenant: tenant} do
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice"})})
+
+      for _ <- 1..3 do
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          response_text_body: ~s({"name":"Sib","vat_id":"SE1"}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, _} = run_check(tenant, mock)
+      assert [finding] = drift_findings(tenant, mock)
+
+      create_exchange(tenant, %{
+        url: "https://api.example.com/users/456",
+        response_text_body: ~s({"name":"Sib","vat_id":"SE1"}),
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{candidates_created: 0}} = run_check(tenant, mock)
+      assert [refreshed] = drift_findings(tenant, mock)
+
+      # A refresh recomputes counts but keeps the same exchange_id, so the
+      # reason must survive it — the recomputed summary carries none.
+      assert refreshed.id == finding.id
+      assert refreshed.exchange_id == finding.exchange_id
+      assert refreshed.diff_summary["representative_reason"] == "template_only"
+    end
+
     test "a cross-class sibling response never feeds the drift finding, even when a rule allows the status change",
          %{tenant: tenant} do
       mock =

@@ -60,6 +60,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:diff_test, nil)
      |> assign(:diff_tenant, nil)
      |> assign(:diff_view, nil)
+     |> assign(:drift_sample, nil)
      |> assign(:diff_accepted?, false)
      |> assign(:review_queue, [])
      |> assign(:review_index, 0)
@@ -1919,6 +1920,27 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
           {:noreply, socket}
       end
+    end
+  end
+
+  # Take the drift finding's representative response into the mock.
+  #
+  # Deliberately NOT `apply_update`: that is the Accept path for an
+  # identity-matched candidate, and a drift sample is by construction a
+  # request whose identity did not match (see `drift_sample_view/5`). This is
+  # an explicit human override, so it is its own event, logs the reason it
+  # overrode, and settles the finding itself — a drift finding has no
+  # per-section state for `refresh_diff_modal/2` to go quiet on.
+  def handle_event(
+        "apply_drift_sample",
+        %{"candidate-id" => candidate_id, "test-id" => test_id},
+        socket
+      ) do
+    if staleness_blocked?("apply_drift_sample (candidate_id=#{candidate_id})") do
+      send(self(), {:tests_list_tab_notify, :error, "Test staleness updates are not available"})
+      {:noreply, socket}
+    else
+      do_apply_drift_sample(socket, candidate_id, test_id)
     end
   end
 
@@ -5092,6 +5114,88 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  defp do_apply_drift_sample(socket, candidate_id, test_id) do
+    alias ReactiveProxy.Testing.ResponseDiffer
+    alias ReactiveProxy.Testing.TestUpdateCandidate
+
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    with {:ok, candidate} <-
+           Ash.get(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id),
+         {:ok, exchange} <-
+           Ash.get(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
+             actor: current_user,
+             tenant: tenant_id
+           ),
+         {:ok, test} <- Ash.get(Test, test_id, actor: current_user, tenant: tenant_id),
+         # The recorded body may live on disk; reading the column directly
+         # would write nil and leave the mock serving nothing.
+         body when is_binary(body) <- ResponseDiffer.response_body(exchange),
+         {:ok, updated_test} <- write_drift_sample(test, exchange, body, current_user, tenant_id),
+         {:ok, settled} <-
+           TestUpdateCandidate.apply_update(candidate, tenant: tenant_id, actor: current_user) do
+      Logger.info(
+        "[TestsListTab] Mock #{test_id} updated from drift sample #{exchange.id} " <>
+          "(identity mismatch: #{Map.get(candidate.diff_summary || %{}, "representative_reason")})"
+      )
+
+      send(self(), {:tests_list_tab_notify, :success, "Mock updated from the sampled response"})
+
+      # Same bookkeeping the dismiss path does: settling the candidate is not
+      # enough on its own — `update_available` drives the row's Update chip and
+      # the "Review N updates" badge, and the queue/scope still hold this test.
+      # Without this the finding is gone but the badge keeps offering it, and
+      # pressing Review answers "No updates to review".
+      update_test_update_available_flag(test_id, current_user, tenant_id)
+
+      {:noreply,
+       socket
+       |> drop_from_updates_scope(test_id)
+       |> prune_from_queue(candidate_id)
+       |> assign(:diff_candidate, settled)
+       |> assign(:diff_test, updated_test)
+       |> assign(:drift_sample, nil)}
+    else
+      nil ->
+        Logger.error("[TestsListTab] Drift sample for candidate #{candidate_id} has no body")
+
+        send(
+          self(),
+          {:tests_list_tab_notify, :error, "That response body is no longer available"}
+        )
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("[TestsListTab] Failed to apply drift sample: #{inspect(error)}")
+        send(self(), {:tests_list_tab_notify, :error, "Failed to update the mock"})
+        {:noreply, socket}
+    end
+  end
+
+  # Body, status and content type only. Response HEADERS are deliberately left
+  # alone: a drift sample answers a different request, so its date /
+  # request-id / cache headers describe that request, not this mock.
+  # `Testing.Test` re-spills an over-threshold body to its own file, so the
+  # nil-ing here only takes effect for a body that stays inline.
+  defp write_drift_sample(test, exchange, body, current_user, tenant_id) do
+    Test.update(
+      test,
+      %{
+        status_code: exchange.status_code,
+        response_text_body: body,
+        response_binary_body: nil,
+        response_body_file_path: nil,
+        response_body_size: byte_size(body),
+        response_content_type: exchange.response_content_type,
+        last_updated_from_exchange_id: exchange.id
+      },
+      actor: current_user,
+      tenant: tenant_id
+    )
+  end
+
   defp show_diff(socket, candidate, test, current_user, tenant_id) do
     tenant = load_diff_tenant(tenant_id)
 
@@ -5101,6 +5205,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:diff_test, test)
     |> assign(:diff_tenant, tenant)
     |> assign(:diff_view, build_diff_view(candidate, test, current_user, tenant_id, tenant))
+    |> assign(:drift_sample, drift_sample_view(candidate, test, current_user, tenant_id, tenant))
     |> assign(:diff_accepted?, false)
     |> assign(:skipped_headers, MapSet.new())
     |> recompute_ignored_headers()
@@ -5117,6 +5222,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:diff_test, nil)
     |> assign(:diff_tenant, nil)
     |> assign(:diff_view, nil)
+    |> assign(:drift_sample, nil)
     |> assign(:diff_accepted?, false)
     |> assign(:skipped_headers, MapSet.new())
   end
@@ -5766,6 +5872,85 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # branch on this.
   def drift_finding?(%{diff_summary: %{"comparison" => "body_drift"}}), do: true
   def drift_finding?(_), do: false
+
+  @doc """
+  The representative sample behind a drift finding, as a real body diff
+  against the mock.
+
+  Read-only evidence, deliberately kept out of `build_diff_view/5`: feeding it
+  there would light up the regular accept sections, and a drift finding is not
+  an adoptable candidate. Its samples are, by construction, requests whose
+  identity did NOT match this mock — `SimilarityMatcher`'s drift pool is
+  template-only siblings plus relevance-gate failures — so taking one is an
+  explicit human override, not an Accept. The reason is shown next to the
+  button so the override is informed.
+
+  Returns nil for anything that is not a drift finding.
+  """
+  def drift_sample_view(candidate, test, actor, tenant_id, tenant \\ nil)
+
+  def drift_sample_view(candidate, test, actor, tenant_id, tenant) do
+    if drift_finding?(candidate) do
+      build_drift_sample_view(candidate, test, actor, tenant_id, tenant)
+    end
+  end
+
+  defp build_drift_sample_view(candidate, test, actor, tenant_id, tenant) do
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
+    alias ReactiveProxy.Testing.ResponseDiffer
+
+    reason = Map.get(candidate.diff_summary || %{}, "representative_reason")
+
+    case Ash.get(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
+           actor: actor,
+           tenant: tenant_id
+         ) do
+      {:ok, exchange} ->
+        rules = IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
+        view = ResponseDiffer.generate_diff(test, exchange, rules)
+
+        %{
+          gone?: false,
+          reason: reason,
+          exchange_id: exchange.id,
+          status_code: exchange.status_code,
+          response_diff: view.response_diff,
+          body_available?: is_binary(ResponseDiffer.response_body(exchange))
+        }
+
+      {:error, error} ->
+        Logger.warning(
+          "[TestsListTab] Drift sample exchange #{candidate.exchange_id} unavailable: " <>
+            "#{inspect(error)}"
+        )
+
+        %{
+          gone?: true,
+          reason: reason,
+          exchange_id: candidate.exchange_id,
+          status_code: nil,
+          response_diff: nil,
+          body_available?: false
+        }
+    end
+  end
+
+  @doc false
+  # Plain-English rendering of the relevance-gate reason recorded on the
+  # finding. These are the `SimilarityMatcher` drift-pool reasons.
+  def drift_reason_label("template_only"),
+    do: "a different URL matching the same endpoint template"
+
+  def drift_reason_label("conditions"),
+    do: "a request that does not satisfy this mock's match conditions"
+
+  def drift_reason_label("query_values"), do: "a request with different query parameter values"
+  def drift_reason_label("body"), do: "a request with a different request body"
+
+  def drift_reason_label("unknown_body"),
+    do: "a request whose body could not be read for comparison"
+
+  def drift_reason_label(_), do: "a request that did not match this mock's identity"
 
   @doc false
   # Added/removed paths off a drift summary, most frequent first, as

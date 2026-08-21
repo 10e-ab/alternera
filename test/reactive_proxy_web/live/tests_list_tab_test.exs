@@ -2176,6 +2176,12 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       refute has_element?(view, ~s(button[phx-click="apply_update"]))
       refute html =~ "Update mock with all changes"
 
+      # This fixture's representative exchange does not exist, so the §5.7
+      # override has nothing to copy and must not be offered — but the link to
+      # the evidence stays reachable (asserted above).
+      refute has_element?(view, ~s(button[phx-click="apply_drift_sample"]))
+      assert html =~ "aged out of retention"
+
       # Opening the modal must not silently resolve the finding.
       reloaded =
         Ash.get!(TestUpdateCandidate, candidate.id, authorize?: false, tenant: tenant.id)
