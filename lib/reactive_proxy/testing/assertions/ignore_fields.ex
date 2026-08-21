@@ -29,11 +29,22 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFields do
   only one side, since either fails an `equals` comparison and deleting the
   path from both sides fixes either.
 
-  A path is only suggested if the assertion's remover can actually apply it.
-  `remove_path/2` reaches an array through its map key (`items[*]`), so an
-  array that is not addressable that way — a root-level array, or an array
-  nested directly inside another array — cannot be expressed and its contents
-  are skipped rather than suggested as a path that would silently do nothing.
+  A path is only suggested if the assertion's remover can actually apply it —
+  `removable?/1` is the gate, and it mirrors `parse_path/1` + `remove_path/2`
+  so the two cannot drift. `remove_path/2` reaches an array through its map
+  key (`items[*]`), which rules out two shapes:
+
+    * the ROOT (`$`) — it parses to a single empty segment that matches no
+      remover clause, so it is dropped. There is deliberately no way to ignore
+      the whole body: that would make an `equals` assertion pass
+      unconditionally, which is deleting the assertion, not ignoring a field.
+    * a TERMINAL `[*]` (`$.rows[*]`) — the remover maps each element through
+      `remove_path(element, [])`, which is identity. These collapse to the
+      nearest ancestor that IS removable (`$.rows`).
+
+  Both used to be emitted verbatim, so the review modal offered an "Ignore"
+  chip that wrote a path into `ignore_fields`, stripped nothing from either
+  side, and left the assertion failing exactly as before.
   """
 
   @doc """
@@ -140,6 +151,58 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFields do
     |> Enum.reduce(json, &remove_path(&2, &1))
   end
 
+  @doc """
+  Whether `strip/2` can actually delete this path.
+
+  The suggestion engine gates on this so a chip never offers a path that would
+  silently do nothing; it is also the check to reach for when validating a
+  hand-typed `ignore_fields` value.
+
+  Removable means every segment is non-empty AND the last one is a plain key.
+  A trailing `[*]` is not: `remove_path/2` rewrites each element of the array
+  with `remove_path(element, [])`, which returns it unchanged.
+  """
+  @spec removable?(term()) :: boolean()
+  def removable?(path) when is_binary(path) do
+    case parse_path(path) do
+      [] -> false
+      segments -> Enum.all?(segments, &segment_present?/1) and plain_key?(List.last(segments))
+    end
+  end
+
+  def removable?(_), do: false
+
+  # The path itself when it is removable, the closest removable ancestor when
+  # it is not, or nil when there is none (the root). A terminal `[*]` has an
+  # ancestor — the map key the array hangs off — so `$.rows[*]` becomes
+  # `$.rows`, which deletes the array wholesale. The root has nothing above it.
+  defp nearest_removable(path) do
+    segments = parse_path(path)
+
+    cond do
+      segments == [] -> nil
+      not Enum.all?(segments, &segment_present?/1) -> nil
+      plain_key?(List.last(segments)) -> path
+      true -> segments |> List.replace_at(-1, wildcard_name(List.last(segments))) |> render_path()
+    end
+  end
+
+  defp segment_present?({:array_wildcard, name}), do: name != ""
+  defp segment_present?(key) when is_binary(key), do: key != ""
+
+  defp plain_key?(key) when is_binary(key), do: key != ""
+  defp plain_key?(_), do: false
+
+  defp wildcard_name({:array_wildcard, name}), do: name
+
+  defp render_path(segments) do
+    "$." <>
+      Enum.map_join(segments, ".", fn
+        {:array_wildcard, name} -> name <> "[*]"
+        key -> key
+      end)
+  end
+
   # Parse a JSONPath like "$.user.email" or "$.items[*].id" into segments.
   defp parse_path(path) do
     path
@@ -195,6 +258,8 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFields do
          {:ok, actual_json} <- decode(actual) do
       expected_json
       |> diff_paths(actual_json, "$")
+      |> Enum.map(&nearest_removable/1)
+      |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
       |> Enum.sort()
     else

@@ -100,18 +100,81 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFieldsTest do
 
   describe "suggest/2 — paths the remover cannot express" do
     # `remove_path/2` reaches an array through its map key ("items[*]"), so
-    # these positions have no expressible path. Reporting the nearest
-    # addressable ancestor is honest; emitting "$[*].id" would look actionable
-    # and silently do nothing.
-    test "a root-level array reports the root, not a per-element path" do
-      assert IgnoreFields.suggest(~s([{"id":"1"}]), ~s([{"id":"2"}])) == ["$"]
+    # these positions have no per-element path. What must NEVER happen is
+    # offering one the remover ignores: the review modal turns each suggestion
+    # into an "Ignore" button, and a no-op path writes itself into
+    # `ignore_fields`, strips nothing, and leaves the assertion failing.
+    test "a root-level array suggests nothing — there is no removable path" do
+      assert IgnoreFields.suggest(~s([{"id":"1"}]), ~s([{"id":"2"}])) == []
     end
 
-    test "an array directly inside an array reports the addressable ancestor" do
+    test "a root-level array that grew an element suggests nothing" do
+      # The case from the field: ignoring "$" would strip the whole body and
+      # make the assertion vacuous, and the remover cannot apply it anyway.
+      assert IgnoreFields.suggest(~s(["zu"]), ~s(["zu",{"hej":1}])) == []
+    end
+
+    test "an array directly inside an array reports the nearest REMOVABLE ancestor" do
       expected = ~s({"rows":[[{"id":"1"}]]})
       actual = ~s({"rows":[[{"id":"2"}]]})
 
-      assert IgnoreFields.suggest(expected, actual) == ["$.rows[*]"]
+      # "$.rows[*]" parses to a terminal array wildcard, which `remove_path/2`
+      # rewrites with `remove_path(element, [])` — identity. "$.rows" deletes.
+      assert IgnoreFields.suggest(expected, actual) == ["$.rows"]
+    end
+  end
+
+  describe "removable?/1" do
+    test "a plain key path is removable" do
+      assert IgnoreFields.removable?("$.a")
+      assert IgnoreFields.removable?("$.meta.updated_at")
+      assert IgnoreFields.removable?("$.items[*].id")
+      assert IgnoreFields.removable?("a")
+    end
+
+    test "the root is not removable" do
+      refute IgnoreFields.removable?("$")
+      refute IgnoreFields.removable?("$.")
+      refute IgnoreFields.removable?("")
+    end
+
+    test "a terminal array wildcard is not removable" do
+      refute IgnoreFields.removable?("$.rows[*]")
+      refute IgnoreFields.removable?("$.a[*].b[*]")
+    end
+
+    test "non-binaries are not removable" do
+      refute IgnoreFields.removable?(nil)
+      refute IgnoreFields.removable?(:a)
+    end
+  end
+
+  describe "every suggestion is actually applicable" do
+    # The contract the module promises. Each suggestion must be removable AND
+    # applying the whole set must make the two sides compare equal — otherwise
+    # the chip is decoration.
+    for {label, expected, actual} <- [
+          {"value drift", ~s({"a":1,"ts":"x"}), ~s({"a":1,"ts":"y"})},
+          {"key on one side", ~s({"a":1}), ~s({"a":1,"trace":"t"})},
+          {"nested drift", ~s({"meta":{"at":1}}), ~s({"meta":{"at":2}})},
+          {"array element field", ~s({"items":[{"id":"1"}]}), ~s({"items":[{"id":"2"}]})},
+          {"array length change", ~s({"items":[1]}), ~s({"items":[1,2]})},
+          {"type change", ~s({"a":{"b":1}}), ~s({"a":[1]})},
+          {"array inside array", ~s({"rows":[[1]]}), ~s({"rows":[[2]]})}
+        ] do
+      test "#{label}" do
+        suggestions = IgnoreFields.suggest(unquote(expected), unquote(actual))
+
+        assert suggestions != []
+        assert Enum.all?(suggestions, &IgnoreFields.removable?/1)
+
+        joined = Enum.join(suggestions, ", ")
+        {:ok, e} = Jason.decode(unquote(expected))
+        {:ok, a} = Jason.decode(unquote(actual))
+
+        assert IgnoreFields.strip(e, joined) == IgnoreFields.strip(a, joined),
+               "ignoring #{joined} did not reconcile the bodies"
+      end
     end
   end
 
