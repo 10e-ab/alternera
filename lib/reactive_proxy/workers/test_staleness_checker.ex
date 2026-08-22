@@ -1166,6 +1166,16 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     if return_early do
       false
     else
+      # The pairing explanation is EXCHANGE-specific — it carries that
+      # exchange's similarity dimensions — so leaving it in the comparison
+      # makes every summary unique and the dedup below never fires: two
+      # exchanges with byte-identical diffs but, say, a different set of
+      # request headers score differently and both become candidates. Worse,
+      # the deliberately CONSTANT `body_not_compared` summary (see
+      # `ResponseDiffer.generate_diff/3`) stops collapsing at all. Strip
+      # `match` from both sides; the stored row keeps it for the review modal.
+      comparable = Map.delete(diff_summary, "match")
+
       # Use JSONB comparison in Postgres for exact match on diff_summary
       ReactiveProxy.Repo.exists?(
         from(c in ReactiveProxy.Testing.TestUpdateCandidate,
@@ -1175,7 +1185,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
               is_nil(c.applied_at) and
               is_nil(c.dismissed_at) and
               c.status_code_changed == ^status_changed and
-              fragment("?::jsonb = ?::jsonb", c.diff_summary, ^diff_summary)
+              fragment("(?::jsonb - 'match') = ?::jsonb", c.diff_summary, ^comparable)
         )
       )
     end

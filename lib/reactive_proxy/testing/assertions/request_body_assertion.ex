@@ -146,7 +146,7 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
       # Ignored fields can only be removed from parsed JSON, so their presence
       # forces the JSON comparison path exactly as it does for response bodies.
       normalize_json or has_ignore_fields ->
-        compare_json_bodies(actual_body, expected_value, ignore_fields)
+        compare_json_bodies(actual_body, expected_value, ignore_fields, normalize_json)
 
       actual_body == expected_value ->
         {:ok, "Request body matches expected value"}
@@ -165,7 +165,7 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
   # from BOTH sides. `IgnoreFields` is the same remover the response-body
   # assertion uses, so a path suggested in the review modal strips identically
   # on either side of the exchange.
-  defp compare_json_bodies(actual, expected, ignore_fields) do
+  defp compare_json_bodies(actual, expected, ignore_fields, normalize_json) do
     with {:ok, actual_decoded} <- Jason.decode(actual),
          {:ok, expected_decoded} <- Jason.decode(expected),
          actual_json = IgnoreFields.strip(actual_decoded, ignore_fields),
@@ -184,10 +184,32 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
       end
     else
       {:error, %Jason.DecodeError{}} ->
-        {:error, "Invalid JSON in request body or expected value"}
+        unparseable_json(actual, expected, normalize_json)
 
       {:error, reason} ->
         {:error, "JSON comparison error: #{inspect(reason)}"}
+    end
+  end
+
+  # Mirrors `ResponseBodyAssertion`: `normalize_json: true` asks for JSON
+  # semantics, so an unparseable body is a real failure. Without it the JSON
+  # path was only taken because SOME ignore path is in force — possibly a
+  # tenant-wide one folded in by `IgnoreFields.apply_global/2`, which the
+  # test's author never configured. A plain-text `equals` assertion must not
+  # start failing because of it, so fall back to the literal comparison.
+  defp unparseable_json(_actual, _expected, true),
+    do: {:error, "Invalid JSON in request body or expected value"}
+
+  defp unparseable_json(actual, expected, _normalize_json) do
+    if actual == expected do
+      {:ok, "Request body matches expected value"}
+    else
+      {:error,
+       %{
+         reason: "Request body does not match expected value",
+         expected: expected,
+         actual: actual
+       }}
     end
   end
 

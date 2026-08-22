@@ -234,15 +234,23 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     pattern
   end
 
-  defp condition_literal_prefix(%{"operator" => "regex", "pattern" => pattern}) do
+  # `ConditionEvaluator` matches regex url patterns with an UNANCHORED
+  # `Regex.match?/2`, so only a `^`-anchored pattern's literal head is a URL
+  # PREFIX. Narrowing on the head of an unanchored pattern (`users/\d+`, which
+  # legitimately matches `https://host/users/7`) produces
+  # `LIKE 'users/%'` — a filter no stored URL can satisfy, silently emptying
+  # the pool for exactly the mocks this strategy exists to cover. Unanchored
+  # patterns therefore get no DB-side narrowing at all.
+  defp condition_literal_prefix(%{"operator" => "regex", "pattern" => "^" <> pattern}) do
     regex_meta = [".", "^", "$", "*", "+", "?", "(", ")", "[", "]", "{", "}", "|", "\\"]
 
     pattern
-    |> String.trim_leading("^")
     |> String.graphemes()
     |> Enum.take_while(&(&1 not in regex_meta))
     |> Enum.join()
   end
+
+  defp condition_literal_prefix(%{"operator" => "regex"}), do: ""
 
   # "contains" (and anything unknown) can match mid-URL — no safe prefix.
   defp condition_literal_prefix(_condition), do: ""

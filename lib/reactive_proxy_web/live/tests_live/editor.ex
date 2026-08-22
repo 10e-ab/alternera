@@ -758,6 +758,23 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
+  # The "Replace body" textarea on a file-backed mock starts EMPTY — it is a
+  # replacement box, not the current value — so a plain save posts
+  # `response_text_body: ""`. Writing that keeps the file path (nothing spills
+  # an empty body) but parks a "" inline body next to it, and every reader
+  # that prefers an inline body over the path — `ResponseDiffer.response_body/1`
+  # above all — then sees the mock as bodyless: the staleness diff reports the
+  # whole live response as added, and drift analysis gives up on the mock.
+  # Honour the label ("Leave empty to keep it") by dropping the key instead.
+  defp drop_blank_body_replacement(params, test) do
+    if to_string(Map.get(test, :response_storage_type)) == "file" and
+         String.trim(to_string(Map.get(params, "response_text_body") || "")) == "" do
+      Map.delete(params, "response_text_body")
+    else
+      params
+    end
+  end
+
   defp build_body_file_info(test, path) do
     base = %{
       name: Path.basename(path),
@@ -2910,7 +2927,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       "labels"
     ]
 
-    filtered_params = Map.take(final_params, accepted_fields)
+    filtered_params =
+      final_params
+      |> Map.take(accepted_fields)
+      |> drop_blank_body_replacement(test)
 
     # Add tenant_id only for create, not for update
     final_params_with_tenant =

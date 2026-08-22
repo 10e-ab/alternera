@@ -226,7 +226,31 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
       end
     else
       {:error, :invalid_json} ->
-        {:error, "Failed to parse JSON (actual or expected is not valid JSON)"}
+        unparseable_json(actual_body, expected, normalize_json)
+    end
+  end
+
+  # `normalize_json: true` is an explicit request for JSON semantics, so a body
+  # that will not parse is a real failure. Without it, the JSON path was only
+  # entered because SOME ignore path is in force — and since
+  # `IgnoreFields.apply_global/2` folds the tenant-wide paths into every body
+  # assertion, that can be a rule the test's author never saw. Falling back to
+  # the literal comparison keeps a plain-text `equals` assertion behaving the
+  # way it does with no ignore rules configured; ignoring a JSON path in a body
+  # that has no JSON in it is a no-op, not an error.
+  defp unparseable_json(_actual_body, _expected, true),
+    do: {:error, "Failed to parse JSON (actual or expected is not valid JSON)"}
+
+  defp unparseable_json(actual_body, expected, _normalize_json) do
+    if actual_body == expected do
+      {:ok, %{actual: actual_body, expected: expected, passed: true, normalized: false}}
+    else
+      {:error,
+       %{
+         reason: "Response body does not match expected value",
+         expected: expected,
+         actual: actual_body
+       }}
     end
   end
 
