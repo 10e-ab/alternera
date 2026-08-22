@@ -322,6 +322,59 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorderTest do
       refute_receive {:recorded, _, _, _, _}, 10
     end
 
+    test "inflates when BUILT in one process and FED from another (the relay's shape)" do
+      # zlib streams are owned by the process that called :zlib.open/0.
+      # `WebSocketUpgrade` builds the recorders in the CONNECTION process
+      # and `WebSocketRelay` then feeds them from a process per direction —
+      # so a context opened at construction fails every inflate with
+      # :not_on_controlling_process. Every other test here builds and feeds
+      # in the same process, which is exactly why this went unseen.
+      body = deflate("compressed across processes")
+      recorder = new_recorder(pmd: true)
+      parent = self()
+
+      task =
+        Task.async(fn ->
+          send(parent, {:fed, WebSocketFrameRecorder.feed(recorder, frame(body, rsv1: 1))})
+        end)
+
+      Task.await(task)
+      assert_receive {:fed, state}
+
+      refute state.dead
+      assert_receive {:recorded, _dir, :text, "compressed across processes", _meta}
+    end
+
+    test "a session's later messages still inflate from the feeding process" do
+      z = :zlib.open()
+      :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+      c1 = IO.iodata_to_binary(:zlib.deflate(z, "first across processes", :sync))
+      c2 = IO.iodata_to_binary(:zlib.deflate(z, "first across processes too", :sync))
+      :ok = :zlib.close(z)
+
+      b1 = binary_part(c1, 0, byte_size(c1) - 4)
+      b2 = binary_part(c2, 0, byte_size(c2) - 4)
+
+      recorder = new_recorder(pmd: true)
+      parent = self()
+
+      Task.await(
+        Task.async(fn ->
+          state =
+            recorder
+            |> WebSocketFrameRecorder.feed(frame(b1, rsv1: 1))
+            |> WebSocketFrameRecorder.feed(frame(b2, rsv1: 1))
+
+          send(parent, {:fed, state})
+        end)
+      )
+
+      assert_receive {:fed, state}
+      refute state.dead
+      assert_receive {:recorded, _dir, :text, "first across processes", _}
+      assert_receive {:recorded, _dir, :text, "first across processes too", _}
+    end
+
     test "consecutive compressed messages keep the shared context (takeover)" do
       # Compress two messages through ONE deflate context — the second
       # depends on the first's window; decoding both proves the inflate
