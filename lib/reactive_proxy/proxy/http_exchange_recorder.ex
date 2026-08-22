@@ -355,7 +355,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         HeaderUtils.get_header_case_insensitive(prepared_request.headers, "content-type"),
       request_body_size: request_size,
       request_storage_type: inline_storage_type(request_text, request_binary),
-      request_is_truncated: false,
+      request_is_truncated: Map.get(prepared_request, :body_truncated, false),
       request_body_decompressed: false,
       response_text_body: response_text,
       response_binary_body: response_binary,
@@ -363,7 +363,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       response_content_type: extract_response_content_type(response.headers),
       response_body_size: response_size,
       response_storage_type: inline_storage_type(response_text, response_binary),
-      response_is_truncated: false,
+      # A truncated capture is exactly `inline_threshold` bytes, so no
+      # consumer can tell from the body alone that it is a prefix. Surface it
+      # — `AutoMockCreator` refuses to build a mock from a truncated body.
+      response_is_truncated: Map.get(private, :body_truncated, false),
       # The streaming Recording path decompresses at capture and stashes the
       # fact on `private.body_decompressed`; surface it so view consumers
       # (chiefly AutoMockCreator) know the inline body is DECODED bytes and
@@ -1076,7 +1079,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
            prepared_request.url,
            tenant,
            was_decompressed,
-           original_body_size
+           original_body_size,
+           # Streaming `Recording` sets this when the bytes it handed us are a
+           # PREFIX cut at the inline threshold. Without it the row claims a
+           # complete body of `original_body_size`.
+           Map.get(prepared_request, :body_truncated, false)
          ) do
       {:ok, result} ->
         result
@@ -1107,7 +1114,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # capture (so the stored bytes are decoded). We must NOT re-decompress at
       # commit — the content-encoding header still says gzip. Mirrors the
       # collector's `was_decompressed` signal.
-      response_body_decompressed: get_in(response.private, [:body_decompressed]) || false
+      response_body_decompressed: get_in(response.private, [:body_decompressed]) || false,
+      # True when the streaming Recording path had to drop BodyTee's pre-baked
+      # (truncated-inline) storage map to run redaction here — the bytes are a
+      # prefix, and only this flag still says so.
+      response_body_truncated: get_in(response.private, [:body_truncated]) || false
     }
 
     case Map.get(response, :body_storage) do
@@ -1299,7 +1310,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
            storage_context.tenant,
            was_decompressed,
            # Pass original compressed size for accurate reporting
-           original_body_size
+           original_body_size,
+           Map.get(storage_context, :response_body_truncated, false)
          ) do
       {:ok, result} ->
         result

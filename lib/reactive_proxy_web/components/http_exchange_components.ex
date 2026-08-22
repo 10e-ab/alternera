@@ -2002,7 +2002,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       )} failed
                     </span>
                   </div>
-                  <%= for result <- @test_execution.assertion_results["assertions"] do %>
+                  <%!-- Grouped assertions count toward the totals above, so
+                        they are rendered here too. --%>
+                  <%= for result <- ReactiveProxyWeb.Tests.AssertionHelpers.flatten_assertion_results(@test_execution.assertion_results) do %>
                     <div class={[
                       "p-2 rounded border text-xs",
                       if(result["passed"],

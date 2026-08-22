@@ -178,6 +178,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :auto_mock_update_enabled,
     :auto_mock_delete_enabled,
     :ignored_diff_patterns,
+    :assertion_ignored_field_patterns,
     :staleness_sample_size,
     :staleness_similarity_threshold,
     :staleness_window_hours,
@@ -325,6 +326,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
       # A partition_interval change is deferred while old-interval partitions
       # still cover future dates — warn on every write path, not just the UI
       change ReactiveProxy.Accounts.Changes.WarnPendingIntervalTransition
+
+      # Tenant-wide ignore rules can cover candidates of any test — retire them
+      # instead of leaving each one to resolve itself when opened
+      change {ReactiveProxy.Testing.Changes.SweepCoveredCandidates, scope: :tenant}
     end
 
     # Focused update actions for specific concerns
@@ -398,6 +403,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
       accept @testing_fields
       require_atomic? false
       description "Update testing and auto-mock settings"
+
+      change {ReactiveProxy.Testing.Changes.SweepCoveredCandidates, scope: :tenant}
     end
 
     update :update_reverse_proxy do
@@ -1226,6 +1233,18 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "Tenant-wide ignore rules for staleness diff checking. Same structure as test-level ignored_diff_patterns."
       public? true
       default %{}
+    end
+
+    # Deliberately SEPARATE from ignored_diff_patterns above. Staleness
+    # ignoring answers "don't tell me this mock is stale"; assertion ignoring
+    # answers "don't fail my test". A tenant may well want one without the
+    # other, and folding assertions into the staleness list would silently
+    # change test outcomes for every tenant that already configured one.
+    attribute :assertion_ignored_field_patterns, {:array, :map} do
+      description "Tenant-wide JSON paths dropped from BOTH sides of every request/response body equals assertion before comparing. Each entry is a map with a path key (e.g. $.created_date) and an optional reason."
+      allow_nil? false
+      default []
+      public? true
     end
 
     attribute :staleness_sample_size, :integer do

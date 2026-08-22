@@ -418,6 +418,23 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
     end
   end
 
+  @doc """
+  Whether a single JSON body path is covered by the given (already merged)
+  ignore rules — either by a structural blanket (`ignore_all`,
+  `ignore_structural_changes`) or by an `ignored_field_patterns` entry.
+
+  Used by the body-drift finding (feature 032): drift paths use the same
+  ignore-rule syntax, so existing rules apply to them without translation.
+  """
+  @spec body_path_ignored?(String.t(), map() | nil) :: boolean()
+  def body_path_ignored?(path, rules) when is_binary(path) do
+    body_rules = Map.get(rules || %{}, "body", %{})
+
+    body_rules["ignore_all"] == true or
+      body_rules["ignore_structural_changes"] == true or
+      field_matches_ignored_pattern?(path, Map.get(body_rules, "ignored_field_patterns", []))
+  end
+
   # Private helper functions
 
   defp get_ignore_rules(%{ignored_diff_patterns: rules}) when is_map(rules), do: rules
@@ -1040,6 +1057,8 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
     # - Prefix match: "$.data" matches "data.languages.language"
     # - Nested match: "$.parent.child"
     # - Wildcard: "$.*.timestamp" or "$[*].id"
+    # - Array notation is ignored on BOTH sides: "$.items[].price",
+    #   "$.items[0].price" and "items.price" are the same path here.
     pattern_normalized = normalize_json_path(pattern)
     field_normalized = normalize_json_path(field)
 
@@ -1066,13 +1085,42 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
     end
   end
 
+  # Two path vocabularies meet here and neither is going away, so both are
+  # reduced to the same shape before comparing:
+  #
+  #   * the diff-derived fields (`extract_changed_fields_from_diff/1`) walk the
+  #     pretty-printed key stack, so arrays contribute NO segment at all —
+  #     "data.languages.language";
+  #   * `Testing.BodyPaths` (the body-drift finding) collapses array indexes to
+  #     "[]" — "$.data.languages[].language";
+  #   * users hand-type "$.items[0].price".
+  #
+  # All three mean the same field, so array subscripts are stripped rather than
+  # compared. Without this a rule written in the diff modal never covers the
+  # drift finding's path (and vice versa), even though both write into the same
+  # `ignored_field_patterns` list.
   defp normalize_json_path(path) when is_binary(path) do
     path
     |> String.trim_leading("$.")
     |> String.trim_leading("$")
+    |> strip_array_subscripts()
   end
 
   defp normalize_json_path(_), do: ""
+
+  defp strip_array_subscripts(path) do
+    if String.contains?(path, "[") do
+      path
+      |> String.replace(~r/\[[^\]]*\]/, "")
+      # Stripping "[…]" can leave an empty segment behind ("$[*].id" -> ".id",
+      # "a[].b" -> "a.b" is already fine) — collapse those so the result is a
+      # plain dotted path.
+      |> String.split(".", trim: true)
+      |> Enum.join(".")
+    else
+      path
+    end
+  end
 
   defp wildcard_to_regex(pattern) do
     pattern

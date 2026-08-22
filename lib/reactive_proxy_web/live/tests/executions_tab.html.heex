@@ -483,15 +483,9 @@
 
           <%!-- Assertion Results --%>
           <% results = execution.assertion_results %>
-          <% # Extract the list of assertions from different formats
-          assertion_list =
-            cond do
-              is_nil(results) -> []
-              is_map(results) && is_list(results["assertions"]) -> results["assertions"]
-              is_map(results) && is_list(results[:assertions]) -> results[:assertions]
-              is_list(results) -> results
-              true -> []
-            end
+          <% # Every assertion, including ones nested in groups - the header
+          # counts those, so leaving them out drops rows silently.
+          assertion_list = AssertionHelpers.flatten_assertion_results(results)
 
           # Get summary info if available
           summary = if is_map(results), do: results, else: nil %>

@@ -3,6 +3,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   require Logger
 
   import ReactiveProxyWeb.NotificationHelpers
+  alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing
@@ -726,8 +727,118 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> assign_new(:show_ignore_rules, fn -> false end)
       |> assign_new(:show_history, fn -> false end)
 
+    # Reading the file head is disk I/O, so do it only when the test actually
+    # changed — `update/2` also fires on every keystroke in the form.
+    socket =
+      if should_update_test do
+        assign(socket, :response_body_file, response_body_file_info(socket.assigns.test))
+      else
+        assign_new(socket, :response_body_file, fn -> nil end)
+      end
+
     Logger.debug("[TestEditor.update] ===== UPDATE END =====")
     {:ok, socket}
+  end
+
+  # A mock response body over the inline threshold is stored on disk
+  # (`Testing.Test.maybe_store_large_response_body_to_file/1`), which leaves
+  # `response_text_body` nil. The editor's textarea then rendered blank and an
+  # 800 KB mock looked empty — indistinguishable from a genuinely bodyless
+  # one. Describe the file instead, with a head-of-file preview.
+  #
+  # Returns nil for inline bodies, so the template can branch on presence.
+  @body_preview_bytes 4096
+
+  defp response_body_file_info(test) do
+    path = Map.get(test, :response_body_file_path)
+
+    if to_string(Map.get(test, :response_storage_type)) == "file" and
+         is_binary(path) and path != "" do
+      build_body_file_info(test, path)
+    end
+  end
+
+  # The "Replace body" textarea on a file-backed mock starts EMPTY — it is a
+  # replacement box, not the current value — so a plain save posts
+  # `response_text_body: ""`. Writing that keeps the file path (nothing spills
+  # an empty body) but parks a "" inline body next to it, and every reader
+  # that prefers an inline body over the path — `ResponseDiffer.response_body/1`
+  # above all — then sees the mock as bodyless: the staleness diff reports the
+  # whole live response as added, and drift analysis gives up on the mock.
+  # Honour the label ("Leave empty to keep it") by dropping the key instead.
+  defp drop_blank_body_replacement(params, test) do
+    if to_string(Map.get(test, :response_storage_type)) == "file" and
+         String.trim(to_string(Map.get(params, "response_text_body") || "")) == "" do
+      Map.delete(params, "response_text_body")
+    else
+      params
+    end
+  end
+
+  defp build_body_file_info(test, path) do
+    base = %{
+      name: Path.basename(path),
+      size: Map.get(test, :response_body_size) || 0,
+      preview: nil,
+      truncated?: false,
+      error: nil
+    }
+
+    # `response_body_file_path` is writable over the API, so every reader
+    # gates on containment before touching the file — the editor included.
+    if BodyStorage.within_storage_root?(path) do
+      read_body_preview(base, path)
+    else
+      %{
+        base
+        | error: "This mock points at a file outside the body storage root; refusing to read it."
+      }
+    end
+  end
+
+  defp read_body_preview(base, path) do
+    case File.open(path, [:read, :binary]) do
+      {:ok, file} ->
+        try do
+          build_preview(
+            %{base | size: file_size(path, base.size)},
+            IO.binread(file, @body_preview_bytes)
+          )
+        after
+          File.close(file)
+        end
+
+      {:error, reason} ->
+        Logger.error("[TestEditor] cannot read mock body file #{path}: #{inspect(reason)}")
+
+        %{
+          base
+          | error:
+              "The stored body file is missing or unreadable (#{inspect(reason)}). " <>
+                "This mock would serve an empty body."
+        }
+    end
+  end
+
+  defp build_preview(base, head) when is_binary(head) do
+    if String.valid?(head) do
+      %{base | preview: head, truncated?: base.size > byte_size(head)}
+    else
+      %{base | error: "Binary content — no preview available."}
+    end
+  end
+
+  defp build_preview(base, :eof), do: %{base | preview: ""}
+
+  defp build_preview(base, {:error, reason}) do
+    %{base | error: "Could not read the stored body file (#{inspect(reason)})."}
+  end
+
+  defp file_size(path, fallback) do
+    case File.stat(path) do
+      {:ok, %File.Stat{size: size}} -> size
+      _ -> fallback
+    end
   end
 
   defp load_available_variables(tenant_id, test, current_user) do
@@ -2816,7 +2927,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       "labels"
     ]
 
-    filtered_params = Map.take(final_params, accepted_fields)
+    filtered_params =
+      final_params
+      |> Map.take(accepted_fields)
+      |> drop_blank_body_replacement(test)
 
     # Add tenant_id only for create, not for update
     final_params_with_tenant =
@@ -3166,6 +3280,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   """
   attr :test, :map, required: true
   attr :myself, :any, required: true
+  attr :body_file, :map, default: nil
 
   def mock_response_section(assigns) do
     ~H"""
@@ -3213,7 +3328,68 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
       <.response_headers_section test={@test} myself={@myself} />
 
-      <div>
+      <div :if={@body_file}>
+        <div class="flex items-center justify-between mb-1">
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+            Response Body
+          </label>
+          <span class="text-xs px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">
+            Stored as file
+          </span>
+        </div>
+
+        <div class="border border-gray-300 dark:border-gray-600 rounded-md overflow-hidden">
+          <div class="px-3 py-2 bg-gray-50 dark:bg-gray-700/50 border-b border-gray-200 dark:border-gray-600">
+            <div class="font-mono text-xs break-all text-gray-700 dark:text-gray-300">
+              {@body_file.name}
+            </div>
+            <div class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+              {ReactiveProxyWeb.CoreComponents.format_bytes(@body_file.size)} — streamed from disk,
+              not held in the database
+            </div>
+          </div>
+
+          <div
+            :if={@body_file.error}
+            class="px-3 py-2 text-xs text-red-600 dark:text-red-400"
+          >
+            {@body_file.error}
+          </div>
+
+          <pre
+            :if={is_nil(@body_file.error) and @body_file.preview}
+            class="px-3 py-2 m-0 font-mono text-xs max-h-72 overflow-auto whitespace-pre-wrap break-all text-gray-800 dark:text-gray-200"
+          >{@body_file.preview}</pre>
+
+          <div
+            :if={@body_file.truncated?}
+            class="px-3 py-1.5 border-t border-gray-200 dark:border-gray-600 text-xs text-gray-500 dark:text-gray-400"
+          >
+            Preview only — first {ReactiveProxyWeb.CoreComponents.format_bytes(
+              byte_size(@body_file.preview)
+            )} of {ReactiveProxyWeb.CoreComponents.format_bytes(@body_file.size)}. The mock serves
+            the whole file.
+          </div>
+        </div>
+
+        <details class="mt-2">
+          <summary class="text-xs text-blue-600 dark:text-blue-400 cursor-pointer hover:text-blue-800 dark:hover:text-blue-300">
+            Replace body
+          </summary>
+          <textarea
+            id="test_response_body_replacement"
+            name="test[response_text_body]"
+            class="mt-2 w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs h-48 overflow-y-auto resize-y"
+            placeholder="Type a new response body to replace the stored file. Leave empty to keep it."
+          ></textarea>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            Leaving this empty keeps the stored file. Anything you type replaces it on save; a
+            replacement over the inline threshold is written back out to a new file.
+          </p>
+        </details>
+      </div>
+
+      <div :if={is_nil(@body_file)}>
         <div class="flex items-center justify-between mb-1">
           <label
             for="test_response_body"

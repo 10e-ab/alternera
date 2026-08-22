@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Testing.Assertions.Evaluator
+  alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Scenario
   alias ReactiveProxy.Testing.Test
@@ -21,6 +22,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
+  alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.Tests.AssertionHelpers
 
   @page_size 20
@@ -58,9 +60,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:diff_test, nil)
      |> assign(:diff_tenant, nil)
      |> assign(:diff_view, nil)
+     |> assign(:drift_sample, nil)
      |> assign(:diff_accepted?, false)
      |> assign(:review_queue, [])
      |> assign(:review_index, 0)
+     |> assign(:review_started_count, 0)
      |> assign(:review_complete, false)
      |> assign(:updates_available_count, 0)
      |> assign(:updates_test_ids, [])
@@ -84,6 +88,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:labels_view_tests, [])
      |> assign(:labels_expanded, MapSet.new())
      |> assign(:selected_execution, nil)
+     |> assign(:assertion_ignore_globals, [])
      |> assign(:resolved_assertions, MapSet.new())
      |> assign(:assertion_states, %{})
      |> assign(:execution_return_to, nil)
@@ -137,6 +142,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp do_update(assigns, socket) do
     socket
     |> maybe_handle_staleness_check(assigns)
+    |> maybe_handle_candidates_swept(assigns)
     |> maybe_handle_node_staleness_complete(assigns)
     |> maybe_handle_node_bulk_complete(assigns)
     |> maybe_handle_probe_complete(assigns)
@@ -151,6 +157,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     do: handle_staleness_check_complete(socket, data)
 
   defp maybe_handle_staleness_check(socket, _), do: socket
+
+  # Candidates the ignore rules already cover were retired in the background.
+  # Restreaming the row re-derives `update_available` and the review scopes, so
+  # a test with nothing left to decide simply stops advertising an update.
+  defp maybe_handle_candidates_swept(socket, %{candidates_swept: %{test_id: test_id}}),
+    do: force_restream_test(socket, test_id)
+
+  defp maybe_handle_candidates_swept(socket, _), do: socket
 
   defp maybe_handle_node_staleness_complete(socket, %{node_staleness_complete: %{path: path}}) do
     assign(
@@ -361,6 +375,106 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       _ ->
         nil
     end)
+  end
+
+  # `:unchanged` means the recursive rule had nothing to do here, and the caller
+  # falls back to the node's plain click. The case that matters: a CLOSED leaf
+  # row with no open siblings. Its scope is the parent, the parent is already
+  # open, and one level down from the parent is leaf rows — which a recursive
+  # expand deliberately does not open. Without the fallback, Option-clicking a
+  # closed row does nothing at all and the gesture looks broken.
+  defp recursive_toggle(socket, path) do
+    case recursive_scope(socket.assigns[:labels_tree] || [], path) do
+      :none ->
+        :unchanged
+
+      {scope, children} ->
+        expanded = socket.assigns.labels_expanded
+
+        # The collapse branch runs only when something below IS open, so it
+        # always changes the set; only the expand branch can come out empty.
+        if TreePaths.any_descendant?(expanded, scope) do
+          socket
+          |> drop_test_execution_cache(collect_subtree_test_ids(children))
+          |> apply_expanded(TreePaths.collapse_children(expanded, scope))
+        else
+          case MapSet.union(expanded, MapSet.new([scope | child_group_paths(children)])) do
+            ^expanded -> :unchanged
+            next -> apply_expanded(socket, next)
+          end
+        end
+    end
+  end
+
+  defp apply_expanded(socket, expanded) do
+    send(self(), {:tests_list_tab_expanded_changed, expanded})
+    assign(socket, :labels_expanded, expanded)
+  end
+
+  # A group acts on its own subtree. A LEAF has nothing below it, so it acts on
+  # its parent's — Option-clicking one of the rows you want closed closes it and
+  # its siblings, without scrolling back up to the group header. Same set of
+  # rows either way; the leaf is just the closer target.
+  #
+  # `:none` is an ungrouped row (no parent to act on): with no grouping there
+  # are no levels, and the Collapse all button covers clearing the view.
+  defp recursive_scope(tree, path) do
+    case subtree_children(tree, path) do
+      nil ->
+        case TreePaths.parent(path) do
+          nil -> :none
+          parent -> {parent, subtree_children(tree, parent) || []}
+        end
+
+      children ->
+        {path, children}
+    end
+  end
+
+  # The child node list of the group at `path`, or nil when the path names a
+  # leaf or no longer exists (the tree is rebuilt on every regroup, so a path
+  # held in the expansion set can outlive the node it named).
+  defp subtree_children(nodes, path) do
+    Enum.find_value(nodes, fn
+      {:group, group} ->
+        cond do
+          group.path == path -> group.children
+          TreePaths.subtree?(path, group.path) -> subtree_children(group.children, path)
+          true -> nil
+        end
+
+      _ ->
+        nil
+    end)
+  end
+
+  # ONE level: the node's direct child groups, not its whole subtree. Expanding
+  # a deep branch in a single click opens more than anyone asked for and the
+  # amount varies per branch, so the gesture stops being predictable — you
+  # cannot tell why it opened three levels here and one there. Collapse still
+  # takes everything below, because "shut this up" has no such ambiguity.
+  defp child_group_paths(children) do
+    Enum.flat_map(children, fn
+      {:group, group} -> [group.path]
+      _ -> []
+    end)
+  end
+
+  defp collect_subtree_test_ids(nodes) do
+    Enum.flat_map(nodes, fn
+      {:group, group} -> collect_subtree_test_ids(group.children)
+      {:test, test, _path} -> [to_string(test.id)]
+      _ -> []
+    end)
+  end
+
+  # Frees the executions cached for rows a collapse just hid, matching what the
+  # single-row collapse paths do. `test_executions` is shared with the TABLE
+  # view's row expansion, so anything still expanded there keeps its entry —
+  # otherwise collapsing the tree would blank rows in the other view mode.
+  defp drop_test_execution_cache(socket, test_ids) do
+    droppable = Enum.reject(test_ids, &MapSet.member?(socket.assigns.expanded_rows, &1))
+    assign(socket, :test_executions, Map.drop(socket.assigns.test_executions, droppable))
   end
 
   defp handle_probe_complete(socket, %{test_id: test_id, execution: _execution}) do
@@ -727,6 +841,50 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       notify_group_by_changed(socket)
       {:noreply, socket}
     end
+  end
+
+  # Alt/Option-click: acts on everything BELOW the clicked node.
+  #
+  # Collapsing leaves the node itself open — the branch is tidied in place
+  # rather than folded away, so you keep looking at the level you were working
+  # on with the rows under it closed.
+  #
+  # Which direction it goes is decided by the DESCENDANTS, not by the node: a
+  # children-only collapse leaves the node expanded, so "am I open?" would
+  # answer yes forever and the gesture would only ever collapse.
+  #
+  # Expanding opens the groups below the node but leaves the test rows
+  # themselves closed — each expanded row loads its executions and update
+  # candidates, so a recursive expand that included leaves would fire one query
+  # per test in the subtree.
+  def handle_event("toggle_labels_node", %{"path" => path, "recursive" => "1"} = params, socket) do
+    case recursive_toggle(socket, path) do
+      :unchanged -> handle_event("toggle_labels_node", Map.delete(params, "recursive"), socket)
+      socket -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("toggle_tree_expand", %{"path" => path, "recursive" => "1"} = params, socket) do
+    case recursive_toggle(socket, path) do
+      :unchanged -> handle_event("toggle_tree_expand", Map.delete(params, "recursive"), socket)
+      socket -> {:noreply, socket}
+    end
+  end
+
+  # Toolbar button. The keyboard-reachable counterpart to Alt-click, and the
+  # only way to clear the whole tree at once — which also drops `tests_expanded`
+  # from the URL entirely, since TestsLive deletes the key on an empty set.
+  def handle_event("collapse_all_labels_nodes", _params, socket) do
+    tree = socket.assigns[:labels_tree] || []
+    labels_expanded = MapSet.new()
+
+    socket =
+      socket
+      |> drop_test_execution_cache(collect_subtree_test_ids(tree))
+      |> assign(:labels_expanded, labels_expanded)
+
+    send(self(), {:tests_list_tab_expanded_changed, labels_expanded})
+    {:noreply, socket}
   end
 
   def handle_event("toggle_labels_node", %{"path" => path}, socket) do
@@ -1381,6 +1539,64 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # Stop comparing one or more JSON paths on a failing body assertion. The
+  # paths arrive comma-separated so a single chip and "Ignore all" share this
+  # handler; they are appended to whatever the assertion already ignores.
+  def handle_event(
+        "ignore_assertion_field",
+        %{"assertion-id" => assertion_id, "path" => path},
+        socket
+      ) do
+    execution = socket.assigns.selected_execution
+    test = execution.test
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+    paths = IgnoreFields.parse(path)
+
+    cond do
+      is_nil(test) ->
+        Logger.error("[TestsListTab] Cannot ignore assertion field: test not loaded")
+        send(self(), {:tests_list_tab_notify, :error, "Could not load test"})
+        {:noreply, socket}
+
+      paths == [] ->
+        Logger.error("[TestsListTab] ignore_assertion_field got no usable path: #{inspect(path)}")
+        send(self(), {:tests_list_tab_notify, :error, "No field to ignore"})
+        {:noreply, socket}
+
+      true ->
+        apply_ignore_fields(socket, test, assertion_id, paths, current_user, tenant_id)
+    end
+  end
+
+  # The tenant-wide twin of "ignore_assertion_field": the same paths, written to
+  # the tenant so every test stops comparing them, rather than to this one
+  # assertion.
+  #
+  # The button is hidden from non-admins, but that is only a hint — the real
+  # gate is Tenant's `action_type(:update)` policy, which requires tenant_admin
+  # membership and runs because the write passes `actor: current_user`.
+  def handle_event(
+        "globally_ignore_assertion_field",
+        %{"path" => path},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+    paths = IgnoreFields.parse(path)
+
+    if paths == [] do
+      Logger.error(
+        "[TestsListTab] globally_ignore_assertion_field got no usable path: #{inspect(path)}"
+      )
+
+      send(self(), {:tests_list_tab_notify, :error, "No field to ignore"})
+      {:noreply, socket}
+    else
+      apply_global_ignore_fields(socket, paths, current_user, tenant_id)
+    end
+  end
+
   def handle_event("check_staleness", %{"test-id" => test_id}, socket) do
     if staleness_blocked?("check_staleness (test_id=#{test_id})") do
       send(self(), {:tests_list_tab_notify, :error, "Test staleness checks are not available"})
@@ -1596,12 +1812,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   def handle_event("view_diff", %{"candidate-id" => candidate_id, "test-id" => test_id}, socket) do
     # A single review is a queue of one, so both paths share the same code.
-    {:noreply,
-     socket
-     |> assign(:review_queue, [%{test_id: test_id, candidate_id: candidate_id}])
-     |> assign(:review_index, 0)
-     |> assign(:review_complete, false)
-     |> open_current_review()}
+    {:noreply, begin_review(socket, [%{test_id: test_id, candidate_id: candidate_id}])}
   rescue
     error ->
       Logger.error("Failed to load diff data: #{inspect(error)}")
@@ -1611,12 +1822,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   def handle_event("close_diff_modal", _, socket) do
     # Refresh so changes made in the modal are visible. Closing part-way through
-    # a queue (Close, Escape, backdrop) means earlier items were resolved too, so
-    # refreshing only the open row would leave those rows showing stale badges —
-    # reload the list instead.
+    # a queue (Close, Escape, backdrop) after items were resolved — the queue
+    # shrank — or after navigating means earlier rows may show stale badges, so
+    # the whole list is reloaded rather than just the open row.
     socket =
       cond do
-        socket.assigns.review_index > 0 ->
+        socket.assigns.review_index > 0 or
+            length(socket.assigns.review_queue) < socket.assigns.review_started_count ->
           refresh_after_review(socket)
 
         socket.assigns.diff_test && socket.assigns.view_mode == :labels ->
@@ -1633,6 +1845,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       socket
       |> assign(:review_queue, [])
       |> assign(:review_index, 0)
+      |> assign(:review_started_count, 0)
       |> assign(:review_complete, false)
       |> close_diff_assigns()
 
@@ -1710,6 +1923,27 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # Take the drift finding's representative response into the mock.
+  #
+  # Deliberately NOT `apply_update`: that is the Accept path for an
+  # identity-matched candidate, and a drift sample is by construction a
+  # request whose identity did not match (see `drift_sample_view/5`). This is
+  # an explicit human override, so it is its own event, logs the reason it
+  # overrode, and settles the finding itself — a drift finding has no
+  # per-section state for `refresh_diff_modal/2` to go quiet on.
+  def handle_event(
+        "apply_drift_sample",
+        %{"candidate-id" => candidate_id, "test-id" => test_id},
+        socket
+      ) do
+    if staleness_blocked?("apply_drift_sample (candidate_id=#{candidate_id})") do
+      send(self(), {:tests_list_tab_notify, :error, "Test staleness updates are not available"})
+      {:noreply, socket}
+    else
+      do_apply_drift_sample(socket, candidate_id, test_id)
+    end
+  end
+
   def handle_event(
         "dismiss_update",
         %{"candidate-id" => candidate_id, "test-id" => test_id},
@@ -1734,11 +1968,19 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                actor: current_user,
                tenant: tenant_id
              ) do
-          {:ok, _dismissed_candidate} ->
+          {:ok, dismissed_candidate} ->
             update_test_update_available_flag(test_id, current_user, tenant_id)
             send(self(), {:tests_list_tab_notify, :success, "Update dismissed"})
 
-            {:noreply, socket |> drop_from_updates_scope(test_id) |> advance_review()}
+            # Stay on the dismissed candidate so its banner is visible — the
+            # queue only moves when the user presses Next or Previous. The
+            # candidate does give up its queue slot, so the remaining count
+            # drops right away.
+            {:noreply,
+             socket
+             |> drop_from_updates_scope(test_id)
+             |> prune_from_queue(candidate_id)
+             |> assign(:diff_candidate, dismissed_candidate)}
 
           {:error, error} ->
             Logger.error("Failed to dismiss update: #{inspect(error)}")
@@ -2174,6 +2416,30 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # "Allow 200 and 201": the operator's answer that both outcomes are the same
+  # thing for this mock. It writes the existing `allowed_status_codes` rule,
+  # whose meaning is unchanged - what changes is that the differ now treats an
+  # allowed pair as comparable, so those exchanges start contributing body and
+  # header candidates again. The mock keeps serving the status it records.
+  def handle_event(
+        "allow_status_codes",
+        %{"test-id" => test_id, "status-codes" => codes_param},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    case parse_status_codes(codes_param) do
+      [] ->
+        Logger.error("[TestsListTab] allow_status_codes got no usable codes: #{codes_param}")
+        send(self(), {:tests_list_tab_notify, :error, "Failed to allow those status codes"})
+        {:noreply, socket}
+
+      codes ->
+        allow_status_codes_for_test(socket, test_id, codes, current_user, tenant_id)
+    end
+  end
+
   def handle_event("ignore_status_code_diff", %{"test-id" => test_id}, socket) do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
@@ -2558,6 +2824,54 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # Private functions
 
   # True (after logging) when the licensed :test_staleness feature is off.
+  defp parse_status_codes(codes_param) do
+    codes_param
+    |> to_string()
+    |> String.split(",", trim: true)
+    |> Enum.flat_map(fn part ->
+      case Integer.parse(String.trim(part)) do
+        {code, ""} when code >= 100 and code < 600 -> [code]
+        _ -> []
+      end
+    end)
+    |> Enum.uniq()
+  end
+
+  defp allow_status_codes_for_test(socket, test_id, codes, current_user, tenant_id) do
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+    test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+
+    updated_rules =
+      IgnoreRuleMatcher.add_ignore_rule(test, "status_code", %{
+        "set_allowed_status_codes" => codes
+      })
+
+    case Test.update(test, %{ignored_diff_patterns: updated_rules},
+           actor: current_user,
+           tenant: tenant_id
+         ) do
+      {:ok, updated_test} ->
+        send(
+          self(),
+          {:tests_list_tab_notify, :success,
+           "#{Enum.join(codes, " and ")} are now treated as the same outcome for this mock"}
+        )
+
+        {:noreply, after_rule_change(socket, updated_test)}
+
+      {:error, error} ->
+        Logger.error("Failed to allow status codes #{inspect(codes)}: #{inspect(error)}")
+        send(self(), {:tests_list_tab_notify, :error, "Failed to allow those status codes"})
+        {:noreply, socket}
+    end
+  rescue
+    e ->
+      Logger.error("Exception in allow_status_codes: #{inspect(e)}")
+      send(self(), {:tests_list_tab_notify, :error, "An error occurred while allowing statuses"})
+      {:noreply, socket}
+  end
+
   # Predicate form so the staleness handlers keep their deny branch first
   # without a negated if-else condition.
   defp staleness_blocked?(context) do
@@ -3712,6 +4026,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                 phx-click="toggle_labels_node"
                 phx-target={@myself}
                 phx-value-path={group.path}
+                data-tree-node="group"
                 aria-label={"Expand group: #{group.key}: #{group.value}"}
                 class={[
                   "flex-1 flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
@@ -3899,6 +4214,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               phx-target={@myself}
               phx-value-path={test_path}
               phx-value-test-id={test.id}
+              data-tree-node="leaf"
               aria-label={"Expand test: #{test.name}"}
             >
               <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">
@@ -4177,16 +4493,25 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 space-y-2">
               <%= for candidate <- pending do %>
                 <div class="flex items-center justify-between text-sm">
-                  <span class="text-gray-600 dark:text-gray-400">
-                    <% changes =
-                      [
-                        if(has_diff_changes?(candidate.response_diff), do: "Body"),
-                        if(candidate.headers_diff != %{}, do: "Headers"),
-                        if(candidate.status_code_changed, do: "Status")
-                      ]
-                      |> Enum.reject(&is_nil/1)
-                      |> Enum.join(", ") %> Changes: {changes}
-                  </span>
+                  <%= if drift_finding?(candidate) do %>
+                    <span
+                      id={"drift-finding-#{candidate.id}"}
+                      class="text-gray-600 dark:text-gray-400"
+                    >
+                      {drift_row_label(candidate.diff_summary)}
+                    </span>
+                  <% else %>
+                    <span class="text-gray-600 dark:text-gray-400">
+                      <% changes =
+                        [
+                          if(has_diff_changes?(candidate.response_diff), do: "Body"),
+                          if(candidate.headers_diff != %{}, do: "Headers"),
+                          if(candidate.status_code_changed, do: "Status")
+                        ]
+                        |> Enum.reject(&is_nil/1)
+                        |> Enum.join(", ") %> Changes: {changes}
+                    </span>
+                  <% end %>
                   <button
                     type="button"
                     phx-click="view_diff"
@@ -4394,15 +4719,39 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   Falls back to the stored diff when the exchange has aged out of retention.
   """
-  def build_diff_view(candidate, test, actor, tenant_id) do
-    alias ReactiveProxy.Testing.ResponseDiffer
+  def build_diff_view(candidate, test, actor, tenant_id, tenant \\ nil)
+
+  def build_diff_view(%{diff_summary: %{"comparison" => "body_drift"}} = candidate, test, _, _, _) do
+    # A drift finding is evidence over a window of samples, not a diff against
+    # one exchange - re-diffing its representative exchange would invent a
+    # single-exchange "update" the finding deliberately is not. Everything the
+    # modal shows lives in diff_summary; the empty view below keeps the regular
+    # sections silent.
+    %{
+      status_code_changed: false,
+      status_code_old: test.status_code,
+      status_code_new: nil,
+      response_diff: nil,
+      headers_diff: %{},
+      diff_summary: candidate.diff_summary,
+      skipped_comparison: nil
+    }
+  end
+
+  def build_diff_view(candidate, test, actor, tenant_id, tenant) do
+    alias ReactiveProxy.Testing.{IgnoreRuleMatcher, ResponseDiffer}
+
+    # The same merged rules the checker and the sweeper use, so all three agree
+    # on what was compared - notably whether the statuses are close enough for
+    # the body and headers to mean anything.
+    rules = IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
 
     case Ash.get(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
            actor: actor,
            tenant: tenant_id
          ) do
       {:ok, exchange} ->
-        ResponseDiffer.generate_diff(test, exchange)
+        ResponseDiffer.generate_diff(test, exchange, rules)
 
       {:error, reason} ->
         Logger.warning(
@@ -4416,7 +4765,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           status_code_new: nil,
           response_diff: candidate.response_diff,
           headers_diff: candidate.headers_diff || %{},
-          diff_summary: candidate.diff_summary || %{}
+          diff_summary: candidate.diff_summary || %{},
+          skipped_comparison: nil
         }
     end
   end
@@ -4468,19 +4818,25 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
     socket
     |> assign(:diff_test, test)
-    |> assign(:diff_view, build_diff_view(candidate, test, current_user, tenant_id))
+    |> assign(
+      :diff_view,
+      build_diff_view(candidate, test, current_user, tenant_id, socket.assigns[:diff_tenant])
+    )
     |> assign(:diff_accepted?, socket.assigns.diff_accepted? or accepted?)
     |> recompute_ignored_headers()
-    |> maybe_complete_review()
+    |> maybe_resolve_candidate()
   end
 
-  # Rule toggles do not change the diff, only whether the rules cover it — so
-  # the section states re-derive on render and only resolution needs a nudge.
+  # A rule change can alter what was *compared*, not just what is covered:
+  # allowing two status codes reopens the body and headers that were held back
+  # while the statuses were an open question. So the diff is rebuilt rather
+  # than merely re-rendered.
   defp after_rule_change(socket, updated_test) do
     socket
     |> assign(:diff_test, updated_test)
+    |> rebuild_diff_view()
     |> recompute_ignored_headers()
-    |> maybe_complete_review()
+    |> maybe_resolve_candidate()
   end
 
   # Same, for a rule saved on the tenant rather than the test — coverage is
@@ -4489,8 +4845,32 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp after_tenant_rule_change(socket, updated_tenant) do
     socket
     |> assign(:diff_tenant, updated_tenant)
+    |> rebuild_diff_view()
     |> recompute_ignored_headers()
-    |> maybe_complete_review()
+    |> maybe_resolve_candidate()
+  end
+
+  # The in-row ignore controls share these handlers, so the modal assigns are
+  # not always present.
+  defp rebuild_diff_view(socket) do
+    candidate = socket.assigns[:diff_candidate]
+    test = socket.assigns[:diff_test]
+
+    if candidate && test do
+      assign(
+        socket,
+        :diff_view,
+        build_diff_view(
+          candidate,
+          test,
+          socket.assigns.current_user,
+          socket.assigns.tenant_id,
+          socket.assigns[:diff_tenant]
+        )
+      )
+    else
+      socket
+    end
   end
 
   # -- Review queue --
@@ -4526,107 +4906,185 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   @doc false
-  def review_position(%{review_queue: queue, review_index: index}) when length(queue) > 1 do
-    "#{index + 1} of #{length(queue)}"
+  # The header's position label. Only review sessions that STARTED with more
+  # than one item get a header at all — and they keep it for the whole
+  # session, even once the queue shrinks below two. While the displayed
+  # candidate still holds its queue slot the label reads "N of M"; resolving
+  # removes it from the queue, so the label switches to what is left:
+  # "K remaining".
+  def review_position(%{review_started_count: started} = assigns) when started > 1 do
+    queue = assigns.review_queue
+
+    if candidate_resolved?(assigns.diff_candidate) do
+      "#{length(queue)} remaining"
+    else
+      "#{assigns.review_index + 1} of #{length(queue)}"
+    end
   end
 
   def review_position(_assigns), do: nil
 
-  # Opens the candidate at the current index. A candidate the rules already
-  # cover resolves as it opens and the queue steps straight past it, so a rule
-  # added after detection never costs a review step.
-  defp open_current_review(socket) do
-    case Enum.at(socket.assigns.review_queue, socket.assigns.review_index) do
+  @doc false
+  # Whether Next has anywhere to go: another queued item ahead, or — once the
+  # displayed candidate is resolved and nothing remains anywhere — the
+  # "All updates handled" panel. A resolved candidate with pending items only
+  # BEHIND it dead-ends Next (Previous is the way back); the panel must never
+  # claim everything is handled while something is not. Client-side hint
+  # only: `advance_review/1` carries the matching server-side guard.
+  def review_next_enabled?(%{review_queue: queue, review_index: index} = assigns) do
+    if candidate_resolved?(assigns.diff_candidate) do
+      index < length(queue) or queue == []
+    else
+      index < length(queue) - 1
+    end
+  end
+
+  # The queue holds only still-pending items; a candidate leaves it the
+  # moment it resolves (see `prune_from_queue/2`), while the resolved
+  # candidate keeps the screen. `review_index` is therefore either the
+  # displayed pending candidate's own slot, or — once it resolved and left —
+  # the gap it left behind: Next reads the slot AT the index, Previous the
+  # one before it.
+
+  # Opens the first still-pending entry at or after `slot`, pruning entries
+  # that cannot or need not be shown as it walks: ones removed or resolved in
+  # another tab, and ones the rules already cover — those resolve as they
+  # open, so a rule added after detection never costs a review step. Returns
+  # {:none, socket} when nothing at or after `slot` opens; the prunes made
+  # along the way survive either way.
+  defp open_ahead(socket, slot) do
+    case Enum.at(socket.assigns.review_queue, slot) do
       nil ->
-        finish_review(socket)
+        {:none, socket}
 
       %{test_id: test_id, candidate_id: candidate_id} ->
         case open_diff(socket, test_id, candidate_id) do
-          # Queued ids are captured up front, so by the time we reach one it may
-          # have been resolved in another tab or removed by cleanup. Skip it
-          # rather than letting Ash.get! take the LiveView down mid-review.
+          # Queued ids are captured up front, so by the time we reach one it
+          # may have been removed by cleanup. Prune it rather than letting
+          # Ash.get! take the LiveView down mid-review.
           :gone ->
-            advance_review(socket)
+            open_ahead(prune_from_queue(socket, candidate_id), slot)
 
-          socket ->
-            if candidate_resolved?(socket.assigns.diff_candidate) do
-              advance_review(socket)
+          opened ->
+            if candidate_resolved?(opened.assigns.diff_candidate) do
+              # Pruning shifts the next entry down into this same slot.
+              open_ahead(prune_from_queue(opened, candidate_id), slot)
             else
-              socket
+              {:ok, assign(opened, :review_index, slot)}
             end
         end
     end
   end
 
-  # Previous navigates without skipping: a candidate resolved earlier in the
-  # session is shown in its resolved state rather than silently jumped over.
-  defp rewind_review(socket) do
-    rewind_review(socket, socket.assigns.review_index - 1)
-  end
+  # The backward twin of `open_ahead/2`. Resolved items are never navigated
+  # back to — they left the queue — so Previous lands on the nearest item
+  # that is still pending. Pruning an entry BEHIND the current slot shifts
+  # the slot itself down, hence the index adjustment.
+  defp open_behind(socket, slot) when slot < 0, do: {:none, socket}
 
-  # A negative index would count from the END of the queue in `Enum.at/2`, so it
-  # has to stop here — the disabled attribute on the button is only a
-  # client-side hint.
-  defp rewind_review(socket, index) when index < 0, do: socket
-
-  defp rewind_review(socket, index) do
-    case Enum.at(socket.assigns.review_queue, index) do
+  defp open_behind(socket, slot) do
+    case Enum.at(socket.assigns.review_queue, slot) do
       nil ->
-        socket
+        {:none, socket}
 
       %{test_id: test_id, candidate_id: candidate_id} ->
         case open_diff(socket, test_id, candidate_id) do
-          # Gone from under us: keep stepping back rather than stranding the
-          # user on a candidate that can no longer be rendered.
           :gone ->
-            rewind_review(socket, index - 1)
+            open_behind(prune_behind(socket, candidate_id), slot - 1)
 
-          # The index only moves once the candidate actually opened.
           opened ->
-            assign(opened, :review_index, index)
+            if candidate_resolved?(opened.assigns.diff_candidate) do
+              open_behind(prune_behind(opened, candidate_id), slot - 1)
+            else
+              {:ok, assign(opened, :review_index, slot)}
+            end
         end
     end
   end
 
-  defp advance_review(socket) do
+  defp prune_behind(socket, candidate_id) do
     socket
-    |> assign(:review_index, socket.assigns.review_index + 1)
-    |> open_current_review()
+    |> prune_from_queue(candidate_id)
+    |> assign(:review_index, socket.assigns.review_index - 1)
   end
 
-  # Resolving a queued candidate steps to the next one; resolving the LAST one
-  # ends the review on the "everything handled" panel rather than closing the
-  # modal out from under the click. Only fires on the transition, so stepping
-  # back onto an already-resolved candidate stays put.
-  defp maybe_complete_review(socket) do
-    was_resolved? = candidate_resolved?(socket.assigns.diff_candidate)
-    socket = maybe_resolve_candidate(socket)
+  # A resolving candidate keeps the screen but gives up its queue slot, so
+  # the position label reflects the removal immediately. Rejecting by id
+  # makes the resolution-time and walk-time prunes idempotent.
+  defp prune_from_queue(socket, candidate_id) do
+    cid = to_string(candidate_id)
 
-    cond do
-      was_resolved? or not candidate_resolved?(socket.assigns.diff_candidate) ->
-        socket
+    assign(
+      socket,
+      :review_queue,
+      Enum.reject(socket.assigns.review_queue, &(&1.candidate_id == cid))
+    )
+  end
 
-      last_review_item?(socket) ->
-        finish_review(socket)
+  # Next opens the nearest still-queued item ahead, pruning out-of-band
+  # resolutions on the way past. With nothing left ahead the review stays
+  # put — except when the user is looking at a resolved candidate and the
+  # queue is completely empty, where Next ends the review on the "All
+  # updates handled" panel. That panel is only ever reached HERE, by the
+  # user's own click — never automatically on resolution. This is also the
+  # server-side guard behind the Next button's disabled hint.
+  defp advance_review(socket) do
+    current = socket.assigns.diff_candidate
+    current_test = socket.assigns.diff_test
 
-      queued_review?(socket) ->
-        advance_review(socket)
+    slot =
+      if candidate_resolved?(current),
+        do: socket.assigns.review_index,
+        else: socket.assigns.review_index + 1
 
-      true ->
-        socket
+    case open_ahead(socket, slot) do
+      {:ok, opened} ->
+        opened
+
+      {:none, walked} ->
+        if candidate_resolved?(current) and walked.assigns.review_queue == [] do
+          finish_review(walked)
+        else
+          reshow_current(walked, current, current_test)
+        end
     end
   end
 
-  defp queued_review?(socket), do: length(socket.assigns.review_queue) > 1
+  defp rewind_review(socket) do
+    current = socket.assigns.diff_candidate
+    current_test = socket.assigns.diff_test
 
-  # Only a real queue ends on the completion panel. A single review keeps its
-  # sections on screen after resolving, so an ignore rule set by mistake can be
-  # toggled straight back off.
-  defp last_review_item?(socket) do
-    length(socket.assigns.review_queue) > 1 and
-      socket.assigns.review_index == length(socket.assigns.review_queue) - 1
+    case open_behind(socket, socket.assigns.review_index - 1) do
+      {:ok, opened} -> opened
+      {:none, walked} -> reshow_current(walked, current, current_test)
+    end
   end
 
+  # A stay-put walk may have opened (and pruned) entries while looking for
+  # somewhere to go, clobbering the diff assigns — put the candidate the
+  # user was looking at back on screen. The review index is untouched:
+  # forward walks only prune at or after it, and backward walks adjusted it
+  # per prune already.
+  defp reshow_current(walked, current, current_test) do
+    cond do
+      is_nil(current) ->
+        walked
+
+      walked.assigns.diff_candidate && walked.assigns.diff_candidate.id == current.id ->
+        walked
+
+      true ->
+        case open_diff(walked, to_string(current_test.id), to_string(current.id)) do
+          :gone -> walked
+          opened -> opened
+        end
+    end
+  end
+
+  # The end-of-review panel. Only ever user-driven: `advance_review/1` calls
+  # this when the user presses Next while looking at a resolved candidate
+  # and nothing at all remains in the queue — never as a side effect of
+  # resolving, so the user always sees the resolved banner first.
   defp finish_review(socket) do
     socket
     |> assign(:review_queue, [])
@@ -4656,17 +5114,102 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  defp do_apply_drift_sample(socket, candidate_id, test_id) do
+    alias ReactiveProxy.Testing.ResponseDiffer
+    alias ReactiveProxy.Testing.TestUpdateCandidate
+
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    with {:ok, candidate} <-
+           Ash.get(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id),
+         {:ok, exchange} <-
+           Ash.get(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
+             actor: current_user,
+             tenant: tenant_id
+           ),
+         {:ok, test} <- Ash.get(Test, test_id, actor: current_user, tenant: tenant_id),
+         # The recorded body may live on disk; reading the column directly
+         # would write nil and leave the mock serving nothing.
+         body when is_binary(body) <- ResponseDiffer.response_body(exchange),
+         {:ok, updated_test} <- write_drift_sample(test, exchange, body, current_user, tenant_id),
+         {:ok, settled} <-
+           TestUpdateCandidate.apply_update(candidate, tenant: tenant_id, actor: current_user) do
+      Logger.info(
+        "[TestsListTab] Mock #{test_id} updated from drift sample #{exchange.id} " <>
+          "(identity mismatch: #{Map.get(candidate.diff_summary || %{}, "representative_reason")})"
+      )
+
+      send(self(), {:tests_list_tab_notify, :success, "Mock updated from the sampled response"})
+
+      # Same bookkeeping the dismiss path does: settling the candidate is not
+      # enough on its own — `update_available` drives the row's Update chip and
+      # the "Review N updates" badge, and the queue/scope still hold this test.
+      # Without this the finding is gone but the badge keeps offering it, and
+      # pressing Review answers "No updates to review".
+      update_test_update_available_flag(test_id, current_user, tenant_id)
+
+      {:noreply,
+       socket
+       |> drop_from_updates_scope(test_id)
+       |> prune_from_queue(candidate_id)
+       |> assign(:diff_candidate, settled)
+       |> assign(:diff_test, updated_test)
+       |> assign(:drift_sample, nil)}
+    else
+      nil ->
+        Logger.error("[TestsListTab] Drift sample for candidate #{candidate_id} has no body")
+
+        send(
+          self(),
+          {:tests_list_tab_notify, :error, "That response body is no longer available"}
+        )
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("[TestsListTab] Failed to apply drift sample: #{inspect(error)}")
+        send(self(), {:tests_list_tab_notify, :error, "Failed to update the mock"})
+        {:noreply, socket}
+    end
+  end
+
+  # Body, status and content type only. Response HEADERS are deliberately left
+  # alone: a drift sample answers a different request, so its date /
+  # request-id / cache headers describe that request, not this mock.
+  # `Testing.Test` re-spills an over-threshold body to its own file, so the
+  # nil-ing here only takes effect for a body that stays inline.
+  defp write_drift_sample(test, exchange, body, current_user, tenant_id) do
+    Test.update(
+      test,
+      %{
+        status_code: exchange.status_code,
+        response_text_body: body,
+        response_binary_body: nil,
+        response_body_file_path: nil,
+        response_body_size: byte_size(body),
+        response_content_type: exchange.response_content_type,
+        last_updated_from_exchange_id: exchange.id
+      },
+      actor: current_user,
+      tenant: tenant_id
+    )
+  end
+
   defp show_diff(socket, candidate, test, current_user, tenant_id) do
+    tenant = load_diff_tenant(tenant_id)
+
     socket
     |> assign(:show_diff_modal, true)
     |> assign(:diff_candidate, candidate)
     |> assign(:diff_test, test)
-    |> assign(:diff_tenant, load_diff_tenant(tenant_id))
-    |> assign(:diff_view, build_diff_view(candidate, test, current_user, tenant_id))
+    |> assign(:diff_tenant, tenant)
+    |> assign(:diff_view, build_diff_view(candidate, test, current_user, tenant_id, tenant))
+    |> assign(:drift_sample, drift_sample_view(candidate, test, current_user, tenant_id, tenant))
     |> assign(:diff_accepted?, false)
     |> assign(:skipped_headers, MapSet.new())
     |> recompute_ignored_headers()
-    |> maybe_complete_review()
+    |> maybe_resolve_candidate()
   end
 
   defp candidate_resolved?(nil), do: false
@@ -4679,6 +5222,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:diff_test, nil)
     |> assign(:diff_tenant, nil)
     |> assign(:diff_view, nil)
+    |> assign(:drift_sample, nil)
     |> assign(:diff_accepted?, false)
     |> assign(:skipped_headers, MapSet.new())
   end
@@ -4707,7 +5251,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     assign(
       socket,
       :assertion_states,
-      reevaluate_failed_assertions(socket.assigns.selected_execution)
+      reevaluate_failed_assertions(
+        socket.assigns.selected_execution,
+        socket.assigns[:assertion_ignore_globals] || []
+      )
     )
   end
 
@@ -4743,9 +5290,16 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # the failure-side equivalent of re-deriving the diff sections against the
   # current test. Types whose observed value cannot be reconstructed from the
   # execution record stay `:unknown` and fall back to the accepted marker.
-  def reevaluate_failed_assertions(nil), do: %{}
+  #
+  # `globals` are the tenant-wide ignore paths. They change what an assertion
+  # compares without touching the test, so the re-check has to see them or a
+  # "globally ignore" click would leave the row saying "still fails" against a
+  # rule that is no longer in force.
+  def reevaluate_failed_assertions(execution, globals \\ [])
 
-  def reevaluate_failed_assertions(execution) do
+  def reevaluate_failed_assertions(nil, _globals), do: %{}
+
+  def reevaluate_failed_assertions(execution, globals) do
     case execution_test(execution) do
       nil ->
         %{}
@@ -4759,7 +5313,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           actual = item["actual"] || item[:actual]
 
           if id do
-            Map.put(acc, id, assertion_state(test.assertions, id, actual))
+            Map.put(acc, id, assertion_state(test.assertions, id, actual, globals))
           else
             acc
           end
@@ -4767,8 +5321,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
-  defp assertion_state(assertions, id, actual) do
+  defp assertion_state(assertions, id, actual, globals) do
     with config when is_map(config) <- find_assertion_config(assertions, id),
+         config = IgnoreFields.apply_global(config, globals),
          {:ok, request, response} <- synthetic_exchange(config, actual) do
       case Evaluator.evaluate_single_assertion(config, request, response) do
         {:ok, _details} -> :passing
@@ -4886,13 +5441,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   def assertion_result_list(nil), do: []
   def assertion_result_list(results) when is_list(results), do: results
 
-  def assertion_result_list(results) when is_map(results) do
-    cond do
-      is_list(results["assertions"]) -> results["assertions"]
-      is_list(results[:assertions]) -> results[:assertions]
-      true -> []
-    end
-  end
+  # Includes assertions nested in groups: this list drives re-evaluation and
+  # "Accept all values", so a grouped failure that is missing here is one the
+  # modal can neither re-check nor settle.
+  def assertion_result_list(results) when is_map(results),
+    do: AssertionHelpers.flatten_assertion_results(results)
 
   def assertion_result_list(_results), do: []
 
@@ -4943,6 +5496,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               :resolved_assertions,
               Map.get(socket.assigns.failure_resolved_by_test, test_id, MapSet.new())
             )
+            |> load_assertion_ignore_globals()
             |> put_assertion_states()
             |> assign(:execution_from_exchange, false)
 
@@ -5042,11 +5596,38 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       send(self(), {:tests_list_tab_notify, :info, "No updates to review"})
       socket
     else
+      begin_review(socket, items)
+    end
+  end
+
+  # Opens the first reviewable candidate of `items`. The opening walk prunes
+  # entries that resolve or vanish as they open (rules covered them, or
+  # another tab got there first), so the initial count only counts things the
+  # user will actually review — `review_started_count` is captured AFTER the
+  # prune and gates the nav header for the whole session. When nothing at all
+  # is left to show the modal never opens, but the walk may have stamped
+  # candidates resolved, so the list is reloaded rather than left advertising
+  # updates that no longer exist.
+  defp begin_review(socket, items) do
+    socket =
       socket
       |> assign(:review_queue, items)
       |> assign(:review_index, 0)
       |> assign(:review_complete, false)
-      |> open_current_review()
+
+    case open_ahead(socket, 0) do
+      {:ok, opened} ->
+        assign(opened, :review_started_count, length(opened.assigns.review_queue))
+
+      {:none, walked} ->
+        send(self(), {:tests_list_tab_notify, :info, "No updates to review"})
+
+        walked
+        |> assign(:review_queue, [])
+        |> assign(:review_index, 0)
+        |> assign(:review_started_count, 0)
+        |> close_diff_assigns()
+        |> refresh_after_review()
     end
   end
 
@@ -5162,12 +5743,30 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # Stamps the candidate applied/dismissed once every section is accepted or
+  # covered by ignore rules — but never navigates: the resolved candidate
+  # stays on screen with its applied/dismissed banner (though it gives up its
+  # queue slot), and the queue only moves when the user presses Next or
+  # Previous. (The one exception is OPENING a queue position: `open_ahead/2`
+  # steps past a candidate that is already resolved as it opens, so a rule
+  # added after detection never costs a review step.)
   defp maybe_resolve_candidate(%{assigns: %{diff_candidate: nil}} = socket), do: socket
   defp maybe_resolve_candidate(%{assigns: %{diff_view: nil}} = socket), do: socket
 
   defp maybe_resolve_candidate(socket) do
     candidate = socket.assigns.diff_candidate
 
+    if drift_finding?(candidate) do
+      # A finding's view has no live sections, so section states would read
+      # "resolved" the moment it opens. Findings only close via an explicit
+      # Dismiss here or the sweeper once every reported path is covered.
+      socket
+    else
+      do_maybe_resolve_candidate(socket, candidate)
+    end
+  end
+
+  defp do_maybe_resolve_candidate(socket, candidate) do
     states =
       diff_section_states(
         socket.assigns.diff_view,
@@ -5218,13 +5817,231 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             else: "Nothing left to review - every change is covered by ignore rules"
 
         send(self(), {:tests_list_tab_notify, :success, message})
-        assign(socket, :diff_candidate, resolved)
+
+        # Resolved means out of the queue — the count drops immediately,
+        # while the candidate itself stays on screen with its banner.
+        socket
+        |> prune_from_queue(resolved.id)
+        |> assign(:diff_candidate, resolved)
 
       {:error, error} ->
         Logger.error("Failed to resolve update candidate #{candidate.id}: #{inspect(error)}")
         send(self(), {:tests_list_tab_notify, :error, "Failed to resolve the update"})
         socket
     end
+  end
+
+  @doc """
+  The evidence line under a status finding.
+
+  Counts come off the candidate, where the staleness run recorded them over the
+  whole window; the modal must not recount from the sample it happens to hold.
+  Returns nil for anything that is not a status finding.
+  """
+  def status_evidence(candidate, diff_view) do
+    summary = (candidate && candidate.diff_summary) || %{}
+    observed = Map.get(summary, "observed") || %{}
+    examined = Map.get(summary, "examined")
+    window = Map.get(summary, "window_hours")
+    new_status = diff_view[:status_code_new]
+
+    count = Map.get(observed, to_string(new_status))
+
+    if Map.get(summary, "comparison") == "status_only" and is_integer(count) and
+         is_integer(examined) and examined > 0 do
+      "In the last #{window}h, #{count} of #{examined} matching exchanges returned " <>
+        "#{new_status}.#{other_observed_statuses(observed, summary, new_status)}"
+    end
+  end
+
+  defp other_observed_statuses(observed, summary, new_status) do
+    recorded = Map.get(summary, "recorded_status")
+
+    others =
+      observed
+      |> Enum.reject(fn {code, _n} -> code in [to_string(new_status), to_string(recorded)] end)
+      |> Enum.sort_by(fn {_code, n} -> n end, :desc)
+      |> Enum.map_join(", ", fn {code, n} -> "#{code} x#{n}" end)
+
+    if others == "", do: "", else: " Also seen: #{others}."
+  end
+
+  @doc false
+  # A body-drift finding: evidence that the endpoint's response shape has
+  # moved, never an adoptable update. The row, the modal and the footer all
+  # branch on this.
+  def drift_finding?(%{diff_summary: %{"comparison" => "body_drift"}}), do: true
+  def drift_finding?(_), do: false
+
+  @doc """
+  The representative sample behind a drift finding, as a real body diff
+  against the mock.
+
+  Read-only evidence, deliberately kept out of `build_diff_view/5`: feeding it
+  there would light up the regular accept sections, and a drift finding is not
+  an adoptable candidate. Its samples are, by construction, requests whose
+  identity did NOT match this mock — `SimilarityMatcher`'s drift pool is
+  template-only siblings plus relevance-gate failures — so taking one is an
+  explicit human override, not an Accept. The reason is shown next to the
+  button so the override is informed.
+
+  Returns nil for anything that is not a drift finding.
+  """
+  def drift_sample_view(candidate, test, actor, tenant_id, tenant \\ nil)
+
+  def drift_sample_view(candidate, test, actor, tenant_id, tenant) do
+    if drift_finding?(candidate) do
+      build_drift_sample_view(candidate, test, actor, tenant_id, tenant)
+    end
+  end
+
+  defp build_drift_sample_view(candidate, test, actor, tenant_id, tenant) do
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
+    alias ReactiveProxy.Testing.ResponseDiffer
+
+    reason = Map.get(candidate.diff_summary || %{}, "representative_reason")
+
+    case Ash.get(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
+           actor: actor,
+           tenant: tenant_id
+         ) do
+      {:ok, exchange} ->
+        rules = IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
+        view = ResponseDiffer.generate_diff(test, exchange, rules)
+
+        %{
+          gone?: false,
+          reason: reason,
+          exchange_id: exchange.id,
+          status_code: exchange.status_code,
+          response_diff: view.response_diff,
+          body_available?: is_binary(ResponseDiffer.response_body(exchange))
+        }
+
+      {:error, error} ->
+        Logger.warning(
+          "[TestsListTab] Drift sample exchange #{candidate.exchange_id} unavailable: " <>
+            "#{inspect(error)}"
+        )
+
+        %{
+          gone?: true,
+          reason: reason,
+          exchange_id: candidate.exchange_id,
+          status_code: nil,
+          response_diff: nil,
+          body_available?: false
+        }
+    end
+  end
+
+  @doc false
+  # Plain-English rendering of the relevance-gate reason recorded on the
+  # finding. These are the `SimilarityMatcher` drift-pool reasons.
+  def drift_reason_label("template_only"),
+    do: "a different URL matching the same endpoint template"
+
+  def drift_reason_label("conditions"),
+    do: "a request that does not satisfy this mock's match conditions"
+
+  def drift_reason_label("query_values"), do: "a request with different query parameter values"
+  def drift_reason_label("body"), do: "a request with a different request body"
+
+  def drift_reason_label("unknown_body"),
+    do: "a request whose body could not be read for comparison"
+
+  def drift_reason_label(_), do: "a request that did not match this mock's identity"
+
+  @doc false
+  # Added/removed paths off a drift summary, most frequent first, as
+  # `{path, count}` tuples. Counts were taken over the sampled bodies by the
+  # staleness run; the UI never recounts.
+  def drift_paths(summary, key) when key in ["paths_added", "paths_removed"] do
+    (Map.get(summary || %{}, key) || %{})
+    |> Enum.sort_by(fn {_path, count} -> count end, :desc)
+  end
+
+  @doc false
+  # Contract 6.3: below five sampled bodies the finding must say how thin the
+  # evidence is, prominently.
+  def drift_low_sample?(summary) do
+    case Map.get(summary || %{}, "sampled") do
+      sampled when is_integer(sampled) -> sampled < 5
+      _ -> false
+    end
+  end
+
+  @doc false
+  def drift_row_label(summary) do
+    added = map_size(Map.get(summary || %{}, "paths_added") || %{})
+    removed = map_size(Map.get(summary || %{}, "paths_removed") || %{})
+    "Endpoint drift: #{added} added / #{removed} removed paths"
+  end
+
+  @doc false
+  # The pairing explanation the checker recorded when it created the
+  # candidate. Read off the candidate, not the rebuilt diff view - the live
+  # re-diff regenerates its summary and does not carry it.
+  def candidate_match(%{diff_summary: %{"match" => match}}) when is_map(match), do: match
+  def candidate_match(_), do: nil
+
+  @doc false
+  def candidate_volatile_paths(%{diff_summary: %{"volatile_paths" => paths}})
+      when is_list(paths),
+      do: paths
+
+  def candidate_volatile_paths(_), do: []
+
+  @doc false
+  def query_identity_label("equal"), do: "identical query parameters"
+  def query_identity_label("no_params"), do: "no query parameters"
+  def query_identity_label(other), do: to_string(other)
+
+  @doc false
+  def body_identity_label("exact"), do: "byte-identical request body"
+  def body_identity_label("json_equal"), do: "JSON-equal request body"
+  def body_identity_label("structural"), do: "same request body structure"
+  def body_identity_label("no_body"), do: "no request body"
+  def body_identity_label(other), do: to_string(other)
+
+  @doc false
+  # The set the "Allow" button would put in force: whatever the mock already
+  # allows, plus the recorded status and the one observed.
+  def allowed_status_codes(test, diff_view) do
+    existing =
+      get_in(test.ignored_diff_patterns || %{}, ["status_code", "allowed_status_codes"]) || []
+
+    [diff_view[:status_code_old] || test.status_code, diff_view[:status_code_new]]
+    |> Enum.concat(existing)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  @doc false
+  def allowed_status_codes_param(test, diff_view),
+    do: test |> allowed_status_codes(diff_view) |> Enum.join(",")
+
+  @doc false
+  def allowed_status_codes_label(test, diff_view) do
+    case allowed_status_codes(test, diff_view) do
+      [a, b] -> "#{a} and #{b}"
+      codes -> Enum.join(codes, ", ")
+    end
+  end
+
+  @doc false
+  # The exchange's content type, as recorded on the candidate's diff. Only the
+  # headers carry it once the body comparison has been skipped.
+  def exchange_content_type(diff_view) do
+    diff_view
+    |> Map.get(:headers_diff, %{})
+    |> Enum.find_value(fn {name, change} ->
+      if String.downcase(to_string(name)) == "content-type" do
+        Map.get(change, "new") || Map.get(change, :new) || Map.get(change, "value") ||
+          Map.get(change, :value)
+      end
+    end)
   end
 
   @doc false
@@ -5431,6 +6248,163 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   defp update_assertion_value(assertions, assertion_id, new_value),
     do: AssertionHelpers.update_assertion_value(assertions, assertion_id, new_value)
+
+  # The tenant's assertion-wide ignore paths, for the failure modal. Read from
+  # the record rather than the settings ETS cache: the cache is refreshed
+  # asynchronously, and this has to reflect a "globally ignore" click
+  # immediately.
+  defp load_assertion_ignore_globals(socket) do
+    assign(
+      socket,
+      :assertion_ignore_globals,
+      case load_diff_tenant(socket.assigns.tenant_id) do
+        nil -> []
+        tenant -> IgnoreFields.paths(tenant.assertion_ignored_field_patterns || [])
+      end
+    )
+  end
+
+  # Adds paths to the TENANT's assertion ignore list, so every test stops
+  # comparing them. The per-assertion twin is `apply_ignore_fields/6`; this one
+  # writes nothing to the test itself.
+  defp apply_global_ignore_fields(socket, paths, current_user, tenant_id) do
+    case load_diff_tenant(tenant_id) do
+      nil ->
+        Logger.error("[TestsListTab] Cannot globally ignore: tenant #{tenant_id} not loaded")
+        send(self(), {:tests_list_tab_notify, :error, "Could not load tenant"})
+        {:noreply, socket}
+
+      tenant ->
+        existing = IgnoreFields.paths(tenant.assertion_ignored_field_patterns || [])
+
+        merged =
+          (existing ++ paths)
+          |> Enum.uniq()
+          |> Enum.map(fn path -> %{"path" => path, "reason" => "Ignored from failure review"} end)
+
+        write_global_ignore_fields(socket, tenant, merged, paths, current_user, tenant_id)
+    end
+  end
+
+  defp write_global_ignore_fields(socket, tenant, merged, paths, current_user, tenant_id) do
+    result =
+      tenant
+      |> Ash.Changeset.for_update(:update_testing, %{assertion_ignored_field_patterns: merged},
+        actor: current_user
+      )
+      |> Ash.update(actor: current_user)
+
+    case result do
+      {:ok, _updated} ->
+        send(
+          self(),
+          {:tests_list_tab_notify, :success,
+           "Now ignoring #{Enum.join(paths, ", ")} in every test in this tenant"}
+        )
+
+        # The settings ETS cache feeds the serving path and refreshes on its own
+        # schedule; the modal re-reads the record so the panel is correct now.
+        {:noreply,
+         socket
+         |> touch_reviewed_test(current_user, tenant_id)
+         |> load_assertion_ignore_globals()
+         |> refresh_selected_execution_states(tenant_id)}
+
+      {:error, error} ->
+        Logger.error("[TestsListTab] Failed to write tenant ignore fields: #{inspect(error)}")
+        send(self(), {:tests_list_tab_notify, :error, "Failed to update tenant ignore rules"})
+        {:noreply, socket}
+    end
+  end
+
+  # `failing?/1` reads `last_execution_result`, which only counts executions
+  # NEWER than the test's own `updated_at` — so saving a test is what clears its
+  # failing state. The per-assertion ignore gets that for free because it writes
+  # to the test; a tenant-level rule writes to the TENANT, so without this the
+  # settled assertion kept coming back in the failure queue forever.
+  #
+  # Only the test under review is touched. The tenant rule applies to every
+  # test, but the others have not been reviewed and may be failing for entirely
+  # different reasons — they clear on their next run, when the new rule is
+  # actually applied to them.
+  defp touch_reviewed_test(socket, current_user, tenant_id) do
+    case socket.assigns.selected_execution do
+      %{test: %Test{} = test} ->
+        result =
+          test
+          |> Ash.Changeset.for_update(:update, %{}, actor: current_user, tenant: tenant_id)
+          |> Ash.Changeset.force_change_attribute(:updated_at, DateTime.utc_now())
+          |> Ash.update(actor: current_user, tenant: tenant_id)
+
+        case result do
+          {:ok, updated} ->
+            put_modal_test(socket, updated)
+
+          {:error, error} ->
+            Logger.error(
+              "[TestsListTab] Tenant ignore rule saved, but clearing the failing state " <>
+                "of test #{test.id} failed: #{inspect(error)}"
+            )
+
+            socket
+        end
+
+      _ ->
+        socket
+    end
+  end
+
+  # A tenant-level rule changes what the assertion compares without touching the
+  # test, so the re-check has to run against the test PLUS the new globals.
+  defp refresh_selected_execution_states(socket, _tenant_id) do
+    socket
+    |> assign(:failure_review_changed?, true)
+    |> put_assertion_states()
+    |> maybe_complete_failure_review()
+  end
+
+  # Writes the merged ignore_fields back onto the test.
+  #
+  # Deliberately does NOT mark the assertion resolved the way accepting a value
+  # does. Ignoring one path out of several changes what gets compared without
+  # necessarily settling anything, and `resolved_assertions` suppresses the
+  # "still fails" badge — so marking it here would leave a live failure looking
+  # handled. `put_modal_test/2` re-runs the new config against the value that
+  # was actually observed instead, and the badge reports that verdict:
+  # "passes now" when the ignore genuinely fixed it, "still fails" when a real
+  # difference is left.
+  defp apply_ignore_fields(socket, test, assertion_id, paths, current_user, tenant_id) do
+    updated_assertions =
+      AssertionHelpers.add_ignore_fields_to_assertion(test.assertions, assertion_id, paths)
+
+    if updated_assertions == test.assertions do
+      send(self(), {:tests_list_tab_notify, :error, "Assertion not found in test"})
+      {:noreply, socket}
+    else
+      case Test.update(test, %{assertions: updated_assertions},
+             tenant: tenant_id,
+             actor: current_user
+           ) do
+        {:ok, updated_test} ->
+          send(
+            self(),
+            {:tests_list_tab_notify, :success,
+             "Now ignoring #{Enum.join(paths, ", ")} on this assertion"}
+          )
+
+          {:noreply,
+           socket
+           |> put_modal_test(updated_test)
+           |> assign(:failure_review_changed?, true)
+           |> maybe_complete_failure_review()}
+
+        {:error, error} ->
+          Logger.error("[TestsListTab] Failed to add ignore_fields: #{inspect(error)}")
+          send(self(), {:tests_list_tab_notify, :error, "Failed to update assertion"})
+          {:noreply, socket}
+      end
+    end
+  end
 
   defp enrich_assertion_results(execution),
     do: AssertionHelpers.enrich_assertion_results(execution)

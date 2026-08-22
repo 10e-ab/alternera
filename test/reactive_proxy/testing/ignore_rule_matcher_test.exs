@@ -1352,4 +1352,72 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcherTest do
       assert merged["body"]["ignore_value_changes"] == true
     end
   end
+
+  describe "body_path_ignored?/2 - array path vocabularies" do
+    # Three vocabularies write into the same `ignored_field_patterns` list and
+    # all mean the same field:
+    #
+    #   * the diff modal's per-field rules  -> "data.languages.language"
+    #     (`extract_changed_fields_from_diff/1` walks the pretty-printed key
+    #     stack, so arrays contribute no segment at all)
+    #   * `Testing.BodyPaths` drift paths   -> "$.data.languages[].language"
+    #   * hand-typed JSONPath               -> "$.data.languages[0].language"
+    #
+    # They have to match each other, or an "Ignore this path" click in one
+    # place leaves the same field firing in the other.
+    defp rules_for(path) do
+      %{"body" => %{"ignored_field_patterns" => [%{"path" => path, "reason" => "noise"}]}}
+    end
+
+    @drift_path "$.data.languages[].language"
+
+    test "a rule written from the diff modal covers the drift finding's path" do
+      assert IgnoreRuleMatcher.body_path_ignored?(
+               @drift_path,
+               rules_for("data.languages.language")
+             )
+    end
+
+    test "a rule written from a drift finding covers the diff modal's field" do
+      assert IgnoreRuleMatcher.body_path_ignored?(
+               "data.languages.language",
+               rules_for(@drift_path)
+             )
+    end
+
+    test "an indexed JSONPath rule covers the collapsed drift path" do
+      assert IgnoreRuleMatcher.body_path_ignored?(
+               @drift_path,
+               rules_for("$.data.languages[0].language")
+             )
+    end
+
+    test "a prefix rule still covers everything beneath it" do
+      assert IgnoreRuleMatcher.body_path_ignored?(@drift_path, rules_for("$.data"))
+    end
+
+    test "an unrelated path is still not covered" do
+      refute IgnoreRuleMatcher.body_path_ignored?(
+               @drift_path,
+               rules_for("$.data.languages[].code")
+             )
+
+      refute IgnoreRuleMatcher.body_path_ignored?(@drift_path, rules_for("$.other"))
+    end
+
+    test "structural blankets cover any path" do
+      assert IgnoreRuleMatcher.body_path_ignored?(@drift_path, %{
+               "body" => %{"ignore_all" => true}
+             })
+
+      assert IgnoreRuleMatcher.body_path_ignored?(@drift_path, %{
+               "body" => %{"ignore_structural_changes" => true}
+             })
+    end
+
+    test "no rules means nothing is covered" do
+      refute IgnoreRuleMatcher.body_path_ignored?(@drift_path, nil)
+      refute IgnoreRuleMatcher.body_path_ignored?(@drift_path, %{})
+    end
+  end
 end

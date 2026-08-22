@@ -94,6 +94,8 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
   """
 
   require Logger
+
+  alias ReactiveProxy.Testing.Assertions.IgnoreFields
   @behaviour ReactiveProxy.Testing.Assertions.Assertion
 
   @impl true
@@ -176,14 +178,12 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
   defp evaluate_equals_with_json_comparison(actual_body, expected, ignore_fields, normalize_json) do
     with {:ok, actual_parsed} <- parse_json(actual_body),
          {:ok, expected_parsed} <- parse_json(expected) do
-      # Remove ignored fields from both parsed JSON objects
+      # Remove ignored fields from both parsed JSON objects. `IgnoreFields` is
+      # the shared remover — the review modal's suggestions are generated
+      # against the same path syntax, so what is offered is what gets stripped.
       {actual_filtered, expected_filtered} =
-        if ignore_fields != "" and ignore_fields != nil do
-          paths = parse_ignore_fields(ignore_fields)
-          {remove_paths(actual_parsed, paths), remove_paths(expected_parsed, paths)}
-        else
-          {actual_parsed, expected_parsed}
-        end
+        {IgnoreFields.strip(actual_parsed, ignore_fields),
+         IgnoreFields.strip(expected_parsed, ignore_fields)}
 
       # Compare - either normalized (re-encoded) or direct map comparison
       {match?, comparison_method} =
@@ -226,72 +226,33 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
       end
     else
       {:error, :invalid_json} ->
-        {:error, "Failed to parse JSON (actual or expected is not valid JSON)"}
+        unparseable_json(actual_body, expected, normalize_json)
     end
   end
 
-  # Parse comma-separated ignore_fields string into list of path segments
-  defp parse_ignore_fields(ignore_fields) when is_binary(ignore_fields) do
-    ignore_fields
-    |> String.split(",")
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.map(&parse_json_path/1)
-  end
+  # `normalize_json: true` is an explicit request for JSON semantics, so a body
+  # that will not parse is a real failure. Without it, the JSON path was only
+  # entered because SOME ignore path is in force — and since
+  # `IgnoreFields.apply_global/2` folds the tenant-wide paths into every body
+  # assertion, that can be a rule the test's author never saw. Falling back to
+  # the literal comparison keeps a plain-text `equals` assertion behaving the
+  # way it does with no ignore rules configured; ignoring a JSON path in a body
+  # that has no JSON in it is a no-op, not an error.
+  defp unparseable_json(_actual_body, _expected, true),
+    do: {:error, "Failed to parse JSON (actual or expected is not valid JSON)"}
 
-  defp parse_ignore_fields(_), do: []
-
-  # Parse a JSONPath like "$.user.email" or "$.items[*].id" into path segments
-  defp parse_json_path(path) do
-    path
-    |> String.trim_leading("$.")
-    |> String.trim_leading("$")
-    |> String.split(".")
-    |> Enum.map(fn segment ->
-      # Handle array wildcard notation like "items[*]"
-      case Regex.run(~r/^(.+)\[\*\]$/, segment) do
-        [_, array_name] -> {:array_wildcard, array_name}
-        nil -> segment
-      end
-    end)
-  end
-
-  # Remove paths from a JSON structure
-  defp remove_paths(json, paths) do
-    Enum.reduce(paths, json, fn path_segments, acc ->
-      remove_path(acc, path_segments)
-    end)
-  end
-
-  # Remove a single path from JSON
-  defp remove_path(json, []) when is_map(json), do: json
-  defp remove_path(json, []) when is_list(json), do: json
-
-  defp remove_path(json, [segment | rest]) when is_map(json) do
-    case segment do
-      {:array_wildcard, array_name} ->
-        case Map.get(json, array_name) do
-          list when is_list(list) ->
-            updated_list = Enum.map(list, &remove_path(&1, rest))
-            Map.put(json, array_name, updated_list)
-
-          _ ->
-            json
-        end
-
-      key when is_binary(key) ->
-        if rest == [] do
-          Map.delete(json, key)
-        else
-          case Map.get(json, key) do
-            nil -> json
-            nested -> Map.put(json, key, remove_path(nested, rest))
-          end
-        end
+  defp unparseable_json(actual_body, expected, _normalize_json) do
+    if actual_body == expected do
+      {:ok, %{actual: actual_body, expected: expected, passed: true, normalized: false}}
+    else
+      {:error,
+       %{
+         reason: "Response body does not match expected value",
+         expected: expected,
+         actual: actual_body
+       }}
     end
   end
-
-  defp remove_path(json, _path), do: json
 
   defp encode_json(data) do
     case Jason.encode(data, pretty: false) do

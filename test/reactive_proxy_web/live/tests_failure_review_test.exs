@@ -3,6 +3,10 @@ defmodule ReactiveProxyWeb.TestsFailureReviewTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  require Ash.Query
+
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxyWeb.Tests.TestsListTab
@@ -142,7 +146,8 @@ defmodule ReactiveProxyWeb.TestsFailureReviewTest do
               "operator" => "equals",
               "passed" => false,
               "expected" => expected,
-              "actual" => actual
+              "actual" => actual,
+              "reason" => "Response body JSON does not match expected JSON"
             }
           ]
         }
@@ -470,6 +475,365 @@ defmodule ReactiveProxyWeb.TestsFailureReviewTest do
         Ash.get!(Test, spy.id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
 
       assert [%{"value" => ~s({"a": 1})}] = reloaded.assertions["assertions"]
+    end
+  end
+
+  describe "assertions nested in groups" do
+    # The evaluator returns a TREE, and its passed/failed counts count nested
+    # groups as units. A failure parked in a group used to be counted in the
+    # header and rendered nowhere — invisible, and unreachable by every action
+    # in the modal, since they all key off assertion_id.
+    defp create_grouped_spy(tenant, name, expected) do
+      Test
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: name,
+          type: :spy,
+          enabled: true,
+          priority: 50,
+          status_code: 200,
+          conditions: %{
+            "0" => %{"type" => "method", "value" => "GET"},
+            "1" => %{"type" => "path", "pattern" => "/api/x", "operator" => "matches"}
+          },
+          assertions: %{
+            "assertions" => [],
+            "groups" => [
+              %{
+                "assertions" => [
+                  %{
+                    "id" => "assert-grouped",
+                    "type" => "response_body",
+                    "operator" => "equals",
+                    "value" => expected
+                  }
+                ],
+                "groups" => []
+              }
+            ]
+          }
+        },
+        authorize?: false
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+    end
+
+    defp record_grouped_failure(tenant, test, expected, actual) do
+      TestExecution
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          test_id: test.id,
+          execution_type: :spy,
+          execution_result: :failure,
+          match_type: :conditions,
+          assertion_results: %{
+            "passed_count" => 1,
+            "failed_count" => 1,
+            "assertions" => [
+              %{
+                "assertion_id" => "assert-flat",
+                "assertion_type" => "status_code",
+                "passed" => true
+              }
+            ],
+            "groups" => [
+              %{
+                "passed" => false,
+                "passed_count" => 0,
+                "failed_count" => 1,
+                "assertions" => [
+                  %{
+                    "assertion_id" => "assert-grouped",
+                    "assertion_type" => "response_body",
+                    "operator" => "equals",
+                    "passed" => false,
+                    "expected" => expected,
+                    "actual" => actual,
+                    "reason" => "Response body JSON does not match expected JSON"
+                  }
+                ],
+                "groups" => []
+              }
+            ]
+          }
+        },
+        authorize?: false
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+    end
+
+    test "a failure inside a group is rendered, not just counted", %{conn: conn, tenant: tenant} do
+      spy = create_grouped_spy(tenant, "Grouped Spy", ~s({"a":1}))
+      record_grouped_failure(tenant, spy, ~s({"a":1}), ~s({"a":2}))
+
+      {:ok, view, _html} = live(conn, "/tests")
+
+      html = view |> element("button[phx-click=review_failures]") |> render_click()
+
+      assert html =~ "Review Failure"
+      # The header counted it all along; the row is the part that was missing.
+      assert html =~ "response_body"
+      assert html =~ "Response body JSON does not match expected JSON"
+    end
+
+    test "a grouped failure stays actionable", %{conn: conn, tenant: tenant} do
+      spy = create_grouped_spy(tenant, "Grouped Actionable Spy", ~s({"a":1}))
+      record_grouped_failure(tenant, spy, ~s({"a":1}), ~s({"a":2}))
+
+      {:ok, view, _html} = live(conn, "/tests")
+      view |> element("button[phx-click=review_failures]") |> render_click()
+
+      view |> element("button[phx-click=update_assertion]") |> render_click()
+
+      reloaded =
+        Ash.get!(Test, spy.id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+
+      assert [%{"id" => "assert-grouped", "value" => %{"a" => 2}}] =
+               reloaded.assertions["groups"] |> hd() |> Map.get("assertions")
+    end
+  end
+
+  describe "ignoring fields from the failure review" do
+    test "suggests exactly the paths that differ", %{conn: conn, tenant: tenant} do
+      spy = create_spy(tenant, "Drifting Spy", ~s({"a":1,"trace":"x"}))
+      record_failed_assertion(tenant, spy, ~s({"a":1,"trace":"x"}), ~s({"a":1,"trace":"y"}))
+
+      {:ok, view, _html} = live(conn, "/tests")
+
+      html = view |> element("button[phx-click=review_failures]") |> render_click()
+
+      assert html =~ "Ignore fields"
+
+      assert has_element?(
+               view,
+               ~s|button[phx-click=ignore_assertion_field][phx-value-path="$.trace"]|
+             )
+
+      # $.a matches on both sides, so it is not offered.
+      refute has_element?(
+               view,
+               ~s|button[phx-click=ignore_assertion_field][phx-value-path="$.a"]|
+             )
+    end
+
+    test "ignoring the drifting field settles the assertion without rewriting it", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      spy = create_spy(tenant, "Ignorable Spy", ~s({"a":1,"trace":"x"}))
+      record_failed_assertion(tenant, spy, ~s({"a":1,"trace":"x"}), ~s({"a":1,"trace":"y"}))
+
+      {:ok, view, _html} = live(conn, "/tests")
+      html = view |> element("button[phx-click=review_failures]") |> render_click()
+      assert html =~ "still fails"
+
+      html =
+        view
+        |> element(~s|button[phx-click=ignore_assertion_field][phx-value-path="$.trace"]|)
+        |> render_click()
+
+      # Verified by re-running the assertion, not merely accepted.
+      assert html =~ "passes now"
+
+      # ...and the row stops presenting as an open failure. The stored
+      # verdict stays "failed" forever, so styling on it alone left a
+      # settled row wearing a red X under a "nothing left to review" banner.
+      assert html =~ "Was failing:"
+      refute html =~ "Reason:"
+
+      reloaded =
+        Ash.get!(Test, spy.id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+
+      # The expected value is untouched — only what gets compared changed.
+      assert [%{"value" => ~s({"a":1,"trace":"x"}), "ignore_fields" => "$.trace"}] =
+               reloaded.assertions["assertions"]
+    end
+
+    test "an already-ignored path is not offered again while others still differ", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      # Two drifting fields, so the assertion still fails after the first
+      # ignore and the panel stays on screen to be inspected.
+      expected = ~s({"a":1,"trace":"x","seq":"1"})
+      actual = ~s({"a":1,"trace":"y","seq":"2"})
+
+      spy = create_spy(tenant, "Repeat Spy", expected)
+      record_failed_assertion(tenant, spy, expected, actual)
+
+      {:ok, view, _html} = live(conn, "/tests")
+      view |> element("button[phx-click=review_failures]") |> render_click()
+
+      html =
+        view
+        |> element(~s|button[phx-click=ignore_assertion_field][phx-value-path="$.trace"]|)
+        |> render_click()
+
+      assert html =~ "still fails"
+      assert html =~ "Ignored here"
+
+      refute has_element?(
+               view,
+               ~s|button[phx-click=ignore_assertion_field][phx-value-path="$.trace"]|
+             )
+
+      # The one that still differs is still on offer.
+      assert has_element?(
+               view,
+               ~s|button[phx-click=ignore_assertion_field][phx-value-path="$.seq"]|
+             )
+    end
+
+    test "ignore all clears every suggested path at once", %{conn: conn, tenant: tenant} do
+      expected = ~s({"a":1,"trace":"x","seq":"1"})
+      actual = ~s({"a":1,"trace":"y","seq":"2"})
+
+      spy = create_spy(tenant, "Bulk Spy", expected)
+      record_failed_assertion(tenant, spy, expected, actual)
+
+      {:ok, view, _html} = live(conn, "/tests")
+      view |> element("button[phx-click=review_failures]") |> render_click()
+
+      html =
+        view
+        |> element(~s|button[phx-click=ignore_assertion_field][phx-value-path="$.seq,$.trace"]|)
+        |> render_click()
+
+      assert html =~ "passes now"
+
+      # ...and the row stops presenting as an open failure. The stored
+      # verdict stays "failed" forever, so styling on it alone left a
+      # settled row wearing a red X under a "nothing left to review" banner.
+      assert html =~ "Was failing:"
+      refute html =~ "Reason:"
+
+      reloaded =
+        Ash.get!(Test, spy.id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+
+      assert [%{"ignore_fields" => "$.seq, $.trace"}] = reloaded.assertions["assertions"]
+    end
+  end
+
+  describe "tenant-wide assertion ignore rules" do
+    defp tenant_globals(tenant) do
+      reloaded = Ash.get!(Tenant, tenant.id, actor: ReactiveProxy.SystemActor.new())
+      IgnoreFields.paths(reloaded.assertion_ignored_field_patterns)
+    end
+
+    test "globally ignoring writes to the tenant, not the test", %{conn: conn, tenant: tenant} do
+      spy = create_spy(tenant, "Global Spy", ~s({"a":1,"trace":"x"}))
+      record_failed_assertion(tenant, spy, ~s({"a":1,"trace":"x"}), ~s({"a":1,"trace":"y"}))
+
+      {:ok, view, _html} = live(conn, "/tests")
+      view |> element("button[phx-click=review_failures]") |> render_click()
+
+      view
+      |> element(~s|button[phx-click=globally_ignore_assertion_field][phx-value-path="$.trace"]|)
+      |> render_click()
+
+      assert tenant_globals(tenant) == ["$.trace"]
+
+      # The test itself is untouched — that is the whole point of "globally".
+      reloaded_test =
+        Ash.get!(Test, spy.id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+
+      refute Map.has_key?(hd(reloaded_test.assertions["assertions"]), "ignore_fields")
+    end
+
+    test "a tenant-wide rule settles the assertion and stops being suggested", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      spy = create_spy(tenant, "Global Settle Spy", ~s({"a":1,"trace":"x"}))
+      record_failed_assertion(tenant, spy, ~s({"a":1,"trace":"x"}), ~s({"a":1,"trace":"y"}))
+
+      {:ok, view, _html} = live(conn, "/tests")
+      html = view |> element("button[phx-click=review_failures]") |> render_click()
+      assert html =~ "still fails"
+
+      html =
+        view
+        |> element(
+          ~s|button[phx-click=globally_ignore_assertion_field][phx-value-path="$.trace"]|
+        )
+        |> render_click()
+
+      # Re-checked against the tenant rule, not merely assumed.
+      assert html =~ "passes now"
+      # The tenant rule settled it, so the row must stop reading as open.
+      assert html =~ "Was failing:"
+      refute html =~ "Reason:"
+    end
+
+    test "a tenant-wide rule clears the reviewed test's failing state", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      spy = create_spy(tenant, "Stuck Spy", ~s({"a":1,"trace":"x"}))
+      record_failed_assertion(tenant, spy, ~s({"a":1,"trace":"x"}), ~s({"a":1,"trace":"y"}))
+
+      # `last_execution_result` only counts executions newer than the test's own
+      # updated_at, so the test reads as failing until something saves it. The
+      # per-assertion ignore writes to the test and clears this for free; a
+      # tenant rule writes to the TENANT, and without an explicit touch the
+      # settled assertion came back in the failure queue forever.
+      assert failing_now?(spy) == true
+
+      {:ok, view, _html} = live(conn, "/tests")
+      view |> element("button[phx-click=review_failures]") |> render_click()
+
+      view
+      |> element(~s|button[phx-click=globally_ignore_assertion_field][phx-value-path="$.trace"]|)
+      |> render_click()
+
+      refute failing_now?(spy)
+    end
+
+    defp failing_now?(test) do
+      reloaded =
+        Test
+        |> Ash.Query.filter(id == ^test.id)
+        |> Ash.Query.load(:last_execution_result)
+        |> Ash.read_one!(actor: ReactiveProxy.SystemActor.new(), tenant: test.tenant_id)
+
+      TestsListTab.failing?(%{
+        enabled: reloaded.enabled,
+        last_execution_result: reloaded.last_execution_result
+      })
+    end
+
+    test "an existing tenant rule is shown and not offered again", %{conn: conn, tenant: tenant} do
+      tenant
+      |> Ash.Changeset.for_update(
+        :update_testing,
+        %{
+          assertion_ignored_field_patterns: [%{"path" => "$.trace", "reason" => "preexisting"}]
+        },
+        authorize?: false
+      )
+      |> Ash.update!(authorize?: false)
+
+      # Two drifting fields so the assertion still fails and the panel stays up.
+      expected = ~s({"a":1,"trace":"x","seq":"1"})
+      actual = ~s({"a":1,"trace":"y","seq":"2"})
+
+      spy = create_spy(tenant, "Preexisting Global Spy", expected)
+      record_failed_assertion(tenant, spy, expected, actual)
+
+      {:ok, view, _html} = live(conn, "/tests")
+      html = view |> element("button[phx-click=review_failures]") |> render_click()
+
+      assert html =~ "Ignored tenant-wide"
+      refute has_element?(view, ~s|button[phx-value-path="$.trace"]|)
+
+      assert has_element?(
+               view,
+               ~s|button[phx-click=ignore_assertion_field][phx-value-path="$.seq"]|
+             )
     end
   end
 

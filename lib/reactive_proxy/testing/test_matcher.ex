@@ -608,7 +608,9 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   # Whether a compiled module's baked data is enough to serve the match
   # without loading the Ash record.
   #
-  #   * mock — needs the inline response (status_code present)
+  #   * mock — needs the inline response (status_code) AND the
+  #     `response_storage_type` KEY, which tells file-backed bodies from
+  #     inline ones (its value may legitimately be nil)
   #   * spy  — needs assertions AND environment_id. The environment_id KEY
   #     must be present (its value may legitimately be nil): modules compiled
   #     before it was baked lack the key entirely, and serving those inline
@@ -620,7 +622,13 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   def servable_from_compiled_data?(test_data) do
     case Map.get(test_data, :type) do
       type when type in ["mock", :mock] ->
-        Map.has_key?(test_data, :status_code)
+        # `response_storage_type` gates the same way `environment_id` does for
+        # spies: modules compiled before it was baked lack the KEY entirely,
+        # and serving those inline silently drops file-backed response bodies
+        # (the compiled map has no file path, so the mock answers 200 with an
+        # empty body). Missing key ⇒ fall back to the Ash record.
+        Map.has_key?(test_data, :status_code) and
+          Map.has_key?(test_data, :response_storage_type)
 
       type when type in ["spy", :spy] ->
         Map.has_key?(test_data, :assertions) and Map.has_key?(test_data, :environment_id)

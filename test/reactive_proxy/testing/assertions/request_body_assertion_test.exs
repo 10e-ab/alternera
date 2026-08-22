@@ -629,4 +629,70 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertionTest do
       assert {:ok, _message} = RequestBodyAssertion.evaluate(config, request, %{})
     end
   end
+
+  describe "equals with ignore_fields" do
+    # The failure that motivated this: an auto-generated request_body assertion
+    # comparing whole JSON, where only a server-set timestamp had moved on.
+    defp evaluate_body(config, body) do
+      RequestBodyAssertion.evaluate(config, %{body: body}, nil)
+    end
+
+    @expected ~s({"engineering_revision":"1","created_date":"2026-08-20T10:46:26Z"})
+    @actual ~s({"engineering_revision":"1","created_date":"2026-08-20T10:46:51Z"})
+
+    test "the drifting field fails without ignore_fields" do
+      config = %{"type" => "request_body", "operator" => "equals", "value" => @expected}
+
+      assert {:error, %{reason: reason}} = evaluate_body(config, @actual)
+      assert reason =~ "does not match"
+    end
+
+    test "ignoring the drifting field makes it pass" do
+      config = %{
+        "type" => "request_body",
+        "operator" => "equals",
+        "value" => @expected,
+        "ignore_fields" => "$.created_date"
+      }
+
+      assert {:ok, _} = evaluate_body(config, @actual)
+    end
+
+    test "ignore_fields alone forces the JSON path without normalize_json" do
+      # Key order differs AND the ignored field drifts: proof the comparison
+      # went through parse-and-strip rather than a raw string compare.
+      config = %{
+        "type" => "request_body",
+        "operator" => "equals",
+        "value" => ~s({"created_date":"2026-08-20T10:46:26Z","engineering_revision":"1"}),
+        "ignore_fields" => "$.created_date"
+      }
+
+      assert {:ok, _} = evaluate_body(config, @actual)
+    end
+
+    test "a real difference still fails while a field is ignored" do
+      config = %{
+        "type" => "request_body",
+        "operator" => "equals",
+        "value" => @expected,
+        "ignore_fields" => "$.created_date"
+      }
+
+      assert {:error, %{reason: _}} =
+               evaluate_body(config, ~s({"engineering_revision":"2","created_date":"x"}))
+    end
+
+    test "array wildcards strip per element" do
+      config = %{
+        "type" => "request_body",
+        "operator" => "equals",
+        "value" => ~s({"items":[{"id":"1","n":"a"},{"id":"2","n":"b"}]}),
+        "ignore_fields" => "$.items[*].id"
+      }
+
+      assert {:ok, _} =
+               evaluate_body(config, ~s({"items":[{"id":"9","n":"a"},{"id":"8","n":"b"}]}))
+    end
+  end
 end

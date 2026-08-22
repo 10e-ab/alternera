@@ -15,10 +15,14 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   and resolves notifications for certificates that are no longer expiring.
   """
 
+  # A bare `:period` integer is SECONDS, so `:timer.hours(20)` was a 2-year
+  # window and stopped this check after its first run. 20 hours is kept as the
+  # author's intent: the 4-hourly cron is the retry cadence, and one expiry
+  # notification a day is enough.
   use Oban.Worker,
     queue: :maintenance,
     max_attempts: 3,
-    unique: [period: :timer.hours(20)]
+    unique: [period: {20, :hours}]
 
   require Logger
   require Ash.Query

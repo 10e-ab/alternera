@@ -684,7 +684,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         merge_request_assertions(test.assertions),
         request,
         response_with_body,
-        variables: variables
+        variables: variables,
+        global_ignore_fields: tenant_assertion_ignore_patterns(tenant_id)
       )
 
     evaluation_duration = System.monotonic_time(:microsecond) - start_time
@@ -708,6 +709,19 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
     # Return the results - caller should record asynchronously
     {status, assertion_results, evaluation_duration, test, request, response, tenant_id}
+  end
+
+  # Tenant-wide assertion ignore paths, read from the settings ETS cache so the
+  # assertion hot path never costs a tenant load. An unloaded cache or a tenant
+  # with none configured both mean "no global rules", which is the strict
+  # behaviour this feature started from.
+  @doc false
+  def tenant_assertion_ignore_patterns(nil), do: []
+
+  def tenant_assertion_ignore_patterns(tenant_id) do
+    tenant_id
+    |> ReactiveProxy.SettingsCache.get_settings()
+    |> Map.get(:assertion_ignored_field_patterns, [])
   end
 
   @doc """
@@ -779,7 +793,12 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   # Retrieve response body for sending to client
   # For file-backed bodies, returns {:stream_file, path, size} to enable streaming
   # without loading the full file into memory. The proxy will stream in 64KB chunks.
-  defp retrieve_response_body(test) do
+  #
+  # Public for tests: whether a mock serves its bytes, a file handle, or
+  # silently nothing depends on the storage fields lining up across the
+  # resource, the compiler and this function.
+  @doc false
+  def retrieve_response_body(test) do
     # Map.get, not dot access: a COMPILED mock arrives as a plain map of the
     # baked response fields and has no :response_storage_type key at all, so
     # `test.response_storage_type` raised KeyError instead of falling into

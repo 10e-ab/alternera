@@ -580,7 +580,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       assert is_binary(result.response_diff)
     end
 
-    test "handles mixed content types (text vs JSON)" do
+    test "does not diff mixed content types (text vs JSON)" do
       test = build_test(%{response_text_body: "plain text", response_content_type: "text/plain"})
 
       exchange =
@@ -589,9 +589,12 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
           response_content_type: "application/json"
         })
 
-      # text? returns true for text/plain, so text diff is used
+      # Diffing plain text against JSON says nothing: this is a WAF page or a
+      # login redirect, not a newer version of the recorded body. The change is
+      # reported through the headers instead - see `ResponseComparability`.
       result = ResponseDiffer.generate_diff(test, exchange)
-      assert is_binary(result.response_diff)
+      assert result.response_diff == nil
+      assert result.skipped_comparison == :content_type_mismatch
     end
 
     test "handles HTML content type as text" do
@@ -674,6 +677,89 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       # Should not crash
       diff = ResponseDiffer.diff_responses(test, exchange)
       assert is_binary(diff)
+    end
+  end
+
+  describe "response_body/1 and request_body/1" do
+    # File-backed bodies must live inside the storage root or BodyStorage
+    # refuses the read.
+    defp stored_body_file!(content) do
+      root = ReactiveProxy.BodyStorage.storage_root()
+      File.mkdir_p!(root)
+      path = Path.join(root, "differ_accessor_test_#{System.unique_integer([:positive])}.txt")
+      File.write!(path, content)
+      on_exit(fn -> File.rm(path) end)
+      path
+    end
+
+    test "response_body/1 returns the inline text body" do
+      record = build_test(%{response_text_body: "hello"})
+      assert ResponseDiffer.response_body(record) == "hello"
+    end
+
+    test "response_body/1 returns the inline binary body" do
+      record = build_test(%{response_binary_body: <<1, 2, 3>>})
+      assert ResponseDiffer.response_body(record) == <<1, 2, 3>>
+    end
+
+    test "response_body/1 reads a file-backed body" do
+      path = stored_body_file!("file body content")
+      record = build_test(%{response_body_file_path: path})
+
+      assert ResponseDiffer.response_body(record) == "file body content"
+    end
+
+    test "response_body/1 returns nil for a missing file without raising" do
+      root = ReactiveProxy.BodyStorage.storage_root()
+
+      record =
+        build_test(%{
+          response_body_file_path:
+            Path.join(root, "gone-#{System.unique_integer([:positive])}.txt")
+        })
+
+      assert ResponseDiffer.response_body(record) == nil
+    end
+
+    test "response_body/1 returns nil when no body is stored" do
+      assert ResponseDiffer.response_body(build_test(%{})) == nil
+    end
+
+    test "request_body/1 returns the inline text body" do
+      assert ResponseDiffer.request_body(%{request_text_body: ~s({"a":1})}) == ~s({"a":1})
+    end
+
+    test "request_body/1 returns the inline binary body" do
+      assert ResponseDiffer.request_body(%{request_text_body: nil, request_binary_body: <<9>>}) ==
+               <<9>>
+    end
+
+    test "request_body/1 reads a file-backed body" do
+      path = stored_body_file!("posted payload")
+
+      record = %{
+        request_text_body: nil,
+        request_binary_body: nil,
+        request_body_file_path: path
+      }
+
+      assert ResponseDiffer.request_body(record) == "posted payload"
+    end
+
+    test "request_body/1 returns nil for a missing file without raising" do
+      root = ReactiveProxy.BodyStorage.storage_root()
+
+      record = %{
+        request_text_body: nil,
+        request_binary_body: nil,
+        request_body_file_path: Path.join(root, "gone-#{System.unique_integer([:positive])}.txt")
+      }
+
+      assert ResponseDiffer.request_body(record) == nil
+    end
+
+    test "request_body/1 returns nil when no body is stored" do
+      assert ResponseDiffer.request_body(%{request_text_body: nil}) == nil
     end
   end
 end

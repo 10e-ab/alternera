@@ -1,4 +1,4 @@
-<div>
+<div id={@id}>
   <%!-- Filter Panel (collapsible) --%>
   <.reactive_filter_panel
     id={"tests-filter-form-#{if is_list(@test_type), do: Enum.join(@test_type, "-"), else: @test_type}"}
@@ -201,6 +201,18 @@
           </select>
         </form>
       <% end %>
+      <%!-- Keyboard-reachable counterpart to Alt-clicking a chevron. Hidden
+           when nothing is expanded so it never offers a no-op. --%>
+      <button
+        :if={MapSet.size(@labels_expanded) > 0}
+        type="button"
+        phx-click="collapse_all_labels_nodes"
+        phx-target={@myself}
+        title="Collapse every group in the tree"
+        class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+      >
+        <.icon name="hero-chevron-double-up" class="w-3.5 h-3.5" /> Collapse all
+      </button>
     </div>
     <div :if={@view_mode != :labels}></div>
 
@@ -294,7 +306,13 @@
   </div>
 
   <%!-- Labels Tree View --%>
-  <div :if={@view_mode == :labels} class="space-y-1" data-palette-section="Labels View">
+  <div
+    :if={@view_mode == :labels}
+    id="tests-labels-tree"
+    phx-hook="TreeRecursiveToggle"
+    class="space-y-1"
+    data-palette-section="Labels View"
+  >
     <%= if @labels_tree == [] do %>
       <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4">
         <.icon name="hero-tag" class="mx-auto h-12 w-12 text-gray-400" />
@@ -640,16 +658,25 @@
                 <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 space-y-2">
                   <%= for candidate <- pending do %>
                     <div class="flex items-center justify-between text-sm">
-                      <span class="text-gray-600 dark:text-gray-400">
-                        <% changes =
-                          [
-                            if(has_diff_changes?(candidate.response_diff), do: "Body"),
-                            if(candidate.headers_diff != %{}, do: "Headers"),
-                            if(candidate.status_code_changed, do: "Status")
-                          ]
-                          |> Enum.reject(&is_nil/1)
-                          |> Enum.join(", ") %> Changes: {changes}
-                      </span>
+                      <%= if drift_finding?(candidate) do %>
+                        <span
+                          id={"drift-finding-#{candidate.id}"}
+                          class="text-gray-600 dark:text-gray-400"
+                        >
+                          {drift_row_label(candidate.diff_summary)}
+                        </span>
+                      <% else %>
+                        <span class="text-gray-600 dark:text-gray-400">
+                          <% changes =
+                            [
+                              if(has_diff_changes?(candidate.response_diff), do: "Body"),
+                              if(candidate.headers_diff != %{}, do: "Headers"),
+                              if(candidate.status_code_changed, do: "Status")
+                            ]
+                            |> Enum.reject(&is_nil/1)
+                            |> Enum.join(", ") %> Changes: {changes}
+                        </span>
+                      <% end %>
                       <button
                         type="button"
                         data-no-expand
@@ -987,14 +1014,9 @@
               <%!-- Assertion Results --%>
               <% results = @selected_execution.assertion_results
 
-              assertion_list =
-                cond do
-                  is_nil(results) -> []
-                  is_map(results) && is_list(results["assertions"]) -> results["assertions"]
-                  is_map(results) && is_list(results[:assertions]) -> results[:assertions]
-                  is_list(results) -> results
-                  true -> []
-                end
+              # Grouped assertions are counted in the header, so they have to be
+              # rendered too - see AssertionHelpers.flatten_assertion_results/1.
+              assertion_list = AssertionHelpers.flatten_assertion_results(results)
 
               summary = if is_map(results), do: results, else: nil %>
               <%= if assertion_list != [] do %>
@@ -1023,18 +1045,27 @@
                       <% assertion_state = Map.get(@assertion_states, assertion_id_for_state) %>
                       <% passes_now = assertion_state == :passing %>
                       <% accepted =
-                        passes_now or MapSet.member?(@resolved_assertions, assertion_id_for_state) %>
+                        passes_now or MapSet.member?(@resolved_assertions, assertion_id_for_state)
+
+                      # `passed` is the STORED verdict and never changes — it is
+                      # what this execution recorded. Whether the row is still
+                      # open is a different question, answered by re-running the
+                      # current config against the observed value. Styling on
+                      # `passed` alone left a settled assertion wearing a red X,
+                      # a red border and a red reason under a banner saying
+                      # everything was handled.
+                      settled = passed or accepted %>
                       <div class={[
                         "p-3 rounded-lg border",
                         accepted && "opacity-60",
-                        if(passed,
+                        if(settled,
                           do:
                             "bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800",
                           else: "bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800"
                         )
                       ]}>
                         <div class="flex items-center gap-2">
-                          <%= if passed do %>
+                          <%= if settled do %>
                             <.icon
                               name="hero-check-circle"
                               class="w-5 h-5 text-blue-600 flex-shrink-0"
@@ -1047,7 +1078,7 @@
                           <% end %>
                           <span class={[
                             "font-medium",
-                            if(passed,
+                            if(settled,
                               do: "text-green-800 dark:text-green-300",
                               else: "text-red-800 dark:text-red-300"
                             )
@@ -1155,11 +1186,134 @@
                             <%= if item["reason"] || item[:reason] do %>
                               <div class="flex gap-2">
                                 <span class="text-gray-500 dark:text-gray-400 flex-shrink-0">
-                                  Reason:
+                                  {if settled, do: "Was failing:", else: "Reason:"}
                                 </span>
-                                <span class="text-red-600 dark:text-red-400">
+                                <span class={
+                                  if(settled,
+                                    do: "text-gray-600 dark:text-gray-400",
+                                    else: "text-red-600 dark:text-red-400"
+                                  )
+                                }>
                                   {item["reason"] || item[:reason]}
                                 </span>
+                              </div>
+                            <% end %>
+                            <%!-- Ignore fields. The suggestions come from the
+                                  same expected/actual pair the diff above
+                                  renders, emitted in the path syntax the
+                                  assertion's own remover strips with - so what
+                                  is offered here is exactly what stops being
+                                  compared. --%>
+                            <% already_ignored =
+                              if assertion_id && @selected_execution.test,
+                                do:
+                                  AssertionHelpers.ignored_fields_for(
+                                    @selected_execution.test.assertions,
+                                    assertion_id
+                                  ),
+                                else: []
+
+                            globally_ignored = @assertion_ignore_globals || []
+
+                            suggestions =
+                              AssertionHelpers.suggested_ignore_fields(
+                                item,
+                                already_ignored ++ globally_ignored
+                              ) %>
+                            <%= if assertion_id && @selected_execution.test && !passes_now &&
+                                     (suggestions != [] or already_ignored != [] or
+                                        globally_ignored != []) do %>
+                              <div class={[
+                                "mt-2 pt-2 border-t",
+                                if(settled,
+                                  do: "border-blue-200 dark:border-blue-800",
+                                  else: "border-red-200 dark:border-red-800"
+                                )
+                              ]}>
+                                <p class="text-xs text-gray-600 dark:text-gray-400 mb-1.5">
+                                  <.icon name="hero-eye-slash" class="w-3.5 h-3.5 inline" />
+                                  Ignore fields — dropped from both sides before comparing, so the rest of the body still has to match.
+                                </p>
+                                <%!-- One row per path, actions on the right —
+                                      the same shape the header rules above use.
+                                      Listing each path once and varying the
+                                      SCOPE by button beats two parallel rows of
+                                      identical chips. --%>
+                                <div class="space-y-1">
+                                  <div
+                                    :for={path <- suggestions}
+                                    class="flex items-center gap-2 text-xs"
+                                  >
+                                    <span class="flex-1 min-w-0 truncate font-mono text-gray-700 dark:text-gray-300">
+                                      {path}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      phx-click="ignore_assertion_field"
+                                      phx-target={@myself}
+                                      phx-value-assertion-id={assertion_id}
+                                      phx-value-path={path}
+                                      title={"Always ignore #{path} for this test"}
+                                      class="shrink-0 inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-blue-300 dark:border-blue-700 text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-900/50"
+                                    >
+                                      <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" />Ignore
+                                    </button>
+                                    <button
+                                      :if={@is_tenant_admin}
+                                      type="button"
+                                      phx-click="globally_ignore_assertion_field"
+                                      phx-target={@myself}
+                                      phx-value-assertion-id={assertion_id}
+                                      phx-value-path={path}
+                                      title={"Ignore #{path} in every test in this tenant"}
+                                      class="shrink-0 inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-orange-300 dark:border-orange-700 text-orange-700 dark:text-orange-300 bg-orange-50 dark:bg-orange-900/30 hover:bg-orange-100 dark:hover:bg-orange-900/50"
+                                    >
+                                      <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" />Ignore for all tests
+                                    </button>
+                                  </div>
+                                  <div
+                                    :if={length(suggestions) > 1}
+                                    class="flex items-center gap-2 text-xs pt-1 border-t border-red-200 dark:border-red-800"
+                                  >
+                                    <span class="flex-1 min-w-0 text-gray-500 dark:text-gray-400">
+                                      All {length(suggestions)} fields
+                                    </span>
+                                    <button
+                                      type="button"
+                                      phx-click="ignore_assertion_field"
+                                      phx-target={@myself}
+                                      phx-value-assertion-id={assertion_id}
+                                      phx-value-path={Enum.join(suggestions, ",")}
+                                      class="shrink-0 inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-blue-300 dark:border-blue-700 text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-900/50"
+                                    >
+                                      <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" />Ignore
+                                    </button>
+                                    <button
+                                      :if={@is_tenant_admin}
+                                      type="button"
+                                      phx-click="globally_ignore_assertion_field"
+                                      phx-target={@myself}
+                                      phx-value-assertion-id={assertion_id}
+                                      phx-value-path={Enum.join(suggestions, ",")}
+                                      class="shrink-0 inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-orange-300 dark:border-orange-700 text-orange-700 dark:text-orange-300 bg-orange-50 dark:bg-orange-900/30 hover:bg-orange-100 dark:hover:bg-orange-900/50"
+                                    >
+                                      <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" />Ignore for all tests
+                                    </button>
+                                  </div>
+                                </div>
+                                <p
+                                  :if={already_ignored != [] or globally_ignored != []}
+                                  class="mt-1.5 text-xs text-gray-500 dark:text-gray-400 space-x-2"
+                                >
+                                  <span :if={already_ignored != []}>
+                                    Ignored here:
+                                    <span class="font-mono">{Enum.join(already_ignored, ", ")}</span>
+                                  </span>
+                                  <span :if={globally_ignored != []}>
+                                    Ignored tenant-wide:
+                                    <span class="font-mono">{Enum.join(globally_ignored, ", ")}</span>
+                                  </span>
+                                </p>
                               </div>
                             <% end %>
                             <%!-- Update Assertion button (only when there's an actual content diff, not just formatting) --%>
@@ -1304,7 +1458,7 @@
       <% end %>
     </:body>
     <:actions>
-      <%!-- Same place as "Accept all changes" in the update review, and only
+      <%!-- Same place as "Update mock with all changes" in the update review, and only
             while a failure queue is open: outside it this modal is a read-only
             record of what happened. --%>
       <button
@@ -1366,8 +1520,9 @@
     size="4xl"
   >
     <:body>
-      <%!-- Resolving the last candidate lands here rather than closing the
-            modal out from under the click. --%>
+      <%!-- Reached only by the user pressing Next once nothing remains in
+            the queue — never automatically on resolution, so the resolved
+            banner always gets seen first. --%>
       <div
         :if={@review_complete}
         class="p-6 text-center rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800"
@@ -1454,16 +1609,68 @@
                 type="button"
                 phx-click="review_next"
                 phx-target={@myself}
-                title="Leave this one pending and move to the next"
-                class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 bg-white dark:bg-gray-800 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+                disabled={not review_next_enabled?(assigns)}
+                title="Move to the next update"
+                class={[
+                  "inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 bg-white dark:bg-gray-800",
+                  !review_next_enabled?(assigns) && "opacity-40 cursor-default",
+                  review_next_enabled?(assigns) && "hover:bg-amber-100 dark:hover:bg-amber-900/40"
+                ]}
               >
                 Next <.icon name="hero-arrow-right" class="w-3 h-3" />
               </button>
             </div>
           </div>
+          <%!-- Why the checker paired this candidate's exchange with this mock.
+               Read off the candidate, where the staleness run recorded it — the
+               rebuilt diff view regenerates its summary and does not carry it. --%>
+          <% match = candidate_match(@diff_candidate) %>
+          <div
+            :if={match}
+            id="candidate-match-explanation"
+            class="p-3 rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 text-xs text-blue-800 dark:text-blue-200"
+          >
+            <span class="font-semibold">Paired on:</span>
+            {Enum.join(Map.get(match, "conditions") || [], ", ")}
+            <span :if={Map.get(match, "query_identity")}>
+              &middot; {query_identity_label(match["query_identity"])}
+            </span>
+            <span :if={Map.get(match, "body_identity")}>
+              &middot; {body_identity_label(match["body_identity"])}
+            </span>
+          </div>
+          <%!-- Paths whose values also differ between live responses: the diff
+               below flags them, but they are churn, not drift. Each chip is the
+               same per-path ignore shortcut as the input in the body section. --%>
+          <% volatile_paths = candidate_volatile_paths(@diff_candidate) %>
+          <div
+            :if={volatile_paths != []}
+            id="volatile-path-chips"
+            class="p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800"
+          >
+            <p class="text-xs text-amber-800 dark:text-amber-200 mb-1.5">
+              These values also differ between live responses — likely volatile, consider ignoring them:
+            </p>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                :for={path <- volatile_paths}
+                type="button"
+                phx-click="add_body_ignore_path"
+                phx-target={@myself}
+                phx-value-test-id={@diff_test.id}
+                phx-value-path={path}
+                title={"Always ignore #{path} for this test"}
+                class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono rounded-full border border-amber-300 dark:border-amber-600 text-amber-800 dark:text-amber-200 bg-white dark:bg-gray-800 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+              >
+                <.icon name="hero-eye-slash" class="w-3 h-3" /> {path}
+              </button>
+            </div>
+          </div>
           <%!-- Section states say what still differs; the candidate's own
                applied/dismissed stamps say whether it is settled. Stepping back
-               through a queue can land on one that is already settled. --%>
+               through a queue can land on one that is already settled. A drift
+               finding has no live sections, so "resolved" would be meaningless
+               for it — its own panel below carries the evidence instead. --%>
           <%= cond do %>
             <% @diff_candidate.applied_at -> %>
               <div class="p-4 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800">
@@ -1485,7 +1692,7 @@
                   {@diff_candidate.dismissed_reason}
                 </p>
               </div>
-            <% diff_resolved?(states) -> %>
+            <% not drift_finding?(@diff_candidate) && diff_resolved?(states) -> %>
               <div class="p-4 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800">
                 <p class="text-sm font-medium text-green-800 dark:text-green-200">
                   <.icon name="hero-check-circle" class="w-4 h-4 inline mr-1" />
@@ -1498,6 +1705,175 @@
             <% true -> %>
           <% end %>
 
+          <%!-- Endpoint drift finding. Evidence over a window of sampled
+               responses, never an adoptable update: no Accept anywhere, only
+               Dismiss and per-path ignore shortcuts. The sweeper dismisses it
+               on its own once every reported path is covered by ignore rules. --%>
+          <%= if drift_finding?(@diff_candidate) && is_nil(@diff_candidate.applied_at) && is_nil(@diff_candidate.dismissed_at) do %>
+            <%!-- drift_finding? matched on diff_summary, so it is a map here --%>
+            <% summary = @diff_candidate.diff_summary %>
+            <% sampled = Map.get(summary, "sampled") %>
+            <div
+              id={"drift-review-#{@diff_candidate.id}"}
+              class="p-4 rounded-lg bg-purple-50 dark:bg-purple-900/20"
+            >
+              <h4 class="font-semibold text-purple-800 dark:text-purple-200 mb-2">
+                Endpoint Drift
+              </h4>
+              <p class="text-sm text-gray-700 dark:text-gray-300">
+                Over the last {Map.get(summary, "window_hours")}h, {sampled} live {if sampled == 1,
+                  do: "response",
+                  else: "responses"} for this endpoint were
+                compared against the shape this mock records ({Map.get(summary, "recorded_paths")} paths).
+                The response shape has drifted:
+              </p>
+              <p
+                :if={drift_low_sample?(summary)}
+                id="drift-low-sample-notice"
+                class="mt-2 px-3 py-2 rounded border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 text-sm font-semibold text-amber-800 dark:text-amber-200"
+              >
+                Low evidence — based on {sampled} responses.
+              </p>
+              <div class="mt-3 space-y-1.5">
+                <div
+                  :for={{path, count} <- drift_paths(summary, "paths_added")}
+                  class="flex items-center justify-between gap-2 text-sm"
+                >
+                  <span class="min-w-0 truncate font-mono text-green-700 dark:text-green-300">
+                    <span class="select-none text-gray-500">+ </span>{path}
+                  </span>
+                  <span class="shrink-0 text-xs text-gray-600 dark:text-gray-400">
+                    in {count} of {sampled} responses
+                  </span>
+                  <button
+                    type="button"
+                    phx-click="add_body_ignore_path"
+                    phx-target={@myself}
+                    phx-value-test-id={@diff_test.id}
+                    phx-value-path={path}
+                    title={"Always ignore #{path} for this test"}
+                    class="shrink-0 inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-purple-300 dark:border-purple-600 text-purple-700 dark:text-purple-300 bg-white dark:bg-gray-800 hover:bg-purple-100 dark:hover:bg-purple-900/40"
+                  >
+                    <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" /> Ignore this path
+                  </button>
+                </div>
+                <div
+                  :for={{path, count} <- drift_paths(summary, "paths_removed")}
+                  class="flex items-center justify-between gap-2 text-sm"
+                >
+                  <span class="min-w-0 truncate font-mono text-red-700 dark:text-red-300">
+                    <span class="select-none text-gray-500">- </span>{path}
+                  </span>
+                  <span class="shrink-0 text-xs text-gray-600 dark:text-gray-400">
+                    missing in {count} of {sampled} responses
+                  </span>
+                  <button
+                    type="button"
+                    phx-click="add_body_ignore_path"
+                    phx-target={@myself}
+                    phx-value-test-id={@diff_test.id}
+                    phx-value-path={path}
+                    title={"Always ignore #{path} for this test"}
+                    class="shrink-0 inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-purple-300 dark:border-purple-600 text-purple-700 dark:text-purple-300 bg-white dark:bg-gray-800 hover:bg-purple-100 dark:hover:bg-purple-900/40"
+                  >
+                    <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" /> Ignore this path
+                  </button>
+                </div>
+              </div>
+              <p
+                :if={(Map.get(summary, "map_guarded") || []) != []}
+                class="mt-3 text-xs text-gray-600 dark:text-gray-400"
+              >
+                Open-ended maps excluded from per-key reporting:
+                <span class="font-mono">
+                  {Enum.join(Map.get(summary, "map_guarded") || [], ", ")}
+                </span>
+              </p>
+              <%!-- The representative sample, diffed against the mock. Read-only
+                   evidence plus ONE explicit override: drift samples come from
+                   requests whose identity did not match this mock, so taking
+                   one repoints the mock at a different request's response. The
+                   mismatch is named right next to the button. --%>
+              <div
+                :if={@drift_sample}
+                id={"drift-sample-#{@diff_candidate.id}"}
+                class="mt-4 pt-3 border-t border-purple-200 dark:border-purple-800"
+              >
+                <h5 class="text-sm font-semibold text-purple-800 dark:text-purple-200">
+                  Representative response
+                </h5>
+                <p
+                  id={"drift-sample-caveat-#{@diff_candidate.id}"}
+                  class="mt-1 text-xs text-gray-600 dark:text-gray-400"
+                >
+                  This sample came from {drift_reason_label(@drift_sample.reason)}. Drift is
+                  measured over responses that do NOT match this mock's identity, so updating
+                  from this one repoints the mock at a different request's response.
+                </p>
+
+                <p
+                  :if={@drift_sample.gone?}
+                  class="mt-2 text-xs text-gray-500 dark:text-gray-400"
+                >
+                  The sampled exchange has aged out of retention, so there is nothing left to
+                  diff or copy.
+                </p>
+
+                <div :if={not @drift_sample.gone?}>
+                  <div
+                    :if={has_diff_changes?(@drift_sample.response_diff)}
+                    class="mt-2 max-h-[45vh] overflow-y-auto bg-gray-900 rounded"
+                  >
+                    <.colorized_diff
+                      diff={
+                        display_body_diff(@drift_sample.response_diff, @diff_test, @diff_tenant)
+                      }
+                      context_lines={3}
+                    />
+                  </div>
+                  <p
+                    :if={not has_diff_changes?(@drift_sample.response_diff)}
+                    class="mt-2 text-xs text-gray-500 dark:text-gray-400"
+                  >
+                    This sample's body is identical to the mock's once ignore rules are applied —
+                    the drift above was seen in other sampled responses.
+                  </p>
+
+                  <div :if={@drift_sample.body_available?} class="mt-3">
+                    <button
+                      type="button"
+                      phx-click="apply_drift_sample"
+                      phx-target={@myself}
+                      phx-value-candidate-id={@diff_candidate.id}
+                      phx-value-test-id={@diff_test.id}
+                      data-confirm="This response answered a different request than the one this mock records. Update the mock from it anyway?"
+                      class="px-3 py-1.5 text-xs bg-purple-600 text-white rounded hover:bg-purple-700"
+                    >
+                      Update mock from this response
+                    </button>
+                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                      Updates the body, status and content type. Response headers are left alone —
+                      they describe that request, not this mock.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <%!-- Always reachable, even when the sample itself has aged out
+                   of retention: the link is how an operator inspects the
+                   evidence behind the finding. --%>
+              <div class="mt-3 pt-3 border-t border-purple-200 dark:border-purple-800">
+                <.link
+                  navigate={"/search?exchange_id=#{@diff_candidate.exchange_id}"}
+                  class="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5" />
+                  View a representative exchange
+                </.link>
+              </div>
+            </div>
+          <% end %>
+
           <%!-- Status Code Changes --%>
           <%= if states.status != :none do %>
             <div class={[
@@ -1506,21 +1882,31 @@
               states.status == :changed && "bg-yellow-50 dark:bg-yellow-900/20"
             ]}>
               <h4 class="font-semibold text-yellow-800 dark:text-yellow-200 mb-2 flex items-center gap-2">
-                Status Code Changed <.section_badge state={states.status} />
+                Status Code Differs <.section_badge state={states.status} />
               </h4>
               <div class={[
                 "flex items-center gap-4 text-sm",
                 states.status == :ignored && "opacity-50"
               ]}>
                 <span class="text-red-600">
-                  Old: {@diff_view[:status_code_old] || @diff_test.status_code}
+                  This mock records: {@diff_view[:status_code_old] || @diff_test.status_code}
                 </span>
                 <.icon name="hero-arrow-right" class="w-4 h-4 text-gray-400" />
                 <span class="text-green-600">
-                  New: {@diff_view[:status_code_new] || "Unknown"}
+                  Observed: {@diff_view[:status_code_new] || "Unknown"}
                 </span>
               </div>
-              <div class="mt-3 flex gap-2">
+              <%!-- The evidence behind the finding, counted over the whole
+                   staleness window rather than the handful of exchanges this
+                   candidate was sampled from. One stray 201 and an endpoint
+                   that has actually moved need different answers. --%>
+              <p
+                :if={status_evidence(@diff_candidate, @diff_view)}
+                class="mt-2 text-xs text-gray-600 dark:text-gray-300"
+              >
+                {status_evidence(@diff_candidate, @diff_view)}
+              </p>
+              <div class="mt-3 flex flex-wrap gap-2">
                 <%= if @diff_view[:status_code_new] do %>
                   <button
                     type="button"
@@ -1530,7 +1916,17 @@
                     phx-value-status-code={@diff_view[:status_code_new]}
                     class="px-3 py-1.5 text-xs bg-green-600 text-white rounded hover:bg-green-700"
                   >
-                    Accept new status: {@diff_view[:status_code_new]}
+                    Change this mock to {@diff_view[:status_code_new]}
+                  </button>
+                  <button
+                    type="button"
+                    phx-click="allow_status_codes"
+                    phx-target={@myself}
+                    phx-value-test-id={@diff_test.id}
+                    phx-value-status-codes={allowed_status_codes_param(@diff_test, @diff_view)}
+                    class="px-3 py-1.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
+                  >
+                    Allow {allowed_status_codes_label(@diff_test, @diff_view)}
                   </button>
                 <% end %>
                 <button
@@ -1540,9 +1936,30 @@
                   phx-value-test-id={@diff_test.id}
                   class="px-3 py-1.5 text-xs bg-gray-600 text-white rounded hover:bg-gray-700"
                 >
-                  Ignore Changes
+                  Ignore all status changes
                 </button>
               </div>
+              <dl class="mt-3 text-xs text-gray-600 dark:text-gray-400 space-y-0.5">
+                <div class="flex gap-2">
+                  <dt class="font-medium shrink-0">Change this mock</dt>
+                  <dd>— the endpoint has moved; serve the new status from now on.</dd>
+                </div>
+                <div class="flex gap-2">
+                  <dt class="font-medium shrink-0">Allow</dt>
+                  <dd>
+                    — both are the same outcome. This mock keeps serving the status it records;
+                    their responses are compared as one from now on. Only if the two carry the
+                    same kind of body — otherwise the other status's payload can be offered as an
+                    update to this mock.
+                  </dd>
+                </div>
+              </dl>
+              <p
+                :if={@diff_view[:skipped_comparison] == :status_mismatch}
+                class="mt-3 text-xs italic text-gray-600 dark:text-gray-400"
+              >
+                Body and headers are not compared while the statuses differ.
+              </p>
             </div>
           <% end %>
 
@@ -1719,7 +2136,7 @@
                 <div class="flex gap-1.5">
                   <dt class="font-medium text-gray-700 dark:text-gray-300 shrink-0">Skip</dt>
                   <dd>
-                    — leave this one header out of "Accept new headers" this time only. Nothing is saved.
+                    — leave this one header out of "Update mock headers" this time only. Nothing is saved.
                   </dd>
                 </div>
               </dl>
@@ -1732,7 +2149,7 @@
                   phx-value-test-id={@diff_test.id}
                   class="px-3 py-1.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
                 >
-                  Accept new headers
+                  Update mock headers
                 </button>
                 <button
                   type="button"
@@ -1747,6 +2164,23 @@
               </div>
             </div>
           <% end %>
+
+          <%!-- Body not compared. Rendered outside the body section because
+               there is no diff to hang it on: saying nothing here would read as
+               "the body is unchanged", which is the opposite of the truth. --%>
+          <div
+            :if={@diff_view[:skipped_comparison] == :content_type_mismatch}
+            class="p-4 rounded-lg bg-gray-100 dark:bg-gray-800/60"
+          >
+            <h4 class="font-semibold text-gray-700 dark:text-gray-200 mb-1">Body Not Compared</h4>
+            <p class="text-sm text-gray-600 dark:text-gray-300">
+              The content type changed from
+              <span class="font-mono">{@diff_test.response_content_type || "unknown"}</span>
+              to <span class="font-mono">{exchange_content_type(@diff_view) || "unknown"}</span>
+              — diffing the two bodies would say nothing useful. The change itself is in the
+              headers above.
+            </p>
+          </div>
 
           <%!-- Body Changes --%>
           <%= if states.body != :none do %>
@@ -1900,7 +2334,7 @@
                   phx-value-test-id={@diff_test.id}
                   class="px-3 py-1.5 text-xs bg-purple-600 text-white rounded hover:bg-purple-700"
                 >
-                  Accept new body
+                  Update mock body
                 </button>
               </div>
             </div>
@@ -1917,12 +2351,35 @@
       >
         Close
       </button>
+      <%!-- Jump straight into editing the mock under review. Deliberately
+           available whenever the modal has a test in context — findings and
+           already-resolved candidates included — so it must not sit behind
+           the applied_at/dismissed_at guard below. --%>
+      <button
+        :if={@diff_candidate && @diff_test}
+        type="button"
+        id="diff-modal-edit-test"
+        phx-click="edit_test"
+        phx-target={@myself}
+        phx-value-test-id={@diff_test.id}
+        class="mt-3 w-full inline-flex justify-center items-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:mt-0 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
+      >
+        <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Test
+      </button>
       <%!-- Candidate-scoped actions only; the per-section Accept buttons live
            beside their sections and never close this modal. Both disappear once
            the candidate is resolved. --%>
+      <%!-- "Update mock with all changes" is deliberately absent whenever part of the
+           response was not compared: it copies the whole exchange onto the
+           mock, which would write back exactly the body the modal just refused
+           to look at. The per-section buttons still apply what was reviewed. --%>
+      <%!-- A drift finding's view has no live sections, so it always reads as
+           "resolved" — Dismiss is its one candidate-scoped action and must not
+           be hidden by that. Accept never applies to findings at all. --%>
       <%= if @diff_candidate && @diff_test && @diff_view &&
                is_nil(@diff_candidate.applied_at) && is_nil(@diff_candidate.dismissed_at) &&
-               not diff_resolved?(diff_section_states(@diff_view, @diff_test, @diff_tenant)) do %>
+               (drift_finding?(@diff_candidate) ||
+                  not diff_resolved?(diff_section_states(@diff_view, @diff_test, @diff_tenant))) do %>
         <button
           type="button"
           phx-click="dismiss_update"
@@ -1934,6 +2391,7 @@
           Dismiss
         </button>
         <button
+          :if={is_nil(@diff_view[:skipped_comparison]) && not drift_finding?(@diff_candidate)}
           type="button"
           phx-click="apply_update"
           phx-target={@myself}
@@ -1941,7 +2399,7 @@
           phx-value-test-id={@diff_test.id}
           class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-green-600 text-base font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 sm:w-auto sm:text-sm"
         >
-          Accept all changes
+          Update mock with all changes
         </button>
       <% end %>
     </:actions>

@@ -15,10 +15,16 @@ defmodule ReactiveProxy.Workers.PassthroughStatsWorker do
   # deleting the source rows — the exact bug this cluster-wide job prevents.
   # 90 min covers overruns while still letting the next hour's run enqueue once
   # the prior run has completed.
+  #
+  # A bare `:period` integer is SECONDS, so `:timer.minutes(90)` was a 62-day
+  # window that stopped the schedule after its first run. The guard is also
+  # against an in-flight run only: under Oban's default states a COMPLETED run
+  # would suppress the next hourly tick, the opposite of what is described
+  # above.
   use Oban.Worker,
     queue: :maintenance,
     max_attempts: 3,
-    unique: [period: :timer.minutes(90)]
+    unique: [period: {90, :minutes}, states: :incomplete]
 
   alias ReactiveProxy.Proxy.PassthroughStatsAggregator
 

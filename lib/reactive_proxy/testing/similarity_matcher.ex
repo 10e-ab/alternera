@@ -49,6 +49,15 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   require Ash.Query
   import Ash.Expr
 
+  alias ReactiveProxy.Testing.ResponseComparability, as: Comparability
+
+  alias ReactiveProxy.Testing.{
+    ConditionEvaluator,
+    EndpointTemplate,
+    RequestIdentity,
+    ResponseDiffer
+  }
+
   @default_threshold 0.7
   @default_limit 100
   # Max rows fetched per check when a URL narrows the pool DB-side. The final
@@ -57,6 +66,12 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   # Of the sampled results, this many slots always go to the newest matches so
   # a fresh upstream change is surfaced immediately even on busy tenants.
   @newest_bias_slots 2
+  # Relevance-gate cost ceiling: at most this many identity-pool exchanges get
+  # their conditions evaluated per test per run (contract §3.2).
+  @gate_cap 100
+  # url-condition operators whose pattern is not a literal URL; per-exchange
+  # matching for these delegates to ConditionEvaluator (contract §1.2).
+  @pattern_operators ~w(wildcard regex contains starts_with)
   @default_weights %{
     method: 1.0,
     path: 1.0,
@@ -107,39 +122,165 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
       ]
   """
   def find_similar_exchanges(test, opts \\ []) do
+    analyze(test, opts).matches
+  end
+
+  @doc """
+  The same search, plus the evidence needed to talk about status and body
+  drift.
+
+  Returns:
+
+    * `:matches` - scored exchanges that may serve as update sources: in the
+      test's own status class (see
+      `ReactiveProxy.Testing.ResponseComparability`) AND past the relevance
+      gate (`ReactiveProxy.Testing.RequestIdentity`), sampled down to
+      `:limit`. Each match carries an `:explanation` — the pairing
+      explanation stored on created candidates (`diff_summary["match"]`).
+    * `:drift_pool` - exchanges that are evidence of endpoint drift but never
+      update sources: template-only matches (sibling ids, reason
+      `:template_only`) and relevance-gate failures (reasons `:conditions`,
+      `:query_values`, `:body`, `:unknown_body`).
+    * `:status_counts` - how many identity-matching exchanges came back with
+      each status code, across *all* classes. This is the honest denominator
+      for "this mock records 200, but 14 of 60 matching exchanges returned
+      201"; it must not be derived from `:matches`, which is a small random
+      sample.
+    * `:status_examples` - one representative (newest) exchange per status code.
+    * `:examined` - how many exchanges scored above the threshold in total.
+  """
+  def analyze(test, opts \\ []) do
     tenant_id = Keyword.fetch!(opts, :tenant_id)
     threshold = Keyword.get(opts, :threshold, @default_threshold)
     limit = Keyword.get(opts, :limit, @default_limit)
     newer_than = Keyword.get(opts, :newer_than, test.updated_at)
     weights = Keyword.get(opts, :weights, @default_weights)
 
-    # Extract URL and method from test conditions for filtering
-    test_url = get_test_url_from_conditions(test)
     test_method = get_test_method_from_conditions(test)
-    test_url_without_query = extract_url_without_query(test_url)
+    strategy = matching_strategy(get_test_url_condition(test))
+    like_variants = pool_like_variants(strategy)
 
     Logger.info(
-      "[SimilarityMatcher] Looking for exchanges matching URL: #{inspect(test_url_without_query)}, Method: #{inspect(test_method || "ANY")}"
+      "[SimilarityMatcher] Looking for exchanges via #{strategy_label(strategy)}, " <>
+        "Method: #{inspect(test_method || "ANY")}"
     )
 
     query =
-      build_similarity_query(tenant_id, test_url_without_query, test_method, newer_than, limit)
+      build_similarity_query(tenant_id, strategy, like_variants, test_method, newer_than, limit)
 
     case Ash.read(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, exchanges} ->
-        filter_score_and_sort_exchanges(
-          exchanges,
-          test_url_without_query,
-          test,
-          weights,
-          threshold,
-          limit
-        )
+        classify_score_and_gate(exchanges, strategy, test, weights, threshold, limit)
 
       {:error, error} ->
         Logger.error("Failed to query exchanges for similarity: #{inspect(error)}")
-        []
+        %{matches: [], drift_pool: [], status_counts: %{}, status_examples: %{}, examined: 0}
     end
+  end
+
+  # -- Matching strategy -------------------------------------------------------
+
+  # How the mock's own URL definition classifies pool exchanges:
+  #   :none                            - no usable url condition; the score is
+  #                                      the filter (URL-less mocks).
+  #   {:literal, normalized, template} - literal URL; exact match = identity,
+  #                                      template match = drift evidence.
+  #   {:condition, condition}          - wildcard/regex/... url condition;
+  #                                      matching delegates to ConditionEvaluator.
+  defp matching_strategy(nil), do: :none
+
+  defp matching_strategy(condition) do
+    pattern = String.trim(condition["pattern"] || "")
+    operator = Map.get(condition, "operator", "equals")
+
+    cond do
+      pattern == "" ->
+        :none
+
+      operator in @pattern_operators ->
+        {:condition, condition}
+
+      true ->
+        normalized = pattern |> extract_url_without_query() |> normalize_url_for_comparison()
+        {:literal, normalized, EndpointTemplate.derive(normalized)}
+    end
+  end
+
+  defp strategy_label(:none), do: "score only (no url condition)"
+  defp strategy_label({:literal, normalized, _template}), do: "URL #{inspect(normalized)}"
+
+  defp strategy_label({:condition, condition}),
+    do: "url condition #{inspect(condition["operator"])} #{inspect(condition["pattern"])}"
+
+  defp pool_like_variants(:none), do: []
+
+  defp pool_like_variants({:literal, normalized, template}) do
+    prefix = if template, do: EndpointTemplate.db_prefix(template), else: normalized
+    url_prefix_variants(prefix)
+  end
+
+  defp pool_like_variants({:condition, condition}) do
+    condition |> condition_literal_prefix() |> condition_like_variants()
+  end
+
+  # The literal prefix of a non-literal url pattern, up to the first
+  # metacharacter of its operator — used only for DB-side LIKE narrowing
+  # (over-inclusive is fine, matching happens in Elixir).
+  defp condition_literal_prefix(%{"operator" => "wildcard", "pattern" => pattern}) do
+    pattern |> String.split("*", parts: 2) |> hd()
+  end
+
+  defp condition_literal_prefix(%{"operator" => "starts_with", "pattern" => pattern}) do
+    pattern
+  end
+
+  # `ConditionEvaluator` matches regex url patterns with an UNANCHORED
+  # `Regex.match?/2`, so only a `^`-anchored pattern's literal head is a URL
+  # PREFIX. Narrowing on the head of an unanchored pattern (`users/\d+`, which
+  # legitimately matches `https://host/users/7`) produces
+  # `LIKE 'users/%'` — a filter no stored URL can satisfy, silently emptying
+  # the pool for exactly the mocks this strategy exists to cover. Unanchored
+  # patterns therefore get no DB-side narrowing at all.
+  defp condition_literal_prefix(%{"operator" => "regex", "pattern" => "^" <> pattern}) do
+    regex_meta = [".", "^", "$", "*", "+", "?", "(", ")", "[", "]", "{", "}", "|", "\\"]
+
+    pattern
+    |> String.graphemes()
+    |> Enum.take_while(&(&1 not in regex_meta))
+    |> Enum.join()
+  end
+
+  defp condition_literal_prefix(%{"operator" => "regex"}), do: ""
+
+  # "contains" (and anything unknown) can match mid-URL — no safe prefix.
+  defp condition_literal_prefix(_condition), do: ""
+
+  defp condition_like_variants(prefix) when prefix in [nil, ""], do: []
+
+  defp condition_like_variants(prefix) do
+    uri = URI.parse(prefix)
+    base = "#{uri.scheme}://#{uri.host}"
+
+    variants =
+      if is_binary(uri.scheme) and is_binary(uri.host) and uri.host != "" and
+           String.starts_with?(prefix, base <> "/") do
+        default_port = URI.default_port(uri.scheme)
+        rest = String.replace_prefix(prefix, base, "")
+
+        # Same both-spellings trick as url_prefix_variants/1: stored URLs may
+        # carry an explicit default port.
+        if is_integer(default_port) and uri.port == default_port do
+          [prefix, "#{base}:#{default_port}#{rest}"]
+        else
+          [prefix]
+        end
+      else
+        # Prefix cut mid-host (or scheme only): a single raw prefix is still a
+        # valid narrowing.
+        [prefix]
+      end
+
+    Enum.map(variants, &(escape_like(&1) <> "%"))
   end
 
   defp extract_url_without_query(nil), do: nil
@@ -149,12 +290,12 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     URI.to_string(%{uri | query: nil, fragment: nil})
   end
 
-  defp build_similarity_query(tenant_id, test_url_without_query, test_method, newer_than, limit) do
-    # With a URL to match, narrow DB-side with a LIKE prefix and fetch a larger
-    # pool (capped at @pool_limit) to random-sample from; the exact match
-    # happens in Elixir after normalization. Without a URL there is nothing to
-    # narrow on, so the caller's limit applies directly (newest first).
-    query_limit = if test_url_without_query, do: @pool_limit, else: limit
+  defp build_similarity_query(tenant_id, strategy, like_variants, test_method, newer_than, limit) do
+    # With a url condition to match, narrow DB-side with a LIKE prefix and
+    # fetch a larger pool (capped at @pool_limit) to random-sample from; the
+    # real matching happens in Elixir. Without one there is nothing to narrow
+    # on, so the caller's limit applies directly (newest first).
+    query_limit = if strategy == :none, do: limit, else: @pool_limit
 
     # `newer_than` must ALSO go in as the `date_from` argument: the search
     # action's LimitDefaultDateRange preparation runs before the filters below
@@ -175,7 +316,7 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
       |> Ash.Query.for_read(:search, args)
       |> Ash.Query.sort(created_at: :desc)
 
-    query = apply_url_prefix_filter(query, test_url_without_query)
+    query = apply_url_prefix_filter(query, like_variants)
     query = apply_time_filter(query, newer_than)
     query = apply_method_filter(query, test_method)
 
@@ -185,21 +326,16 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
 
   # Narrows the candidate pool in the database with a LIKE prefix on the URL.
   # Deliberately over-inclusive (the prefix also matches longer paths, and the
-  # trailing % catches query strings/fragments) — `filter_by_url/2` still does
-  # the exact normalized comparison in Elixir afterwards.
-  defp apply_url_prefix_filter(query, nil), do: query
+  # trailing % catches query strings/fragments) — `classify_exchanges/2` still
+  # does the real matching in Elixir afterwards.
+  defp apply_url_prefix_filter(query, []), do: query
 
-  defp apply_url_prefix_filter(query, test_url_without_query) do
-    case url_prefix_variants(test_url_without_query) do
-      [p1] ->
-        Ash.Query.filter(query, expr(like(url, ^p1)))
+  defp apply_url_prefix_filter(query, [p1]) do
+    Ash.Query.filter(query, expr(like(url, ^p1)))
+  end
 
-      [p1, p2] ->
-        Ash.Query.filter(query, expr(like(url, ^p1) or like(url, ^p2)))
-
-      [] ->
-        query
-    end
+  defp apply_url_prefix_filter(query, [p1, p2]) do
+    Ash.Query.filter(query, expr(like(url, ^p1) or like(url, ^p2)))
   end
 
   # The normalized URL never carries a default port, but stored exchange URLs
@@ -253,20 +389,14 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     Ash.Query.filter(query, expr(method == ^method_upper))
   end
 
-  defp filter_score_and_sort_exchanges(
-         exchanges,
-         test_url_without_query,
-         test,
-         weights,
-         threshold,
-         limit
-       ) do
+  defp classify_score_and_gate(exchanges, strategy, test, weights, threshold, limit) do
     Logger.info("[SimilarityMatcher] Query returned #{length(exchanges)} total exchanges")
 
-    matching_exchanges = filter_by_url(exchanges, test_url_without_query)
+    {matching_exchanges, template_drift} = classify_exchanges(exchanges, strategy)
 
     Logger.info(
-      "[SimilarityMatcher] Found #{length(matching_exchanges)} exchanges matching URL and method"
+      "[SimilarityMatcher] Found #{length(matching_exchanges)} identity exchanges and " <>
+        "#{length(template_drift)} template-only (drift) exchanges"
     )
 
     scored_exchanges = score_exchanges(matching_exchanges, test, weights)
@@ -278,9 +408,156 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
 
     log_top_scores_if_empty(above_threshold, scored_exchanges, exchanges)
 
-    above_threshold
-    |> sample_with_recency_bias(limit)
-    |> Enum.sort_by(fn %{score: score} -> score end, :desc)
+    # The status histogram is taken BEFORE the class gate and before sampling:
+    # it is the evidence for the status finding, so it has to see every status
+    # this request came back with, not just the usable ones.
+    status_counts = Enum.frequencies_by(above_threshold, fn %{exchange: e} -> e.status_code end)
+
+    # One representative (newest) exchange per status, so a caller that wants to
+    # raise a finding about a status has something concrete to point at even
+    # when the sample below never happened to draw one.
+    status_examples =
+      above_threshold
+      |> Enum.sort_by(fn %{exchange: e} -> e.created_at end, {:desc, DateTime})
+      |> Enum.reduce(%{}, fn %{exchange: e}, acc ->
+        Map.put_new(acc, e.status_code, e)
+      end)
+
+    sourceable =
+      Enum.filter(above_threshold, fn %{exchange: exchange} ->
+        Comparability.sourceable?(test.status_code, exchange.status_code)
+      end)
+
+    dropped = length(above_threshold) - length(sourceable)
+
+    if dropped > 0 do
+      Logger.info(
+        "[SimilarityMatcher] Dropped #{dropped} exchange(s) outside the test's status class " <>
+          "(test status #{inspect(test.status_code)})"
+      )
+    end
+
+    {adoptable, gate_failures} = gate_identity_matches(sourceable, test)
+
+    matches =
+      adoptable
+      |> sample_with_recency_bias(limit)
+      |> Enum.sort_by(fn %{score: score} -> score end, :desc)
+
+    drift_pool =
+      Enum.map(template_drift, &%{exchange: &1, reason: :template_only}) ++ gate_failures
+
+    %{
+      matches: matches,
+      drift_pool: drift_pool,
+      status_counts: status_counts,
+      status_examples: status_examples,
+      examined: length(above_threshold)
+    }
+  end
+
+  # -- Classification ----------------------------------------------------------
+
+  defp classify_exchanges(exchanges, :none), do: {exchanges, []}
+
+  defp classify_exchanges(exchanges, {:literal, normalized_url, template}) do
+    log_first_exchange_comparison(exchanges, normalized_url)
+
+    {identity, drift} =
+      Enum.reduce(exchanges, {[], []}, fn exchange, {identity, drift} ->
+        cond do
+          normalize_url_for_comparison(exchange.url) == normalized_url ->
+            {[exchange | identity], drift}
+
+          template != nil and EndpointTemplate.match?(template, exchange.url) ->
+            {identity, [exchange | drift]}
+
+          true ->
+            {identity, drift}
+        end
+      end)
+
+    {Enum.reverse(identity), Enum.reverse(drift)}
+  end
+
+  defp classify_exchanges(exchanges, {:condition, condition}) do
+    {Enum.filter(exchanges, &url_condition_matches?(condition, &1)), []}
+  end
+
+  # Per-exchange matching for wildcard/regex url conditions delegates to the
+  # serving-time evaluator — literal equality on a pattern can never match
+  # (the historical zero-coverage defect for such mocks).
+  defp url_condition_matches?(condition, exchange) do
+    request = RequestIdentity.build_request(exchange, fn -> nil end)
+    ConditionEvaluator.condition_matches?(condition, request)
+  end
+
+  # -- Relevance gate (contract §3) ---------------------------------------------
+
+  # Splits the scored identity pool into adoptable matches (the mock's own
+  # conditions match AND query/body identity holds) and drift evidence with a
+  # classified reason. Evaluation is capped at @gate_cap exchanges per run,
+  # newest-biased, with bodies loaded lazily by RequestIdentity.
+  defp gate_identity_matches(scored, test) do
+    sampled = sample_with_recency_bias(scored, @gate_cap)
+    truncated = length(scored) - length(sampled)
+
+    if truncated > 0 do
+      Logger.info(
+        "[SimilarityMatcher] Condition-eval cap: gating #{length(sampled)} of " <>
+          "#{length(scored)} identity exchanges for test #{test.id}"
+      )
+    end
+
+    test_body_loader = memoized_test_body_loader(test, sampled)
+
+    {matches, drift} =
+      Enum.reduce(sampled, {[], []}, fn %{exchange: exchange, score: score}, {matches, drift} ->
+        request =
+          RequestIdentity.build_request(exchange, fn -> ResponseDiffer.request_body(exchange) end)
+
+        case RequestIdentity.evaluate(test, request, test_body_loader: test_body_loader) do
+          {:adoptable, explanation} ->
+            explanation = Map.put(explanation, "dimensions", dimension_scores_for(test, exchange))
+            {[%{exchange: exchange, score: score, explanation: explanation} | matches], drift}
+
+          {:drift, reason} ->
+            Logger.debug(
+              "[SimilarityMatcher] Exchange #{exchange.id} fails the relevance gate for " <>
+                "test #{test.id}: #{reason}"
+            )
+
+            {matches, [%{exchange: exchange, reason: reason} | drift]}
+        end
+      end)
+
+    {Enum.reverse(matches), Enum.reverse(drift)}
+  end
+
+  # The mock's recorded request body is the SAME bytes for every exchange in
+  # the batch, so it is read at most once per run instead of once per gated
+  # exchange (up to @gate_cap storage reads for a file-backed body).
+  #
+  # Laziness is preserved where it matters: `RequestIdentity` only asks for the
+  # body on body-carrying methods, so the read is skipped entirely unless some
+  # sampled exchange actually carries one.
+  defp memoized_test_body_loader(test, sampled) do
+    if Enum.any?(sampled, fn %{exchange: exchange} ->
+         RequestIdentity.body_method?(exchange.method)
+       end) do
+      body = ResponseDiffer.request_body(test)
+      fn -> body end
+    else
+      fn -> nil end
+    end
+  end
+
+  # Display-only score breakdown for the pairing explanation (string keys —
+  # the payload rides JSONB).
+  defp dimension_scores_for(test, exchange) do
+    Map.new(dimension_scores(test, exchange), fn {dimension, score} ->
+      {to_string(dimension), score}
+    end)
   end
 
   # Random sample across the whole window instead of taking the newest matches,
@@ -298,19 +575,6 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
       |> Enum.split(newest_count)
 
     newest ++ Enum.take_random(rest, limit - newest_count)
-  end
-
-  defp filter_by_url(exchanges, nil), do: exchanges
-
-  defp filter_by_url(exchanges, test_url_without_query) do
-    normalized_test_url = normalize_url_for_comparison(test_url_without_query)
-    Logger.info("[SimilarityMatcher] Normalized test URL: #{inspect(normalized_test_url)}")
-
-    log_first_exchange_comparison(exchanges, normalized_test_url)
-
-    Enum.filter(exchanges, fn exchange ->
-      normalize_url_for_comparison(exchange.url) == normalized_test_url
-    end)
   end
 
   defp log_first_exchange_comparison([], _normalized_test_url), do: :ok
@@ -349,14 +613,7 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   Returns a float between 0.0 and 1.0, where 1.0 is identical.
   """
   def calculate_similarity(test, exchange, weights \\ @default_weights) do
-    scores = %{
-      method: score_method_match(test, exchange),
-      path: score_path_match(test, exchange),
-      domain: score_domain_match(test, exchange),
-      query_params: score_query_params_match(test, exchange),
-      headers: score_headers_match(test, exchange),
-      status_code: score_status_code_match(test, exchange)
-    }
+    scores = dimension_scores(test, exchange)
 
     # Calculate weighted average
     # Only include dimensions with non-zero weights
@@ -394,6 +651,17 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     """)
 
     final_score
+  end
+
+  defp dimension_scores(test, exchange) do
+    %{
+      method: score_method_match(test, exchange),
+      path: score_path_match(test, exchange),
+      domain: score_domain_match(test, exchange),
+      query_params: score_query_params_match(test, exchange),
+      headers: score_headers_match(test, exchange),
+      status_code: score_status_code_match(test, exchange)
+    }
   end
 
   @doc """
@@ -479,6 +747,20 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   end
 
   defp get_test_url_from_conditions(_test), do: nil
+
+  # The first enabled url condition itself (not just its pattern) — the
+  # matching strategy needs the operator too.
+  defp get_test_url_condition(%{conditions: conditions}) when is_map(conditions) do
+    conditions
+    |> Enum.find_value(fn {_key, condition} ->
+      if is_map(condition) and condition["type"] == "url" and
+           Map.get(condition, "enabled", true) do
+        condition
+      end
+    end)
+  end
+
+  defp get_test_url_condition(_test), do: nil
 
   # Extract method from test conditions
   defp get_test_method_from_conditions(%{conditions: conditions}) when is_map(conditions) do
@@ -616,13 +898,18 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     end
   end
 
-  # Helper to check if a URL matches a wildcard pattern
-  defp matches_pattern?(url, pattern) do
-    # Convert wildcard pattern to regex
+  @doc """
+  Whether a URL matches a `*`-wildcard pattern.
+
+  Escapes the pattern BEFORE expanding wildcards — the historical order
+  (expand `*` to `.*`, then escape `.`) destroyed the expansion, so wildcard
+  patterns only ever matched their own literal text.
+  """
+  def matches_pattern?(url, pattern) when is_binary(url) and is_binary(pattern) do
     regex_pattern =
       pattern
-      |> String.replace("*", ".*")
-      |> String.replace(".", "\\.")
+      |> Regex.escape()
+      |> String.replace("\\*", ".*")
       |> then(&("^" <> &1 <> "$"))
 
     case Regex.compile(regex_pattern) do
@@ -630,6 +917,8 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
       {:error, _} -> false
     end
   end
+
+  def matches_pattern?(_url, _pattern), do: false
 
   # Helper to check if two domains are the same after removing environment prefixes
   defp base_domain_match?(domain1, domain2) do

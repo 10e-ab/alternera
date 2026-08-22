@@ -268,6 +268,41 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
+**032-staleness-comparability** (Part 1 COMMITTED on branch 032-…: 432e15f5
+status-class/content-type gates + candidate sweeper, 613f58ca Oban uniqueness.
+Part 2 T001–T019 DONE test-first; T020 quickstart walk OPEN and user-gated) —
+staleness relevance & drift. NO migrations: everything rides
+`TestUpdateCandidate.diff_summary`, discriminated by `"comparison"` (absent =
+adoptable candidate; `status_only`/`body_not_compared` = Part 1;
+`body_drift` = Part 2; findings NEVER offer Accept). New pure modules under
+`lib/reactive_proxy/testing/`: `EndpointTemplate` (value-shape templates —
+digits/UUID/len≥8&>2digits promote, vetoes: first segment, adjacent-var,
+api/v\d+/\d+.\d+/ISO-date; `db_prefix/1` = LIKE prefix up to first var),
+`BodyPaths` (JSON key-path presence math; ALL drift thresholds are module
+attrs here: added ≥3 AND ≥20%, removed all-absent ≥5 samples, Akita map guard
+100/50/9-digit-leading, caps 50 bodies/100 cond-evals), `RequestIdentity`
+(relevance gate: ConditionEvaluator conditions → query key+value equality →
+body ladder exact/json_equal/structural; missing body ⇒ :unknown_body, NEVER
+adoptable; lazy body loaders own their errors — evaluate never rescues).
+`SimilarityMatcher.analyze/2` now returns `drift_pool` (template-only
+siblings + gate failures w/ reasons) and per-match `explanation`
+(diff_summary["match"]); wildcard/regex url-condition mocks get pool coverage
+via ConditionEvaluator (was ZERO); `matches_pattern?/2` escape-order fixed +
+public. Checker: one pending `body_drift` finding per test
+(create/refresh like the status finding), volatile-skip (live-vs-live churn:
+all-volatile diffs not created, partial ⇒ `volatile_paths` in summary),
+`ResponseDiffer.response_body/1|request_body/1` public accessors (nil on read
+failure). Sweeper retires drift findings whose every reported path is covered
+(`IgnoreRuleMatcher.body_path_ignored?/2`). ⚠️ Gotchas: enrich diff_summary
+BEFORE `identical_diff_exists?` (dedup compares stored-enriched vs fresh);
+tenant-scan `get_tests_to_check` select MUST include :conditions +
+:environment_id + request_* body fields (gate needs them; single-test path
+Ash.gets full rows); two live samples disagreeing on a value = volatile ⇒ the
+old "two different bodies ⇒ two candidates" behavior is GONE by design
+(suppression is contract §4.2). `Test.similarity_config`/`url_pattern_config`
+still dead — untouched on purpose. Operator doc: `docs/TEST_STALENESS.md`.
+Contract: `specs/032-staleness-comparability/contracts/staleness_findings.md`.
+
 **030-relay-channel-auth** (T001–T025 DONE — both repos implemented, tested,
 documented; T026–T028 live validation OPEN and user-gated (quickstart walk,
 Observatory `-s 1` sweep incl. http2c/http2_http1, six system-test files →

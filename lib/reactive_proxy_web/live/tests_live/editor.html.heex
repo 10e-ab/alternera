@@ -743,7 +743,7 @@
           end}
         </h3>
         <%!-- Mock-specific fields --%>
-        <.mock_response_section test={@test} myself={@myself} />
+        <.mock_response_section test={@test} myself={@myself} body_file={@response_body_file} />
         <%!-- Assert, Spy and Probe test fields: Response Assertions --%>
         <.response_assertions_section
           test={@test}
