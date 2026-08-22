@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Workers.CronUniquenessTest do
     {ReactiveProxy.Workers.OrphanSweepWorker, 60},
     {ReactiveProxy.Workers.PassthroughStatsWorker, @hourly},
     {ReactiveProxy.Workers.CertificateExpiryChecker, 4 * @hourly},
+    {ReactiveProxy.Workers.ApiKeyExpiryChecker, 4 * @hourly},
     {ReactiveProxy.Observatory.ScheduleWorker, 60},
     {ReactiveProxy.Observatory.StuckRunCleanupWorker, 5 * 60}
   ]
@@ -44,8 +45,36 @@ defmodule ReactiveProxy.Workers.CronUniquenessTest do
   # silently passing, because it is a judgement rather than a rule.
   @intentional_throttle [ReactiveProxy.Workers.CertificateExpiryChecker]
 
+  # The crontab lives behind `if config_env() != :test`, so it cannot be read
+  # back from application env here — hence the table above. Scanning the source
+  # keeps it honest: a new cron worker that nobody adds to @cron_workers would
+  # otherwise be silently unguarded, which is how ApiKeyExpiryChecker shipped
+  # outside this test.
+  @crontab_source "config/runtime.exs"
+
+  defp scheduled_workers do
+    Regex.scan(~r/\{\s*(?:"[^"]*"|\w+),\s*(ReactiveProxy\.[\w.]+)\}/, File.read!(@crontab_source))
+    |> Enum.map(fn [_, module] -> Module.concat([module]) end)
+    |> Enum.uniq()
+  end
+
   defp unique_config(worker) do
     %{} |> worker.new() |> Ecto.Changeset.get_change(:unique)
+  end
+
+  test "every worker in the crontab is covered by this test" do
+    scheduled = scheduled_workers()
+    assert scheduled != [], "found no crontab entries in #{@crontab_source} — the scan is broken"
+
+    covered = Enum.map(@cron_workers, fn {worker, _interval} -> worker end)
+
+    assert scheduled -- covered == [],
+           """
+           These workers are scheduled in #{@crontab_source} but missing from
+           @cron_workers, so nothing checks their uniqueness window:
+
+           #{Enum.map_join(scheduled -- covered, "\n", &"  #{inspect(&1)}")}
+           """
   end
 
   describe "unique periods are seconds, not milliseconds" do
