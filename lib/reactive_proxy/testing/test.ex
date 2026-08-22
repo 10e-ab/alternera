@@ -905,6 +905,12 @@ defmodule ReactiveProxy.Testing.Test do
 
   defp release_destroyed_body_file(_changeset, {:error, error}), do: {:error, error}
 
+  # Known window: the reference check and the `File.rm` run after this row's
+  # transaction committed, so a concurrent write that adopts the SAME owned
+  # path in between (only possible by handing another test's path to the API
+  # verbatim — every in-app writer copies) can lose its file. That surfaces
+  # as the editor's "missing or unreadable" state, not as a crash, and is
+  # accepted over serialising every test write on a filesystem check.
   defp release_owned_body_file(path, tenant_id, test_id) when is_binary(tenant_id) do
     if owned_body_file?(path, tenant_id) and
          not referenced_by_another_test?(path, tenant_id, test_id) do

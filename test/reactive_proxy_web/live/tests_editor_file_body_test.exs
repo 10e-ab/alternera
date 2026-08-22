@@ -353,10 +353,16 @@ defmodule ReactiveProxyWeb.TestsEditorFileBodyTest do
         |> render_submit()
 
       assert html =~ "Failed to save test"
-      assert html =~ "will be applied on the next save"
+      # The entry is postponed, not consumed: still listed, still ready.
+      assert html =~ "replaces the body on save"
 
       unchanged = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
       assert unchanged.response_storage_type == :inline_text
+      # The half-made copy was removed — nothing parked outside a saved row.
+      assert [] ==
+               Path.wildcard(
+                 Path.join([BodyStorage.storage_root(), tenant.id, "mock_response_*"])
+               )
 
       # Retry with the cause fixed and NO new file picked.
       view
@@ -368,7 +374,10 @@ defmodule ReactiveProxyWeb.TestsEditorFileBodyTest do
       assert File.read!(reloaded.response_body_file_path) == ~s({"uploaded":true})
     end
 
-    test "discarding a pending upload removes its file", %{conn: conn, tenant: tenant} do
+    test "removing the file after a failed save leaves nothing behind", %{
+      conn: conn,
+      tenant: tenant
+    } do
       mock = create_mock(tenant, %{response_text_body: ~s({"ok":true})})
 
       {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
@@ -384,15 +393,11 @@ defmodule ReactiveProxyWeb.TestsEditorFileBodyTest do
       |> form("#test-editor-form", test: %{"status_code" => "99999999999"})
       |> render_submit()
 
-      tenant_mock_dir = Path.join(BodyStorage.storage_root(), tenant.id)
-      assert [pending_file] = Path.wildcard(Path.join(tenant_mock_dir, "mock_response_*"))
-
       view
-      |> element("button[phx-click=discard_pending_body]")
+      |> element("button[phx-click=cancel_body_upload]")
       |> render_click()
 
-      refute render(view) =~ "will be applied on the next save"
-      refute File.exists?(pending_file)
+      refute render(view) =~ "body.json"
 
       view
       |> form("#test-editor-form", test: %{"status_code" => "200"})
@@ -400,6 +405,11 @@ defmodule ReactiveProxyWeb.TestsEditorFileBodyTest do
 
       reloaded = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
       assert reloaded.response_storage_type == :inline_text
+
+      assert [] ==
+               Path.wildcard(
+                 Path.join([BodyStorage.storage_root(), tenant.id, "mock_response_*"])
+               )
     end
 
     test "a rejected (too many files) pick does not block unrelated saves", %{
