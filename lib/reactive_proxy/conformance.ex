@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Conformance do
   @moduledoc """
-  Protocol-conformance suites: external, off-the-shelf test suites (h2spec
-  and Autobahn today; h1spec, testssl.sh planned) run against a live proxy
+  Protocol-conformance suites: external, off-the-shelf test suites (h2spec,
+  Autobahn and testssl.sh today; h1spec planned) run against a live proxy
   and recorded as Observatory runs of type `:conformance`.
 
   A conformance run is NOT a system test: the suite is somebody else's
@@ -27,6 +27,9 @@ defmodule ReactiveProxy.Conformance do
     * `ReactiveProxy.Conformance.AutobahnRunner` — both Autobahn roles
       (our server role and our upstream-client role), with
       `ReactiveProxy.Conformance.AutobahnReport` as the pure parser.
+    * `ReactiveProxy.Conformance.TestsslRunner` — both TLS targets (the
+      secure ingress and the reverse listener), with
+      `ReactiveProxy.Conformance.TestsslReport` as the pure parser.
     * `ReactiveProxy.Conformance.Fixtures` — the JSON:API fixture
       scaffolding (tenant flags, certificate, reverse site) both runners
       share.
@@ -88,6 +91,28 @@ defmodule ReactiveProxy.Conformance do
       script: "conformance/suites/autobahn-client.exs",
       target: "reverse plain listener",
       requires: [:docker]
+    },
+    %{
+      id: "testssl-ingress",
+      name: "testssl.sh (secure ingress)",
+      description:
+        "TLS configuration of the proxy port: protocols, ciphers, key exchange, " <>
+          "certificate and known vulnerabilities",
+      script: "conformance/suites/testssl-ingress.exs",
+      # The ONLY suite that needs no fixtures and no dashboard: it scans
+      # the proxy port, which serves TLS out of the box.
+      target: "secure ingress on the proxy port",
+      requires: []
+    },
+    %{
+      id: "testssl-reverse",
+      name: "testssl.sh (reverse listener)",
+      description:
+        "TLS configuration of the reverse listener, including whether it serves the " <>
+          "certificate chain it was given",
+      script: "conformance/suites/testssl-reverse.exs",
+      target: "reverse TLS listener",
+      requires: []
     }
   ]
 

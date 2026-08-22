@@ -385,6 +385,126 @@ defmodule ReactiveProxy.Conformance.Fixtures do
     end
   end
 
+  @doc """
+  Uploads a throwaway certificate signed by a throwaway CA, runs `fun`
+  with `{cert_id, ca_pem}`, and deletes the certificate afterwards.
+
+  Unlike `with_certificate/4`, the leaf sits under a two-level CA minted
+  for the run, and it is the ROOT that is handed back to the caller.
+
+  That distinction is the whole point. The uploaded `chain_pem` is the
+  INTERMEDIATE, and the caller trusts only the ROOT — so the leaf alone
+  does not verify, and a scanner reports a good chain only if the
+  listener actually served the intermediate it was given. (A one-level CA
+  would not test this at all: the leaf verifies directly against the
+  anchor whether or not a chain is served.) `SiteCache` concatenates
+  `chain_pem` onto the leaf when it materializes the certificate, so this
+  exercises that concatenation end to end.
+
+  Neither CA leaves the run: they sign one leaf, are trusted by one
+  scanner process, and are dropped when `fun` returns.
+  """
+  @spec with_ca_signed_certificate(
+          api(),
+          (-> term()),
+          [String.t()],
+          ({String.t(), String.t()} -> term())
+        ) :: term()
+  def with_ca_signed_certificate(api, log, hostnames, fun) do
+    material = generate_ca_signed_cert(hostnames)
+
+    body = %{
+      data: %{
+        type: "server_certificate",
+        attributes: %{
+          name: "conformance-#{api.tag}-#{System.unique_integer([:positive])}",
+          cert_pem: material.cert_pem,
+          key_pem: material.key_pem,
+          # The intermediate only. The root is the scanner's anchor and is
+          # deliberately NOT served — see the moduledoc.
+          chain_pem: material.chain_pem
+        }
+      }
+    }
+
+    case json_api(api, :post, "/tenants/#{api.tenant_id}/server-certificates", body) do
+      {:ok, 201, resp} ->
+        cert_id = resp["data"]["id"]
+        log.("[#{api.tag}] uploaded CA-signed server certificate #{cert_id}")
+
+        try do
+          fun.({cert_id, material.root_pem})
+        after
+          delete_resource(
+            api,
+            "/tenants/#{api.tenant_id}/server-certificates/#{cert_id}",
+            "certificate",
+            log
+          )
+        end
+
+      {:ok, status, resp} ->
+        {:error, "CA-signed server-certificate upload failed: #{status} #{brief(resp)}"}
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  @doc """
+  A throwaway two-level CA and a leaf covering `hostnames` beneath it.
+
+  Returns `%{cert_pem:, key_pem:, chain_pem:, root_pem:}` — the leaf, its
+  key, the INTERMEDIATE that must be served alongside the leaf for it to
+  verify, and the ROOT to hand a verifier as its only trust anchor.
+
+  The leaf key is RSA-2048 rather than EC on purpose: X509's `:server`
+  template sets `keyUsage` to `digitalSignature, keyEncipherment`, which
+  is correct for RSA but wrong for an EC key (testssl flags an EC leaf
+  with `keyEncipherment` as "incorrectly used for key agreement"). Using
+  RSA keeps the fixture from manufacturing a finding of its own.
+  """
+  def generate_ca_signed_cert(hostnames) do
+    root_key = X509.PrivateKey.new_ec(:secp256r1)
+
+    root =
+      X509.Certificate.self_signed(
+        root_key,
+        "/CN=ReactiveProxy Conformance Root CA/O=ReactiveProxy",
+        template: :root_ca
+      )
+
+    intermediate_key = X509.PrivateKey.new_ec(:secp256r1)
+
+    intermediate =
+      X509.Certificate.new(
+        X509.PublicKey.derive(intermediate_key),
+        "/CN=ReactiveProxy Conformance Intermediate CA/O=ReactiveProxy",
+        root,
+        root_key,
+        template: :ca
+      )
+
+    leaf_key = X509.PrivateKey.new_rsa(2048)
+
+    leaf =
+      X509.Certificate.new(
+        X509.PublicKey.derive(leaf_key),
+        "/CN=#{hd(hostnames)}",
+        intermediate,
+        intermediate_key,
+        template: :server,
+        extensions: [subject_alt_name: Extension.subject_alt_name(hostnames)]
+      )
+
+    %{
+      cert_pem: X509.Certificate.to_pem(leaf),
+      key_pem: X509.PrivateKey.to_pem(leaf_key),
+      chain_pem: X509.Certificate.to_pem(intermediate),
+      root_pem: X509.Certificate.to_pem(root)
+    }
+  end
+
   @doc "Throwaway self-signed server certificate covering `hostnames`."
   def generate_self_signed_cert(hostnames) do
     key = X509.PrivateKey.new_ec(:secp256r1)

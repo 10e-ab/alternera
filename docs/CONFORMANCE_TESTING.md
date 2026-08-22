@@ -6,7 +6,7 @@ against a live instance and records them in the Observatory as runs of type
 
 A conformance run is a dashboard, not a gate. The suite is somebody else's
 assertions about the protocol (RFC 7540 for h2spec, RFC 6455 for
-Autobahn); a red case is a finding
+Autobahn) or about TLS practice (testssl.sh); a red case is a finding
 to triage, and the signal that matters is **how the failing set moved since
 the previous run**. The UI therefore shows the per-case matrix grouped by
 spec section and a `+N new / −M fixed` diff, and a run's status is simply
@@ -23,8 +23,10 @@ Background research on which suites exist and why these were picked:
 | `h2spec` | HTTP/2 (RFC 7540) + HPACK (RFC 7541), `--strict` | the **TLS reverse listener** (`:8443` by default) | `h2spec` binary on PATH (`brew install h2spec`; baked into the release runner bundle) or `docker run summerwind/h2spec` |
 | `autobahn-server` | WebSocket (RFC 6455) + permessage-deflate (RFC 7692), ~500 cases — our **server** role | the **plain reverse listener** (`:8080` by default) | `docker run crossbario/autobahn-testsuite` (**docker only**) |
 | `autobahn-client` | the same suite against our **upstream client** role | the same listener, with the fuzzer as the upstream | same image, two containers |
+| `testssl-ingress` | TLS configuration: protocols, ciphers, key exchange, certificate, known vulnerabilities | the **secure ingress on the proxy port** (`:8888`) | `testssl.sh` on PATH (baked into the release runner bundle) or `docker run ghcr.io/testssl/testssl.sh:3.2` |
+| `testssl-reverse` | the same scan, plus HTTP response headers and whether the listener serves its certificate **chain** | the **TLS reverse listener** (`:8443`) | same |
 
-Planned: h1spec, testssl.sh.
+Planned: h1spec.
 
 ### Why Autobahn is two suites
 
@@ -88,6 +90,159 @@ Consequences:
 - Fixtures are created with the target's **system** API key in the
   **System Test** tenant (no third credential).
 
+### Why testssl is two suites, and why there is no mTLS suite
+
+The two TLS endpoints are different endpoints: different certificates,
+different ALPN (`http/1.1` [+ `rpsr/1`] on the ingress, `h2, http/1.1` on
+the reverse listener), different session-ticket policy, different
+fixtures. Their failing sets are unrelated, so each gets its own
+run-to-run diff — the same reasoning as Autobahn's two roles.
+
+There is deliberately **no mTLS suite**, despite features 028/029/030
+having built an entire client-certificate surface:
+
+- testssl's `--mtls` only adds `-cert` to its `openssl s_client`
+  invocations. The socket-based probes — protocols, ciphers, forward
+  secrecy, preferences, vulnerabilities, client simulation, i.e. nearly
+  the whole scan — never present the certificate, so an mTLS run's matrix
+  would be near-identical to the plain one's.
+- The ingress requests a certificate but does not require one
+  (`fail_if_no_peer_cert: false`), so testssl completes its handshakes
+  without one and reports `clientAuth: optional` / `clientAuth_CA_list:
+  empty`. That pair **is** the 029 wire contract — no CA hints, so
+  clients do not filter their certificates — and the plain scan observes
+  it for free.
+- What 029/030 actually built is authentication *semantics*: fingerprint
+  pinning, refusal of unmatched certificates, `auth_match: :all` extras,
+  the rpsr/1 preamble. A TLS scanner cannot see any of it.
+  `test/integration/secure_ingress_*.exs` covers that, and tlsfuzzer is
+  the tool for abusing the handshake itself.
+
+### What testssl runs, and what it deliberately does not
+
+The selection unit is the testssl **section**, not a case pattern —
+testssl cannot run a subset of a section, and post-filtering would record
+cases as "not run" that were in fact run, which is the thing `selection`
+exists to prevent. `--cases`/`--exclude-cases` therefore take section
+names: `protocols ciphers serverPreferences fs serverDefaults
+headerResponse vulnerabilities browserSimulations cipherTests grease
+rating singleCipher`.
+
+Both defaults omit `cipherTests` (~370 ciphers × 2 protocols of
+handshakes for an INFO table), `grease` and `rating`. Ask for them
+explicitly when you want them.
+
+testssl does not always honour that exactly: it emits a `rating` section
+of its own accord on `testssl-reverse` (where the HTTP checks run) but
+not on `testssl-ingress`. Those cases are reported as they arrive —
+`observations.sections_requested` records what was asked for, and the
+matrix records what came back.
+
+`testssl-ingress` additionally omits `headerResponse` (`-h`). Every HTTP
+probe testssl sends is `GET / Host: localhost:8888` — a forward-proxy
+request naming the proxy itself. Unauthenticated it earns a 407;
+authenticated it is refused by `Streaming.SelfLoopGuard`. Grading those
+headers would grade the proxy's own error page. On `testssl-reverse` the
+section is meaningful, because a site actually forwards to the run's
+upstream.
+
+### `testssl-ingress` is the first suite that needs nothing
+
+It creates no fixtures and makes **no JSON:API calls at all**: the proxy
+port already speaks TLS (`provision_endpoint_cert: true` mints an
+endpoint certificate at boot), so there is nothing to set up.
+`TEST_API_KEY` and `TEST_TENANT_ID` are not required, and the shell
+runner does not insist on a reachable dashboard for it.
+
+`testssl-reverse` is the usual shape: it flips `reverse_proxy_enabled`
+on, starts an in-process upstream, uploads a certificate, creates a site,
+and unwinds all of it afterwards.
+
+### Trust anchors: making the certificate checks mean something
+
+Both endpoints serve throwaway certificates, so an out-of-the-box scan
+reports a permanently failed chain of trust that says nothing at all.
+Each suite hands testssl a trust anchor with `--add-ca`:
+
+- **`testssl-reverse`** mints a **two-level** CA for the run. The site's
+  uploaded `chain_pem` is the *intermediate*; the scanner trusts only the
+  *root*. The leaf therefore does not verify on its own, and a green
+  `cert_chain_of_trust` proves the listener actually served the
+  intermediate it was given (`SiteCache` concatenates `chain_pem` onto
+  the leaf). A one-level CA would prove nothing — the leaf would verify
+  against the anchor whether or not a chain was served. Verified
+  independently with `openssl s_client -showcerts`: the listener serves
+  two certificates, leaf + intermediate.
+- **`testssl-ingress`** uses the endpoint certificate itself, read off
+  the listener during preflight. This is *tautological* — it only says
+  the endpoint serves what it serves — but it removes a permanent
+  CRITICAL that would otherwise dominate the matrix, while leaving the
+  certificate checks that do carry information (key size, signature
+  algorithm, lifetime, SAN match, revocation URIs) live. Two of those
+  fail today.
+
+### Reading a testssl run
+
+Every finding is one case, id `<section>/<testssl id>`. Severity maps to
+status, and **`LOW` is a failure**:
+
+| testssl severity | case status |
+|---|---|
+| `OK`, `INFO` | pass |
+| `LOW`, `MEDIUM`, `HIGH`, `CRITICAL` | **fail** |
+| `WARN` | skip ("check couldn't be performed") |
+| `DEBUG` | dropped, not shown |
+
+The line sits at `LOW` on purpose: the TLS-configuration findings this
+suite exists to catch — CBC suites, missing server cipher order, obsolete
+cipher lists, ticket-key rotation, LUCKY13 — are nearly all `LOW`.
+Drawing it at `MEDIUM` would hide exactly the signal.
+
+`INFO` carries most of the interesting *content* but passes, so a changed
+INFO value never moves the diff on its own. The report's `observations`
+therefore lift the values worth comparing by eye into `highlights` (ALPN,
+cipher order, curves, signature algorithms, client auth, session
+resumption, certificate facts, grade).
+
+**Attribution.** A finding that is red for a reason other than the
+listener's configuration is labelled in its detail and listed under
+`observations.attributed`:
+
+- `[fixture]` — the run's own certificate or upstream is what it is and
+  always will be (a locally minted certificate has no CRL or OCSP URI;
+  the run's upstream sends no HSTS and compresses its responses).
+- `[scanner]` — testssl is wrong. See `FS_KEMs` in the baseline below.
+
+Labelled findings still **fail**. Reclassifying them as passes would hide
+the day one of them changes, which is the only interesting thing they can
+do.
+
+**Two things testssl reports are deliberately not cases.** The raw
+server certificate (`cert`, whose finding text is the PEM body) is data,
+not a check — `cert_fingerprintSHA256` identifies the certificate in one
+stable line instead. And `clientProblem*`:
+
+**`clientProblem*` is not a case.** testssl's top-level `clientProblemN`
+entries describe the machine running the scan (`engine_problem`: "No
+engine or GOST support via engine with your /usr/bin/openssl"), not the
+target. They are recorded in `observations.client_problems` and kept out
+of the matrix.
+
+**Run validity.** A dropped probe does not look like an error to testssl,
+it looks like a finding — "TLS 1.2: not offered" — and the diff would
+faithfully report it as a regression. Every run that includes the
+`protocols` section is therefore checked against controls (both listeners
+offer TLS 1.3 and TLS 1.2 and nothing below); a run whose controls
+disagree with reality is reported as an **error** rather than recorded as
+a matrix. Re-run it. (A run narrowed to sections that exclude `protocols`
+has no controls to check and is not second-guessed.)
+
+**Truncation.** testssl appends findings to its JSON file as it produces
+them and only writes the closing brackets at the end, so a killed or
+timed-out scan leaves real findings behind an invalid ending. The parser
+repairs the document, keeps what was reached, and sets
+`observations.truncated: true`.
+
 ## Running
 
 ### From the Observatory
@@ -119,6 +274,16 @@ TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh autobahn-server --cases "
 TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh autobahn-client --exclude-cases "9.* 12.* 13.*"
 ```
 
+The ingress TLS scan needs no tenant and no dashboard at all:
+
+```bash
+./conformance/run_conformance.sh testssl-ingress
+```
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh testssl-reverse --cases "protocols vulnerabilities"
+```
+
 Environment (same contract as the system-test runner):
 
 | Variable | Default | Meaning |
@@ -137,6 +302,9 @@ Environment (same contract as the system-test runner):
 | `AUTOBAHN_IMAGE` | pinned tag | override when the pinned image tag is withdrawn |
 | `AUTOBAHN_TIMEOUT_MS` | 45 min | hard cap; the container is killed, not just detached |
 | `CONFORMANCE_FUZZINGSERVER_PORT` | `9001` | loopback port `autobahn-client` publishes |
+| `TESTSSL` | — | explicit `testssl.sh` path (else PATH, else docker) |
+| `TESTSSL_IMAGE` | pinned `ghcr.io/testssl/testssl.sh:3.2` | override when the pinned tag is withdrawn |
+| `TESTSSL_TIMEOUT_MS` | 20 min | hard cap; the container is killed, and the partial report is still read |
 
 Artifacts land in `conformance/reports/conformance_<suite>_<ts>.*`: the
 JSON report the Observatory worker consumes, the raw console log, and for
@@ -330,6 +498,117 @@ H2 codec (forward H2 is affected equally):
 - **`generic/2/2-3`:** after a `WINDOW_UPDATE` or `PRIORITY` on a
   half-closed(remote) stream the response body never arrives.
 - **`generic/5/1`:** a fully-indexed HPACK header block gets `RST_STREAM`.
+
+## testssl baselines (2026-08-22)
+
+Both scans ran from `ghcr.io/testssl/testssl.sh:3.2` (version 3.2.4)
+against the dev instance on this box.
+
+### `testssl-ingress` — 134 findings, 131 passed, 3 failed, 0 skipped (~80 s)
+
+| Finding | Severity | Attribution |
+|---|---|---|
+| `serverDefaults/cert_extlifeSpan` — "3650 days" | HIGH | **real** |
+| `serverDefaults/cert_revocation` — "Neither CRL nor OCSP URI provided" | HIGH | `[fixture]` |
+| `fs/FS_KEMs` — "No KEMs offered" | LOW | `[scanner]` |
+
+- **`cert_extlifeSpan` is a real finding.**
+  `SSL.EndpointCertificateProvisioner` mints the endpoint certificate
+  with `@default_validity_days 3650`. Ten years is far outside anything a
+  public CA would issue and outside what testssl considers acceptable.
+  Nothing external validates this certificate — it is fingerprint-pinned
+  or simply trusted — so it is not urgent, but the number is a choice
+  worth revisiting.
+- **`FS_KEMs` is a scanner artifact, not a proxy finding**, and this is
+  worth spelling out because it is the sort of red that would otherwise
+  be filed as a real one. testssl reports "No KEMs offered" while its
+  **own client simulations in the same run** negotiate `X25519MLKEM768`
+  (Chromium 137, Firefox 137, Edge 133, OpenSSL 3.5). Confirmed
+  independently: an OTP handshake pinned to
+  `supported_groups: [:x25519mlkem768]` completes, while the same
+  handshake pinned to a group the server does not offer (`ffdhe8192`) is
+  refused with `insufficient_security`. The hybrid PQ KEM is offered;
+  testssl 3.2.4's probe does not see it. **Re-check when the pinned image
+  moves** — if upstream fixes the probe this case turns green, and the
+  `[scanner]` label becomes a lie.
+
+Everything else is green, and rather more of it than expected: OTP 29's
+default cipher suites are all AEAD (no CBC, no RSA key exchange, no 3DES,
+no RC4, no export/NULL), so `LUCKY13`, `SWEET32`, `BEAST`, `ROBOT`,
+`FREAK`, `DROWN`, `POODLE` and the obsolete-cipher lists pass without any
+configuration. `secure_client_renego` also passes — OTP disconnects after
+repeated renegotiation attempts.
+
+Worth reading rather than counting (`observations.highlights`):
+
+- `clientAuth: optional` + `clientAuth_CA_list: empty` — **the 029 wire
+  contract, observed from outside.** The ingress requests a certificate
+  and advertises no CAs, which is exactly what lets fingerprint-pinned
+  client certificates be sent at all.
+- `ALPN: http/1.1` — no `rpsr/1`, because `:secure_relay` is not licensed
+  on this instance. A licensed instance should show it.
+- `cipher_order: NOT a server cipher order configured` — INFO, so it
+  passes. Setting `honor_cipher_order` is a live option, not a defect.
+- `sessionresumption_ticket: not supported` / `TLS_session_ticket: no --
+  no lifetime advertised`, while `sessionresumption_ID: supported`. The
+  ingress **does** issue TLS 1.3 stateless tickets (feature 029); testssl
+  probes ticket resumption the TLS 1.2 way, so this is a blind spot in
+  the scan, not a regression in the proxy.
+
+### `testssl-reverse` — 160 findings, 155 passed, 5 failed, 0 skipped (~76 s)
+
+| Finding | Severity | Attribution |
+|---|---|---|
+| `fs/FS_TLS12_sig_algs` — list includes `RSA+SHA1` | LOW | **real** |
+| `serverDefaults/cert_revocation` | HIGH | `[fixture]` |
+| `headerResponse/HSTS` — "not offered" | LOW | `[fixture]` |
+| `vulnerabilities/BREACH` — "gzip deflate HTTP compression detected" | MEDIUM | `[fixture]` |
+| `fs/FS_KEMs` | LOW | `[scanner]` |
+
+- **`FS_TLS12_sig_algs` is a real finding, and a difference between the
+  two listeners.** The reverse listener advertises `RSA+SHA1` among its
+  TLS 1.2 signature algorithms; the secure ingress, with an RSA
+  certificate of the same kind, does not. The likely cause is that
+  `Proxy.SecureIngress` passes an explicit
+  `versions: [:"tlsv1.3", :"tlsv1.2"]` while
+  `ReverseProxy.Listener.continue_handshake/4` passes only the
+  certificate and ALPN, inheriting OTP's defaults — which appear to
+  include legacy signature algorithms. The mechanism is inferred from the
+  configuration difference, not yet confirmed at the OTP level; the
+  observation itself is direct.
+- `HSTS` and `BREACH` are the run's own upstream talking, not the
+  listener: the in-process `OkUpstream` sends no HSTS header and its
+  responses are compressed. They say nothing about the proxy's TLS.
+- **`cert_chain_of_trust` passes, and that is a positive result.** The
+  scanner trusts only the run's root CA while the site serves a leaf
+  signed by an intermediate, so a green here means the listener really
+  did serve the chain it was given. Confirmed independently with
+  `openssl s_client -showcerts`: two certificates, leaf +
+  `ReactiveProxy Conformance Intermediate CA`.
+- `ALPN_HTTP2: h2` and `overall_grade: A+`.
+
+### Blast radius, measured
+
+A default ingress scan opened **264 connections** in 83 s.
+`ConnectionAdmission` reported `pending_handshakes: 0` before and after,
+with `total_admitted` and `total_released` equal on both sides — **no
+handshake-token leak** across several hundred deliberately failed
+handshakes, which is the most sustained test of that path so far.
+
+Other effects worth knowing before running one:
+
+- Roughly a dozen HTTP probes earn a 407 and feed `AuthRateLimiter`,
+  whose threshold is 10 failures per IP per minute. A scan can therefore
+  block **credential evaluation** for the scanner's source address for a
+  minute. From docker that address is the gateway; from a native run it
+  is `127.0.0.1`, which would also throttle a developer's own basic-auth
+  requests briefly. Harmless to the scan itself, which is why `-h` is off
+  for the ingress.
+- The reverse listener logs a warning per refused handshake, and a scan
+  makes hundreds (SSLv2/SSLv3/TLS 1.0 probes, unsupported ciphers). Noisy
+  but expected.
+- No `certificate_errors` rows: those are written only for a
+  presented-but-unmatched client certificate, and testssl presents none.
 
 ## When a run aborts
 

@@ -60,9 +60,25 @@ if echo "$OUT" | grep -qiE "compiling|:hex" ; then
 fi
 pass "Mix.install cache is warm"
 
-echo "==> 5. Runner tree writable by the app user (reports dirs)"
+echo "==> 5. Conformance suite runners are on PATH and usable"
+# The conformance suites resolve their runner as explicit env var -> PATH ->
+# docker. A compiled release has no docker, so PATH is the only resolution
+# that can work there: if these are missing the suites are silently
+# docker-only in production.
+docker run --rm "$FULL_TAG" bash -lc 'command -v h2spec >/dev/null' \
+  || fail "h2spec is not on PATH in the runner image"
+# testssl.sh reaches its etc/ data relative to its own real path, and needs
+# hexdump + a DNS client present even for a --nodns scan, so --version is a
+# genuine smoke test of all three.
+OUT=$(docker run --rm "$FULL_TAG" bash -lc 'testssl.sh --version 2>&1') \
+  || fail "testssl.sh is not runnable in the runner image:\n$OUT"
+echo "$OUT" | grep -qi "testssl.sh version" \
+  || fail "testssl.sh did not report a version (missing hexdump/dig/etc?):\n$OUT"
+pass "h2spec and testssl.sh are present and runnable"
+
+echo "==> 6. Runner tree writable by the app user (reports dirs)"
 docker run --rm "$FULL_TAG" \
-  bash -lc 'touch /app/runner/system_test/reports/.probe /app/runner/load_test/reports/.probe' \
+  bash -lc 'touch /app/runner/system_test/reports/.probe /app/runner/load_test/reports/.probe /app/runner/conformance/reports/.probe' \
   || fail "reports dirs not writable by app user"
 pass "reports dirs writable"
 

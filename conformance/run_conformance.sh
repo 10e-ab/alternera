@@ -14,6 +14,13 @@
 #                     Autobahn case ids ("6.*", "9.1.1").
 #   autobahn-client   The same suite against our upstream CLIENT role. Also
 #                     publishes a fuzzer port on loopback (default 9001).
+#   testssl-ingress   TLS configuration of the PROXY PORT (secure ingress).
+#                     Needs testssl.sh or docker. Creates no fixtures and needs
+#                     NO dashboard. Case patterns are testssl SECTION names
+#                     ("protocols vulnerabilities").
+#   testssl-reverse   The same scan against the reverse TLS listener, with a
+#                     site whose certificate is signed by a CA minted for the
+#                     run (so the chain-of-trust check is a real one).
 #
 # --sections is kept as an alias for --cases (h2spec's word for the same thing).
 #
@@ -31,6 +38,8 @@
 #   H2SPEC / H2SPEC_SECTIONS         see conformance/suites/h2spec.exs
 #   AUTOBAHN_IMAGE / AUTOBAHN_TIMEOUT_MS / CONFORMANCE_FUZZINGSERVER_PORT
 #                                    see conformance/suites/autobahn-server.exs
+#   TESTSSL / TESTSSL_IMAGE / TESTSSL_TIMEOUT_MS
+#                                    see conformance/suites/testssl-ingress.exs
 #
 # Output: streams the suite's progress, writes
 # conformance/reports/conformance_<suite>_<ts>.{json,xml,log}, and ends with
@@ -72,7 +81,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --help)
-      sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*)
@@ -108,10 +117,25 @@ check_port() {
   fi
 }
 
+# What each suite actually needs to be reachable before it starts. The
+# testssl suites are the reason this is per-suite rather than a fixed pair:
+# testssl-ingress scans the proxy port itself and creates no fixtures, so
+# requiring a dashboard would refuse a run that would have worked.
+NEED_PROXY=1
+NEED_DASHBOARD=1
+
 echo "Conformance suite: $SUITE"
 case "$SUITE" in
   autobahn-*)
     echo "Proxy: ${PROXY_HOST}:${PROXY_PORT}  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}  Reverse HTTP: 127.0.0.1:${REVERSE_HTTP_PORT}"
+    ;;
+  testssl-ingress)
+    NEED_DASHBOARD=0
+    echo "Target: TLS on the proxy port ${PROXY_HOST}:${PROXY_PORT} (no fixtures, no dashboard)"
+    ;;
+  testssl-reverse)
+    NEED_PROXY=0
+    echo "Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}  Reverse TLS: 127.0.0.1:${REVERSE_TLS_PORT}"
     ;;
   *)
     echo "Proxy: ${PROXY_HOST}:${PROXY_PORT}  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}  Reverse TLS: 127.0.0.1:${REVERSE_TLS_PORT}"
@@ -125,12 +149,12 @@ if [ -n "$EXCLUDE_CASES" ]; then
   echo "Excluding: $EXCLUDE_CASES"
 fi
 
-if ! check_port "$PROXY_HOST" "$PROXY_PORT"; then
+if [ "$NEED_PROXY" = "1" ] && ! check_port "$PROXY_HOST" "$PROXY_PORT"; then
   echo "ERROR: proxy not reachable on ${PROXY_HOST}:${PROXY_PORT}"
   finish 2
 fi
 
-if ! check_port "$PHOENIX_HOST" "$PHOENIX_PORT"; then
+if [ "$NEED_DASHBOARD" = "1" ] && ! check_port "$PHOENIX_HOST" "$PHOENIX_PORT"; then
   echo "ERROR: dashboard not reachable on ${PHOENIX_HOST}:${PHOENIX_PORT} (the suite creates its fixtures through the JSON:API)"
   finish 2
 fi
@@ -139,6 +163,7 @@ fi
 # git binary — the lock check would shell out to git for git-sourced deps.
 MIX_ENV="${MIX_ENV:-dev}" \
 CONFORMANCE_REPORTS_DIR="$REPORTS_DIR" \
+PROXY_PORT="$PROXY_PORT" \
 CONFORMANCE_REVERSE_TLS_PORT="$REVERSE_TLS_PORT" \
 CONFORMANCE_REVERSE_HTTP_PORT="$REVERSE_HTTP_PORT" \
 CONFORMANCE_CASES="$CASES" \
