@@ -2001,7 +2001,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     Logger.info("Cleaning up test tenant #{tenant_id}")
 
     # Delete HTTP exchanges
-    {:ok, _} =
+    %Ash.BulkResult{} =
       HttpExchange
       |> Ash.Query.filter(tenant_id == ^tenant_id)
       |> Ash.bulk_destroy(:destroy, %{},
@@ -2010,9 +2010,9 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         return_errors?: false
       )
 
-    # Delete mocks
-    {:ok, _} =
-      Mock
+    # Delete tests (mocks/spies/probes)
+    %Ash.BulkResult{} =
+      ReactiveProxy.Testing.Test
       |> Ash.Query.filter(tenant_id == ^tenant_id)
       |> Ash.bulk_destroy(:destroy, %{},
         authorize?: false,
@@ -2021,7 +2021,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       )
 
     # Delete proxy IP addresses
-    {:ok, _} =
+    %Ash.BulkResult{} =
       ProxyIpAddress
       |> Ash.Query.filter(tenant_id == ^tenant_id)
       |> Ash.bulk_destroy(:destroy, %{},
@@ -2031,7 +2031,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       )
 
     # Delete proxy users
-    {:ok, _} =
+    %Ash.BulkResult{} =
       ProxyUser
       |> Ash.Query.filter(tenant_id == ^tenant_id)
       |> Ash.bulk_destroy(:destroy, %{},
@@ -2041,7 +2041,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       )
 
     # Delete settings
-    {:ok, _} =
+    %Ash.BulkResult{} =
       ProxySettings
       |> Ash.Query.filter(tenant_id == ^tenant_id)
       |> Ash.bulk_destroy(:destroy, %{},
@@ -2050,8 +2050,19 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         return_errors?: false
       )
 
+    # Delete the tenant's CA certificates (auto-provisioned on create;
+    # the FK restricts tenant deletion while any remain)
+    %Ash.BulkResult{} =
+      ReactiveProxy.SSL.TenantCertificate
+      |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.bulk_destroy(:destroy, %{},
+        authorize?: false,
+        tenant: tenant_id,
+        return_errors?: false
+      )
+
     # Delete tenant itself
-    {:ok, _} = Tenant.destroy(tenant, authorize?: false)
+    :ok = Tenant.destroy(tenant, authorize?: false)
 
     Logger.info("Cleaned up test tenant #{tenant_id}")
   end

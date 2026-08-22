@@ -535,6 +535,10 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
     @describetag :requires_loopback_alias_127_0_0_99
     test "a disabled tenant's proxy users are refused; re-enable restores them" do
       tenant = SystemTestHelper.create_test_tenant("disabled_check")
+      # Nothing in this file runs the ResourceTracker sweep, so delete the
+      # ephemeral tenant here — on failure too, whatever state it is in.
+      on_exit(fn -> SystemTestHelper.cleanup_test_tenant(tenant) end)
+
       %{credentials: credentials} = SystemTestHelper.create_test_proxy_user(tenant)
 
       # The other describes in this file send failing auth attempts from
