@@ -59,7 +59,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
 
   require Logger
 
-  @suite "http-garden"
+  @suite "http-garden-reverse"
 
   # Pinned: the corpus is upstream's trophy list and the judge is upstream's
   # `diff.py`, so a checkout bump can move the baseline with no code change.

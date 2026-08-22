@@ -257,10 +257,10 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunnerTest do
 
   describe "the registry entry" do
     test "declares docker and points at a script that exists" do
-      suite = ReactiveProxy.Conformance.suite("http-garden")
+      suite = ReactiveProxy.Conformance.suite("http-garden-reverse")
 
       assert suite.requires == [:docker]
-      assert suite.script == "conformance/suites/http-garden.exs"
+      assert suite.script == "conformance/suites/http-garden-reverse.exs"
       assert File.regular?(suite.script)
       assert suite.target =~ "reverse"
     end

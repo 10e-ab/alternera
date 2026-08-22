@@ -25,7 +25,7 @@ Background research on which suites exist and why these were picked:
 | `autobahn-client` | the same suite against our **upstream client** role | the same listener, with the fuzzer as the upstream | same image, two containers |
 | `testssl-ingress` | TLS configuration: protocols, ciphers, key exchange, certificate, known vulnerabilities | the **secure ingress on the proxy port** (`:8888`) | `testssl.sh` on PATH (baked into the release runner bundle) or `docker run ghcr.io/testssl/testssl.sh:3.2` |
 | `testssl-reverse` | the same scan, plus HTTP response headers and whether the listener serves its certificate **chain** | the **TLS reverse listener** (`:8443`) | same |
-| `http-garden` | HTTP/1.1 request parsing and forwarding, **differentially** against haproxy, nginx and pound: what did each proxy *emit* for the same bytes? | the **plain reverse listener** (`:8080`) | `docker` + a one-time `./conformance/http_garden_prepare.sh` |
+| `http-garden-reverse` | HTTP/1.1 request parsing and forwarding, **differentially** against haproxy, nginx and pound: what did each proxy *emit* for the same bytes? | the **plain reverse listener** (`:8080`) | `docker` + a one-time `./conformance/http_garden_prepare.sh` |
 
 Planned: h1spec.
 
@@ -53,7 +53,7 @@ Three consequences worth knowing before reading a run:
   * **Agreeing with the strict references is never a finding.** The verdict
     is largest-cluster, so refusing a malformed request while lenient
     proxies forward it passes.
-  * **The case matrix is not the whole run.** See "Reading an http-garden
+  * **The case matrix is not the whole run.** See "Reading an http-garden-reverse
     run" below — the first real finding it produced was invisible in it.
 
 ### Why Autobahn is two suites
@@ -311,13 +311,13 @@ must never happen inside a timed run:
 ```
 
 ```bash
-TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden-reverse
 ```
 
 Its case patterns are group names, ids or globs rather than spec sections:
 
 ```bash
-TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden --cases "trophy ours/*chunk*"
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden-reverse --cases "trophy ours/*chunk*"
 ```
 
 If a reference will not build on your platform, drop it — the verdict works
@@ -663,7 +663,7 @@ Other effects worth knowing before running one:
 - No `certificate_errors` rows: those are written only for a
   presented-but-unmatched client certificate, and testssl presents none.
 
-## Reading an http-garden run
+## Reading an http-garden-reverse run
 
 Every case row carries, for each proxy, its classification and the raw
 bytes it emitted — enough to triage without re-running anything.
@@ -709,7 +709,7 @@ findings live that the matrix *cannot* show, because the same quirk
 normalisation that makes the comparison fair also absorbs the difference.
 The `Connection` header below is the worked example.
 
-## http-garden baseline (2026-08-22)
+## http-garden-reverse baseline (2026-08-22)
 
 53 cases, **42 passed / 11 failed / 0 skipped**. Stable: two consecutive
 runs produced not just the same counts but the **identical failing set**.

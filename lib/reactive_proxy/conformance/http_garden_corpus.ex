@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Conformance.HttpGardenCorpus do
   @moduledoc """
-  The payload corpus the `http-garden` suite sends through every
-  transducer.
+  The payload corpus the HTTP Garden conformance suites send through
+  every transducer.
 
   The garden itself has no cases — it is a differential fuzzer with a REPL.
   A conformance suite needs a stable, named, ordered set of inputs, so this

@@ -1,5 +1,5 @@
 # `garden-tools` — runs BOTH the HTTP Garden driver and the garden's echo
-# server for the `http-garden` conformance suite.
+# server for the HTTP Garden conformance suites.
 #
 # Two reasons it exists rather than running the garden's tooling on the host:
 #

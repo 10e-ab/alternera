@@ -15,6 +15,9 @@ with the first baseline". `TESTSSL_CONFORMANCE_PLAN.md` is the model.
 
 ## 0. Decisions in one screen
 
+> Suite id: the plan below calls it `http-garden`; it **shipped as
+> `http-garden-reverse`** once a forward-port sibling was planned. See §12.
+
 | # | Question | Decision |
 |---|---|---|
 | 1 | Observatory suite at all? | **Yes — one suite, `http-garden`, whose cases are a curated payload corpus** (the garden's transducer trophies + its quirk probes + our own seams) and whose verdict is the garden's own `categorize_discrepancy` against a small set of reference transducers. Not a fuzzer; the REPL stays a manual tool. §1 |
@@ -682,12 +685,29 @@ this section is only where the build differed from the plan.
 | orchestration | `lib/reactive_proxy/conformance/http_garden_runner.ex` |
 | driver | `conformance/http_garden/driver.py` + `Dockerfile` |
 | one-time prepare | `conformance/http_garden_prepare.sh` |
-| suite script | `conformance/suites/http-garden.exs` |
+| suite script | `conformance/suites/http-garden-reverse.exs` |
 | tests (77) | `test/reactive_proxy/conformance/http_garden_{corpus,report,runner}_test.exs` |
 
 Registry entry, `run_conformance.sh` case and a `.gitignore` for
 `conformance/vendor/` as planned. The Observatory picks the suite up from
 the registry with no UI change, as §6 predicted.
+
+### Renamed after the fact
+
+The suite shipped as `http-garden` and was renamed **`http-garden-reverse`**
+the same day, once the forward-port sibling was planned
+([HTTP_GARDEN_FORWARD_HANDOFF.md](HTTP_GARDEN_FORWARD_HANDOFF.md)). Reason:
+every other multi-target tool qualifies both suites
+(`testssl-ingress`/`testssl-reverse`, `autobahn-server`/`autobahn-client`),
+and a bare `http-garden` beside `http-garden-forward` says nothing about
+which listener it measures.
+
+The suite id is the run-to-run diff key (`TestWorker.conformance_history/2`
+filters `protocol == ^suite`), so the rename orphaned the existing history —
+one Observatory run. That cost only grows, which is why it was done
+immediately rather than later. **The compose project, the docker network
+(`http-garden_default`), the image prefix and the vendored checkout path are
+all still `http-garden`** — they name the upstream tool, not our suite.
 
 ### Where the build differed from §0–§10
 

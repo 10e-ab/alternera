@@ -1,7 +1,7 @@
-# HTTP Garden differential conformance — entry script for
+# HTTP Garden differential conformance, REVERSE listener — entry script for
 # conformance/run_conformance.sh.
 #
-#     MIX_ENV=dev mix run --no-deps-check --no-start conformance/suites/http-garden.exs
+#     MIX_ENV=dev mix run --no-deps-check --no-start conformance/suites/http-garden-reverse.exs
 #
 # Topology: a driver container on the garden's compose network sends each
 # corpus payload through the reference transducers AND through the proxy's
@@ -51,7 +51,7 @@ case HttpGardenRunner.opts_from_env(log: &IO.puts/1) do
         System.halt(0)
 
       {:error, message} ->
-        IO.puts("Result: http-garden could not run — #{message}")
+        IO.puts("Result: http-garden-reverse could not run — #{message}")
         System.halt(2)
     end
 

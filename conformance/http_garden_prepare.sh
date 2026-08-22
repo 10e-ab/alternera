@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# One-time preparation for the `http-garden` conformance suite.
+# One-time preparation for the HTTP Garden conformance suites.
 #
 # Clones the HTTP Garden at its pinned SHA and builds the reference
 # transducers plus the driver image. This is a SEPARATE step, not part of a
@@ -117,4 +117,4 @@ docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' \
   | sed 's/^/  /' || true
 echo
 echo "Run the suite with:"
-echo "  ./conformance/run_conformance.sh http-garden"
+echo "  ./conformance/run_conformance.sh http-garden-reverse"

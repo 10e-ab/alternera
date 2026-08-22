@@ -1,4 +1,4 @@
-"""HTTP Garden driver for the ReactiveProxy `http-garden` conformance suite.
+"""HTTP Garden driver for the ReactiveProxy HTTP Garden conformance suites.
 
 Runs INSIDE a container joined to the garden's compose network (the REPL
 addresses transducers by their bridge IP, which a macOS host cannot route

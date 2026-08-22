@@ -4,7 +4,7 @@ Date: 2026-08-22. **Nothing here is fixed.** These are defects and
 decisions the conformance suites surfaced, written down so they can be
 worked on independently of the suites that found them.
 
-Everything in §1 was measured on 2026-08-22 by the `http-garden`
+Everything in §1 was measured on 2026-08-22 by the `http-garden-reverse`
 differential suite against the plain reverse listener, across three runs
 with an identical failing set. Each finding names the case(s) that prove
 it, so a fix can be verified by re-running just those.
@@ -19,7 +19,7 @@ they are the parts to check first, not to trust.
 ```
 
 ```bash
-TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh http-garden --cases "ours/*chunk* trophy/03-cr-in-chunk-ext"
+TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh http-garden-reverse --cases "ours/*chunk* trophy/03-cr-in-chunk-ext"
 ```
 
 The case detail in the report carries the raw bytes every proxy emitted,
@@ -138,7 +138,7 @@ explicit test when fixing.
 **Verify with:**
 
 ```bash
-TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden --cases "ours/*chunk-size trophy/24-ws-chunk-size trophy/03-cr-in-chunk-ext"
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden-reverse --cases "ours/*chunk-size trophy/24-ws-chunk-size trophy/03-cr-in-chunk-ext"
 ```
 
 All five should go green; `ours/trailing-space-chunk-size` should stay green

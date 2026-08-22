@@ -21,7 +21,7 @@
 #   testssl-reverse   The same scan against the reverse TLS listener, with a
 #                     site whose certificate is signed by a CA minted for the
 #                     run (so the chain-of-trust check is a real one).
-#   http-garden       Differential HTTP/1.1: the same payloads through the
+#   http-garden-reverse   Differential HTTP/1.1: the same payloads through the
 #                     PLAIN reverse listener and through reference proxies
 #                     (haproxy, nginx, pound), comparing what each EMITTED.
 #                     Needs docker AND a one-time
@@ -48,7 +48,7 @@
 #                                    see conformance/suites/testssl-ingress.exs
 #   HTTP_GARDEN_DIR / HTTP_GARDEN_REFS / HTTP_GARDEN_ECHO_PORT /
 #   HTTP_GARDEN_IMAGE / HTTP_GARDEN_TIMEOUT_MS / HTTP_GARDEN_SKIP_QUIRKS
-#                                    see conformance/suites/http-garden.exs
+#                                    see conformance/suites/http-garden-reverse.exs
 #
 # Output: streams the suite's progress, writes
 # conformance/reports/conformance_<suite>_<ts>.{json,xml,log}, and ends with
@@ -105,7 +105,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [ -z "$SUITE" ]; then
-  echo "ERROR: no suite given (try: h2spec, autobahn-server, autobahn-client, testssl-ingress, testssl-reverse, http-garden)"
+  echo "ERROR: no suite given (try: h2spec, autobahn-server, autobahn-client, testssl-ingress, testssl-reverse, http-garden-reverse)"
   finish 2
 fi
 
@@ -138,7 +138,7 @@ case "$SUITE" in
   autobahn-*)
     echo "Proxy: ${PROXY_HOST}:${PROXY_PORT}  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}  Reverse HTTP: 127.0.0.1:${REVERSE_HTTP_PORT}"
     ;;
-  http-garden)
+  http-garden-reverse)
     NEED_PROXY=0
     echo "Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}  Reverse HTTP: 127.0.0.1:${REVERSE_HTTP_PORT}"
     ;;

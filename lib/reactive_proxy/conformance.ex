@@ -120,12 +120,12 @@ defmodule ReactiveProxy.Conformance do
       requires: []
     },
     %{
-      id: "http-garden",
-      name: "HTTP Garden (differential)",
+      id: "http-garden-reverse",
+      name: "HTTP Garden (reverse listener)",
       description:
         "HTTP/1.1 request parsing and forwarding, differentially against reference " <>
           "proxies: what did each one emit for the same bytes?",
-      script: "conformance/suites/http-garden.exs",
+      script: "conformance/suites/http-garden-reverse.exs",
       target: "reverse plain listener, vs reference transducers",
       # Every reference transducer is a from-source docker build, so this
       # suite needs docker AND a one-time `conformance/http_garden_prepare.sh`;
