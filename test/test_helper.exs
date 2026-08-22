@@ -159,7 +159,12 @@ if Process.whereis(ReactiveProxy.Repo) do
         case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
           {:ok, tenant} ->
             try do
-              Ash.destroy!(tenant, authorize?: false)
+              # Tenant deletion refuses enabled tenants (TenantDeletable); the
+              # cascade drops this tenant's partitions, which the next run's
+              # boot recreates.
+              tenant
+              |> Ash.update!(%{disabled: true}, action: :update, authorize?: false)
+              |> Ash.destroy!(authorize?: false)
             rescue
               e ->
                 IO.warn(

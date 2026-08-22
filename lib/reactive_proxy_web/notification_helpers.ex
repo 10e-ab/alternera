@@ -81,6 +81,20 @@ defmodule ReactiveProxyWeb.NotificationHelpers do
     notify_error(socket, format_error(error))
   end
 
+  @doc """
+  Renders an Ash error as one human-readable sentence for a flash message.
+
+  `ReactiveProxy.ErrorMessage` is the single implementation, shared with the
+  MCP tools, so a toast and an MCP client suppress exactly the same things
+  (policy breakdowns, bread crumbs, stacktraces) — see its moduledoc.
+  """
+  @spec format_ash_error(term()) :: String.t()
+  defdelegate format_ash_error(error), to: ReactiveProxy.ErrorMessage, as: :human
+
+  @doc "One error's message, prefixed with its field when it has one."
+  @spec error_message(term()) :: String.t()
+  defdelegate error_message(error), to: ReactiveProxy.ErrorMessage, as: :human
+
   # Helper to format various error types
   defp format_error(%{message: message}), do: message
   defp format_error(%{error: error}), do: to_string(error)

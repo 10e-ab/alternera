@@ -5,8 +5,10 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
 
   describe "routing rule conditions updates" do
     setup do
-      tenant_id = Ecto.UUID.generate()
-      {:ok, tenant_id: tenant_id}
+      # A REAL tenant: routing_rules.tenant_id is a foreign key (ON DELETE
+      # RESTRICT), so a fabricated id is rejected by the database.
+      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      {:ok, tenant_id: tenant.id}
     end
 
     test "can add conditions to an existing rule", %{tenant_id: tenant_id} do

@@ -17,12 +17,17 @@ defmodule ReactiveProxy.SeedsTest do
 
   # The test database is already seeded with a default tenant, so exercising the
   # fresh-install branch means removing it first. Rolled back with the sandbox
-  # transaction at the end of each test.
+  # transaction at the end of each test. Tenant deletion refuses enabled
+  # tenants, so disable before destroying.
   defp simulate_fresh_install do
     Tenant
     |> Ash.read!(authorize?: false)
     |> Enum.filter(&(&1.name == Seeds.default_tenant_name()))
-    |> Enum.each(&Ash.destroy!(&1, authorize?: false))
+    |> Enum.each(fn tenant ->
+      tenant
+      |> Ash.update!(%{disabled: true}, action: :update, authorize?: false)
+      |> Ash.destroy!(authorize?: false)
+    end)
   end
 
   describe "default_tenant!/0 on a fresh install" do

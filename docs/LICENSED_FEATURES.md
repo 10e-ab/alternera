@@ -78,7 +78,7 @@ Enforced at the data/authorization layer, so a free-tier super admin is
 functionally a plain tenant admin everywhere — not merely hidden buttons.
 
 **Free tier:** No cross-tenant access, no `/admin` panel, no tenant
-create/delete/disable, no super-admin API keys. Acts only within tenants they are
+create/delete/disable (deletion rules: [TENANT_DELETION.md](TENANT_DELETION.md)), no super-admin API keys. Acts only within tenants they are
 an explicit member of.
 
 **Enforcement:**

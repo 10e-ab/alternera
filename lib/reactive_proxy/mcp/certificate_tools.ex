@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.SSL.TenantCertificate
   alias ReactiveProxy.SSL.UpstreamCaCertificate
@@ -821,7 +822,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
     end
 
     action :delete_tenant, :map do
-      description "Delete a tenant. Requires super_admin role. This is destructive."
+      description "Delete a tenant. Requires super_admin role. Destructive: refused unless the tenant is disabled, has no other members, and its content and credentials (environments, variables, tests, rules, scenarios, saved searches, auth profiles, API keys, certificates, reverse sites) were deleted first — the error lists what remains. Proxy users and all recorded traffic are deleted with the tenant."
 
       argument :tenant_id, :string do
         description "UUID of the tenant to delete"
@@ -844,7 +845,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
 
                 {:error, error} ->
                   Logger.error("Failed to delete tenant: #{inspect(error)}")
-                  {:error, "Failed to delete tenant: #{inspect(error)}"}
+                  {:error, "Failed to delete tenant: #{describe_error(error)}"}
               end
 
             {:error, error} ->
@@ -995,16 +996,12 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
   # codes the JSON:API contract exposes. Messages come from Exception.message,
   # so key material and passwords (kept out of the typed SSL errors by
   # construction) are never reflected.
-  defp describe_error(%{errors: errors}) when is_list(errors) do
-    Enum.map_join(errors, "; ", &describe_error/1)
-  end
-
-  defp describe_error(%module{} = error) when is_exception(error) do
-    code = module |> Module.split() |> List.last() |> Macro.underscore()
-    "#{code}: #{Exception.message(error)}"
-  end
-
-  defp describe_error(other), do: inspect(other)
+  # `ReactiveProxy.ErrorMessage.detailed/1` is shared with the other error
+  # surfaces: each inner error keeps its code (the JSON:API code a client can
+  # branch on), while a denial renders as a plain refusal and anything
+  # unexpected as a generic sentence — an MCP client must not be handed the
+  # policy breakdown, bread crumbs or stacktrace that the toast already hides.
+  defp describe_error(error), do: ErrorMessage.detailed(error)
 
   # Formatters
 

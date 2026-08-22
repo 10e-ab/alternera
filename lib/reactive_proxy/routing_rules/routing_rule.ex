@@ -18,7 +18,13 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     repo ReactiveProxy.Repo
 
     references do
-      reference :tenant, on_delete: :delete, on_update: :update
+      # `:restrict`, not `:delete`: routing rules are a DELETION BLOCKER
+      # (ReactiveProxy.Accounts.TenantDeletion) — the operator removes them by
+      # hand first. Until this constraint existed the blocker was a bare
+      # `COUNT` in the destroy transaction, so a rule created between the count
+      # and the tenant-row delete survived as an orphan with a dangling
+      # tenant_id. Postgres now refuses that delete instead.
+      reference :tenant, on_delete: :restrict, on_update: :update
     end
   end
 

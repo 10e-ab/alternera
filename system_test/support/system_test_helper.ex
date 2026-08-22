@@ -2007,6 +2007,11 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # so they never block the delete, and dropping the tenant's partitions
   # removes their rows wholesale — see purge_partitioned_rows/1 for the one
   # case that does not cover.
+  # Memberships and routing rules are here for a second reason: the Tenant
+  # `:destroy` action refuses a tenant that still has EITHER
+  # (`ReactiveProxy.Accounts.TenantDeletion` — see docs/TENANT_DELETION.md), so
+  # a DB-level cascade is no longer enough to get rid of them. Routing rules
+  # additionally gained a real FK (ON DELETE RESTRICT) in 20260822112354.
   @tenant_child_resources [
     ReactiveProxy.Testing.Test,
     ReactiveProxy.Testing.ScenarioExecution,
@@ -2014,6 +2019,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     ReactiveProxy.Testing.AuthProfile,
     ReactiveProxy.Testing.Variable,
     ReactiveProxy.Testing.Environment,
+    ReactiveProxy.RoutingRules.RoutingRule,
     ReactiveProxy.SSL.ProxyClientCertificate,
     ReactiveProxy.Accounts.ProxyIpAddress,
     ReactiveProxy.Accounts.ProxyUser,
@@ -2023,7 +2029,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     ReactiveProxy.SSL.UpstreamCaCertificate,
     ReactiveProxy.SSL.TenantCertificate,
     ReactiveProxy.Accounts.ApiKey,
-    ReactiveProxy.Search.SavedSearch
+    ReactiveProxy.Search.SavedSearch,
+    ReactiveProxy.Accounts.UserTenantMembership
   ]
 
   # Tenant-scoped tables whose resource has no destroy action at all
@@ -2044,10 +2051,14 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   @doc """
   Clean up a specific test tenant and all its associated data.
 
-  Deletes every child row that would block the tenant delete, then the tenant,
-  then the tenant's database partitions (a plain destroy leaves those tables
-  orphaned in the schema). Returns `:ok`, or `{:error, reason}` without raising
-  so a caller sweeping many tenants can continue past a bad one.
+  Deletes every child row that would block the tenant delete, disables the
+  tenant (the `:destroy` action refuses an enabled one), then deletes it and
+  drops its database partitions — a plain destroy leaves those tables orphaned
+  in the schema. Returns `:ok`, or `{:error, reason}` without raising so a
+  caller sweeping many tenants can continue past a bad one.
+
+  The blocker rules live in `ReactiveProxy.Accounts.TenantDeletion`; a refusal
+  here means this sweep is missing whatever the error names.
   """
   def cleanup_test_tenant(tenant) do
     tenant_id = tenant.id
@@ -2059,7 +2070,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     Enum.each(@tenant_child_resources, &destroy_tenant_rows(&1, tenant_id))
     Enum.each(@tenant_child_tables, &delete_tenant_table_rows(&1, tenant_id))
 
-    case Tenant.destroy(tenant, authorize?: false) do
+    case disable_tenant_for_delete(tenant) do
       :ok ->
         # Only after the row is gone: dropping the partitions of a tenant that
         # still exists would leave it unable to record anything.
@@ -2215,12 +2226,30 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     :ok
   end
 
+  # The Tenant `:destroy` action refuses an ENABLED tenant, so the sweep has
+  # to disable it first. Threads the updated record into the destroy: the
+  # blocker check reads the flag from the database, but a stale struct is
+  # exactly the trap this suite hit before (c43ff65e).
+  defp disable_tenant_for_delete(tenant) do
+    case Ash.update(tenant, %{disabled: true}, action: :update, authorize?: false) do
+      {:ok, disabled} ->
+        Tenant.destroy(disabled, authorize?: false)
+
+      {:error, error} ->
+        Logger.error(
+          "[SystemTest] Could not disable tenant #{tenant.id} before delete: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
   defp drop_tenant_partitions(tenant_id) do
     case PartitionManager.drop_tenant_partitions(tenant_id) do
-      :ok ->
+      {:ok, _dropped} ->
         :ok
 
-      {:error, failures} ->
+      {:error, %{failed: failures}} ->
         Logger.error(
           "[SystemTest] Failed to drop partitions for tenant #{tenant_id}: #{inspect(failures)}"
         )

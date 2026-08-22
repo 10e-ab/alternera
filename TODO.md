@@ -27,7 +27,8 @@
   - Narrowed 2026-08-05: Free mode is already username-only ("admin", PR #71); remaining scope is licensed/multi-user mode, which still uses email login
 - [ ] Add cheap load-balancer liveness probe (`/up`)
   - Rewritten 2026-08-05: the deep health endpoint already exists — bearer-token-gated `/api/health` (`HealthController`: DB/OS/BEAM/Oban/listener/recording-buffers) plus liveness ping `/api/system/health`. Its moduledoc explicitly defers a separate cheap `/up` for LB probes; also tracked in the LB production setup plan (deploy/ha-example)
-- [ ] Cant delete tenants
+- [x] Cant delete tenants
+  - Done 2026-08-22: deletion is hard but possible and identical across UI, MCP and the new `DELETE /api/json/tenants/:id`. Rules live in the Tenant `:destroy` action (`TenantDeletable` validation + `CascadeTenantDeletion`): tenant must be disabled, have no OTHER members (the acting super admin's own membership no longer blocks — that was the dead end), and the operator must first delete environments, variables, tests, rules, scenarios, saved searches, auth profiles, API keys (incl. keys defaulting to the tenant), all certificate kinds and reverse sites; the error lists each kind with a count. Proxy users, recorded traffic (partitions dropped post-commit + global-default rows purged), version rows, files and caches go with the tenant. See `docs/TENANT_DELETION.md`.
 ## UI/Frontend
 - [ ] In Tests add "Staless check button" to the rows. And add support for stalness enable/disable and delete on the node level
 - [ ] Manually test body transformers

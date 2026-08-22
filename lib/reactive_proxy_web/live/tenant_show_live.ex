@@ -756,38 +756,23 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
 
-    # Only PRO super admins can delete tenants
+    # Only PRO super admins can delete tenants. The preconditions (disabled,
+    # no other members, content and credentials removed) are enforced by the
+    # Tenant :destroy action itself — the error names what is still left.
     if current_user.is_super_admin and
          ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
-      # Check if tenant has any users
-      query =
-        UserTenantMembership
-        |> Ash.Query.filter(tenant_id == ^tenant.id)
-        |> Ash.Query.limit(1)
+      case Ash.destroy(tenant, actor: current_user) do
+        :ok ->
+          socket =
+            socket
+            |> notify_success("Tenant deleted successfully")
+            |> redirect(to: ~p"/admin")
 
-      case Ash.read(query, actor: socket.assigns.current_user) do
-        {:ok, []} ->
-          # No users, safe to delete
-          case Ash.destroy(tenant, actor: socket.assigns.current_user) do
-            :ok ->
-              socket =
-                socket
-                |> notify_success("Tenant deleted successfully")
-                |> redirect(to: ~p"/admin")
+          {:noreply, socket}
 
-              {:noreply, socket}
-
-            {:error, error} ->
-              Logger.error("Failed to delete tenant #{tenant.id}: #{inspect(error)}")
-              {:noreply, notify_error(socket, "Failed to delete tenant")}
-          end
-
-        _ ->
-          {:noreply,
-           notify_error(
-             socket,
-             "Cannot delete tenant with existing users. Remove all users first."
-           )}
+        {:error, error} ->
+          Logger.error("Failed to delete tenant #{tenant.id}: #{inspect(error)}")
+          {:noreply, notify_error(socket, format_ash_error(error))}
       end
     else
       {:noreply, notify_error(socket, "You must be a super admin to delete tenants")}
