@@ -11,6 +11,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   alias ReactiveProxy.Accounts
   alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User}
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
+  alias ReactiveProxy.Partition.Naming, as: PartitionNaming
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.Settings, as: ProxySettings
   alias ReactiveProxy.SystemTest.RequestHeaders
@@ -2001,9 +2002,12 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # scenarios, reverse sites before the server certificates they restrict.
   # Tables whose FK already cascades (tests' candidates, reverse-site
   # hostnames, memberships, compiled modules, rate-limit rows) are omitted —
-  # Postgres removes those for us.
+  # Postgres removes those for us. So are the ten partitioned traffic tables
+  # (http_exchanges and friends): Postgres has no FK to a partitioned table,
+  # so they never block the delete, and dropping the tenant's partitions
+  # removes their rows wholesale — see purge_partitioned_rows/1 for the one
+  # case that does not cover.
   @tenant_child_resources [
-    ReactiveProxy.Proxy.HttpExchange,
     ReactiveProxy.Testing.Test,
     ReactiveProxy.Testing.ScenarioExecution,
     ReactiveProxy.Testing.Scenario,
@@ -2060,6 +2064,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         # Only after the row is gone: dropping the partitions of a tenant that
         # still exists would leave it unable to record anything.
         drop_tenant_partitions(tenant_id)
+        purge_partitioned_rows(tenant_id)
         Logger.info("Cleaned up test tenant #{tenant_id}")
         :ok
 
@@ -2173,6 +2178,41 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     |> Enum.any?()
   rescue
     _ -> false
+  end
+
+  # Rows a partition drop cannot reach. Each partitioned parent has a GLOBAL
+  # default partition, and a tenant whose own partition failed to be created
+  # (CreateTenantPartitions logs and moves on) records into that shared table
+  # instead — dropping the tenant's partition then leaves those rows behind
+  # forever, keyed to a tenant that no longer exists. Runs after the drop, so
+  # the tenant's own partition is already gone and this only ever touches the
+  # default.
+  defp purge_partitioned_rows(tenant_id) do
+    for table_type <- PartitionNaming.table_types(),
+        PartitionManager.parent_table_exists?(table_type) do
+      parent = PartitionNaming.parent_table(table_type)
+
+      case ReactiveProxy.Repo.query(~s(DELETE FROM "#{parent}" WHERE tenant_id = $1), [
+             Ecto.UUID.dump!(tenant_id)
+           ]) do
+        {:ok, %{num_rows: 0}} ->
+          :ok
+
+        {:ok, %{num_rows: n}} ->
+          Logger.info(
+            "[SystemTest] Purged #{n} stranded #{parent} rows for tenant #{tenant_id} " <>
+              "(its partition was never created)"
+          )
+
+        {:error, reason} ->
+          Logger.error(
+            "[SystemTest] Failed to purge stranded #{parent} rows for tenant " <>
+              "#{tenant_id}: #{inspect(reason)}"
+          )
+      end
+    end
+
+    :ok
   end
 
   defp drop_tenant_partitions(tenant_id) do
