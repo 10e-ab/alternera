@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Testing.Test do
   """
 
   require Logger
+  require Ash.Query
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.ExchangeSnapshot
@@ -164,6 +165,10 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:error, error}, _context ->
                  {:error, error}
              end)
+
+      change after_transaction(fn changeset, result, _context ->
+               release_destroyed_body_file(changeset, result)
+             end)
     end
 
     create :create do
@@ -226,11 +231,15 @@ defmodule ReactiveProxy.Testing.Test do
 
           # If response_text_body is being changed, set storage_type to :inline_text
           Ash.Changeset.changing_attribute?(changeset, :response_text_body) ->
-            Ash.Changeset.change_attribute(changeset, :response_storage_type, :inline_text)
+            changeset
+            |> Ash.Changeset.change_attribute(:response_storage_type, :inline_text)
+            |> drop_stale_body_file_path(:response_text_body)
 
           # If response_binary_body is being changed, set storage_type to :inline_binary
           Ash.Changeset.changing_attribute?(changeset, :response_binary_body) ->
-            Ash.Changeset.change_attribute(changeset, :response_storage_type, :inline_binary)
+            changeset
+            |> Ash.Changeset.change_attribute(:response_storage_type, :inline_binary)
+            |> drop_stale_body_file_path(:response_binary_body)
 
           # If response_body_file_path is being changed, set storage_type to :file
           Ash.Changeset.changing_attribute?(changeset, :response_body_file_path) ->
@@ -244,6 +253,10 @@ defmodule ReactiveProxy.Testing.Test do
       # A rule written during review must retire the candidates it already
       # covers, not leave them pending for someone to open and watch resolve.
       change {ReactiveProxy.Testing.Changes.SweepCoveredCandidates, scope: :test}
+
+      change after_transaction(fn changeset, result, _context ->
+               release_superseded_body_file(changeset, result)
+             end)
 
       # Invalidate test matcher caches after update (after_transaction to avoid
       # race where a concurrent reader repopulates the cache before the commit)
@@ -564,6 +577,10 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:error, error}, _context ->
                  {:error, error}
              end)
+
+      change after_transaction(fn changeset, result, _context ->
+               release_superseded_body_file(changeset, result)
+             end)
     end
   end
 
@@ -701,59 +718,91 @@ defmodule ReactiveProxy.Testing.Test do
   end
 
   defp copy_body_file_into_mock_storage(changeset, source_path, tenant_id) do
-    destination = mock_body_file_path(tenant_id)
+    case import_response_body_file(source_path, tenant_id) do
+      {:ok, %{path: destination, size: size}} ->
+        changeset
+        |> Ash.Changeset.change_attribute(:response_body_file_path, destination)
+        |> Ash.Changeset.change_attribute(:response_body_size, size)
+        |> Ash.Changeset.change_attribute(:response_storage_type, :file)
 
-    # `File.cp/2` streams — a mock body can be tens of MB and must not be
-    # read into memory just to be written back out.
-    with :ok <- File.mkdir_p(Path.dirname(destination)),
-         :ok <- File.cp(source_path, destination),
-         {:ok, %File.Stat{size: size}} <- File.stat(destination) do
-      changeset
-      |> Ash.Changeset.change_attribute(:response_body_file_path, destination)
-      |> Ash.Changeset.change_attribute(:response_body_size, size)
-      |> Ash.Changeset.change_attribute(:response_storage_type, :file)
-    else
-      {:error, reason} ->
-        Logger.error(
-          "Failed to copy mock response body #{source_path} -> #{destination}: " <>
-            "#{inspect(reason)}. Keeping the original path."
-        )
-
+      # Already logged by import_response_body_file/2; keep the original path.
+      {:error, _reason} ->
         changeset
     end
   end
 
-  # Check if response_text_body exceeds threshold and store to file if needed
-  # This enables chunked streaming for large mock response bodies
+  @doc """
+  Copy a file from outside this mock's storage directory (an exchange body
+  file, or an editor upload living in LiveView's temp dir) into the tenant's
+  mock body directory, so the mock owns its bytes.
+
+  Callers save the returned path as `response_body_file_path`; it is already
+  owned, so `adopt_foreign_response_body_file/1` leaves it alone. The source
+  is copied, not moved — `File.cp/2` streams (a mock body can be tens of MB
+  and must not be read into memory), LiveView deletes its temp file once the
+  upload is consumed, and the source may sit on another filesystem.
+  """
+  @spec import_response_body_file(Path.t(), String.t() | nil) ::
+          {:ok, %{path: Path.t(), size: non_neg_integer()}} | {:error, term()}
+  def import_response_body_file(source_path, tenant_id) when is_binary(source_path) do
+    destination = mock_body_file_path(tenant_id)
+
+    with :ok <- File.mkdir_p(Path.dirname(destination)),
+         :ok <- File.cp(source_path, destination),
+         {:ok, %File.Stat{size: size}} <- File.stat(destination) do
+      {:ok, %{path: destination, size: size}}
+    else
+      {:error, reason} ->
+        Logger.error(
+          "Failed to copy mock response body #{source_path} -> #{destination}: " <>
+            inspect(reason)
+        )
+
+        {:error, reason}
+    end
+  end
+
+  # An inline body over the threshold is written to disk so the mock streams
+  # it instead of holding it in the row (and in the compiled module — the
+  # compiler inlines every inline column as a literal). Text and binary
+  # bodies both spill: the importer rehydrates a non-UTF-8 `body_ref` into
+  # `response_binary_body`, and before this covered binary a 30 MB PDF body
+  # round-tripped export → import into a 30 MB bytea column.
   defp spill_large_inline_response_body(changeset) do
-    response_text_body = Ash.Changeset.get_attribute(changeset, :response_text_body)
+    changeset
+    |> spill_large_inline_body(:response_text_body)
+    |> spill_large_inline_body(:response_binary_body)
+  end
+
+  defp spill_large_inline_body(changeset, attribute) do
+    body = Ash.Changeset.get_attribute(changeset, attribute)
     tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
 
     cond do
-      # No concrete text body to evaluate — nil, empty, or an unloaded
-      # attribute (`%Ash.NotLoaded{}`) when the record was fetched with a
-      # restricted `select`. `byte_size/1` would raise on NotLoaded, so guard
-      # on `is_binary/1` before measuring.
-      not is_binary(response_text_body) or response_text_body == "" ->
+      # No concrete body to evaluate — nil, empty, or an unloaded attribute
+      # (`%Ash.NotLoaded{}`) when the record was fetched with a restricted
+      # `select`. `byte_size/1` would raise on NotLoaded, so guard on
+      # `is_binary/1` before measuring.
+      not is_binary(body) or body == "" ->
         changeset
 
       # Body is under threshold - keep inline
-      byte_size(response_text_body) <= @inline_threshold ->
+      byte_size(body) <= @inline_threshold ->
         changeset
 
       # Body exceeds threshold - store to file
       true ->
-        case store_response_body_to_file(response_text_body, tenant_id) do
+        case store_response_body_to_file(body, tenant_id) do
           {:ok, file_path} ->
             changeset
             |> Ash.Changeset.change_attribute(:response_body_file_path, file_path)
-            |> Ash.Changeset.change_attribute(:response_body_size, byte_size(response_text_body))
+            |> Ash.Changeset.change_attribute(:response_body_size, byte_size(body))
             |> Ash.Changeset.change_attribute(:response_storage_type, :file)
-            |> Ash.Changeset.change_attribute(:response_text_body, nil)
+            |> Ash.Changeset.change_attribute(attribute, nil)
 
           {:error, reason} ->
             Logger.error(
-              "Failed to store large response body to file: #{inspect(reason)}. Keeping inline."
+              "Failed to store large #{attribute} to file: #{inspect(reason)}. Keeping inline."
             )
 
             changeset
@@ -804,6 +853,94 @@ defmodule ReactiveProxy.Testing.Test do
     # form. The readers hand the path straight to File.read / stream it back as
     # a mock response, so an unconstrained path is an arbitrary file read.
     validate fn changeset, _context -> validate_body_file_paths(changeset) end
+  end
+
+  # A file-backed mock that shrinks back to an inline body used to keep its
+  # old `response_body_file_path` next to the inline value — harmless to the
+  # readers (they gate on storage type) but it hid the fact that the file was
+  # now orphaned. Clear the path so the reclaim hook below can delete it.
+  # Only when a real inline body arrives: `nil` means "no body", and a
+  # file-backed mock being told it has no body keeps its file until someone
+  # says otherwise.
+  defp drop_stale_body_file_path(changeset, inline_attribute) do
+    if is_binary(Ash.Changeset.get_attribute(changeset, inline_attribute)) and
+         is_binary(Ash.Changeset.get_attribute(changeset, :response_body_file_path)) do
+      changeset
+      |> Ash.Changeset.change_attribute(:response_body_file_path, nil)
+      |> Ash.Changeset.change_attribute(:response_body_size, nil)
+    else
+      changeset
+    end
+  end
+
+  # A mock's body file is replaced whenever a new body spills, an upload is
+  # saved, or the path is nil'd (drift review). Nothing else reclaims the old
+  # file: `BodyStorage.cleanup_orphaned_files/1` never descends into the
+  # per-tenant mock directory and `Partition.FileCleanup` deliberately skips
+  # it, so every replacement leaked a file for good. Runs after the
+  # transaction so a rolled-back write keeps its file, and only touches files
+  # in this tenant's mock directory (adopted exchange files are copied in,
+  # never referenced, so an owned path is a mock's own bytes) that no other
+  # test row still references — a path set over the API can be shared.
+  defp release_superseded_body_file(changeset, {:ok, record}) do
+    old_path = changeset.data.response_body_file_path
+    new_path = record.response_body_file_path
+
+    if is_binary(old_path) and old_path != new_path do
+      release_owned_body_file(old_path, record.tenant_id, record.id)
+    end
+
+    {:ok, record}
+  end
+
+  defp release_superseded_body_file(_changeset, {:error, error}), do: {:error, error}
+
+  defp release_destroyed_body_file(_changeset, {:ok, record}) do
+    if is_binary(record.response_body_file_path) do
+      release_owned_body_file(record.response_body_file_path, record.tenant_id, record.id)
+    end
+
+    {:ok, record}
+  end
+
+  defp release_destroyed_body_file(_changeset, {:error, error}), do: {:error, error}
+
+  # Known window: the reference check and the `File.rm` run after this row's
+  # transaction committed, so a concurrent write that adopts the SAME owned
+  # path in between (only possible by handing another test's path to the API
+  # verbatim — every in-app writer copies) can lose its file. That surfaces
+  # as the editor's "missing or unreadable" state, not as a crash, and is
+  # accepted over serialising every test write on a filesystem check.
+  defp release_owned_body_file(path, tenant_id, test_id) when is_binary(tenant_id) do
+    if owned_body_file?(path, tenant_id) and
+         not referenced_by_another_test?(path, tenant_id, test_id) do
+      case File.rm(path) do
+        :ok ->
+          :ok
+
+        # Already gone (the editor's "missing file" state) — nothing to reclaim.
+        {:error, :enoent} ->
+          :ok
+
+        {:error, reason} ->
+          Logger.error(
+            "Failed to delete superseded mock body file #{path} for test #{test_id}: " <>
+              inspect(reason)
+          )
+      end
+    end
+
+    :ok
+  end
+
+  # tenant_id nil / NotLoaded (a destroy on a partially-selected record):
+  # we cannot prove ownership, so leave the file alone.
+  defp release_owned_body_file(_path, _tenant_id, _test_id), do: :ok
+
+  defp referenced_by_another_test?(path, tenant_id, test_id) do
+    __MODULE__
+    |> Ash.Query.filter(response_body_file_path == ^path and id != ^test_id)
+    |> Ash.exists?(tenant: tenant_id, authorize?: false)
   end
 
   # Only a NEWLY supplied path is rejected. `get_attribute/2` falls back to the
