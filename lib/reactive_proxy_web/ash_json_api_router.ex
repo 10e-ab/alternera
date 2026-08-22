@@ -77,6 +77,26 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
           ]
         })
         |> Plug.Conn.halt()
+
+      {:error, :tenant_not_found} ->
+        conn
+        |> Plug.Conn.put_status(:not_found)
+        |> Phoenix.Controller.json(%{
+          errors: [
+            %{status: "404", title: "Not Found", detail: "Tenant not found"}
+          ]
+        })
+        |> Plug.Conn.halt()
+
+      {:error, :tenant_unreadable} ->
+        conn
+        |> Plug.Conn.put_status(:forbidden)
+        |> Phoenix.Controller.json(%{
+          errors: [
+            %{status: "403", title: "Forbidden", detail: "Tenant could not be verified"}
+          ]
+        })
+        |> Plug.Conn.halt()
     end
   end
 
@@ -109,15 +129,41 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
           :ok
 
         {:error, error} ->
-          Logger.error(
-            "[AshJsonApiRouter] Could not check disabled state of tenant #{tenant_id}: " <>
-              inspect(error)
-          )
-
-          {:error, :tenant_disabled}
+          refuse_unreadable_tenant(conn, tenant_id, error)
       end
     end
   end
+
+  # A tenant that cannot be read still refuses (fail closed), but the two
+  # reasons are not the same thing to whoever reads the log or the response.
+  # A nonexistent id is reachable here without a typo in the database: a
+  # super-admin-bypass actor skips the membership check in
+  # `validate_tenant_access/2`, so a deleted or mistyped tenant id lands
+  # straight on this branch. Answering "this tenant is disabled" sends that
+  # operator looking for a tenant that was never there.
+  defp refuse_unreadable_tenant(conn, tenant_id, error) do
+    if tenant_not_found?(error) do
+      Logger.warning(
+        "[AshJsonApiRouter] Request for unknown tenant #{tenant_id} " <>
+          "(#{conn.method} #{conn.request_path})"
+      )
+
+      {:error, :tenant_not_found}
+    else
+      Logger.error(
+        "[AshJsonApiRouter] Could not check disabled state of tenant #{tenant_id}: " <>
+          inspect(error)
+      )
+
+      {:error, :tenant_unreadable}
+    end
+  end
+
+  defp tenant_not_found?(%Ash.Error.Invalid{errors: errors}),
+    do: Enum.any?(errors, &tenant_not_found?/1)
+
+  defp tenant_not_found?(%Ash.Error.Query.NotFound{}), do: true
+  defp tenant_not_found?(_error), do: false
 
   defp tenant_management_route?(request_path, tenant_id) do
     case String.split(request_path, "/tenants/#{tenant_id}", parts: 2) do

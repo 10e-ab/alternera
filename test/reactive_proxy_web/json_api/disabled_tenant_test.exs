@@ -76,6 +76,34 @@ defmodule ReactiveProxyWeb.JsonApi.DisabledTenantTest do
     end
   end
 
+  describe "a tenant that cannot be read" do
+    test "an unknown id answers 404, not \"this tenant is disabled\"", ctx do
+      # A super admin skips the membership check in validate_tenant_access/2,
+      # so a deleted or mistyped id reaches the enabled/disabled check with
+      # nothing to read. Refusing it as \"disabled\" sent the operator looking
+      # for a tenant that never existed.
+      super_admin = TestHelpers.create_user(%{is_super_admin: true})
+
+      conn =
+        ctx.conn
+        |> recycle()
+        |> put_req_header("authorization", "Bearer #{mint_api_key(super_admin, :super_admin)}")
+        |> put_req_header("content-type", "application/vnd.api+json")
+        |> get(sub_resource_path(Ecto.UUID.generate()))
+
+      assert conn.status == 404
+      assert %{"errors" => [%{"detail" => "Tenant not found"}]} = json_response(conn, 404)
+    end
+
+    test "a disabled tenant still answers 403 with the disabled message", ctx do
+      disable!(ctx.tenant)
+
+      conn = get(ctx.conn, sub_resource_path(ctx.tenant_id))
+      assert conn.status == 403
+      assert %{"errors" => [%{"detail" => "This tenant is disabled"}]} = json_response(conn, 403)
+    end
+  end
+
   ## ── helpers ────────────────────────────────────────────────────────
 
   defp mint_api_key(user, role) do

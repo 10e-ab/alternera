@@ -132,6 +132,13 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
       # A user parked on a disabled tenant falls through to an enabled
       # membership instead of ending up with no context at all — the MCP
       # equivalent of LiveUserAuth's re-homing on mount.
+      #
+      # This re-checks what the caller checks again on the way out, which is
+      # deliberate: re-homing is only correct for THIS source. A pinned key's
+      # tenant or a session tenant that turns out to be disabled must yield no
+      # context at all, never a silent switch to some other tenant, so the
+      # refusal cannot be hoisted into one shared call. The repeat costs an
+      # ETS read — `TenantCache` has the row warm from the check above.
       refuse_disabled_tenant(actor.current_tenant_id) || first_membership_tenant(actor.id)
     end
   end
