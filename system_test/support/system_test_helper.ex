@@ -2134,11 +2134,19 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     end
   end
 
-  defp tenant_young?(%{inserted_at: inserted_at}) when not is_nil(inserted_at) do
+  # Ash's create_timestamp yields a %DateTime{}; the NaiveDateTime clause is
+  # there only for a raw-Ecto-loaded struct. Matched explicitly rather than
+  # converted under a rescue: the first version called DateTime.from_naive!/2
+  # on a %DateTime{}, which raises, and the rescue turned that into "not
+  # young" — so the wait below never ran and the race it exists to close
+  # stayed open, silently.
+  defp tenant_young?(%{inserted_at: %DateTime{} = inserted_at}) do
+    DateTime.diff(DateTime.utc_now(), inserted_at) < @tenant_ca_race_window_seconds
+  end
+
+  defp tenant_young?(%{inserted_at: %NaiveDateTime{} = inserted_at}) do
     DateTime.diff(DateTime.utc_now(), DateTime.from_naive!(inserted_at, "Etc/UTC")) <
       @tenant_ca_race_window_seconds
-  rescue
-    _ -> false
   end
 
   defp tenant_young?(_tenant), do: false
