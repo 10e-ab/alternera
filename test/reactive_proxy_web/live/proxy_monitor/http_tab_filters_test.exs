@@ -27,7 +27,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
         url: "https://example.com/api/test",
         status_code: 200,
         response_time_us: 50,
-        protocol_version: "HTTP/2",
+        upstream_protocol: "HTTP/2",
         client_protocol: "HTTP/1.1",
         request_headers: %{"content-type" => "application/json"},
         response_headers: %{"content-type" => "text/html"},
@@ -105,17 +105,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
     end
   end
 
-  describe "protocol filter (protocol_version)" do
-    test "matches protocol_version field" do
-      assert passes?(make_exchange(%{protocol_version: "HTTP/2"}), %{"protocol" => "http/2"})
+  describe "protocol filter (upstream_protocol)" do
+    test "matches upstream_protocol field" do
+      assert passes?(make_exchange(%{upstream_protocol: "HTTP/2"}), %{"protocol" => "http/2"})
     end
 
     test "rejects non-matching protocol" do
-      refute passes?(make_exchange(%{protocol_version: "HTTP/1.1"}), %{"protocol" => "http/2"})
+      refute passes?(make_exchange(%{upstream_protocol: "HTTP/1.1"}), %{"protocol" => "http/2"})
     end
 
-    test "handles nil protocol_version" do
-      refute passes?(make_exchange(%{protocol_version: nil}), %{"protocol" => "http/2"})
+    test "handles nil upstream_protocol" do
+      refute passes?(make_exchange(%{upstream_protocol: nil}), %{"protocol" => "http/2"})
     end
   end
 
@@ -365,7 +365,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
           url: "https://api.example.com/users",
           status_code: 201,
           response_time_us: 150,
-          protocol_version: "HTTP/2",
+          upstream_protocol: "HTTP/2",
           request_body_preview: ~s({"name": "alice"}),
           request_body_size: 2048
         })

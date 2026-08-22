@@ -87,7 +87,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OnlyUpstreamTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
-      assert exchange.protocol_version == "HTTP/1.1"
+      assert exchange.upstream_protocol == "HTTP/1.1"
     end
 
     test "POST with request body proxied correctly", %{tenant: tenant} do
@@ -115,7 +115,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OnlyUpstreamTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "POST"
-      assert exchange.protocol_version == "HTTP/1.1"
+      assert exchange.upstream_protocol == "HTTP/1.1"
     end
 
     test "response headers forwarded properly", %{tenant: tenant} do
@@ -142,7 +142,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OnlyUpstreamTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
-      assert exchange.protocol_version == "HTTP/1.1"
+      assert exchange.upstream_protocol == "HTTP/1.1"
     end
 
     test "request headers forwarded to upstream", %{tenant: tenant} do
@@ -179,7 +179,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OnlyUpstreamTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
-      assert exchange.protocol_version == "HTTP/1.1"
+      assert exchange.upstream_protocol == "HTTP/1.1"
     end
   end
 
@@ -213,8 +213,8 @@ defmodule ReactiveProxy.SystemTest.HTTP1OnlyUpstreamTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       # With :http2 and h2c-capable upstream, proxy should negotiate HTTP/2
-      assert exchange.protocol_version in ["HTTP/2", "HTTP/1.1"],
-             "Expected HTTP/2 or HTTP/1.1, got #{exchange.protocol_version}"
+      assert exchange.upstream_protocol in ["HTTP/2", "HTTP/1.1"],
+             "Expected HTTP/2 or HTTP/1.1, got #{exchange.upstream_protocol}"
     end
 
     test "POST with request body via h2c", %{tenant: tenant} do

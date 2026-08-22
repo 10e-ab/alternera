@@ -204,7 +204,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolPreferenceConflictsTest do
 
         Logger.info("""
         ✓ Graceful protocol fallback: HTTP/2 preference degraded to HTTP/1.1
-          Upstream protocol: #{exchange.protocol_version}
+          Upstream protocol: #{exchange.upstream_protocol}
         """)
       end
     end
@@ -237,12 +237,12 @@ defmodule ReactiveProxy.SystemTest.ProtocolPreferenceConflictsTest do
       assert exchange != nil
 
       # Should use HTTP/2 when forced and upstream supports it
-      assert exchange.protocol_version in ["HTTP/2", "HTTP/1.1"],
-             "Expected valid protocol, got #{exchange.protocol_version}"
+      assert exchange.upstream_protocol in ["HTTP/2", "HTTP/1.1"],
+             "Expected valid protocol, got #{exchange.upstream_protocol}"
 
       Logger.info("""
       ✓ HTTP/2 preference matched with HTTP/2-capable upstream
-        Protocol used: #{exchange.protocol_version}
+        Protocol used: #{exchange.upstream_protocol}
       """)
     end
 
@@ -270,7 +270,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolPreferenceConflictsTest do
       assert exchange != nil
 
       # Should use HTTP/1.1 (universal compatibility)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("""
       ✓ HTTP/1.1 preference always works (universal fallback)
@@ -317,11 +317,11 @@ defmodule ReactiveProxy.SystemTest.ProtocolPreferenceConflictsTest do
       assert exchange != nil
 
       # HTTP/2 pref should try HTTP/2 first if available
-      assert exchange.protocol_version in ["HTTP/2", "HTTP/1.1"]
+      assert exchange.upstream_protocol in ["HTTP/2", "HTTP/1.1"]
 
       Logger.info("""
       ✓ HTTP/2 preference with HTTP/2-capable upstream
-        Selected protocol: #{exchange.protocol_version}
+        Selected protocol: #{exchange.upstream_protocol}
       """)
     end
 
@@ -360,7 +360,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolPreferenceConflictsTest do
       assert exchange != nil
 
       # HTTP/2 preference falls back to HTTP/1.1 when h2c upgrade fails
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("""
       ✓ HTTP/2 preference gracefully falls back to HTTP/1.1

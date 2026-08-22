@@ -9,7 +9,7 @@ Every proxy request has two independent protocol axes:
 | Axis | Description | Field in exchange |
 |------|-------------|-------------------|
 | **Inbound** | Client → Proxy | `exchange.client_protocol` |
-| **Outbound** | Proxy → Upstream | `exchange.protocol_version` |
+| **Outbound** | Proxy → Upstream | `exchange.upstream_protocol` |
 
 Tests should be explicit about which axis they care about.
 
@@ -111,7 +111,7 @@ assert exchange.client_protocol == ctx.expected_client_protocol
 # e.g. "HTTP/1.1" or "HTTP/2"
 
 # Assert outbound protocol (proxy → upstream)
-assert exchange.protocol_version == "HTTP/1.1"
+assert exchange.upstream_protocol == "HTTP/1.1"
 # TestServer uses HTTP/1.1 unless started with h2c support
 ```
 

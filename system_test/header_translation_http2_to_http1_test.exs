@@ -113,7 +113,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
       assert headers_map["cache-control"] == "max-age=3600"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Response headers from HTTP/2 delivered to HTTP/1.1 client")
     end
@@ -152,7 +152,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
       assert Enum.any?(set_cookies, &String.contains?(&1, "user=john"))
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Multiple Set-Cookie headers preserved")
     end
@@ -182,7 +182,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
       assert headers_map["content-type"] =~ "application/json"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Content-Type response header preserved")
     end
@@ -246,7 +246,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
       assert headers_map["expires"] == "Wed, 21 Oct 2026 07:28:00 GMT"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ ETag and Cache headers preserved")
     end
@@ -314,7 +314,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
       assert headers_map["x-echo-ua"] == "TestClient/1.0"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Request headers roundtrip correctly through HTTP/2")
     end
@@ -337,7 +337,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
       assert response.body =~ "baz=qux"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Query parameters preserved through HTTP/2 translation")
     end
@@ -517,7 +517,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
       assert response.body == gzipped
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Gzip Content-Encoding preserved")
     end
@@ -558,7 +558,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
       assert headers_map["x-received-accept-encoding"] == "gzip, deflate"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Accept-Encoding request header forwarded to upstream")
     end
@@ -615,7 +615,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
       assert headers_map["x-request-id"] == "req-123"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Custom X- headers preserved")
     end

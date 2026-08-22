@@ -116,12 +116,12 @@ defmodule ReactiveProxy.SystemTest.TlsAlpnAdvancedTest do
 
       # With :http2 preference and both protocols available,
       # proxy should prefer HTTP/2 (modern protocol)
-      assert exchange.protocol_version in ["HTTP/1.1", "HTTP/2"]
+      assert exchange.upstream_protocol in ["HTTP/1.1", "HTTP/2"]
 
       Logger.info("""
       ✓ ALPN protocol selection from list
         Available: h2, http/1.1
-        Selected: #{exchange.protocol_version}
+        Selected: #{exchange.upstream_protocol}
       """)
     end
 
@@ -140,7 +140,7 @@ defmodule ReactiveProxy.SystemTest.TlsAlpnAdvancedTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("""
       ✓ ALPN fallback to HTTP/1.1
@@ -165,7 +165,7 @@ defmodule ReactiveProxy.SystemTest.TlsAlpnAdvancedTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("""
       ✓ No ALPN fallback to HTTP/1.1
@@ -304,7 +304,7 @@ defmodule ReactiveProxy.SystemTest.TlsAlpnAdvancedTest do
       Logger.info("""
       ✓ Large POST body over ALPN connection
         Size: 200KB
-        ALPN protocol: #{exchange.protocol_version}
+        ALPN protocol: #{exchange.upstream_protocol}
       """)
     end
 
@@ -331,7 +331,7 @@ defmodule ReactiveProxy.SystemTest.TlsAlpnAdvancedTest do
       Logger.info("""
       ✓ Custom headers preserved through ALPN
         3 custom headers sent
-        ALPN protocol: #{exchange.protocol_version}
+        ALPN protocol: #{exchange.upstream_protocol}
       """)
     end
   end
@@ -436,7 +436,7 @@ defmodule ReactiveProxy.SystemTest.TlsAlpnAdvancedTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ HTTP/2 forced with ALPN h2-only server
@@ -461,7 +461,7 @@ defmodule ReactiveProxy.SystemTest.TlsAlpnAdvancedTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("""
       ✓ HTTP/1.1 forced with ALPN http/1.1-only server
@@ -489,7 +489,7 @@ defmodule ReactiveProxy.SystemTest.TlsAlpnAdvancedTest do
           assert response.status == 200
 
           exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-          exchange.protocol_version
+          exchange.upstream_protocol
         end
 
       # All should use the same protocol (connection reuse)

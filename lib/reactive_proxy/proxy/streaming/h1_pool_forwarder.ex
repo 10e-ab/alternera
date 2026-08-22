@@ -3275,7 +3275,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # Build the recording accumulator with the request side captured;
     # the translator captures the response side and signals it back
     # on `:exchange_done` so we can emit a complete `http_exchanges`
-    # row with `protocol_version = HTTP/2`.
+    # row with `upstream_protocol = HTTP/2`.
     rec_acc = start_recording(state, parsed)
 
     # Same pending row as the plain H1 path — a bridged exchange is if anything
@@ -3990,7 +3990,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       client_ip: state.client_ip,
       client_protocol: parsed.version,
       # The whole point of the bridge: upstream side is H2 even though
-      # the inbound was H1. This drives the recorded `protocol_version`
+      # the inbound was H1. This drives the recorded `upstream_protocol`
       # (and the Observatory "Protocol Flow" H1 → H2 / bridge tag).
       upstream_protocol: "HTTP/2",
       alpn_protocol: if(state.upstream_scheme == :https, do: "h2", else: nil),
@@ -5387,7 +5387,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       client_protocol: parsed.version,
       # The H1 pool path always speaks HTTP/1.1 to upstream — the
       # worker advertises ALPN "http/1.1" on TLS connects. Override
-      # Recording's H2-defaulted `protocol_version` so the UI shows
+      # Recording's H2-defaulted `upstream_protocol` so the UI shows
       # the correct upstream side.
       upstream_protocol: "HTTP/1.1",
       alpn_protocol: if(state.upstream_scheme == :https, do: "http/1.1", else: nil),

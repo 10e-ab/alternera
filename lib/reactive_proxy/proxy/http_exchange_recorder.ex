@@ -338,7 +338,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       first_byte_response_time_us: Map.get(prepared_request, :first_byte_response_time_us),
       request_body_received_us: Map.get(prepared_request, :request_body_received_us),
       retry_count: 0,
-      protocol_version: Map.get(private, :protocol_version, "HTTP/1.1"),
+      upstream_protocol: Map.get(private, :upstream_protocol, "HTTP/1.1"),
       protocol_negotiated: Map.get(private, :protocol_negotiated, false),
       alpn_protocol: Map.get(private, :alpn_protocol),
       http2_stream_id: Map.get(private, :http2_stream_id),
@@ -1744,9 +1744,14 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # so the default must come from || instead.
     private = Map.get(response, :private) || %{}
 
-    # Use || to handle both missing keys AND nil values
+    # `upstream_protocol`: an ABSENT key means the legacy (H1-only) path
+    # built this response, so HTTP/1.1 is the truth. A PRESENT nil is the
+    # streaming codecs saying "no upstream was contacted" (mock-served,
+    # refused) and must be stored as NULL — never coerced to HTTP/1.1 —
+    # so the `none` protocol filter and Protocol Flow can tell a mock
+    # from a real H1 fetch.
     %{
-      protocol_version: Map.get(private, :protocol_version) || "HTTP/1.1",
+      upstream_protocol: Map.get(private, :upstream_protocol, "HTTP/1.1"),
       protocol_negotiated: Map.get(private, :protocol_negotiated) || false,
       alpn_protocol: Map.get(private, :alpn_protocol),
       http2_stream_id: Map.get(private, :http2_stream_id),
@@ -1758,7 +1763,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   defp extract_protocol_info(_response) do
     # Fallback for other response types
     %{
-      protocol_version: "HTTP/1.1",
+      upstream_protocol: "HTTP/1.1",
       protocol_negotiated: false,
       alpn_protocol: nil,
       http2_stream_id: nil,
@@ -1964,7 +1969,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     |> Map.put_new(:response_is_truncated, false)
     |> Map.put_new(:request_body_decompressed, false)
     |> Map.put_new(:response_body_decompressed, false)
-    |> Map.put_new(:protocol_version, "HTTP/1.1")
+    |> Map.put_new(:upstream_protocol, "HTTP/1.1")
     |> Map.put_new(:protocol_negotiated, false)
     |> Map.put_new(:alpn_protocol, nil)
     |> Map.put_new(:http2_stream_id, nil)

@@ -131,7 +131,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2RuleParityTest do
              "applied_rule_ids #{inspect(exchange.applied_rule_ids)} must contain the rule's id #{rule.id}"
 
       # Sanity: bridge actually engaged (upstream side recorded as HTTP/2).
-      assert exchange.protocol_version == "HTTP/2"
+      assert exchange.upstream_protocol == "HTTP/2"
     end
 
     test "no matching rule records rules_applied=false", %{tenant: tenant} do

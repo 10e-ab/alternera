@@ -104,7 +104,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil, "Exchange not recorded within timeout"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Small chunked request (#{length(chunks)} chunks) converted to HTTP/2")
     end
@@ -141,7 +141,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
 
       assert exchange != nil, "Exchange not recorded within timeout"
       assert exchange.request_body_size == expected_size
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Large chunked request (100 × 10KB = 1MB) converted to HTTP/2")
     end
@@ -174,7 +174,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil, "Exchange not recorded within timeout"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ 50 small chunks forwarded correctly to HTTP/2")
     end
@@ -209,7 +209,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil, "Exchange not recorded within timeout"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Multiple data chunks handled correctly")
     end
@@ -249,7 +249,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil, "Exchange not recorded within timeout"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       ProtocolAssertion.assert_body_integrity(
         expected_binary,
@@ -287,7 +287,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil, "Exchange not recorded within timeout"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Single chunk handled correctly")
     end
@@ -350,7 +350,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil, "Exchange not recorded within timeout"
       assert exchange.request_body_size == 100_000
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ 100KB single chunk (> 64KB window) converted to HTTP/2")
     end
@@ -398,7 +398,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil, "Exchange not recorded within timeout"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       ProtocolAssertion.assert_body_integrity(response_data, response.body, checksum_type: :md5)
 
@@ -426,7 +426,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil, "Exchange not recorded within timeout"
       assert exchange.response_body_size == 1_000_000
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ 1MB HTTP/2 response streamed to HTTP/1.1 client")
     end

@@ -56,9 +56,9 @@ defmodule ReactiveProxy.SystemTest.StreamingRecordingSchemaTest do
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
 
     # forwarding_mode was removed; a real upstream forward records the upstream
-    # protocol (protocol_version), unlike a mock (nil). Byte fidelity is verified
+    # protocol (upstream_protocol), unlike a mock (nil). Byte fidelity is verified
     # by the schema/body assertions in this test.
-    refute is_nil(exchange.protocol_version)
+    refute is_nil(exchange.upstream_protocol)
 
     # Schema fields populated as for any HTTP/1 request.
     assert exchange.method == "GET"

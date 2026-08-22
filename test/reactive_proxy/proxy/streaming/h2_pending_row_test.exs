@@ -153,7 +153,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PendingRowTest do
 
     # Pins which call site this covers: an HTTP/2 upstream means the request
     # went out through the holder arm, not the H1 bridge.
-    assert exchange.protocol_version == "HTTP/2"
+    assert exchange.upstream_protocol == "HTTP/2"
 
     :gen_tcp.close(test_sock)
     assert_receive {:codec_done, {:ok, summary}}, 5_000
@@ -207,7 +207,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PendingRowTest do
     exchange = await_exchange(stream)
     assert exchange.id == pending.id
     # Confirms the bridge really was the path taken, not the holder.
-    assert exchange.protocol_version == "HTTP/1.1"
+    assert exchange.upstream_protocol == "HTTP/1.1"
 
     :gen_tcp.close(test_sock)
     assert_receive {:codec_done, {:ok, _summary}}, 5_000

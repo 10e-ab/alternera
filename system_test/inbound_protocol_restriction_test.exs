@@ -466,8 +466,8 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
         assert exchange.client_protocol == "HTTP/1.1",
                "Expected client_protocol HTTP/1.1, got #{inspect(exchange.client_protocol)}"
 
-        assert exchange.protocol_version == "HTTP/1.1",
-               "Expected protocol_version HTTP/1.1, got #{inspect(exchange.protocol_version)}"
+        assert exchange.upstream_protocol == "HTTP/1.1",
+               "Expected upstream_protocol HTTP/1.1, got #{inspect(exchange.upstream_protocol)}"
       end
 
       Logger.info("HTTP/1.1 works correctly with default settings (protocol metadata verified)")

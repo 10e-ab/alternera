@@ -179,7 +179,7 @@ Protocol-specific assertions:
 
 ```elixir
 # Assert protocol used
-ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
 # Assert header removed/present
 ProtocolAssertion.assert_header_removed(exchange, "connection")

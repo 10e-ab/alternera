@@ -3992,7 +3992,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # FR-012: synthesize and persist an `http_exchanges` row for a refused
   # bridge. Mirrors `H1PoolForwarder.emit_failure_recording/4` on the H2
   # side. `outbound_connection_id` is nil (no upstream opened); the recorded
-  # `protocol_version` reflects what the bridge *would* have spoken.
+  # `upstream_protocol` reflects what the bridge *would* have spoken.
   defp emit_bridge_refusal_recording(state, inbound_sid, refusal) do
     url = build_request_url(refusal.scheme, refusal.host, refusal.port, refusal.decoded_headers)
     status = refusal.error_status
@@ -5347,7 +5347,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # When the H2 stream was bridged to an H1 upstream (H2ToH1Translator,
     # auto-engaged in `dispatch_to_bridge_or_holder/9` when the tenant has
     # no H2 outbound), stamp the upstream protocol as HTTP/1.1 so the
-    # recorded `protocol_version` — and the Observatory "Protocol Flow"
+    # recorded `upstream_protocol` — and the Observatory "Protocol Flow"
     # H2 → H1 / bridge tag — reflect it. A non-bridged H2 stream leaves
     # upstream defaulting to HTTP/2 (see `Recording`), i.e. H2 → H2.
     ctx =

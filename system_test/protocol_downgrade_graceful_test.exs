@@ -101,7 +101,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolDowngradeGracefulTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("""
       ✓ Graceful downgrade to HTTP/1.1:
@@ -149,7 +149,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolDowngradeGracefulTest do
       ✓ Graceful degradation despite HTTP/2 preference:
         Preference: :http2
         Upstream: HTTP/1.1-only
-        Result: #{exchange.protocol_version}
+        Result: #{exchange.upstream_protocol}
       """)
     end
 
@@ -188,7 +188,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolDowngradeGracefulTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "POST"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("""
       ✓ Request retried after protocol negotiation failure:
@@ -326,7 +326,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolDowngradeGracefulTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("✓ GET request downgraded successfully")
     end
@@ -354,7 +354,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolDowngradeGracefulTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "POST"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("✓ POST request with body downgraded successfully")
     end
@@ -473,7 +473,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolDowngradeGracefulTest do
       assert response.body == "Custom: test-value"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("✓ Request headers preserved during downgrade")
     end

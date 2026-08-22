@@ -496,7 +496,7 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
       assert response.body =~ "Version: 13"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("✓ sec-websocket-* headers forwarded with HTTP/1.1 upstream")
     end
@@ -538,7 +538,7 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
 
       Logger.info("""
       ✓ sec-websocket-* headers with HTTP/2 upstream
-        Protocol: #{exchange.protocol_version}
+        Protocol: #{exchange.upstream_protocol}
       """)
     end
   end

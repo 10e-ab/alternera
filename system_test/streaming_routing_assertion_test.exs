@@ -109,9 +109,9 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
 
       # forwarding_mode removed; topology (client/upstream protocols) is the
       # available signal. H1 pool path records H1→H1.
-      assert ex.client_protocol == "HTTP/1.1" and ex.protocol_version == "HTTP/1.1",
+      assert ex.client_protocol == "HTTP/1.1" and ex.upstream_protocol == "HTTP/1.1",
              "expected H1→H1 topology but got client=#{inspect(ex.client_protocol)} " <>
-               "upstream=#{inspect(ex.protocol_version)} — H1 pool path silently regressed"
+               "upstream=#{inspect(ex.upstream_protocol)} — H1 pool path silently regressed"
     end
   end
 
@@ -148,9 +148,9 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
              "no exchange recorded for #{test_id} within #{@recording_wait_ms}ms — request didn't go through proxy or recording is broken"
 
       # forwarding_mode removed; the H2 holder path records H2→H2 topology.
-      assert ex.client_protocol == "HTTP/2" and ex.protocol_version == "HTTP/2",
+      assert ex.client_protocol == "HTTP/2" and ex.upstream_protocol == "HTTP/2",
              "expected H2→H2 topology but got client=#{inspect(ex.client_protocol)} " <>
-               "upstream=#{inspect(ex.protocol_version)} — h2c via Mint forward proxy fell back to legacy. " <>
+               "upstream=#{inspect(ex.upstream_protocol)} — h2c via Mint forward proxy fell back to legacy. " <>
                "This is the May 2026 regression: when :authority points at the proxy itself, the H2 holder path " <>
                "must use the host header for upstream resolution."
     end
@@ -180,9 +180,9 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
              "no exchange recorded for #{test_id} within #{@recording_wait_ms}ms — request didn't go through proxy or recording is broken"
 
       # forwarding_mode removed; HTTPS h1 via CONNECT-MITM records H1→H1 topology.
-      assert ex.client_protocol == "HTTP/1.1" and ex.protocol_version == "HTTP/1.1",
+      assert ex.client_protocol == "HTTP/1.1" and ex.upstream_protocol == "HTTP/1.1",
              "expected H1→H1 topology but got client=#{inspect(ex.client_protocol)} " <>
-               "upstream=#{inspect(ex.protocol_version)} — HTTPS h1 via CONNECT-MITM " <>
+               "upstream=#{inspect(ex.upstream_protocol)} — HTTPS h1 via CONNECT-MITM " <>
                "fell back from the H1 pool path."
     end
   end

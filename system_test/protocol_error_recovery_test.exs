@@ -571,7 +571,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolErrorRecoveryTest do
       assert response1.status == 200
 
       exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
-      protocol1 = exchange1.protocol_version
+      protocol1 = exchange1.upstream_protocol
 
       # Make error request
       {error_response, _} =
@@ -592,12 +592,12 @@ defmodule ReactiveProxy.SystemTest.ProtocolErrorRecoveryTest do
       assert response2.status == 200
 
       exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
-      assert exchange2.protocol_version in ["HTTP/1.1", "HTTP/2"]
+      assert exchange2.upstream_protocol in ["HTTP/1.1", "HTTP/2"]
 
       Logger.info("""
       ✓ Protocol switching works after errors
         Before error: #{protocol1}
-        After error: #{exchange2.protocol_version}
+        After error: #{exchange2.upstream_protocol}
         Error didn't break protocol switching
       """)
     end

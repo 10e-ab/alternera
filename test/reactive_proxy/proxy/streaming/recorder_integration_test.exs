@@ -172,6 +172,49 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
     end
   end
 
+  describe "upstream_protocol: nil from the codecs means no upstream was contacted" do
+    # The streaming codecs stamp `upstream_protocol: nil` for mock-served
+    # exchanges (H1PoolForwarder.emit_mock_recording, H2HolderCodec mock
+    # branch). The recorder must store that NULL — not coerce it to HTTP/1.1 —
+    # so the `none` protocol filter and Protocol Flow can tell a mock from a
+    # real H1 fetch. An ABSENT key is the legacy H1-only path and stays HTTP/1.1.
+    for {label, private, expected} <- [
+          {"present nil is stored as NULL", %{upstream_protocol: nil}, nil},
+          {"absent key means legacy H1", %{}, "HTTP/1.1"},
+          {"explicit value is stored verbatim", %{upstream_protocol: "HTTP/2"}, "HTTP/2"}
+        ] do
+      test label do
+        tenant = create_tenant(%{})
+        SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+        prepared = build_prepared_request(tenant.id, %{})
+        response = build_response(%{private: unquote(Macro.escape(private))})
+
+        HttpExchangeRecorder.record_exchange_async(prepared, response, 1500, 0)
+
+        assert {:ok, stored} = wait_for_upstream_protocol(prepared.record_id)
+        assert stored == unquote(expected)
+      end
+    end
+  end
+
+  defp wait_for_upstream_protocol(record_id, attempts \\ 50) do
+    case TrafficRepo.query(
+           "SELECT upstream_protocol FROM http_exchanges WHERE id = $1",
+           [Ecto.UUID.dump!(record_id)]
+         ) do
+      {:ok, %{rows: [[value]]}} ->
+        {:ok, value}
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        wait_for_upstream_protocol(record_id, attempts - 1)
+
+      other ->
+        {:error, other}
+    end
+  end
+
   describe "FR-029h: recorder decompresses bodies independently of inspection buffer" do
     test "gzip-encoded request body is stored decompressed" do
       tenant = create_tenant(%{})

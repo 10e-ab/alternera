@@ -198,7 +198,7 @@ defmodule ReactiveProxy.SystemTest.StreamingMockUrlMatchTest do
 
     # forwarding_mode was removed; the reliable mock signal is the recorded test
     # execution (executed_test_id / test_executed), not the protocol — a mock and
-    # a real H1→H1 forward both record protocol_version "HTTP/1.1".
+    # a real H1→H1 forward both record upstream_protocol "HTTP/1.1".
     assert exchange.test_executed == true and exchange.executed_test_id == mock.id,
            "Mock fire must record the executed mock test — got test_executed=" <>
              "#{inspect(exchange.test_executed)} executed_test_id=#{inspect(exchange.executed_test_id)}"

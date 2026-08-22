@@ -1556,7 +1556,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp exchange_protocol_matches?(_exchange, nil), do: true
 
   defp exchange_protocol_matches?(exchange, protocol_filter_lc) do
-    exchange_protocol = Map.get(exchange, :protocol_version) || ""
+    exchange_protocol = Map.get(exchange, :upstream_protocol) || ""
     String.downcase(exchange_protocol) == protocol_filter_lc
   end
 
@@ -2117,7 +2117,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       :executed_test_id,
       :test_execution_id,
       :test_assertion_failed,
-      :protocol_version,
+      :upstream_protocol,
       :client_protocol,
       :protocol_negotiated,
       :alpn_protocol,

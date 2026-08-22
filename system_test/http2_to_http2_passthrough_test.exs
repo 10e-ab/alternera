@@ -117,12 +117,12 @@ defmodule ReactiveProxy.SystemTest.HTTP2ToHTTP2PassthroughTest do
       assert exchange != nil
 
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :client_protocol)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ HTTP/2 passthrough successful:
         Client protocol: #{exchange.client_protocol}
-        Upstream protocol: #{exchange.protocol_version}
+        Upstream protocol: #{exchange.upstream_protocol}
       """)
     end
 
@@ -150,7 +150,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2ToHTTP2PassthroughTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "GET"
       assert exchange.client_protocol == "HTTP/2"
-      assert exchange.protocol_version == "HTTP/2"
+      assert exchange.upstream_protocol == "HTTP/2"
     end
 
     test "POST request with body works correctly", %{tenant: tenant} do
@@ -400,7 +400,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2ToHTTP2PassthroughTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.request_body_size == 1_024 * 1024
       assert exchange.client_protocol == "HTTP/2"
-      assert exchange.protocol_version == "HTTP/2"
+      assert exchange.upstream_protocol == "HTTP/2"
     end
 
     test "handles large response body (1MB)", %{tenant: tenant} do

@@ -100,7 +100,7 @@ defmodule ReactiveProxy.SystemTest.HttpMethodTranslationTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ GET method translated correctly to HTTP/2")
     end
@@ -318,7 +318,7 @@ defmodule ReactiveProxy.SystemTest.HttpMethodTranslationTest do
 
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
         assert exchange.method == String.upcase(to_string(method))
-        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
       end
 
       Logger.info("✓ All standard methods work with HTTP/1.1 upstream (#{length(methods)} methods)")

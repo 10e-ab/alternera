@@ -361,7 +361,7 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       responded_at: exchange.responded_at,
       client_ip: exchange.client_ip,
       client_protocol: Map.get(exchange, :client_protocol, "HTTP/1.1"),
-      protocol_version: Map.get(exchange, :protocol_version),
+      upstream_protocol: Map.get(exchange, :upstream_protocol),
       protocol_negotiated: Map.get(exchange, :protocol_negotiated, false),
       alpn_protocol: Map.get(exchange, :alpn_protocol),
       http2_stream_id: Map.get(exchange, :http2_stream_id),

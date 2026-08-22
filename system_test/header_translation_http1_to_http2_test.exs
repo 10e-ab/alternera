@@ -116,7 +116,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert exchange.status_code == 200
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Custom headers preserved during HTTP/1.1 → HTTP/2 translation")
     end
@@ -150,7 +150,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert exchange.status_code == 200
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Standard headers (User-Agent, Accept) preserved")
     end
@@ -184,7 +184,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert exchange.status_code == 200
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "POST"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Content-Type header preserved")
     end
@@ -212,7 +212,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert exchange.status_code == 200
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Authorization header preserved")
     end
@@ -241,7 +241,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert exchange.status_code == 200
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Cookie headers preserved")
     end
@@ -305,7 +305,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert exchange.status_code == 200
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Connection header correctly removed for HTTP/2")
     end
@@ -336,7 +336,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert exchange.status_code == 200
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Keep-Alive header correctly removed for HTTP/2")
     end
@@ -376,7 +376,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert exchange.status_code == 200
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "POST"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Transfer-Encoding header correctly removed for HTTP/2")
     end
@@ -435,7 +435,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert exchange.status_code == 200
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Header names normalized to lowercase for HTTP/2")
     end
@@ -469,7 +469,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert exchange.status_code == 200
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Multiple same-name headers merged correctly")
     end
@@ -524,7 +524,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert exchange.status_code == 200
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Host header correctly translated to :authority")
     end
@@ -596,7 +596,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert exchange.status_code == 200
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Multiple header values preserved")
     end
@@ -713,7 +713,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp1ToHttp2Test do
       assert exchange.status_code == 200
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Many custom headers (20) all preserved")
     end

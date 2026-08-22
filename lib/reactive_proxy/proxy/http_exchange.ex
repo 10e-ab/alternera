@@ -60,7 +60,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :client_ip,
       :user_agent,
       :client_protocol,
-      :protocol_version,
+      :upstream_protocol,
       :http2_stream_id,
       :http2_multiplexed,
       :retry_count,
@@ -144,7 +144,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :proxy_user_id,
         # Protocol fields
         :client_protocol,
-        :protocol_version,
+        :upstream_protocol,
         :protocol_negotiated,
         :alpn_protocol,
         :http2_stream_id,
@@ -719,9 +719,10 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     end
 
     # Protocol attributes (proxy to upstream)
-    attribute :protocol_version, :string do
+    attribute :upstream_protocol, :string do
       default "HTTP/1.1"
-      description "HTTP protocol version used for the request/response"
+
+      description "HTTP protocol spoken on the proxy→upstream leg (HTTP/1.1 or HTTP/2); pairs with client_protocol (the inbound leg). Null when no upstream was contacted (mock-served exchanges)"
     end
 
     attribute :protocol_negotiated, :boolean do

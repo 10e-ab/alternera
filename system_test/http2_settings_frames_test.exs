@@ -98,7 +98,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       assert response.body =~ "HTTP/2"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ HTTP/2 connection with SETTINGS exchange
@@ -188,7 +188,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ Default HTTP/2 SETTINGS accepted
@@ -498,7 +498,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       assert response1.status == 200
 
       exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
-      assert exchange1.protocol_version in ["HTTP/1.1", "HTTP/2"]
+      assert exchange1.upstream_protocol in ["HTTP/1.1", "HTTP/2"]
 
       # Switch to HTTP/2 (new connection with SETTINGS)
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
@@ -509,7 +509,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       assert response2.status == 200
 
       exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
-      ProtocolAssertion.assert_protocol_used(exchange2, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange2, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ Protocol upgrade triggered new SETTINGS exchange
@@ -552,7 +552,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
         assert response.status == 200
 
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
       end
 
       Logger.info("""

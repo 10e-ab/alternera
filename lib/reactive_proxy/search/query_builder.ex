@@ -256,6 +256,9 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_field_condition(query, "client_protocol", operator, value, negate),
     do: apply_enum_field(query, :client_protocol, operator, value, negate)
 
+  defp apply_field_condition(query, "upstream_protocol", operator, value, negate),
+    do: apply_enum_field(query, :upstream_protocol, operator, value, negate)
+
   defp apply_field_condition(query, "status_code", operator, value, negate),
     do: apply_numeric_field(query, :status_code, operator, value, negate)
 
@@ -909,7 +912,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       "request_body_size",
       "response_body_size",
       "client_protocol",
-      "protocol_version",
+      "upstream_protocol",
       "test_executed",
       "test_result",
       "rules_applied"
@@ -992,6 +995,12 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         operators: [:eq, :not_eq, :in, :not_in],
         values: ["HTTP/1.0", "HTTP/1.1", "HTTP/2"],
         label: "Client Protocol"
+      },
+      "upstream_protocol" => %{
+        type: :enum,
+        operators: [:eq, :not_eq, :in, :not_in],
+        values: ["HTTP/1.0", "HTTP/1.1", "HTTP/2"],
+        label: "Upstream Protocol"
       },
       "test_executed" => %{
         type: :enum,
@@ -1510,13 +1519,13 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   def apply_protocol_filter(query, protocol) do
     case protocol do
       "http1" ->
-        filter(query, protocol_version in ["HTTP/1.0", "HTTP/1.1"])
+        filter(query, upstream_protocol in ["HTTP/1.0", "HTTP/1.1"])
 
       "http2" ->
-        filter(query, protocol_version == "HTTP/2")
+        filter(query, upstream_protocol == "HTTP/2")
 
       "none" ->
-        filter(query, is_nil(protocol_version) or protocol_version == "")
+        filter(query, is_nil(upstream_protocol) or upstream_protocol == "")
 
       _ ->
         query

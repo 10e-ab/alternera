@@ -101,11 +101,11 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
 
       # With :http2, proxy should prefer HTTP/2 if available
       # (though this depends on implementation details)
-      assert exchange.protocol_version in ["HTTP/1.1", "HTTP/2"]
+      assert exchange.upstream_protocol in ["HTTP/1.1", "HTTP/2"]
 
       Logger.info("""
       ✓ Protocol negotiation with :http2 preference:
-        Selected protocol: #{exchange.protocol_version}
+        Selected protocol: #{exchange.upstream_protocol}
       """)
     end
 
@@ -128,7 +128,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Explicit HTTP/2 request succeeded")
     end
@@ -165,11 +165,11 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
 
       # Protocol should be either HTTP/1.1 or HTTP/2 (prior knowledge)
       # but NOT an HTTP/1.1 → HTTP/2 upgrade mid-request
-      assert exchange.protocol_version in ["HTTP/1.1", "HTTP/2"]
+      assert exchange.upstream_protocol in ["HTTP/1.1", "HTTP/2"]
 
       Logger.info("""
       ✓ POST request handled correctly (no mid-request upgrade):
-        Protocol: #{exchange.protocol_version}
+        Protocol: #{exchange.upstream_protocol}
         Body preserved: yes
       """)
     end
@@ -216,11 +216,11 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
       # With :http2 and both protocols available, behavior depends on implementation
-      assert exchange.protocol_version in ["HTTP/1.1", "HTTP/2"]
+      assert exchange.upstream_protocol in ["HTTP/1.1", "HTTP/2"]
 
       Logger.info("""
       ✓ Protocol selection with both available:
-        Selected: #{exchange.protocol_version}
+        Selected: #{exchange.upstream_protocol}
       """)
     end
 
@@ -255,7 +255,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("✓ Correctly used HTTP/1.1 when HTTP/2 not available")
     end
@@ -291,7 +291,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Correctly used HTTP/2 when only HTTP/2 available")
     end
@@ -382,7 +382,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
           assert response.status == 200
 
           exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-          exchange.protocol_version
+          exchange.upstream_protocol
         end
 
       # All should use the same protocol (connection reuse)
@@ -437,7 +437,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "GET"
 
-      Logger.info("✓ GET request protocol negotiation: #{exchange.protocol_version}")
+      Logger.info("✓ GET request protocol negotiation: #{exchange.upstream_protocol}")
     end
 
     test "POST requests use correct protocol", %{tenant: tenant} do
@@ -461,7 +461,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "POST"
 
-      Logger.info("✓ POST request protocol: #{exchange.protocol_version}")
+      Logger.info("✓ POST request protocol: #{exchange.upstream_protocol}")
     end
 
     test "PUT requests use correct protocol", %{tenant: tenant} do
@@ -484,7 +484,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "PUT"
 
-      Logger.info("✓ PUT request protocol: #{exchange.protocol_version}")
+      Logger.info("✓ PUT request protocol: #{exchange.upstream_protocol}")
     end
 
     test "DELETE requests use correct protocol", %{tenant: tenant} do
@@ -506,7 +506,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "DELETE"
 
-      Logger.info("✓ DELETE request protocol: #{exchange.protocol_version}")
+      Logger.info("✓ DELETE request protocol: #{exchange.upstream_protocol}")
     end
   end
 

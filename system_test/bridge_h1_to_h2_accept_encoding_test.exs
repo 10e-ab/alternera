@@ -138,7 +138,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2AcceptEncodingTest do
       # (3) Decompress-to-record: the recorded exchange stores plaintext.
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil
-      assert exchange.protocol_version == "HTTP/2"
+      assert exchange.upstream_protocol == "HTTP/2"
 
       assert exchange.response_text_body == plaintext,
              "recorded body must be the DECOMPRESSED plaintext (decompress-to-record), got: " <>

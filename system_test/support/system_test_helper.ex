@@ -139,7 +139,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       rule_evaluation_mode: parse_atom(ex["rule_evaluation_mode"]),
       inserted_at: parse_datetime(ex["inserted_at"]),
       client_protocol: ex["client_protocol"],
-      protocol_version: ex["protocol_version"],
+      upstream_protocol: ex["upstream_protocol"],
       protocol_negotiated: ex["protocol_negotiated"],
       alpn_protocol: ex["alpn_protocol"],
       http2_stream_id: ex["http2_stream_id"],

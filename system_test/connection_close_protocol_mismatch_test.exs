@@ -102,7 +102,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
       assert exchange1 != nil
       assert exchange1.status_code == 200
       assert exchange1.client_protocol == "HTTP/1.1"
-      assert exchange1.protocol_version == "HTTP/1.1"
+      assert exchange1.upstream_protocol == "HTTP/1.1"
       assert exchange1.method == "GET"
 
       # Second request (connection should be closed, new connection needed)
@@ -115,7 +115,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
       assert exchange2 != nil
       assert exchange2.status_code == 200
       assert exchange2.client_protocol == "HTTP/1.1"
-      assert exchange2.protocol_version == "HTTP/1.1"
+      assert exchange2.upstream_protocol == "HTTP/1.1"
       assert exchange2.method == "GET"
 
       Logger.info("""
@@ -209,7 +209,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
         assert exchange.status_code == 200
         assert exchange.client_protocol == "HTTP/1.1"
         assert exchange.method == "GET"
-        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
       end
 
       Logger.info("""
@@ -242,7 +242,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
         assert exchange.status_code == 200
         assert exchange.client_protocol == "HTTP/1.1"
         assert exchange.method == "GET"
-        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
       end
 
       Logger.info("""
@@ -302,7 +302,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
       assert exchange1.status_code == 200
       assert exchange1.client_protocol == "HTTP/1.1"
       assert exchange1.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange1, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange1, "HTTP/1.1", field: :upstream_protocol)
 
       # Switch to http2 (will still use HTTP/1.1 for this server)
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
@@ -317,7 +317,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
       assert exchange2 != nil
       assert exchange2.status_code == 200
       assert exchange2.client_protocol == "HTTP/1.1"
-      assert exchange2.protocol_version == "HTTP/1.1"
+      assert exchange2.upstream_protocol == "HTTP/1.1"
       assert exchange2.method == "GET"
 
       Logger.info("""

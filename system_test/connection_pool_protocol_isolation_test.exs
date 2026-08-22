@@ -120,9 +120,9 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolProtocolIsolationTest do
       exchange3 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id3)
 
       # All should use HTTP/1.1
-      ProtocolAssertion.assert_protocol_used(exchange1, "HTTP/1.1", field: :protocol_version)
-      ProtocolAssertion.assert_protocol_used(exchange2, "HTTP/1.1", field: :protocol_version)
-      ProtocolAssertion.assert_protocol_used(exchange3, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange1, "HTTP/1.1", field: :upstream_protocol)
+      ProtocolAssertion.assert_protocol_used(exchange2, "HTTP/1.1", field: :upstream_protocol)
+      ProtocolAssertion.assert_protocol_used(exchange3, "HTTP/1.1", field: :upstream_protocol)
 
       assert exchange1.client_protocol == "HTTP/1.1"
       assert exchange2.client_protocol == "HTTP/1.1"
@@ -141,7 +141,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolProtocolIsolationTest do
 
       # Should use HTTP/2, not reuse HTTP/1.1 connection
       assert response4.status == 200
-      ProtocolAssertion.assert_protocol_used(exchange4, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange4, "HTTP/2", field: :upstream_protocol)
       assert exchange4.client_protocol == "HTTP/1.1"
 
       Logger.info("""
@@ -221,7 +221,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolProtocolIsolationTest do
 
       assert response1.status == 200
       exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
-      ProtocolAssertion.assert_protocol_used(exchange1, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange1, "HTTP/1.1", field: :upstream_protocol)
       assert exchange1.client_protocol == "HTTP/1.1"
 
       # Rapid switch to HTTP/2
@@ -236,7 +236,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolProtocolIsolationTest do
 
       assert response2.status == 200
       exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
-      ProtocolAssertion.assert_protocol_used(exchange2, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange2, "HTTP/2", field: :upstream_protocol)
       assert exchange2.client_protocol == "HTTP/1.1"
 
       # Switch back to HTTP/1.1
@@ -249,7 +249,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolProtocolIsolationTest do
 
       assert response3.status == 200
       exchange3 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id3)
-      ProtocolAssertion.assert_protocol_used(exchange3, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange3, "HTTP/1.1", field: :upstream_protocol)
       assert exchange3.client_protocol == "HTTP/1.1"
 
       Logger.info("""
@@ -294,8 +294,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolProtocolIsolationTest do
       e1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, tid1)
       e2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, tid2)
 
-      ProtocolAssertion.assert_protocol_used(e1, "HTTP/1.1", field: :protocol_version)
-      ProtocolAssertion.assert_protocol_used(e2, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(e1, "HTTP/1.1", field: :upstream_protocol)
+      ProtocolAssertion.assert_protocol_used(e2, "HTTP/1.1", field: :upstream_protocol)
       assert e1.client_protocol == "HTTP/1.1"
       assert e2.client_protocol == "HTTP/1.1"
 
@@ -318,8 +318,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolProtocolIsolationTest do
       e3 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, tid3)
       e4 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, tid4)
 
-      ProtocolAssertion.assert_protocol_used(e3, "HTTP/2", field: :protocol_version)
-      ProtocolAssertion.assert_protocol_used(e4, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(e3, "HTTP/2", field: :upstream_protocol)
+      ProtocolAssertion.assert_protocol_used(e4, "HTTP/2", field: :upstream_protocol)
       assert e3.client_protocol == "HTTP/1.1"
       assert e4.client_protocol == "HTTP/1.1"
 

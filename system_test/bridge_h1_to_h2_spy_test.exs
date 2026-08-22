@@ -174,8 +174,8 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2SpyTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil, "bridge spy exchange must be recorded"
 
-      assert exchange.protocol_version == "HTTP/2",
-             "upstream side must record as HTTP/2, got #{exchange.protocol_version}"
+      assert exchange.upstream_protocol == "HTTP/2",
+             "upstream side must record as HTTP/2, got #{exchange.upstream_protocol}"
 
       assert exchange.client_protocol == "HTTP/1.1",
              "inbound side must record as HTTP/1.1, got #{exchange.client_protocol}"

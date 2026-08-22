@@ -171,7 +171,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     :rule_evaluation_mode,
     :rule_evaluation_time_us,
     :compiled_rules_version,
-    :protocol_version,
+    :upstream_protocol,
     :client_protocol,
     :protocol_negotiated,
     :alpn_protocol,
@@ -4705,9 +4705,9 @@ defmodule ReactiveProxyWeb.SearchLive do
     import Ecto.Query
 
     case protocol do
-      "http1" -> where(query, [e], ilike(e.protocol_version, ^"%1%"))
-      "http2" -> where(query, [e], ilike(e.protocol_version, ^"%2%"))
-      "none" -> where(query, [e], is_nil(e.protocol_version))
+      "http1" -> where(query, [e], ilike(e.upstream_protocol, ^"%1%"))
+      "http2" -> where(query, [e], ilike(e.upstream_protocol, ^"%2%"))
+      "none" -> where(query, [e], is_nil(e.upstream_protocol))
       _ -> query
     end
   end

@@ -46,7 +46,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
           url: url,
           status_code: 200,
           response_time_us: 1000,
-          protocol_version: "HTTP/1.1",
+          upstream_protocol: "HTTP/1.1",
           client_protocol: "HTTP/1.1",
           request_headers: %{},
           response_headers: %{},

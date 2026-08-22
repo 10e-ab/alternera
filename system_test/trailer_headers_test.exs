@@ -200,7 +200,7 @@ defmodule ReactiveProxy.SystemTest.TrailerHeadersTest do
       assert response.body == "HTTP/2 response body"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ HTTP/2 response (potential trailers) converted to chunked
@@ -239,7 +239,7 @@ defmodule ReactiveProxy.SystemTest.TrailerHeadersTest do
       assert headers_map["server-timing"] =~ "db"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ HTTP/2 response with Server-Timing preserved
@@ -555,7 +555,7 @@ defmodule ReactiveProxy.SystemTest.TrailerHeadersTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("""
       ✓ Forced HTTP/1.1 preserves trailer semantics
@@ -595,7 +595,7 @@ defmodule ReactiveProxy.SystemTest.TrailerHeadersTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ Forced HTTP/2 trailer handling

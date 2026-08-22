@@ -241,7 +241,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               # Captured upstream response info, signaled back to the
               # owner via `:exchange_done` so the forwarder can emit
               # an `http_exchanges` row with the correct
-              # `protocol_version = HTTP/2` plus response headers and
+              # `upstream_protocol = HTTP/2` plus response headers and
               # body size. Without this the bridge produces a working
               # response on the wire but leaves no recorder row.
               response_h2_headers: [],

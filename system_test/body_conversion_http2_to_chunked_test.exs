@@ -108,7 +108,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert exchange.method == "GET"
 
       # Verify upstream used HTTP/2
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       # Verify client received correct data
       ProtocolAssertion.assert_body_integrity(
@@ -156,7 +156,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert exchange != nil
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       ProtocolAssertion.assert_body_integrity(
         full_response,
@@ -195,7 +195,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
       assert exchange.response_body_size == 1_000_000
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       # Verify data integrity with checksum
       ProtocolAssertion.assert_body_integrity(
@@ -243,7 +243,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
       assert exchange.response_body_size == expected_size
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ Very large streaming response (10MB):
@@ -274,7 +274,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
       assert exchange.response_body_size == 0
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Empty HTTP/2 response handled correctly (204 No Content)")
     end
@@ -311,7 +311,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert exchange != nil
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ Response headers preserved during HTTP/2 → HTTP/1.1 conversion")
     end
@@ -375,7 +375,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "POST"
       # Upstream should be HTTP/1.1
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("""
       ✓ Request converted correctly:
@@ -436,7 +436,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert exchange != nil
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       # Verify binary integrity
       ProtocolAssertion.assert_body_integrity(
@@ -483,7 +483,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert exchange != nil
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ Gzipped content preserved:
@@ -528,7 +528,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert exchange != nil
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ JSON response integrity preserved")
     end
@@ -581,7 +581,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "DELETE"
       assert exchange.response_body_size == 0
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ HTTP/2 204 No Content handled correctly")
     end
@@ -608,7 +608,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
       assert exchange != nil
       assert exchange.client_protocol == "HTTP/1.1"
       assert exchange.method == "GET"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("✓ HTTP/2 304 Not Modified handled correctly")
     end
@@ -651,7 +651,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionHttp2ToChunkedTest do
         assert exchange != nil
         assert exchange.client_protocol == "HTTP/1.1"
         assert exchange.method == "GET"
-        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
       end
 
       Logger.info("✓ Multiple concurrent HTTP/2 streams handled correctly")

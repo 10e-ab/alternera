@@ -111,13 +111,13 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
       assert exchange != nil
 
       # Protocol version should be HTTP/1.1 (no ALPN negotiation)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("""
       ✓ No ALPN scenario passed:
         Upstream: No ALPN support
         Result: Fallback to HTTP/1.1
-        Protocol: #{exchange.protocol_version}
+        Protocol: #{exchange.upstream_protocol}
       """)
     end
 
@@ -136,7 +136,7 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "POST"
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
     end
   end
 
@@ -234,13 +234,13 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
       assert exchange != nil
 
       # Should be HTTP/2
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ HTTP/2-only ALPN scenario passed:
         Upstream: Only h2 advertised
         Result: Successfully used HTTP/2
-        Protocol: #{exchange.protocol_version}
+        Protocol: #{exchange.upstream_protocol}
       """)
     end
 
@@ -260,7 +260,7 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "POST"
       assert exchange.request_body_size == 100_000
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
     end
   end
 
@@ -293,13 +293,13 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
       assert exchange != nil
 
       # Should be HTTP/1.1
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("""
       ✓ HTTP/1.1-only ALPN scenario passed:
         Upstream: Only http/1.1 advertised
         Result: Successfully used HTTP/1.1
-        Protocol: #{exchange.protocol_version}
+        Protocol: #{exchange.upstream_protocol}
       """)
     end
   end
@@ -334,14 +334,14 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
 
       # With :http2, should prefer HTTP/2
       # Note: Actual negotiation depends on ALPN implementation
-      assert exchange.protocol_version in ["HTTP/1.1", "HTTP/2"],
-             "Expected valid protocol, got #{exchange.protocol_version}"
+      assert exchange.upstream_protocol in ["HTTP/1.1", "HTTP/2"],
+             "Expected valid protocol, got #{exchange.upstream_protocol}"
 
       Logger.info("""
       ✓ Both protocols ALPN scenario:
         Upstream: Both h2 and http/1.1 advertised
         Preference: :http2
-        Result: #{exchange.protocol_version}
+        Result: #{exchange.upstream_protocol}
       """)
     end
 
@@ -356,7 +356,7 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
     end
 
     test "uses HTTP/2 when forced with :http2", %{tenant: tenant} do
@@ -370,7 +370,7 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
     end
   end
 

@@ -39,7 +39,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolAssertion do
       assert_protocol_used(exchange, "HTTP/1.1", field: :client_protocol)
   """
   def assert_protocol_used(exchange, expected_protocol, opts \\ []) do
-    field = Keyword.get(opts, :field, :protocol_version)
+    field = Keyword.get(opts, :field, :upstream_protocol)
     actual_protocol = Map.get(exchange, field)
 
     assert actual_protocol == expected_protocol,
@@ -51,7 +51,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolAssertion do
              Method: #{exchange.method}
              URL: #{exchange.url}
              Client protocol: #{exchange.client_protocol}
-             Protocol version: #{exchange.protocol_version}
+             Upstream protocol: #{exchange.upstream_protocol}
            """
   end
 
@@ -80,7 +80,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolAssertion do
     # Find first exchange with from_protocol
     from_exchange =
       Enum.find(exchanges, fn ex ->
-        ex.protocol_version == from_protocol
+        ex.upstream_protocol == from_protocol
       end)
 
     # Find first exchange with to_protocol that came after
@@ -88,7 +88,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolAssertion do
       exchanges
       |> Enum.drop_while(fn ex -> ex.id != (from_exchange && from_exchange.id) end)
       |> Enum.drop(1)
-      |> Enum.find(fn ex -> ex.protocol_version == to_protocol end)
+      |> Enum.find(fn ex -> ex.upstream_protocol == to_protocol end)
 
     assert from_exchange != nil,
            "No exchange found using #{from_protocol}"
@@ -97,7 +97,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolAssertion do
            """
            No fallback to #{to_protocol} found after #{from_protocol}
 
-           Exchanges: #{Enum.map_join(exchanges, ", ", & &1.protocol_version)}
+           Exchanges: #{Enum.map_join(exchanges, ", ", & &1.upstream_protocol)}
            """
 
     # If reason specified, check error logs or exchange metadata
@@ -198,11 +198,11 @@ defmodule ReactiveProxy.SystemTest.ProtocolAssertion do
 
     # Verify exchange shows conversion happened
     assert exchange.client_protocol == from_protocol or
-             exchange.protocol_version == from_protocol,
+             exchange.upstream_protocol == from_protocol,
            "Expected exchange to involve #{from_protocol}"
 
     assert exchange.client_protocol == to_protocol or
-             exchange.protocol_version == to_protocol,
+             exchange.upstream_protocol == to_protocol,
            "Expected exchange to involve #{to_protocol}"
 
     # If body provided, verify integrity

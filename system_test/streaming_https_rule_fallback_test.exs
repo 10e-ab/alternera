@@ -121,9 +121,9 @@ defmodule ReactiveProxy.SystemTest.StreamingHttpsRuleFallbackTest do
     # forwarding_mode removed; assert the H1→H1 topology (a fallback to a bridge
     # would show upstream HTTP/2). The legacy SSL fallback was retired in T074/T084.
     assert exchange.client_protocol == "HTTP/1.1" and
-             exchange.protocol_version == "HTTP/1.1",
+             exchange.upstream_protocol == "HTTP/1.1",
            "Expected H1→H1 topology after header-mutating rule over HTTPS, got " <>
-             "client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.protocol_version)}"
+             "client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.upstream_protocol)}"
   end
 
   defp wait_for_recording(test_id, timeout) do

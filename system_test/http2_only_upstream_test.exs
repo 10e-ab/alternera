@@ -128,12 +128,12 @@ defmodule ReactiveProxy.SystemTest.HTTP2OnlyUpstreamTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ HTTP/2-only upstream test passed:
         Proxy successfully negotiated h2c
-        Upstream protocol: #{exchange.protocol_version}
+        Upstream protocol: #{exchange.upstream_protocol}
       """)
     end
 
@@ -166,7 +166,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2OnlyUpstreamTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.request_body_size == 50_000
 
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
     end
 
     test "handles POST with JSON body", %{tenant: tenant} do

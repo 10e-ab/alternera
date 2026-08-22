@@ -697,7 +697,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
              "#{ctx.protocol_name}: Expected client_protocol '#{ctx.expected_client_protocol}', got '#{exchange.client_protocol}'"
     end
 
-    test "records protocol_version (outbound protocol) correctly", ctx do
+    test "records upstream_protocol (outbound protocol) correctly", ctx do
       # Only verify if expected_protocol_version is set (not nil for CONNECT tunnels)
       if ctx.expected_protocol_version do
         TestServer.add("/record-outbound-#{ctx.protocol}",
@@ -713,14 +713,14 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
         Logger.info("""
         ✓ Outbound protocol verification for #{ctx.protocol_name}:
           Expected: #{ctx.expected_protocol_version}
-          Recorded: #{exchange.protocol_version}
-          Match: #{exchange.protocol_version == ctx.expected_protocol_version}
+          Recorded: #{exchange.upstream_protocol}
+          Match: #{exchange.upstream_protocol == ctx.expected_protocol_version}
         """)
 
-        assert exchange.protocol_version == ctx.expected_protocol_version,
-               "#{ctx.protocol_name}: Expected protocol_version '#{ctx.expected_protocol_version}', got '#{exchange.protocol_version}'"
+        assert exchange.upstream_protocol == ctx.expected_protocol_version,
+               "#{ctx.protocol_name}: Expected upstream_protocol '#{ctx.expected_protocol_version}', got '#{exchange.upstream_protocol}'"
       else
-        Logger.info("Skipping protocol_version check for #{ctx.protocol_name} (CONNECT tunnel)")
+        Logger.info("Skipping upstream_protocol check for #{ctx.protocol_name} (CONNECT tunnel)")
       end
     end
 

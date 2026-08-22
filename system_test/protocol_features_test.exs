@@ -152,8 +152,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
       assert exchange.client_protocol == ctx.expected_client_protocol,
              "#{ctx.protocol_name}: client_protocol should be #{ctx.expected_client_protocol}, got #{exchange.client_protocol}"
       # Verify outbound protocol (proxy -> upstream) - TestServer uses HTTP/1.1
-      assert exchange.protocol_version == "HTTP/1.1",
-             "#{ctx.protocol_name}: protocol_version (upstream) should be HTTP/1.1, got #{exchange.protocol_version}"
+      assert exchange.upstream_protocol == "HTTP/1.1",
+             "#{ctx.protocol_name}: upstream_protocol (upstream) should be HTTP/1.1, got #{exchange.upstream_protocol}"
 
       cleanup_rule(rule)
     end
@@ -492,7 +492,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
       # Verify inbound protocol (client -> proxy)
       assert exchange.client_protocol == ctx.expected_client_protocol,
              "#{ctx.protocol_name}: client_protocol should be #{ctx.expected_client_protocol}, got #{exchange.client_protocol}"
-      # Note: protocol_version not checked for mocks since no upstream request is made
+      # Note: upstream_protocol not checked for mocks since no upstream request is made
 
       cleanup_mock(mock)
     end
@@ -613,8 +613,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
       assert exchange.client_protocol == ctx.expected_client_protocol,
              "#{ctx.protocol_name}: client_protocol should be #{ctx.expected_client_protocol}, got #{exchange.client_protocol}"
       # Verify outbound protocol (proxy -> upstream) - TestServer uses HTTP/1.1
-      assert exchange.protocol_version == "HTTP/1.1",
-             "#{ctx.protocol_name}: protocol_version (upstream) should be HTTP/1.1, got #{exchange.protocol_version}"
+      assert exchange.upstream_protocol == "HTTP/1.1",
+             "#{ctx.protocol_name}: upstream_protocol (upstream) should be HTTP/1.1, got #{exchange.upstream_protocol}"
 
       # Check for spy result headers
       spy_executed = find_header(response.headers, "reactive-proxy-test-executed")

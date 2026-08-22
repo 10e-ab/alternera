@@ -165,11 +165,11 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderRuleTest do
     # upstream both HTTP/1.1). Acceptance Scenario 5: "No fallback to a different
     # forwarding path occurs" — a fallback to a bridge would show upstream HTTP/2.
     assert exchange.client_protocol == "HTTP/1.1" and
-             exchange.protocol_version == "HTTP/1.1",
+             exchange.upstream_protocol == "HTTP/1.1",
            """
            Header-mutation rule must NOT cause a fallback to a different forwarding
            path (Acceptance Scenario 5). Expected H1→H1 (client/upstream HTTP/1.1),
-           got client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.protocol_version)}.
+           got client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.upstream_protocol)}.
            """
   end
 

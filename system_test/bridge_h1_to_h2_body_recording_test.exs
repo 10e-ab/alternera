@@ -19,7 +19,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2BodyRecordingTest do
 
   Confirmed via SQL probe:
     SELECT response_body_size, octet_length(response_text_body) FROM
-    http_exchanges WHERE client_protocol = 'HTTP/1.1' AND protocol_version = 'HTTP/2' …
+    http_exchanges WHERE client_protocol = 'HTTP/1.1' AND upstream_protocol = 'HTTP/2' …
   → `body_len` was always `nil`; H1→H1 (`h1_pool`) populated it
   matching `response_body_size`.
 
@@ -100,7 +100,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2BodyRecordingTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil
-      assert exchange.protocol_version == "HTTP/2"
+      assert exchange.upstream_protocol == "HTTP/2"
 
       assert exchange.response_body_size == byte_size(body),
              "response_body_size must reflect the full upstream body"

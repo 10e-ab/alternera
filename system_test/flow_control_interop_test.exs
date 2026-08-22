@@ -118,7 +118,7 @@ defmodule ReactiveProxy.SystemTest.FlowControlInteropTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.request_body_size == 1_000_000
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       # Verify flow control was respected (no timeout, no error)
       Logger.info("""
@@ -146,7 +146,7 @@ defmodule ReactiveProxy.SystemTest.FlowControlInteropTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.response_body_size == 1_000_000
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       # Verify data integrity
       ProtocolAssertion.assert_body_integrity(
@@ -255,7 +255,7 @@ defmodule ReactiveProxy.SystemTest.FlowControlInteropTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.response_body_size == expected_size
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :upstream_protocol)
 
       Logger.info("""
       ✓ Large chunked HTTP/1.1 response

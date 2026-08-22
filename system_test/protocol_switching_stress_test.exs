@@ -99,7 +99,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
           assert response.status == 200
 
           exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-          exchange.protocol_version
+          exchange.upstream_protocol
         end
 
       # All requests should succeed
@@ -326,7 +326,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
 
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
         # Should use HTTP/1.1 (or what server supports)
-        assert exchange.protocol_version in ["HTTP/1.1", "HTTP/2"]
+        assert exchange.upstream_protocol in ["HTTP/1.1", "HTTP/2"]
       end
 
       Logger.info("""

@@ -405,14 +405,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <div class="flex items-center gap-1">
           <.protocol_badge protocol={Map.get(exchange, :client_protocol, "HTTP/1.1")} />
           <span
-            :if={Map.get(exchange, :protocol_version)}
+            :if={Map.get(exchange, :upstream_protocol)}
             class="text-xs text-gray-400 dark:text-gray-500"
           >
             →
           </span>
           <.protocol_badge
-            :if={Map.get(exchange, :protocol_version)}
-            protocol={Map.get(exchange, :protocol_version)}
+            :if={Map.get(exchange, :upstream_protocol)}
+            protocol={Map.get(exchange, :upstream_protocol)}
           />
         </div>
       </:col>
@@ -1182,7 +1182,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   @doc """
   Renders the protocol flow for an exchange — `Client → Upstream` — derived
-  entirely from `client_protocol` (the inbound side) and `protocol_version`
+  entirely from `client_protocol` (the inbound side) and `upstream_protocol`
   (which holds the upstream protocol). This replaces the old standalone
   "Forwarding Mode" field: the topology *is* the forwarding mode, and showing
   both protocols makes bridges self-evident (the two sides differ).
@@ -1200,7 +1200,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   def protocol_flow(assigns) do
     client = Map.get(assigns.exchange, :client_protocol)
-    upstream = Map.get(assigns.exchange, :protocol_version)
+    upstream = Map.get(assigns.exchange, :upstream_protocol)
     websocket? = Map.get(assigns.exchange, :status_code) == 101
     has_upstream? = is_binary(upstream) and upstream != ""
 

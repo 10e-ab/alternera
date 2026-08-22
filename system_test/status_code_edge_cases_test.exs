@@ -593,7 +593,7 @@ defmodule ReactiveProxy.SystemTest.StatusCodeEdgeCasesTest do
         assert exchange.status_code == status
 
         # Verify HTTP/2 was used
-        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
       end
 
       Logger.info("✓ All #{length(status_codes)} standard status codes work across HTTP/2")

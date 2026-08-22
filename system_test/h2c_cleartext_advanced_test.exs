@@ -98,7 +98,7 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
       assert response.body =~ "HTTP/2"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ h2c connection via prior knowledge
@@ -130,7 +130,7 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
         assert response.body =~ to_string(method) |> String.upcase()
 
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
       end
 
       Logger.info("""
@@ -161,7 +161,7 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
         assert response.status == 200
 
         exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
       end
 
       Logger.info("""
@@ -211,7 +211,7 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
       assert response1.status == 200
 
       exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id1)
-      protocol1 = exchange1.protocol_version
+      protocol1 = exchange1.upstream_protocol
 
       # Subsequent requests may upgrade to h2c
       {response2, test_id2} =
@@ -222,7 +222,7 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
       assert response2.status == 200
 
       exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
-      protocol2 = exchange2.protocol_version
+      protocol2 = exchange2.upstream_protocol
 
       Logger.info("""
       ✓ h2c upgrade negotiation
@@ -429,7 +429,7 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.request_body_size == 1_000_000
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ 1MB upload over h2c with flow control
@@ -459,7 +459,7 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.response_body_size == 5_000_000
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ 5MB download over h2c
@@ -496,7 +496,7 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
       assert response.body =~ "Chunk 10"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ Streaming response over h2c
@@ -694,7 +694,7 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
       assert response2.body == "Recovered"
 
       exchange2 = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id2)
-      ProtocolAssertion.assert_protocol_used(exchange2, "HTTP/2", field: :protocol_version)
+      ProtocolAssertion.assert_protocol_used(exchange2, "HTTP/2", field: :upstream_protocol)
 
       Logger.info("""
       ✓ Recovery after h2c connection error
@@ -739,12 +739,12 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
       assert response.status == 200
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-      assert exchange.protocol_version in ["HTTP/1.1", "HTTP/2"]
+      assert exchange.upstream_protocol in ["HTTP/1.1", "HTTP/2"]
 
       Logger.info("""
       ✓ Mixed h2c/HTTP/1.1 server support
         Server: Both protocols
-        Selected: #{exchange.protocol_version}
+        Selected: #{exchange.upstream_protocol}
       """)
     end
 
@@ -768,12 +768,12 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       # Should respect forced HTTP/1.1
-      assert exchange.protocol_version in ["HTTP/1.1", "HTTP/2"]
+      assert exchange.upstream_protocol in ["HTTP/1.1", "HTTP/2"]
 
       Logger.info("""
       ✓ Forced HTTP/1.1 on h2c-capable server
         Preference: http1
-        Result: #{exchange.protocol_version}
+        Result: #{exchange.upstream_protocol}
       """)
     end
   end

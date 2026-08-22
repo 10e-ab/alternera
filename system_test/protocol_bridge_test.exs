@@ -147,8 +147,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
         assert exchange.client_protocol == "HTTP/1.1",
                "Expected client_protocol HTTP/1.1, got #{inspect(exchange.client_protocol)}"
 
-        assert exchange.protocol_version == "HTTP/1.1",
-               "Expected protocol_version HTTP/1.1, got #{inspect(exchange.protocol_version)}"
+        assert exchange.upstream_protocol == "HTTP/1.1",
+               "Expected upstream_protocol HTTP/1.1, got #{inspect(exchange.upstream_protocol)}"
       end
 
       Logger.info(
@@ -185,8 +185,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
         assert exchange.client_protocol == "HTTP/1.1",
                "Expected client_protocol HTTP/1.1, got #{inspect(exchange.client_protocol)}"
 
-        assert exchange.protocol_version == "HTTP/1.1",
-               "Expected protocol_version HTTP/1.1 (same version), got #{inspect(exchange.protocol_version)}"
+        assert exchange.upstream_protocol == "HTTP/1.1",
+               "Expected upstream_protocol HTTP/1.1 (same version), got #{inspect(exchange.upstream_protocol)}"
       end
 
       Logger.info(
@@ -256,8 +256,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
         assert exchange.client_protocol == "HTTP/1.1",
                "Expected client_protocol HTTP/1.1, got #{inspect(exchange.client_protocol)}"
 
-        assert exchange.protocol_version == "HTTP/1.1",
-               "Expected protocol_version HTTP/1.1 (same version), got #{inspect(exchange.protocol_version)}"
+        assert exchange.upstream_protocol == "HTTP/1.1",
+               "Expected upstream_protocol HTTP/1.1 (same version), got #{inspect(exchange.upstream_protocol)}"
       end
 
       Logger.info(
@@ -332,8 +332,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
                "Expected client_protocol HTTP/1.1, got #{inspect(exchange.client_protocol)}"
 
         # Outbound could be HTTP/1.1 (ProtocolCache default) or HTTP/2 (if h2c detected)
-        assert exchange.protocol_version in ["HTTP/1.1", "HTTP/2"],
-               "Expected protocol_version HTTP/1.1 or HTTP/2, got #{inspect(exchange.protocol_version)}"
+        assert exchange.upstream_protocol in ["HTTP/1.1", "HTTP/2"],
+               "Expected upstream_protocol HTTP/1.1 or HTTP/2, got #{inspect(exchange.upstream_protocol)}"
       end
 
       Logger.info(
@@ -376,8 +376,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
         assert exchange.client_protocol == "HTTP/1.1",
                "Expected client_protocol HTTP/1.1, got #{inspect(exchange.client_protocol)}"
 
-        assert exchange.protocol_version == "HTTP/1.1",
-               "Expected protocol_version HTTP/1.1 (http1_http1 bridge), got #{inspect(exchange.protocol_version)}"
+        assert exchange.upstream_protocol == "HTTP/1.1",
+               "Expected upstream_protocol HTTP/1.1 (http1_http1 bridge), got #{inspect(exchange.upstream_protocol)}"
       end
 
       Logger.info("Bridge :explicit correctly allows http1_http1 (protocol metadata verified)")

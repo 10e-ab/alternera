@@ -90,7 +90,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       # Verify outbound protocol is HTTP/1.1
-      assert exchange.protocol_version == "HTTP/1.1"
+      assert exchange.upstream_protocol == "HTTP/1.1"
     end
 
     test "forwards request body to upstream", %{tenant: tenant} do
@@ -118,7 +118,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.method == "POST"
-      assert exchange.protocol_version == "HTTP/1.1"
+      assert exchange.upstream_protocol == "HTTP/1.1"
     end
 
     test "forwards headers to upstream", %{tenant: tenant} do
@@ -155,7 +155,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
-      assert exchange.protocol_version == "HTTP/1.1"
+      assert exchange.upstream_protocol == "HTTP/1.1"
     end
 
     test "handles upstream errors gracefully", %{tenant: tenant} do
@@ -173,7 +173,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.status_code == 500
-      assert exchange.protocol_version == "HTTP/1.1"
+      assert exchange.upstream_protocol == "HTTP/1.1"
     end
 
     test "handles upstream 404 responses", %{tenant: tenant} do
@@ -191,7 +191,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange.status_code == 404
-      assert exchange.protocol_version == "HTTP/1.1"
+      assert exchange.upstream_protocol == "HTTP/1.1"
     end
 
     test "handles large response bodies", %{tenant: tenant} do
@@ -213,7 +213,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
-      assert exchange.protocol_version == "HTTP/1.1"
+      assert exchange.upstream_protocol == "HTTP/1.1"
     end
 
     test "handles chunked responses", %{tenant: tenant} do
@@ -236,7 +236,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
-      assert exchange.protocol_version == "HTTP/1.1"
+      assert exchange.upstream_protocol == "HTTP/1.1"
     end
   end
 
@@ -269,7 +269,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
       # HTTPS CONNECT tunnel records the protocol of the tunneled request
-      assert exchange.protocol_version == "HTTP/1.1"
+      assert exchange.upstream_protocol == "HTTP/1.1"
     end
 
     test "forwards POST body to HTTPS upstream", %{tenant: tenant} do

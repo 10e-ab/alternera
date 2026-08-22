@@ -75,10 +75,10 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
 
     # forwarding_mode removed; assert the H1→H1 topology for plain HTTP/1.1.
     assert exchange.client_protocol == "HTTP/1.1" and
-             exchange.protocol_version == "HTTP/1.1",
+             exchange.upstream_protocol == "HTTP/1.1",
            """
            Expected H1→H1 topology for plain HTTP/1.1, got
-           client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.protocol_version)}
+           client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.upstream_protocol)}
            """
 
     refute is_nil(exchange.inbound_connection_id),

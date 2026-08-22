@@ -1047,10 +1047,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
        ) do
     response_status = acc.response_status || 0
 
-    # `protocol_version` defaults to "HTTP/2" for back-compat with the
-    # original H2 callers; H1 callers (FR-017a) MUST pass
-    # `:upstream_protocol` to override so recordings don't mis-stamp the
-    # upstream side.
+    # An ABSENT `:upstream_protocol` means H2HolderCodec's non-bridged base
+    # ctx (the only caller that relies on the default) — a genuine H2 fetch.
+    # Every other ctx builder sets the key explicitly: H1PoolForwarder and
+    # the bridge/refusal paths with the protocol actually spoken, and the
+    # mock paths with nil ("no upstream contacted"), which is preserved all
+    # the way to the row. A new H1-side ctx that forgets the key would
+    # silently record HTTP/2.
     upstream_protocol = Map.get(ctx, :upstream_protocol, "HTTP/2")
 
     # Strip pseudo-headers (`:status`, etc.) from trailers — HTTP/2
@@ -1071,7 +1074,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       body: response_body,
       trailers: response_trailers,
       private: %{
-        protocol_version: upstream_protocol,
+        upstream_protocol: upstream_protocol,
         protocol_negotiated: true,
         alpn_protocol: Map.get(ctx, :alpn_protocol),
         http2_stream_id: Map.get(ctx, :stream_id),

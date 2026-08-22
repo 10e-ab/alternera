@@ -77,7 +77,7 @@ defmodule ReactiveProxy.SystemTest.StreamingHttpsRecordedTlsMetadataTest do
 
     # forwarding_mode removed; a real upstream forward (not a mock) records the
     # upstream protocol. TLS metadata / byte fidelity verified below.
-    refute is_nil(exchange.protocol_version)
+    refute is_nil(exchange.upstream_protocol)
 
     assert exchange.alpn_protocol == "http/1.1",
            "Expected alpn_protocol \"http/1.1\" on byte-faithful HTTPS exchange, got #{inspect(exchange.alpn_protocol)}"

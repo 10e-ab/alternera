@@ -200,9 +200,9 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
     # forwarding_mode removed; mock was skipped over cap, so the request forwarded
     # via the H1 pool → H1→H1 topology (a mock would have a nil upstream).
     assert exchange.client_protocol == "HTTP/1.1" and
-             exchange.protocol_version == "HTTP/1.1",
+             exchange.upstream_protocol == "HTTP/1.1",
            "Expected H1→H1 topology (mock skipped over cap), got " <>
-             "client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.protocol_version)}"
+             "client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.upstream_protocol)}"
   end
 
   test "URL-only mock still fires when the body matcher is skipped over cap", %{api_key: api_key} do
