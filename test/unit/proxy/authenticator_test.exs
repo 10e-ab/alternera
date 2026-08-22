@@ -678,6 +678,107 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
     end
   end
 
+  describe "tenant disabled" do
+    defp disable_tenant!(tenant) do
+      Ash.update!(tenant, %{disabled: true}, action: :update, authorize?: false)
+    end
+
+    defp basic_headers(proxy_user, password) do
+      credentials = Base.encode64("#{proxy_user.username}:#{password}")
+      %{"proxy-authorization" => "Basic #{credentials}"}
+    end
+
+    test "basic auth is refused for a user of a disabled tenant (uncached)" do
+      tenant = create_tenant(%{disabled: true})
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
+      password = proxy_user.__metadata__[:plaintext_password]
+
+      assert {:error, :authentication_failed} =
+               Authenticator.authenticate(basic_headers(proxy_user, password))
+    end
+
+    test "disabling a tenant revokes an already-cached basic auth entry", %{tenant: tenant} do
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
+      password = proxy_user.__metadata__[:plaintext_password]
+      headers = basic_headers(proxy_user, password)
+
+      assert {:ok, _, _} = Authenticator.authenticate(headers)
+      disable_tenant!(tenant)
+      assert {:error, :authentication_failed} = Authenticator.authenticate(headers)
+    end
+
+    test "a cached basic auth entry is refused even when the write-hook never ran",
+         %{tenant: tenant} do
+      # Simulates a disable committed by ANOTHER node: the flip lands in the
+      # database without this node's after_transaction hook firing, so the
+      # cached entry survives — the per-request active re-check must catch it.
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
+      password = proxy_user.__metadata__[:plaintext_password]
+      headers = basic_headers(proxy_user, password)
+
+      assert {:ok, _, _} = Authenticator.authenticate(headers)
+
+      import Ecto.Query
+
+      {1, _} =
+        ReactiveProxy.Repo.update_all(
+          from(t in "tenants", where: t.id == type(^tenant.id, Ecto.UUID)),
+          set: [disabled: true]
+        )
+
+      assert {:error, :authentication_failed} = Authenticator.authenticate(headers)
+    end
+
+    test "IP auth is refused for a user of a disabled tenant (uncached)" do
+      tenant = create_tenant(%{disabled: true})
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(proxy_user, tenant, "192.168.9.100")
+
+      assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "192.168.9.100")
+    end
+
+    test "disabling a tenant drops its cached IP entries immediately", %{tenant: tenant} do
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(proxy_user, tenant, "192.168.9.101")
+
+      assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.9.101")
+      disable_tenant!(tenant)
+      assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "192.168.9.101")
+    end
+
+    test "re-enabling a tenant restores its IP entries without waiting for the TTL",
+         %{tenant: tenant} do
+      proxy_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(proxy_user, tenant, "192.168.9.102")
+
+      assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.9.102")
+      disabled = disable_tenant!(tenant)
+      assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "192.168.9.102")
+
+      Ash.update!(disabled, %{disabled: false}, action: :update, authorize?: false)
+      assert {:ok, user_id, _} = Authenticator.authenticate(%{}, "192.168.9.102")
+      assert user_id == proxy_user.id
+    end
+
+    test "other tenants' cached entries survive a tenant's invalidation", %{tenant: tenant} do
+      other_tenant = create_tenant()
+      other_user = create_proxy_user(other_tenant, %{auth_methods: [:ip], auth_match: :any})
+      _other_ip = create_proxy_ip(other_user, other_tenant, "192.168.9.103")
+
+      victim_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _victim_ip = create_proxy_ip(victim_user, tenant, "192.168.9.104")
+
+      assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.9.103")
+      assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.9.104")
+
+      disable_tenant!(tenant)
+
+      assert {:ok, other_id, _} = Authenticator.authenticate(%{}, "192.168.9.103")
+      assert other_id == other_user.id
+      assert {:error, :authentication_failed} = Authenticator.authenticate(%{}, "192.168.9.104")
+    end
+  end
+
   # Runs `authenticate/2` with this test's ETS cache tables but no database.
   #
   # The table names live in the process dictionary (`start_test_instance/1`),

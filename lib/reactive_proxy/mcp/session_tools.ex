@@ -38,6 +38,19 @@ defmodule ReactiveProxy.Mcp.SessionTools do
                 case Ash.get(ReactiveProxy.Accounts.Tenant, api_key.tenant_id,
                        actor: ReactiveProxy.SystemActor.new()
                      ) do
+                  {:ok, %{disabled: true} = tenant} ->
+                    # The key still identifies, but its tenant is not a usable
+                    # context (McpSessionTenant refuses it) — say so instead of
+                    # listing it as available.
+                    {:ok,
+                     %{
+                       tenants: [],
+                       count: 0,
+                       message:
+                         "This API key's tenant #{tenant.name} is disabled — " <>
+                           "tenant-scoped tools are unavailable until it is re-enabled"
+                     }}
+
                   {:ok, tenant} ->
                     {:ok,
                      %{
@@ -54,9 +67,11 @@ defmodule ReactiveProxy.Mcp.SessionTools do
 
               # Super admin key — return all tenants the user is a member of
               api_key && api_key.role == :super_admin ->
+                # Disabled tenants are filtered like the web tenant
+                # switcher: they are not selectable contexts.
                 query =
                   ReactiveProxy.Accounts.UserTenantMembership
-                  |> filter(user_id == ^actor.id and not disabled)
+                  |> filter(user_id == ^actor.id and not disabled and tenant.disabled == false)
                   |> load([:tenant])
 
                 case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
@@ -201,6 +216,9 @@ defmodule ReactiveProxy.Mcp.SessionTools do
         case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id,
                actor: ReactiveProxy.SystemActor.new()
              ) do
+          {:ok, %{disabled: true}} ->
+            {:error, "Tenant #{tenant_id} is disabled"}
+
           {:ok, tenant} ->
             SessionStore.set_tenant(session_id, tenant_id)
 

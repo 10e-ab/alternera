@@ -301,7 +301,14 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStore do
   ## ── loading ────────────────────────────────────────────────────────
 
   defp load_entries do
+    require Ash.Query
+
+    # A disabled tenant's certificates are simply absent from the store, so
+    # its clients refuse at the handshake like any unknown fingerprint. The
+    # tenant-disable write hook (`Changes.RefreshAuthCachesOnDisabledChange`)
+    # triggers a refresh so the flip doesn't wait on the periodic reload.
     ProxyClientCertificate
+    |> Ash.Query.filter(tenant.disabled == false)
     |> Ash.Query.load(:proxy_user)
     |> Ash.read(domain: ReactiveProxy.SSL, authorize?: false)
     |> case do

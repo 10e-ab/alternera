@@ -541,8 +541,13 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   defp proxy_user_status(proxy_user_id) do
     require Ash.Query
 
+    # `tenant.disabled` rides the same query: a disabled tenant revokes every
+    # one of its users' continued right to authenticate, exactly like the user
+    # being deactivated. This is also what makes disabling take effect across
+    # nodes for cached basic-auth entries — the write-hook invalidation is
+    # node-local, but this re-check hits the database on every cached hit.
     case ProxyUser
-         |> Ash.Query.filter(id == ^proxy_user_id and active == true)
+         |> Ash.Query.filter(id == ^proxy_user_id and active == true and tenant.disabled == false)
          |> Ash.Query.select([:id])
          |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [_ | _]} ->
@@ -574,9 +579,17 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   end
 
   defp verify_from_database(username, password) do
-    # by_username expects a map with username parameter
-    case ProxyUser.by_username(%{username: username}, actor: ReactiveProxy.SystemActor.new()) do
-      {:ok, [proxy_user | _]} when proxy_user.active == true ->
+    require Ash.Query
+
+    # Mirrors the :by_username read, with two extra gates folded into the
+    # query: the user must be active and their tenant must not be disabled —
+    # a disabled tenant's users cannot authenticate by any method.
+    case ProxyUser
+         |> Ash.Query.filter(
+           username == ^username and active == true and tenant.disabled == false
+         )
+         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, [proxy_user | _]} ->
         # A user without the :password method has no usable password —
         # their password_hash is the "not_used" placeholder, which must
         # never verify (previously auth_mode :ip users skipped Bcrypt
@@ -752,8 +765,10 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     from ip in "proxy_ip_addresses",
       join: pu in "proxy_users",
       on: ip.proxy_user_id == pu.id,
+      join: t in "tenants",
+      on: pu.tenant_id == t.id,
       where:
-        ip.active == true and pu.active == true and
+        ip.active == true and pu.active == true and t.disabled == false and
           fragment("? = ANY(?)", "ip", pu.auth_methods),
       select: %{
         ip_address: ip.ip_address,
@@ -981,6 +996,69 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     end
 
     :ok
+  end
+
+  @doc """
+  Invalidates all auth caches for every proxy user of a tenant.
+
+  Called when a tenant's `disabled` flag flips (see
+  `ReactiveProxy.Accounts.Changes.RefreshAuthCachesOnDisabledChange`) so the
+  change takes effect on the next request instead of after the cache TTL.
+  Works in both directions: on disable the reload finds no rows (the load
+  queries exclude disabled tenants) so the entries stay gone; on re-enable it
+  restores the tenant's IP entries so its clients aren't refused — and then
+  rate-limit blocked — until the TTL expires.
+
+  Node-local, like `invalidate_proxy_user_cache/1`; other nodes reconcile via
+  the basic-auth per-request DB re-check (immediate) and the IP cache TTL.
+  """
+  def invalidate_tenant_cache(tenant_id) do
+    ip_table = ip_table_name()
+
+    if :ets.whereis(ip_table) != :undefined do
+      :ets.match_delete(ip_table, {:_, :_, :_, tenant_id, :_, :_, :_, :_, :_})
+
+      # Targeted reload for the same reason invalidate_proxy_user_cache/1
+      # does one: deleting alone locks the tenant's IPs out until the TTL
+      # expires even after a re-enable, because the miss path refuses to
+      # reload while `:last_refresh` is fresh.
+      reload_ips_for_tenant(ip_table, tenant_id)
+    end
+
+    # Basic-auth entries: tenant_id sits in slot 2 of the cached value.
+    # Older/shorter cache formats carry no tenant but also cannot be served
+    # (check_cache treats them as a miss), so they can be left to expire.
+    auth_table = auth_table_name()
+
+    if :ets.whereis(auth_table) != :undefined do
+      match_spec = [{{:_, {:_, tenant_id, :_, :_, :_, :_, :_, :_}, :_}, [], [true]}]
+      :ets.select_delete(auth_table, match_spec)
+    end
+
+    :ok
+  end
+
+  defp reload_ips_for_tenant(ip_table, tenant_id) do
+    import Ecto.Query
+
+    query =
+      from [ip, _pu] in active_ip_query(),
+        where: ip.tenant_id == type(^tenant_id, Ecto.UUID)
+
+    expiry = System.monotonic_time(:millisecond) + cache_ttl_ms()
+
+    query
+    |> ReactiveProxy.Repo.all()
+    |> Enum.each(&insert_ip_entry(ip_table, &1, expiry))
+
+    :ok
+  rescue
+    e ->
+      # Fail closed for this tenant only: its entries stay deleted until the
+      # next successful full refresh.
+      Logger.error("Failed to reload IP cache for tenant #{tenant_id}: #{Exception.message(e)}")
+
+      :ok
   end
 
   defp hash_for_cache(password) do

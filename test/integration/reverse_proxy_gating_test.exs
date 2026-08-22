@@ -91,6 +91,25 @@ defmodule ReactiveProxy.Integration.ReverseProxyGatingTest do
       set_tenant_reverse_proxy!(tenant, true)
       assert request_status(ctx.http_port, ctx.host) == 200
     end
+
+    test "tenant disabled=true behaves like a non-existent hostname; re-enable resumes without restart",
+         ctx do
+      assert request_status(ctx.http_port, ctx.host) == 200
+
+      # The plain tenant :update carries RefreshAuthCachesOnDisabledChange,
+      # which refreshes the SiteCache — same local-node coherence contract
+      # as the reverse_proxy_enabled toggle above.
+      tenant = Ash.update!(ctx.tenant, %{disabled: true}, action: :update, authorize?: false)
+      assert request_status(ctx.http_port, ctx.host) == 421
+
+      # Site config remains stored while the tenant is disabled.
+      reloaded = reload_reverse_site!(ctx.site)
+      assert reloaded.enabled == true
+      assert reloaded.upstream_port == ctx.upstream.port
+
+      Ash.update!(tenant, %{disabled: false}, action: :update, authorize?: false)
+      assert request_status(ctx.http_port, ctx.host) == 200
+    end
   end
 
   describe "license gate" do
