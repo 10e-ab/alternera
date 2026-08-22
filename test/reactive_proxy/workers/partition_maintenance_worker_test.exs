@@ -23,6 +23,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
     :ok
   end
 
+  import ReactiveProxy.PartitionTestHelpers, only: [clear_default_partition!: 1]
+
   alias Ash.Resource.Info
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.Naming
@@ -61,8 +63,14 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
     end
 
     test "returns {:ok, 0} when the default partition is empty" do
-      # Empty default partition path also exercises the parameter binding —
-      # the count query runs even when no rows match.
+      # Pins the `rows: []` early return of the DISTINCT tenant/date query.
+      # (The bound-parameter UUID encoding only runs once rows exist — that is
+      # covered by the `moved >= 1` test above.)
+      #
+      # The default partition is not guaranteed empty on a developer DB (see
+      # PartitionTestHelpers); establish the precondition inside the sandbox.
+      clear_default_partition!(:http_exchanges)
+
       assert {:ok, 0} =
                PartitionMaintenanceWorker.move_misrouted_rows_for_table(:http_exchanges)
     end
@@ -139,7 +147,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
           [id_bin]
         )
 
-      refute partition == "performance_metric_snapshots_default_partition",
+      refute partition == Naming.default_partition(:performance_metrics),
              "row with divergent snapshot_at must still be evacuated by its id period, got #{partition}"
     end
   end
