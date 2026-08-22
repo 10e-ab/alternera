@@ -39,9 +39,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
       primary? true
 
       accept [
-        # UUIDv7 supplied by the caller so range queries can find the row
-        # (see the :id attribute note above).
-        :id,
         :tenant_id,
         :snapshot_at,
         :interval_seconds,
@@ -198,10 +195,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
     # against UUIDv7 (time-ordered) bounds derived from the requested time
     # window, so the id MUST be a UUIDv7 — a random v4 makes historical
     # range queries miss snapshots (metrics "disappear" when the time range
-    # changes). The caller supplies a `Uniq.UUID.uuid7()` id
-    # (`writable?: true` + accepted on :create); the DB column/default is
-    # left unchanged so no migration is needed on the shared dev DB.
-    uuid_v7_primary_key :id, writable?: true
+    # changes). Generated app-side by `Ash.UUIDv7.generate/0`; the DB column
+    # defaults to native `uuidv7()` (20260321170634) for any insert that
+    # bypasses Ash.
+    uuid_v7_primary_key :id
 
     attribute :tenant_id, :uuid do
       allow_nil? false

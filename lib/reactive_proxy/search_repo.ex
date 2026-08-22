@@ -34,10 +34,9 @@ defmodule ReactiveProxy.SearchRepo do
     false
   end
 
+  # Same physical database as `Repo` — keep one declared floor.
   @impl true
-  def min_pg_version do
-    %Version{major: 16, minor: 0, patch: 0}
-  end
+  def min_pg_version, do: ReactiveProxy.Repo.min_pg_version()
 
   @doc """
   Sets `statement_timeout` on each new connection so PostgreSQL cancels

@@ -5621,12 +5621,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Calculate max RPS from per-second buckets for this tenant
     max_rps = calculate_max_rps_for_tenant(metrics.rps_buckets, tenant_id)
 
-    # Build the snapshot params. `id` MUST be a time-ordered UUIDv7 so the
-    # `for_tenant_in_range` id-range filter can find this row for historical
-    # queries (a random v4 would be missed). Mirrors the http_exchange
-    # recorder's `record_id = Uniq.UUID.uuid7()`.
+    # Build the snapshot params. The `id` (a time-ordered UUIDv7 that the
+    # `for_tenant_in_range` id-range filter relies on) comes from the
+    # resource's `uuid_v7_primary_key` default.
     params = %{
-      id: Uniq.UUID.uuid7(),
       tenant_id: tenant_id,
       snapshot_at: snapshot_at,
       interval_seconds: interval_seconds,

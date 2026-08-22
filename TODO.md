@@ -4,15 +4,17 @@
   - But: the cache is per-node and invalidation is a local `:ets.delete`, so the TTL is currently the ONLY way a second instance notices an activation. PubSub can't replace it while clustering is off.
   - Options: (a) single-instance — raise the TTL a lot or drop it; (b) multi-instance — keep a TTL as a backstop but refresh in the background (periodic task / serve-stale-while-revalidating) so it never lands on a request; (c) proper fix — cross-instance invalidation (PubSub once clustered, or poll the status row's `updated_at`), then the TTL becomes a true safety net and can be long.
   - Decide by deployment shape first; (a) is a one-line constant, (b)/(c) are real work.
-- [ ] Do we have FK for connection table and exchange tables, if so can we have different retention times
-- [-] Add support for partition by day and by month
-  - [ ] Test day partitioning
-  - [ ] Test month partitioning
-- [ ] When navigation to a "modal", for example show Test Execution, then the return to takes us to the correct view, but the expanded rows are no longer expanded. And in /search the result list is empty
-- [ ] Give `performance_metric_snapshots.id` a DB-level UUIDv7 default (proper migration) — batch with the Observatory-tables UUIDv7 migration and the `protocol_version` → `upstream_protocol` rename (see Proxy/Backend → Database) in the same codegen cycle
-  - Now: column keeps its `gen_random_uuid()` (v4) default; the app supplies a `Uniq.UUID.uuid7()` id in `create_tenant_snapshot` (`uuid_primary_key :id, writable?: true`). Done migration-free to avoid altering the shared worktree dev DB.
-  - Why: `for_tenant_in_range` filters `id` against UUIDv7 time bounds, so the id MUST be v7. A DB-level `uuid_generate_v7()` default hardens this against any future insert path that bypasses Ash (and lets us drop the explicit id + `writable?`), switching to `uuid_v7_primary_key :id`.
-  - When: do it in a real production codegen cycle (`mix ash.codegen`), NOT `--dev` on the shared dev DB. Verify the `uuid_generate_v7()` Postgres function exists before applying.
+- [x] Do we have FK for connection table and exchange tables, if so can we have different retention times
+  - Reviewed 2026-08-22: NO FKs on any traffic table (the UUIDv7 repartition `20260321171500` recreated them without references; `http_exchanges.*_connection_id` were always bare uuids). Per-table retention ALREADY exists: `inbound_connections_retention` / `outbound_connections_retention` on Tenant, used by `PartitionCleanupWorker` (gated by `:advanced_retention`; free tier uses `http_exchanges_retention` for everything). Diverging is safe — links are soft ("show connection" is a filter → empty list), and FKs would block `DROP TABLE` partition retention anyway.
+- [x] Add support for partition by day and by month
+  - [-] Test day partitioning
+  - [-] Test month partitioning
+- [x] When navigation to a "modal", for example show Test Execution, then the return to takes us to the correct view, but the expanded rows are no longer expanded. And in /search the result list is empty
+- [ ] UUIDv7 codegen cycle: Observatory tables + `protocol_version` → `upstream_protocol` rename (see Proxy/Backend → Database). `performance_metric_snapshots.id` is NOT part of this anymore.
+  - Investigated 2026-08-22: the old "Now" was stale. `performance_metric_snapshots.id` has had `DEFAULT uuidv7()` (native PG18) in dev AND test since `20260321170634_switch_traffic_tables_to_native_uuidv7` — it's a partitioned traffic table and was swept up with the rest. The resource is already `uuid_v7_primary_key`. DONE 2026-08-22 (uncommitted): redundant `writable?: true` + `:id` accept + explicit `Uniq.UUID.uuid7()` removed from PerformanceMetricSnapshot AND PassthroughStats (`uuid_v7_primary_key` defaults app-side to `Ash.UUIDv7.generate/0`); comments corrected.
+  - ⚠️ Codegen trap: `Repo.min_pg_version` is 16, so `use_builtin_uuidv7_function?` is false and codegen emits `fragment("uuid_generate_v7()")` — a function `20260321170634` DROPPED. The July snapshot (`performance_metric_snapshots/20260711182909.json`) already records that dead default (no migration ever applied it; live DB differs). Any `uuid_v7_primary_key` migration generated as-is would FAIL on apply. DONE 2026-08-22 (uncommitted): `min_pg_version` bumped to 18 in Repo (SearchRepo delegates); codegen now emits `uuidv7()`; snapshots reconciled via no-op migration `20260822073127` (a real `SET DEFAULT` would ACCESS-EXCLUSIVE-lock ~1,100 partitions for nothing). ⚠️ Side effect accepted: AshPostgres gates `merge_upsert?` on `>= 17`, so `Notification :create` / `InstanceRegistry :heartbeat` upserts now render `MERGE` (no ON CONFLICT speculative-insert retry under a true insert race; `upsert_with_merge?: false` restores the old path).
+  - Observatory (5 tables, all `gen_random_uuid()`): stated motivation is weak — `LimitDefaultDateRange` is used by traffic resources only; Observatory reads sort/filter on `inserted_at`/`started_at` (`observatory_test_runs` has an `inserted_at DESC` index), and the tables have NO retention, so the existing v4 rows (dev: 1.8k runs / 13.7k results / 134k metrics) stay v4 forever — any future id-range filter must tolerate pre-cutover rows. Still worth doing for insert locality, but don't expect time-pruning wins.
+  - Rename verified: the legacy recorder never SETS `private.protocol_version` (no writer anywhere in lib); `http_exchange_recorder.ex:341,1749,1967` fall back to the constant `"HTTP/1.1"` — correct-by-accident since legacy forwarding is H1-only. Streaming stamps the upstream protocol (`recording.ex:1074`). Rename touches: resource + description, `search/query_builder.ex:1516-1519`, `test_controller.ex:974` export, Observatory `protocol_flow/1`, system tests. Partitioned-table `RENAME COLUMN` cascades to all ~120 partitions; make sure the generated migration is a `rename`, not drop+add (non-interactive codegen drops+adds = data loss).
 - [ ] Add an "HTTP/2 Connection Acquire" latency tile to the Live Monitor Metrics tab
   - Context: the Latency Metrics section has "HTTP/1.1 Pool Checkout" (NimblePool connection acquire) but no H2 equivalent, because H2 multiplexes streams over one held connection (`H2ConnectionHolder`) — there's no per-request pool checkout.
   - What: emit a telemetry duration for acquiring/establishing a holder connection (and/or opening a stream) on the streaming H2 path, aggregate it in `PerformanceMetrics`, and render a tile next to Pool Checkout. Different concept from H1 checkout — it's connection establishment + stream open, not per-request pool acquisition.
@@ -22,7 +24,7 @@
   - Remaining gap: a client dripping 1 real byte just under each idle window can still hold an H1 holder stream open indefinitely. This matches nginx's baseline (`client_body_timeout` is idle-only); the recognized defense is a minimum data rate — Apache `mod_reqtimeout` `body=…,MinRate=N` (typ. ~500 B/s).
   - Decision needed (deferred): throughput floor (min bytes/sec over a window) vs. a generous absolute duration cap. Prefer the floor — Envoy leaves its total `request_timeout` OFF by default precisely because a hard cap breaks legitimate streaming/large uploads. Needs a tunable (e.g. per-tenant min-rate) + a chosen value.
   - Also mirror the fix into the H1→H1 path (`H1PoolForwarder.prebuffer_request_body`), which has a milder version of the same exposure (bounded there by Content-Length / the inspection-buffer cap).
-- [ ] Change to username instead of email login
+- [x] Change to username instead of email login
   - Narrowed 2026-08-05: Free mode is already username-only ("admin", PR #71); remaining scope is licensed/multi-user mode, which still uses email login
 - [ ] Add cheap load-balancer liveness probe (`/up`)
   - Rewritten 2026-08-05: the deep health endpoint already exists — bearer-token-gated `/api/health` (`HealthController`: DB/OS/BEAM/Oban/listener/recording-buffers) plus liveness ping `/api/system/health`. Its moduledoc explicitly defers a separate cheap `/up` for LB probes; also tracked in the LB production setup plan (deploy/ha-example)
@@ -30,9 +32,9 @@
 ## UI/Frontend
 - [ ] In Tests add "Staless check button" to the rows. And add support for stalness enable/disable and delete on the node level
 - [ ] Manually test body transformers
-- [ ] Improve the diff and UI for test staleness. And make this an optional feature
+- [x] Improve the diff and UI for test staleness. And make this an optional feature
 - [ ] Add Role/Flag: Allow user to see masked data. Should also control what API/MCP users can see
-- [ ] In the instructions regarding install cert, make the examples use the current active cert.
+- [x] In the instructions regarding install cert, make the examples use the current active cert.
 - [x] Move "Server Certificates" to "Reverse Sites" (In tenant admin)
   - Done 2026-08-13: the tab is gone; `ServerCertificatesTab` renders as a section below the site list in the Reverse Sites tab. `?tenants_tab=server_certificates` is NOT aliased (falls through to "Unknown tab") — deliberate.
 - [x] Should we remember where we where in admin(e.i show ACME Tenant) when we navigate between tabs?

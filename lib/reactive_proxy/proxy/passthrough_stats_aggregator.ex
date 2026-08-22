@@ -200,9 +200,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
         # Create new hourly aggregate
         PassthroughStats.create(
           %{
-            # Time-ordered UUIDv7 so the row lands in its weekly id-range
-            # partition instead of the catch-all default.
-            id: Uniq.UUID.uuid7(),
             tenant_id: tenant_id,
             period_start: hour_start,
             period_end: hour_end,
@@ -258,9 +255,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       {:ok, nil} ->
         PassthroughStats.create(
           %{
-            # Time-ordered UUIDv7 so the row lands in its weekly id-range
-            # partition instead of the catch-all default.
-            id: Uniq.UUID.uuid7(),
             tenant_id: tenant_id,
             period_start: day_start,
             period_end: day_end,
