@@ -278,8 +278,13 @@ defmodule ReactiveProxy.Integration.ConnectionPartitionTest do
     {year, week}
   end
 
+  # Traffic tables are range-sub-partitioned on the UUIDv7 timestamp prefix,
+  # so a v4 id has random "timestamp" bits and lands outside every week
+  # partition (check_violation). Generate the same v7 ids the app writes.
+  defp traffic_row_id, do: Uniq.UUID.uuid7()
+
   defp insert_inbound_connection(tenant_id) do
-    id = Ecto.UUID.generate()
+    id = traffic_row_id()
     now = DateTime.utc_now()
 
     Repo.insert_all("inbound_connections", [
@@ -302,16 +307,16 @@ defmodule ReactiveProxy.Integration.ConnectionPartitionTest do
   end
 
   defp insert_outbound_connection(tenant_id) do
-    id = Ecto.UUID.generate()
+    id = traffic_row_id()
     now = DateTime.utc_now()
 
     Repo.insert_all("outbound_connections", [
       %{
         id: Ecto.UUID.dump!(id),
-        pool_type: "mint_http2",
+        pool_type: "streaming_h2_holder",
         host: "example.com",
         port: 443,
-        scheme: "https",
+        connection_type: "https",
         connected_at: now,
         tenant_id: Ecto.UUID.dump!(tenant_id),
         inserted_at: now,
