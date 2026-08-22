@@ -537,6 +537,12 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
       tenant = SystemTestHelper.create_test_tenant("disabled_check")
       %{credentials: credentials} = SystemTestHelper.create_test_proxy_user(tenant)
 
+      # The other describes in this file send failing auth attempts from
+      # 127.0.0.99, and test order is seed-randomized — clear the per-IP
+      # failed-auth blocks so this test's first request isn't refused by
+      # the AuthRateLimiter instead of evaluated on its credentials.
+      SystemTestHelper.reset_rate_limit_counters(tenant.id)
+
       TestServer.add("/tenant-enabled",
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
       )
@@ -554,7 +560,10 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
       # Disable committed from THIS node — the proxy node never sees the
       # write-hook invalidation, so this exercises the per-request DB
       # re-check on its cached basic-auth entry (the cross-node path).
-      {:ok, _} =
+      # The updated record must be threaded into the re-enable below:
+      # updating the stale pre-disable struct with disabled: false is a
+      # no-change no-op that Ash never writes.
+      {:ok, disabled_tenant} =
         Tenant.update(tenant, %{disabled: true}, authorize?: false)
 
       {status, _body} =
@@ -568,7 +577,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
 
       # Re-enable: the same credential works again (nothing latched).
       {:ok, _} =
-        Tenant.update(tenant, %{disabled: false}, authorize?: false)
+        Tenant.update(disabled_tenant, %{disabled: false}, authorize?: false)
 
       TestServer.add("/tenant-reenabled",
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
