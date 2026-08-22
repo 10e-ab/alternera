@@ -14,6 +14,9 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
 
   @behaviour Plug
 
+  require Logger
+
+  alias ReactiveProxy.Accounts.TenantCache
   alias ReactiveProxy.Mcp.SessionStore
 
   @impl true
@@ -30,6 +33,7 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
     else
       session_id = get_session_id(conn)
       {tenant_id, api_key} = resolve_tenant(actor, session_id)
+      tenant_id = refuse_disabled_tenant(tenant_id)
 
       conn =
         if tenant_id do
@@ -93,18 +97,54 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
     end
   end
 
+  # A disabled tenant is not a context anyone works in (same rule as
+  # `LiveUserAuth.resolve_tenant_from_params/2`): whatever source resolved
+  # it — pinned key, session, default, membership fallback — the request
+  # proceeds with NO tenant context, so tenant-scoped tools fail with their
+  # usual missing-tenant error instead of quietly operating on a disabled
+  # tenant. Fails closed when the tenant cannot be read. Re-enabling over
+  # MCP is not possible (update_tenant_basic needs the tenant as context) —
+  # use the tenant admin page, `PATCH /api/json/tenants/:id/basic`, or
+  # `/api/system/tenants/:id`.
+  defp refuse_disabled_tenant(nil), do: nil
+
+  defp refuse_disabled_tenant(tenant_id) do
+    case TenantCache.fetch(tenant_id) do
+      {:ok, %{disabled: false}} ->
+        tenant_id
+
+      {:ok, %{disabled: true}} ->
+        Logger.warning("[McpSessionTenant] Refused disabled tenant #{tenant_id} as MCP context")
+        nil
+
+      {:error, error} ->
+        Logger.error(
+          "[McpSessionTenant] Could not check disabled state of tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        nil
+    end
+  end
+
   defp actor_tenant_fallback(actor) do
     if actor.__struct__ == ReactiveProxy.Accounts.User do
-      actor.current_tenant_id || first_membership_tenant(actor.id)
+      # A user parked on a disabled tenant falls through to an enabled
+      # membership instead of ending up with no context at all — the MCP
+      # equivalent of LiveUserAuth's re-homing on mount.
+      refuse_disabled_tenant(actor.current_tenant_id) || first_membership_tenant(actor.id)
     end
   end
 
   defp first_membership_tenant(user_id) do
     import Ash.Query
 
+    # `tenant.disabled == false` mirrors LiveUserAuth's default-tenant
+    # selection: falling back to a disabled tenant's membership would just be
+    # nilled out by refuse_disabled_tenant/1, hiding an enabled one.
     query =
       ReactiveProxy.Accounts.UserTenantMembership
-      |> filter(user_id == ^user_id and not disabled)
+      |> filter(user_id == ^user_id and not disabled and tenant.disabled == false)
       |> limit(1)
 
     case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do

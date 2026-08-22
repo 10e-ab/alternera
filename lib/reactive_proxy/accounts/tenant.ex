@@ -538,6 +538,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # `require_atomic? false` onto the destroy action for no gain.
     change ReactiveProxy.Accounts.Changes.InvalidateTenantCache,
       on: [:update]
+
+    # Propagates a disabled-flag flip into the proxy auth caches (IP/basic
+    # auth, client certs, reverse-proxy vhosts) so a disabled tenant's
+    # traffic is refused on the next request, not after the cache TTLs.
+    # No-op on updates that don't change the flag. Update only, like the
+    # cache drop above: a destroyed tenant cascades its proxy users and IPs
+    # away, and the auth caches converge via their TTL/periodic reloads.
+    change ReactiveProxy.Accounts.Changes.RefreshAuthCachesOnDisabledChange,
+      on: [:update]
   end
 
   validations do

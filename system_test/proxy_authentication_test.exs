@@ -32,7 +32,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser}
+  alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant}
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
@@ -523,6 +523,65 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
       assert exchange != nil
       assert exchange.status_code == 200
       assert exchange.method == "GET"
+    end
+  end
+
+  describe "Disabled tenant" do
+    # Uses an EPHEMERAL tenant + basic-auth user from 127.0.0.99 (an IP no
+    # seeded identity claims — from 127.0.0.3 the seeded IP auth would win
+    # over basic and authenticate as the wrong tenant). Deliberately NOT the
+    # seeded System Test tenant: a crashed run must not leave it disabled
+    # (the 2026-08-22 dirty-state incident).
+    @describetag :requires_loopback_alias_127_0_0_99
+    test "a disabled tenant's proxy users are refused; re-enable restores them" do
+      tenant = SystemTestHelper.create_test_tenant("disabled_check")
+      %{credentials: credentials} = SystemTestHelper.create_test_proxy_user(tenant)
+
+      TestServer.add("/tenant-enabled",
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
+      )
+
+      # Enabled: the credential authenticates and the request is served.
+      {status, _body} =
+        make_raw_proxy_request(
+          to: TestServer.url("/tenant-enabled"),
+          auth: credentials,
+          from_ip: {127, 0, 0, 99}
+        )
+
+      assert status == 200
+
+      # Disable committed from THIS node — the proxy node never sees the
+      # write-hook invalidation, so this exercises the per-request DB
+      # re-check on its cached basic-auth entry (the cross-node path).
+      {:ok, _} =
+        Tenant.update(tenant, %{disabled: true}, authorize?: false)
+
+      {status, _body} =
+        make_raw_proxy_request(
+          to: "http://example.com/tenant-disabled",
+          auth: credentials,
+          from_ip: {127, 0, 0, 99}
+        )
+
+      assert status == 407
+
+      # Re-enable: the same credential works again (nothing latched).
+      {:ok, _} =
+        Tenant.update(tenant, %{disabled: false}, authorize?: false)
+
+      TestServer.add("/tenant-reenabled",
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
+      )
+
+      {status, _body} =
+        make_raw_proxy_request(
+          to: TestServer.url("/tenant-reenabled"),
+          auth: credentials,
+          from_ip: {127, 0, 0, 99}
+        )
+
+      assert status == 200
     end
   end
 

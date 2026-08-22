@@ -304,7 +304,11 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
     tenant_enabled_by_id =
       Tenant
       |> Ash.read!(authorize?: false)
-      |> Map.new(fn tenant -> {tenant.id, tenant.reverse_proxy_enabled == true} end)
+      |> Map.new(fn tenant ->
+        # A disabled tenant's sites are absent like any other failed gate
+        # layer: unknown SNI/Host, no cert served, 421 on the plain listener.
+        {tenant.id, tenant.reverse_proxy_enabled == true and tenant.disabled != true}
+      end)
 
     # ReverseSiteHostname is deliberately non-multitenant (global hostname
     # uniqueness), so one read yields every tenant's rows.

@@ -301,6 +301,21 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStoreTest do
       assert {:error, :unknown} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
     end
 
+    test "disabling the tenant hides its certs; re-enabling restores them", ctx do
+      register!(ctx)
+      assert {:ok, _} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
+
+      # The tenant-disable write hook (RefreshAuthCachesOnDisabledChange)
+      # refreshes the store, and the loader excludes disabled tenants — the
+      # cert refuses like any unknown fingerprint.
+      disabled = Ash.update!(ctx.tenant, %{disabled: true}, action: :update, authorize?: false)
+      assert {:error, :unknown} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
+
+      Ash.update!(disabled, %{disabled: false}, action: :update, authorize?: false)
+      assert {:ok, entry} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
+      assert entry.proxy_user_id == ctx.proxy_user.id
+    end
+
     test "destroying the bound proxy user unbinds the cert and stops it matching", ctx do
       cert = register!(ctx)
       assert {:ok, _} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
