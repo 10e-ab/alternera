@@ -161,7 +161,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          show_system_selector: false,
          # Conformance suites (local target only — no target picker)
          conformance_running?: false,
-         conformance_suites: ReactiveProxy.Conformance.suites(),
+         conformance_suites: conformance_suites(),
          selected_conformance_suite: ReactiveProxy.Conformance.default_suite_id(),
          show_conformance_selector: false,
          conformance_trend_empty?: true,
@@ -663,16 +663,23 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   def handle_event("trigger_conformance", _, socket) do
+    suite = socket.assigns.selected_conformance_suite
+
     cond do
       not socket.assigns.runner_available? or not socket.assigns.conformance_runner_available? ->
         {:noreply,
          put_flash(socket, :error, "Conformance runner is not available on this deployment")}
 
+      # Per-suite prerequisites (Autobahn is docker-only) — refuse here
+      # rather than letting the worker fail the run minutes later.
+      not ReactiveProxy.Conformance.suite_available?(suite) ->
+        {:noreply, put_flash(socket, :error, ReactiveProxy.Conformance.unavailable_reason(suite))}
+
       TestRun.has_active_run?(:conformance) ->
         {:noreply, put_flash(socket, :error, "A conformance suite is already running")}
 
       true ->
-        config = %{"suite" => socket.assigns.selected_conformance_suite}
+        config = %{"suite" => suite}
 
         case enqueue_pull_worker(socket, "conformance", config) do
           {:ok, _job} ->
@@ -1272,6 +1279,27 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp trigger_target_id(_socket, "conformance"), do: nil
 
   defp trigger_target_id(_socket, _test_type), do: nil
+  # The registry plus what this deployment can actually run: Autobahn needs
+  # docker on the box running the suite, which a compiled release may not
+  # have, and a suite that cannot run should say so in the picker rather
+  # than failing a run minutes in.
+  # What the SELECTED suite connects to — h2spec wants the TLS listener,
+  # Autobahn the plain one, and the picker should not claim otherwise.
+  defp selected_conformance_target(suites, selected) do
+    case Enum.find(suites, &(&1.id == selected)) do
+      nil -> "reverse listener"
+      suite -> suite.target
+    end
+  end
+
+  defp conformance_suites do
+    Enum.map(ReactiveProxy.Conformance.suites(), fn suite ->
+      Map.merge(suite, %{
+        available?: ReactiveProxy.Conformance.suite_available?(suite),
+        unavailable_reason: ReactiveProxy.Conformance.unavailable_reason(suite)
+      })
+    end)
+  end
 
   # Run attribution — persisted into the run's config by PullWorker.
   defp triggered_by(user) do
@@ -2393,24 +2421,38 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                         id={"conformance-suite-#{suite.id}"}
                         phx-click="select_conformance_suite"
                         phx-value-suite={suite.id}
+                        disabled={not suite.available?}
                         class={[
                           "w-full text-left px-2 py-1.5 rounded-md border text-sm",
-                          if(@selected_conformance_suite == suite.id,
-                            do:
-                              "border-purple-500 bg-purple-50 dark:bg-purple-900/20 text-purple-900 dark:text-purple-200",
-                            else:
+                          cond do
+                            not suite.available? ->
+                              "border-gray-200 dark:border-gray-700 text-gray-400 dark:text-gray-500 cursor-not-allowed"
+
+                            @selected_conformance_suite == suite.id ->
+                              "border-purple-500 bg-purple-50 dark:bg-purple-900/20 text-purple-900 dark:text-purple-200"
+
+                            true ->
                               "border-gray-200 dark:border-gray-700 text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
-                          )
+                          end
                         ]}
                       >
                         <div class="font-medium">{suite.name}</div>
                         <div class="text-xs text-gray-500 dark:text-gray-400">
                           {suite.description}
                         </div>
+                        <div
+                          :if={not suite.available?}
+                          class="text-xs text-amber-600 dark:text-amber-400 mt-0.5"
+                        >
+                          {suite.unavailable_reason}
+                        </div>
                       </button>
                     </div>
                     <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                      Runs against the local target (reverse TLS listener)
+                      Runs against the local target ({selected_conformance_target(
+                        @conformance_suites,
+                        @selected_conformance_suite
+                      )})
                     </p>
                     <div class="mt-3 pt-2 border-t border-gray-200 dark:border-gray-700">
                       <button
@@ -4330,7 +4372,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               value={@form[:suite].value}
               options={Enum.map(@conformance_suites, &{&1.id, &1.name})}
               error={field_error(@form[:suite])}
-              help="Conformance suites run against the local target (reverse TLS listener)."
+              help="Conformance suites run against the local target's reverse listener."
             />
           <% end %>
           <%= if @form[:test_type].value == "load" do %>

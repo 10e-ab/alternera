@@ -8,7 +8,9 @@ defmodule ReactiveProxy.Observatory.TestWorkerConformanceTest do
   - status: `:passed` when nothing failed, `:failed` when something did
     (a dashboard, not a gate), `:error` when the suite could not run;
   - the diff against the previous completed run of the same suite AND
-    target — new failures / fixed cases — and `nil` when there is none.
+    target AND case selection — new failures / fixed cases — and `nil`
+    when there is none;
+  - the runner environment a per-run case selection turns into.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -21,16 +23,23 @@ defmodule ReactiveProxy.Observatory.TestWorkerConformanceTest do
   defp create_run(attrs \\ %{}) do
     target_name = Map.get(attrs, :target_name, "local-#{System.unique_integer([:positive])}")
 
+    config =
+      %{"suite" => "h2spec", "target_snapshot" => %{"name" => target_name}}
+      |> Map.merge(Map.get(attrs, :config, %{}))
+
     base = %{
       type: :conformance,
       protocol: "h2spec",
       trigger: :manual,
       git_sha: "abc123",
       git_branch: "main",
-      config: %{"suite" => "h2spec", "target_snapshot" => %{"name" => target_name}}
+      config: config
     }
 
-    TestRun.create!(Map.merge(base, Map.delete(attrs, :target_name)), actor: @actor)
+    TestRun.create!(
+      base |> Map.merge(attrs) |> Map.drop([:target_name]) |> Map.put(:config, config),
+      actor: @actor
+    )
   end
 
   defp complete_run(run, status, failed_ids) do
@@ -167,6 +176,126 @@ defmodule ReactiveProxy.Observatory.TestWorkerConformanceTest do
     assert result.diff["new_failures"] == []
     assert result.diff["fixed"] == []
     assert result.failure_summary == "1 failing case(s) (unchanged)"
+  end
+
+  describe "case selection" do
+    test "a full report records an empty selection" do
+      run = create_run()
+
+      processed =
+        TestWorker.process_conformance_report(run, report([case_json("a/1/1", "pass")]), @actor)
+
+      assert processed.selection == %{"cases" => [], "exclude" => []}
+    end
+
+    test "the selection is normalised and sorted so equal selections compare equal" do
+      run = create_run()
+
+      processed =
+        TestWorker.process_conformance_report(
+          run,
+          report([case_json("a/1/1", "pass")], %{
+            "selection" => %{"cases" => ["6.*", "1.*"], "exclude" => ["9.*"]}
+          }),
+          @actor
+        )
+
+      assert processed.selection == %{"cases" => ["1.*", "6.*"], "exclude" => ["9.*"]}
+    end
+
+    test "a subset run is NOT diffed against a full run" do
+      previous = create_run(%{target_name: "same"})
+      complete_run(previous, :failed, ["a/1/1", "a/1/2"])
+
+      subset =
+        create_run(%{target_name: "same", config: %{"selection" => %{"cases" => ["a/*"]}}})
+
+      processed =
+        TestWorker.process_conformance_report(
+          subset,
+          report([case_json("a/1/1", "fail")], %{"selection" => %{"cases" => ["a/*"]}}),
+          @actor
+        )
+
+      # Without this, "a/1/2" — never executed — would be reported as fixed.
+      assert processed.diff == nil
+    end
+
+    test "a subset run IS diffed against the previous run of the same subset" do
+      selection = %{"cases" => ["a/*"], "exclude" => []}
+      previous = create_run(%{target_name: "same", config: %{"selection" => selection}})
+      complete_run(previous, :failed, ["a/1/1"])
+
+      current = create_run(%{target_name: "same", config: %{"selection" => selection}})
+
+      processed =
+        TestWorker.process_conformance_report(
+          current,
+          report([case_json("a/1/1", "pass"), case_json("a/1/2", "fail")], %{
+            "selection" => selection
+          }),
+          @actor
+        )
+
+      assert processed.diff["previous_run_id"] == previous.id
+      assert processed.diff["new_failures"] == ["a/1/2"]
+      assert processed.diff["fixed"] == ["a/1/1"]
+    end
+
+    test "a full run skips past an interleaved subset run to the previous full one" do
+      full_previous = create_run(%{target_name: "same"})
+      complete_run(full_previous, :failed, ["a/1/1"])
+
+      subset =
+        create_run(%{target_name: "same", config: %{"selection" => %{"cases" => ["b/*"]}}})
+
+      complete_run(subset, :failed, ["b/1/1"])
+
+      current = create_run(%{target_name: "same"})
+
+      processed =
+        TestWorker.process_conformance_report(
+          current,
+          report([case_json("a/1/1", "fail")]),
+          @actor
+        )
+
+      assert processed.diff["previous_run_id"] == full_previous.id
+      assert processed.diff["new_failures"] == []
+      assert processed.diff["fixed"] == []
+    end
+  end
+
+  describe "runner environment" do
+    test "no selection means no case variables at all" do
+      assert TestWorker.conformance_env(%{}) == []
+    end
+
+    test "sections reach both the suite-neutral and the h2spec spelling" do
+      env = Map.new(TestWorker.conformance_env(%{"sections" => ["http2/6.5", "hpack"]}))
+
+      assert env["CONFORMANCE_CASES"] == "http2/6.5 hpack"
+      assert env["H2SPEC_SECTIONS"] == "http2/6.5 hpack"
+    end
+
+    test "cases win over sections when a trigger carries both" do
+      env = Map.new(TestWorker.conformance_env(%{"cases" => ["6.*"], "sections" => ["hpack"]}))
+
+      assert env["CONFORMANCE_CASES"] == "6.*"
+    end
+
+    test "exclusions travel separately" do
+      env = Map.new(TestWorker.conformance_env(%{"exclude_cases" => ["9.*", "12.*"]}))
+
+      assert env["CONFORMANCE_EXCLUDE_CASES"] == "9.* 12.*"
+      refute Map.has_key?(env, "CONFORMANCE_CASES")
+    end
+
+    test "a plain string is accepted as well as a list" do
+      env = Map.new(TestWorker.conformance_env(%{"cases" => "1.* 6.*"}))
+
+      assert env["CONFORMANCE_CASES"] == "1.* 6.*"
+    end
   end
 
   test "a report with status error marks the run :error and carries the message" do

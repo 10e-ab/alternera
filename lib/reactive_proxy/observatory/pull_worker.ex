@@ -68,7 +68,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files suite sections)
+  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files suite sections cases exclude_cases)
 
   defp do_perform(args, attempt) do
     test_type = Map.get(args, "test_type", "system")

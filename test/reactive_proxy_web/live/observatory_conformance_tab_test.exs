@@ -57,6 +57,26 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     refute has_element?(view, "button[phx-click=toggle_system_selector]")
   end
 
+  test "the picker lists every registered suite", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/observatory?tab=conformance")
+    view |> element("#run-conformance-button") |> render_click()
+
+    for suite <- ReactiveProxy.Conformance.suites() do
+      assert has_element?(view, "#conformance-suite-#{suite.id}", suite.name)
+    end
+  end
+
+  test "the picker names the listener the SELECTED suite connects to", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/observatory?tab=conformance")
+    view |> element("#run-conformance-button") |> render_click()
+
+    assert has_element?(view, "#conformance-selector", "reverse TLS listener")
+
+    view |> element("#conformance-suite-autobahn-server") |> render_click()
+
+    assert has_element?(view, "#conformance-selector", "reverse plain listener")
+  end
+
   test "lists a completed conformance run with case counts and the diff badge", %{conn: conn} do
     run = create_conformance_run!()
 

@@ -11,14 +11,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
 
   use Phoenix.Component
 
+  alias ReactiveProxy.Conformance
+
   @doc """
-  Sorts conformance `TestResult` rows by `{section, ordinal}` where the
-  section is the case id minus its last `/segment` and the ordinal is that
-  last segment as an integer (0 when it is not one).
+  Sorts conformance `TestResult` rows into spec order.
+
+  Ordering is `ReactiveProxy.Conformance.case_sort_key/1`, which compares
+  numeric id segments as numbers — so h2spec's `http2/6.10` follows
+  `http2/6.2` and Autobahn's `10.1.1` follows `9.9.6` rather than sorting
+  as text. Because a case id starts with its section's segments, this also
+  leaves sections contiguous for `group_by_section/1`.
   """
   @spec sort_results([map()]) :: [map()]
   def sort_results(results) do
-    Enum.sort_by(results, fn result -> {section(result.test_file), ordinal(result.test_file)} end)
+    Enum.sort_by(results, &Conformance.case_sort_key(&1.test_file))
   end
 
   @doc """
@@ -28,9 +34,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
   @spec group_by_section([map()]) :: [{String.t(), map()}]
   def group_by_section(results) do
     results
-    |> Enum.chunk_by(&section(&1.test_file))
+    |> Enum.chunk_by(&Conformance.case_section(&1.test_file))
     |> Enum.map(fn [first | _] = cases ->
-      {section(first.test_file),
+      {Conformance.case_section(first.test_file),
        %{
          passed: Enum.count(cases, &(&1.status == :pass)),
          failed: Enum.count(cases, &(&1.status in [:fail, :error])),
@@ -61,24 +67,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
           new: diff |> Map.get("new_failures") |> List.wrap() |> length(),
           fixed: diff |> Map.get("fixed") |> List.wrap() |> length()
         }
-    end
-  end
-
-  defp section(nil), do: ""
-
-  defp section(case_id) do
-    case String.split(case_id, "/") do
-      [_single] -> ""
-      parts -> parts |> Enum.drop(-1) |> Enum.join("/")
-    end
-  end
-
-  defp ordinal(nil), do: 0
-
-  defp ordinal(case_id) do
-    case case_id |> String.split("/") |> List.last() |> Integer.parse() do
-      {n, ""} -> n
-      _ -> 0
     end
   end
 

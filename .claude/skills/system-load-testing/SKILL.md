@@ -1,6 +1,6 @@
 ---
 name: system-load-testing
-description: "Runbook for ReactiveProxy system tests (system_test/, end-to-end against a live proxy), load tests (load_test/), and protocol-conformance suites (conformance/, h2spec) — how to run them, prerequisites, remote-server env vars, and report locations. Use when running or debugging system, load, or conformance tests."
+description: "Runbook for ReactiveProxy system tests (system_test/, end-to-end against a live proxy), load tests (load_test/), and protocol-conformance suites (conformance/, h2spec + Autobahn) — how to run them, prerequisites, remote-server env vars, and report locations. Use when running or debugging system, load, or conformance tests."
 ---
 
 ## System Testing
@@ -94,19 +94,34 @@ For detailed documentation, see:
 - `docs/REMOTE_TESTING_SECURITY.md` - Security considerations for test APIs
 
 ## Conformance Suites
-External protocol-conformance suites (h2spec for HTTP/2 today) are a **third
-Observatory run type**, separate from system and load tests. They run against a
-live proxy and record one result per suite case plus a diff against the previous
-run — a red case is a finding to triage, never a gate.
+External protocol-conformance suites are a **third Observatory run type**,
+separate from system and load tests. They run against a live proxy and record
+one result per suite case plus a diff against the previous run — a red case is
+a finding to triage, never a gate.
+
+| Suite | Protocol | Target listener | Needs |
+|---|---|---|---|
+| `h2spec` | HTTP/2 + HPACK | reverse TLS `:8443` | `h2spec` on PATH or docker |
+| `autobahn-server` | WebSocket, our server role | reverse plain `:8080` | docker |
+| `autobahn-client` | WebSocket, our upstream-client role | reverse plain `:8080` | docker |
 
 ```bash
 # Against the local server (reverse proxy must be enabled: REVERSE_PROXY_ENABLED=true)
 TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh h2spec
 
-# Subset of spec sections
-H2SPEC_SECTIONS="http2/6.5 hpack" TEST_TENANT_ID=… ./conformance/run_conformance.sh h2spec
+# Subset — h2spec takes spec sections, Autobahn takes case-id globs
+TEST_TENANT_ID=… ./conformance/run_conformance.sh h2spec --cases "http2/6.5 hpack"
+TEST_TENANT_ID=… ./conformance/run_conformance.sh autobahn-server --cases "7.*"
+TEST_TENANT_ID=… ./conformance/run_conformance.sh autobahn-client --exclude-cases "9.*"
 ```
 
-Needs `h2spec` on PATH (`brew install h2spec`) or docker. Reports:
-`conformance/reports/conformance_h2spec_<ts>.{json,xml,log}`. From the UI:
+A restricted run is only diffed against previous runs of the SAME selection, so
+iterating on one family never reports the rest of the suite as "fixed".
+
+`autobahn-client` runs the suite as 13 slices (one per case family), each with its
+own fuzzer container, because its report is only written after the LAST case — a
+blip mid-run would otherwise discard everything. A failed slice is named in the log
+and can be re-run alone with `--cases`.
+
+Reports: `conformance/reports/conformance_<suite>_<ts>.*`. From the UI:
 Observatory → Conformance tab. Full runbook: `docs/CONFORMANCE_TESTING.md`.

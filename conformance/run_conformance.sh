@@ -3,11 +3,19 @@
 # Run a protocol-conformance suite against a live ReactiveProxy.
 #
 # Usage:
-#   ./conformance/run_conformance.sh <suite> [--sections "http2/6.5 hpack"]
+#   ./conformance/run_conformance.sh <suite> [--cases "1.* 6.*"] [--exclude-cases "9.*"]
 #
 # Suites:
-#   h2spec   HTTP/2 (RFC 7540) + HPACK (RFC 7541) — needs the TLS reverse
-#            listener (REVERSE_PROXY_ENABLED=true) and h2spec or docker.
+#   h2spec            HTTP/2 (RFC 7540) + HPACK (RFC 7541) — needs the TLS
+#                     reverse listener (REVERSE_PROXY_ENABLED=true) and h2spec
+#                     or docker. Case patterns are spec sections ("http2/6.5").
+#   autobahn-server   WebSocket (RFC 6455 + RFC 7692), our SERVER role — needs
+#                     the PLAIN reverse listener and docker. Case patterns are
+#                     Autobahn case ids ("6.*", "9.1.1").
+#   autobahn-client   The same suite against our upstream CLIENT role. Also
+#                     publishes a fuzzer port on loopback (default 9001).
+#
+# --sections is kept as an alias for --cases (h2spec's word for the same thing).
 #
 # Environment (same contract as system_test/run_system_test.sh; the
 # Observatory TestWorker sets these from the run's target):
@@ -16,8 +24,13 @@
 #   API_BASE_URL                     overrides the dashboard URL
 #   TEST_API_KEY                     system-test API key (else .system_test_api_key)
 #   TEST_TENANT_ID                   tenant the fixtures are created in
-#   CONFORMANCE_REVERSE_TLS_PORT     reverse TLS listener (default 8443)
+#   CONFORMANCE_REVERSE_TLS_PORT     reverse TLS listener (default 8443, h2spec)
+#   CONFORMANCE_REVERSE_HTTP_PORT    plain reverse listener (default 8080, autobahn)
+#   CONFORMANCE_CASES                case patterns, same as --cases
+#   CONFORMANCE_EXCLUDE_CASES        case patterns to skip, same as --exclude-cases
 #   H2SPEC / H2SPEC_SECTIONS         see conformance/suites/h2spec.exs
+#   AUTOBAHN_IMAGE / AUTOBAHN_TIMEOUT_MS / CONFORMANCE_FUZZINGSERVER_PORT
+#                                    see conformance/suites/autobahn-server.exs
 #
 # Output: streams the suite's progress, writes
 # conformance/reports/conformance_<suite>_<ts>.{json,xml,log}, and ends with
@@ -35,9 +48,13 @@ PROXY_PORT="${PROXY_PORT:-8888}"
 PHOENIX_HOST="${PHOENIX_HOST:-127.0.0.1}"
 PHOENIX_PORT="${PHOENIX_PORT:-4000}"
 REVERSE_TLS_PORT="${CONFORMANCE_REVERSE_TLS_PORT:-8443}"
+REVERSE_HTTP_PORT="${CONFORMANCE_REVERSE_HTTP_PORT:-8080}"
 
 SUITE=""
-SECTIONS="${H2SPEC_SECTIONS:-}"
+# H2SPEC_SECTIONS is the pre-existing spelling; CONFORMANCE_CASES is the
+# suite-neutral one the worker now sets. Either may arrive from the env.
+CASES="${CONFORMANCE_CASES:-${H2SPEC_SECTIONS:-}}"
+EXCLUDE_CASES="${CONFORMANCE_EXCLUDE_CASES:-}"
 
 finish() {
   echo "LOAD_TEST_EXIT_CODE:$1"
@@ -46,12 +63,16 @@ finish() {
 
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --sections)
-      SECTIONS="$2"
+    --cases|--sections)
+      CASES="$2"
+      shift 2
+      ;;
+    --exclude-cases)
+      EXCLUDE_CASES="$2"
       shift 2
       ;;
     --help)
-      sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*)
@@ -66,7 +87,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [ -z "$SUITE" ]; then
-  echo "ERROR: no suite given (try: h2spec)"
+  echo "ERROR: no suite given (try: h2spec, autobahn-server, autobahn-client)"
   finish 2
 fi
 
@@ -88,7 +109,21 @@ check_port() {
 }
 
 echo "Conformance suite: $SUITE"
-echo "Proxy: ${PROXY_HOST}:${PROXY_PORT}  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}  Reverse TLS: 127.0.0.1:${REVERSE_TLS_PORT}"
+case "$SUITE" in
+  autobahn-*)
+    echo "Proxy: ${PROXY_HOST}:${PROXY_PORT}  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}  Reverse HTTP: 127.0.0.1:${REVERSE_HTTP_PORT}"
+    ;;
+  *)
+    echo "Proxy: ${PROXY_HOST}:${PROXY_PORT}  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}  Reverse TLS: 127.0.0.1:${REVERSE_TLS_PORT}"
+    ;;
+esac
+
+if [ -n "$CASES" ]; then
+  echo "Cases: $CASES"
+fi
+if [ -n "$EXCLUDE_CASES" ]; then
+  echo "Excluding: $EXCLUDE_CASES"
+fi
 
 if ! check_port "$PROXY_HOST" "$PROXY_PORT"; then
   echo "ERROR: proxy not reachable on ${PROXY_HOST}:${PROXY_PORT}"
@@ -105,7 +140,10 @@ fi
 MIX_ENV="${MIX_ENV:-dev}" \
 CONFORMANCE_REPORTS_DIR="$REPORTS_DIR" \
 CONFORMANCE_REVERSE_TLS_PORT="$REVERSE_TLS_PORT" \
-H2SPEC_SECTIONS="$SECTIONS" \
+CONFORMANCE_REVERSE_HTTP_PORT="$REVERSE_HTTP_PORT" \
+CONFORMANCE_CASES="$CASES" \
+CONFORMANCE_EXCLUDE_CASES="$EXCLUDE_CASES" \
+H2SPEC_SECTIONS="$CASES" \
   mix run --no-deps-check --no-start "$SUITE_SCRIPT"
 CODE=$?
 

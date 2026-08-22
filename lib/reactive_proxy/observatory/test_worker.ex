@@ -288,6 +288,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   def health_failure_message({:unknown_conformance_suite, suite}),
     do: "Unknown conformance suite #{inspect(suite)}"
 
+  def health_failure_message({:conformance_suite_unavailable, reason}), do: reason
+
   def health_failure_message({:missing_api_key, detail}),
     do: "API key unavailable: #{inspect(detail)}"
 
@@ -784,6 +786,14 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     unless Conformance.runner_available?(project_root),
       do: raise(health_failure_message(:conformance_runner_not_available))
 
+    unless Conformance.suite_available?(suite, project_root),
+      do:
+        raise(
+          health_failure_message(
+            {:conformance_suite_unavailable, Conformance.unavailable_reason(suite, project_root)}
+          )
+        )
+
     unless target.is_local,
       do: raise(health_failure_message(:conformance_requires_local_target))
 
@@ -819,7 +829,10 @@ defmodule ReactiveProxy.Observatory.TestWorker do
             failed_count: processed.counts.failed,
             skipped_count: processed.counts.skipped,
             failure_summary: processed.failure_summary,
-            config: Map.put(run.config || %{}, "diff", processed.diff)
+            config:
+              (run.config || %{})
+              |> Map.put("diff", processed.diff)
+              |> Map.put("selection", processed.selection)
           }
 
         :error ->
@@ -853,17 +866,33 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     :ok
   end
 
+  @doc false
   # Optional per-run knobs travelling in the job args (PullWorker keeps
-  # "sections" from the trigger).
-  defp conformance_env(args) do
-    sections =
-      case Map.get(args, "sections") do
-        list when is_list(list) -> Enum.join(list, " ")
-        s when is_binary(s) -> s
-        _ -> ""
-      end
+  # them from the trigger). Suites disagree on what a "case" is called —
+  # h2spec takes spec sections, Autobahn takes case-id globs — so the
+  # worker passes both spellings and each suite script reads the one it
+  # understands. `H2SPEC_SECTIONS` stays for shell users and older
+  # triggers.
+  def conformance_env(args) do
+    cases = env_patterns(args, ["cases", "sections"])
+    exclude = env_patterns(args, ["exclude_cases"])
 
-    if sections == "", do: [], else: [{"H2SPEC_SECTIONS", sections}]
+    [
+      {"CONFORMANCE_CASES", cases},
+      {"CONFORMANCE_EXCLUDE_CASES", exclude},
+      {"H2SPEC_SECTIONS", cases}
+    ]
+    |> Enum.reject(fn {_name, value} -> value == "" end)
+  end
+
+  defp env_patterns(args, keys) do
+    Enum.find_value(keys, "", fn key ->
+      case Map.get(args, key) do
+        list when is_list(list) and list != [] -> Enum.join(list, " ")
+        value when is_binary(value) and value != "" -> value
+        _ -> nil
+      end
+    end)
   end
 
   defp read_conformance_report(project_root, suite, run_started_at) do
@@ -921,30 +950,50 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     create_conformance_results(run.id, cases, actor)
 
     counts = conformance_counts(report, cases)
+    selection = normalize_selection(report["selection"])
 
     if report["status"] == "error" do
       %{
         status: :error,
         counts: counts,
         failure_summary: report["error"] || "Conformance suite could not run",
-        diff: nil
+        diff: nil,
+        selection: selection
       }
     else
       failed_ids = cases |> Enum.filter(&(&1["status"] == "fail")) |> MapSet.new(& &1["id"])
-      diff = conformance_diff(run, failed_ids, actor)
+      diff = conformance_diff(run, failed_ids, selection, actor)
 
       if counts.failed == 0 do
-        %{status: :passed, counts: counts, failure_summary: nil, diff: diff}
+        %{status: :passed, counts: counts, failure_summary: nil, diff: diff, selection: selection}
       else
         %{
           status: :failed,
           counts: counts,
           failure_summary: "#{counts.failed} failing case(s)" <> diff_suffix(diff),
-          diff: diff
+          diff: diff,
+          selection: selection
         }
       end
     end
   end
+
+  @doc false
+  # What the run was ASKED to execute. `%{"cases" => [], "exclude" => []}`
+  # means the whole suite, which is also what a report predating the field
+  # meant. Sorted so two equal selections compare equal.
+  def normalize_selection(selection) do
+    %{
+      "cases" => selection_patterns(selection, "cases"),
+      "exclude" => selection_patterns(selection, "exclude")
+    }
+  end
+
+  defp selection_patterns(%{} = selection, key) do
+    selection |> Map.get(key) |> List.wrap() |> Enum.map(&to_string/1) |> Enum.sort()
+  end
+
+  defp selection_patterns(_selection, _key), do: []
 
   defp conformance_counts(report, cases) do
     count = fn status -> Enum.count(cases, &(&1["status"] == status)) end
@@ -1006,14 +1055,29 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   # Previous completed run of the same suite against the same target (by
   # snapshot NAME, so history survives target edits), excluding this run.
-  defp conformance_diff(%TestRun{} = run, failed_ids, actor) do
-    case previous_conformance_run(run, actor) do
+  defp conformance_diff(%TestRun{} = run, failed_ids, selection, actor) do
+    case previous_conformance_run(run, selection, actor) do
       nil -> nil
       previous -> build_conformance_diff(previous, failed_ids, actor)
     end
   end
 
-  defp previous_conformance_run(%TestRun{} = run, actor) do
+  # The comparison is only meaningful against a run that executed the SAME
+  # set of cases: diffing a `--cases "6.*"` run against a full one would
+  # report every case it never ran as "fixed". Candidates are scanned
+  # newest-first rather than filtered in SQL, so a subset run in the middle
+  # of the history does not break the chain for the full runs around it.
+  defp previous_conformance_run(%TestRun{} = run, selection, actor) do
+    run
+    |> conformance_history(actor)
+    |> Enum.find(fn previous ->
+      normalize_selection(get_in(previous.config || %{}, ["selection"])) == selection
+    end)
+  end
+
+  @conformance_history_depth 25
+
+  defp conformance_history(%TestRun{} = run, actor) do
     run_id = run.id
     suite = run.protocol
     target_name = get_in(run.config || %{}, ["target_snapshot", "name"])
@@ -1025,7 +1089,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
           id != ^run_id
       )
       |> Ash.Query.sort(finished_at: :desc)
-      |> Ash.Query.limit(1)
+      |> Ash.Query.limit(@conformance_history_depth)
 
     query =
       if is_binary(target_name) do
@@ -1038,18 +1102,15 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       end
 
     case Ash.read(query, actor: actor) do
-      {:ok, [previous]} ->
-        previous
-
-      {:ok, []} ->
-        nil
+      {:ok, runs} ->
+        runs
 
       {:error, error} ->
         Logger.error(
           "Observatory: failed to find previous conformance run for #{run_id}: #{inspect(error)}"
         )
 
-        nil
+        []
     end
   end
 

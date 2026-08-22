@@ -5,7 +5,8 @@ against a live instance and records them in the Observatory as runs of type
 **Conformance** — a third run type next to System Tests and Load Tests.
 
 A conformance run is a dashboard, not a gate. The suite is somebody else's
-assertions about the protocol (RFC 7540 for h2spec); a red case is a finding
+assertions about the protocol (RFC 7540 for h2spec, RFC 6455 for
+Autobahn); a red case is a finding
 to triage, and the signal that matters is **how the failing set moved since
 the previous run**. The UI therefore shows the per-case matrix grouped by
 spec section and a `+N new / −M fixed` diff, and a run's status is simply
@@ -20,8 +21,49 @@ Background research on which suites exist and why these were picked:
 | Suite | What it checks | Target | Runner |
 |---|---|---|---|
 | `h2spec` | HTTP/2 (RFC 7540) + HPACK (RFC 7541), `--strict` | the **TLS reverse listener** (`:8443` by default) | `h2spec` binary on PATH (`brew install h2spec`; baked into the release runner bundle) or `docker run summerwind/h2spec` |
+| `autobahn-server` | WebSocket (RFC 6455) + permessage-deflate (RFC 7692), ~500 cases — our **server** role | the **plain reverse listener** (`:8080` by default) | `docker run crossbario/autobahn-testsuite` (**docker only**) |
+| `autobahn-client` | the same suite against our **upstream client** role | the same listener, with the fuzzer as the upstream | same image, two containers |
 
-Planned: Autobahn (WebSocket, both directions), h1spec, testssl.sh.
+Planned: h1spec, testssl.sh.
+
+### Why Autobahn is two suites
+
+Autobahn tests one side of a connection at a time, and a proxy has two.
+`fuzzingclient` drives our server role; `fuzzingserver` + `testeeclient`
+drives the leg we dial upstream. Their failing sets are unrelated, so they
+are separate suites with separate run-to-run diffs rather than one suite
+with a mode flag.
+
+```
+autobahn-server   wstest fuzzingclient ─ws─► reverse :8080 ─► Bandit WebSocket echo (in process)
+autobahn-client   wstest testeeclient  ─ws─► reverse :8080 ─► wstest fuzzingserver :9001
+```
+
+`WebSocketRelay` copies bytes verbatim, so the fuzzer never sees a frame
+the proxy composed. What the suite actually measures is the 101 handshake
+(does `Sec-WebSocket-Extensions` survive, so compression is negotiated end
+to end), the relay's **closing** behaviour — Autobahn scores every case
+twice and `behaviorClose` is the only WebSocket semantics the proxy owns —
+and that a malformed frame never takes the relay or
+`WebSocketFrameRecorder` down.
+
+Two fixture details are load-bearing:
+
+- The inbound upstream is an **in-process Bandit echo**, not Autobahn's own
+  `wstest -m echoserver`, because `echo.py` sets no
+  `perMessageCompressionAccept` and would mark all ~200 compression cases
+  `UNIMPLEMENTED`.
+- The `autobahn-client` site sets `host_header_policy: rewrite`. Autobahn's
+  Twisted server refuses the upgrade with `400 missing port in HTTP Host
+  header … and server runs on non-standard port 9001` unless the `Host` it
+  receives names its own port. `autobahn-server` keeps the default
+  `preserve`, so the default path stays the one under test.
+
+**Autobahn is docker-only.** The image is Python 2.7 on PyPy with a
+vendored wheel, so unlike the h2spec binary it is not baked into the
+release runner bundle; the Observatory greys the suite out where docker is
+absent. On Apple silicon the image runs under emulation (it is amd64
+only), which is slower but works.
 
 ### Why h2spec targets the reverse listener
 
@@ -56,14 +98,25 @@ Observatory → **Conformance** tab → *Run Conformance* → pick the suite →
 matrix. Schedules (Configuration tab) accept `Conformance` as a test type
 with a suite option.
 
-MCP: `list_conformance_suites`, `run_conformance_tests` (`suite`,
-optional `sections`), then `list_test_runs type=conformance` /
-`get_test_run`.
+MCP: `list_conformance_suites` (each suite reports whether this deployment
+can run it, and why not when it cannot), `run_conformance_tests` (`suite`,
+optional `sections` and `exclude_cases`), then
+`list_test_runs type=conformance` / `get_test_run`.
 
 ### From the shell
 
 ```bash
 TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh h2spec
+```
+
+A subset, for iterating on one family:
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh autobahn-server --cases "7.*"
+```
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh autobahn-client --exclude-cases "9.* 12.* 13.*"
 ```
 
 Environment (same contract as the system-test runner):
@@ -74,33 +127,187 @@ Environment (same contract as the system-test runner):
 | `PHOENIX_HOST` / `PHOENIX_PORT` / `API_BASE_URL` | `127.0.0.1` / `4000` | dashboard JSON:API |
 | `TEST_API_KEY` | contents of `.system_test_api_key` | system-test API key |
 | `TEST_TENANT_ID` | — (required) | tenant the fixtures are created in |
-| `CONFORMANCE_REVERSE_TLS_PORT` | `8443` | reverse TLS listener |
+| `CONFORMANCE_REVERSE_TLS_PORT` | `8443` | reverse TLS listener (h2spec) |
+| `CONFORMANCE_REVERSE_HTTP_PORT` | `8080` | plain reverse listener (Autobahn) |
+| `CONFORMANCE_CASES` | — | case patterns, same as `--cases` |
+| `CONFORMANCE_EXCLUDE_CASES` | — | case patterns to skip, same as `--exclude-cases` |
 | `H2SPEC` | — | explicit h2spec binary |
-| `H2SPEC_SECTIONS` | — | subset, e.g. `"http2/6.5 hpack"` |
+| `H2SPEC_SECTIONS` | — | subset, e.g. `"http2/6.5 hpack"` (alias of `CONFORMANCE_CASES`) |
 | `H2SPEC_CASE_TIMEOUT` | `3` | per-case seconds (cases that expect silence cost a full timeout) |
+| `AUTOBAHN_IMAGE` | pinned tag | override when the pinned image tag is withdrawn |
+| `AUTOBAHN_TIMEOUT_MS` | 45 min | hard cap; the container is killed, not just detached |
+| `CONFORMANCE_FUZZINGSERVER_PORT` | `9001` | loopback port `autobahn-client` publishes |
 
-Artifacts land in `conformance/reports/conformance_h2spec_<ts>.{json,xml,log}`
-(JSON report consumed by the Observatory worker, raw h2spec JUnit, raw
-console log). The report contract is documented in
+Artifacts land in `conformance/reports/conformance_<suite>_<ts>.*`: the
+JSON report the Observatory worker consumes, the raw console log, and for
+h2spec its JUnit XML. Autobahn additionally keeps the whole `wstest`
+output tree (`conformance/reports/<suite>_<ts>/`) — the per-case JSON
+reports there carry wirelogs, which is where you go when a single case
+needs to be understood byte by byte. The report contract is documented in
 `ReactiveProxy.Conformance`.
 
 A full h2spec run is ~147 cases and takes about 2–3 minutes; most of that
 is the per-case timeout on cases where the correct behavior is to send
-nothing.
+nothing. A full Autobahn run is ~500 cases; the framing and compression
+families are quick, the 9.\* limits family moves 16 MiB messages through
+the relay and dominates the wall clock. Both runners cap themselves
+(`AUTOBAHN_TIMEOUT_MS`, 45 minutes by default) and kill the container
+rather than leaving it detached.
 
 ## Reading results
 
-Case ids are `<spec>/<section>/<n>` — `http2/5.1/2` is RFC 7540 §5.1,
-case 2 **as numbered on h2spec's console**, so a row in the UI can be
-matched to the `× 2: idle: Sends a RST_STREAM frame` line in the raw log.
-The detail column is `expected <frames> | got <frame or Timeout>`.
+Case ids are the suite's own numbering, so a row in the UI can be matched
+to a line in the raw log.
 
-The diff compares against the previous completed run of the **same suite
-on the same target** (by target-snapshot name): `new_failures` are cases
-that failed now but not then; `fixed` the reverse. The first run on a
-target has no diff.
+- h2spec: `<spec>/<section>/<n>` — `http2/5.1/2` is RFC 7540 §5.1, case 2
+  **as numbered on h2spec's console** (`× 2: idle: Sends a RST_STREAM
+  frame`). The detail column is `expected <frames> | got <frame or
+  Timeout>`.
+- Autobahn: the case id verbatim (`9.1.1`), grouped by section (`9.1`),
+  with the case's own prose description as the title. The detail column is
+  `behavior <B> | close <C> | remote code <N>`, and is blank for a clean
+  `OK`/`OK` case.
 
-## Baseline (2026-08-22, H2HolderCodec inbound path)
+Autobahn scores each case twice, and both scores must be good for the row
+to pass: `behavior` in `OK`/`NON-STRICT`/`INFORMATIONAL` **and**
+`behaviorClose` in `OK`/`INFORMATIONAL`. A `WRONG CODE`, `UNCLEAN` or
+`FAILED BY CLIENT` close therefore fails the case — for a proxy that is
+the interesting half. `UNIMPLEMENTED` is recorded as a **skip**, not a
+failure: it means the peer never negotiated the feature the case needs.
+
+An Autobahn report also carries an `observations` block: tallies of both
+scores, and `compression_negotiated`, which is `false` when every
+compression case came back `UNIMPLEMENTED` (the handshake lost
+`Sec-WebSocket-Extensions` somewhere) and `null` when the run contained no
+compression cases at all.
+
+The diff compares against the previous completed run of the **same suite,
+on the same target** (by target-snapshot name), **with the same case
+selection**: `new_failures` are cases that failed now but not then;
+`fixed` the reverse. A `--cases "7.*"` run is only diffed against previous
+`--cases "7.*"` runs — otherwise every case it never ran would be reported
+as "fixed" — and a subset run in the middle of the history does not break
+the chain for the full runs around it. The first run of a given selection
+has no diff.
+
+## Triaging an Autobahn run: look past the case matrix
+
+`WebSocketRelay` forwards bytes untouched, so a green matrix does **not**
+mean the run found nothing. The component that actually parses the fuzzed
+frames is the passive `WebSocketFrameRecorder`, and its contract is to
+fail without affecting forwarding — every failure is a silent recording
+gap, stamped on the session and invisible to the suite.
+
+After a run, ask the database what recording did:
+
+```sql
+SELECT recording_stopped_reason, count(*)
+FROM websocket_sessions
+WHERE inserted_at > now() - interval '30 minutes'
+  AND recording_stopped_reason IS NOT NULL
+GROUP BY 1 ORDER BY 2 DESC;
+```
+
+This is how the permessage-deflate blackout was found and then confirmed
+fixed. The report's `observations` block covers what is visible from
+outside:
+`compression_negotiated: false` means every compression case came back
+`UNIMPLEMENTED`, which for a verbatim relay means the 101 handshake lost
+`Sec-WebSocket-Extensions` — a genuine forwarding bug wearing a row of
+skips.
+
+Also expect a run to leave ~500 `websocket_sessions` and tens of thousands
+of `websocket_messages` rows in the System Test tenant. Retention handles
+them, but the monitor's WebSocket tab is noisy for a while afterwards.
+
+## Autobahn baseline (2026-08-22)
+
+Both roles, full suite, ~20 minutes each on an M-series Mac (the image is
+amd64 and runs under emulation):
+
+| Suite | Cases | Passed | Failed | Skipped |
+|---|---|---|---|---|
+| `autobahn-server` | 517 | 516 | 1 | 0 |
+| `autobahn-client` | 517 | 517 | 0 | 0 |
+
+The suite's first run paid for itself: it found a total recording blackout
+on compressed WebSocket sessions that nothing else could see (below).
+
+`autobahn-client` is clean: 514 `OK` and 3 `INFORMATIONAL` on both the case
+and the close score, with all 216 compression cases executed. The leg
+`Streaming.WebSocketUpgrade` dials and the upstream half of the relay hold
+up against the whole suite.
+
+`autobahn-server`:
+
+Zero skips is the headline: all **216** compression cases (12.\*, 13.\*)
+executed, so `Sec-WebSocket-Extensions` survives the 101 handshake in both
+directions and permessage-deflate is negotiated end to end through the
+relay. Behaviour tallies were 509 `OK`, 4 `NON-STRICT`, 3 `INFORMATIONAL`,
+1 `FAILED`; closing behaviour 513 `OK`, 3 `INFORMATIONAL`, 1 `FAILED` — no
+`UNCLEAN` and no `WRONG CODE`, so the relay's half-close and drain are
+behaving.
+
+### The one red case is the fixture, not the proxy
+
+`6.1.2` — *"Send fragmented text message, 3 fragments each of length 0"* —
+comes back `behavior FAILED | close FAILED | remote code 1008`. The middle
+frame is a zero-byte non-final continuation, and **Bandit** answers that
+with `1008 "Received zero byte non-fin continuation frame"`
+(`bandit/lib/bandit/websocket/connection.ex`). The proxy relayed the
+frames faithfully; our echo upstream chose to close. Treat it as a known
+red until the fixture changes — it is not a proxy finding, and it is a
+reminder that "the reference peer is green" is an assumption worth
+checking per case.
+
+### The real finding was invisible in the matrix — and is now FIXED
+
+Every one of the 216 compression cases lost recording, on **both** roles:
+
+```
+pmd_inflate_error:client_to_server | 154
+pmd_inflate_error:server_to_client |  62
+                                     ---
+                                     216
+```
+
+The cause was **not** the negotiated RFC 7692 parameters, which was the
+first and obvious-looking theory. It was process ownership:
+
+```
+{:error, :not_on_controlling_process}
+```
+
+A zlib stream belongs to the process that called `:zlib.open/0`.
+`WebSocketFrameRecorder.new/3` opened the inflate context eagerly, in the
+CONNECTION process where `Streaming.WebSocketUpgrade` builds the
+recorders — but `Streaming.WebSocketRelay` then spawns a process per
+direction and feeds them from there. So the first compressed frame of
+every session failed, both directions, whatever the parameters said.
+Forwarding was unaffected (the relay is verbatim), which is exactly why
+all 216 cases were green while **no permessage-deflate WebSocket traffic
+was recorded at all**.
+
+The context is now opened lazily on the first compressed message, in the
+process that feeds it. Verified live on the same 18 cases: 18/18 sessions
+stopped before, 18/18 recorded after.
+
+Two things this cost, worth remembering:
+
+- Every unit test built and fed the recorder in one process, so none of
+  them could see it. The regression tests now build in one process and
+  feed from another, matching the relay's actual shape.
+- `inflate_chunk/3` caught the failure as a bare `:error` and discarded
+  the reason, so the logs said "PMD inflate failed" and nothing more. It
+  now carries the reason, which is what identified the bug in one run.
+
+The parameter theory is worth explicitly retiring: a receiver that keeps
+its context still decodes a `no_context_takeover` sender correctly
+(nothing back-references the old window), and inflating with window 15
+handles any sender window ≤ 15. Neither parameter needs honouring for
+correct decoding.
+
+## h2spec baseline (2026-08-22, H2HolderCodec inbound path)
 
 147 cases: 101 pass, 1 skip, 45 fail. Groups, all on the shared inbound
 H2 codec (forward H2 is affected equally):
@@ -126,7 +333,61 @@ H2 codec (forward H2 is affected equally):
 
 ## When a run aborts
 
-h2spec writes its JUnit report only when the whole suite finishes, so a run
+`autobahn-server` writes `index.json` when the fuzzer finishes **or** when
+a connection fails, so a run that dies partway through still yields the
+cases it completed. Only a run with no `index.json` at all is
+`status: "error"`; the console output is written to the `.log` artifact on
+that path specifically so there is something to read, and the error quotes
+how far wstest got and what it said as it died.
+
+### Why `autobahn-client` runs in slices
+
+The fuzzingserver writes its master report only when the testee calls
+`/updateReports`, which happens after the LAST case — so a testee that
+dies partway through discards **everything** it had already done. It does
+die: two of three early full runs ended with
+
+```
+wstest produced no index.json (exit 0) after 264 case(s); wstest last said:
+Connection to ws://host.docker.internal:8080 failed (User timeout caused
+connection failure.)
+```
+
+at different case numbers (264 and 300), with a third run completing all
+517 — so it is probabilistic, not a limit being hit.
+
+**What it is not:** `netstat -s -p tcp` showed `0 listen queue overflow`,
+so this is *not* the `kern.ipc.somaxconn = 128` SYN-drop class that the
+h2spec dial timeout below belongs to, despite looking identical. The proxy
+logged nothing at all, so the connection never reached it. That leaves
+Docker Desktop's VM networking, which this role loads about twice as hard
+as `autobahn-server`: every case crosses it once for
+`testee → host.docker.internal:8080` and again for
+`proxy → 127.0.0.1:9001 → fuzzingserver`, the second through docker's
+userland port forwarder. `autobahn-server`, which publishes no port, has
+never failed this way. On Docker Desktop for Mac the published port cannot
+be avoided — container IPs are not routable from the host.
+
+So the runner does not try to prevent it; it limits the blast radius.
+The client role runs the suite as **13 slices**, one per Autobahn case
+family, each with its own fuzzingserver container and report directory,
+merged at the end. A blip now costs one slice, and the log tells you which
+one to re-run:
+
+```
+[autobahn-client] 1 of 13 slice(s) produced no report (9.*) — re-run just
+those with --cases "9.*". This run is recorded as covering only the slices
+that completed, so it is not diffed against a full run.
+```
+
+A partial run keeps its cases and records `incomplete_slices` in
+`observations`. Its `selection` becomes the slices that actually
+completed, so the run-to-run diff will not compare it against a full run
+and report the missing families as "fixed". `--cases` overrides the
+slicing: the patterns you pass become the slices, one each.
+
+h2spec is the opposite: it writes its JUnit report only when the whole
+suite finishes, so a run
 that dies partway through yields no per-case results at all: the JSON report
 carries `status: "error"`, `cases: []` and `total: 0`, with the diagnosis in
 `error` and the partial console output in the `.log` artifact. Count the
@@ -157,10 +418,22 @@ looking for a bug in the codec.
 
 ## Adding a suite
 
-1. Add the suite to `ReactiveProxy.Conformance.suites/0`.
-2. Write `conformance/suites/<id>.exs` (thin) + a runner module under
-   `lib/reactive_proxy/conformance/` that sets up fixtures, executes, parses
-   and writes the JSON report (`H2specRunner` is the template).
-3. If the suite needs a binary, add it to the Dockerfile `runner` stage.
+1. Add the suite to `ReactiveProxy.Conformance.suites/0`, including
+   `requires:` for anything external it needs (`[:docker]`, or `[]` when
+   the runner bundle is enough).
+2. Write `conformance/suites/<id>.exs` — the file name must equal the
+   suite id, which is what `run_conformance.sh` dispatches on — plus a
+   runner module under `lib/reactive_proxy/conformance/` that sets up
+   fixtures, executes, parses and writes the JSON report. `H2specRunner`
+   is the template; `Conformance.Fixtures` already provides the tenant
+   flags, certificate and reverse site, and restores whatever it changed.
+3. If the suite needs a binary that CAN be bundled, add it to the
+   Dockerfile `runner` stage; if it cannot, declare the requirement in
+   step 1 and the Observatory will grey the suite out where it is missing.
 4. The Observatory picks it up from the registry: trigger picker, schedule
    options, MCP `list_conformance_suites`.
+
+Case ids are parsed by `Conformance.case_section/1` and ordered by
+`Conformance.case_sort_key/1`, which handle both slash- and dot-separated
+numbering and compare numeric segments as numbers — a new suite normally
+needs no UI change at all.

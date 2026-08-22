@@ -42,9 +42,9 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
   `conformance/suites/h2spec.exs`), not in the proxy's.
   """
 
+  alias ReactiveProxy.Conformance.Fixtures
   alias ReactiveProxy.Conformance.H2specJunit
   alias ReactiveProxy.Conformance.OkUpstream
-  alias X509.Certificate.Extension
 
   require Logger
 
@@ -202,252 +202,51 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
   # ── Fixtures ─────────────────────────────────────────────────────────
 
   defp with_fixtures(opts, runner, paths, log) do
-    api = %{
-      base: Keyword.fetch!(opts, :api_base_url) <> "/api/json",
-      key: Keyword.fetch!(opts, :api_key),
-      tenant_id: Keyword.fetch!(opts, :tenant_id)
-    }
+    api =
+      Fixtures.new(
+        api_base_url: Keyword.fetch!(opts, :api_base_url),
+        api_key: Keyword.fetch!(opts, :api_key),
+        tenant_id: Keyword.fetch!(opts, :tenant_id),
+        tag: @suite
+      )
 
     # Each fixture's teardown sits in the `after` of the scope that created
     # it, so a crash anywhere still unwinds site → certificate → upstream →
     # tenant flag (the certificate can't be deleted while the site holds it).
-    with {:ok, original_enabled} <- enable_reverse_proxy(api, log) do
-      try do
-        with {:ok, upstream_pid, upstream_port} <- start_upstream(log) do
-          try do
-            with_certificate(api, log, fn cert_id ->
-              with_site(api, cert_id, upstream_port, log, fn _site_id ->
-                # SiteCache refresh is synchronous with the write on the
-                # serving node; small settle margin for good measure.
-                Process.sleep(300)
-                execute(opts, runner, paths, log)
-              end)
+    Fixtures.with_reverse_proxy_enabled(api, log, fn ->
+      with {:ok, upstream_pid, upstream_port} <- start_upstream(log) do
+        try do
+          Fixtures.with_certificate(api, log, @hostnames, fn cert_id ->
+            attributes = %{
+              upstream_scheme: "http",
+              upstream_host: "127.0.0.1",
+              upstream_port: upstream_port,
+              server_certificate_id: cert_id
+            }
+
+            Fixtures.with_site(api, log, @hostnames, attributes, fn _site_id ->
+              # SiteCache refresh is synchronous with the write on the
+              # serving node; small settle margin for good measure.
+              Process.sleep(300)
+              execute(opts, runner, paths, log)
             end)
-          after
-            OkUpstream.stop(upstream_pid)
-          end
+          end)
+        after
+          OkUpstream.stop(upstream_pid)
         end
-      after
-        restore_reverse_proxy(api, original_enabled, log)
       end
-    end
-  end
-
-  defp with_certificate(api, log, fun) do
-    with {:ok, cert_id} <- upload_certificate(api, log) do
-      try do
-        fun.(cert_id)
-      after
-        delete_resource(
-          api,
-          "/tenants/#{api.tenant_id}/server-certificates/#{cert_id}",
-          "certificate",
-          log
-        )
-      end
-    end
-  end
-
-  defp with_site(api, cert_id, upstream_port, log, fun) do
-    with {:ok, site_id} <- create_site(api, cert_id, upstream_port, log) do
-      try do
-        fun.(site_id)
-      after
-        delete_resource(api, "/tenants/#{api.tenant_id}/reverse-sites/#{site_id}", "site", log)
-      end
-    end
-  end
-
-  defp json_api_headers(api) do
-    [
-      {"authorization", "Bearer #{api.key}"},
-      {"accept", "application/vnd.api+json"},
-      {"content-type", "application/vnd.api+json"}
-    ]
-  end
-
-  defp json_api(api, method, path, body \\ nil) do
-    request =
-      Req.new(
-        url: api.base <> path,
-        method: method,
-        headers: json_api_headers(api),
-        receive_timeout: 15_000,
-        retry: false
-      )
-
-    request = if body, do: Req.merge(request, json: body), else: request
-
-    case Req.request(request) do
-      {:ok, %{status: status, body: resp_body}} -> {:ok, status, resp_body}
-      {:error, error} -> {:error, "JSON:API #{method} #{path} failed: #{inspect(error)}"}
-    end
-  end
-
-  # Error bodies can be whole Plug.Debugger pages (dev) — keep messages
-  # readable in run history.
-  defp brief(body) when is_binary(body), do: String.slice(body, 0, 300)
-  defp brief(body), do: body |> inspect() |> String.slice(0, 300)
-
-  # Flipping reverse_proxy_enabled on is also the license probe.
-  defp enable_reverse_proxy(api, log) do
-    case json_api(api, :get, "/tenants/#{api.tenant_id}") do
-      {:ok, 200, body} ->
-        if get_in(body, ["data", "attributes", "reverse_proxy_enabled"]) == true do
-          {:ok, true}
-        else
-          turn_on_reverse_proxy(api, log)
-        end
-
-      {:ok, status, resp} ->
-        {:error, "could not read tenant: #{status} #{brief(resp)}"}
-
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  defp turn_on_reverse_proxy(api, log) do
-    case set_reverse_proxy(api, true) do
-      {:ok, 200, _} ->
-        log.("[h2spec] enabled reverse_proxy on tenant #{api.tenant_id} for this run")
-        {:ok, false}
-
-      {:ok, status, resp} ->
-        if brief(resp) =~ ~r/licens/i do
-          {:error,
-           "reverse proxy is not licensed on the target (PATCH reverse-proxy -> #{status})"}
-        else
-          {:error, "could not enable reverse proxy on the tenant: #{status} #{brief(resp)}"}
-        end
-
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  defp set_reverse_proxy(api, enabled?) do
-    json_api(api, :patch, "/tenants/#{api.tenant_id}/reverse-proxy", %{
-      data: %{
-        type: "tenant",
-        id: api.tenant_id,
-        attributes: %{reverse_proxy_enabled: enabled?}
-      }
-    })
-  end
-
-  defp restore_reverse_proxy(_api, true, _log), do: :ok
-
-  defp restore_reverse_proxy(api, false, log) do
-    case set_reverse_proxy(api, false) do
-      {:ok, 200, _} ->
-        log.("[h2spec] restored reverse_proxy_enabled=false on tenant #{api.tenant_id}")
-
-      {:ok, status, resp} ->
-        Logger.error(
-          "[Conformance.h2spec] failed to restore reverse_proxy_enabled=false: #{status} #{brief(resp)}"
-        )
-
-      {:error, message} ->
-        Logger.error("[Conformance.h2spec] failed to restore reverse_proxy_enabled: #{message}")
-    end
+    end)
   end
 
   defp start_upstream(log) do
     case OkUpstream.start_link() do
       {:ok, pid, port} ->
-        log.("[h2spec] OK upstream listening on 127.0.0.1:#{port}")
+        log.("[#{@suite}] OK upstream listening on 127.0.0.1:#{port}")
         {:ok, pid, port}
 
       {:error, reason} ->
         {:error, "could not start the OK upstream: #{inspect(reason)}"}
     end
-  end
-
-  defp upload_certificate(api, log) do
-    material = generate_self_signed_cert(@hostnames)
-
-    body = %{
-      data: %{
-        type: "server_certificate",
-        attributes: %{
-          name: "conformance-h2spec-#{System.unique_integer([:positive])}",
-          cert_pem: material.cert_pem,
-          key_pem: material.key_pem
-        }
-      }
-    }
-
-    case json_api(api, :post, "/tenants/#{api.tenant_id}/server-certificates", body) do
-      {:ok, 201, resp} ->
-        id = resp["data"]["id"]
-        log.("[h2spec] uploaded server certificate #{id}")
-        {:ok, id}
-
-      {:ok, status, resp} ->
-        {:error, "server-certificate upload failed: #{status} #{brief(resp)}"}
-
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  defp create_site(api, cert_id, upstream_port, log) do
-    body = %{
-      data: %{
-        type: "reverse_site",
-        attributes: %{
-          name: "conformance-h2spec-#{System.unique_integer([:positive])}",
-          hostnames: @hostnames,
-          upstream_scheme: "http",
-          upstream_host: "127.0.0.1",
-          upstream_port: upstream_port,
-          server_certificate_id: cert_id
-        }
-      }
-    }
-
-    case json_api(api, :post, "/tenants/#{api.tenant_id}/reverse-sites", body) do
-      {:ok, 201, resp} ->
-        id = resp["data"]["id"]
-        log.("[h2spec] created reverse site #{id} for #{Enum.join(@hostnames, ", ")}")
-        {:ok, id}
-
-      {:ok, status, resp} ->
-        {:error,
-         "reverse-site create failed (a leaked #{inspect(@hostnames)} site from an earlier " <>
-           "run? hostnames are globally unique): #{status} #{brief(resp)}"}
-
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  defp delete_resource(api, path, what, log) do
-    case json_api(api, :delete, path) do
-      {:ok, status, _} when status in [200, 204, 404] ->
-        log.("[h2spec] deleted #{what}")
-
-      {:ok, status, resp} ->
-        Logger.error(
-          "[Conformance.h2spec] failed to delete #{what} #{path}: #{status} #{brief(resp)}"
-        )
-
-      {:error, message} ->
-        Logger.error("[Conformance.h2spec] failed to delete #{what} #{path}: #{message}")
-    end
-  end
-
-  defp generate_self_signed_cert(hostnames) do
-    key = X509.PrivateKey.new_ec(:secp256r1)
-
-    cert =
-      X509.Certificate.self_signed(key, "/CN=#{hd(hostnames)}",
-        template: :server,
-        extensions: [subject_alt_name: Extension.subject_alt_name(hostnames)]
-      )
-
-    %{cert_pem: X509.Certificate.to_pem(cert), key_pem: X509.PrivateKey.to_pem(key)}
   end
 
   # ── Execution ────────────────────────────────────────────────────────

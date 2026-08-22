@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.Conformance do
   @moduledoc """
   Protocol-conformance suites: external, off-the-shelf test suites (h2spec
-  today; Autobahn, h1spec, testssl.sh planned) run against a live proxy and
-  recorded as Observatory runs of type `:conformance`.
+  and Autobahn today; h1spec, testssl.sh planned) run against a live proxy
+  and recorded as Observatory runs of type `:conformance`.
 
   A conformance run is NOT a system test: the suite is somebody else's
   assertions about the protocol, the interesting output is the per-case
@@ -24,6 +24,12 @@ defmodule ReactiveProxy.Conformance do
       (reverse site + certificate + OK upstream), executes h2spec, parses
       the JUnit report, tears the fixtures down, writes the report.
     * `ReactiveProxy.Conformance.H2specJunit` — pure JUnit parser.
+    * `ReactiveProxy.Conformance.AutobahnRunner` — both Autobahn roles
+      (our server role and our upstream-client role), with
+      `ReactiveProxy.Conformance.AutobahnReport` as the pure parser.
+    * `ReactiveProxy.Conformance.Fixtures` — the JSON:API fixture
+      scaffolding (tenant flags, certificate, reverse site) both runners
+      share.
 
   ## Report contract (`conformance/reports/conformance_<suite>_<ts>.json`)
 
@@ -36,13 +42,19 @@ defmodule ReactiveProxy.Conformance do
         "error": null | "human message",
         "runner": "…",                       # binary path or docker image
         "target": {"host": "localhost", "port": 8443},
+        "selection": {"cases": [], "exclude": []},   # [] = the whole suite
         "started_at": iso8601, "finished_at": iso8601,
         "total": n, "passed": n, "failed": n, "skipped": n,
         "cases": [{"id": "http2/5.1/2", "section": "http2/5.1",
                    "title": "…", "status": "pass"|"fail"|"skip",
                    "detail": "expected … | got …", "duration_ms": 3}],
+        "observations": {…},                 # optional, suite-specific
         "artifacts": {"junit": path, "log": path}
       }
+
+  `selection` records what the run was ASKED to execute, so the run-to-run
+  diff only compares like with like — a subset run must not report every
+  unexecuted case as "fixed".
   """
 
   alias ReactiveProxy.Observatory
@@ -55,7 +67,27 @@ defmodule ReactiveProxy.Conformance do
       script: "conformance/suites/h2spec.exs",
       # Where the suite connects: the TLS reverse listener (see the runner
       # moduledoc for why the forward port can't be the target).
-      target: "reverse TLS listener"
+      target: "reverse TLS listener",
+      # h2spec is baked into the runner bundle and installable locally, so
+      # the suite has no external prerequisite beyond the runner tree.
+      requires: []
+    },
+    %{
+      id: "autobahn-server",
+      name: "Autobahn (server role)",
+      description:
+        "WebSocket (RFC 6455) + permessage-deflate (RFC 7692): inbound upgrades and the relay",
+      script: "conformance/suites/autobahn-server.exs",
+      target: "reverse plain listener",
+      requires: [:docker]
+    },
+    %{
+      id: "autobahn-client",
+      name: "Autobahn (client role)",
+      description: "WebSocket (RFC 6455) + permessage-deflate: the relay's upstream leg",
+      script: "conformance/suites/autobahn-client.exs",
+      target: "reverse plain listener",
+      requires: [:docker]
     }
   ]
 
@@ -92,5 +124,102 @@ defmodule ReactiveProxy.Conformance do
   """
   def runner_available?(root \\ Observatory.runner_root()) do
     File.regular?(Path.join([root, "conformance", "run_conformance.sh"]))
+  end
+
+  @doc """
+  True when this deployment can run `suite_id`: the runner tree is present
+  AND every external prerequisite the suite declares is satisfied.
+
+  Autobahn ships only as a Python 2 docker image, so it is docker-only and
+  cannot be baked into the runner bundle the way the h2spec binary is.
+  """
+  @spec suite_available?(String.t() | map(), Path.t()) :: boolean()
+  def suite_available?(suite_id, root \\ Observatory.runner_root())
+
+  def suite_available?(suite_id, root) when is_binary(suite_id) do
+    case suite(suite_id) do
+      nil -> false
+      suite -> suite_available?(suite, root)
+    end
+  end
+
+  def suite_available?(%{requires: requires}, root) do
+    runner_available?(root) and Enum.all?(requires, &requirement_met?/1)
+  end
+
+  @doc """
+  Why a suite cannot run here, as an operator-facing sentence, or nil when
+  it can.
+  """
+  @spec unavailable_reason(String.t() | map(), Path.t()) :: String.t() | nil
+  def unavailable_reason(suite_id, root \\ Observatory.runner_root())
+
+  def unavailable_reason(suite_id, root) when is_binary(suite_id) do
+    case suite(suite_id) do
+      nil -> "Unknown conformance suite #{inspect(suite_id)}"
+      suite -> unavailable_reason(suite, root)
+    end
+  end
+
+  def unavailable_reason(%{requires: requires} = suite, root) do
+    cond do
+      not runner_available?(root) ->
+        "The conformance runner is not bundled with this deployment"
+
+      missing = Enum.find(requires, &(not requirement_met?(&1))) ->
+        "#{suite.name} needs #{requirement_name(missing)} on the machine running the suite"
+
+      true ->
+        nil
+    end
+  end
+
+  defp requirement_met?(:docker), do: System.find_executable("docker") != nil
+  defp requirement_met?(_), do: false
+
+  defp requirement_name(:docker), do: "docker"
+  defp requirement_name(other), do: to_string(other)
+
+  @doc """
+  The section a case id belongs to: the id minus its last segment.
+
+  Suites number cases differently — h2spec's ids are slash-separated
+  (`http2/5.1/2` in section `http2/5.1`), Autobahn's are dotted
+  (`9.1.1` in section `9.1`, `2.11` in section `2`) — so the separator is
+  whichever one the id uses. A single-segment id has no section.
+  """
+  @spec case_section(String.t() | nil) :: String.t()
+  def case_section(nil), do: ""
+
+  def case_section(case_id) when is_binary(case_id) do
+    separator = if String.contains?(case_id, "/"), do: "/", else: "."
+
+    case String.split(case_id, separator) do
+      [_single] -> ""
+      parts -> parts |> Enum.drop(-1) |> Enum.join(separator)
+    end
+  end
+
+  @doc """
+  Sort key ordering case ids the way the spec numbers them.
+
+  Segments are compared NUMERICALLY where they are numbers, so `6.10`
+  follows `6.2` and Autobahn's `10.1.1` follows `9.9.6`, and
+  lexicographically otherwise (h2spec's `generic` / `hpack` / `http2`
+  prefixes). Because a case id starts with its section's segments, sorting
+  by this key also groups sections contiguously.
+  """
+  @spec case_sort_key(String.t() | nil) :: [{0 | 1, integer(), String.t()}]
+  def case_sort_key(nil), do: []
+
+  def case_sort_key(case_id) when is_binary(case_id) do
+    case_id
+    |> String.split(["/", "."], trim: true)
+    |> Enum.map(fn segment ->
+      case Integer.parse(segment) do
+        {number, ""} -> {0, number, ""}
+        _ -> {1, 0, segment}
+      end
+    end)
   end
 end

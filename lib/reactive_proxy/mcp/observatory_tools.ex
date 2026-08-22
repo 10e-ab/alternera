@@ -119,7 +119,8 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
     action :list_conformance_suites, :map do
       description """
       List the protocol-conformance suites the Observatory can run
-      (e.g. h2spec for HTTP/2), with what each one targets.
+      (h2spec for HTTP/2, Autobahn for WebSocket in both directions), with
+      what each one targets and whether this deployment can run it.
       """
 
       run fn _input, _context ->
@@ -127,7 +128,15 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
          %{
            suites:
              Enum.map(ReactiveProxy.Conformance.suites(), fn s ->
-               %{id: s.id, name: s.name, description: s.description, target: s.target}
+               %{
+                 id: s.id,
+                 name: s.name,
+                 description: s.description,
+                 target: s.target,
+                 requires: Enum.map(s.requires, &to_string/1),
+                 available: ReactiveProxy.Conformance.suite_available?(s),
+                 unavailable_reason: ReactiveProxy.Conformance.unavailable_reason(s)
+               }
              end),
            runner_available: ReactiveProxy.Conformance.runner_available?()
          }}
@@ -147,7 +156,19 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       end
 
       argument :sections, {:array, :string} do
-        description ~s(Optional spec sections to restrict the run to, e.g. ["http2/6.5", "hpack"])
+        description """
+        Optional case patterns to restrict the run to. h2spec takes spec
+        sections such as ["http2/6.5", "hpack"]; Autobahn takes case-id
+        globs such as ["6.*", "9.1.1"]. A restricted run is only diffed
+        against previous runs of the SAME selection.
+        """
+      end
+
+      argument :exclude_cases, {:array, :string} do
+        description """
+        Optional case patterns to skip, e.g. ["9.*", "12.*", "13.*"] to
+        drop Autobahn's slowest families.
+        """
       end
 
       argument :target, :string do
@@ -162,6 +183,9 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
             not ReactiveProxy.Conformance.valid_suite?(suite) ->
               {:error, "Unknown conformance suite #{inspect(suite)}; see list_conformance_suites"}
 
+            not ReactiveProxy.Conformance.suite_available?(suite) ->
+              {:error, ReactiveProxy.Conformance.unavailable_reason(suite)}
+
             TestRun.has_active_run?(:conformance) ->
               {:error, "A conformance suite is already running"}
 
@@ -175,6 +199,12 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
               config =
                 case input.arguments[:sections] do
                   [_ | _] = sections -> Map.put(config, "sections", sections)
+                  _ -> config
+                end
+
+              config =
+                case input.arguments[:exclude_cases] do
+                  [_ | _] = exclude -> Map.put(config, "exclude_cases", exclude)
                   _ -> config
                 end
 
