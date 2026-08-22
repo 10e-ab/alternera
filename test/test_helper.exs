@@ -81,6 +81,35 @@ if Process.whereis(ReactiveProxy.Repo) do
 
     drop_orphaned_partitions.(drop_orphaned_partitions)
 
+    # Purge orphan rows (tenant no longer exists) from every table type's
+    # top-level default partition. They come from ExchangeBuffer retaining
+    # TrafficRepo writes that hit DBConnection.OwnershipError (classified
+    # retriable) until after_suite flips the sandbox to :auto, at which point
+    # they commit with their tenant already rolled back — about one row per
+    # run. Left alone they accrete forever and break every test that asserts
+    # an exact moved-count against the default partition. Sandboxed rows are
+    # rolled back and the shared committed tenants are live, so an orphan-only
+    # delete cannot remove a legitimate row.
+    for table_type <- ReactiveProxy.Partition.Naming.table_types() do
+      default = ReactiveProxy.Partition.Naming.default_partition(table_type)
+
+      case ReactiveProxy.TrafficRepo.query(
+             "DELETE FROM #{default} WHERE tenant_id NOT IN (SELECT id FROM tenants)",
+             [],
+             timeout: 60_000
+           ) do
+        {:ok, _} ->
+          :ok
+
+        # Default partition not created yet on this DB — nothing to purge.
+        {:error, %Postgrex.Error{postgres: %{code: :undefined_table}}} ->
+          :ok
+
+        {:error, reason} ->
+          IO.warn("test_helper: failed to purge orphan rows from #{default}: #{inspect(reason)}")
+      end
+    end
+
     # Partition tables use IF NOT EXISTS, so this is safe to call on every run.
     for table_type <- [:inbound_connections, :outbound_connections] do
       ReactiveProxy.Partition.Manager.create_tenant_partition(table_type, conn_rec_tenant_id)
@@ -93,6 +122,25 @@ if Process.whereis(ReactiveProxy.Repo) do
     # Clean up the shared connection recorder tenant after the entire suite finishes.
     ExUnit.after_suite(fn _results ->
       if tenant_id = Application.get_env(:reactive_proxy, :connection_recorder_test_tenant_id) do
+        # Drop whatever the recording buffers still hold BEFORE the sandbox
+        # goes :auto. Rows recorded by tests without a TrafficRepo checkout
+        # failed with DBConnection.OwnershipError, which RecordingRetry keeps
+        # as :retriable; once :auto the next flush tick would commit them for
+        # real — with their tenant already rolled back, so they can only land
+        # as orphans in a default partition (the boot-time purge above is the
+        # belt to this suspender). Every retained row belongs to a rolled-back
+        # test tenant, so nothing legitimate is lost.
+        for module <- [
+              ReactiveProxy.Proxy.ExchangeBuffer,
+              ReactiveProxy.Proxy.WebSocketMessageBuffer,
+              ReactiveProxy.Proxy.WebSocketSessionBuffer,
+              ReactiveProxy.Testing.TestExecutionBuffer
+            ],
+            {table, _opts} <- module.ets_table_specs(),
+            :ets.whereis(table) != :undefined do
+          :ets.delete_all_objects(table)
+        end
+
         Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.Repo, :auto)
         Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.TrafficRepo, :auto)
 

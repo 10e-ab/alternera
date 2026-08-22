@@ -18,6 +18,8 @@ defmodule ReactiveProxy.Integration.PartitionMaintenanceWorkerTest do
 
   @moduletag :integration
 
+  import ReactiveProxy.PartitionTestHelpers, only: [clear_default_partition!: 1]
+
   alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Workers.PartitionMaintenanceWorker
@@ -34,6 +36,9 @@ defmodule ReactiveProxy.Integration.PartitionMaintenanceWorkerTest do
   describe "move_misrouted_rows_for_table/1 with an undatable row" do
     test "skips a non-UUIDv7 row instead of crashing the maintenance run" do
       default = Naming.default_partition(:http_exchanges)
+      # `moved == 0` below needs the poison row to be the ONLY row in the
+      # default partition; a developer DB may hold committed leftovers.
+      clear_default_partition!(:http_exchanges)
 
       # v4 UUID => uuid_extract_timestamp(id) is NULL => derived date is nil.
       # A random, unpartitioned tenant_id makes the row land in the top-level
@@ -73,6 +78,9 @@ defmodule ReactiveProxy.Integration.PartitionMaintenanceWorkerTest do
   describe "move_misrouted_rows_for_table/1 with a datable row" do
     test "relocates a valid UUIDv7 row out of the default partition" do
       default = Naming.default_partition(:http_exchanges)
+      # `moved == 1` below needs this row to be the ONLY row in the default
+      # partition; a developer DB may hold committed leftovers.
+      clear_default_partition!(:http_exchanges)
 
       # Valid UUIDv7 id (has an extractable timestamp) for an orphan tenant with
       # no partition yet, so it sits in the top-level default and the move path
