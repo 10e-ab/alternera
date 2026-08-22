@@ -459,7 +459,9 @@ defmodule ReactiveProxyWeb.Layouts do
           ReactiveProxy.Accounts.UserTenantMembership
           |> Ash.Query.select([:id, :tenant_id, :role])
           |> Ash.Query.filter(user_id == ^user_id)
-          |> Ash.Query.load(tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name]))
+          |> Ash.Query.load(
+            tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name, :disabled])
+          )
 
         memberships =
           case Ash.read(query, actor: assigns.current_user) do
@@ -489,14 +491,23 @@ defmodule ReactiveProxyWeb.Layouts do
         end)
       end)
       |> then(fn assigns ->
+        # Disabled tenants are neither listed nor selectable in the switcher,
+        # even for members. The button label still resolves from the full
+        # membership list, so a user parked on a tenant that was disabled
+        # mid-session still sees its name.
+        selectable =
+          Enum.filter(assigns[:user_tenants] || [], fn m ->
+            not is_nil(m.tenant) and not m.tenant.disabled
+          end)
+
         # Compute tenant switch paths from current URI so they reflect latest URL params
         current_uri = assigns[:current_uri] || "/"
-        tenants = assigns[:user_tenants] || []
 
-        assign(
-          assigns,
+        assigns
+        |> assign(:selectable_tenants, selectable)
+        |> assign(
           :tenant_switch_paths,
-          Enum.into(tenants, %{}, fn membership ->
+          Enum.into(selectable, %{}, fn membership ->
             {membership.tenant_id,
              UrlHelpers.tenant_switch_path(current_uri, membership.tenant_id)}
           end)
@@ -551,12 +562,12 @@ defmodule ReactiveProxyWeb.Layouts do
         class="absolute left-0 sm:left-auto sm:right-0 top-full z-50 mt-1 w-56 min-w-[200px] rounded-md bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
       >
         <div class="py-1">
-          <%= if @user_tenants == [] do %>
+          <%= if @selectable_tenants == [] do %>
             <div class="px-4 py-2 text-sm text-gray-500 dark:text-gray-400">
               No tenants available
             </div>
           <% else %>
-            <%= for {membership, i} <- Enum.with_index(Enum.filter(@user_tenants, fn m -> not is_nil(m.tenant) end)) do %>
+            <%= for {membership, i} <- Enum.with_index(@selectable_tenants) do %>
               <div
                 data-tenant-item="true"
                 data-tenant-index={i}

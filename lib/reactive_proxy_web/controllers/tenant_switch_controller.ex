@@ -32,30 +32,56 @@ defmodule ReactiveProxyWeb.TenantSwitchController do
 
     case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [_membership | _]} ->
-        case Ash.update(
-               current_user,
-               %{current_tenant_id: tenant_id},
-               action: :set_current_tenant,
-               actor: ReactiveProxy.SystemActor.new()
-             ) do
-          {:ok, _updated_user} ->
-            conn
-            |> put_flash(:info, "Switched tenant successfully")
-            |> redirect(to: get_return_path(conn))
+        if tenant_disabled?(tenant_id) do
+          Logger.warning(
+            "User #{current_user.id} attempted to switch to disabled tenant #{tenant_id}"
+          )
 
-          {:error, error} ->
-            Logger.error(
-              "Failed to switch tenant for user #{current_user.id} to tenant #{tenant_id}: #{inspect(error)}"
-            )
-
-            conn
-            |> put_flash(:error, "Failed to switch tenant")
-            |> redirect(to: get_return_path(conn))
+          conn
+          |> put_flash(:error, "That tenant is disabled")
+          |> redirect(to: get_return_path(conn))
+        else
+          set_current_tenant(conn, current_user, tenant_id)
         end
 
       _ ->
         conn
         |> put_flash(:error, "You don't have access to this tenant")
+        |> redirect(to: get_return_path(conn))
+    end
+  end
+
+  defp tenant_disabled?(tenant_id) do
+    case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, tenant} ->
+        tenant.disabled
+
+      {:error, error} ->
+        Logger.error("Failed to load tenant #{tenant_id} for switch: #{inspect(error)}")
+        # Fail closed: if we can't tell, don't switch into it.
+        true
+    end
+  end
+
+  defp set_current_tenant(conn, current_user, tenant_id) do
+    case Ash.update(
+           current_user,
+           %{current_tenant_id: tenant_id},
+           action: :set_current_tenant,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
+      {:ok, _updated_user} ->
+        conn
+        |> put_flash(:info, "Switched tenant successfully")
+        |> redirect(to: get_return_path(conn))
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to switch tenant for user #{current_user.id} to tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        conn
+        |> put_flash(:error, "Failed to switch tenant")
         |> redirect(to: get_return_path(conn))
     end
   end

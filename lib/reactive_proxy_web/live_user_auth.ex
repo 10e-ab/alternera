@@ -18,8 +18,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
 
   alias AshAuthentication.Phoenix.LiveSession
   alias ReactiveProxy.Accounts.{Notification, UserTenantMembership}
-  alias ReactiveProxy.RecordCache
-  alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.Accounts.TenantCache
 
   # This is used for nested liveviews to fetch the current user.
   # To use, place the following at the top of that liveview:
@@ -88,6 +87,17 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
           |> assign(:current_tenant_id, tenant.id)
           |> assign(:tenant_from_url, true)
 
+        {:error, :disabled} ->
+          # Tenant was disabled — refuse the URL context and fall back to the
+          # user's default tenant (which is itself disabled-checked below).
+          Logger.warning(
+            "User #{user.id} attempted to access disabled tenant #{params["tenant_id"]}"
+          )
+
+          socket
+          |> ensure_user_has_tenant(user)
+          |> assign(:tenant_from_url, false)
+
         {:error, :no_access} ->
           # User doesn't have access to requested tenant - fall back to default
           Logger.warning(
@@ -132,7 +142,16 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   Returns:
   - `{:ok, tenant}` if tenant_id is valid and user has access
   - `{:error, :no_access}` if tenant exists but user doesn't have access
+  - `{:error, :disabled}` if the tenant exists but is disabled
   - `{:error, :not_found}` if no tenant_id in params or tenant doesn't exist
+
+  A disabled tenant is refused for everyone, super admins included: a disabled
+  tenant is not a context anyone works in. Re-enabling it stays reachable via
+  the tenant admin page (`/tenants/:id`), which routes on its own `:id` param
+  and never goes through here. The lookup is TTL-cached in
+  `ReactiveProxy.Accounts.TenantCache`, which a tenant write invalidates on the
+  writing node, so a disable takes effect on the next mount there; other nodes
+  reconcile when the entry expires.
   """
   def resolve_tenant_from_params(%{"tenant_id" => tenant_id}, user)
       when is_binary(tenant_id) and tenant_id != "" do
@@ -140,6 +159,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       {:ok, _uuid} ->
         if has_tenant_access?(user, tenant_id) do
           case get_tenant(tenant_id) do
+            {:ok, %{disabled: true}} -> {:error, :disabled}
             {:ok, tenant} -> {:ok, tenant}
             _ -> {:error, :not_found}
           end
@@ -178,7 +198,9 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       ReactiveProxy.Accounts.UserTenantMembership
       |> Ash.Query.select([:id, :tenant_id, :role])
       |> Ash.Query.filter(user_id == ^current_user.id)
-      |> Ash.Query.load(tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name]))
+      |> Ash.Query.load(
+        tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name, :disabled])
+      )
 
     memberships =
       case Ash.read(query, actor: current_user) do
@@ -327,32 +349,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
 
   # Tenant resolution helpers
 
-  defp tenant_cache_ttl_ms, do: Defaults.tenant_membership_cache_ttl_ms()
-
-  defp get_tenant(tenant_id) do
-    # Shared TTL cache to avoid repeated DB queries across LiveView sessions
-    cache_key = {:membership_tenant, tenant_id}
-
-    case RecordCache.get(cache_key) do
-      {:ok, result} ->
-        result
-
-      :miss ->
-        fetch_and_cache_tenant(tenant_id, cache_key)
-    end
-  end
-
-  defp fetch_and_cache_tenant(tenant_id, cache_key) do
-    case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new()) do
-      {:ok, _tenant} = result ->
-        RecordCache.put(cache_key, result, tenant_cache_ttl_ms())
-        result
-
-      error ->
-        Logger.warning("[LiveUserAuth] Failed to load tenant #{tenant_id}: #{inspect(error)}")
-        error
-    end
-  end
+  defp get_tenant(tenant_id), do: TenantCache.fetch(tenant_id)
 
   defp load_user_with_tenant(user) do
     # Only load if current_tenant relationship is not already loaded
@@ -369,16 +366,31 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   end
 
   defp ensure_user_has_tenant(socket, user) when not is_nil(user.current_tenant_id) do
-    socket
-    |> assign(:current_user, user)
-    |> assign(:current_tenant, user.current_tenant)
-    |> assign(:current_tenant_id, user.current_tenant_id)
+    # A user parked on a tenant that has since been disabled is re-homed to an
+    # enabled membership rather than left inside the disabled tenant.
+    if tenant_disabled?(user.current_tenant) do
+      Logger.info(
+        "User #{user.id} default tenant #{user.current_tenant_id} is disabled — re-homing"
+      )
+
+      claim_enabled_tenant(socket, user)
+    else
+      socket
+      |> assign(:current_user, user)
+      |> assign(:current_tenant, user.current_tenant)
+      |> assign(:current_tenant_id, user.current_tenant_id)
+    end
   end
 
-  defp ensure_user_has_tenant(socket, user) do
+  defp ensure_user_has_tenant(socket, user), do: claim_enabled_tenant(socket, user)
+
+  # Picks the first membership whose tenant is enabled. When the user has none,
+  # the socket is returned without tenant assigns — the same state a user with
+  # no memberships at all has always landed in.
+  defp claim_enabled_tenant(socket, user) do
     query =
       UserTenantMembership
-      |> Ash.Query.filter(user_id: user.id)
+      |> Ash.Query.filter(user_id == ^user.id and tenant.disabled == false)
       |> Ash.Query.select([:id, :tenant_id])
       |> Ash.Query.limit(1)
 
@@ -386,10 +398,20 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       {:ok, [membership | _]} ->
         set_user_tenant(socket, user, membership.tenant_id)
 
-      _ ->
+      {:ok, []} ->
+        socket
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to load enabled tenant memberships for #{user.id}: #{inspect(error)}"
+        )
+
         socket
     end
   end
+
+  defp tenant_disabled?(%{disabled: disabled}), do: disabled == true
+  defp tenant_disabled?(_), do: false
 
   defp set_user_tenant(socket, user, tenant_id) do
     case Ash.update(user, %{current_tenant_id: tenant_id},

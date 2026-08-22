@@ -529,6 +529,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
   changes do
     change ReactiveProxy.Accounts.Changes.RefreshSettingsCache,
       on: [:create, :update]
+
+    # Cuts the per-tab tenant cache's TTL short so a disable takes effect on the
+    # next mount rather than up to five minutes later. Update only: a destroyed
+    # tenant takes its memberships with it, and the membership check that runs
+    # before the cache read is not cached, so a stale entry cannot grant access
+    # to a tenant that no longer exists. Hooking :destroy would also force
+    # `require_atomic? false` onto the destroy action for no gain.
+    change ReactiveProxy.Accounts.Changes.InvalidateTenantCache,
+      on: [:update]
   end
 
   validations do

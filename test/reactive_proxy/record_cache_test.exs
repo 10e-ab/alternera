@@ -40,4 +40,17 @@ defmodule ReactiveProxy.RecordCacheTest do
     RecordCache.put(key, nil, 60_000)
     assert RecordCache.get(key) == {:ok, nil}
   end
+
+  test "delete drops a live entry before its TTL", %{key: key} do
+    RecordCache.put(key, :cached, 60_000)
+    assert RecordCache.get(key) == {:ok, :cached}
+
+    assert RecordCache.delete(key) == :ok
+    assert RecordCache.get(key) == :miss
+  end
+
+  test "delete of an absent key is a no-op", %{key: key} do
+    assert RecordCache.delete(key) == :ok
+    assert RecordCache.get(key) == :miss
+  end
 end

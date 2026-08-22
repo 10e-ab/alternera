@@ -68,6 +68,21 @@ defmodule ReactiveProxy.RecordCache do
   end
 
   @doc """
+  Drop `key`, so the next read misses and reloads. Returns `:ok` whether or not
+  an entry was present.
+
+  Callers that own a key namespace use this to cut the TTL short when the
+  underlying record changes — see `ReactiveProxy.Accounts.TenantCache`.
+  """
+  @spec delete(term()) :: :ok
+  def delete(key) do
+    :ets.delete(@table, key)
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc """
   Cache `value` under `key` for `ttl_ms` milliseconds. Returns `value` so it can
   be used inline at a load site.
   """
