@@ -25,8 +25,36 @@ Background research on which suites exist and why these were picked:
 | `autobahn-client` | the same suite against our **upstream client** role | the same listener, with the fuzzer as the upstream | same image, two containers |
 | `testssl-ingress` | TLS configuration: protocols, ciphers, key exchange, certificate, known vulnerabilities | the **secure ingress on the proxy port** (`:8888`) | `testssl.sh` on PATH (baked into the release runner bundle) or `docker run ghcr.io/testssl/testssl.sh:3.2` |
 | `testssl-reverse` | the same scan, plus HTTP response headers and whether the listener serves its certificate **chain** | the **TLS reverse listener** (`:8443`) | same |
+| `http-garden` | HTTP/1.1 request parsing and forwarding, **differentially** against haproxy, nginx and pound: what did each proxy *emit* for the same bytes? | the **plain reverse listener** (`:8080`) | `docker` + a one-time `./conformance/http_garden_prepare.sh` |
 
 Planned: h1spec.
+
+### The garden is not like the others
+
+h2spec, Autobahn and testssl assert. The HTTP Garden
+(https://github.com/narfindustries/http-garden) *compares*: it sends a
+payload through several proxies to an echo server that answers with the raw
+bytes it received, so you see what each proxy actually put on the wire, and
+where they disagree.
+
+A red case therefore means "every other proxy did something else here", not
+"you violated a MUST". That is a weaker claim and a more useful one — the
+payloads are real smuggling bugs found in shipping proxies, and being the
+odd one out on one of them is exactly the position from which desync
+attacks work.
+
+Three consequences worth knowing before reading a run:
+
+  * **The references are not a monolith.** In the first baseline they
+    disagreed with *each other* on 30 of 53 cases. `observations.
+    reference_disagreements` counts that; where it is high, "we agree with
+    haproxy" is a weak green and the raw bytes in the case detail are the
+    real evidence.
+  * **Agreeing with the strict references is never a finding.** The verdict
+    is largest-cluster, so refusing a malformed request while lenient
+    proxies forward it passes.
+  * **The case matrix is not the whole run.** See "Reading an http-garden
+    run" below — the first real finding it produced was invisible in it.
 
 ### Why Autobahn is two suites
 
@@ -272,6 +300,31 @@ TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh autobahn-server --cases "
 
 ```bash
 TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh autobahn-client --exclude-cases "9.* 12.* 13.*"
+```
+
+The garden needs a one-time preparation on each machine — it builds three
+reference proxies from source, which is tens of minutes and several GB, and
+must never happen inside a timed run:
+
+```bash
+./conformance/http_garden_prepare.sh
+```
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden
+```
+
+Its case patterns are group names, ids or globs rather than spec sections:
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden --cases "trophy ours/*chunk*"
+```
+
+If a reference will not build on your platform, drop it — the verdict works
+with two:
+
+```bash
+HTTP_GARDEN_REFS=haproxy,nginx_proxy ./conformance/http_garden_prepare.sh
 ```
 
 The ingress TLS scan needs no tenant and no dashboard at all:
@@ -610,6 +663,161 @@ Other effects worth knowing before running one:
 - No `certificate_errors` rows: those are written only for a
   presented-but-unmatched client certificate, and testssl presents none.
 
+## Reading an http-garden run
+
+Every case row carries, for each proxy, its classification and the raw
+bytes it emitted — enough to triage without re-running anything.
+
+**Classification** comes from the emitted bytes, not from a parse:
+
+| kind | meaning |
+|---|---|
+| `refused` | the proxy answered a response itself; the bytes start with `HTTP/` |
+| `forwarded` | at least one request reached the echo |
+| `unparseable` | bytes reached the echo, but no HTTP parser can read them as a request stream |
+| `silent` | nothing came back |
+
+**Tags** on a red say which kind of finding it is:
+
+| tag | meaning | triage |
+|---|---|---|
+| `[alone-lenient]` | we forwarded what **every** reference refused | the request-smuggling shape. Highest priority. |
+| `[unparseable]` | we emitted bytes no reference parser can read, and no reference did | same family: an upstream cannot agree with us about framing it cannot parse |
+| `[invalid]` | a request we emitted breaks the garden's own validity rule (tchar names, no CR/LF/NUL in values) | a header-injection primitive if any hop is lenient |
+| `[alone-strict]` | we refused what **every** reference forwarded | interop, not security: real clients others serve get a 400 from us |
+| `[alone]` / `[minority]` | our cluster is not one of the largest, in neither direction | read the bytes |
+| `[poisoned]` | the canary after the case did not round-trip | the payload left a connection or pooled upstream broken — worse than the case itself |
+| `[transport]` | we could not be reached at all | the proxy, not the payload |
+| `[unreachable]` | a **reference** could not be reached; the case is a `skip` | environment, not evidence |
+| `[tied]` / `[lenient]` | annotations on a **pass** | context, not a finding |
+
+Tags are evaluated in that order, and the first four outrank the cluster:
+a reference being down invalidates the *comparison*, but it does not make
+our connection un-poisoned.
+
+**The classification distinction is load-bearing.** The garden's own
+`categorize_discrepancy` returns `OK` when both sides parse to zero
+requests — which happens both when a proxy refused and when it forwarded
+something unparseable. Taking that verdict at face value scored "we
+forwarded a `+5` chunk-size verbatim" and "haproxy answered 400" as
+agreement, hiding two of the loudest findings the suite exists to catch.
+`HttpGardenReport` classifies from raw bytes for exactly this reason.
+
+**Then read `observations.quirks`.** It is a probed, machine-written
+description of how lenient each proxy's parser is — and it is where
+findings live that the matrix *cannot* show, because the same quirk
+normalisation that makes the comparison fair also absorbs the difference.
+The `Connection` header below is the worked example.
+
+## http-garden baseline (2026-08-22)
+
+53 cases, **42 passed / 11 failed / 0 skipped**. Stable: two consecutive
+runs produced not just the same counts but the **identical failing set**.
+Garden pinned at `b417e806`; references haproxy, nginx_proxy and pound, all
+built from source on aarch64.
+
+Runtime is a few minutes. The dominant cost is the garden's per-recv silence
+window (it reads until a timeout rather than to a content length), paid once
+per proxy per case plus once per canary, so it scales with cases × proxies
+rather than with bytes.
+
+Failures by group: `trophy` 6/24, `ours` 5/14, **`probe` 0/15** — we
+disagree with nobody about an ordinary request, which is the result that
+makes the rest worth reading.
+
+| case | tag | what we do |
+|---|---|---|
+| `trophy/03-cr-in-chunk-ext` | `alone-lenient` | forward `2\r\r;a` as a chunk-size line, including the smuggled `GET /bad_path/pwned` behind it; all three references 400 |
+| `trophy/25-te-te` | `alone-lenient` | forward two `Transfer-Encoding: chunked` headers unchanged; all three 400 |
+| `trophy/09-comma-chunked` | `alone-lenient` | forward `Transfer-Encoding: ,chunked` and frame the body as chunked; haproxy 400s, nginx 501s (pound also forwards, but emits something different) |
+| `trophy/10-cr-in-value` | `invalid` | forward bare CR inside a header value; haproxy and nginx 400, pound 500s |
+| `ours/plus-chunk-size` | `unparseable` | accept and forward `+5` as a chunk size |
+| `ours/minus-chunk-size` | `unparseable` | accept and forward `-0` |
+| `ours/tab-chunk-size` | `unparseable` | accept and forward `\t5` |
+| `trophy/24-ws-chunk-size` | `unparseable` | accept and forward `           0` |
+| `ours/obs-fold` | `unparseable` | forward an obs-fold continuation verbatim; haproxy joins it to one value, pound drops it, nginx 400s |
+| `trophy/16-bare-lf-head` | `alone-strict` | 400 a bare-LF request head that all three references accept and normalise |
+| `ours/version-1-32` | `alone` | forward `HTTP/1.32` verbatim; nginx normalises it to `HTTP/1.1`, haproxy and pound 400 |
+
+### What the baseline means
+
+> Each of these is written up with its code location, a suggested fix and
+> the cases that verify it in
+> **[CONFORMANCE_FINDINGS.md](CONFORMANCE_FINDINGS.md)**. None is fixed.
+
+
+Four of the eleven are one root cause. `H1ChunkedDecoder.parse_chunk_size/1`
+is `Integer.parse(String.trim(hex_part), 16)`, and `Integer.parse/2` accepts
+a leading sign while `String.trim/1` eats surrounding whitespace — so `+5`,
+`-0`, `\t5` and `           0` are all read as chunk sizes and the line is
+then forwarded **verbatim**. RFC 9112 §7.1 is `1*HEXDIG`. A hop that reads
+it strictly and a hop that reads it our way disagree about where the body
+ends, which is the definition of a desync.
+
+`trophy/09` and `trophy/25` are the same shape one layer up:
+`chunked_final_te?/1` takes the last comma-separated token, so `,chunked`
+reads as chunked, and the header goes upstream unchanged for the next hop to
+disagree about.
+
+`trophy/16` (`alone-strict`) is the opposite direction and is arguably
+correct: `Http1Head.malformed_first_line?/1` refuses bare-LF heads on
+purpose, and RFC 9112 §2.2 only *permits* a recipient to accept them. Worth
+knowing, not worth fixing.
+
+### The finding the matrix cannot show
+
+`probe/connection-named-hop` is **green**, and the interesting thing about
+it is in `observations.quirks`:
+
+```
+reactive_proxy  added=[X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto]
+                removed=[X-Forwarded-For, X-Forwarded-Host]
+haproxy         added=[]  removed=[connection]
+nginx_proxy     added=[]  removed=[connection]   trashed=[Host]
+pound           added=[]  removed=[X-Forwarded-For]
+```
+
+Both haproxy and nginx probe as `removed=[connection]`. We do not — we
+forward the client's `Connection` header verbatim. Measured directly:
+
+```
+through us:       Connection: keep-alive, X-Hop   X-Hop: secret   Keep-Alive: timeout=5
+through haproxy:  connection: X-Hop               x-hop: secret   keep-alive: timeout=5
+```
+
+haproxy strips the standard tokens from `Connection` (and the header
+entirely when only those remain); neither proxy strips the
+connection-*named* hop header. The case is green because the quirk
+normalisation absorbs exactly this difference — which is the point of
+reading the quirks table, and the reason it is in `observations`.
+
+An open question this raises, not measured by the suite: a client's
+`Connection: close` reaching a **pooled** upstream connection asks the
+origin to close a socket `H1ConnectionPool` intends to reuse.
+
+### Blast radius, measured
+
+Across three full runs — 53 cases each, plus ~60 quirk probes per run and a
+canary after every case — the proxy logged **nothing** to `logs/error.log`
+attributable to the suite (the only entries in the window are an unrelated
+hourly staleness-checker error), and **zero** canaries failed: no payload
+left a connection or a pooled upstream in a broken state. The reverse path
+has no `AuthRateLimiter` exposure at all, and ingress refusals log a warning
+without writing rows.
+
+Fixtures unwind cleanly even when the run fails early: a failed first
+attempt (a malformed `external-services.yml`) still deleted its site,
+removed its containers and restored `reverse_proxy_enabled`.
+
+### Known wart
+
+`observations.quirks_degraded` reports
+`pound: added-headers: ValueError: Unexpected number of responses`. Pound
+does not answer the garden's `DELETE / HTTP/1.1` probe, and upstream's
+`get_added_headers` raises rather than degrading. The driver catches it per
+probe and falls back to "no added headers", which is correct for pound; the
+degradation is recorded rather than hidden.
+
 ## When a run aborts
 
 `autobahn-server` writes `index.json` when the fuzzer finishes **or** when
@@ -709,6 +917,9 @@ looking for a bug in the codec.
 3. If the suite needs a binary that CAN be bundled, add it to the
    Dockerfile `runner` stage; if it cannot, declare the requirement in
    step 1 and the Observatory will grey the suite out where it is missing.
+   A prerequisite too big to bundle *or* pull (the garden's from-source
+   reference proxies) gets a `*_prepare.sh` script and a runner preflight
+   that names it — never a build inside a timed run.
 4. The Observatory picks it up from the registry: trigger picker, schedule
    options, MCP `list_conformance_suites`.
 

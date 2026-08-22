@@ -1,7 +1,8 @@
 defmodule ReactiveProxy.Conformance do
   @moduledoc """
   Protocol-conformance suites: external, off-the-shelf test suites (h2spec,
-  Autobahn and testssl.sh today; h1spec planned) run against a live proxy
+  Autobahn, testssl.sh and the HTTP Garden today; h1spec planned) run
+  against a live proxy
   and recorded as Observatory runs of type `:conformance`.
 
   A conformance run is NOT a system test: the suite is somebody else's
@@ -30,6 +31,10 @@ defmodule ReactiveProxy.Conformance do
     * `ReactiveProxy.Conformance.TestsslRunner` — both TLS targets (the
       secure ingress and the reverse listener), with
       `ReactiveProxy.Conformance.TestsslReport` as the pure parser.
+    * `ReactiveProxy.Conformance.HttpGardenRunner` — the HTTP Garden
+      differential suite, with `ReactiveProxy.Conformance.HttpGardenCorpus`
+      (the payloads) and `ReactiveProxy.Conformance.HttpGardenReport` (the
+      verdict) as its pure halves.
     * `ReactiveProxy.Conformance.Fixtures` — the JSON:API fixture
       scaffolding (tenant flags, certificate, reverse site) both runners
       share.
@@ -113,6 +118,19 @@ defmodule ReactiveProxy.Conformance do
       script: "conformance/suites/testssl-reverse.exs",
       target: "reverse TLS listener",
       requires: []
+    },
+    %{
+      id: "http-garden",
+      name: "HTTP Garden (differential)",
+      description:
+        "HTTP/1.1 request parsing and forwarding, differentially against reference " <>
+          "proxies: what did each one emit for the same bytes?",
+      script: "conformance/suites/http-garden.exs",
+      target: "reverse plain listener, vs reference transducers",
+      # Every reference transducer is a from-source docker build, so this
+      # suite needs docker AND a one-time `conformance/http_garden_prepare.sh`;
+      # the runner checks for the images and says so when they are missing.
+      requires: [:docker]
     }
   ]
 

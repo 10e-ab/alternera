@@ -21,6 +21,12 @@
 #   testssl-reverse   The same scan against the reverse TLS listener, with a
 #                     site whose certificate is signed by a CA minted for the
 #                     run (so the chain-of-trust check is a real one).
+#   http-garden       Differential HTTP/1.1: the same payloads through the
+#                     PLAIN reverse listener and through reference proxies
+#                     (haproxy, nginx, pound), comparing what each EMITTED.
+#                     Needs docker AND a one-time
+#                     ./conformance/http_garden_prepare.sh. Case patterns are
+#                     groups, ids or globs ("trophy", "ours/*chunk*").
 #
 # --sections is kept as an alias for --cases (h2spec's word for the same thing).
 #
@@ -40,6 +46,9 @@
 #                                    see conformance/suites/autobahn-server.exs
 #   TESTSSL / TESTSSL_IMAGE / TESTSSL_TIMEOUT_MS
 #                                    see conformance/suites/testssl-ingress.exs
+#   HTTP_GARDEN_DIR / HTTP_GARDEN_REFS / HTTP_GARDEN_ECHO_PORT /
+#   HTTP_GARDEN_IMAGE / HTTP_GARDEN_TIMEOUT_MS / HTTP_GARDEN_SKIP_QUIRKS
+#                                    see conformance/suites/http-garden.exs
 #
 # Output: streams the suite's progress, writes
 # conformance/reports/conformance_<suite>_<ts>.{json,xml,log}, and ends with
@@ -81,7 +90,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --help)
-      sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*)
@@ -96,7 +105,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [ -z "$SUITE" ]; then
-  echo "ERROR: no suite given (try: h2spec, autobahn-server, autobahn-client)"
+  echo "ERROR: no suite given (try: h2spec, autobahn-server, autobahn-client, testssl-ingress, testssl-reverse, http-garden)"
   finish 2
 fi
 
@@ -128,6 +137,10 @@ echo "Conformance suite: $SUITE"
 case "$SUITE" in
   autobahn-*)
     echo "Proxy: ${PROXY_HOST}:${PROXY_PORT}  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}  Reverse HTTP: 127.0.0.1:${REVERSE_HTTP_PORT}"
+    ;;
+  http-garden)
+    NEED_PROXY=0
+    echo "Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}  Reverse HTTP: 127.0.0.1:${REVERSE_HTTP_PORT}"
     ;;
   testssl-ingress)
     NEED_DASHBOARD=0
