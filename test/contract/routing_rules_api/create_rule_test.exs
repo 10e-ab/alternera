@@ -127,7 +127,7 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.CreateRuleTest do
     end
 
     test "allows same name in different tenants", %{conn: conn, tenant_id: tenant_id} do
-      other_tenant = Ecto.UUID.generate()
+      other_tenant = ReactiveProxy.TestHelpers.create_tenant().id
       insert_routing_rule(%{tenant_id: other_tenant, name: "Shared Name"})
 
       params = %{

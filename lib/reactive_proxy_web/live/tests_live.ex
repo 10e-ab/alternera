@@ -3162,18 +3162,7 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   defp parse_int_param(_value, default), do: default
 
-  defp format_ash_error(%Ash.Error.Invalid{errors: errors}) do
-    Enum.map_join(errors, ", ", fn
-      %{field: field, message: message} when not is_nil(field) -> "#{field}: #{message}"
-      %{message: message} -> message
-      err -> inspect(err)
-    end)
-  end
-
-  defp format_ash_error(%Ash.Error.Forbidden{}), do: "not authorized"
-  defp format_ash_error(error) when is_binary(error), do: error
-  defp format_ash_error(error) when is_exception(error), do: Exception.message(error)
-  defp format_ash_error(error), do: inspect(error)
+  # format_ash_error/1 comes from the imported NotificationHelpers.
 
   defp decode_json_fields(params) do
     params

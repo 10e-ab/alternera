@@ -640,7 +640,7 @@ defmodule ReactiveProxy.Mcp do
     end
 
     tool :delete_tenant, ReactiveProxy.Mcp.CertificateTools, :delete_tenant do
-      description "Delete a tenant. Requires super_admin role. Destructive."
+      description "Delete a tenant (super_admin). Refused unless the tenant is disabled, has no other members, and its content and credentials were removed first — the error lists what remains; proxy users and recorded traffic go with the tenant."
     end
 
     # Observability tools

@@ -11,41 +11,10 @@ defmodule ReactiveProxyWeb.Live.TenantShow.CertificateTabHelpers do
   HEEx templates call them directly.
   """
 
-  @doc """
-  Renders an Ash error as a human-readable sentence for a flash message.
-
-  Field-scoped errors are prefixed with the field name so the uploader can
-  tell WHICH input was rejected — the certificate forms take several PEM
-  fields at once.
-  """
-  @spec format_ash_error(term()) :: String.t()
-  def format_ash_error(%Ash.Error.Forbidden{} = error) do
-    case error.errors do
-      [_ | _] = errors -> Enum.map_join(errors, ", ", &error_message/1)
-      _ -> "You don't have permission to perform this action"
-    end
-  end
-
-  def format_ash_error(%Ash.Error.Invalid{} = error) do
-    Enum.map_join(error.errors, ", ", &error_message/1)
-  end
-
-  def format_ash_error(error) when is_binary(error), do: error
-  def format_ash_error(error), do: inspect(error)
-
-  @doc "One error's message, prefixed with its field when it has one."
-  @spec error_message(term()) :: String.t()
-  def error_message(err) when is_exception(err) do
-    message = Exception.message(err)
-
-    case err do
-      %{field: field} when not is_nil(field) -> "#{field}: #{message}"
-      _ -> message
-    end
-  end
-
-  def error_message(%{message: message}) when is_binary(message), do: message
-  def error_message(err), do: inspect(err)
+  # Error rendering lives in NotificationHelpers now (it is used outside the
+  # certificate tabs too); kept here so the tabs' imports keep working.
+  defdelegate format_ash_error(error), to: ReactiveProxyWeb.NotificationHelpers
+  defdelegate error_message(error), to: ReactiveProxyWeb.NotificationHelpers
 
   @doc "Normalizes an empty/whitespace-only form field to `nil` (optional PEM fields)."
   @spec blank_to_nil(String.t() | nil) :: String.t() | nil

@@ -112,7 +112,13 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     interval = get_tenant_interval(tenant_id)
     periods_ahead = Period.default_periods_ahead(interval)
 
-    case Manager.create_tenant_partition(table_type, tenant_id) do
+    case Manager.create_tenant_partition_for_live_tenant(table_type, tenant_id) do
+      {:error, :tenant_not_found} ->
+        # Deleted since `get_active_tenants/0` snapshotted the list — creating
+        # its partition now would resurrect the tenant's subtree.
+        Logger.info("Skipping partition maintenance for deleted tenant #{tenant_id}")
+        :ok
+
       :ok ->
         with :ok <- Manager.create_default_partition(table_type, tenant_id) do
           Manager.ensure_future_periods(table_type, tenant_id, interval, periods_ahead)
@@ -127,7 +133,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
 
         case move_misrouted_rows_for_table(table_type) do
           {:ok, _count} ->
-            with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
+            with :ok <- Manager.create_tenant_partition_for_live_tenant(table_type, tenant_id),
                  :ok <- Manager.create_default_partition(table_type, tenant_id),
                  :ok <-
                    Manager.ensure_future_periods(
@@ -138,6 +144,10 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
                    ) do
               :ok
             else
+              {:error, :tenant_not_found} ->
+                Logger.info("Skipping partition maintenance for deleted tenant #{tenant_id}")
+                :ok
+
               {:error, reason} ->
                 Logger.error("Partition maintenance failed for tenant after row migration",
                   tenant_id: tenant_id,
@@ -232,11 +242,17 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     # can't strand silently.
     date_expr = "uuid_extract_timestamp(id)::date"
 
+    # Rows whose tenant no longer exists (a tenant deleted after a late retry
+    # landed here) must NOT be re-homed — that would recreate the deleted
+    # tenant's partition. Delete them and warn instead.
+    purge_unknown_tenant_rows(default_table)
+
     sql = """
     SELECT DISTINCT tenant_id::text,
            #{date_expr} AS row_date
     FROM #{default_table}
     WHERE #{date_expr} IS NOT NULL
+      AND tenant_id IN (SELECT id FROM tenants)
     LIMIT 1000
     """
 
@@ -260,6 +276,29 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   end
 
   # Private helpers
+
+  defp purge_unknown_tenant_rows(default_table) do
+    sql = "DELETE FROM #{default_table} WHERE tenant_id NOT IN (SELECT id FROM tenants)"
+
+    case Repo.query(sql) do
+      {:ok, %{num_rows: 0}} ->
+        :ok
+
+      {:ok, %{num_rows: count}} ->
+        Logger.warning(
+          "Deleted #{count} misrouted #{default_table} row(s) belonging to tenants that " <>
+            "no longer exist (left behind by a tenant deletion)"
+        )
+
+      {:error, %Postgrex.Error{postgres: %{code: :undefined_table}}} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "Failed to purge unknown-tenant rows from #{default_table}: #{inspect(reason)}"
+        )
+    end
+  end
 
   # Rows with a non-UUIDv7 id (uuid_extract_timestamp returns NULL) cannot be
   # derived to a period and cannot live in the id-ranged partitions at all —
@@ -351,10 +390,15 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
 
     case Repo.query(count_sql, [tenant_uuid_binary, uuid_start, uuid_end]) do
       {:ok, %{rows: [[0]]}} ->
-        # No rows to move, just ensure partitions exist
-        with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
+        # No rows to move, just ensure partitions exist. The tenant may have
+        # been deleted since the group SELECT above listed it — recreating its
+        # partition here would leave an orphan subtree behind the delete.
+        with :ok <- Manager.create_tenant_partition_for_live_tenant(table_type, tenant_id),
              :ok <- Manager.create_time_partition(table_type, tenant_id, period) do
           {:ok, 0}
+        else
+          {:error, :tenant_not_found} -> {:ok, 0}
+          {:error, reason} -> {:error, reason}
         end
 
       {:ok, %{rows: [[row_count]]}} ->
@@ -421,7 +465,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
           Logger.info("Moved #{total_moved} rows to staging table for tenant #{tenant_id}")
 
           # 3. Create partitions (now that default is cleared for this tenant/period)
-          with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
+          with :ok <- Manager.create_tenant_partition_for_live_tenant(table_type, tenant_id),
                :ok <- Manager.create_time_partition(table_type, tenant_id, period) do
             # 4. Insert from staging to parent (routes to new partition)
             insert_back_count =
@@ -437,6 +481,17 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
 
             {:ok, insert_back_count}
           else
+            {:error, :tenant_not_found} ->
+              # Deleted while its rows sat in staging: recreating the partition
+              # to re-home them would resurrect the tenant's subtree, and the
+              # rows themselves are what `purge_unknown_tenant_rows/1` deletes.
+              # The `after` block drops the staging table with them.
+              Logger.warning(
+                "Discarding #{total_moved} staged #{table_type} row(s) for deleted tenant #{tenant_id}"
+              )
+
+              {:ok, 0}
+
             {:error, reason} ->
               Logger.error("Failed to create partition: #{inspect(reason)}")
               {:error, reason}

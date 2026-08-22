@@ -87,7 +87,7 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.ListRulesTest do
     end
 
     test "does not return rules from other tenants", %{conn: conn, tenant_id: tenant_id} do
-      other_tenant_id = Ecto.UUID.generate()
+      other_tenant_id = ReactiveProxy.TestHelpers.create_tenant().id
 
       insert_routing_rule(%{tenant_id: tenant_id, name: "My Rule"})
       insert_routing_rule(%{tenant_id: other_tenant_id, name: "Other Tenant Rule"})

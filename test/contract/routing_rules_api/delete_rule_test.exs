@@ -65,7 +65,7 @@ defmodule ReactiveProxy.Contract.RoutingRulesApi.DeleteRuleTest do
       conn: conn,
       tenant_id: tenant_id
     } do
-      other_tenant = Ecto.UUID.generate()
+      other_tenant = ReactiveProxy.TestHelpers.create_tenant().id
       other_rule = insert_routing_rule(%{tenant_id: other_tenant, name: "Other Tenant Rule"})
 
       conn = delete(conn, "/api/tenants/#{tenant_id}/routing-rules/#{other_rule.id}")

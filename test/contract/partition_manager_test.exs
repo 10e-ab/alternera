@@ -568,3 +568,92 @@ defmodule ReactiveProxy.Contract.PartitionManagerTest do
     partition_has_date_range?(partition_name, expected_start, expected_end)
   end
 end
+
+defmodule ReactiveProxy.Contract.PartitionManagerDropTenantTest do
+  @moduledoc "drop_tenant_partitions/1 and delete_default_partition_rows/2 (tenant deletion)."
+  use ReactiveProxy.DataCase, async: false
+
+  alias ReactiveProxy.Partition.Manager
+  alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Repo
+
+  @tenant_a "11111111-1111-4111-8111-111111111111"
+  @tenant_b "22222222-2222-4222-8222-222222222222"
+  # Same first 8 hex chars as @collider_bound, different tenant: a name
+  # collision must never drop another tenant's partition.
+  @collider "aaaaaaaa-0000-4000-8000-000000000001"
+  @collider_bound "aaaaaaaa-0000-4000-8000-000000000002"
+
+  defp exists?(name) do
+    %{rows: [[e]]} =
+      Repo.query!("SELECT EXISTS (SELECT 1 FROM pg_class WHERE relname = $1)", [name])
+
+    e
+  end
+
+  defp create_tree!(type, tenant_id) do
+    {year, week} = :calendar.iso_week_number(Date.to_erl(Date.utc_today()))
+    :ok = Manager.create_tenant_partition(type, tenant_id)
+    :ok = Manager.create_default_partition(type, tenant_id)
+    :ok = Manager.create_week_partition(type, tenant_id, year, week)
+
+    {Naming.tenant_partition_name(type, tenant_id),
+     Naming.tenant_default_partition_name(type, tenant_id),
+     Naming.week_partition_name(type, tenant_id, year, week)}
+  end
+
+  test "drops the whole subtree for every table type and leaves other tenants alone" do
+    trees_a =
+      for type <- [:http_exchanges, :inbound_connections], do: create_tree!(type, @tenant_a)
+
+    trees_b =
+      for type <- [:http_exchanges, :inbound_connections], do: create_tree!(type, @tenant_b)
+
+    for {p, d, w} <- trees_a ++ trees_b, name <- [p, d, w], do: assert(exists?(name), name)
+
+    assert {:ok, dropped} = Manager.drop_tenant_partitions(@tenant_a)
+    assert Enum.sort(dropped) == Enum.sort(for {p, _, _} <- trees_a, do: p)
+
+    for {p, d, w} <- trees_a, name <- [p, d, w], do: refute(exists?(name), name)
+    for {p, d, w} <- trees_b, name <- [p, d, w], do: assert(exists?(name), name)
+
+    # Idempotent.
+    assert {:ok, []} = Manager.drop_tenant_partitions(@tenant_a)
+  end
+
+  test "refuses to drop a partition whose LIST bound names a different tenant" do
+    name = Naming.tenant_partition_name(:http_exchanges, @collider)
+    Repo.query!(~s|DROP TABLE IF EXISTS "#{name}"|)
+
+    Repo.query!(
+      ~s|CREATE TABLE "#{name}" PARTITION OF http_exchanges FOR VALUES IN ('#{@collider_bound}') PARTITION BY RANGE (id)|
+    )
+
+    assert {:error, %{dropped: [], failed: [{^name, :bound_mismatch}]}} =
+             Manager.drop_tenant_partitions(@collider)
+
+    assert exists?(name)
+  end
+
+  test "delete_default_partition_rows/2 removes only the tenant's rows from the global default partition" do
+    a = Ecto.UUID.dump!(@tenant_a)
+    b = Ecto.UUID.dump!(@tenant_b)
+
+    Repo.query!(
+      "INSERT INTO http_exchanges (tenant_id, method, url) VALUES ($1, 'GET', 'http://a/')",
+      [a]
+    )
+
+    Repo.query!(
+      "INSERT INTO http_exchanges (tenant_id, method, url) VALUES ($1, 'GET', 'http://b/')",
+      [b]
+    )
+
+    assert {:ok, 1} = Manager.delete_default_partition_rows(:http_exchanges, @tenant_a)
+    assert {:ok, 0} = Manager.delete_default_partition_rows(:http_exchanges, @tenant_a)
+
+    default = Naming.default_partition(:http_exchanges)
+    %{rows: [[n]]} = Repo.query!(~s|SELECT count(*) FROM "#{default}" WHERE tenant_id = $1|, [b])
+    assert n == 1
+  end
+end

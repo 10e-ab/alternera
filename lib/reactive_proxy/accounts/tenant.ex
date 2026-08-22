@@ -227,6 +227,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
       patch :update_connection_quota, route: "/:id/connection-quota"
       patch :update_testing, route: "/:id/testing"
       patch :update_reverse_proxy, route: "/:id/reverse-proxy"
+      delete :destroy
     end
 
     default_fields [
@@ -249,6 +250,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
     change_tracking_mode(:changes_only)
     store_action_name?(true)
     reference_source?(false)
+    # A hard delete purges the tenant's own version rows (CascadeTenantDeletion);
+    # a destroy version written afterwards would be the one orphan left behind.
+    create_version_on_destroy?(false)
 
     belongs_to_actor(:user, ReactiveProxy.Accounts.User,
       domain: ReactiveProxy.Accounts,
@@ -268,7 +272,25 @@ defmodule ReactiveProxy.Accounts.Tenant do
   end
 
   actions do
-    defaults [:read, :destroy]
+    defaults [:read]
+
+    # Deleting a tenant is deliberately hard but possible: it must be disabled,
+    # have no other members, and the operator must have removed its content and
+    # credentials first (see ReactiveProxy.Accounts.TenantDeletion). What is
+    # left — proxy users, recorded traffic, partitions, files, caches — goes
+    # with it. The same rules apply to the admin UI, MCP and the JSON:API.
+    destroy :destroy do
+      primary? true
+      require_atomic? false
+
+      # `before_action?` so the blocker check runs ONCE, inside the destroy
+      # transaction: memberships and routing rules have no DB backstop, so the
+      # check that matters is the in-transaction one. Declared before the
+      # cascade, its before_action hook is registered first and an added error
+      # halts the chain before anything is purged.
+      validate ReactiveProxy.Accounts.Validations.TenantDeletable, before_action?: true
+      change ReactiveProxy.Accounts.Changes.CascadeTenantDeletion
+    end
 
     read :api_read do
       pagination offset?: true, default_limit: 100, max_page_size: 1000
@@ -531,11 +553,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
       on: [:create, :update]
 
     # Cuts the per-tab tenant cache's TTL short so a disable takes effect on the
-    # next mount rather than up to five minutes later. Update only: a destroyed
-    # tenant takes its memberships with it, and the membership check that runs
-    # before the cache read is not cached, so a stale entry cannot grant access
-    # to a tenant that no longer exists. Hooking :destroy would also force
-    # `require_atomic? false` onto the destroy action for no gain.
+    # next mount rather than up to five minutes later. Update only: on destroy
+    # the cascade (TenantDeletion.invalidate_caches/2) evicts this cache along
+    # with every other per-node cache after the transaction commits.
     change ReactiveProxy.Accounts.Changes.InvalidateTenantCache,
       on: [:update]
 

@@ -85,51 +85,56 @@ defmodule ReactiveProxy.Partition.Manager do
   end
 
   @doc """
-  Drops a tenant's LIST partition, and with it every time partition and the
-  DEFAULT sub-partition underneath — PostgreSQL drops a partitioned table's
-  own partitions along with it.
+  Creates a tenant's LIST partition ONLY while the tenant row still exists,
+  returning `{:error, :tenant_not_found}` when it does not.
 
-  The inverse of `create_tenant_partition/2`, for when a tenant is deleted
-  outright: a plain tenant destroy only removes the row, leaving these tables
-  orphaned in the schema. Idempotent, and irreversible — every row the tenant
-  ever recorded in that table goes with it.
+  For background work (the maintenance worker) that walks a list of tenants
+  read earlier: a tenant deleted in the meantime must not have its partition
+  recreated, or the delete leaves an orphan subtree behind that nothing ever
+  drops and that swallows the tenant's late-arriving rows.
 
-  ## Examples
-
-      iex> Manager.drop_tenant_partition(:http_exchanges, "88db662f-...")
-      :ok
+  The check and the `CREATE` share one transaction and the tenant row is
+  locked `FOR SHARE`, so the race is closed in both directions: a concurrent
+  delete either waits for this transaction (and its post-commit
+  `drop_tenant_partitions/1` then removes what was just created) or commits
+  first, in which case the row is gone and nothing is created.
   """
-  @spec drop_tenant_partition(Naming.table_type(), String.t()) :: :ok | {:error, term()}
-  def drop_tenant_partition(table_type, tenant_id)
+  @spec create_tenant_partition_for_live_tenant(Naming.table_type(), String.t()) ::
+          :ok | {:error, :tenant_not_found} | {:error, term()}
+  def create_tenant_partition_for_live_tenant(table_type, tenant_id)
       when is_atom(table_type) and is_binary(tenant_id) do
-    partition_name = Naming.tenant_partition_name(table_type, tenant_id)
+    Repo.transaction(fn ->
+      case lock_tenant_row(tenant_id) do
+        :ok ->
+          case create_tenant_partition(table_type, tenant_id) do
+            :ok -> :ok
+            {:error, reason} -> Repo.rollback(reason)
+          end
 
-    case Repo.query(~s(DROP TABLE IF EXISTS "#{partition_name}")) do
-      {:ok, _result} ->
-        Logger.debug("Dropped tenant partition: #{partition_name}")
-        :ok
-
-      {:error, reason} = error ->
-        Logger.error("Failed to drop tenant partition #{partition_name}: #{inspect(reason)}")
-        error
+        {:error, reason} ->
+          Repo.rollback(reason)
+      end
+    end)
+    |> case do
+      {:ok, :ok} -> :ok
+      {:error, reason} -> {:error, reason}
     end
   end
 
-  @doc """
-  Drops the tenant's LIST partition in EVERY partitioned table type.
+  defp lock_tenant_row(tenant_id) do
+    {:ok, tenant_uuid_binary} = Ecto.UUID.dump(tenant_id)
 
-  Returns `:ok` when all drops succeeded, `{:error, failures}` otherwise —
-  each table type is attempted regardless of earlier failures.
-  """
-  @spec drop_tenant_partitions(String.t()) :: :ok | {:error, [{Naming.table_type(), term()}]}
-  def drop_tenant_partitions(tenant_id) when is_binary(tenant_id) do
-    failures =
-      for table_type <- Naming.table_types(),
-          parent_table_exists?(table_type),
-          {:error, reason} <- [drop_tenant_partition(table_type, tenant_id)],
-          do: {table_type, reason}
+    case Repo.query("SELECT 1 FROM tenants WHERE id = $1 FOR SHARE", [tenant_uuid_binary]) do
+      {:ok, %{rows: [[1]]}} ->
+        :ok
 
-    if failures == [], do: :ok, else: {:error, failures}
+      {:ok, %{rows: []}} ->
+        {:error, :tenant_not_found}
+
+      {:error, reason} ->
+        Logger.error("Failed to lock tenant row #{tenant_id}: #{inspect(reason)}")
+        {:error, reason}
+    end
   end
 
   @doc """
@@ -860,6 +865,186 @@ defmodule ReactiveProxy.Partition.Manager do
     case Repo.query(sql, [partition_name]) do
       {:ok, %{rows: [[true]]}} -> true
       _ -> false
+    end
+  end
+
+  # ============================================================================
+  # Tenant Deletion
+  # ============================================================================
+
+  @doc """
+  Drops every partition owned by a tenant, across all table types.
+
+  For each table type the tenant's LIST partition (`<prefix>_tenant_<short>`)
+  is dropped, which takes its RANGE sub-partitions and `_default` with it.
+  Partition names embed only the first 8 hex chars of the tenant id, so the
+  partition's LIST bound is read first and the drop is skipped (and logged)
+  unless it names this exact tenant — a collision must never delete another
+  tenant's history.
+
+  Idempotent: a tenant with no partitions yields `{:ok, []}`. Run it OUTSIDE
+  a transaction that also does other work: each `DROP` takes an ACCESS
+  EXCLUSIVE lock on the global parent for its duration.
+
+  Returns `{:ok, dropped_names}` or, if any drop failed,
+  `{:error, %{dropped: names, failed: [{name, reason}]}}`.
+  """
+  @spec drop_tenant_partitions(String.t()) ::
+          {:ok, [String.t()]} | {:error, %{dropped: [String.t()], failed: [{String.t(), term()}]}}
+  def drop_tenant_partitions(tenant_id) when is_binary(tenant_id) do
+    {dropped, failed} =
+      Enum.reduce(Naming.table_types(), {[], []}, fn table_type, {dropped, failed} ->
+        case drop_tenant_partition_status(table_type, tenant_id) do
+          :absent -> {dropped, failed}
+          {:dropped, name} -> {[name | dropped], failed}
+          {:failed, {name, reason}} -> {dropped, [{name, reason} | failed]}
+        end
+      end)
+
+    case failed do
+      [] -> {:ok, Enum.reverse(dropped)}
+      _ -> {:error, %{dropped: Enum.reverse(dropped), failed: Enum.reverse(failed)}}
+    end
+  end
+
+  @doc """
+  Drops ONE table type's tenant partition, taking its time partitions and
+  DEFAULT sub-partition with it. The inverse of `create_tenant_partition/2`.
+
+  Same collision guard as `drop_tenant_partitions/1`: the partition's LIST
+  bound must name this exact tenant. A partition that never existed is `:ok`
+  — the drop is idempotent.
+  """
+  @spec drop_tenant_partition(Naming.table_type(), String.t()) :: :ok | {:error, term()}
+  def drop_tenant_partition(table_type, tenant_id)
+      when is_atom(table_type) and is_binary(tenant_id) do
+    case drop_tenant_partition_status(table_type, tenant_id) do
+      {:dropped, _name} -> :ok
+      :absent -> :ok
+      {:failed, {_name, reason}} -> {:error, reason}
+    end
+  end
+
+  # The shared half: verify the LIST bound names this tenant, then drop.
+  # `{:dropped, name} | :absent | {:failed, {name, reason}}`.
+  defp drop_tenant_partition_status(table_type, tenant_id) do
+    partition_name = Naming.tenant_partition_name(table_type, tenant_id)
+
+    case tenant_partition_bound(table_type, partition_name) do
+      :absent ->
+        :absent
+
+      {:ok, bound} ->
+        if String.contains?(bound, tenant_id) do
+          drop_partition_table(partition_name, tenant_id)
+        else
+          Logger.error(
+            "Refusing to drop #{partition_name}: its bound #{inspect(bound)} does not name " <>
+              "tenant #{tenant_id} (short-id collision)"
+          )
+
+          {:failed, {partition_name, :bound_mismatch}}
+        end
+
+      {:error, reason} ->
+        {:failed, {partition_name, reason}}
+    end
+  end
+
+  defp drop_partition_table(partition_name, tenant_id) do
+    case Repo.query(~s(DROP TABLE IF EXISTS "#{partition_name}")) do
+      {:ok, _} ->
+        Logger.info("Dropped tenant partition #{partition_name} (#{tenant_id})")
+        {:dropped, partition_name}
+
+      {:error, reason} ->
+        Logger.error("Failed to drop tenant partition #{partition_name}: #{inspect(reason)}")
+        {:failed, {partition_name, reason}}
+    end
+  end
+
+  @doc """
+  Deletes a tenant's rows from the GLOBAL default partition of a table type
+  (where rows land when no tenant partition existed at insert time).
+
+  Targets the default partition directly rather than the parent: a `DELETE`
+  on the parent would also walk the tenant's own partitions row by row.
+  Returns `{:ok, deleted_count}`; a missing default partition counts as 0.
+
+  The table's existence is checked FIRST rather than recovering from the
+  resulting `:undefined_table`: this runs inside the destroy transaction, and
+  a failed statement there aborts the whole transaction — a recovered
+  `{:ok, 0}` would only surface later as an opaque "current transaction is
+  aborted" on the next statement.
+  """
+  @spec delete_default_partition_rows(Naming.table_type(), String.t()) ::
+          {:ok, non_neg_integer()} | {:error, term()}
+  def delete_default_partition_rows(table_type, tenant_id)
+      when is_atom(table_type) and is_binary(tenant_id) do
+    default_table = Naming.default_partition(table_type)
+    {:ok, tenant_uuid_binary} = Ecto.UUID.dump(tenant_id)
+
+    if relation_exists?(default_table) do
+      case Repo.query(~s(DELETE FROM "#{default_table}" WHERE tenant_id = $1), [
+             tenant_uuid_binary
+           ]) do
+        {:ok, %{num_rows: count}} ->
+          {:ok, count}
+
+        {:error, reason} = error ->
+          Logger.error(
+            "Failed to delete tenant #{tenant_id} rows from #{default_table}: #{inspect(reason)}"
+          )
+
+          error
+      end
+    else
+      Logger.warning(
+        "Default partition #{default_table} does not exist — no rows purged for tenant #{tenant_id}"
+      )
+
+      {:ok, 0}
+    end
+  end
+
+  # `to_regclass` returns NULL instead of raising for an unknown relation, so
+  # this is safe to call inside a transaction.
+  defp relation_exists?(name) do
+    case Repo.query("SELECT to_regclass($1)", [name]) do
+      {:ok, %{rows: [[nil]]}} ->
+        false
+
+      {:ok, %{rows: [[_oid]]}} ->
+        true
+
+      {:error, reason} ->
+        Logger.error("Failed to check whether #{name} exists: #{inspect(reason)}")
+        false
+    end
+  end
+
+  # The LIST bound of the tenant partition as Postgres prints it, e.g.
+  # `FOR VALUES IN ('88db662f-...')`; `:absent` when no such partition hangs
+  # off the parent.
+  defp tenant_partition_bound(table_type, partition_name) do
+    sql = """
+    SELECT pg_get_expr(c.relpartbound, c.oid)
+    FROM pg_class c
+    JOIN pg_inherits i ON c.oid = i.inhrelid
+    JOIN pg_class p ON p.oid = i.inhparent
+    WHERE p.relname = $1 AND c.relname = $2
+    """
+
+    case Repo.query(sql, [Naming.parent_table(table_type), partition_name]) do
+      {:ok, %{rows: [[bound]]}} when is_binary(bound) ->
+        {:ok, bound}
+
+      {:ok, %{rows: []}} ->
+        :absent
+
+      {:error, reason} ->
+        Logger.error("Failed to read partition bound for #{partition_name}: #{inspect(reason)}")
+        {:error, reason}
     end
   end
 
