@@ -22,6 +22,8 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.Notification
+  alias ReactiveProxy.Licensing
+  alias ReactiveProxy.ReverseProxyTestHelpers
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner, as: Provisioner
   alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.SSL.UpstreamClientCertificate
@@ -93,6 +95,18 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
     ProxyClientCertificate
     |> Ash.Changeset.for_create(:create, params, tenant: tenant.id, authorize?: false)
     |> Ash.create!()
+  end
+
+  # Reverse-proxy server certificate whose leaf expires `days_left` days out.
+  # `expiring_in_params/1` already yields the matching cert/key pair the shared
+  # helper accepts as a prebuilt fixture.
+  defp create_server_cert!(tenant, days_left) do
+    {cert, _fixture} =
+      ReverseProxyTestHelpers.create_server_certificate!(tenant,
+        cert: expiring_in_params(days_left)
+      )
+
+    cert
   end
 
   test "client cert inside the warning window produces a notification of the new type", %{
@@ -194,6 +208,72 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
 
       run_checker!()
       assert [] = expiry_notifications(tenant, cert.id, "proxy_client_cert")
+    end
+  end
+
+  describe "reverse-proxy server certificates (feature 026)" do
+    test "a certificate inside the warning window produces a server_cert notification",
+         %{tenant: tenant} do
+      cert = create_server_cert!(tenant, 10)
+
+      run_checker!()
+
+      assert [notification] = expiry_notifications(tenant, cert.id, "server_cert")
+      assert notification.category == :certificate_expiry
+      assert notification.severity == :warning
+      assert notification.message =~ "Server certificate"
+      assert notification.message =~ cert.name
+      assert notification.metadata["cert_type"] == "server_cert"
+      assert notification.metadata["cert_id"] == cert.id
+      assert notification.link == "/tenants/#{tenant.id}?tenants_tab=reverse_sites"
+    end
+
+    test "inside the 7-day error threshold the severity escalates", %{tenant: tenant} do
+      cert = create_server_cert!(tenant, 3)
+
+      run_checker!()
+
+      assert [notification] = expiry_notifications(tenant, cert.id, "server_cert")
+      assert notification.severity == :error
+    end
+
+    test "a certificate far from expiry produces no notification", %{tenant: tenant} do
+      cert = create_server_cert!(tenant, 365)
+
+      run_checker!()
+
+      assert [] = expiry_notifications(tenant, cert.id, "server_cert")
+    end
+
+    test "deleting the certificate resolves the notification", %{tenant: tenant} do
+      cert = create_server_cert!(tenant, 10)
+
+      run_checker!()
+      assert [_notification] = expiry_notifications(tenant, cert.id, "server_cert")
+
+      cert
+      |> Ash.Changeset.for_destroy(:destroy, %{}, tenant: tenant.id, authorize?: false)
+      |> Ash.destroy!()
+
+      run_checker!()
+      assert [] = expiry_notifications(tenant, cert.id, "server_cert")
+    end
+
+    test "without the reverse-proxy license the finder is skipped and a stale warning is retired",
+         %{tenant: tenant} do
+      cert = create_server_cert!(tenant, 10)
+
+      run_checker!()
+      assert [_notification] = expiry_notifications(tenant, cert.id, "server_cert")
+
+      # License lapses: the tab the link points at is hidden and the cert can
+      # no longer be deleted, so the checker must stop reporting it — and
+      # retire the warning it already wrote — rather than nag forever.
+      global = Application.get_env(:reactive_proxy, :features, %{})
+      Licensing.put_test_override(:features, Map.put(global, :reverse_proxy, false))
+
+      run_checker!()
+      assert [] = expiry_notifications(tenant, cert.id, "server_cert")
     end
   end
 

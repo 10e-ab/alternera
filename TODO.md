@@ -4,12 +4,6 @@
   - But: the cache is per-node and invalidation is a local `:ets.delete`, so the TTL is currently the ONLY way a second instance notices an activation. PubSub can't replace it while clustering is off.
   - Options: (a) single-instance — raise the TTL a lot or drop it; (b) multi-instance — keep a TTL as a backstop but refresh in the background (periodic task / serve-stale-while-revalidating) so it never lands on a request; (c) proper fix — cross-instance invalidation (PubSub once clustered, or poll the status row's `updated_at`), then the TTL becomes a true safety net and can be long.
   - Decide by deployment shape first; (a) is a one-line constant, (b)/(c) are real work.
-- [x] Do we have FK for connection table and exchange tables, if so can we have different retention times
-  - Reviewed 2026-08-22: NO FKs on any traffic table (the UUIDv7 repartition `20260321171500` recreated them without references; `http_exchanges.*_connection_id` were always bare uuids). Per-table retention ALREADY exists: `inbound_connections_retention` / `outbound_connections_retention` on Tenant, used by `PartitionCleanupWorker` (gated by `:advanced_retention`; free tier uses `http_exchanges_retention` for everything). Diverging is safe — links are soft ("show connection" is a filter → empty list), and FKs would block `DROP TABLE` partition retention anyway.
-- [x] Add support for partition by day and by month
-  - [-] Test day partitioning
-  - [-] Test month partitioning
-- [x] When navigation to a "modal", for example show Test Execution, then the return to takes us to the correct view, but the expanded rows are no longer expanded. And in /search the result list is empty
 - [ ] UUIDv7 codegen cycle: Observatory tables. (`performance_metric_snapshots.id` and the `protocol_version` → `upstream_protocol` rename are both DONE 2026-08-22 and no longer part of this.)
   - Investigated 2026-08-22: the old "Now" was stale. `performance_metric_snapshots.id` has had `DEFAULT uuidv7()` (native PG18) in dev AND test since `20260321170634_switch_traffic_tables_to_native_uuidv7` — it's a partitioned traffic table and was swept up with the rest. The resource is already `uuid_v7_primary_key`. DONE 2026-08-22 (uncommitted): redundant `writable?: true` + `:id` accept + explicit `Uniq.UUID.uuid7()` removed from PerformanceMetricSnapshot AND PassthroughStats (`uuid_v7_primary_key` defaults app-side to `Ash.UUIDv7.generate/0`); comments corrected.
   - ⚠️ Codegen trap: `Repo.min_pg_version` is 16, so `use_builtin_uuidv7_function?` is false and codegen emits `fragment("uuid_generate_v7()")` — a function `20260321170634` DROPPED. The July snapshot (`performance_metric_snapshots/20260711182909.json`) already records that dead default (no migration ever applied it; live DB differs). Any `uuid_v7_primary_key` migration generated as-is would FAIL on apply. DONE 2026-08-22 (uncommitted): `min_pg_version` bumped to 18 in Repo (SearchRepo delegates); codegen now emits `uuidv7()`; snapshots reconciled via no-op migration `20260822073127` (a real `SET DEFAULT` would ACCESS-EXCLUSIVE-lock ~1,100 partitions for nothing). ⚠️ Side effect accepted: AshPostgres gates `merge_upsert?` on `>= 17`, so `Notification :create` / `InstanceRegistry :heartbeat` upserts now render `MERGE` (no ON CONFLICT speculative-insert retry under a true insert race; `upsert_with_merge?: false` restores the old path).
@@ -23,23 +17,11 @@
   - Remaining gap: a client dripping 1 real byte just under each idle window can still hold an H1 holder stream open indefinitely. This matches nginx's baseline (`client_body_timeout` is idle-only); the recognized defense is a minimum data rate — Apache `mod_reqtimeout` `body=…,MinRate=N` (typ. ~500 B/s).
   - Decision needed (deferred): throughput floor (min bytes/sec over a window) vs. a generous absolute duration cap. Prefer the floor — Envoy leaves its total `request_timeout` OFF by default precisely because a hard cap breaks legitimate streaming/large uploads. Needs a tunable (e.g. per-tenant min-rate) + a chosen value.
   - Also mirror the fix into the H1→H1 path (`H1PoolForwarder.prebuffer_request_body`), which has a milder version of the same exposure (bounded there by Content-Length / the inspection-buffer cap).
-- [x] Change to username instead of email login
-  - Narrowed 2026-08-05: Free mode is already username-only ("admin", PR #71); remaining scope is licensed/multi-user mode, which still uses email login
 - [ ] Add cheap load-balancer liveness probe (`/up`)
   - Rewritten 2026-08-05: the deep health endpoint already exists — bearer-token-gated `/api/health` (`HealthController`: DB/OS/BEAM/Oban/listener/recording-buffers) plus liveness ping `/api/system/health`. Its moduledoc explicitly defers a separate cheap `/up` for LB probes; also tracked in the LB production setup plan (deploy/ha-example)
-- [x] Cant delete tenants
-  - Done 2026-08-22: deletion is hard but possible and identical across UI, MCP and the new `DELETE /api/json/tenants/:id`. Rules live in the Tenant `:destroy` action (`TenantDeletable` validation + `CascadeTenantDeletion`): tenant must be disabled, have no OTHER members (the acting super admin's own membership no longer blocks — that was the dead end), and the operator must first delete environments, variables, tests, rules, scenarios, saved searches, auth profiles, API keys (incl. keys defaulting to the tenant), all certificate kinds and reverse sites; the error lists each kind with a count. Proxy users, recorded traffic (partitions dropped post-commit + global-default rows purged), version rows, files and caches go with the tenant. See `docs/TENANT_DELETION.md`.
 ## UI/Frontend
-- [x] In Tests add "Staless check button" to the rows. And add support for stalness enable/disable and delete on the node level
-  - Verified 2026-08-22: all three exist in `tests_list_tab`. Row-level check is the `check_staleness` button (`tests_list_tab.html.heex:589`, handler `:1600`); node level has `node_check_staleness` (`:1650`) plus `node_enable_tests` / `node_disable_tests` / `node_delete_tests` (`:1757`–`:1765`). The staleness buttons are gated on `Licensing.feature_enabled?(:test_staleness)`.
 - [ ] Manually test body transformers
-- [x] Improve the diff and UI for test staleness. And make this an optional feature
 - [ ] Add Role/Flag: Allow user to see masked data. Should also control what API/MCP users can see
-- [x] In the instructions regarding install cert, make the examples use the current active cert.
-- [x] Move "Server Certificates" to "Reverse Sites" (In tenant admin)
-  - Done 2026-08-13: the tab is gone; `ServerCertificatesTab` renders as a section below the site list in the Reverse Sites tab. `?tenants_tab=server_certificates` is NOT aliased (falls through to "Unknown tab") — deliberate.
-- [x] Should we remember where we where in admin(e.i show ACME Tenant) when we navigate between tabs?
-  - Done 2026-08-13: yes, for tenant AND user detail pages. `Live.Shared.AdminReturn` stamps `admin_tenant`/`admin_user` into the query the navbar already carries between pages, so "Admin" returns to the page you were on. Cleared on landing at `/admin`, by "← Back to Admin", and by the not-found redirects. Deliberately NOT stored on `current_user.current_tenant_id` — that attribute is load-bearing for tenant scoping.
 ### Components & Code Quality
 - [ ] Clean up README 
 - [ ] Verify installation steps in README
@@ -52,13 +34,8 @@
 
 ### Features
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
-- [ ] `CertificateExpiryChecker` does not cover reverse-proxy server certificates. Re-verified 2026-08-22 — still true, and the coverage list has grown since this was written: the worker now scans `:tenant_cert`, `:upstream_ca_cert`, `:upstream_client_cert` and `:proxy_client_cert` per tenant, plus the installation-scoped `:endpoint_cert`, but NOT `SSL.ServerCertificate`. So a reverse site's TLS can expire and go down with no warning — the tab's own 30-day expiry badge is the only signal, and only if someone looks. Small and well-shaped: add a `find_expiring_server_certs/3` alongside the four existing finders (`certificate_expiry_checker.ex:257-330`), a `format_cert_type/1` clause, and a `cert_link/2` clause pointing at `?tenants_tab=reverse_sites` (the Server Certificates tab was folded into Reverse Sites, so that is the right destination).
 - [ ] Record exchange disposition for client-abandoned/aborted exchanges. `status_code` stays whatever upstream actually said (nullable — null if the head never arrived), plus new fields: `disposition` (`:delivered` | `:client_aborted` | `:upstream_aborted` | `:proxy_error`), `abort_phase` (`:request_body` | `:awaiting_response_head` | `:response_body`, nil when delivered), and delivered-bytes vs advertised (content-length). It's the only shape that would have let us read `019e9cf4-f069` (page-11 attempt 1, 2026-06-06) at a glance: "200, 7.9 MB advertised, 0 delivered, client aborted while awaiting head." Today that row records as a plain 200 with 0 bytes — indistinguishable from a real empty 200. Bonus: lets latency percentiles/UI exclude aborted exchanges (its 41 s "response time" was time-until-a-head-nobody-waited-for). Prior art: HAProxy termination flags / Envoy response flags (not nginx-style fake 499 in `status_code`, which destroys the real upstream status).
-- [x] (Follow-up audit to the `a76117b1` dead-flow-control cleanup) legacy-pool-monitor machinery in `http_proxy_server.ex`
-  - Verified 2026-08-22: gone. `pool_pid`, `:http2_pool_pid`, `:http2_pool_monitor_ref` and the `{:DOWN, ...}` pool-monitor handling no longer appear anywhere in `lib/` — they went with the legacy forwarding removal (`http_proxy_server.ex` is now ~2,950 LOC; `streaming_http_adapter.ex` and `websocket_handler.ex` are deleted, and `Mint.WebSocket` is gone with them).
 - [ ] (PR #63 review, low-sev — left open as tracked) `h1_connection_pool.ex:~50` — `acquire/5` returns a pool pid via `Registry.lookup`, then `transaction/3` does `NimblePool.checkout!` as a separate step. If `stop_tenant/1` tears the pool down in that window, `checkout!` exits `{:noproc,_}`. Handled gracefully today (clean 502 / RST_STREAM, no crash), so low priority. Fix if it recurs: one-shot re-acquire+retry on `:noproc` in `do_transaction`.
-- [x] (PR #63 review, low-sev) `streaming_http_adapter.ex:~237` bare-`spawn` H2 response drainer — MOOT 2026-08-22: the file no longer exists (deleted with the legacy forwarding path), and nothing in `lib/`, `test/` references `StreamingHttpAdapter`.
-- [x] (PR #63 review, low-sev) `h2_to_h1_translator.ex` synchronous `:ready` handshake — FIXED (verified 2026-08-22). The module moved to `proxy/streaming/bridge/h2_to_h1_translator.ex`; `do_start/5` now returns the handle straight off `spawn_link` and the `receive … after 1_000` is gone, with the reasoning recorded in-file at `:112-120` (the owner's `feed_body`/`abort` simply queue in the child mailbox).
 ### Database
 - [ ] Wire up compiled-module pruning — nothing ever deletes old compiled rule/test versions
   - Now: `RoutingRules.Storage.cleanup_old_versions/2` (`keep_count \\ 10`, delegating to the `:cleanup_old_versions` action on `RoutingRules.Resources.CompiledModule`) has **zero callers** in `lib/` or `test/`. Same for `Testing.Resources.CompiledTestModule`'s `cleanup_old_versions` / `cleanup_old_versions_by_type`. No worker touches compiled modules — `data_cleanup_worker.ex` covers exchange retention only. The capability was built and never called.
@@ -67,8 +44,6 @@
   - Options: (a) call `Storage.cleanup_old_versions/2` after each successful compile — self-limiting, smallest change; (b) add it to `DataCleanupWorker` behind a per-tenant retention setting, consistent with the other retention knobs; (c) one-off prune to reclaim the 185 MB now. (a)+(c) or (b)+(c).
   - ⚠️ Caveat: naive "keep newest N" is NOT safe on its own. `compilation_status.active_version` must stay inside `available_versions` (validated at `compilation_status.ex:165`), and proxy users can pin `rule_version`/`mock_version`/`spy_version` to an old version — pruning a pinned version silently breaks that user's routing. Any pruning must preserve referenced versions.
 - [ ] Migrate Observatory tables (test_runs, test_results, performance_metrics) to UUIDv7 — currently use random UUIDs so `LimitDefaultDateRange` can't apply time-based filtering. Need UUIDv7 IDs to enable partition pruning and time-range queries like the traffic tables. (The `performance_metric_snapshots.id` default and the `upstream_protocol` rename, once batched here, are DONE 2026-08-22.)
-- [x] Fix misleading `http_exchanges` protocol column naming (DONE 2026-08-22, uncommitted: column + attribute + all readers/writers/tests renamed to `upstream_protocol`; legacy recorder never set it — constant "HTTP/1.1", correct since legacy forwarding is H1-only). `protocol_version` was NOT a generic "request/response version" (as its description in `http_exchange.ex:712` claims) — on the streaming path it's assigned the **upstream** protocol (`streaming/recording.ex:430,451` → `protocol_version: upstream_protocol`), paired with `client_protocol` (the inbound side, `recording.ex:394`). The Observatory "Protocol Flow" line reads them as exactly that Client→Upstream pair. Rename the column to `upstream_protocol` to mirror `client_protocol`, and fix the schema description. Before relying on it, verify the legacy `http_proxy_server.ex` recording path stamps it with the same "upstream" meaning (not the request's HTTP version) — possible cross-path inconsistency.
-  - ~~Related: remove the redundant/incoherent `forwarding_mode` field~~ **DONE (2026-05-29)** — attribute + Postgres column dropped (`20260529093008_drop_forwarding_mode`), all writers removed, Observatory now derives topology in `protocol_flow/1`, ~13 system tests + 1 unit test updated. Mock is NOT derivable from protocols (records `protocol_version "HTTP/1.1"` like a real forward) — the reliable mock signal is `test_executed`/`executed_test_id`. See `docs/FORWARDING_MODE_CLEANUP_PLAN.md`. The `protocol_version → upstream_protocol` rename above is DONE 2026-08-22.
 
 ## Testing Infrastructure
 - [ ] Fix pre-existing `mix test --only integration` failures. **Re-baselined 2026-08-22: 6 failures / 338 tests** (was 40/193 on 2026-05-31 at `8b2f6701`; the suite has roughly doubled since). Both originally-listed causes are FIXED, and three more were found and fixed on the way:
@@ -100,8 +75,6 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - STALE (verified 2026-08-05): the claimed in-progress branch `feature/http2-connect` no longer exists locally or on the remote, and `docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md` is gone too. If still wanted, re-scope from scratch against the streaming codecs (H2HolderCodec), not the legacy handler the old plan targeted.
 - [ ] Add support for "sampling" during high load - e.g. only record 1 in N requests when load is high
 
-- [ ] Add auth info to each exchange and save it in the database. The idea is that we should see the auth and then "connection" path. Did we originate from CONNECT or CONNECT h/2
-  - Mostly DONE (audited 2026-08-22): `http_exchanges` already carries `auth_method` + `auth_ip` + `proxy_user_id`, written on the streaming path (`streaming/recording.ex:949`) and on the CONNECT / secure-ingress paths. The connection leg is reachable via `inbound_connection_id` → `inbound_connections.connection_type` (`:http | :https | :http2 | :websocket | :passthrough`) paired with `client_protocol` on the exchange. Remaining gap is presentation, not storage: nothing renders "auth → connection path" as one story, and CONNECT-vs-h2-CONNECT is inferred from the pair rather than recorded explicitly.
 - [ ] When scaling to more pools we should create new pools asynchronously so that we don't block the main process, -- Not sure about this
 - [ ] Add auto shrink/grow of pool based on max number of "ports" per tenant. 
 - [ ] Add per host(per tenant) pool settings
@@ -112,8 +85,6 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - 8885 https/2 only
 - [ ] Add "Simulator" feature to /tests. The idea is to have a way to simulate traffic based on recorded exchanges. So you can replay traffic to a target system based on recorded exchanges. Or maybe we have to use use Probes
 - [ ] Should we combine the search and monitor page?
-- [x] Add support for mTLS authentication? — DONE both directions: inbound client certs on the proxy port (feature 029 secure forward proxy, `SSL.ProxyClientCertificate` + `Proxy.SecureIngress`, `docs/SECURE_INGRESS.md`) and outbound identities presented to upstreams (feature 028, `SSL.UpstreamClientCertificate`, `docs/UPSTREAM_MTLS.md`).
-- [x] Create a local proxy forwarder app … Maybe we should write it in go or rust? — DONE in Go: `reactive-proxy-secure-relay` (`~/projects/go/reactive-proxy-secure-relay`), a 1:1 byte relay with a pinned cert + mTLS to the proxy, and its own channel-auth preamble (feature 030, ALPN `rpsr/1`).
 - [ ] Add an admin dashboard with stats and graphs
 - [ ] Remove app level certificate and use per tenant certificates only
 - [ ] Create rule form exchange, similar to create test from exchange
@@ -124,6 +95,46 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 # Completed Items
 
+## General
+- [x] Do we have FK for connection table and exchange tables, if so can we have different retention times
+  - Reviewed 2026-08-22: NO FKs on any traffic table (the UUIDv7 repartition `20260321171500` recreated them without references; `http_exchanges.*_connection_id` were always bare uuids). Per-table retention ALREADY exists: `inbound_connections_retention` / `outbound_connections_retention` on Tenant, used by `PartitionCleanupWorker` (gated by `:advanced_retention`; free tier uses `http_exchanges_retention` for everything). Diverging is safe — links are soft ("show connection" is a filter → empty list), and FKs would block `DROP TABLE` partition retention anyway.
+- [x] Add support for partition by day and by month
+  - [-] Test day partitioning
+  - [-] Test month partitioning
+- [x] When navigation to a "modal", for example show Test Execution, then the return to takes us to the correct view, but the expanded rows are no longer expanded. And in /search the result list is empty
+- [x] Change to username instead of email login
+  - Narrowed 2026-08-05: Free mode is already username-only ("admin", PR #71); remaining scope is licensed/multi-user mode, which still uses email login
+- [x] Cant delete tenants
+  - Done 2026-08-22: deletion is hard but possible and identical across UI, MCP and the new `DELETE /api/json/tenants/:id`. Rules live in the Tenant `:destroy` action (`TenantDeletable` validation + `CascadeTenantDeletion`): tenant must be disabled, have no OTHER members (the acting super admin's own membership no longer blocks — that was the dead end), and the operator must first delete environments, variables, tests, rules, scenarios, saved searches, auth profiles, API keys (incl. keys defaulting to the tenant), all certificate kinds and reverse sites; the error lists each kind with a count. Proxy users, recorded traffic (partitions dropped post-commit + global-default rows purged), version rows, files and caches go with the tenant. See `docs/TENANT_DELETION.md`.
+
+## UI/Frontend
+- [x] In Tests add "Staless check button" to the rows. And add support for stalness enable/disable and delete on the node level
+  - Verified 2026-08-22: all three exist in `tests_list_tab`. Row-level check is the `check_staleness` button (`tests_list_tab.html.heex:589`, handler `:1600`); node level has `node_check_staleness` (`:1650`) plus `node_enable_tests` / `node_disable_tests` / `node_delete_tests` (`:1757`–`:1765`). The staleness buttons are gated on `Licensing.feature_enabled?(:test_staleness)`.
+- [x] Improve the diff and UI for test staleness. And make this an optional feature
+- [x] In the instructions regarding install cert, make the examples use the current active cert.
+- [x] Move "Server Certificates" to "Reverse Sites" (In tenant admin)
+  - Done 2026-08-13: the tab is gone; `ServerCertificatesTab` renders as a section below the site list in the Reverse Sites tab. `?tenants_tab=server_certificates` is NOT aliased (falls through to "Unknown tab") — deliberate.
+- [x] Should we remember where we where in admin(e.i show ACME Tenant) when we navigate between tabs?
+  - Done 2026-08-13: yes, for tenant AND user detail pages. `Live.Shared.AdminReturn` stamps `admin_tenant`/`admin_user` into the query the navbar already carries between pages, so "Admin" returns to the page you were on. Cleared on landing at `/admin`, by "← Back to Admin", and by the not-found redirects. Deliberately NOT stored on `current_user.current_tenant_id` — that attribute is load-bearing for tenant scoping.
+
+## Features
+- [x] `CertificateExpiryChecker` does not cover reverse-proxy server certificates — DONE 2026-08-22 (uncommitted): `find_expiring_server_certs/3` (filters `not_after`, no active flag — every stored cert is reported, same stance as upstream CA certs; skipped when `:reverse_proxy` is unlicensed), `format_cert_type(:server_cert)` = "Server certificate", `cert_link/2` → `?tenants_tab=reverse_sites`; moduledoc type list corrected. Tests: "reverse-proxy server certificates (feature 026)" describe in `test/unit/workers/certificate_expiry_checker_test.exs`; doc paragraph in `docs/REVERSE_PROXY.md` §3a.
+- [x] (Follow-up audit to the `a76117b1` dead-flow-control cleanup) legacy-pool-monitor machinery in `http_proxy_server.ex`
+  - Verified 2026-08-22: gone. `pool_pid`, `:http2_pool_pid`, `:http2_pool_monitor_ref` and the `{:DOWN, ...}` pool-monitor handling no longer appear anywhere in `lib/` — they went with the legacy forwarding removal (`http_proxy_server.ex` is now ~2,950 LOC; `streaming_http_adapter.ex` and `websocket_handler.ex` are deleted, and `Mint.WebSocket` is gone with them).
+- [x] (PR #63 review, low-sev) `streaming_http_adapter.ex:~237` bare-`spawn` H2 response drainer — MOOT 2026-08-22: the file no longer exists (deleted with the legacy forwarding path), and nothing in `lib/`, `test/` references `StreamingHttpAdapter`.
+- [x] (PR #63 review, low-sev) `h2_to_h1_translator.ex` synchronous `:ready` handshake — FIXED (verified 2026-08-22). The module moved to `proxy/streaming/bridge/h2_to_h1_translator.ex`; `do_start/5` now returns the handle straight off `spawn_link` and the `receive … after 1_000` is gone, with the reasoning recorded in-file at `:112-120` (the owner's `feed_body`/`abort` simply queue in the child mailbox).
+
+## Database
+- [x] Fix misleading `http_exchanges` protocol column naming (DONE 2026-08-22, uncommitted: column + attribute + all readers/writers/tests renamed to `upstream_protocol`; legacy recorder never set it — constant "HTTP/1.1", correct since legacy forwarding is H1-only). `protocol_version` was NOT a generic "request/response version" (as its description in `http_exchange.ex:712` claims) — on the streaming path it's assigned the **upstream** protocol (`streaming/recording.ex:430,451` → `protocol_version: upstream_protocol`), paired with `client_protocol` (the inbound side, `recording.ex:394`). The Observatory "Protocol Flow" line reads them as exactly that Client→Upstream pair. Rename the column to `upstream_protocol` to mirror `client_protocol`, and fix the schema description. Before relying on it, verify the legacy `http_proxy_server.ex` recording path stamps it with the same "upstream" meaning (not the request's HTTP version) — possible cross-path inconsistency.
+  - ~~Related: remove the redundant/incoherent `forwarding_mode` field~~ **DONE (2026-05-29)** — attribute + Postgres column dropped (`20260529093008_drop_forwarding_mode`), all writers removed, Observatory now derives topology in `protocol_flow/1`, ~13 system tests + 1 unit test updated. Mock is NOT derivable from protocols (records `protocol_version "HTTP/1.1"` like a real forward) — the reliable mock signal is `test_executed`/`executed_test_id`. See `docs/FORWARDING_MODE_CLEANUP_PLAN.md`. The `protocol_version → upstream_protocol` rename above is DONE 2026-08-22.
+
+## Maybe/Future Ideas
+- [x] Add auth info to each exchange and save it in the database. The idea is that we should see the auth and then "connection" path. Did we originate from CONNECT or CONNECT h/2
+  - DONE (verified 2026-08-22). Storage: `http_exchanges.auth_method` / `auth_ip` / `proxy_user_id` + `inbound_connection_id`. Presentation: the exchange detail renders Auth Method / Auth IP, a Transport subsection with the client→upstream `protocol_flow` + ALPN, and "show connection" links to the inbound/outbound rows (`http_exchange_components.ex:632`, `:2149`); the connection card shows auth method, client cert and CONNECT-MITM-vs-cleartext-tunnel origin (`connection_components.ex:180`).
+- [x] Add support for mTLS authentication? — DONE both directions: inbound client certs on the proxy port (feature 029 secure forward proxy, `SSL.ProxyClientCertificate` + `Proxy.SecureIngress`, `docs/SECURE_INGRESS.md`) and outbound identities presented to upstreams (feature 028, `SSL.UpstreamClientCertificate`, `docs/UPSTREAM_MTLS.md`).
+- [x] Create a local proxy forwarder app … Maybe we should write it in go or rust? — DONE in Go: `reactive-proxy-secure-relay` (`~/projects/go/reactive-proxy-secure-relay`), a 1:1 byte relay with a pinned cert + mTLS to the proxy, and its own channel-auth preamble (feature 030, ALPN `rpsr/1`).
+
+## Earlier
 - [x] Suppress Sobelow false positives via `.sobelow-conf` (set threshold/exit to medium, ignore Config.CSP/HTTPS — CSP via custom `PutCspHeaders` plug, HTTPS via `force_ssl` in runtime.exs; inline `# sobelow_skip` for `CertificateController.download/2` config-driven path)
 - [x] Gate variables behind `:variables` licensing flag — Variables tab + tab content in tenant show, Environment selector in test editor, scenarios environment selector, all 5 MCP actions (`list_variables`, `get_variable`, `create_variable`, `update_variable`, `delete_variable`), and `Variable` Ash resource policies for JSON:API. New `ReactiveProxy.Policies.FeatureEnabled` reusable check.
 - [x] In load and system test send http headers to tell the test name or load test scenario other settings
@@ -210,7 +221,6 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [x] Use the same terms for type/scheme/protocol everywhere in connections. We also have icons/badges for the different types, use em 
 - [x] Should we record the connections in the proxy? So we can store ssl info, track connection reuse etc.
 - [x] Should we record pass through connections? So a third type of connections
-
 - [x] SSL errors now linked to inbound connections — `record_client_handshake_error` records an inbound connection before the cert error, and upstream cert errors already flow via `auth_info`
 - [x] Does our mock support http/https and http/2? - Yes
 - [x] Add visual indicator when expanding rows in tables, some times its slow to load the details
@@ -350,7 +360,6 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - ✅ SSL Errors tab
   - ✅ Passthrough Traffic tab
   - ✅ Applied Rules tab
-
 - [x] Can we use the table component when creating our custom request/response view?
 - [x] Clean up and remove unused code
 - [x] Use module attributes for the common settings
