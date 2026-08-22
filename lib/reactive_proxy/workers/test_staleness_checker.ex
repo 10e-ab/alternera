@@ -318,17 +318,29 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   end
 
   defp check_tenant_mocks(tenant) do
-    # Get all enabled mock-type tests that need checking
-    tests = get_tests_to_check(tenant.id, effective_staleness_settings(tenant))
+    # Only the IDs up front: a mock carries its request and response bodies
+    # inline (up to the 64 KB spill threshold each), so loading every due test
+    # of a large tenant at once would hold hundreds of megabytes for the whole
+    # run. The rows themselves are read one batch at a time, below.
+    test_ids = get_test_ids_to_check(tenant.id, effective_staleness_settings(tenant))
 
-    Logger.info("Found #{length(tests)} tests to check for staleness")
+    Logger.info("Found #{length(test_ids)} tests to check for staleness")
 
-    # Process tests in batches
+    # No cap on the ID list: every due test is checked. Oban's uniqueness
+    # covers the executing job, so a slow run delays the next tick rather than
+    # overlapping it, and nothing is silently dropped.
     results =
-      tests
+      test_ids
       |> Enum.chunk_every(@batch_size)
-      |> Enum.flat_map(fn batch ->
-        Enum.map(batch, &check_test_for_staleness(&1, tenant.id, tenant))
+      |> Enum.flat_map(fn batch_ids ->
+        case load_test_batch(batch_ids, tenant.id) do
+          {:ok, tests} ->
+            Enum.map(tests, &check_test_for_staleness(&1, tenant.id, tenant))
+
+          {:error, _reason} ->
+            # Counted, not swallowed: these tests were due and were not checked.
+            Enum.map(batch_ids, fn _id -> {:error, :batch_load_failed} end)
+        end
       end)
 
     # Aggregate results
@@ -343,7 +355,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     }
   end
 
-  defp get_tests_to_check(tenant_id, settings) do
+  defp get_test_ids_to_check(tenant_id, settings) do
     cutoff_time = DateTime.utc_now() |> DateTime.add(-settings.check_interval_hours, :hour)
 
     query =
@@ -356,38 +368,37 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         is_nil(last_staleness_check_at) or last_staleness_check_at < ^cutoff_time
       )
       |> Ash.Query.sort(updated_at: :asc)
-      |> Ash.Query.select([
-        :id,
-        :tenant_id,
-        :url,
-        :method,
-        :query_params,
-        :request_headers,
-        :status_code,
-        :conditions,
-        :environment_id,
-        :request_text_body,
-        :request_binary_body,
-        :request_body_file_path,
-        :request_content_type,
-        :response_headers,
-        :response_text_body,
-        :response_binary_body,
-        :response_body_file_path,
-        :response_content_type,
-        :updated_at,
-        :similarity_config,
-        :url_pattern_config,
-        :ignored_diff_patterns
-      ])
+      |> Ash.Query.select([:id])
 
     case Ash.read(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, tests} ->
-        tests
+        Enum.map(tests, & &1.id)
 
       {:error, error} ->
         Logger.error("Failed to query tests for staleness check: #{inspect(error)}")
         []
+    end
+  end
+
+  # Full rows, no `select`. A mock's request identity lives in `:conditions`,
+  # not in a `:url`/`:method` attribute, and the readers reach for a dozen
+  # further fields across `SimilarityMatcher`, `RequestIdentity`,
+  # `ResponseDiffer` and `IgnoreRuleMatcher`; a hand-maintained field list here
+  # drifted out of the resource once already and took the whole scan down with
+  # it. The batch is what bounds the memory, so the list buys nothing.
+  defp load_test_batch(ids, tenant_id) do
+    query = Ash.Query.filter(Test, id in ^ids)
+
+    case Ash.read(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, tests} ->
+        {:ok, tests}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to load a staleness batch of #{length(ids)} tests: #{inspect(error)}"
+        )
+
+        {:error, error}
     end
   end
 
@@ -1207,7 +1218,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   end
 
   defp update_check_timestamp(test) do
-    case Test.update(test, %{last_staleness_check_at: DateTime.utc_now()},
+    case Test.record_staleness_state(test, %{last_staleness_check_at: DateTime.utc_now()},
            tenant: test.tenant_id,
            actor: ReactiveProxy.SystemActor.new()
          ) do
@@ -1221,7 +1232,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   end
 
   defp mark_update_available(test, available) do
-    case Test.update(test, %{update_available: available},
+    case Test.record_staleness_state(test, %{update_available: available},
            tenant: test.tenant_id,
            actor: ReactiveProxy.SystemActor.new()
          ) do

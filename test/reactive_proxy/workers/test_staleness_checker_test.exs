@@ -80,8 +80,13 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
   end
 
   describe "perform/1 - single tenant" do
+    # The tenant scan finds its own tests, so a wrong field name in that query
+    # is invisible from the single-test path: `get_tests_to_check` selected
+    # `:url` and `:method`, which the Test resource has not had since the
+    # request definition moved into `:conditions`. Every scan failed with
+    # `NoSuchAttribute`, checked zero tests, and logged an error each tick.
     test "processes staleness check for a specific tenant", %{tenant: tenant} do
-      _mock = create_mock_test(tenant)
+      mock = create_mock_test(tenant)
 
       # Create an exchange with a different response (to trigger staleness detection)
       create_exchange(tenant, %{
@@ -91,9 +96,111 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
 
       job = %Oban.Job{args: %{"tenant_id" => tenant.id}}
 
-      # May return :ok if licensing blocks it, or {:ok, result} if it runs
-      result = TestStalenessChecker.perform(job)
-      assert result == :ok or match?({:ok, _}, result)
+      assert {:ok, %{tests_checked: 1, candidates_created: 1, errors: 0}} =
+               TestStalenessChecker.perform(job)
+
+      assert [candidate] = pending_candidates(tenant, mock)
+      assert candidate.response_diff =~ "Bob"
+
+      # The scan owns the timestamp that paces it - leaving it nil would make
+      # every tick re-check the same tests forever.
+      reloaded = Ash.get!(Test, mock.id, tenant: tenant.id, authorize?: false)
+      assert %DateTime{} = reloaded.last_staleness_check_at
+    end
+
+    test "checks every due mock, one batch of rows at a time", %{tenant: tenant} do
+      mocks =
+        for n <- 1..3 do
+          url = "https://api.example.com/users/#{n}"
+
+          mock =
+            create_mock_test(tenant, %{
+              conditions: %{
+                "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
+                "1" => %{
+                  "type" => "url",
+                  "operator" => "equals_without_query",
+                  "pattern" => url
+                }
+              }
+            })
+
+          create_exchange(tenant, %{
+            url: url,
+            response_text_body: ~s({"name":"Bob"}),
+            requested_at: DateTime.utc_now()
+          })
+
+          mock
+        end
+
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id}}
+
+      assert {:ok, %{tests_checked: 3, candidates_created: 3, errors: 0}} =
+               TestStalenessChecker.perform(job)
+
+      # The rows are read per batch rather than all at once, so each one must
+      # still arrive complete enough to diff - a partially selected row would
+      # silently compare nothing.
+      for mock <- mocks do
+        assert [candidate] = pending_candidates(tenant, mock)
+        assert candidate.response_diff =~ "Bob"
+      end
+    end
+
+    # The scan writes `last_staleness_check_at` on every test it touches and
+    # `update_available` whenever the count moves. Both attributes are
+    # paper-trail-ignored, so routing them through the `:update` action left a
+    # version row per write with an EMPTY `changes` map - contentless history
+    # that the version UI and the `test-versions` route then show, growing by
+    # tenant-mock-count on every tick.
+    test "housekeeping writes leave no empty version rows", %{tenant: tenant} do
+      mock = create_mock_test(tenant)
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob"}),
+        requested_at: DateTime.utc_now()
+      })
+
+      before_count = version_count(mock)
+
+      assert {:ok, %{tests_checked: 1, candidates_created: 1}} =
+               TestStalenessChecker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      # The flag was flipped and the timestamp stamped, so the write happened.
+      reloaded = Ash.get!(Test, mock.id, tenant: tenant.id, authorize?: false)
+      assert reloaded.update_available
+      assert %DateTime{} = reloaded.last_staleness_check_at
+
+      assert version_count(mock) == before_count
+    end
+
+    defp version_count(test) do
+      %{rows: [[count]]} =
+        ReactiveProxy.Repo.query!(
+          "SELECT count(*) FROM tests_versions WHERE version_source_id = $1",
+          [Ecto.UUID.dump!(test.id)]
+        )
+
+      count
+    end
+
+    test "a test checked within the tenant's interval is skipped", %{tenant: tenant} do
+      mock = create_mock_test(tenant)
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob"}),
+        requested_at: DateTime.utc_now()
+      })
+
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id}}
+      assert {:ok, %{tests_checked: 1}} = TestStalenessChecker.perform(job)
+
+      # Second tick, same hour: the interval filter must exclude it.
+      assert {:ok, %{tests_checked: 0, candidates_created: 0}} =
+               TestStalenessChecker.perform(job)
+
+      assert [_one] = pending_candidates(tenant, mock)
     end
 
     test "returns error for nonexistent tenant" do

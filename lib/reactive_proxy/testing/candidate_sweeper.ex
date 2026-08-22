@@ -315,7 +315,7 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
   end
 
   defp write_update_available(test, tenant_id, has_pending) do
-    case Test.update(test, %{update_available: has_pending},
+    case Test.record_staleness_state(test, %{update_available: has_pending},
            tenant: tenant_id,
            actor: SystemActor.new()
          ) do

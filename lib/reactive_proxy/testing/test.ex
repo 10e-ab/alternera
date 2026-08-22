@@ -121,6 +121,8 @@ defmodule ReactiveProxy.Testing.Test do
       allow_nil?: true
     )
 
+    ignore_actions([:record_staleness_state])
+
     ignore_attributes([
       :inserted_at,
       :updated_at,
@@ -144,6 +146,7 @@ defmodule ReactiveProxy.Testing.Test do
     define :list_enabled
     define :create_from_exchange, args: [:exchange_id, :type]
     define :update_from_exchange, args: [:exchange_id]
+    define :record_staleness_state
   end
 
   actions do
@@ -581,6 +584,22 @@ defmodule ReactiveProxy.Testing.Test do
       change after_transaction(fn changeset, result, _context ->
                release_superseded_body_file(changeset, result)
              end)
+    end
+
+    # Housekeeping writes: the staleness scan's own bookkeeping and the badge
+    # that follows the pending-candidate count. Both attributes are
+    # paper-trail-ignored, so routing them through `:update` produced a version
+    # row per write whose recorded `changes` was empty — the scan did nothing
+    # but grow `tests_versions` with contentless rows, which then show up in
+    # the test's version history and on the `test-versions` route. `:update`'s
+    # remaining hooks have nothing to do here either: no body is being written,
+    # and neither attribute takes part in matching, so the matcher caches and
+    # tenant flags do not need refreshing. (The candidate sweep was already
+    # inert — it is gated on `ignored_diff_patterns` changing.)
+    update :record_staleness_state do
+      description "Record a staleness check's timestamp and update-available badge"
+      accept [:last_staleness_check_at, :update_available]
+      require_atomic? false
     end
   end
 
