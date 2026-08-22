@@ -12,6 +12,9 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
+  # Explicit rather than relying on `use Ash.Resource` happening to require it.
+  require Logger
+
   postgres do
     table "proxy_users"
     repo ReactiveProxy.Repo
@@ -106,17 +109,41 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
             "Cannot delete proxy user that has been used. Please disable it instead to preserve audit trail."
           )
         else
-          # Safe to delete - also clean up any IP addresses
-          ReactiveProxy.Accounts.ProxyIpAddress
-          |> Ash.Query.new()
-          |> Ash.Query.do_filter(proxy_user_id: proxy_user_id)
-          |> Ash.bulk_destroy(:destroy, %{},
-            actor: ReactiveProxy.SystemActor.new(),
-            tenant: tenant_id,
-            return_errors?: false
-          )
+          # Safe to delete - also clean up any IP addresses.
+          #
+          # `strategy` and the logged status are both load-bearing: with the
+          # atomic-only default, adding any non-atomic change to
+          # ProxyIpAddress's destroy makes this match no strategy and delete
+          # NOTHING, and without the status check the failure is invisible —
+          # the user is destroyed, their IP rows survive with a dangling
+          # proxy_user_id, and the auth cache reloads them.
+          result =
+            ReactiveProxy.Accounts.ProxyIpAddress
+            |> Ash.Query.new()
+            |> Ash.Query.do_filter(proxy_user_id: proxy_user_id)
+            |> Ash.bulk_destroy(:destroy, %{},
+              actor: ReactiveProxy.SystemActor.new(),
+              tenant: tenant_id,
+              strategy: [:atomic, :atomic_batches, :stream],
+              return_errors?: true
+            )
 
-          changeset
+          case result.status do
+            :success ->
+              changeset
+
+            status ->
+              Logger.error(
+                "Failed to delete IP addresses of proxy user #{proxy_user_id} " <>
+                  "(status #{inspect(status)}, #{result.error_count} errors): " <>
+                  inspect(result.errors)
+              )
+
+              Ash.Changeset.add_error(
+                changeset,
+                "Could not delete this proxy user's IP addresses. Please try again."
+              )
+          end
         end
       end
     end
