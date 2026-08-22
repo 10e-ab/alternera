@@ -242,6 +242,9 @@ if config_env() != :test do
          {"* * * * *", ReactiveProxy.Workers.ScenarioScheduler},
          # Check certificate expiry every 4 hours
          {"0 */4 * * *", ReactiveProxy.Workers.CertificateExpiryChecker},
+         # Warn before an API key expires (30/7-day thresholds). An expired key
+         # fails closed with a bare 401 — see the worker moduledoc.
+         {"0 */4 * * *", ReactiveProxy.Workers.ApiKeyExpiryChecker},
          # Close connection/session rows owned by dead instances every minute
          # (multi-instance orphan cleanup; no-op on a single-instance deploy)
          {"* * * * *", ReactiveProxy.Workers.OrphanSweepWorker},
