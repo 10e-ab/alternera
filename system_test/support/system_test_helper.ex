@@ -10,6 +10,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   require Ash.Query
   alias ReactiveProxy.Accounts
   alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User}
+  alias ReactiveProxy.Partition.Manager, as: PartitionManager
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.Settings, as: ProxySettings
   alias ReactiveProxy.SystemTest.RequestHeaders
@@ -1992,79 +1993,192 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     :ok
   end
 
+  # Every tenant-scoped resource that must be emptied before a tenant row can
+  # be deleted, in deletion order. The tenants FK on each of these tables has
+  # NO on_delete action, so a single leftover row makes `Tenant.destroy` fail
+  # with "would leave records behind". Order matters where the children point
+  # at each other: IP addresses before proxy users, scenario executions before
+  # scenarios, reverse sites before the server certificates they restrict.
+  # Tables whose FK already cascades (tests' candidates, reverse-site
+  # hostnames, memberships, compiled modules, rate-limit rows) are omitted —
+  # Postgres removes those for us.
+  @tenant_child_resources [
+    ReactiveProxy.Proxy.HttpExchange,
+    ReactiveProxy.Testing.Test,
+    ReactiveProxy.Testing.ScenarioExecution,
+    ReactiveProxy.Testing.Scenario,
+    ReactiveProxy.Testing.AuthProfile,
+    ReactiveProxy.Testing.Variable,
+    ReactiveProxy.Testing.Environment,
+    ReactiveProxy.SSL.ProxyClientCertificate,
+    ReactiveProxy.Accounts.ProxyIpAddress,
+    ReactiveProxy.Accounts.ProxyUser,
+    ReactiveProxy.Proxy.ReverseSite,
+    ReactiveProxy.SSL.ServerCertificate,
+    ReactiveProxy.SSL.UpstreamClientCertificate,
+    ReactiveProxy.SSL.UpstreamCaCertificate,
+    ReactiveProxy.SSL.TenantCertificate,
+    ReactiveProxy.Accounts.ApiKey,
+    ReactiveProxy.Search.SavedSearch
+  ]
+
+  # Tenant-scoped tables whose resource has no destroy action at all
+  # (CleanupStats is read/create only), deleted with SQL. Their tenants FK
+  # still blocks the tenant delete, so they cannot simply be skipped.
+  @tenant_child_tables ["cleanup_stats"]
+
+  # How long to wait for the tenant's CA to be provisioned before deleting it.
+  # `GenerateTenantCa` provisions via `Task.start` in an after_action hook, so
+  # a tenant deleted moments after creation (a test that failed early, and its
+  # on_exit) can race it: the sweep finds no certificate row, the task inserts
+  # one, and the tenant delete then fails on the FK. Only young tenants wait —
+  # an older one with no CA has nothing in flight.
+  @tenant_ca_wait_ms 3_000
+  @tenant_ca_poll_ms 100
+  @tenant_ca_race_window_seconds 60
+
   @doc """
   Clean up a specific test tenant and all its associated data.
+
+  Deletes every child row that would block the tenant delete, then the tenant,
+  then the tenant's database partitions (a plain destroy leaves those tables
+  orphaned in the schema). Returns `:ok`, or `{:error, reason}` without raising
+  so a caller sweeping many tenants can continue past a bad one.
   """
   def cleanup_test_tenant(tenant) do
     tenant_id = tenant.id
 
     Logger.info("Cleaning up test tenant #{tenant_id}")
 
-    # Delete HTTP exchanges
-    %Ash.BulkResult{} =
-      HttpExchange
+    await_tenant_ca(tenant)
+
+    Enum.each(@tenant_child_resources, &destroy_tenant_rows(&1, tenant_id))
+    Enum.each(@tenant_child_tables, &delete_tenant_table_rows(&1, tenant_id))
+
+    case Tenant.destroy(tenant, authorize?: false) do
+      :ok ->
+        # Only after the row is gone: dropping the partitions of a tenant that
+        # still exists would leave it unable to record anything.
+        drop_tenant_partitions(tenant_id)
+        Logger.info("Cleaned up test tenant #{tenant_id}")
+        :ok
+
+      {:error, error} ->
+        Logger.error("Failed to delete test tenant #{tenant_id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp destroy_tenant_rows(resource, tenant_id) do
+    result =
+      resource
       |> Ash.Query.filter(tenant_id == ^tenant_id)
       |> Ash.bulk_destroy(:destroy, %{},
         authorize?: false,
         tenant: tenant_id,
-        return_errors?: false
+        # Most of these destroy actions carry non-atomic changes (hooks,
+        # validations). Without the stream fallback Ash matches no strategy,
+        # returns an error, and deletes NOTHING — which is what the old
+        # `return_errors?: false` version was hiding.
+        strategy: [:atomic, :atomic_batches, :stream],
+        return_errors?: true,
+        stop_on_error?: false
       )
 
-    # Delete tests (mocks/spies/probes)
-    %Ash.BulkResult{} =
-      ReactiveProxy.Testing.Test
-      |> Ash.Query.filter(tenant_id == ^tenant_id)
-      |> Ash.bulk_destroy(:destroy, %{},
-        authorize?: false,
-        tenant: tenant_id,
-        return_errors?: false
+    case result.status do
+      :success ->
+        :ok
+
+      status ->
+        # Never silent: a swallowed failure here resurfaces as an opaque FK
+        # error on the tenant delete with nothing naming the cause.
+        Logger.error(
+          "[SystemTest] Cleanup of #{inspect(resource)} for tenant #{tenant_id} " <>
+            "finished with status #{inspect(status)} " <>
+            "(#{result.error_count} errors): #{inspect(result.errors)}"
+        )
+    end
+
+    :ok
+  rescue
+    e ->
+      Logger.error(
+        "[SystemTest] Cleanup of #{inspect(resource)} for tenant #{tenant_id} crashed: " <>
+          Exception.message(e)
       )
 
-    # Delete proxy IP addresses
-    %Ash.BulkResult{} =
-      ProxyIpAddress
-      |> Ash.Query.filter(tenant_id == ^tenant_id)
-      |> Ash.bulk_destroy(:destroy, %{},
-        authorize?: false,
-        tenant: tenant_id,
-        return_errors?: false
-      )
+      :ok
+  end
 
-    # Delete proxy users
-    %Ash.BulkResult{} =
-      ProxyUser
-      |> Ash.Query.filter(tenant_id == ^tenant_id)
-      |> Ash.bulk_destroy(:destroy, %{},
-        authorize?: false,
-        tenant: tenant_id,
-        return_errors?: false
-      )
+  defp delete_tenant_table_rows(table, tenant_id) do
+    case ReactiveProxy.Repo.query(~s(DELETE FROM "#{table}" WHERE tenant_id = $1), [
+           Ecto.UUID.dump!(tenant_id)
+         ]) do
+      {:ok, _result} ->
+        :ok
 
-    # Delete settings
-    %Ash.BulkResult{} =
-      ProxySettings
-      |> Ash.Query.filter(tenant_id == ^tenant_id)
-      |> Ash.bulk_destroy(:destroy, %{},
-        authorize?: false,
-        tenant: tenant_id,
-        return_errors?: false
-      )
+      {:error, reason} ->
+        Logger.error(
+          "[SystemTest] Cleanup of #{table} for tenant #{tenant_id} failed: #{inspect(reason)}"
+        )
 
-    # Delete the tenant's CA certificates (auto-provisioned on create;
-    # the FK restricts tenant deletion while any remain)
-    %Ash.BulkResult{} =
-      ReactiveProxy.SSL.TenantCertificate
-      |> Ash.Query.filter(tenant_id == ^tenant_id)
-      |> Ash.bulk_destroy(:destroy, %{},
-        authorize?: false,
-        tenant: tenant_id,
-        return_errors?: false
-      )
+        :ok
+    end
+  end
 
-    # Delete tenant itself
-    :ok = Tenant.destroy(tenant, authorize?: false)
+  defp await_tenant_ca(tenant) do
+    if tenant_young?(tenant) do
+      wait_for_tenant_ca(tenant.id, System.monotonic_time(:millisecond) + @tenant_ca_wait_ms)
+    else
+      :ok
+    end
+  end
 
-    Logger.info("Cleaned up test tenant #{tenant_id}")
+  defp tenant_young?(%{inserted_at: inserted_at}) when not is_nil(inserted_at) do
+    DateTime.diff(DateTime.utc_now(), DateTime.from_naive!(inserted_at, "Etc/UTC")) <
+      @tenant_ca_race_window_seconds
+  rescue
+    _ -> false
+  end
+
+  defp tenant_young?(_tenant), do: false
+
+  defp wait_for_tenant_ca(tenant_id, deadline) do
+    if tenant_ca_exists?(tenant_id) do
+      :ok
+    else
+      if System.monotonic_time(:millisecond) < deadline do
+        Process.sleep(@tenant_ca_poll_ms)
+        wait_for_tenant_ca(tenant_id, deadline)
+      else
+        Logger.debug("[SystemTest] No CA appeared for young tenant #{tenant_id} — proceeding")
+        :ok
+      end
+    end
+  end
+
+  defp tenant_ca_exists?(tenant_id) do
+    ReactiveProxy.SSL.TenantCertificate
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> Ash.Query.limit(1)
+    |> Ash.read!(authorize?: false, tenant: tenant_id)
+    |> Enum.any?()
+  rescue
+    _ -> false
+  end
+
+  defp drop_tenant_partitions(tenant_id) do
+    case PartitionManager.drop_tenant_partitions(tenant_id) do
+      :ok ->
+        :ok
+
+      {:error, failures} ->
+        Logger.error(
+          "[SystemTest] Failed to drop partitions for tenant #{tenant_id}: #{inspect(failures)}"
+        )
+
+        :ok
+    end
   end
 
   @doc """

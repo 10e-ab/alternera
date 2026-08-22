@@ -85,6 +85,54 @@ defmodule ReactiveProxy.Partition.Manager do
   end
 
   @doc """
+  Drops a tenant's LIST partition, and with it every time partition and the
+  DEFAULT sub-partition underneath — PostgreSQL drops a partitioned table's
+  own partitions along with it.
+
+  The inverse of `create_tenant_partition/2`, for when a tenant is deleted
+  outright: a plain tenant destroy only removes the row, leaving these tables
+  orphaned in the schema. Idempotent, and irreversible — every row the tenant
+  ever recorded in that table goes with it.
+
+  ## Examples
+
+      iex> Manager.drop_tenant_partition(:http_exchanges, "88db662f-...")
+      :ok
+  """
+  @spec drop_tenant_partition(Naming.table_type(), String.t()) :: :ok | {:error, term()}
+  def drop_tenant_partition(table_type, tenant_id)
+      when is_atom(table_type) and is_binary(tenant_id) do
+    partition_name = Naming.tenant_partition_name(table_type, tenant_id)
+
+    case Repo.query(~s(DROP TABLE IF EXISTS "#{partition_name}")) do
+      {:ok, _result} ->
+        Logger.debug("Dropped tenant partition: #{partition_name}")
+        :ok
+
+      {:error, reason} = error ->
+        Logger.error("Failed to drop tenant partition #{partition_name}: #{inspect(reason)}")
+        error
+    end
+  end
+
+  @doc """
+  Drops the tenant's LIST partition in EVERY partitioned table type.
+
+  Returns `:ok` when all drops succeeded, `{:error, failures}` otherwise —
+  each table type is attempted regardless of earlier failures.
+  """
+  @spec drop_tenant_partitions(String.t()) :: :ok | {:error, [{Naming.table_type(), term()}]}
+  def drop_tenant_partitions(tenant_id) when is_binary(tenant_id) do
+    failures =
+      for table_type <- Naming.table_types(),
+          parent_table_exists?(table_type),
+          {:error, reason} <- [drop_tenant_partition(table_type, tenant_id)],
+          do: {table_type, reason}
+
+    if failures == [], do: :ok, else: {:error, failures}
+  end
+
+  @doc """
   Creates a DEFAULT sub-partition within a tenant's RANGE-partitioned table.
 
   This acts as a safety net - if a week partition is missing, rows land here
