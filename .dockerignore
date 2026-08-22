@@ -36,6 +36,7 @@
 # the DB, encrypted)
 /system_test/reports/
 /load_test/reports/
+/conformance/reports/
 .system_test_api_key
 .load_test_api_key
 

@@ -1,7 +1,8 @@
 defmodule ReactiveProxy.Observatory.TestWorker do
   @moduledoc """
-  Oban worker that waits for target health, then runs system or load tests
-  from the runner bundle and stores results.
+  Oban worker that waits for target health, then runs system tests, load
+  tests, or a protocol-conformance suite (`ReactiveProxy.Conformance`) from
+  the runner bundle and stores results.
 
   The run's Target (027) supplies hosts, credentials, and tenants; the
   runner bundle (`Observatory.runner_root/0`) supplies the suites. Scheduling
@@ -24,8 +25,10 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     queue: :observatory,
     max_attempts: 1
 
+  require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Conformance
   alias ReactiveProxy.Observatory
   alias ReactiveProxy.Observatory.LiveOutput
   alias ReactiveProxy.Observatory.LocalTargetSeeder
@@ -67,6 +70,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       case test_type do
         :system -> run_system_tests(run_id, args, target)
         :load -> run_load_tests(run_id, args, target)
+        :conformance -> run_conformance_tests(run_id, args, target)
       end
     else
       {:error, reason} ->
@@ -76,6 +80,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   defp parse_test_type(_run_id, "system"), do: {:ok, :system}
   defp parse_test_type(_run_id, "load"), do: {:ok, :load}
+  defp parse_test_type(_run_id, "conformance"), do: {:ok, :conformance}
 
   defp parse_test_type(run_id, other) do
     Logger.error("Observatory TestWorker: unknown test type #{inspect(other)} for run #{run_id}")
@@ -272,6 +277,17 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   def health_failure_message({:unhealthy, status}),
     do: "Target health check returned HTTP #{status}"
 
+  def health_failure_message(:conformance_requires_local_target),
+    do:
+      "Conformance suites run only against the local target: the proxy must dial the " <>
+        "suite's in-process upstream back on 127.0.0.1"
+
+  def health_failure_message(:conformance_runner_not_available),
+    do: "Conformance runner (conformance/run_conformance.sh) not present in the runner bundle"
+
+  def health_failure_message({:unknown_conformance_suite, suite}),
+    do: "Unknown conformance suite #{inspect(suite)}"
+
   def health_failure_message({:missing_api_key, detail}),
     do: "API key unavailable: #{inspect(detail)}"
 
@@ -353,9 +369,12 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   defp resolved_auth_mode(%Target{}), do: "basic"
 
   defp required_api_key(%Target{} = target, test_type) do
+    # Conformance suites create their fixtures (reverse site, certificate)
+    # in the SYSTEM test tenant with the system key — no third credential.
     {result, which} =
       case test_type do
         :system -> {Target.get_decrypted_system_api_key(target), :system}
+        :conformance -> {Target.get_decrypted_system_api_key(target), :system}
         :load -> {Target.get_decrypted_load_api_key(target), :load}
       end
 
@@ -374,6 +393,9 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   end
 
   defp tenant_env(%Target{system_tenant_id: id}, :system) when is_binary(id),
+    do: [{"TEST_TENANT_ID", id}]
+
+  defp tenant_env(%Target{system_tenant_id: id}, :conformance) when is_binary(id),
     do: [{"TEST_TENANT_ID", id}]
 
   defp tenant_env(%Target{load_tenant_id: id}, :load) when is_binary(id),
@@ -703,6 +725,354 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         end
       end
     end)
+  end
+
+  # ── Conformance suite execution (ReactiveProxy.Conformance) ──────────
+
+  defp run_conformance_tests(run_id, args, target) do
+    actor = ReactiveProxy.SystemActor.new()
+    project_root = Observatory.runner_root()
+    suite = Map.get(args, "suite") || Conformance.default_suite_id()
+
+    Logger.info("Observatory TestWorker: starting conformance suite #{suite} for run #{run_id}")
+
+    log_ash_error(TestRun.start(run_id, %{}, actor: actor), "start run #{run_id}")
+    LiveOutput.start_run(run_id)
+    broadcast_run_started(run_id)
+
+    try do
+      do_run_conformance_tests(run_id, suite, args, project_root, actor, target)
+    rescue
+      e ->
+        stacktrace = __STACKTRACE__
+
+        Logger.error(
+          "Observatory: conformance suite #{suite} crashed for run #{run_id}: " <>
+            "#{Exception.message(e)}\n#{Exception.format_stacktrace(stacktrace)}"
+        )
+
+        log_ash_error(
+          TestRun.complete(
+            run_id,
+            %{
+              status: :error,
+              finished_at: DateTime.utc_now(),
+              raw_output:
+                "Crashed: #{Exception.message(e)}\n#{Exception.format_stacktrace(stacktrace)}",
+              failure_summary: "Run crashed: #{String.slice(Exception.message(e), 0, 80)}"
+            },
+            actor: actor
+          ),
+          "mark crashed conformance run #{run_id} as error"
+        )
+
+        broadcast_run_completed(run_id)
+        :ok
+    end
+  end
+
+  defp do_run_conformance_tests(run_id, suite, args, project_root, actor, target) do
+    # Subtract 2 seconds to account for potential filesystem/VM clock drift
+    run_started_at = System.os_time(:second) - 2
+
+    # Each precondition raises with the SAME message the pre-run triage would
+    # use, so the run history reads consistently. Rescued by
+    # run_conformance_tests/3, which marks the run :error.
+    unless Conformance.valid_suite?(suite),
+      do: raise(health_failure_message({:unknown_conformance_suite, suite}))
+
+    unless Conformance.runner_available?(project_root),
+      do: raise(health_failure_message(:conformance_runner_not_available))
+
+    unless target.is_local,
+      do: raise(health_failure_message(:conformance_requires_local_target))
+
+    env =
+      case build_runner_env(target, :conformance) do
+        {:ok, env} ->
+          env
+
+        {:error, reason} ->
+          raise "Cannot build runner environment: #{health_failure_message(reason)}"
+      end
+
+    {output, exit_code} =
+      run_command_streaming(
+        run_id,
+        Path.join(project_root, "conformance/run_conformance.sh"),
+        args: [suite],
+        cd: project_root,
+        env: env ++ conformance_env(args) ++ [{"CONFORMANCE_RUN_ID", to_string(run_id)}]
+      )
+
+    run = Ash.get!(TestRun, run_id, actor: actor)
+
+    complete_params =
+      case read_conformance_report(project_root, suite, run_started_at) do
+        {:ok, report} ->
+          processed = process_conformance_report(run, report, actor)
+
+          %{
+            status: processed.status,
+            total_tests: processed.counts.total,
+            passed_count: processed.counts.passed,
+            failed_count: processed.counts.failed,
+            skipped_count: processed.counts.skipped,
+            failure_summary: processed.failure_summary,
+            config: Map.put(run.config || %{}, "diff", processed.diff)
+          }
+
+        :error ->
+          Logger.error(
+            "Observatory: conformance suite #{suite} produced no report for run #{run_id} " <>
+              "(exit #{exit_code})"
+          )
+
+          %{
+            status: :error,
+            total_tests: 0,
+            passed_count: 0,
+            failed_count: 0,
+            skipped_count: 0,
+            failure_summary: "No conformance report produced (exit #{exit_code})"
+          }
+      end
+
+    complete_params =
+      Map.merge(complete_params, %{
+        finished_at: DateTime.utc_now(),
+        raw_output: String.slice(output, 0, 500_000)
+      })
+
+    log_ash_error(
+      TestRun.complete(run_id, complete_params, actor: actor),
+      "complete conformance run #{run_id}"
+    )
+
+    broadcast_run_completed(run_id)
+    :ok
+  end
+
+  # Optional per-run knobs travelling in the job args (PullWorker keeps
+  # "sections" from the trigger).
+  defp conformance_env(args) do
+    sections =
+      case Map.get(args, "sections") do
+        list when is_list(list) -> Enum.join(list, " ")
+        s when is_binary(s) -> s
+        _ -> ""
+      end
+
+    if sections == "", do: [], else: [{"H2SPEC_SECTIONS", sections}]
+  end
+
+  defp read_conformance_report(project_root, suite, run_started_at) do
+    reports_dir = Conformance.reports_dir(project_root)
+    regex = Conformance.report_file_regex(suite)
+
+    with {:ok, files} <- File.ls(reports_dir),
+         [latest | _] <-
+           files
+           |> Enum.filter(fn name ->
+             Regex.match?(regex, name) and
+               case File.stat(Path.join(reports_dir, name), time: :posix) do
+                 {:ok, %{mtime: mtime}} -> mtime >= run_started_at
+                 _ -> false
+               end
+           end)
+           |> Enum.sort(:desc) do
+      path = Path.join(reports_dir, latest)
+
+      with {:ok, content} <- File.read(path),
+           {:ok, json} <- Jason.decode(content) do
+        {:ok, json}
+      else
+        error ->
+          Logger.error(
+            "Observatory: failed to read conformance report #{path}: #{inspect(error)}"
+          )
+
+          :error
+      end
+    else
+      [] -> :error
+      {:error, _} -> :error
+    end
+  end
+
+  @doc """
+  Stores a conformance report's cases as `TestResult` rows for `run` and
+  derives the run outcome: `%{status, counts, failure_summary, diff}`.
+
+    * `status` — `:error` when the suite could not run (`report["status"]
+      == "error"`), `:passed` when no case failed, else `:failed`. A
+      conformance run is a dashboard, not a gate: `:failed` here means
+      "has red cases", and the interesting signal is `diff`.
+    * `diff` — movement of the failing set against the previous completed
+      run of the same suite and target (`%{"previous_run_id",
+      "previous_failed_count", "new_failures" => [ids], "fixed" => [ids]}`),
+      or nil when there is no previous run.
+
+  Public so the report → rows → diff path is unit-testable without the
+  runner script.
+  """
+  def process_conformance_report(%TestRun{} = run, report, actor) do
+    cases = report["cases"] || []
+    create_conformance_results(run.id, cases, actor)
+
+    counts = conformance_counts(report, cases)
+
+    if report["status"] == "error" do
+      %{
+        status: :error,
+        counts: counts,
+        failure_summary: report["error"] || "Conformance suite could not run",
+        diff: nil
+      }
+    else
+      failed_ids = cases |> Enum.filter(&(&1["status"] == "fail")) |> MapSet.new(& &1["id"])
+      diff = conformance_diff(run, failed_ids, actor)
+
+      if counts.failed == 0 do
+        %{status: :passed, counts: counts, failure_summary: nil, diff: diff}
+      else
+        %{
+          status: :failed,
+          counts: counts,
+          failure_summary: "#{counts.failed} failing case(s)" <> diff_suffix(diff),
+          diff: diff
+        }
+      end
+    end
+  end
+
+  defp conformance_counts(report, cases) do
+    count = fn status -> Enum.count(cases, &(&1["status"] == status)) end
+
+    %{
+      total: report["total"] || length(cases),
+      passed: report["passed"] || count.("pass"),
+      failed: report["failed"] || count.("fail"),
+      skipped: report["skipped"] || count.("skip")
+    }
+  end
+
+  defp diff_suffix(nil), do: ""
+
+  defp diff_suffix(%{"new_failures" => new, "fixed" => fixed}) do
+    parts =
+      [
+        if(new != [], do: "+#{length(new)} new"),
+        if(fixed != [], do: "−#{length(fixed)} fixed")
+      ]
+      |> Enum.reject(&is_nil/1)
+
+    if parts == [], do: " (unchanged)", else: " (#{Enum.join(parts, ", ")})"
+  end
+
+  defp create_conformance_results(run_id, cases, actor) do
+    Enum.each(cases, fn c ->
+      attrs = %{
+        test_run_id: run_id,
+        test_file: c["id"],
+        test_name: c["title"],
+        status: conformance_case_status(c["status"]),
+        error_message: c["detail"]
+      }
+
+      attrs =
+        case c["duration_ms"] do
+          ms when is_integer(ms) -> Map.put(attrs, :duration_us, ms * 1000)
+          ms when is_float(ms) -> Map.put(attrs, :duration_us, round(ms * 1000))
+          _ -> attrs
+        end
+
+      case TestResult.create(attrs, actor: actor) do
+        {:ok, _} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to create conformance result #{c["id"]} for run #{run_id}: #{inspect(error)}"
+          )
+      end
+    end)
+  end
+
+  defp conformance_case_status("pass"), do: :pass
+  defp conformance_case_status("fail"), do: :fail
+  defp conformance_case_status("skip"), do: :skip
+  defp conformance_case_status(_), do: :error
+
+  # Previous completed run of the same suite against the same target (by
+  # snapshot NAME, so history survives target edits), excluding this run.
+  defp conformance_diff(%TestRun{} = run, failed_ids, actor) do
+    case previous_conformance_run(run, actor) do
+      nil -> nil
+      previous -> build_conformance_diff(previous, failed_ids, actor)
+    end
+  end
+
+  defp previous_conformance_run(%TestRun{} = run, actor) do
+    run_id = run.id
+    suite = run.protocol
+    target_name = get_in(run.config || %{}, ["target_snapshot", "name"])
+
+    query =
+      TestRun
+      |> Ash.Query.filter(
+        type == :conformance and protocol == ^suite and status in [:passed, :failed] and
+          id != ^run_id
+      )
+      |> Ash.Query.sort(finished_at: :desc)
+      |> Ash.Query.limit(1)
+
+    query =
+      if is_binary(target_name) do
+        Ash.Query.filter(
+          query,
+          fragment("(config->'target_snapshot'->>'name') = ?", ^target_name)
+        )
+      else
+        query
+      end
+
+    case Ash.read(query, actor: actor) do
+      {:ok, [previous]} ->
+        previous
+
+      {:ok, []} ->
+        nil
+
+      {:error, error} ->
+        Logger.error(
+          "Observatory: failed to find previous conformance run for #{run_id}: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  defp build_conformance_diff(previous, failed_ids, actor) do
+    case TestResult.failures_by_run(previous.id, actor: actor) do
+      {:ok, failures} ->
+        previous_failed = MapSet.new(failures, & &1.test_file)
+
+        %{
+          "previous_run_id" => previous.id,
+          "previous_failed_count" => MapSet.size(previous_failed),
+          "new_failures" => failed_ids |> MapSet.difference(previous_failed) |> Enum.sort(),
+          "fixed" => previous_failed |> MapSet.difference(failed_ids) |> Enum.sort()
+        }
+
+      {:error, error} ->
+        Logger.error(
+          "Observatory: failed to load previous conformance results for run " <>
+            "#{previous.id}: #{inspect(error)}"
+        )
+
+        nil
+    end
   end
 
   # Load test execution (US-012)

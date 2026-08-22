@@ -79,6 +79,10 @@ load_test/reports/*
 system_test/reports/*
 !system_test/reports/.gitkeep
 
+# Conformance suite reports
+conformance/reports/*
+!conformance/reports/.gitkeep
+
 # Download test API key (created once, reused)
 .download_test_api_key
 

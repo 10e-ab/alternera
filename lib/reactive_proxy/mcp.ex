@@ -705,6 +705,17 @@ defmodule ReactiveProxy.Mcp do
       description "Run system tests: all, failed, or specific files. Returns run_id to poll."
     end
 
+    # Observatory tools - Conformance Suites
+    tool :list_conformance_suites,
+         ReactiveProxy.Mcp.ObservatoryTools,
+         :list_conformance_suites do
+      description "List protocol-conformance suites (h2spec, …) the Observatory can run."
+    end
+
+    tool :run_conformance_tests, ReactiveProxy.Mcp.ObservatoryTools, :run_conformance_tests do
+      description "Run a protocol-conformance suite (default h2spec) against the local target; results are per-case with a diff vs the previous run."
+    end
+
     # Observatory tools - Load Tests
     tool :list_load_test_options,
          ReactiveProxy.Mcp.ObservatoryTools,

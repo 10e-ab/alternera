@@ -612,6 +612,11 @@ runbooks (prerequisites, remote-server env vars, scenarios, reports), use the
 `system-load-testing` skill, or run `./system_test/run_system_test.sh --help` and
 `./load_test/run_load_test.sh --help`.
 
+Protocol-conformance suites (`conformance/`, h2spec today) are a THIRD Observatory run
+type, not system tests: `./conformance/run_conformance.sh h2spec` or the Observatory
+Conformance tab; per-case results + run-to-run diff, never a gate. See
+`docs/CONFORMANCE_TESTING.md`.
+
 <!-- phoenix:elixir-start -->
 ## phoenix:elixir usage
 ## Elixir guidelines

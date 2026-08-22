@@ -25,8 +25,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     TestWorker
   }
 
+  alias __MODULE__.ConformanceComponents
   alias __MODULE__.ExchangeLink
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
+
+  import ReactiveProxyWeb.ObservatoryLive.ConformanceComponents,
+    only: [conformance_diff_block: 1, conformance_case_table: 1]
+
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @pubsub_topic "observatory:runs"
@@ -81,7 +86,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # (pre-027 rows). Not a plausible target name.
   @no_target_sentinel "__none__"
 
-  @valid_tabs ~w(system load config)
+  @valid_tabs ~w(system load conformance config)
   @valid_filter_statuses ~w(passed failed error running pending)
 
   # Target/schedule configuration events are admin-only (027 option B).
@@ -154,6 +159,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          selected_system_test_files: MapSet.new(),
          last_failed_files: [],
          show_system_selector: false,
+         # Conformance suites (local target only — no target picker)
+         conformance_running?: false,
+         conformance_suites: ReactiveProxy.Conformance.suites(),
+         selected_conformance_suite: ReactiveProxy.Conformance.default_suite_id(),
+         show_conformance_selector: false,
+         conformance_trend_empty?: true,
+         conformance_runner_available?: ReactiveProxy.Conformance.runner_available?(),
          # Trends
          time_range: "60",
          protocols: ["http"],
@@ -631,6 +643,49 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {:noreply, assign(socket, show_system_selector: false)}
   end
 
+  # Conformance suites
+
+  def handle_event("toggle_conformance_selector", _, socket) do
+    {:noreply,
+     assign(socket, show_conformance_selector: !socket.assigns.show_conformance_selector)}
+  end
+
+  def handle_event("close_conformance_selector", _, socket) do
+    {:noreply, assign(socket, show_conformance_selector: false)}
+  end
+
+  def handle_event("select_conformance_suite", %{"suite" => suite}, socket) do
+    if ReactiveProxy.Conformance.valid_suite?(suite) do
+      {:noreply, assign(socket, selected_conformance_suite: suite)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("trigger_conformance", _, socket) do
+    cond do
+      not socket.assigns.runner_available? or not socket.assigns.conformance_runner_available? ->
+        {:noreply,
+         put_flash(socket, :error, "Conformance runner is not available on this deployment")}
+
+      TestRun.has_active_run?(:conformance) ->
+        {:noreply, put_flash(socket, :error, "A conformance suite is already running")}
+
+      true ->
+        config = %{"suite" => socket.assigns.selected_conformance_suite}
+
+        case enqueue_pull_worker(socket, "conformance", config) do
+          {:ok, _job} ->
+            {:noreply,
+             assign(socket, conformance_running?: true, show_conformance_selector: false)}
+
+          {:error, reason} ->
+            Logger.error("Observatory: failed to enqueue conformance suite: #{inspect(reason)}")
+            {:noreply, put_flash(socket, :error, "Failed to start conformance suite")}
+        end
+    end
+  end
+
   def handle_event("toggle_load_selector", _, socket) do
     {:noreply, assign(socket, show_load_selector: !socket.assigns.show_load_selector)}
   end
@@ -740,7 +795,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   @palette_events ~w[switch_tab toggle_trends toggle_filters toggle_load_selector
-                     toggle_system_selector clear_filters change_time_range]
+                     toggle_system_selector toggle_conformance_selector clear_filters
+                     change_time_range]
 
   def handle_event("chart_zoomed", %{"from" => from_str, "to" => to_str}, socket) do
     with {:ok, from, _} <- DateTime.from_iso8601(from_str),
@@ -1212,6 +1268,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp trigger_target_id(%{assigns: %{admin?: true}} = socket, "load"),
     do: socket.assigns.selected_load_target_id
 
+  # Conformance suites always run against the local target.
+  defp trigger_target_id(_socket, "conformance"), do: nil
+
   defp trigger_target_id(_socket, _test_type), do: nil
 
   # Run attribution — persisted into the run's config by PullWorker.
@@ -1375,6 +1434,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "payloads" => ["small"],
       "warmup" => "1",
       "multiplier" => "1",
+      "suite" => ReactiveProxy.Conformance.default_suite_id(),
       "enabled" => "true"
     }
   end
@@ -1391,12 +1451,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "payloads" => Map.get(options, "payloads") || ["small"],
       "warmup" => to_string(Map.get(options, "warmup") || "1"),
       "multiplier" => to_string(Map.get(options, "multiplier") || "1"),
+      "suite" => Map.get(options, "suite") || ReactiveProxy.Conformance.default_suite_id(),
       "enabled" => to_string(schedule.enabled)
     }
   end
 
   defp schedule_attrs_from_params(params) do
-    test_type = validated_param(params["test_type"], ~w(system load), "system")
+    test_type = validated_param(params["test_type"], ~w(system load conformance), "system")
 
     with {:ok, options} <- schedule_options_from_params(test_type, params) do
       {:ok,
@@ -1413,6 +1474,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   # System schedules run the full suite in v1 — no per-run options yet.
   defp schedule_options_from_params("system", _params), do: {:ok, %{}}
+
+  defp schedule_options_from_params("conformance", params) do
+    suite = params["suite"]
+
+    if ReactiveProxy.Conformance.valid_suite?(suite) do
+      {:ok, %{"suite" => suite}}
+    else
+      {:error, "Select a conformance suite"}
+    end
+  end
 
   defp schedule_options_from_params("load", params) do
     protocols = params["protocols"] |> List.wrap() |> Enum.filter(&(&1 in @load_test_protocols))
@@ -1537,6 +1608,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
      |> assign(
        system_running?: TestRun.has_active_run?(:system, actor),
        load_running?: TestRun.has_active_run?(:load, actor),
+       conformance_running?: TestRun.has_active_run?(:conformance, actor),
        system_test_files: list_system_test_files(),
        load_test_tenant_id: Map.get(tenant_ids, "Load Test"),
        system_test_tenant_id: Map.get(tenant_ids, "System Test"),
@@ -1559,7 +1631,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       socket
       |> assign(
         system_running?: TestRun.has_active_run?(:system, actor),
-        load_running?: TestRun.has_active_run?(:load, actor)
+        load_running?: TestRun.has_active_run?(:load, actor),
+        conformance_running?: TestRun.has_active_run?(:conformance, actor)
       )
 
     # Live insert new run at top if on page 1 and it passes filters.
@@ -1690,7 +1763,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       socket
       |> assign(
         system_running?: TestRun.has_active_run?(:system, actor),
-        load_running?: TestRun.has_active_run?(:load, actor)
+        load_running?: TestRun.has_active_run?(:load, actor),
+        conformance_running?: TestRun.has_active_run?(:conformance, actor)
       )
       |> maybe_unsubscribe_live_output(run_id)
 
@@ -1758,6 +1832,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           >
             <:tab id="load" label="Load Tests" />
             <:tab id="system" label="System Tests" />
+            <:tab id="conformance" label="Conformance" />
             <:tab :if={@admin?} id="config" label="Configuration" />
           </.reactive_tabs>
         </div>
@@ -1779,6 +1854,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           load_test_protocols={@load_test_protocols}
           valid_payloads={@valid_payloads}
           warmup_options={@warmup_options}
+          conformance_suites={@conformance_suites}
         />
 
         <%!-- Performance Trends (collapsible) --%>
@@ -1805,6 +1881,29 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 <% else %>
                   <div
                     id="system-chart"
+                    phx-hook="ObservatoryChart"
+                    phx-update="ignore"
+                    style="min-height: 250px;"
+                  >
+                  </div>
+                <% end %>
+              </div>
+            <% end %>
+
+            <%!-- Conformance Chart --%>
+            <%= if @active_tab == "conformance" do %>
+              <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                <h2 class="text-lg font-medium mb-4">Conformance Cases</h2>
+                <%= if @conformance_trend_empty? do %>
+                  <div
+                    class="flex items-center justify-center text-gray-400 text-sm"
+                    style="min-height: 250px;"
+                  >
+                    No conformance data available for the selected time range.
+                  </div>
+                <% else %>
+                  <div
+                    id="conformance-chart"
                     phx-hook="ObservatoryChart"
                     phx-update="ignore"
                     style="min-height: 250px;"
@@ -2250,6 +2349,91 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 </div>
               <% end %>
             </div>
+            <div
+              :if={@active_tab == "conformance"}
+              class="relative"
+              data-palette-section="Actions"
+            >
+              <button
+                type="button"
+                id="run-conformance-button"
+                phx-click="toggle_conformance_selector"
+                class={[
+                  "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 flex items-center",
+                  if(@conformance_running?,
+                    do:
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+                    else: "bg-purple-600 text-white hover:bg-purple-700"
+                  )
+                ]}
+                disabled={@conformance_running?}
+              >
+                <.icon name="hero-play" class="w-4 h-4 mr-1" />
+                {if @conformance_running?, do: "Conformance Running...", else: "Run Conformance"}
+                <.icon name="hero-chevron-down" class="w-3 h-3 ml-1" />
+              </button>
+              <%= if @show_conformance_selector do %>
+                <div
+                  id="conformance-selector"
+                  class="absolute right-0 top-full mt-1 z-50 bg-white dark:bg-[#18181B] border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg"
+                  phx-click-away="close_conformance_selector"
+                >
+                  <div class="min-w-[300px] p-3">
+                    <.runner_unavailable_banner :if={not @runner_available?} />
+                    <div
+                      :if={@runner_available? and not @conformance_runner_available?}
+                      class="mb-2 rounded-md bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-300"
+                    >
+                      The conformance runner is not bundled with this deployment.
+                    </div>
+                    <div class="space-y-1">
+                      <button
+                        :for={suite <- @conformance_suites}
+                        type="button"
+                        id={"conformance-suite-#{suite.id}"}
+                        phx-click="select_conformance_suite"
+                        phx-value-suite={suite.id}
+                        class={[
+                          "w-full text-left px-2 py-1.5 rounded-md border text-sm",
+                          if(@selected_conformance_suite == suite.id,
+                            do:
+                              "border-purple-500 bg-purple-50 dark:bg-purple-900/20 text-purple-900 dark:text-purple-200",
+                            else:
+                              "border-gray-200 dark:border-gray-700 text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+                          )
+                        ]}
+                      >
+                        <div class="font-medium">{suite.name}</div>
+                        <div class="text-xs text-gray-500 dark:text-gray-400">
+                          {suite.description}
+                        </div>
+                      </button>
+                    </div>
+                    <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                      Runs against the local target (reverse TLS listener)
+                    </p>
+                    <div class="mt-3 pt-2 border-t border-gray-200 dark:border-gray-700">
+                      <button
+                        type="button"
+                        id="trigger-conformance-button"
+                        phx-click="trigger_conformance"
+                        disabled={not @runner_available? or not @conformance_runner_available?}
+                        class={[
+                          "w-full h-[32px] px-3 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 flex items-center justify-center",
+                          if(@runner_available? and @conformance_runner_available?,
+                            do: "bg-purple-600 text-white hover:bg-purple-700",
+                            else:
+                              "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                          )
+                        ]}
+                      >
+                        <.icon name="hero-play" class="w-4 h-4 mr-1" /> Run
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              <% end %>
+            </div>
             <div :if={@active_tab == "load"} class="relative" data-palette-section="Actions">
               <button
                 type="button"
@@ -2413,8 +2597,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             row_id={fn run -> run.id end}
             row_label={
               fn run ->
-                type = if run.protocol, do: run.protocol, else: "System"
-                "#{type} run #{String.slice(to_string(run.id), 0, 8)}"
+                id8 = String.slice(to_string(run.id), 0, 8)
+
+                cond do
+                  run.type == :conformance -> "#{run.protocol} conformance run #{id8}"
+                  run.protocol -> "#{run.protocol} run #{id8}"
+                  true -> "System run #{id8}"
+                end
               end
             }
             empty_message="No test runs found"
@@ -2424,7 +2613,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           >
             <:col
               :let={run}
-              label={if(@active_tab == "load", do: "Protocol", else: "Run")}
+              label={
+                case @active_tab do
+                  "load" -> "Protocol"
+                  "conformance" -> "Suite"
+                  _ -> "Run"
+                end
+              }
               class="w-64"
             >
               <div class="flex items-center gap-2" data-no-expand>
@@ -2441,7 +2636,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                     <span class="text-xs text-gray-400">({run.payload})</span>
                   <% end %>
                 <% else %>
-                  <span class="font-medium">System</span>
+                  <%= if @active_tab == "conformance" do %>
+                    <span class="font-medium">{run.protocol || "—"}</span>
+                  <% else %>
+                    <span class="font-medium">System</span>
+                  <% end %>
                 <% end %>
                 <% schedule_name = run_schedule_name(run) %>
                 <span
@@ -2583,6 +2782,32 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                     {if all_ok, do: "✓", else: "✗"}
                     {passed}/{executed}
                   </span>
+                <% run.type == :conformance && run.total_tests && run.total_tests > 0 -> %>
+                  <% passed = run.passed_count || 0
+                  failed = run.failed_count || 0
+                  executed = passed + failed
+                  diff = conformance_diff(run) %>
+                  <span class={
+                    if failed == 0,
+                      do: "text-sky-700 dark:text-sky-300 font-medium",
+                      else: "text-amber-700 dark:text-amber-400 font-medium"
+                  }>
+                    {if failed == 0, do: "✓", else: "✗"}
+                    {passed}/{executed}
+                  </span>
+                  <%= if diff do %>
+                    <span class="text-xs ml-1 space-x-1">
+                      <span :if={diff.new > 0} class="text-red-600 dark:text-red-400">
+                        +{diff.new} new
+                      </span>
+                      <span :if={diff.fixed > 0} class="text-green-600 dark:text-green-400">
+                        −{diff.fixed} fixed
+                      </span>
+                      <span :if={diff.new == 0 and diff.fixed == 0} class="text-gray-400">
+                        unchanged
+                      </span>
+                    </span>
+                  <% end %>
                 <% true -> %>
                   —
               <% end %>
@@ -2795,6 +3020,53 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               </tbody>
             </table>
           </div>
+        </div>
+      <% end %>
+
+      <.live_or_static_output run={@run} live_output={@live_output} />
+    </div>
+    """
+  end
+
+  defp expanded_run_details(%{run: %{type: :conformance}} = assigns) do
+    assigns = assign(assigns, :diff, ConformanceComponents.diff(assigns.run))
+
+    ~H"""
+    <div class="space-y-4">
+      <.details_grid>
+        <.details_section title="Run Info">
+          <.details_field label="Run ID" value={to_string(@run.id)} monospace />
+          <.details_field label="Git SHA" value={@run.git_sha || "—"} monospace />
+          <.details_field label="Branch" value={@run.git_branch || "—"} />
+          <.details_field label="Trigger" value={to_string(@run.trigger)} />
+          <.details_field
+            label="Duration"
+            value={format_duration(@run.started_at, @run.finished_at)}
+          />
+          <.details_field label="Suite" value={@run.protocol || "—"} monospace />
+          <%= if @run.git_commit_message do %>
+            <.details_field label="Commit" value={@run.git_commit_message} />
+          <% end %>
+        </.details_section>
+        <.details_section title="Case Summary">
+          <.details_field label="Total" value={to_string(@run.total_tests || 0)} />
+          <.details_field label="Passed" value={to_string(@run.passed_count || 0)} />
+          <.details_field label="Failed" value={to_string(@run.failed_count || 0)} />
+          <.details_field label="Skipped" value={to_string(@run.skipped_count || 0)} />
+        </.details_section>
+      </.details_grid>
+
+      <.conformance_diff_block :if={@diff} id={"conformance-diff-#{@run.id}"} diff={@diff} />
+
+      <%= if @data[:test_results] && @data.test_results != [] do %>
+        <div class="mt-4">
+          <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            Cases ({length(@data.test_results)})
+          </h4>
+          <.conformance_case_table
+            id={"conformance-cases-#{@run.id}"}
+            results={@data.test_results}
+          />
         </div>
       <% end %>
 
@@ -3757,10 +4029,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     ~H"""
     <span class={[
       "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
-      if(@type == :load,
-        do: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400",
-        else: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300"
-      )
+      case @type do
+        :load -> "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
+        :conformance -> "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300"
+        _ -> "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300"
+      end
     ]}>
       {@type}
     </span>
@@ -3991,6 +4264,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   attr :load_test_protocols, :list, required: true
   attr :valid_payloads, :list, required: true
   attr :warmup_options, :list, required: true
+  attr :conformance_suites, :list, required: true
 
   defp schedule_modal(assigns) do
     ~H"""
@@ -4034,7 +4308,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               id={@form[:test_type].id}
               name={@form[:test_type].name}
               value={@form[:test_type].value}
-              options={[{"load", "Load"}, {"system", "System"}]}
+              options={[{"load", "Load"}, {"system", "System"}, {"conformance", "Conformance"}]}
               error={field_error(@form[:test_type])}
             />
             <.reactive_select
@@ -4048,6 +4322,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               required
             />
           </div>
+          <%= if @form[:test_type].value == "conformance" do %>
+            <.reactive_select
+              label="Suite"
+              id="schedule_suite"
+              name="schedule[suite]"
+              value={@form[:suite].value}
+              options={Enum.map(@conformance_suites, &{&1.id, &1.name})}
+              error={field_error(@form[:suite])}
+              help="Conformance suites run against the local target (reverse TLS listener)."
+            />
+          <% end %>
           <%= if @form[:test_type].value == "load" do %>
             <div>
               <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -4436,42 +4721,56 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         socket
 
       run ->
-        data =
-          case run.type do
-            :system ->
-              case TestResult
-                   |> Ash.Query.filter(test_run_id == ^run_id)
-                   |> Ash.Query.sort([:status, :test_file])
-                   |> Ash.read(actor: actor) do
-                {:ok, results} ->
-                  %{test_results: results}
-
-                {:error, error} ->
-                  Logger.error(
-                    "Observatory: failed to load test results for run #{run_id}: #{inspect(error)}"
-                  )
-
-                  %{test_results: []}
-              end
-
-            :load ->
-              case PerformanceMetric
-                   |> Ash.Query.filter(test_run_id == ^run_id)
-                   |> Ash.Query.sort([:scenario_number, :metric_name])
-                   |> Ash.read(actor: actor) do
-                {:ok, metrics} ->
-                  %{metrics: metrics, server_metrics: run.server_metrics}
-
-                {:error, error} ->
-                  Logger.error(
-                    "Observatory: failed to load metrics for run #{run_id}: #{inspect(error)}"
-                  )
-
-                  %{metrics: [], server_metrics: run.server_metrics}
-              end
-          end
-
+        data = load_run_data(run, actor)
         assign(socket, expanded_data: Map.put(socket.assigns.expanded_data, run_id, data))
+    end
+  end
+
+  defp load_run_data(%{type: :system, id: run_id}, actor) do
+    case TestResult
+         |> Ash.Query.filter(test_run_id == ^run_id)
+         |> Ash.Query.sort([:status, :test_file])
+         |> Ash.read(actor: actor) do
+      {:ok, results} ->
+        %{test_results: results}
+
+      {:error, error} ->
+        Logger.error(
+          "Observatory: failed to load test results for run #{run_id}: #{inspect(error)}"
+        )
+
+        %{test_results: []}
+    end
+  end
+
+  defp load_run_data(%{type: :conformance, id: run_id}, actor) do
+    case TestResult
+         |> Ash.Query.filter(test_run_id == ^run_id)
+         |> Ash.read(actor: actor) do
+      {:ok, results} ->
+        %{test_results: ConformanceComponents.sort_results(results)}
+
+      {:error, error} ->
+        Logger.error(
+          "Observatory: failed to load conformance cases for run #{run_id}: #{inspect(error)}"
+        )
+
+        %{test_results: []}
+    end
+  end
+
+  defp load_run_data(%{type: :load, id: run_id} = run, actor) do
+    case PerformanceMetric
+         |> Ash.Query.filter(test_run_id == ^run_id)
+         |> Ash.Query.sort([:scenario_number, :metric_name])
+         |> Ash.read(actor: actor) do
+      {:ok, metrics} ->
+        %{metrics: metrics, server_metrics: run.server_metrics}
+
+      {:error, error} ->
+        Logger.error("Observatory: failed to load metrics for run #{run_id}: #{inspect(error)}")
+
+        %{metrics: [], server_metrics: run.server_metrics}
     end
   end
 
@@ -4564,9 +4863,53 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp load_trend_data(socket) do
     case socket.assigns.active_tab do
       "system" -> load_system_trend(socket)
+      "conformance" -> load_conformance_trend(socket)
       "load" -> load_load_trend(socket)
       _ -> load_load_trend(socket)
     end
+  end
+
+  defp load_conformance_trend(socket) do
+    actor = ReactiveProxy.SystemActor.new()
+    bounds = time_range_bounds(socket)
+
+    runs =
+      case TestRun
+           |> Ash.Query.filter(type == :conformance and status in [:passed, :failed])
+           |> maybe_filter_time_range(bounds, :started_at)
+           |> Ash.Query.sort(started_at: :asc)
+           |> Ash.read(actor: actor) do
+        {:ok, results} ->
+          results
+
+        {:error, error} ->
+          Logger.error("Observatory: failed to load conformance trend data: #{inspect(error)}")
+          []
+      end
+
+    point = fn run, count ->
+      ts = run.started_at || run.inserted_at
+      %{x: DateTime.to_unix(ts, :millisecond), y: count || 0}
+    end
+
+    passed_data = Enum.map(runs, &point.(&1, &1.passed_count))
+    failed_data = Enum.map(runs, &point.(&1, &1.failed_count))
+
+    socket
+    |> assign(conformance_trend_empty?: runs == [])
+    |> push_event("observatory:init", %{
+      chart_id: "conformance-chart",
+      series_names: ["Passed", "Failed"],
+      y_label: "Cases",
+      # Not a named format in the ObservatoryChart hook — the fallback
+      # formatter is the plain integer one, which is what case counts want.
+      y_format: "integer",
+      colors: ["#10B981", "#EF4444"]
+    })
+    |> push_event("observatory:data", %{
+      chart_id: "conformance-chart",
+      series: [%{name: "Passed", data: passed_data}, %{name: "Failed", data: failed_data}]
+    })
   end
 
   defp load_system_trend(socket) do
@@ -5250,9 +5593,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     |> maybe_filter_target(filters["target"])
     |> then(fn q ->
       # Payload and protocol filters are load-test-only concepts.
-      # System tests have nil payload/protocol, so applying these filters
-      # on the system tab would exclude all results.
-      if tab_type == "system" do
+      # System tests have nil payload/protocol (and conformance runs carry
+      # the suite id in protocol), so applying these filters on those tabs
+      # would exclude all results.
+      if tab_type in ["system", "conformance"] do
         q
       else
         q
@@ -5265,7 +5609,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp maybe_filter_type(query, nil), do: query
   defp maybe_filter_type(query, ""), do: query
 
-  @valid_types ~w(system load)
+  @valid_types ~w(system load conformance)
   defp maybe_filter_type(query, type) when type in @valid_types do
     type = String.to_existing_atom(type)
     Ash.Query.filter(query, type == ^type)
@@ -5361,9 +5705,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       run.type == String.to_atom(active_tab) and
       filter_matches?(filters["status"], run.status) and
       target_filter_matches?(filters["target"], run_target_name(run)) and
-      (active_tab == "system" or filter_matches?(filters["payload"], run.payload)) and
-      (active_tab == "system" or filter_matches?(filters["protocol"], run.protocol))
+      (active_tab in ["system", "conformance"] or
+         filter_matches?(filters["payload"], run.payload)) and
+      (active_tab in ["system", "conformance"] or
+         filter_matches?(filters["protocol"], run.protocol))
   end
+
+  # Counts of new/fixed failures from a conformance run's stored diff, or nil.
+  defp conformance_diff(run), do: ConformanceComponents.diff_counts(run)
 
   defp target_filter_matches?(nil, _name), do: true
   defp target_filter_matches?("", _name), do: true

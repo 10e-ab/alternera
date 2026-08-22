@@ -8,12 +8,16 @@ pre-027 setup.
 ## Runner bundle
 
 A release image built normally (`docker build .`) includes a pre-built
-**runner bundle** at `/app/runner`: the `system_test/` and `load_test/`
-suites, a `MIX_ENV=dev` build of the app with all dependencies (the suites
-require dev/test-only packages), a pre-warmed `Mix.install` cache for the
-load-test script, and the Elixir/OTP toolchain. Nothing compiles or fetches
-at run time; the bundle is marked usable by `/app/runner/RUNNER_MANIFEST`
-(also carries the git SHA/branch baked at build).
+**runner bundle** at `/app/runner`: the `system_test/`, `load_test/` and
+`conformance/` suites, a `MIX_ENV=dev` build of the app with all
+dependencies (the suites require dev/test-only packages), a pre-warmed
+`Mix.install` cache for the load-test script, the Elixir/OTP toolchain, and
+the conformance-suite binaries (`h2spec`, built from source in the
+`h2spec-build` stage so arm64 images work too — see
+[CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md)). Nothing compiles or
+fetches at run time; the bundle is marked usable by
+`/app/runner/RUNNER_MANIFEST` (also carries the git SHA/branch baked at
+build).
 
 - Slim image (no Observatory execution): `docker build --build-arg OBSERVATORY_RUNNER=0 .`
   The dashboard then shows a "runner not available" state; runs are refused

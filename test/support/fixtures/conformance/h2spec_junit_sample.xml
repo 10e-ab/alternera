@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+<testsuite name="1. Starting HTTP/2" package="generic/1" id="1" tests="1" skipped="0" failures="0" errors="0">
+    <testcase package="generic/1" classname="Sends a client connection preface" time="0.0014"></testcase>
+  </testsuite>
+<testsuite name="2. Streams and Multiplexing" package="generic/2" id="2" tests="5" skipped="0" failures="0" errors="2">
+    <testcase package="generic/2" classname="Sends a PRIORITY frame on idle stream" time="0.0041"></testcase>
+    <testcase package="generic/2" classname="Sends a WINDOW_UPDATE frame on half-closed (remote) stream" time="3.0311">
+      <error>DATA frame
+HEADERS Frame (length:89, flags:0x04, stream_id:1)</error>
+    </testcase>
+    <testcase package="generic/2" classname="Sends a PRIORITY frame on half-closed (remote) stream" time="3.0034">
+      <error>DATA frame
+HEADERS Frame (length:89, flags:0x04, stream_id:1)</error>
+    </testcase>
+    <testcase package="generic/2" classname="Sends a RST_STREAM frame on half-closed (remote) stream" time="0.0031"></testcase>
+    <testcase package="generic/2" classname="Sends a PRIORITY frame on closed stream" time="0.0048"></testcase>
+  </testsuite>
+<testsuite name="5.1.1. Stream Identifiers" package="http2/5.1.1" id="5.1.1" tests="2" skipped="0" failures="0" errors="2">
+    <testcase package="http2/5.1.1" classname="Sends even-numbered stream identifier" time="3.0044">
+      <error>GOAWAY Frame (Error Code: PROTOCOL_ERROR)
+Connection closed
+DATA Frame (length:0, flags:0x01, stream_id:2)</error>
+    </testcase>
+    <testcase package="http2/5.1.1" classname="Sends stream identifier that is numerically smaller than previous" time="3.0060">
+      <error>GOAWAY Frame (Error Code: PROTOCOL_ERROR)
+Connection closed
+DATA Frame (length:0, flags:0x01, stream_id:5)</error>
+    </testcase>
+  </testsuite>
+<testsuite name="6.9.2. Initial Flow-Control Window Size" package="http2/6.9.2" id="6.9.2" tests="3" skipped="1" failures="0" errors="1">
+    <testcase package="http2/6.9.2" classname="Changes SETTINGS_INITIAL_WINDOW_SIZE after sending HEADERS frame" time="3.0189">
+      <error>DATA Frame (length:1, flags:0x00, stream_id:1)
+HEADERS Frame (length:89, flags:0x04, stream_id:1)</error>
+    </testcase>
+    <testcase package="http2/6.9.2" classname="Sends a SETTINGS frame for window size to be negative" time="0.0124">
+      <skipped></skipped>
+    </testcase>
+    <testcase package="http2/6.9.2" classname="Sends a SETTINGS_INITIAL_WINDOW_SIZE settings with an exceeded maximum window size value" time="0.0012"></testcase>
+  </testsuite>
+<testsuite name="2.3.3. Index Address Space" package="hpack/2.3.3" id="2.3.3" tests="2" skipped="0" failures="0" errors="0">
+    <testcase package="hpack/2.3.3" classname="Sends a indexed header field representation with invalid index" time="0.0021"></testcase>
+    <testcase package="hpack/2.3.3" classname="Sends a literal header field representation with invalid index" time="0.0018"></testcase>
+  </testsuite>
+</testsuites>

@@ -1,6 +1,6 @@
 ---
 name: system-load-testing
-description: "Runbook for ReactiveProxy system tests (system_test/, end-to-end against a live proxy) and load tests (load_test/) — how to run them, prerequisites, remote-server env vars, and report locations. Use when running or debugging system tests or load tests."
+description: "Runbook for ReactiveProxy system tests (system_test/, end-to-end against a live proxy), load tests (load_test/), and protocol-conformance suites (conformance/, h2spec) — how to run them, prerequisites, remote-server env vars, and report locations. Use when running or debugging system, load, or conformance tests."
 ---
 
 ## System Testing
@@ -92,3 +92,21 @@ For detailed documentation, see:
 - `load_test/TUNING.md` - Performance tuning
 - `docs/REMOTE_TESTING_SUPPORT.md` - Remote testing implementation
 - `docs/REMOTE_TESTING_SECURITY.md` - Security considerations for test APIs
+
+## Conformance Suites
+External protocol-conformance suites (h2spec for HTTP/2 today) are a **third
+Observatory run type**, separate from system and load tests. They run against a
+live proxy and record one result per suite case plus a diff against the previous
+run — a red case is a finding to triage, never a gate.
+
+```bash
+# Against the local server (reverse proxy must be enabled: REVERSE_PROXY_ENABLED=true)
+TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh h2spec
+
+# Subset of spec sections
+H2SPEC_SECTIONS="http2/6.5 hpack" TEST_TENANT_ID=… ./conformance/run_conformance.sh h2spec
+```
+
+Needs `h2spec` on PATH (`brew install h2spec`) or docker. Reports:
+`conformance/reports/conformance_h2spec_<ts>.{json,xml,log}`. From the UI:
+Observatory → Conformance tab. Full runbook: `docs/CONFORMANCE_TESTING.md`.

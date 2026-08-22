@@ -25,7 +25,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   alias ReactiveProxy.Observatory.TestRun
   alias ReactiveProxy.Observatory.TestWorker
 
-  @valid_test_types ~w(system load)
+  @valid_test_types ~w(system load conformance)
 
   @doc """
   True when this deployment can self-update: the source root is a git
@@ -68,25 +68,13 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files)
+  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files suite sections)
 
   defp do_perform(args, attempt) do
     test_type = Map.get(args, "test_type", "system")
     trigger = if Map.get(args, "trigger") == "manual", do: :manual, else: :scheduled
     load_config = Map.take(args, @load_config_keys)
-
-    type_atom =
-      case test_type do
-        "system" ->
-          :system
-
-        "load" ->
-          :load
-
-        other ->
-          Logger.error("Observatory PullWorker: unknown test type #{inspect(other)}")
-          nil
-      end
+    type_atom = parse_test_type(test_type)
 
     cond do
       is_nil(type_atom) ->
@@ -115,6 +103,15 @@ defmodule ReactiveProxy.Observatory.PullWorker do
             {:error, reason}
         end
     end
+  end
+
+  defp parse_test_type("system"), do: :system
+  defp parse_test_type("load"), do: :load
+  defp parse_test_type("conformance"), do: :conformance
+
+  defp parse_test_type(other) do
+    Logger.error("Observatory PullWorker: unknown test type #{inspect(other)}")
+    nil
   end
 
   defp dispatch_run(ctx, attempt) do
@@ -324,6 +321,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
       case test_type do
         "system" -> :system
         "load" -> :load
+        "conformance" -> :conformance
       end
 
     config = %{"target_snapshot" => TestWorker.target_snapshot(ctx.target)}
@@ -336,27 +334,43 @@ defmodule ReactiveProxy.Observatory.PullWorker do
         _ -> config
       end
 
-    result =
-      TestRun.create(
-        %{
-          type: type,
-          trigger: ctx.trigger,
-          git_sha: git_info.sha,
-          git_branch: git_info.branch,
-          git_commit_message: git_info.message,
-          target_id: ctx.target.id,
-          schedule_id: ctx.schedule_id,
-          self_update_ran: self_update_ran,
-          config: config
-        },
-        actor: ReactiveProxy.SystemActor.new()
-      )
-
-    with {:ok, run} <- result do
+    # Conformance runs carry their suite in `protocol` (TestRun moduledoc).
+    # An unknown suite is refused here rather than at execution time, so the
+    # run never exists in a half-configured state.
+    with {:ok, protocol, config} <- conformance_protocol(type, ctx.load_config, config),
+         {:ok, run} <-
+           TestRun.create(
+             %{
+               type: type,
+               protocol: protocol,
+               trigger: ctx.trigger,
+               git_sha: git_info.sha,
+               git_branch: git_info.branch,
+               git_commit_message: git_info.message,
+               target_id: ctx.target.id,
+               schedule_id: ctx.schedule_id,
+               self_update_ran: self_update_ran,
+               config: config
+             },
+             actor: ReactiveProxy.SystemActor.new()
+           ) do
       record_schedule_run(ctx.schedule_id, run.id)
       {:ok, run}
     end
   end
+
+  defp conformance_protocol(:conformance, load_config, config) do
+    suite = Map.get(load_config, "suite") || ReactiveProxy.Conformance.default_suite_id()
+
+    if ReactiveProxy.Conformance.valid_suite?(suite) do
+      {:ok, suite, Map.put(config, "suite", suite)}
+    else
+      Logger.error("Observatory PullWorker: unknown conformance suite #{inspect(suite)}")
+      {:error, {:unknown_conformance_suite, suite}}
+    end
+  end
+
+  defp conformance_protocol(_type, _load_config, config), do: {:ok, nil, config}
 
   # Points the triggering schedule at its most recent run (display metadata).
   defp record_schedule_run(nil, _run_id), do: :ok

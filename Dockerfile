@@ -77,11 +77,24 @@ COPY config/runtime.exs config/
 COPY rel rel
 RUN mix release
 
-# Observatory runner bundle (027): the system_test/ + load_test/ suites,
-# pre-built for MIX_ENV=dev (the suites hard-require dev/test-only deps such
-# as :test_server), with a pre-warmed Mix.install cache so NOTHING compiles
-# or fetches at run time. Contract: specs/027-observatory-compiled-mode/
-# contracts/runner_bundle.md.
+# h2spec (HTTP/2 conformance suite) for the Observatory's conformance runs.
+# Built from source so the runner works on arm64 too — upstream publishes
+# linux binaries for amd64 only. Only built when the runner stage is.
+FROM docker.io/golang:1.23-alpine AS h2spec-build
+ARG H2SPEC_VERSION=v2.6.0
+# Cloned + built rather than `go install …@v2.6.0`: upstream's go.mod keeps the
+# v1 module path on a v2 tag, which `go install` refuses.
+RUN apk add --no-cache git \
+  && git clone --depth 1 --branch ${H2SPEC_VERSION} https://github.com/summerwind/h2spec /src/h2spec \
+  && cd /src/h2spec \
+  && CGO_ENABLED=0 go build -ldflags "-X main.VERSION=${H2SPEC_VERSION#v} -X main.COMMIT=$(git rev-parse --short HEAD)" \
+       -o /go/bin/h2spec ./cmd/h2spec
+
+# Observatory runner bundle (027): the system_test/ + load_test/ +
+# conformance/ suites, pre-built for MIX_ENV=dev (the suites hard-require
+# dev/test-only deps such as :test_server), with a pre-warmed Mix.install
+# cache so NOTHING compiles or fetches at run time. Contract:
+# specs/027-observatory-compiled-mode/contracts/runner_bundle.md.
 FROM ${BUILDER_IMAGE} AS runner
 
 RUN apt-get update \
@@ -116,6 +129,11 @@ RUN mix compile
 COPY config/runtime.exs config/
 COPY system_test system_test
 COPY load_test load_test
+COPY conformance conformance
+
+# Conformance suite binaries land in /usr/local/bin, which the final image
+# copies wholesale from this stage (together with the Elixir toolchain).
+COPY --from=h2spec-build /go/bin/h2spec /usr/local/bin/h2spec
 
 # Pre-warm the Mix.install cache with the EXACT dep list load_test.exs uses
 # (single-sourced from mix_install_deps.exs — the cache key is the list).
@@ -134,7 +152,7 @@ RUN set -e; \
   else \
     sha=unknown; branch=unknown; \
   fi; \
-  mkdir -p system_test/reports load_test/reports; \
+  mkdir -p system_test/reports load_test/reports conformance/reports; \
   { \
     echo "runner_version=1"; \
     echo "git_sha=$sha"; \

@@ -73,6 +73,22 @@ defmodule ReactiveProxy.Observatory.TestWorkerEnvTest do
       assert env["LOAD_TEST_TENANT_ID"] == target.load_tenant_id
     end
 
+    test "conformance runs reuse the system key and system tenant" do
+      target = create_target(%{})
+      env = env_map(target, :conformance, @opts)
+
+      assert env["TEST_API_KEY"] == "sys-key"
+      assert env["TEST_TENANT_ID"] == target.system_tenant_id
+      refute Map.has_key?(env, "LOAD_TEST_TENANT_ID")
+    end
+
+    test "conformance runs need the SYSTEM key — its absence is the reported error" do
+      target = create_target(%{system_api_key: nil})
+
+      assert {:error, {:missing_api_key, :system}} =
+               TestWorker.build_runner_env(target, :conformance, @opts)
+    end
+
     test "missing key for the run type is an error, not a silent blank" do
       target = create_target(%{system_api_key: nil})
 
