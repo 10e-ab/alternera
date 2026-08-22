@@ -28,6 +28,11 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
       Search WebSocket sessions for the current tenant.
 
       REQUIRED: Either session_id, date range (date_from/date_to), or hours must be provided.
+
+      Use recording_stopped/recording_stopped_reason (recorder died mid-session) and
+      recording_skipped_min (oversized messages skipped) to find sessions with a
+      recording gap. The two signals are independent — a session can have either,
+      both, or neither. Forwarding is unaffected by a gap, so it is otherwise invisible.
       """
 
       argument :session_id, :string, description: "Filter by specific session ID"
@@ -36,6 +41,19 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
 
       argument :url, :string,
         description: "Filter by URL content (case-insensitive, supports | for OR)"
+
+      argument :recording_stopped, :boolean,
+        description:
+          "Filter by whether per-frame recording stopped early (true = the recorder died mid-session). false only means it ran to the end — such a session can still have a gap from skipped frames, so check recording_skipped_min too"
+
+      argument :recording_stopped_reason, :string,
+        description:
+          "Filter by why frame recording stopped, e.g. pmd_inflate_error or malformed_frame (case-insensitive, supports | for OR)"
+
+      argument :recording_skipped_min, :integer do
+        description "Minimum number of oversized messages the frame recorder skipped (1 = any skipped, i.e. the session has a recording gap)"
+        constraints min: 1
+      end
 
       argument :date_from, :string, description: "From date (ISO 8601)"
       argument :date_to, :string, description: "To date (ISO 8601)"
@@ -65,7 +83,40 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
             query = apply_string_filter(query, :upstream_host, input.arguments[:upstream_host])
             query = apply_contains_filter(query, :upstream_url, input.arguments[:url])
 
-            filter_count = count_active_filters(input.arguments, [:status, :upstream_host, :url])
+            query =
+              apply_contains_filter(
+                query,
+                :recording_stopped_reason,
+                input.arguments[:recording_stopped_reason]
+              )
+
+            query =
+              case input.arguments[:recording_stopped] do
+                nil -> query
+                true -> filter(query, not is_nil(recording_stopped_reason))
+                false -> filter(query, is_nil(recording_stopped_reason))
+              end
+
+            query =
+              apply_min_filter(
+                query,
+                :messages_recording_skipped,
+                input.arguments[:recording_skipped_min]
+              )
+
+            # A non-zero count is what arms the scan cap (QueryGuards.apply_scan_cap/5
+            # matches on `filter_count > 0` and ignores the magnitude), so every
+            # column filter must be listed — `recording_stopped: false` included.
+            filter_count =
+              count_active_filters(input.arguments, [
+                :status,
+                :upstream_host,
+                :url,
+                :recording_stopped,
+                :recording_stopped_reason,
+                :recording_skipped_min
+              ])
+
             {from_date, to_date} = QueryGuards.resolve_date_range(input.arguments, &parse_date/1)
 
             {from_date, to_date} =
@@ -975,7 +1026,9 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
       bytes_sent: s.bytes_sent,
       bytes_received: s.bytes_received,
       close_code: s.close_code,
-      close_reason: s.close_reason
+      close_reason: s.close_reason,
+      recording_stopped_reason: s.recording_stopped_reason,
+      messages_recording_skipped: s.messages_recording_skipped
     }
   end
 

@@ -58,6 +58,8 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
       :bytes_received,
       :close_code,
       :close_reason,
+      :recording_stopped_reason,
+      :messages_recording_skipped,
       :inserted_at
     ]
   end
