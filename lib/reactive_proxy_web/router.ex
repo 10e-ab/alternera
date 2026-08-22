@@ -158,6 +158,11 @@ defmodule ReactiveProxyWeb.Router do
         CertificateController,
         :download_cert_bundle
 
+    # File-backed mock response body, served as an attachment. Session-
+    # authenticated; the controller scopes the lookup to the user's current
+    # tenant and refuses paths outside the body storage root.
+    get "/tests/:id/response-body", TestBodyController, :download_response_body
+
     # Tenant switching route (requires authentication)
     get "/switch-tenant/:tenant_id", TenantSwitchController, :switch
   end

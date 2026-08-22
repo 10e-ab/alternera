@@ -678,6 +678,22 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp validate_response_headers(_), do: :ok
 
+  # A mock body can be tens of MB; the cap is a sanity limit, not a policy.
+  @max_body_upload_bytes 100 * 1024 * 1024
+
+  @impl true
+  def mount(socket) do
+    {:ok,
+     socket
+     |> assign(:pending_uploaded_body, nil)
+     |> allow_upload(:response_body_file,
+       accept: :any,
+       max_entries: 1,
+       max_file_size: @max_body_upload_bytes,
+       auto_upload: true
+     )}
+  end
+
   @impl true
   def update(%{test: test} = assigns, socket) do
     Logger.debug("[TestEditor.update] ===== UPDATE CALLED =====")
@@ -781,6 +797,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       size: Map.get(test, :response_body_size) || 0,
       preview: nil,
       truncated?: false,
+      binary?: false,
       error: nil
     }
 
@@ -824,7 +841,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     if String.valid?(head) do
       %{base | preview: head, truncated?: base.size > byte_size(head)}
     else
-      %{base | error: "Binary content — no preview available."}
+      # Not an error: the file is readable and downloadable, just not previewable.
+      %{base | binary?: true}
     end
   end
 
@@ -1344,6 +1362,21 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
         perform_save(test, final_params, test_params, tenant_id, current_user, socket)
     end
+  end
+
+  # `cancel_upload/3` raises on a ref that is no longer in the upload — a
+  # double-click on the X, or a click racing a save that consumed the entry —
+  # and that raise would take the whole editor (and its unsaved edits) down.
+  def handle_event("cancel_body_upload", %{"ref" => ref}, socket) do
+    if Enum.any?(socket.assigns.uploads.response_body_file.entries, &(&1.ref == ref)) do
+      {:noreply, cancel_upload(socket, :response_body_file, ref)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("discard_pending_body", _params, socket) do
+    {:noreply, discard_pending_uploaded_body(socket)}
   end
 
   def handle_event("add_condition", params, socket) do
@@ -2932,6 +2965,156 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> Map.take(accepted_fields)
       |> drop_blank_body_replacement(test)
 
+    case apply_uploaded_response_body(socket, filtered_params, tenant_id) do
+      {:ok, socket, filtered_params} ->
+        persist_test(test, filtered_params, tenant_id, current_user, socket)
+
+      {:error, socket, message} ->
+        {:noreply, assign(socket, :form_error, message)}
+    end
+  end
+
+  # An uploaded body file wins over both the stored file and anything typed
+  # into the replacement textarea: the bytes are copied into the tenant's mock
+  # directory and the params are rewritten to point at the copy, with the
+  # inline body columns cleared so no reader prefers a stale inline value.
+  #
+  # The copy is made here, BEFORE the Ash write, because consuming the entry
+  # deletes LiveView's temp file. If the write then fails, the copied file
+  # survives in `pending_uploaded_body` and is applied by the next save, so a
+  # failed save followed by a retry does not silently drop the body.
+  #
+  # `consume_uploaded_entries/3` raises on an entry still in flight, so refuse
+  # the save with a message instead of crashing the component. Entries the
+  # client rejected (`valid?: false` — too large, too many) never upload and
+  # would otherwise block EVERY save, body-related or not; they are dropped
+  # here so an unrelated rename still goes through.
+  defp apply_uploaded_response_body(socket, params, tenant_id) do
+    socket = drop_rejected_body_uploads(socket)
+
+    case uploaded_entries(socket, :response_body_file) do
+      {[], []} ->
+        {:ok, socket, merge_pending_uploaded_body(params, socket.assigns.pending_uploaded_body)}
+
+      {[_entry], []} ->
+        consume_body_upload(socket, params, tenant_id)
+
+      {_done, [_ | _]} ->
+        {:error, socket,
+         "The body file upload is still in progress — wait for it to finish before saving."}
+
+      {_many, []} ->
+        {:error, socket,
+         "Only one body file can be uploaded at a time — remove the extra file before saving."}
+    end
+  end
+
+  # Two kinds of rejection: a per-entry one (`valid?: false`, e.g. too large)
+  # and a config-level one (`:too_many_files`), under which the client cancels
+  # every pending entry locally without telling the server. Neither kind will
+  # ever finish uploading, so both are dropped before the in-flight check.
+  defp drop_rejected_body_uploads(socket) do
+    upload = socket.assigns.uploads.response_body_file
+    config_rejected? = upload_errors(upload) != []
+
+    upload.entries
+    |> Enum.filter(&(not &1.valid? or (config_rejected? and not &1.done?)))
+    |> Enum.reduce(socket, fn entry, acc ->
+      Logger.warning(
+        "[TestEditor] dropping rejected body upload #{inspect(entry.client_name)}: " <>
+          inspect(upload_errors(upload) ++ upload_errors(upload, entry))
+      )
+
+      cancel_upload(acc, :response_body_file, entry.ref)
+    end)
+  end
+
+  defp consume_body_upload(socket, params, tenant_id) do
+    consumed =
+      consume_uploaded_entries(socket, :response_body_file, fn %{path: tmp_path}, entry ->
+        case Testing.Test.import_response_body_file(tmp_path, tenant_id) do
+          {:ok, stored} -> {:ok, {:stored, stored, entry}}
+          # Keep the entry so the operator can retry the save without re-picking.
+          {:error, reason} -> {:postpone, {:failed, reason}}
+        end
+      end)
+
+    case consumed do
+      [{:stored, stored, entry}] ->
+        pending = pending_uploaded_body(stored, entry, socket.assigns.test)
+
+        socket =
+          socket
+          |> discard_pending_uploaded_body()
+          |> assign(:pending_uploaded_body, pending)
+
+        {:ok, socket, Map.merge(params, pending.params)}
+
+      [{:failed, reason}] ->
+        {:error, socket, "Could not store the uploaded body file: #{inspect(reason)}"}
+
+      # `[]` when the entry's upload channel is gone (it is skipped rather
+      # than consumed); anything else is a shape we did not plan for.
+      other ->
+        Logger.error("[TestEditor] unexpected body upload consume result: #{inspect(other)}")
+        {:error, socket, "The uploaded body file could not be read — please pick it again."}
+    end
+  end
+
+  defp pending_uploaded_body(%{path: path, size: size}, entry, test) do
+    params =
+      %{
+        "response_body_file_path" => path,
+        "response_body_size" => size,
+        "response_storage_type" => "file",
+        "response_is_truncated" => false,
+        "response_text_body" => nil,
+        "response_binary_body" => nil
+      }
+      |> maybe_put_uploaded_content_type(entry, test)
+
+    %{name: entry.client_name, path: path, size: size, params: params}
+  end
+
+  defp merge_pending_uploaded_body(params, nil), do: params
+  defp merge_pending_uploaded_body(params, %{params: pending}), do: Map.merge(params, pending)
+
+  # A pending file was copied into the mock directory but never persisted, so
+  # dropping it means deleting it — the resource's reclaim hook only sees
+  # paths that were actually saved.
+  defp discard_pending_uploaded_body(%{assigns: %{pending_uploaded_body: nil}} = socket),
+    do: socket
+
+  defp discard_pending_uploaded_body(%{assigns: %{pending_uploaded_body: pending}} = socket) do
+    case File.rm(pending.path) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "[TestEditor] failed to remove unsaved body upload #{pending.path}: #{inspect(reason)}"
+        )
+    end
+
+    assign(socket, :pending_uploaded_body, nil)
+  end
+
+  # The browser derives `client_type` from the file extension, so it is only
+  # a guess: a `.bin` yields octet-stream, and a `.txt` holding JSON yields
+  # text/plain — which would flip the staleness checker's body-kind gate and
+  # diverge from the Content-Type header the mock actually serves. Use it
+  # only to fill in a mock that has no content type at all.
+  defp maybe_put_uploaded_content_type(params, %{client_type: type}, test)
+       when is_binary(type) and type != "" and type != "application/octet-stream" do
+    case Map.get(test, :response_content_type) do
+      existing when is_binary(existing) and existing != "" -> params
+      _ -> Map.put(params, "response_content_type", type)
+    end
+  end
+
+  defp maybe_put_uploaded_content_type(params, _entry, _test), do: params
+
+  defp persist_test(test, filtered_params, tenant_id, current_user, socket) do
     # Add tenant_id only for create, not for update
     final_params_with_tenant =
       if Map.get(test, :id) do
@@ -3005,16 +3188,26 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         )
 
         send(self(), {:test_saved, if(Map.get(test, :id), do: :updated, else: :created)})
-        {:noreply, socket}
+        # The pending file is now the saved file — forget it without deleting it.
+        {:noreply, assign(socket, :pending_uploaded_body, nil)}
 
       {:error, changeset} ->
         Logger.error("[TestEditor] Failed to save test: #{inspect(changeset)}")
+        # `pending_uploaded_body` is kept so the next save applies the upload.
         socket = assign(socket, :form_error, "Failed to save test")
         {:noreply, socket}
     end
   end
 
   # Helper functions
+
+  defp upload_error_to_string(:too_large),
+    do:
+      "File is too large (max #{ReactiveProxyWeb.CoreComponents.format_bytes(@max_body_upload_bytes)})"
+
+  defp upload_error_to_string(:too_many_files), do: "Only one file at a time"
+  defp upload_error_to_string(:external_client_failure), do: "The upload failed in the browser"
+  defp upload_error_to_string(err), do: inspect(err)
 
   # nil falls into this guard too (nil is not a map)
   defp count_ignore_rules(rules) when not is_map(rules), do: 0
@@ -3281,6 +3474,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :test, :map, required: true
   attr :myself, :any, required: true
   attr :body_file, :map, default: nil
+  attr :uploads, :map, required: true
+  attr :pending_uploaded_body, :map, default: nil
 
   def mock_response_section(assigns) do
     ~H"""
@@ -3333,9 +3528,20 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
             Response Body
           </label>
-          <span class="text-xs px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">
-            Stored as file
-          </span>
+          <div class="flex items-center gap-2">
+            <a
+              :if={Map.get(@test, :id) && is_nil(@body_file.error)}
+              href={~p"/tests/#{Map.get(@test, :id)}/response-body"}
+              download
+              class="text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+              title="Download the whole stored body"
+            >
+              <.icon name="hero-arrow-down-tray" class="w-3 h-3 inline mr-1" /> Download
+            </a>
+            <span class="text-xs px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">
+              Stored as file
+            </span>
+          </div>
         </div>
 
         <div class="border border-gray-300 dark:border-gray-600 rounded-md overflow-hidden">
@@ -3354,6 +3560,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             class="px-3 py-2 text-xs text-red-600 dark:text-red-400"
           >
             {@body_file.error}
+          </div>
+
+          <div
+            :if={@body_file.binary?}
+            class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400"
+          >
+            Binary content — no preview available. Use Download to inspect it.
           </div>
 
           <pre
@@ -3387,6 +3600,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             replacement over the inline threshold is written back out to a new file.
           </p>
         </details>
+
+        <.response_body_upload
+          upload={@uploads.response_body_file}
+          pending={@pending_uploaded_body}
+          myself={@myself}
+        />
       </div>
 
       <div :if={is_nil(@body_file)}>
@@ -3420,7 +3639,99 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           </code>
           syntax for dynamic values from your environment.
         </p>
+
+        <.response_body_upload
+          upload={@uploads.response_body_file}
+          pending={@pending_uploaded_body}
+          myself={@myself}
+        />
       </div>
+    </div>
+    """
+  end
+
+  @doc """
+  File picker that swaps the mock's response body for an uploaded file on
+  save. Auto-uploads on selection; the entry is consumed in `perform_save/6`.
+  """
+  attr :upload, :map, required: true
+  attr :pending, :map, default: nil
+  attr :myself, :any, required: true
+
+  def response_body_upload(assigns) do
+    ~H"""
+    <div class="mt-2" phx-drop-target={@upload.ref}>
+      <.live_file_input upload={@upload} class="hidden" />
+      <div
+        :if={@pending}
+        class="mb-2 flex items-center justify-between gap-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-md px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
+      >
+        <span>
+          <span class="font-mono break-all">{@pending.name}</span>
+          ({ReactiveProxyWeb.CoreComponents.format_bytes(@pending.size)}) was uploaded but the
+          last save failed — it will be applied on the next save.
+        </span>
+        <button
+          type="button"
+          phx-click="discard_pending_body"
+          phx-target={@myself}
+          class="text-red-500 hover:text-red-700 flex-shrink-0"
+          title="Discard the uploaded file"
+        >
+          <.icon name="hero-x-mark" class="w-4 h-4" />
+        </button>
+      </div>
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <label
+          for={@upload.ref}
+          class="inline-flex items-center text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded cursor-pointer transition-colors"
+        >
+          <.icon name="hero-arrow-up-tray" class="w-3 h-3 inline mr-1" /> Upload file as body
+        </label>
+        <span class="text-xs text-gray-500 dark:text-gray-400">
+          Replaces the response body on save, whatever its size. Max {ReactiveProxyWeb.CoreComponents.format_bytes(
+            @upload.max_file_size
+          )}.
+        </span>
+      </div>
+
+      <div
+        :for={entry <- @upload.entries}
+        class="mt-2 flex items-center justify-between gap-3 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-md px-3 py-2"
+      >
+        <div class="min-w-0 text-xs text-gray-700 dark:text-gray-300">
+          <span class="font-mono break-all">{entry.client_name}</span>
+          <span class="text-gray-500 dark:text-gray-400">
+            ({ReactiveProxyWeb.CoreComponents.format_bytes(entry.client_size)})
+          </span>
+          <span :if={entry.done?} class="ml-1 text-green-600 dark:text-green-400">
+            ready — replaces the body on save
+          </span>
+          <span :if={not entry.done? and entry.valid?} class="ml-1 text-gray-500">
+            uploading {entry.progress}%
+          </span>
+          <p
+            :for={err <- upload_errors(@upload, entry)}
+            class="mt-1 text-red-600 dark:text-red-400"
+          >
+            {upload_error_to_string(err)}
+          </p>
+        </div>
+        <button
+          type="button"
+          phx-click="cancel_body_upload"
+          phx-value-ref={entry.ref}
+          phx-target={@myself}
+          class="text-red-500 hover:text-red-700 flex-shrink-0"
+          title="Remove the selected file"
+        >
+          <.icon name="hero-x-mark" class="w-4 h-4" />
+        </button>
+      </div>
+
+      <p :for={err <- upload_errors(@upload)} class="mt-1 text-xs text-red-600 dark:text-red-400">
+        {upload_error_to_string(err)}
+      </p>
     </div>
     """
   end
