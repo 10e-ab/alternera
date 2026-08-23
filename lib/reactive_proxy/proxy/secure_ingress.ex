@@ -49,7 +49,6 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   alias ReactiveProxy.Proxy.SecureIngress.Preamble
   alias ReactiveProxy.Proxy.SecureIngress.SessionTickets
   alias ReactiveProxy.Proxy.SecureIngress.TlsInTls
-  alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.SSL.UpstreamClientCertificateValidation
@@ -1083,7 +1082,9 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     # the refusal indefinitely, accruing one permanently-"open" row per
     # attempt (the plain leg records these — see `Connect`'s :ssrf_blocked
     # and :upstream_connection_failed closes). nil for a `{:pending, _}`
-    # handle: no row exists yet, so there is nothing to close.
+    # handle: no row exists yet, so there is nothing to close — refusals
+    # past `record_or_stamp_inbound/3` (inside dial_and_relay) close the row
+    # it materialised instead, via `ctx.inbound_id`.
     recorded_id = settled_inbound_id(inbound)
 
     with {:ok, head, leftover} <- read_connect_head(ssl_socket, head_data),
@@ -1094,8 +1095,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
          {:ok, host, port, headers} <- parse_connect_head(head),
          {:ok, tenant_id, auth_stamp} <-
            authorize_connect(headers, client_ip, pre_auth, ssl_socket, recorded_id),
-         :ok <- claim_tunnel_slot(tenant_id, ssl_socket, client_ip, recorded_id),
-         :ok <- validate_tunnel_target(host, port, ssl_socket, client_ip, recorded_id) do
+         :ok <- claim_tunnel_slot(tenant_id, ssl_socket, client_ip, recorded_id) do
       inbound_id = record_or_stamp_inbound(inbound, tenant_id, auth_stamp)
 
       dial_and_relay(ssl_socket, host, port, leftover, %{
@@ -1114,7 +1114,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     else
       # authorize_connect and the error paths below have already answered
       # and closed where appropriate.
-      {:error, reason} when reason in [:unauthenticated, :tenant_quota_exceeded, :ssrf_refused] ->
+      {:error, reason} when reason in [:unauthenticated, :tenant_quota_exceeded] ->
         :handled
 
       {:error, reason} ->
@@ -1149,34 +1149,6 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         _ = :ssl.send(ssl_socket, "HTTP/1.1 503 Service Unavailable\r\n\r\n")
         ProxyHelpers.close_connection(ssl_socket, recorded_id, :tenant_quota_exceeded)
         {:error, :tenant_quota_exceeded}
-    end
-  end
-
-  # SECURITY: the same SSRF allowlist the plain CONNECT path enforces
-  # (Connect.handle_passthrough_connect). Without it this leg is a hole
-  # straight to link-local/internal addresses — worse under
-  # SECURE_INGRESS_PLAINTEXT=deny, where all traffic arrives here.
-  defp validate_tunnel_target(host, port, ssl_socket, client_ip, recorded_id) do
-    allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
-
-    case SsrfProtection.validate_connection(host, port, allowlist: allowlist) do
-      :ok ->
-        :ok
-
-      {:error, reason} ->
-        Logger.error(
-          "[SecureIngress] ⛔ SSRF protection blocked CONNECT over TLS to #{host}:#{port} " <>
-            "from #{client_ip} - reason: #{inspect(reason)}"
-        )
-
-        _ =
-          :ssl.send(
-            ssl_socket,
-            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nAccess denied\n"
-          )
-
-        ProxyHelpers.close_connection(ssl_socket, recorded_id, :ssrf_blocked)
-        {:error, :ssrf_refused}
     end
   end
 
@@ -1446,21 +1418,19 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   # tenant is not configured for interception, or no CA is available to forge
   # with, the tunnel stays blind passthrough — never a silent TLS strip.
   #
-  # The SSRF allowlist and the tenant connection quota have already run in
-  # `handle_connect_over_tls/5`; nothing below may precede them.
+  # The tenant connection quota has already run in `handle_connect_over_tls/6`;
+  # nothing below may precede it. The SSRF allowlist is NOT checked here: it
+  # belongs to the one branch that dials the CONNECT authority blind, and
+  # lives inside that dial (`Connect.dial_passthrough/3`, called from
+  # `passthrough_relay/5`). The mocked island dials nothing; an intercepted
+  # tunnel's real dial is validated against the post-rewrite target by the
+  # codecs. Same branch order as the plain leg's
+  # `Connect.route_connect_request/7` → `handle_non_test_connect/8`.
   defp dial_and_relay(ssl_socket, host, port, leftover, ctx) do
     # A test-id on the CONNECT line means "serve this test's mock and never
     # dial anything" — the plain leg branches on it in route_connect_request/7
     # before any upstream work, and so must this one. Without the branch the
     # tunnel was established to the REAL host and no mock was ever served.
-    #
-    # NOTE the ordering difference from the plain leg: SSRF validation and the
-    # tenant quota run BEFORE this branch (the `with` chain in
-    # handle_connect_over_tls/6), where the plain leg reaches the mock first.
-    # So the CONNECT target must still be resolvable and allowlisted here —
-    # an island target that resolves nowhere is refused 403 before the
-    # test-id is ever consulted. Keeping SSRF ahead of the branch is
-    # deliberate: a test header must not open a hole the normal path closes.
     case TestMatcher.check_test_header(Map.get(ctx, :headers, %{})) do
       {:test_id, test_id} ->
         mocked_island(ssl_socket, host, port, leftover, ctx, test_id)
@@ -1733,12 +1703,18 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     end
   end
 
+  # Blind relay. The SSRF allowlist is enforced inside the dial — the plain
+  # leg's `handle_passthrough_connect/6` goes through the same function, so
+  # the two legs refuse the same targets with the same 403. Note the TLS
+  # leg's passthrough is still thinner than the plain leg's: no
+  # `[:reactive_proxy, :passthrough, :connection]` telemetry and no
+  # ClientHello/ServerHello capture, so relayed passthrough tunnels do not
+  # appear in PassthroughStatsCollector's counts.
   defp passthrough_relay(ssl_socket, host, port, leftover, ctx) do
-    case :gen_tcp.connect(
-           String.to_charlist(host),
-           port,
-           [:binary, active: false, packet: :raw],
-           @dial_timeout_ms
+    case Connect.dial_passthrough(host, port,
+           label: "[SecureIngress]",
+           client_ip: ctx.client_ip,
+           timeout: @dial_timeout_ms
          ) do
       {:ok, upstream} ->
         if leftover != "", do: :gen_tcp.send(upstream, leftover)
@@ -1751,7 +1727,15 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         _ = Connect.tunnel_data(ssl_socket, upstream, ctx.tenant_id, host, ctx.inbound_id)
         :handled
 
-      {:error, reason} ->
+      {:error, {:ssrf_blocked, _reason}} ->
+        # Refusal already logged by the dialer. Close the inbound row with the
+        # plain leg's reason so the monitor shows WHY (a bare :ssl.close would
+        # leave disconnected_at NULL — see handle_connect_over_tls/6).
+        _ = :ssl.send(ssl_socket, Connect.ssrf_refusal_response())
+        ProxyHelpers.close_connection(ssl_socket, ctx.inbound_id, :ssrf_blocked)
+        :handled
+
+      {:error, {:connect_failed, reason}} ->
         Logger.warning(
           "[SecureIngress] CONNECT dial to #{host}:#{port} failed: #{inspect(reason)}"
         )

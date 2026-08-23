@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   require Logger
   import Ecto.Query
 
+  alias ReactiveProxy.Proxy.ConnectionRecorder.RowNotLandedError
   alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.TrafficRepo
@@ -189,8 +190,14 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         |> maybe_add_field(:close_initiator, stats[:close_initiator])
         |> maybe_add_field(:goaway_error_code, stats[:goaway_error_code])
 
-      from(c in "inbound_connections", where: c.id == ^dumped_id)
-      |> TrafficRepo.update_all(set: updates)
+      {updated, _} =
+        from(c in "inbound_connections", where: c.id == ^dumped_id)
+        |> TrafficRepo.update_all(set: updates)
+
+      # The insert is a separate, unordered writer: a close that overtakes it
+      # would otherwise update nothing and leave the row open forever. Raise
+      # so the retry backoff re-runs this close once the insert has landed.
+      if updated == 0, do: raise(RowNotLandedError, table: "inbound_connections", id: id)
 
       # Broadcast close event for real-time UI
       if tenant_id do
@@ -428,8 +435,12 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         |> maybe_add_stat(:connection_reuse_count, stats[:connection_reuse_count])
         |> maybe_add_field(:goaway_error_code, stats[:goaway_error_code])
 
-      from(c in "outbound_connections", where: c.id == ^dumped_id)
-      |> TrafficRepo.update_all(set: updates)
+      {updated, _} =
+        from(c in "outbound_connections", where: c.id == ^dumped_id)
+        |> TrafficRepo.update_all(set: updates)
+
+      # Same open/close writer race as the inbound close (see RowNotLandedError).
+      if updated == 0, do: raise(RowNotLandedError, table: "outbound_connections", id: id)
 
       # Broadcast close event for real-time UI
       if tenant_id do

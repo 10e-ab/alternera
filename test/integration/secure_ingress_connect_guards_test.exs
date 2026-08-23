@@ -4,7 +4,7 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
   CONNECT front door. The TLS leg was originally written as a parallel path
   and independently lost all of them:
 
-    * SSRF target validation (`SsrfProtection.validate_connection/3`)
+    * SSRF target validation on passthrough tunnels (`Connect.dial_passthrough/3`)
     * the `AuthRateLimiter` brute-force ceiling on 407s
     * tenant connection-quota enforcement (503, not "ignore and tunnel")
     * bracketed IPv6 authorities (`CONNECT [::1]:443`)
@@ -21,7 +21,6 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
 
   alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Proxy.ConnectionAdmission
-  alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.Test.MtlsFixtures
 
@@ -40,6 +39,18 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
     AuthRateLimiter.clear_all()
 
     tenant = create_tenant()
+
+    # Every CONNECT below must be a PASSTHROUGH tunnel: the SSRF allowlist is
+    # enforced inside the blind dial (`Connect.dial_passthrough/3`), and an
+    # intercepted tunnel is judged at the per-request dial instead (see
+    # secure_ingress_interception_test). A fresh tenant has no CA under the
+    # SQL sandbox, which ALSO yields passthrough — but only by accident, so
+    # pin it explicitly rather than let a future CA fixture flip these
+    # refusals into 200s.
+    tenant =
+      set_tenant!(tenant, %{
+        ignored_hosts: ["127.0.0.1", "169.254.169.254", "::1", "localhost"]
+      })
 
     proxy_user =
       create_proxy_user(tenant, %{auth_methods: [:password, :client_cert], auth_match: :any})
@@ -211,7 +222,7 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
 
   describe "tenant connection quota on the TLS leg" do
     test "an over-quota CONNECT is refused with 503 instead of tunneling", ctx do
-      set_max_connections!(ctx.tenant, 1)
+      set_tenant!(ctx.tenant, %{max_concurrent_connections: 1})
 
       # Fill the tenant's single slot from a process that outlives the
       # request (slots are released when their holder dies).
@@ -296,27 +307,6 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
   end
 
   # register_cert! comes from ReactiveProxy.SecureIngressTestHelpers.
-
-  defp set_max_connections!(tenant, max) do
-    updated =
-      tenant
-      |> Ash.Changeset.for_update(:update, %{max_concurrent_connections: max})
-      |> Ash.update!(authorize?: false)
-
-    SettingsCache.update_tenant_settings_sync(updated.id, updated)
-    updated
-  end
-
-  defp without_ssrf_allowlist(fun) do
-    previous = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
-    Application.put_env(:reactive_proxy, :ssrf_connect_allowlist, [])
-
-    try do
-      fun.()
-    after
-      Application.put_env(:reactive_proxy, :ssrf_connect_allowlist, previous)
-    end
-  end
 
   # The insert (at handshake) and the close are both written by spawned
   # writers, so poll rather than read once. Returns the newest row's

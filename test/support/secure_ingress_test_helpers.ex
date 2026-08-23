@@ -16,6 +16,7 @@ defmodule ReactiveProxy.SecureIngressTestHelpers do
   import ExUnit.Assertions, only: [flunk: 1]
 
   alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.Test.MtlsFixtures
@@ -33,6 +34,40 @@ defmodule ReactiveProxy.SecureIngressTestHelpers do
       )
 
     %{port: HttpProxyServer.bound_port()}
+  end
+
+  @doc """
+  Update tenant settings and push them into the SettingsCache synchronously,
+  so the listener's next accept sees them. Returns the updated tenant.
+  """
+  def set_tenant!(tenant, attrs) when is_map(attrs) do
+    updated =
+      tenant
+      |> Ash.Changeset.for_update(:update, attrs)
+      |> Ash.update!(authorize?: false)
+
+    SettingsCache.update_tenant_settings_sync(updated.id, updated)
+    updated
+  end
+
+  @doc """
+  Run `fun` with the SSRF allowlist emptied, so loopback targets are refused.
+
+  `:ssrf_connect_allowlist` is VM-global application env (read per dial, no
+  per-process override exists), so this is only safe in an `async: false`
+  module — every concurrently running test that dials a loopback origin
+  would otherwise get `502 request blocked by SSRF protection` for the
+  duration. The previous value is restored even if `fun` raises.
+  """
+  def without_ssrf_allowlist(fun) when is_function(fun, 0) do
+    previous = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+    Application.put_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+
+    try do
+      fun.()
+    after
+      Application.put_env(:reactive_proxy, :ssrf_connect_allowlist, previous)
+    end
   end
 
   @doc """

@@ -49,7 +49,6 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Proxy.AuthRateLimiter
-  alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.SSL.TenantCaProvisioner
   alias ReactiveProxy.Test.MtlsFixtures
@@ -212,10 +211,9 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
     test "a test-id CONNECT serves the mock over TLS with no upstream at all", ctx do
       # The target is a port nothing listens on: if the proxy dials it, the
       # test fails the way it did before the TLS leg learned to branch on the
-      # test-id (it tunnelled to the real host instead). The ADDRESS must
-      # still resolve and be SSRF-allowlisted — on this leg SSRF runs BEFORE
-      # the test-id branch, so unlike the plain leg an island target that
-      # resolves nowhere is refused 403 and never reaches the mock.
+      # test-id (it tunnelled to the real host instead). The island dials
+      # nothing, so the target is never SSRF-checked on either leg — the
+      # address only has to be one the proxy would otherwise have dialed.
       {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
       {:ok, dead_port} = :inet.port(listener)
       :ok = :gen_tcp.close(listener)
@@ -260,6 +258,67 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
              "the mock BODY must arrive, got: #{inspect(served)}"
 
       close_inner(sock, inner)
+    end
+  end
+
+  describe "SSRF guard placement on the TLS leg (plain-leg parity)" do
+    # Both legs check the allowlist inside the blind dial only
+    # (`Connect.dial_passthrough/3`); an intercepted tunnel is judged at the
+    # per-request dial on the post-`rewrite_host` target. The TLS leg once
+    # checked every CONNECT up front and refused relay traffic the plain leg
+    # accepted.
+    test "an intercepted CONNECT to a loopback target is granted, not refused up front", ctx do
+      without_ssrf_allowlist(fn ->
+        # tunnel_and_inner_connect! asserts the 200 and completes the inner
+        # handshake: both are impossible if the pre-interception 403 fires.
+        {sock, inner} = tunnel_and_inner_connect!(ctx.port, ctx.origin.port)
+
+        assert {:ok, peer_der} = :ssl.peercert(inner)
+
+        refute peer_der == ctx.origin_cert_der,
+               "the tunnel must be INTERCEPTED (minted leaf), not passed through"
+
+        # The guard has moved, not vanished: the origin is loopback and the
+        # allowlist is empty, so the codec's dial-time check must refuse the
+        # request — the origin must never see it.
+        path = "/ssrf-dial-#{System.unique_integer([:positive])}"
+
+        :ok =
+          :ssl.send(inner, "GET #{path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+
+        # The exact refusal the codec renders for `{:ssrf_blocked, _}` from
+        # `H1Connection.connect/1` (UpstreamFailure.describe/1). Asserting the
+        # status AND the body is what makes this a proof: `recv_until/2`
+        # returns whatever arrived on error or deadline, so a bare "not 200"
+        # would also pass on a crash, a hang, or an unrelated 502. The body
+        # names the pre-dial refusal, so the origin cannot have been dialed.
+        response = recv_until(inner, "request blocked by SSRF protection")
+
+        assert response =~ "HTTP/1.1 502",
+               "the dial-time SSRF guard must answer 502, got: #{inspect(response)}"
+
+        assert response =~ "request blocked by SSRF protection",
+               "the refusal must be the SSRF guard's, got: #{inspect(response)}"
+
+        close_inner(sock, inner)
+      end)
+    end
+
+    test "a passed-through CONNECT to a loopback target is still refused with 403", ctx do
+      set_tenant!(ctx.tenant, %{ignored_hosts: ["127.0.0.1"]})
+
+      without_ssrf_allowlist(fn ->
+        assert {:ok, sock} =
+                 MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
+
+        response = connect!(sock, ctx.origin.port)
+
+        assert response =~ "HTTP/1.1 403",
+               "a blind tunnel to loopback must be refused by SSRF protection, got: " <>
+                 inspect(response)
+
+        :ssl.close(sock)
+      end)
     end
   end
 
@@ -553,16 +612,6 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
   ## ── fixtures / recording queries ────────────────────────────────────────
 
   # register_cert! comes from ReactiveProxy.SecureIngressTestHelpers.
-
-  defp set_tenant!(tenant, attrs) do
-    updated =
-      tenant
-      |> Ash.Changeset.for_update(:update, attrs)
-      |> Ash.update!(authorize?: false)
-
-    SettingsCache.update_tenant_settings_sync(updated.id, updated)
-    updated
-  end
 
   defp exchange_rows(tenant_id, url_fragment, cols) do
     sql = "SELECT " <> cols <> " FROM http_exchanges WHERE tenant_id = $1 AND url LIKE $2"

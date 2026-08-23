@@ -34,7 +34,6 @@ defmodule ReactiveProxy.Integration.SecureIngressH2cTest do
 
   alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
-  alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.Test.MtlsFixtures
 
@@ -322,16 +321,6 @@ defmodule ReactiveProxy.Integration.SecureIngressH2cTest do
   end
 
   defp deadline, do: System.monotonic_time(:millisecond) + 10_000
-
-  defp set_tenant!(tenant, attrs) do
-    updated =
-      tenant
-      |> Ash.Changeset.for_update(:update, attrs)
-      |> Ash.update!(authorize?: false)
-
-    SettingsCache.update_tenant_settings_sync(updated.id, updated)
-    updated
-  end
 
   ## ── cleartext origin ────────────────────────────────────────────────────
 

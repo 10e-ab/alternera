@@ -460,6 +460,50 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
     end
   end
 
+  describe "record_inbound_close/3 racing its own insert" do
+    # Open and close are independent spawned writers. A connection refused
+    # right after its row is materialised (SSRF-refused passthrough CONNECT
+    # on the TLS leg, immediate econnrefused) can have its close run before
+    # the insert commits; the close must not be silently lost.
+    test "a close issued before the row exists still lands once it does", %{tenant: tenant} do
+      id = Uniq.UUID.uuid7()
+
+      # Close FIRST: the row does not exist yet, so the UPDATE matches
+      # nothing and the writer must retry rather than give up.
+      ConnectionRecorder.record_inbound_close(id, :ssrf_blocked, %{tenant_id: tenant.id})
+
+      # Let the first attempt run (and miss) before the row appears.
+      Process.sleep(20)
+
+      now = DateTime.utc_now()
+
+      TrafficRepo.insert_all("inbound_connections", [
+        %{
+          id: Ecto.UUID.dump!(id),
+          tenant_id: Ecto.UUID.dump!(tenant.id),
+          connection_id: "race-1",
+          connection_type: "https",
+          client_ip: "10.0.0.11",
+          client_port: 5001,
+          target_host: "race.example",
+          target_port: 443,
+          connected_at: now,
+          inserted_at: now,
+          updated_at: now
+        }
+      ])
+
+      assert_eventually(
+        fn ->
+          conn = get_inbound(id)
+          assert conn.disconnected_at != nil
+          assert conn.close_reason == "ssrf_blocked"
+        end,
+        timeout: 3_000
+      )
+    end
+  end
+
   describe "record_inbound_close/3 with partial stats" do
     test "only writes non-zero, non-nil stat fields", %{tenant: tenant} do
       id =

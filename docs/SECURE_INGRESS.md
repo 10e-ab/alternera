@@ -323,6 +323,29 @@ Two things follow from that, and both matter operationally:
   and only the connection is recorded, not the individual requests. Add the
   host to `ignored_hosts` when you want that deliberately — for pinned
   clients, for example.
+- **The SSRF allowlist is applied where the plain port applies it.** A
+  passed-through tunnel's CONNECT target is checked against
+  `SSRF_CONNECT_ALLOWLIST` as part of the dial itself (both legs share
+  `Connect.dial_passthrough/3`): 403 `Access denied`, an error-level `⛔` log
+  line, and an `inbound_connections` row closed `ssrf_blocked`. An
+  intercepted tunnel is not checked at CONNECT time: the target it finally
+  dials is decided by the rules that run on the decrypted request —
+  `rewrite_host` may retarget it — and *that* host is validated by the
+  upstream dial. So a tenant fronting an internal name (say `mule.local`
+  resolving to loopback) with rewrite rules works through the relay exactly
+  as it does on the plain port, without allowlisting the pre-rewrite name.
+
+  Two consequences for an **intercepting** tenant, both identical to the
+  plain port: a probe at a private address is answered `200 Connection
+  Established`, the inner TLS is terminated (minting a leaf for the name
+  first), and only the request inside is refused — as a `502` whose body
+  says `request blocked by SSRF protection`, a warning-level log line, and
+  an `http_exchanges` row; the connection itself closes `normal`, so alerts
+  keyed on `close_reason = ssrf_blocked` see only passthrough refusals. And
+  because the leaf is minted before anything is dialed, an authenticated
+  client can make the proxy generate one certificate per distinct
+  never-resolving hostname; the tenant connection quota bounds how many at
+  once, not how many over time.
 
 Terminating the inner TLS requires a server-side handshake over an
 `:sslsocket`, which OTP's `ssl` will not drive directly. It runs instead on a
