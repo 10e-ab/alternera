@@ -182,7 +182,8 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
         Logger.info(
           "Completed mock staleness check for tenant #{tenant_id} in #{duration_ms}ms: " <>
-            "#{result.tests_checked} tests checked, #{result.candidates_created} update candidates created"
+            "#{result.tests_checked} tests checked, #{result.candidates_created} update candidates created, " <>
+            "#{result.errors} not checked"
         )
 
         {:ok, result}
@@ -343,15 +344,19 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         end
       end)
 
-    # Aggregate results
-    tests_checked = length(results)
-
+    # `tests_checked` counts the tests a staleness comparison actually ran for.
+    # A test whose batch failed to load, or whose own check timed out or
+    # crashed, was NOT compared against anything — counting it here would read
+    # as work done and hide the gap behind an `errors` figure nobody
+    # cross-references. Both figures are reported, and both are logged.
+    tests_checked = Enum.count(results, &match?({:ok, _}, &1))
+    errors = Enum.count(results, &match?({:error, _}, &1))
     candidates_created = Enum.sum(for {:ok, count} <- results, do: count)
 
     %{
       tests_checked: tests_checked,
       candidates_created: candidates_created,
-      errors: Enum.count(results, &match?({:error, _}, &1))
+      errors: errors
     }
   end
 
