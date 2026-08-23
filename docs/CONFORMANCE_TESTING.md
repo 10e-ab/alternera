@@ -25,10 +25,83 @@ Background research on which suites exist and why these were picked:
 | `autobahn-client` | the same suite against our **upstream client** role | the same listener, with the fuzzer as the upstream | same image, two containers |
 | `testssl-ingress` | TLS configuration: protocols, ciphers, key exchange, certificate, known vulnerabilities | the **secure ingress on the proxy port** (`:8888`) | `testssl.sh` on PATH (baked into the release runner bundle) or `docker run ghcr.io/testssl/testssl.sh:3.2` |
 | `testssl-reverse` | the same scan, plus HTTP response headers and whether the listener serves its certificate **chain** | the **TLS reverse listener** (`:8443`) | same |
+| `http11probe-reverse` | HTTP/1.1 against what RFC 9110/9112 **require**: 213 raw payloads over compliance, request smuggling, malformed input, normalization and connection handling, scored per test | the **plain reverse listener** (`:8080`), forwarding to a never-refusing origin | `docker` + a one-time `./conformance/http11probe_prepare.sh` |
+| `http11probe-forward` | the same normative corpus through the **forward proxy port**, each case annotated with what the reverse listener did (`[differs-from-reverse]`) | the **forward proxy** (`:8888`), reached through a source-bound relay | same, plus host prerequisites (below) |
 | `http-garden-reverse` | HTTP/1.1 request parsing and forwarding, **differentially** against haproxy, nginx and pound: what did each proxy *emit* for the same bytes? | the **plain reverse listener** (`:8080`) | `docker` + a one-time `./conformance/http_garden_prepare.sh` |
 | `http-garden-forward` | the same corpus through the **forward proxy port**, which runs only the lenient head parser; every case is annotated with what the reverse listener did (`[differs-from-reverse]`) | the **forward proxy** (`:8888`), reached through a source-bound relay so the run is attributed to the test tenant | same, plus host prerequisites (below) |
 
-Planned: h1spec.
+The two HTTP/1.1 tools are deliberate halves of one question. The garden
+asks *"are we the odd one out among four proxies"* and is green whenever
+all four are wrong together; Http11Probe asks *"does this obey RFC
+9110/9112"* and does not care what anyone else does. Where they disagree
+is the most interesting output either of them has —
+[CONFORMANCE_FINDINGS.md](CONFORMANCE_FINDINGS.md) records four such
+cases.
+
+Still unmeasured by any suite: the **response direction** (the status line
+we emit, chunked responses, HEAD, 304, trailers, and what we forward when
+an *upstream* answers malformed). Both HTTP/1.1 suites drive the request
+side only.
+
+### Why http11probe needs its own origin, and why that origin never refuses
+
+Every other suite can point at whatever the proxy already forwards to.
+This one cannot, because its verdicts are about **who refused** — and in a
+proxy chain the refusal can come from either end.
+
+Measured on 2026-08-23, with an origin that served the probe's routes
+correctly but rejected malformed requests the way a real server does:
+**eleven cases scored as the proxy's pass because the ORIGIN answered
+`400`** to bytes the proxy had forwarded. Obsolete line folding,
+`Content-Length: +5`, `Host: a:8080/path`, a bare CR in a header value, a
+NUL in a header value, comma-joined `Host` headers — three of them open
+garden findings by name. A suite scored that way grades whoever is
+strictest in the chain.
+
+So `ReactiveProxy.Conformance.ProbeUpstream` implements the probe's
+four-route contract (`/echo`, `/cookie`, POST-echo, `OK`) and **answers
+`200` to everything it can read**. The only way a "400 or close" case goes
+green is the proxy refusing. Two consequences to know when reading a run:
+
+  * Every response is stamped `Server: http11probe-upstream`, so each case
+    is tagged **`forwarded`** (the origin answered — we passed these bytes
+    through), **`refused`** (we answered), **`mixed`** (a multi-step case
+    where one step reached the origin and another did not) or
+    **`silent`**. A red `forwarded` case and a red `refused` case are very
+    different defects.
+  * When the origin cannot frame a request it answers `200` and closes,
+    rather than guess and corrupt the next case on the proxy's pooled
+    connection. The probe credits a close as a correct outcome, so those
+    passes are tagged **`origin-unframed`** and listed in
+    `observations.origin_unframed`. In the baseline that is five cases,
+    all of them F1 shapes: the pass was earned by the fixture, not by us.
+
+### Four ways a run refuses to be recorded
+
+All four are ways a run looks clean while measuring nothing, and the last
+one is the one that surprised us:
+
+  * the **origin** ever answered 4xx/5xx — the fixture refused something,
+    so the run grades its strictness rather than ours;
+  * the **origin died** mid-run — every later case becomes a `502` the
+    proxy produced, which reads like a wall of findings and is not one;
+  * more than five cases could not be **executed** at all;
+  * more than a quarter of executed cases got **no response**, or the
+    end-of-run canary no longer reaches our origin — **the target stopped
+    answering**.
+
+That last gate exists because of a measured near-miss. A run taken while
+the target was being recompiled scored **129 / 30 — better than the true
+121 / 38** — because this corpus credits "closed without a response" as a
+correct refusal, so a broken target looks like a strict one. It had 95
+silent cases where a healthy run has 10. Every healthy run recorded so
+far, at both doors, sits at 10–11; the gate is at 25% of executed cases
+and is skipped for selections under 20 cases, where an all-silent run
+(two hang cases, say) is perfectly normal.
+
+The suite also re-runs the reachability canary **after** the 213 cases,
+not just before: the preflight only proves the chain worked when the run
+started.
 
 ### The garden is not like the others
 
@@ -321,6 +394,22 @@ Its case patterns are group names, ids or globs rather than spec sections:
 TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden-reverse --cases "trophy ours/*chunk*"
 ```
 
+⚠️ **The garden's `a` is test data, not a name anyone chose for brevity.**
+It cannot be renamed to something more descriptive. `Host: a` is authored
+into the corpus **as bytes**, and seven payloads carry a
+`Content-Length` counting a body that contains it — `Content-Length: 31`
+is exactly the length of `GET /evil HTTP/1.1\r\nHost: a\r\n\r\n`.
+A longer name silently invalidates those smuggling vectors, which is the
+one thing a conformance corpus must never do. Give the `/etc/hosts` line
+a comment instead:
+
+```
+127.0.0.1 a   # HTTP Garden conformance corpus — authored into the payload bytes, do not rename
+```
+
+(`http11probe` has the opposite property and is freely renameable: it
+computes every such length at run time.)
+
 The forward suite needs, on the proxy host, in addition to the garden images:
 the relay's source address bound to a proxy user in `TEST_TENANT_ID`
 (`mix run system_test/setup_tenants.exs` binds `127.0.0.3` to the System
@@ -336,6 +425,70 @@ names whichever prerequisite is missing — a `407` here costs one
 ```bash
 TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden-forward
 ```
+
+The probe suites need their own one-time preparation — it clones the
+pinned checkout, builds the .NET CLI into an image (~2 minutes, ~330 MB)
+and snapshots the published comparison grid:
+
+```bash
+./conformance/http11probe_prepare.sh
+```
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http11probe-reverse
+```
+
+Its selection is either **one category** or a list of **exact test ids**;
+the probe has no globs and no exclude flag of its own, so exclusions are
+applied to the report afterwards (and recorded in `selection`, which is
+what keeps the run-to-run diff comparing like with like):
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http11probe-reverse --cases "Smuggling"
+```
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http11probe-reverse --cases "SMUG-CHUNK-NEGATIVE COMP-BASELINE"
+```
+
+The forward variant needs three things on the **proxy host** that the
+reverse one does not, because the probe's `Host` is the address it dialled
+and a forward proxy *dials `Host`* — so the two ends have to resolve the
+same name to different addresses (§ "Why the probe's forward door is a
+different topology"):
+
+```bash
+sudo sh -c 'echo "127.0.0.5 http11probe   # Http11Probe conformance origin" >> /etc/hosts'
+```
+
+```bash
+sudo ifconfig lo0 alias 127.0.0.5 up   # macOS; the relay's 127.0.0.3 too
+```
+
+…and `http11probe` on the SSRF allowlist, which the running server
+reads at boot:
+
+```bash
+SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,http11probe PRO=True mix phx.server
+```
+
+The name is deliberately suffix-less. `.local` is reserved for multicast
+DNS (RFC 6762) and `.test` for testing (RFC 6761) — both carry resolver
+behaviour that can answer before `/etc/hosts` does — while a bare label
+is answered from the hosts file with no special casing. The HTTP Garden's
+`a` is a bare label for the same reason.
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http11probe-forward
+```
+
+One real request goes through the whole chain before the other 212, and
+names whichever prerequisite is missing. `HTTP11PROBE_TARGET_NAME`
+changes the name if `http11probe` is awkward — it is also the
+reverse suite's site hostname, and those are unique across all tenants.
+Any name works: every probe payload that embeds the host inside a
+smuggled request computes its `Content-Length` at run time, so no case
+depends on how long the name is.
 
 Why no `rewrite_host` rule to reach the echo: a transforming rule makes the
 forwarder rebuild the request head from its parsed view, which erases exactly
@@ -687,6 +840,207 @@ Other effects worth knowing before running one:
   but expected.
 - No `certificate_errors` rows: those are written only for a
   presented-but-unmatched client certificate, and testssl presents none.
+
+## http11probe-reverse baseline (2026-08-23)
+
+**213 cases, 121 passed, 38 failed, 54 skipped, ~80 s.** Two consecutive
+runs differed on **zero** cases.
+
+The suite's own headline is `Score: 121/159` — that number counts the
+tool's `Warn` verdicts as passes, and so does this report. The published
+grid does **not**: its `passed` column is strict passes only, which for
+this run is **101** (121 − 20 warnings).
+
+| category | total | passed | failed | warn | unscored |
+|---|---|---|---|---|---|
+| compliance | 69 | 46 | 12 | 8 | 11 |
+| smuggling | 87 | 48 | 19 | 5 | 20 |
+| malformed-input | 26 | 18 | 7 | 4 | 1 |
+| normalization | 5 | 4 | 0 | 2 | 1 |
+| web-sockets | 5 | 5 | 0 | 1 | 0 |
+| cookies | 12 | — | — | — | 12 |
+| capabilities | 9 | — | — | — | 9 |
+
+Who answered: **108 forwarded** (the origin), **91 refused** (us), **4
+mixed**, **10 silent**. Ten cases hang to the probe's per-case timeout.
+
+### Where that puts us, honestly
+
+At 101 strict passes we are 34th of 46 in the published grid — level with
+H2O and Sisk, behind Nginx (118), Envoy (119) and HAProxy (121), ahead of
+Caddy (90), Traefik (87) and Pingora (67).
+
+That ranking needs one structural caveat before it means anything.
+**Most of the grid is servers answering directly**, and a server has only
+two options: accept or reject. Nginx, HAProxy and Envoy are in the grid
+with the request terminated in Lua, njs or a `direct_response` — they
+never forward anything, so the failure mode this corpus is mostly about
+("you passed malformed bytes to somebody else") is not available to them.
+The only entries that actually forward to a separate origin are **Traefik
+(87)** and **Pingora (67)**, and we are ahead of both.
+
+The second caveat runs the other way: both of those forward to a *strict*
+Go or Rust origin, whose own `400`s count as their passes. Ours refuses
+nothing, by design (above). So this number is measured against a
+deliberately harsher setup than the grid's proxy entries, and a strict
+rank comparison flatters them.
+
+### What the baseline means
+
+The 38 failures fall into four groups, and the `forwarded`/`refused` tag
+is what separates them.
+
+**A. We answered, with the wrong status** (7 cases, `refused`):
+
+  * `RFC9112-7.1-MISSING-HOST`, `COMP-HOST-EMPTY-VALUE`,
+    `COMP-HOST-WITH-USERINFO`, `RFC9112-3-CR-ONLY-LINE-ENDING`,
+    `MAL-H2-PREFACE` — we send **421**. RFC 9112 §3.2 wants `400`; `421`
+    is the reverse listener's *unknown-host* contract (feature 026)
+    bleeding into the *absent* and *malformed* host cases.
+  * `MAL-LONG-METHOD` — **431** for a 200-byte method, which is not a
+    header-fields problem.
+  * `MAL-CHUNK-EXT-64K` — **502**.
+
+**B. We forwarded a bad chunk line and blamed the upstream** (7 cases,
+`refused` with **502**): `SMUG-CHUNK-{UNDERSCORE, HEX-PREFIX,
+MISSING-TRAILING-CRLF, SPILL, NEGATIVE, BARE-CR-TERM, LF-TERM}`. The
+origin could not frame what we sent and closed; we told the client the
+upstream was unreachable. This is [F1](CONFORMANCE_FINDINGS.md#f1) seen
+from the other side.
+
+**C. We forwarded what the RFC says to reject** (14 cases, `forwarded`,
+origin answered 200): `RFC9112-5.1-OBS-FOLD`,
+`RFC9112-5-EMPTY-HEADER-NAME` (`: value`), `COMP-VERSION-LEADING-ZEROS`
+(`HTTP/01.1`), `COMP-HOST-WITH-PATH`, `COMP-ASTERISK-WITH-GET`,
+`SMUG-BARE-CR-HEADER-VALUE`, `SMUG-MULTIPLE-HOST-COMMA`,
+`SMUG-CHUNK-{BARE-SEMICOLON, EXT-INVALID-TOKEN, EXT-CTRL, EXT-CR,
+SIZE-TRAILING-OWS}`, `MAL-{CONTROL-CHARS-HEADER, NON-ASCII-URL,
+NUL-IN-HEADER-VALUE, URL-OVERLONG-UTF8}`. Five more
+(`RFC9112-6.1-CL-PLUS-SIGN`, `SMUG-CHUNK-SIZE-PLUS`,
+`SMUG-CHUNK-LEADING-SP`, `SMUG-CL-NEGATIVE-ZERO`) are the same shape but
+`origin-unframed`.
+
+**D. Ours alone** (2 cases):
+
+  * `COMP-NO-1XX-HTTP10` — we send `100 Continue` to an **HTTP/1.0**
+    client. RFC 9110 §10.1.1 MUST NOT. Nothing differential could have
+    found this; no other proxy was asked.
+  * `SMUG-CHUNK-EXT-LF` and `SMUG-CHUNK-LF-TRAILER` hang to the timeout
+    rather than deciding.
+
+New findings are written up as
+[F9–F11](CONFORMANCE_FINDINGS.md) and the four places this suite
+contradicts the garden are in that file's summary.
+
+### Blast radius, measured
+
+  * 213 sequential connections, one at a time, in ~80 s. The pool,
+    `StreamBudget` and listener admission are untouched.
+  * **Three `logs/error.log` lines per run**, all `[ExchangeBuffer]
+    QUARANTINED poison row`: a NUL and an overlong-UTF-8 sequence
+    (`%C0%AF`) in forwarded headers that Postgres text cannot hold. Those
+    three exchanges are **not recorded** — a smuggling-shaped request is
+    exactly the one you would want in the log. That is
+    [F8](CONFORMANCE_FINDINGS.md#f8)'s sibling: F8 was the retry loop,
+    this is the loss.
+  * ~140 exchanges recorded in the System Test tenant, zero rule
+    executions.
+  * Ten cases hold a connection open for the full 5-second per-case
+    timeout. One or two cases per run occasionally fail to *connect* at
+    all shortly afterwards; those are re-run once and the retry is
+    recorded in `observations.retried` (see "When a case cannot be
+    executed").
+
+### When a case cannot be executed
+
+A case the probe could not connect for is reported as `Error`, and the
+tool drops it from its own `scored` denominator — so one flaky connect
+silently moves the score a run-to-run diff is supposed to hold still.
+Errored cases are therefore re-run once, and the retry is recorded rather
+than absorbed: `observations.retried` lists what was re-run, what
+resolved and what did not. `HTTP11PROBE_RETRY=0` switches it off.
+
+More than five unexecutable cases is reported as a run **error** instead
+of a matrix: that is what a listener which stopped accepting looks like,
+and it would otherwise be recorded as a clean run with fewer failures.
+The same applies if the origin dies mid-run — every later case becomes a
+`502` the proxy produced, which reads like a wall of findings and is not
+one.
+
+## http11probe-forward baseline (2026-08-23)
+
+**213 cases, 116 passed, 43 failed, 54 skipped, ~90 s.** 95 strict passes
+(116 − 21 warnings). **19 cases behave differently at the two front
+doors**, which is the reason the suite exists.
+
+Who answered: **119 forwarded**, **80 refused**, **4 mixed**, **10
+silent** — the same shape as a reverse run, which is what makes the two
+comparable.
+
+The forward door is **more lenient about header grammar** and **stricter
+about the request line**, and the 19 differences split along exactly that
+seam:
+
+**Forwarded here, refused at the reverse listener** (9 cases, all red):
+`RFC9112-5-HEADER-NO-COLON`, `RFC9112-5-INVALID-HEADER-NAME`,
+`RFC9110-5.6.2-SP-BEFORE-COLON`, `COMP-WHITESPACE-BEFORE-HEADERS`,
+`COMP-VERSION-MISSING-MINOR`, `COMP-VERSION-WHITESPACE`,
+`MAL-NON-ASCII-HEADER-NAME`, `MAL-LONG-HEADER-NAME`,
+`MAL-LONG-HEADER-VALUE`. This is [F7](CONFORMANCE_FINDINGS.md#f7) and
+[F12](CONFORMANCE_FINDINGS.md#f12) measured normatively: the lenient
+front-door peek drops colon-less lines and passes the rest through, where
+`ReverseProxy.Ingress` answers `400`/`431`.
+
+**Refused here, forwarded (or silent) at the reverse listener** (3
+cases): `RFC9112-2.2-BARE-LF-REQUEST-LINE` and
+`RFC9112-2.3-HTTP09-REQUEST` — the peek treats a bare-LF or version-less
+request LINE as fatal, which the reverse listener's `decode_packet` does
+not. Both still pass; the doors just reach the pass differently.
+
+**Green here for the wrong reason** (4 cases, and this is the one to read
+carefully): `RFC9112-7.1-MISSING-HOST`, `COMP-HOST-EMPTY-VALUE`,
+`RFC9112-3-CR-ONLY-LINE-ENDING` and `MAL-H2-PREFACE` **pass** on the
+forward door while failing on the reverse one. Not because the forward
+door is better — because there is no site lookup, so
+[F9](CONFORMANCE_FINDINGS.md#f9)'s `421` never happens and the answer
+lands inside what the RFC allows. Fixing F9 turns those four green on the
+reverse door too.
+
+**One correct behaviour scored as a failure:** `COMP-METHOD-CONNECT`
+answers `200 Connection established`, because on this port CONNECT is the
+proxy's job. The probe scores it as a server would (`400/405/501`). See
+[N4](CONFORMANCE_FINDINGS.md#n4) — read it as "the forward door is a
+forward proxy", not as a defect.
+
+### Why the probe's forward door is a different topology
+
+`TestContext.HostHeader` is the address the probe connected to, and a
+forward proxy **dials `Host`**. Point the probe at the relay and the
+proxy dials the relay — a loop by construction, which
+`Streaming.SelfLoopGuard` does not catch because the port is not ours. A
+routing rule cannot fix it either: a transforming rule makes the
+forwarder rebuild the header block from its parsed view, which erases the
+leniency the suite exists to measure.
+
+The way out is **split-horizon naming** — one name, one port, two
+addresses:
+
+```
+probe (container) ─► http11probe:P ─(--add-host …:<gateway>)─► host:P   the relay
+                                                                     └─► :8888 from 127.0.0.3
+proxy: Host: http11probe:P ─► /etc/hosts 127.0.0.5 … ───────► 127.0.0.5:P   the origin
+```
+
+Two details that are load-bearing rather than incidental:
+
+  * `--add-host <name>:host-gateway` is **not** used. On Docker Desktop
+    29.6 the literal `host-gateway` alias resolves to an IPv6 gateway
+    address while `host.docker.internal` resolves to IPv4, so the probe
+    would connect somewhere the relay is not listening. The gateway is
+    resolved from inside a container first, as `TestsslRunner` does.
+  * On Linux the relay binds the **docker bridge gateway**, not
+    `0.0.0.0`: the origin holds the same port on another address, and a
+    wildcard bind would collide with it.
 
 ## Reading an http-garden-reverse run
 

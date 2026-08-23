@@ -21,6 +21,20 @@
 #   testssl-reverse   The same scan against the reverse TLS listener, with a
 #                     site whose certificate is signed by a CA minted for the
 #                     run (so the chain-of-trust check is a real one).
+#   http11probe-reverse   NORMATIVE HTTP/1.1: 213 raw payloads scored against what
+#                     RFC 9110/9112 REQUIRE — compliance, request smuggling,
+#                     malformed input, normalization — through the PLAIN reverse
+#                     listener. Needs docker AND a one-time
+#                     ./conformance/http11probe_prepare.sh. Case patterns are ONE
+#                     category ("Smuggling") or exact test ids
+#                     ("SMUG-CHUNK-NEGATIVE").
+#   http11probe-forward   The same normative corpus through the FORWARD proxy
+#                     port, each case annotated with what the reverse listener
+#                     did. Needs the prepare script above PLUS, on the proxy
+#                     host: `127.0.0.5 probe` in /etc/hosts, `probe` on the SSRF
+#                     allowlist, and HTTP11PROBE_SOURCE_IP (default 127.0.0.3)
+#                     bound to a proxy user in TEST_TENANT_ID. The preflight
+#                     names whichever is missing.
 #   http-garden-reverse   Differential HTTP/1.1: the same payloads through the
 #                     PLAIN reverse listener and through reference proxies
 #                     (haproxy, nginx, pound), comparing what each EMITTED.
@@ -59,6 +73,10 @@
 #                                    see conformance/suites/http-garden-reverse.exs
 #   HTTP_GARDEN_RELAY_PORT / HTTP_GARDEN_RELAY_BIND / HTTP_GARDEN_SOURCE_IP
 #                                    see conformance/suites/http-garden-forward.exs
+#   HTTP11PROBE_IMAGE / HTTP11PROBE_GRID / HTTP11PROBE_CASE_TIMEOUT_S /
+#   HTTP11PROBE_TIMEOUT_MS           see conformance/suites/http11probe-reverse.exs
+#   HTTP11PROBE_PORT / HTTP11PROBE_RELAY_BIND / HTTP11PROBE_SOURCE_IP /
+#   HTTP11PROBE_ORIGIN_IP            see conformance/suites/http11probe-forward.exs
 #
 # Output: streams the suite's progress, writes
 # conformance/reports/conformance_<suite>_<ts>.{json,xml,log}, and ends with
@@ -115,7 +133,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [ -z "$SUITE" ]; then
-  echo "ERROR: no suite given (try: h2spec, autobahn-server, autobahn-client, testssl-ingress, testssl-reverse, http-garden-reverse, http-garden-forward)"
+  echo "ERROR: no suite given (try: h2spec, autobahn-server, autobahn-client, testssl-ingress, testssl-reverse, http11probe-reverse, http11probe-forward, http-garden-reverse, http-garden-forward)"
   finish 2
 fi
 
@@ -154,6 +172,13 @@ case "$SUITE" in
     ;;
   http-garden-forward)
     echo "Proxy: ${PROXY_HOST}:${PROXY_PORT} (relayed from ${HTTP_GARDEN_SOURCE_IP:-127.0.0.3})  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}"
+    ;;
+  http11probe-reverse)
+    NEED_PROXY=0
+    echo "Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}  Reverse HTTP: 127.0.0.1:${REVERSE_HTTP_PORT}"
+    ;;
+  http11probe-forward)
+    echo "Proxy: ${PROXY_HOST}:${PROXY_PORT} (relayed from ${HTTP11PROBE_SOURCE_IP:-127.0.0.3})  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}"
     ;;
   testssl-ingress)
     NEED_DASHBOARD=0

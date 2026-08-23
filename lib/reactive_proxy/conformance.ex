@@ -123,6 +123,36 @@ defmodule ReactiveProxy.Conformance do
       requires: []
     },
     %{
+      id: "http11probe-reverse",
+      name: "Http11Probe (reverse listener)",
+      description:
+        "HTTP/1.1 against what RFC 9110/9112 REQUIRE: compliance, request smuggling, " <>
+          "malformed input, normalization and connection handling, scored per test and " <>
+          "comparable with the tool's published grid of 40+ servers",
+      script: "conformance/suites/http11probe-reverse.exs",
+      target: "reverse plain listener",
+      # The CLI is .NET, which the runner bundle does not carry, so the
+      # suite runs from a docker image built once by
+      # `conformance/http11probe_prepare.sh`; the runner names the script
+      # when the image is missing.
+      requires: [:docker]
+    },
+    %{
+      id: "http11probe-forward",
+      name: "Http11Probe (forward proxy)",
+      description:
+        "The same normative corpus through the forward proxy port, which runs only the " <>
+          "lenient head parser; each case is annotated with what the reverse listener did",
+      script: "conformance/suites/http11probe-forward.exs",
+      target: "forward proxy port",
+      # Docker as above, plus host prerequisites the preflight verifies
+      # with a real request: an IP-bound proxy user for the relay's source
+      # address, and `probe` resolving to the origin (and allowlisted) on
+      # the PROXY host — see the runner's moduledoc for why the two ends
+      # must resolve the same name differently.
+      requires: [:docker]
+    },
+    %{
       id: "http-garden-reverse",
       name: "HTTP Garden (reverse listener)",
       description:

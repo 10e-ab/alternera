@@ -1,6 +1,6 @@
 ---
 name: system-load-testing
-description: "Runbook for ReactiveProxy system tests (system_test/, end-to-end against a live proxy), load tests (load_test/), and protocol-conformance suites (conformance/: h2spec, Autobahn, testssl.sh, HTTP Garden) — how to run them, prerequisites, remote-server env vars, and report locations. Use when running or debugging system, load, or conformance tests."
+description: "Runbook for ReactiveProxy system tests (system_test/, end-to-end against a live proxy), load tests (load_test/), and protocol-conformance suites (conformance/: h2spec, Autobahn, testssl.sh, HTTP Garden, Http11Probe) — how to run them, prerequisites, remote-server env vars, and report locations. Use when running or debugging system, load, or conformance tests."
 ---
 
 ## System Testing
@@ -106,6 +106,8 @@ a finding to triage, never a gate.
 | `autobahn-client` | WebSocket, our upstream-client role | reverse plain `:8080` | docker |
 | `testssl-ingress` | TLS config of the proxy port | secure ingress `:8888` | `testssl.sh` on PATH or docker; **no tenant, no dashboard** |
 | `testssl-reverse` | the same scan + certificate chain | reverse TLS `:8443` | same |
+| `http11probe-reverse` | HTTP/1.1 against what RFC 9110/9112 **require** (213 cases: compliance, smuggling, malformed input, normalization) | reverse plain `:8080` | docker + one-time `./conformance/http11probe_prepare.sh` |
+| `http11probe-forward` | the same normative corpus through the forward door, annotated with what the reverse door did | forward proxy `:8888` | same, plus host prerequisites (below) |
 | `http-garden-reverse` | HTTP/1.1 parsing + forwarding, **differentially** vs haproxy/nginx/pound | reverse plain `:8080` | docker + one-time `./conformance/http_garden_prepare.sh` |
 | `http-garden-forward` | the same corpus through the lenient forward parser, annotated with what the reverse door did | forward proxy `:8888` | same, plus host prerequisites (below) |
 
@@ -121,15 +123,41 @@ TEST_TENANT_ID=… ./conformance/run_conformance.sh autobahn-client --exclude-ca
 # The garden takes group names, ids or globs
 TEST_TENANT_ID=… ./conformance/run_conformance.sh http-garden-reverse --cases "trophy ours/*chunk*"
 TEST_TENANT_ID=… ./conformance/run_conformance.sh http-garden-forward
+
+# The probe takes ONE category or exact test ids (no globs — it filters in the tool)
+TEST_TENANT_ID=… ./conformance/run_conformance.sh http11probe-reverse
+TEST_TENANT_ID=… ./conformance/run_conformance.sh http11probe-reverse --cases "Smuggling"
+TEST_TENANT_ID=… ./conformance/run_conformance.sh http11probe-reverse --cases "SMUG-CHUNK-NEGATIVE"
 ```
+
+**The two HTTP/1.1 suites answer different questions.** The garden is
+differential — green whenever all four proxies are wrong together. The probe is
+normative and ignores what anyone else does. Read them together; where they
+disagree is the interesting part (`docs/CONFORMANCE_FINDINGS.md` N3).
 
 **Garden prerequisites.** Both garden suites need `./conformance/http_garden_prepare.sh`
 run once per machine (it builds three reference proxies from source — tens of minutes,
 several GB, never inside a run). `http-garden-forward` additionally needs, on the proxy
 host: `HTTP_GARDEN_SOURCE_IP` (default `127.0.0.3`) bound to a proxy user in
 `TEST_TENANT_ID`, `127.0.0.1 a` in `/etc/hosts`, `a` on the SSRF allowlist, and port 80
-free. Its preflight sends one real request and names whichever is missing, so a
+free. ⚠️ The garden's `a` is NOT renameable — `Host: a` is authored into the
+corpus bytes and seven payloads carry a `Content-Length` counting a body that
+contains it. Comment the /etc/hosts line rather than "improving" the name. Its preflight sends one real request and names whichever is missing, so a
 misconfigured box costs one `407`, not a rate-limit lockout.
+
+**Probe prerequisites.** `./conformance/http11probe_prepare.sh` once per machine
+(clones the pinned checkout, builds the .NET CLI image, snapshots the published
+comparison grid — ~2 min). `http11probe-forward` additionally needs, on the proxy
+host: the relay's source IP (default `127.0.0.3`) bound to a proxy user, the
+origin's alias `127.0.0.5` up, `127.0.0.5 http11probe` in `/etc/hosts`, and
+`http11probe` on the SSRF allowlist — the probe's `Host` is the address it dialled and a forward
+proxy dials `Host`, so the two ends must resolve the same name differently. Its
+preflight sends one real request and names whichever is missing.
+
+⚠️ The probe's origin (`Conformance.ProbeUpstream`) **never answers 4xx/5xx** on
+purpose: with a strict origin, eleven cases scored as the proxy's pass because
+the ORIGIN refused what we had forwarded. A run refuses to be recorded if the
+origin ever refuses, or if it dies mid-run.
 
 A restricted run is only diffed against previous runs of the SAME selection, so
 iterating on one family never reports the rest of the suite as "fixed".

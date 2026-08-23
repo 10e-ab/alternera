@@ -614,13 +614,18 @@ runbooks (prerequisites, remote-server env vars, scenarios, reports), use the
 
 Protocol-conformance suites are a THIRD Observatory run type, not system tests:
 `./conformance/run_conformance.sh <suite>` or the Observatory Conformance tab;
-per-case results + run-to-run diff, never a gate. Seven suites today — `h2spec`
+per-case results + run-to-run diff, never a gate. Nine suites today — `h2spec`
 (HTTP/2), `autobahn-server`/`autobahn-client` (WebSocket both directions),
-`testssl-ingress`/`testssl-reverse` (TLS), and `http-garden-reverse`/
-`http-garden-forward` (differential HTTP/1.1 against haproxy, nginx and pound at
-both front doors). Autobahn and both gardens are docker-only; the gardens also
-need a one-time `./conformance/http_garden_prepare.sh`, and the forward one needs
-host prerequisites its preflight names. See `docs/CONFORMANCE_TESTING.md`.
+`testssl-ingress`/`testssl-reverse` (TLS), `http-garden-reverse`/
+`http-garden-forward` (DIFFERENTIAL HTTP/1.1 against haproxy, nginx and pound at
+both front doors) and `http11probe-reverse`/`http11probe-forward` (NORMATIVE
+HTTP/1.1 — RFC 9110/9112 MUSTs, 213 cases, plus an external comparison grid of
+40+ servers). Autobahn, both gardens and both probes are docker-only; the gardens
+need a one-time `./conformance/http_garden_prepare.sh` and the probes
+`./conformance/http11probe_prepare.sh`; both forward variants need host
+prerequisites their preflights name. ⚠️ The probe's origin
+(`Conformance.ProbeUpstream`) never answers 4xx/5xx by design — a strict origin
+made 11 cases score as OUR pass. See `docs/CONFORMANCE_TESTING.md`.
 
 <!-- phoenix:elixir-start -->
 ## phoenix:elixir usage

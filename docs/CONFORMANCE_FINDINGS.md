@@ -1,14 +1,19 @@
 # Open proxy findings from conformance testing
 
-Date: 2026-08-22. **Nothing here is fixed except F8.** These are defects
+Date: 2026-08-23. **Nothing here is fixed except F8.** These are defects
 and decisions the conformance suites surfaced, written down so they can be
 worked on independently of the suites that found them.
 
+F12 and N4 were measured on 2026-08-23 by `http11probe-forward`.
 F1–F6 and N1 were measured on 2026-08-22 by the `http-garden-reverse`
 differential suite against the plain reverse listener, across three runs
 with an identical failing set; F7, F8 and N2 by `http-garden-forward`
-against the forward proxy port the same day (all of F1–F6 reproduce there). Each finding names the case(s) that prove
-it, so a fix can be verified by re-running just those.
+against the forward proxy port the same day (all of F1–F6 reproduce
+there). F9–F11 and N3 were measured on 2026-08-23 by
+`http11probe-reverse`, which asserts RFC 9110/9112 rather than comparing
+us with other proxies, across two runs with an identical failing set.
+Each finding names the case(s) that prove it, so a fix can be verified by
+re-running just those.
 
 Facts marked **(inferred)** are reasoning from the code, not measurements —
 they are the parts to check first, not to trust.
@@ -27,6 +32,17 @@ TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh http-g
 TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh http-garden-forward --cases "trophy/14* trophy/20* trophy/06* ours/space-before-colon"
 ```
 
+For the normative findings (F9–F11), which need their own one-time
+preparation:
+
+```bash
+./conformance/http11probe_prepare.sh
+```
+
+```bash
+TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh http11probe-reverse --cases "RFC9112-7.1-MISSING-HOST COMP-HOST-EMPTY-VALUE SMUG-CHUNK-NEGATIVE COMP-NO-1XX-HTTP10"
+```
+
 The case detail in the report carries the raw bytes every proxy emitted,
 which is the actual evidence. Reading guide and full baseline:
 [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md).
@@ -43,8 +59,14 @@ which is the actual evidence. Reading guide and full baseline:
 | [F6](#f6) | `Connection` (and `Keep-Alive`) forwarded to the upstream | 0 — quirks only | Medium (spec) |
 | [F7](#f7) | **Forward door:** field lines with no colon, a NUL, a high byte, or whitespace before the colon are accepted and forwarded verbatim; `Name : n` is read as `Name` and a missing body is waited for | 4 | **High** |
 | [F8](#f8) | **Recording:** a non-UTF-8 header name made a whole insert batch retry forever — **FIXED 2026-08-22** | 1 | was High (operational) |
+| [F9](#f9) | **We answer `421` where RFC 9112 requires `400`** — a missing, empty or malformed `Host` is not a misdirected request | 5 | Medium |
+| [F10](#f10) | **A client-side framing error is reported as `502 upstream unreachable`** — we blame the backend for bytes the client sent | 7 | Medium |
+| [F11](#f11) | **We send `100 Continue` to an HTTP/1.0 client** (RFC 9110 §10.1.1 MUST NOT) | 1 | Low–Medium |
+| [F12](#f12) | **Forward door:** oversized header names and values are forwarded, where the reverse listener answers `431` | 3 | Medium |
 | [N1](#n1) | We refuse bare-LF request heads that every reference accepts | 1 | Not a bug |
 | [N2](#n2) | The forward door routes absolute-form by its authority and ignores `Host` | 1 | Not a bug |
+| [N3](#n3) | Four cases where the normative suite and the differential suite disagree — and the normative one is right | 4 | Not a bug |
+| [N4](#n4) | The forward door answers `CONNECT` with `200 Connection established`, which a server-tester scores as a failure | 1 | Not a bug |
 
 **On severity.** None of these is an exploit on its own. Each is a *desync
 primitive*: it only matters when the next hop reads the same bytes
@@ -431,6 +453,172 @@ exchange with the `\x85` header is simply not recorded.
 `logs/debug.log` — one "rejected … salvaging row-by-row" line and one
 "QUARANTINED" line, then silence. Unit: `test/reactive_proxy/proxy/recording_retry_test.exs`.
 
+## F9 — `421` where RFC 9112 requires `400` {#f9}
+
+**Cases:** `RFC9112-7.1-MISSING-HOST`, `COMP-HOST-EMPTY-VALUE`,
+`COMP-HOST-WITH-USERINFO`, `RFC9112-3-CR-ONLY-LINE-ENDING`,
+`MAL-H2-PREFACE` (reverse listener).
+
+Five different malformed request heads all get the same answer:
+
+```
+GET / HTTP/1.1\r\n\r\n                    → HTTP/1.1 421 Misdirected Request
+GET / HTTP/1.1\r\nHost: \r\n\r\n            → HTTP/1.1 421 Misdirected Request
+GET / HTTP/1.1\r\nHost: user@probe\r\n\r\n  → HTTP/1.1 421 Misdirected Request
+```
+
+RFC 9112 §3.2 is explicit: a request with no `Host`, or with more than one,
+or with an invalid field value, **must** be answered `400 Bad Request`.
+`421 Misdirected Request` means something else entirely — "this
+connection reached a server that cannot produce a response for this
+authority" — and it is what the reverse listener correctly returns for a
+`Host` naming a site it does not serve (the feature 026 ingress contract).
+
+The mechanism is a missing distinction rather than a wrong constant.
+[`Ingress.route_by_host/3`](../lib/reactive_proxy/reverse_proxy/ingress.ex)
+asks `SiteCache.match/1` and answers `421` on `:no_match` — and a head
+with no `Host`, an empty one, or one that never parsed all arrive at that
+branch as "a host that matches no site". A client error is being reported
+as a routing outcome. A client that follows RFC 9110 §15.5.22 may retry a
+`421` on a fresh connection; retrying a request with no `Host` will fail
+identically forever.
+
+`MAL-H2-PREFACE` (`PRI * HTTP/2.0`) and `RFC9112-3-CR-ONLY-LINE-ENDING`
+land here for the same reason: the head never parsed into a usable
+`Host`, so the missing-host path answered. `421` is a misleading
+description of both.
+
+**Severity: Medium.** No desync — every one of these is refused, which is
+the safe direction. It is a wrong status code on the reject path, worth
+fixing because `421` invites a client retry that cannot succeed.
+
+**Adjacent, same shape:** `MAL-LONG-METHOD` (a 200-byte method) is
+answered `431 Request Header Fields Too Large`. The method is not a
+header field; `400` is the answer RFC 9112 §3 asks for.
+
+---
+
+## F10 — A client framing error is reported as `502 upstream unreachable` {#f10}
+
+**Cases:** `SMUG-CHUNK-UNDERSCORE`, `SMUG-CHUNK-HEX-PREFIX`,
+`SMUG-CHUNK-MISSING-TRAILING-CRLF`, `SMUG-CHUNK-SPILL`,
+`SMUG-CHUNK-NEGATIVE`, `SMUG-CHUNK-BARE-CR-TERM`, `SMUG-CHUNK-LF-TERM`
+(reverse listener).
+
+```
+POST / HTTP/1.1
+Host: probe:8080
+Transfer-Encoding: chunked
+
+-1
+hello
+0
+
+  → HTTP/1.1 502 Bad Gateway
+    Upstream request failed for 127.0.0.1:49493 - upstream unreachable
+```
+
+The chunk-size line is invalid. We do not reject it: we forward it, the
+origin cannot frame it and closes, and we report that to the client as
+the **upstream** being unreachable. The upstream was reachable, answered,
+and was right to give up.
+
+This is [F1](#f1) observed from the response side, and it is why the
+normative suite is worth having next to the differential one — the garden
+compares emitted requests and never looks at what the client is told.
+
+Two things are wrong and they are separable:
+
+  1. **We should have rejected the request.** `400`, per RFC 9112 §7.1
+     (`chunk-size = 1*HEXDIG`). That is F1, and fixing F1 fixes these
+     seven cases outright.
+  2. **Even with F1 unfixed, `502 upstream unreachable` is the wrong
+     description.** The failure is that the message framing was invalid,
+     and blaming a named backend address in the body of an error the
+     *client* caused is both misleading in a log and a small information
+     leak (the response quotes `127.0.0.1:49493`).
+
+**Severity: Medium.** Safe direction — the request does not reach the
+origin intact — but it makes a client-side defect look like an
+infrastructure incident, which is how real outages get misdiagnosed.
+
+---
+
+## F11 — `100 Continue` sent to an HTTP/1.0 client {#f11}
+
+**Case:** `COMP-NO-1XX-HTTP10` (reverse listener).
+
+```
+POST / HTTP/1.0
+Host: probe:8080
+Expect: 100-continue
+Content-Length: 5
+
+hello
+  → HTTP/1.1 100 Continue
+    HTTP/1.1 200 OK …
+```
+
+RFC 9110 §10.1.1: *"A server that receives a 100-continue expectation in
+an HTTP/1.0 request MUST ignore that expectation."* HTTP/1.0 has no
+interim responses, and a 1.0 client that does not understand `100
+Continue` reads it as the response — with a status line it cannot match,
+and a second response still on the wire.
+
+`maybe_handle_100_continue/2` in
+[`h1_pool_forwarder.ex`](../lib/reactive_proxy/proxy/streaming/h1_pool_forwarder.ex)
+emits the interim on seeing the expectation and strips the header, without
+consulting the request version. The fix is one guard on `parsed.version`
+— and RFC 9110 says to ignore the expectation, so the `Expect` header
+should keep being stripped either way.
+
+**Severity: Low–Medium.** Needs an HTTP/1.0 client that sends
+`Expect: 100-continue`, which is rare — but the failure mode is a
+desynchronised response stream, which is the expensive kind.
+
+**Adjacent:** two cases hang rather than decide —
+`SMUG-CHUNK-EXT-LF` (`5;\nhello`) and `SMUG-CHUNK-LF-TRAILER`
+(`0\r\n\n`) wait for bytes that will never arrive until the client
+times out. Both are RFC-May, so neither is a violation; a bounded wait
+would still be better than an unbounded one.
+
+---
+
+## F12 — The forward door forwards oversized header fields {#f12}
+
+**Cases:** `MAL-LONG-HEADER-NAME`, `MAL-LONG-HEADER-VALUE`,
+`MAL-LONG-METHOD` (forward proxy port; measured 2026-08-23 by
+`http11probe-forward`).
+
+```
+GET / HTTP/1.1
+Host: probe:18080
+AAAA…(8 KB of header name)…: value
+
+  reverse listener → HTTP/1.1 431 Request Header Fields Too Large
+  forward door     → forwarded to the upstream, which answered 200
+```
+
+The reverse listener enforces a header-size limit and answers `431`. The
+forward door's lenient head peek does not: it hands the whole oversized
+field to the upstream. `MAL-LONG-METHOD` is the same shape with the
+method rather than a field.
+
+This is [F7](#f7)'s family — "the forward door accepts and forwards what
+the reverse door refuses" — but a distinct mechanism: F7 is about
+malformed *grammar*, this is about missing *limits*. It is also the more
+operationally awkward half: a limit that exists at one front door and not
+the other means the protection an operator thinks they have depends on
+which port the traffic arrived on, and an upstream with a smaller limit
+than ours will be the one to reject — after we have already spent the
+bytes.
+
+**Severity: Medium.** No desync. It is a resource-exhaustion surface
+pushed onto the backend, and an inconsistency between two doors that are
+supposed to enforce the same policy.
+
+---
+
 ## N1 — We refuse bare-LF request heads; every reference accepts them {#n1}
 
 **Case:** `trophy/16-bare-lf-head` (`alone-strict`).
@@ -462,6 +650,50 @@ other proxies serve get a `400` from us — and because the tag
 the request-target's authority and ignore `Host`. Ours is the correct
 behaviour; recorded so the difference from the reverse door is not
 mistaken for one.
+
+## N3 — Where the two HTTP/1.1 suites disagree {#n3}
+
+The point of running a normative suite next to a differential one is the
+gap between them. Four cases sit in it, and in each the normative verdict
+is the one to believe.
+
+| case | garden said | probe says | reading |
+|---|---|---|---|
+| `Transfer-Encoding: ,chunked` ([F2](#f2)) | we are the odd one out | **Pass** — we answer `400` | The garden marked us different because two references forwarded it. RFC 9112 §6.1 says `400`. **F2's first half is a difference, not a defect.** |
+| duplicate `Transfer-Encoding` ([F2](#f2)) | odd one out | **Pass** — `400` | Same. |
+| bare-LF request heads ([N1](#n1)) | we refuse, all three references accept | **Warn** — RFC-May, either is allowed | Confirms N1 was correctly filed as "not a bug". |
+| `HTTP/1.32` ([F5](#f5)) | forwarded verbatim, unlike the references | **Pass** on four of five version cases; only `HTTP/01.1` fails | F5 is narrower than the garden made it look. |
+
+The traffic runs the other way too. Everything in
+[F9](#f9), [F10](#f10) and [F11](#f11) is invisible to a differential
+suite: `421`-vs-`400`, `502`-vs-`400` and a stray `100 Continue` are all
+about the response, and the garden compares emitted *requests* only. No
+amount of re-running it would have found them.
+
+---
+
+## N4 — `CONNECT` on the forward door is not a server method {#n4}
+
+**Case:** `COMP-METHOD-CONNECT` (forward proxy port).
+
+```
+CONNECT example.com:443 HTTP/1.1
+Host: example.com:443
+
+  → HTTP/1.1 200 Connection established
+```
+
+Http11Probe tests **servers**, and RFC 9110 §9.3.6 says a server that
+does not implement tunnelling should answer `400`, `405` or `501`. The
+reverse listener does exactly that (`405`, and the case passes there).
+
+On the forward proxy port, `CONNECT` is the port's whole purpose. `200
+Connection established` is the correct answer, and the red cell is the
+tool applying a server's expectations to a proxy. Recorded rather than
+suppressed: if this case ever changes it means something real happened to
+CONNECT handling.
+
+---
 
 ## Still open from the other suites
 
@@ -498,4 +730,9 @@ So the absence of findings below is not evidence of their absence:
 * **The H1→H2 bridge.** The garden's echo speaks H1, so nothing above
   exercises HPACK translation. h2spec owns that surface.
 * **Responses.** The suite only compares emitted *requests*. See the F1
-  scope note.
+  scope note. `http11probe` scores the status line and connection state
+  of the response, which is how [F9](#f9)–[F11](#f11) surfaced, but
+  neither suite drives an **upstream that answers malformed** — what we
+  forward to a client when the origin sends a bad chunked body, a bad
+  status line or an impossible `Content-Length` is still unmeasured by
+  anything.
