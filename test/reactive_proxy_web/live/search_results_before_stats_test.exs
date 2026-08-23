@@ -270,6 +270,34 @@ defmodule ReactiveProxyWeb.SearchResultsBeforeStatsTest do
       assert element_text(view, "#simple-search-timing") =~ "stats"
     end
 
+    test "cancelling records what the run cost up to the click", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      ex = create_http_exchange(tenant, %{url: "https://cancel.example.test/one"})
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search?url=cancel.example.test")
+      assert_row_rendered(view, ex.id)
+      wait_until(view, &(&1.timeline_pending_request == nil and not &1.timeline_loading))
+
+      # Cancel is an exit path like any other: it must stamp the elapsed time
+      # rather than leave the badge on the last chunk's figure.
+      put_assigns(view, %{
+        search_loading: true,
+        search_started_at: System.monotonic_time(:millisecond) - 4_000,
+        search_elapsed_ms: 12
+      })
+
+      render_click(view, "cancel_search", %{})
+
+      assigns = assigns(view)
+      refute assigns.search_loading
+      assert assigns.search_started_at == nil
+      assert assigns.search_elapsed_ms >= 4_000
+    end
+
     test "is absent before any search has run", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/search")

@@ -727,8 +727,11 @@ defmodule ReactiveProxyWeb.SearchLive do
      |> assign(:search_timeout_ref, nil)
      |> assign(:timeline_timeout_ref, nil)
      |> assign(:timeline_pending_request, nil)
-     |> assign(:timeline_started_at, nil)
-     |> assign(:search_started_at, nil)
+     # Stamp what each part actually cost up to the click, like every other
+     # exit path. Reporting the last chunk's figure would understate a cancel,
+     # and a parked timeline never started so it stays blank.
+     |> finish_search_timing()
+     |> finish_timeline_timing()
      |> assign(:timeline_count_accumulator, 0)
      |> assign(:sort_row_threshold, sort_row_threshold())
      |> assign(:sort_restricted, sort_restricted)
