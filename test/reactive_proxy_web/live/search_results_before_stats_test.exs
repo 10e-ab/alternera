@@ -93,6 +93,34 @@ defmodule ReactiveProxyWeb.SearchResultsBeforeStatsTest do
       assert text =~ ~r/stats \d+(\.\d+)?(ms|s)/
     end
 
+    test "drops the stats duration when the next search runs no timeline", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      ex = create_http_exchange(tenant, %{url: "https://stale.example.test/one"})
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search?url=stale.example.test")
+      assert_row_rendered(view, ex.id)
+
+      assigns =
+        wait_until(view, &(&1.timeline_pending_request == nil and not &1.timeline_loading))
+
+      assert is_integer(assigns.timeline_elapsed_ms)
+
+      # Collapsed timeline ⇒ the new search clears it instead of loading it;
+      # the previous search's "stats Ns" must not survive into this one.
+      render_click(view, "toggle_timeline", %{})
+      assert_patch(view)
+      render_click(view, "search", %{})
+      assert_patch(view)
+
+      assigns = wait_until(view, &(not &1.search_loading))
+      assert assigns.timeline_elapsed_ms == nil
+      refute element_text(view, "#simple-search-timing") =~ "stats"
+    end
+
     test "is absent before any search has run", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/search")

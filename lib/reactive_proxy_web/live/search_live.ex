@@ -3772,6 +3772,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:timeline_timeout_ref, nil)
     |> assign(:timeline_pending_request, nil)
     |> assign(:timeline_started_at, nil)
+    |> assign(:timeline_elapsed_ms, nil)
     |> assign(:timeline_count_accumulator, 0)
     |> assign(:total_count, 0)
   end
@@ -3794,6 +3795,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:timeline_timeout_ref, nil)
     |> assign(:timeline_pending_request, nil)
     |> assign(:timeline_started_at, nil)
+    |> assign(:timeline_elapsed_ms, nil)
     |> assign(:timeline_count_accumulator, 0)
     |> assign(:sort_restricted, true)
     |> assign(:total_count, nil)
