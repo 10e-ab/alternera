@@ -387,11 +387,21 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   # drifted out of the resource once already and took the whole scan down with
   # it. The batch is what bounds the memory, so the list buys nothing.
   defp load_test_batch(ids, tenant_id) do
-    query = Ash.Query.filter(Test, id in ^ids)
+    # The ID list is a snapshot: a scan of a large tenant walks it over many
+    # batches, and a mock can be disabled, retyped or deleted while it waits
+    # its turn. Re-asserting the structural predicates here means the run
+    # honours that decision instead of the state at listing time. The check
+    # interval is deliberately NOT re-applied — this run is what is about to
+    # stamp it.
+    query =
+      Test
+      |> Ash.Query.filter(id in ^ids)
+      |> Ash.Query.filter(enabled == true)
+      |> Ash.Query.filter(type == :mock)
 
     case Ash.read(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, tests} ->
-        {:ok, tests}
+        {:ok, order_by_ids(tests, ids)}
 
       {:error, error} ->
         Logger.error(
@@ -400,6 +410,21 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
         {:error, error}
     end
+  end
+
+  # `id in ^ids` returns rows in whatever order the DB likes, which would drop
+  # the oldest-first ordering the ID query established. Restoring it keeps a
+  # run that cannot finish working through the tenant in a predictable order.
+  # Rows that vanished between listing and loading simply fall out here.
+  defp order_by_ids(tests, ids) do
+    by_id = Map.new(tests, &{&1.id, &1})
+
+    Enum.flat_map(ids, fn id ->
+      case Map.get(by_id, id) do
+        nil -> []
+        test -> [test]
+      end
+    end)
   end
 
   defp check_test_for_staleness(test, tenant_id, tenant) do

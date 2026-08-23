@@ -148,6 +148,52 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
       end
     end
 
+    # `@batch_size` is 50, so this is the first size that produces more than
+    # one chunk - the boundary where an off-by-one in the chunk/load/map loop
+    # would drop or double-count a batch. No matching exchanges, so each check
+    # is cheap.
+    test "loads and checks every batch when the tenant has more than one",
+         %{tenant: tenant} do
+      for n <- 1..51 do
+        create_mock_test(tenant, %{
+          conditions: %{
+            "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
+            "1" => %{
+              "type" => "url",
+              "operator" => "equals_without_query",
+              "pattern" => "https://api.example.com/batch/#{n}"
+            }
+          }
+        })
+      end
+
+      assert {:ok, %{tests_checked: 51, candidates_created: 0, errors: 0}} =
+               TestStalenessChecker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+    end
+
+    # Both queries the scan runs - the ID list and the batch read - carry this
+    # predicate, so a disabled mock cannot be checked from either. (The batch
+    # read's copy also covers a mock disabled WHILE the run walks a long ID
+    # list; that interleaving has no injection point to test against, so this
+    # asserts the outcome the two filters share.)
+    test "a disabled mock is never scanned", %{tenant: tenant} do
+      mock = create_mock_test(tenant)
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob"}),
+        requested_at: DateTime.utc_now()
+      })
+
+      mock
+      |> Ash.Changeset.for_update(:update, %{enabled: false})
+      |> Ash.update!(authorize?: false, tenant: tenant.id)
+
+      assert {:ok, %{tests_checked: 0, candidates_created: 0, errors: 0}} =
+               TestStalenessChecker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      assert pending_candidates(tenant, mock) == []
+    end
+
     # The scan writes `last_staleness_check_at` on every test it touches and
     # `update_available` whenever the count moves. Both attributes are
     # paper-trail-ignored, so routing them through the `:update` action left a
