@@ -3,41 +3,54 @@ defmodule ReactiveProxy.Conformance.FixturesTest do
   Reverse-site hostnames are globally unique and the conformance suites use
   fixed ones ("a", "http11probe"), so a run killed before its cleanup blocks
   every later run with a 409. `create_site/5` reclaims its own leftovers —
-  these are the two predicates that decide whether a site is ours to delete.
+  this is the predicate that decides whether a site is ours to delete.
+
+  It matches on the NAME this suite writes, not on the conflicting hostname:
+  the JSON:API reports `hostnames` as `[]` for every reverse site, so a
+  hostname match could never fire.
   """
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Conformance.Fixtures
 
-  defp site(name, hostnames), do: %{"attributes" => %{"name" => name, "hostnames" => hostnames}}
+  defp site(name), do: %{"attributes" => %{"name" => name}}
 
-  describe "holds_hostname?/2" do
-    test "matches when any hostname overlaps" do
-      wanted = MapSet.new(["a", "b"])
+  describe "suite_site?/2" do
+    test "a site this suite named is ours to delete" do
+      assert Fixtures.suite_site?(
+               site("conformance-http11probe-reverse-13762"),
+               "http11probe-reverse"
+             )
 
-      assert Fixtures.holds_hostname?(site("x", ["a"]), wanted)
-      assert Fixtures.holds_hostname?(site("x", ["z", "b"]), wanted)
-      refute Fixtures.holds_hostname?(site("x", ["z"]), wanted)
+      assert Fixtures.suite_site?(
+               site("conformance-http-garden-reverse-12611"),
+               "http-garden-reverse"
+             )
     end
 
-    test "tolerates a site with no hostnames" do
-      refute Fixtures.holds_hostname?(%{"attributes" => %{}}, MapSet.new(["a"]))
-      refute Fixtures.holds_hostname?(site("x", nil), MapSet.new(["a"]))
-    end
-  end
+    test "another suite's site is left alone" do
+      # The forward and reverse variants share a tenant, and only one of them
+      # is being unblocked.
+      refute Fixtures.suite_site?(
+               site("conformance-http11probe-forward-1"),
+               "http11probe-reverse"
+             )
 
-  describe "conformance_site?/1" do
-    test "only a site this suite named is ours to delete" do
-      assert Fixtures.conformance_site?(site("conformance-http-garden-reverse-123", ["a"]))
-      assert Fixtures.conformance_site?(site("conformance-http11probe-reverse-1", ["x"]))
+      refute Fixtures.suite_site?(
+               site("conformance-http-garden-reverse-1"),
+               "http11probe-reverse"
+             )
     end
 
-    test "an operator's site holding the same hostname is never reclaimed" do
-      # The guard that keeps a self-healing cleanup from deleting real
-      # traffic configuration that happens to use the hostname.
-      refute Fixtures.conformance_site?(site("production-api", ["a"]))
-      refute Fixtures.conformance_site?(site("my conformance site", ["a"]))
-      refute Fixtures.conformance_site?(%{"attributes" => %{"hostnames" => ["a"]}})
+    test "an operator's site is never reclaimed" do
+      refute Fixtures.suite_site?(site("production-api"), "http11probe-reverse")
+
+      refute Fixtures.suite_site?(
+               site("my conformance-http11probe-reverse-1"),
+               "http11probe-reverse"
+             )
+
+      refute Fixtures.suite_site?(%{"attributes" => %{}}, "http11probe-reverse")
     end
   end
 end

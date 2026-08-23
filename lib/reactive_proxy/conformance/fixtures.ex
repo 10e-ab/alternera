@@ -451,45 +451,53 @@ defmodule ReactiveProxy.Conformance.Fixtures do
 
   defp site_name(api), do: "conformance-#{api.tag}-#{System.unique_integer([:positive])}"
 
-  # Only a site this suite created is ever deleted: the name prefix is the
-  # ownership marker. A hostname held by a real site belongs to the operator
-  # and the run fails loudly instead.
+  # Only a site THIS SUITE created is ever deleted, identified by the name
+  # `site_name/1` writes: `conformance-<tag>-<n>`. Matching on the name and
+  # not on the conflicting hostname is deliberate — the JSON:API reports
+  # `hostnames` as `[]` for every reverse site (the aggregate is public and
+  # in `default_fields`, yet renders empty on both index and show), so a
+  # hostname match here can never succeed. The name is also the stricter
+  # test: it identifies the suite, where the hostname only identifies the
+  # collision.
   defp reclaim_leaked_site(api, log, hostnames) do
-    wanted = MapSet.new(hostnames)
+    case json_api(api, :get, "/tenants/#{api.tenant_id}/reverse-sites") do
+      {:ok, 200, %{"data" => sites}} ->
+        delete_suite_sites(api, log, hostnames, Enum.filter(sites, &suite_site?(&1, api.tag)))
 
-    with {:ok, 200, %{"data" => sites}} <-
-           json_api(api, :get, "/tenants/#{api.tenant_id}/reverse-sites"),
-         %{"id" => id} = site <- Enum.find(sites, &holds_hostname?(&1, wanted)) do
-      if conformance_site?(site) do
-        log.("[#{api.tag}] reclaiming leaked reverse site #{id} from an earlier run")
-        delete_resource(api, "/tenants/#{api.tenant_id}/reverse-sites/#{id}", "leaked site", log)
-        :ok
-      else
-        {:error,
-         "the hostname belongs to reverse site #{id} " <>
-           "(#{inspect(site["attributes"]["name"])}), which this suite did not create — " <>
-           "rename or remove that site, or point the suite at a different hostname"}
-      end
-    else
-      nil -> {:error, "no reverse site holds it in this tenant (a site in ANOTHER tenant?)"}
-      {:ok, status, resp} -> {:error, "could not list reverse sites: #{status} #{brief(resp)}"}
-      {:error, message} -> {:error, message}
+      {:ok, status, resp} ->
+        {:error, "could not list reverse sites: #{status} #{brief(resp)}"}
+
+      {:error, message} ->
+        {:error, message}
     end
   end
 
-  @doc false
-  @spec holds_hostname?(map(), MapSet.t()) :: boolean()
-  def holds_hostname?(site, wanted) do
-    site
-    |> get_in(["attributes", "hostnames"])
-    |> List.wrap()
-    |> Enum.any?(&MapSet.member?(wanted, &1))
+  defp delete_suite_sites(api, _log, hostnames, []) do
+    {:error,
+     "no site of this suite's own (conformance-#{api.tag}-*) is left in tenant " <>
+       "#{api.tenant_id} — #{inspect(hostnames)} is claimed by a site this suite did " <>
+       "not create, or by one in ANOTHER tenant (hostnames are unique across all " <>
+       "tenants). Find it with: SELECT s.id, s.name, s.tenant_id FROM reverse_sites s " <>
+       "JOIN reverse_site_hostnames h ON h.reverse_site_id = s.id WHERE h.hostname = " <>
+       "'#{List.first(hostnames)}';"}
+  end
+
+  defp delete_suite_sites(api, log, _hostnames, leaked) do
+    for %{"id" => id} <- leaked do
+      log.("[#{api.tag}] reclaiming leaked reverse site #{id} from an earlier run")
+      delete_resource(api, "/tenants/#{api.tenant_id}/reverse-sites/#{id}", "leaked site", log)
+    end
+
+    :ok
   end
 
   @doc false
-  @spec conformance_site?(map()) :: boolean()
-  def conformance_site?(site) do
-    site |> get_in(["attributes", "name"]) |> to_string() |> String.starts_with?("conformance-")
+  @spec suite_site?(map(), String.t()) :: boolean()
+  def suite_site?(site, tag) do
+    site
+    |> get_in(["attributes", "name"])
+    |> to_string()
+    |> String.starts_with?("conformance-#{tag}-")
   end
 
   defp hostname_taken_message(hostnames, status, resp, why) do
