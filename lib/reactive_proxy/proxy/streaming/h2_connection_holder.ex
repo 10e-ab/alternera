@@ -1379,7 +1379,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
       {:error, reason} ->
         Logger.warning("[H2ConnectionHolder] HPACK decode error: #{inspect(reason)}")
-        send_frame(state, encode_goaway(0, protocol_error_code()))
+        send_frame(state, encode_goaway(0, compression_error_code()))
 
         state
         |> broadcast_close({:hpack_decode_error, reason})
@@ -1623,7 +1623,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {:error, reason} ->
         Logger.warning("[H2ConnectionHolder] PUSH_PROMISE HPACK decode error: #{inspect(reason)}")
 
-        send_frame(state, encode_goaway(0, protocol_error_code()))
+        send_frame(state, encode_goaway(0, compression_error_code()))
 
         state
         |> broadcast_close({:hpack_decode_error, reason})
@@ -2407,6 +2407,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   defp end_stream_flag, do: 0x1
 
   defp protocol_error_code, do: 0x1
+
+  # RFC 9113 §4.3: a header-block decoding error is a connection error of type
+  # COMPRESSION_ERROR, not PROTOCOL_ERROR.
+  defp compression_error_code, do: 0x9
 
   defp flow_control_error_code, do: 0x3
 

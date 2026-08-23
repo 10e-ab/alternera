@@ -66,6 +66,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   @h2_protocol_error 0x1
   @h2_internal_error 0x2
   @h2_flow_control_error 0x3
+  # RFC 9113 §4.3: "A decoding error in a header block MUST be treated as a
+  # connection error of type COMPRESSION_ERROR." We used to GOAWAY(PROTOCOL_ERROR)
+  # for HPACK failures — and, for the subset HPAX raises on rather than returning,
+  # closed with no GOAWAY at all (see `H2HpackCodecPair.decode/2`).
+  @h2_compression_error 0x9
   @idle_timeout_ms 30_000
   # RFC 7540 §7 / §11.4 registry: HTTP_1_1_REQUIRED = 0xD (13 decimal).
   # RST_STREAM with this code signals the client to retry on HTTP/1.1.
@@ -2633,7 +2638,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, @h2_protocol_error)
+        send_inbound_goaway(state, @h2_compression_error)
         close(state, {:hpack_error, reason})
     end
   end
@@ -2690,7 +2695,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, @h2_protocol_error)
+        send_inbound_goaway(state, @h2_compression_error)
         close(state, {:hpack_error, reason})
     end
   end
@@ -2712,7 +2717,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, @h2_protocol_error)
+        send_inbound_goaway(state, @h2_compression_error)
         close(state, {:hpack_error, reason})
     end
   end
@@ -3671,6 +3676,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp h2_internal_error_for(:no_capacity), do: 0x7
   defp h2_internal_error_for(:goaway), do: 0x7
   defp h2_internal_error_for(:pool_full), do: 0x7
+
+  # RFC 9113 §8.1.1: "Malformed requests or responses that are detected MUST be
+  # treated as a stream error of type PROTOCOL_ERROR." These three reasons are
+  # the client's fault, not ours, and INTERNAL_ERROR invites a retry that will
+  # fail identically:
+  #   * `{:malformed_request, _}` — `HeaderTranslator.validate_request_pseudo/1`
+  #     refused the pseudo-header set (missing/duplicated/non-origin-form).
+  #   * `{:content_length_overflow, declared, sent}` — the client streamed more
+  #     DATA than its `content-length` declared (a smuggling primitive on the
+  #     pooled H1 leg, refused mid-stream).
+  #   * `{:content_length_underflow, declared, sent}` — END_STREAM arrived short
+  #     of the declared length.
+  defp h2_internal_error_for({:malformed_request, _}), do: @h2_protocol_error
+  defp h2_internal_error_for({:content_length_overflow, _, _}), do: @h2_protocol_error
+  defp h2_internal_error_for({:content_length_underflow, _, _}), do: @h2_protocol_error
   defp h2_internal_error_for(_), do: @h2_internal_error
 
   ## ── T025/T026: H2→H1 bridge dispatch ──────────────────────────────────
