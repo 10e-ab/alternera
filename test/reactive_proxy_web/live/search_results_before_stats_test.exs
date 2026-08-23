@@ -1,0 +1,180 @@
+defmodule ReactiveProxyWeb.SearchResultsBeforeStatsTest do
+  @moduledoc """
+  The /search page delivers the results table before it computes the
+  timeline/stats, and shows how long each part took.
+
+  Before this, a new search kicked off the timeline's per-bucket COUNT
+  queries (same ILIKE filters as the search) at the same moment as the
+  results query, so the two competed for the 3-connection SearchRepo pool
+  and the table stayed stale until everything had finished. Now the
+  timeline is parked (`timeline_pending_request`) until a page of results
+  has been delivered, and is never run at all when the search is empty.
+  """
+
+  use ReactiveProxyWeb.ConnCase, async: true
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  setup do
+    tenant = create_tenant()
+
+    user =
+      create_user(%{
+        email: "search-order-#{System.unique_integer([:positive])}@test.com",
+        current_tenant_id: tenant.id,
+        timezone: "UTC"
+      })
+
+    {:ok, user: user, tenant: tenant}
+  end
+
+  describe "results before stats" do
+    test "a text-filter search parks the timeline until the table is populated", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      ex = create_http_exchange(tenant, %{url: "https://order.example.test/first"})
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search?url=order.example.test")
+
+      # A URL filter takes the chunked path, whose first chunk is started by a
+      # message the LiveView sends itself — so right after the search event the
+      # timeline has been prepared but nothing of it has been started.
+      assigns = assigns(view)
+      assert assigns.search_loading
+      assert assigns.timeline_loading
+      assert assigns.timeline_pending_request != nil
+      assert assigns.timeline_started_at == nil
+      assert assigns.timeline_timeout_ref == nil
+
+      assert_row_rendered(view, ex.id)
+
+      # Once the page is on screen the parked timeline runs to completion.
+      assigns =
+        wait_until(view, &(&1.timeline_pending_request == nil and not &1.timeline_loading))
+
+      assert is_integer(assigns.search_elapsed_ms)
+      assert is_integer(assigns.timeline_elapsed_ms)
+    end
+
+    test "an empty search never runs the timeline", %{conn: conn, user: user} do
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search?url=nothing-matches.example.test")
+
+      assigns = wait_until(view, &(not &1.search_loading and not &1.timeline_loading))
+
+      assert assigns.total_count == 0
+      assert assigns.timeline_pending_request == nil
+      # Never started: no start stamp and no elapsed figure.
+      assert assigns.timeline_started_at == nil
+      assert assigns.timeline_elapsed_ms == nil
+      assert is_integer(assigns.search_elapsed_ms)
+    end
+  end
+
+  describe "timing badge" do
+    test "shows search and stats durations after a search", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      ex = create_http_exchange(tenant, %{url: "https://timing.example.test/one"})
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search?url=timing.example.test")
+      assert_row_rendered(view, ex.id)
+      wait_until(view, &(&1.timeline_pending_request == nil and not &1.timeline_loading))
+
+      assert has_element?(view, "#simple-search-timing")
+      text = element_text(view, "#simple-search-timing")
+      assert text =~ ~r/search \d+(\.\d+)?(ms|s)/
+      assert text =~ ~r/stats \d+(\.\d+)?(ms|s)/
+    end
+
+    test "is absent before any search has run", %{conn: conn, user: user} do
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search")
+
+      refute has_element?(view, "#simple-search-timing")
+    end
+  end
+
+  describe "format_elapsed/1" do
+    import ReactiveProxyWeb.Components.SearchTiming, only: [format_elapsed: 1]
+
+    test "picks a unit by magnitude" do
+      assert format_elapsed(850) == "850ms"
+      assert format_elapsed(1_230) == "1.23s"
+      assert format_elapsed(65_000) == "1m 05s"
+      assert format_elapsed(nil) == ""
+    end
+  end
+
+  # -- Helpers --
+
+  defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
+
+  # The search and timeline run in Tasks; poll the LiveView's state until
+  # `pred` holds and return the assigns that satisfied it.
+  defp wait_until(view, pred, tries \\ 100) do
+    assigns = assigns(view)
+
+    cond do
+      pred.(assigns) ->
+        assigns
+
+      tries == 0 ->
+        flunk(
+          "condition never held; last assigns: #{inspect(Map.take(assigns, [:search_loading, :timeline_loading, :timeline_pending_request, :total_count]))}"
+        )
+
+      true ->
+        Process.sleep(20)
+        wait_until(view, pred, tries - 1)
+    end
+  end
+
+  defp assert_row_rendered(view, exchange_id, tries \\ 50) do
+    if render(view) =~ "data-row-id=\"#{exchange_id}\"" do
+      :ok
+    else
+      if tries == 0 do
+        flunk("exchange #{exchange_id} never appeared in the view")
+      else
+        Process.sleep(20)
+        assert_row_rendered(view, exchange_id, tries - 1)
+      end
+    end
+  end
+
+  defp element_text(view, selector) do
+    view
+    |> render()
+    |> Floki.parse_fragment!()
+    |> Floki.find(selector)
+    |> Floki.text()
+    |> String.replace(~r/\s+/, " ")
+    |> String.trim()
+  end
+
+  defp create_http_exchange(tenant, attrs) do
+    default_attrs = %{
+      tenant_id: tenant.id,
+      method: "GET",
+      url: "https://example.com",
+      status_code: 200,
+      response_time_us: 100,
+      client_ip: "127.0.0.1",
+      request_headers: %{"user-agent" => "test-client"},
+      response_headers: %{"content-type" => "application/json"},
+      requested_at: DateTime.utc_now(),
+      responded_at: DateTime.utc_now()
+    }
+
+    ReactiveProxy.Proxy.HttpExchange
+    |> Ash.Changeset.for_create(:create, Map.merge(default_attrs, attrs))
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+end

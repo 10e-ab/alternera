@@ -130,6 +130,15 @@
             <% end %>
           <% end %>
         </span>
+        <.search_timing
+          id="advanced-search-timing-collapsed"
+          class="ml-3"
+          search_elapsed_ms={@search_elapsed_ms}
+          search_loading={@search_loading}
+          timeline_elapsed_ms={@timeline_elapsed_ms}
+          timeline_loading={@timeline_loading}
+          timeline_pending={@timeline_pending}
+        />
         <div data-palette-section="Actions" class="flex items-center gap-2">
           <button
             type="button"
@@ -339,6 +348,15 @@
                       <% end %>
                     <% end %>
                   </span>
+                  <.search_timing
+                    id="advanced-search-timing"
+                    class="ml-3"
+                    search_elapsed_ms={@search_elapsed_ms}
+                    search_loading={@search_loading}
+                    timeline_elapsed_ms={@timeline_elapsed_ms}
+                    timeline_loading={@timeline_loading}
+                    timeline_pending={@timeline_pending}
+                  />
                   <div data-palette-section="Actions" class="flex items-center gap-2">
                     <button
                       type="button"

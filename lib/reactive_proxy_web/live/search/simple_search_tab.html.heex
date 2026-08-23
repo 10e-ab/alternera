@@ -128,6 +128,15 @@
             <% end %>
           <% end %>
         </span>
+        <.search_timing
+          id="simple-search-timing-collapsed"
+          class="ml-3"
+          search_elapsed_ms={@search_elapsed_ms}
+          search_loading={@search_loading}
+          timeline_elapsed_ms={@timeline_elapsed_ms}
+          timeline_loading={@timeline_loading}
+          timeline_pending={@timeline_pending}
+        />
         <div data-palette-section="Actions" class="flex items-center gap-2">
           <button
             type="button"
@@ -409,6 +418,15 @@
                     Showing {format_integer(@displayed_count)} of {format_integer(count)} results
                 <% end %>
               <% end %>
+              <.search_timing
+                id="simple-search-timing"
+                class="ml-3"
+                search_elapsed_ms={@search_elapsed_ms}
+                search_loading={@search_loading}
+                timeline_elapsed_ms={@timeline_elapsed_ms}
+                timeline_loading={@timeline_loading}
+                timeline_pending={@timeline_pending}
+              />
               <span class="ml-3 text-xs text-gray-400 dark:text-gray-500">
                 <.icon name="hero-clock" class="w-3 h-3 inline-block mr-0.5" />{@timezone}
               </span>

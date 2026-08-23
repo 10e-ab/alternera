@@ -52,7 +52,9 @@ defmodule ReactiveProxyWeb.SearchLive do
   @timeline_batch_size 5
 
   # Chunked search: initial rows per chunk window. Adapts based on query speed.
-  @initial_chunk_size 100_000
+  # Kept small so the first page of matches reaches the table quickly; fast
+  # chunks double in size from here (see adapt_chunk_size/2).
+  @initial_chunk_size 25_000
   @min_chunk_size 10_000
   @max_chunk_size 1_000_000
   # Target chunk duration in ms — chunks faster than this grow, slower shrink
@@ -719,6 +721,9 @@ defmodule ReactiveProxyWeb.SearchLive do
      |> assign(:search_ref, nil)
      |> assign(:search_timeout_ref, nil)
      |> assign(:timeline_timeout_ref, nil)
+     |> assign(:timeline_pending_request, nil)
+     |> assign(:timeline_started_at, nil)
+     |> assign(:search_started_at, nil)
      |> assign(:timeline_count_accumulator, 0)
      |> assign(:sort_row_threshold, sort_row_threshold())
      |> assign(:sort_restricted, sort_restricted)
@@ -2048,15 +2053,20 @@ defmodule ReactiveProxyWeb.SearchLive do
 
       if timeout_ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(timeout_ref)
 
-      # When the main query returns 0 results, cancel the in-flight timeline task.
+      # When the main query returns 0 results, cancel the timeline (pending or in flight).
       # There's no point counting per-bucket totals when we know the full result set is empty.
       # This avoids N unnecessary full-scan COUNT queries on large time ranges.
+      # Otherwise the results are in — now the deferred timeline may run.
       socket =
-        if raw_exchanges == [] and is_nil(read_error) and is_nil(query_error) and
-             socket.assigns.timeline_loading do
-          cancel_timeline(socket)
-        else
-          socket
+        cond do
+          not is_nil(read_error) or not is_nil(query_error) ->
+            socket
+
+          raw_exchanges == [] and socket.assigns.timeline_loading ->
+            cancel_timeline(socket)
+
+          true ->
+            start_pending_timeline(socket)
         end
 
       {:noreply,
@@ -2065,6 +2075,7 @@ defmodule ReactiveProxyWeb.SearchLive do
        |> assign(:search_ref, nil)
        |> assign(:search_task_pid, nil)
        |> assign(:search_timeout_ref, nil)
+       |> finish_search_timing()
        |> apply_search_results(raw_exchanges, per_page, current_page)
        |> handle_search_errors(query_error, read_error)}
     end
@@ -2088,6 +2099,7 @@ defmodule ReactiveProxyWeb.SearchLive do
        |> assign(:timeline_loading, false)
        |> assign(:timeline_task_pid, nil)
        |> assign(:timeline_timeout_ref, nil)
+       |> assign(:timeline_started_at, nil)
        # Use nil rather than the partial accumulator: if timeout fires before any
        # data-bearing buckets were counted, the accumulator is 0 which would show
        # "Showing N of 0 results" — a misleading falsehood.
@@ -2107,11 +2119,15 @@ defmodule ReactiveProxyWeb.SearchLive do
         Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
       end
 
+      # The timeline was waiting for these results; without them it must not
+      # sit in "loading" forever (nor run its own full-range scans now).
       {:noreply,
        socket
        |> assign(:search_loading, false)
        |> assign(:search_task_pid, nil)
        |> assign(:search_ref, nil)
+       |> assign(:search_started_at, nil)
+       |> clear_timeline_data()
        |> notify_error("Search timed out. Try narrowing your filters or time range.")}
     else
       # Stale watchdog from a completed or cancelled search
@@ -2212,6 +2228,8 @@ defmodule ReactiveProxyWeb.SearchLive do
          |> assign(:scan_complete, true)
          |> assign(:chunked_search_active, false)
          |> assign(:search_task_pid, nil)
+         |> assign(:search_started_at, nil)
+         |> clear_timeline_data()
          |> notify_error("Search failed. Please try a narrower time range or simpler filters.")}
       else
         handle_successful_chunk(
@@ -2531,6 +2549,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket =
       socket
       |> deliver_results(page_results)
+      # Running total so the status line ticks per chunk while the scan is in flight.
+      |> update_search_elapsed()
 
     # Decide whether to continue scanning
     enough_for_page = length(accumulated) >= current_page * per_page + 1
@@ -2544,10 +2564,13 @@ defmodule ReactiveProxyWeb.SearchLive do
         # Cancel the watchdog timer to prevent a false "Search timed out" error.
         if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
 
+        # The page is on screen — the stats can have the database now.
         {:noreply,
          socket
          |> assign(:search_loading, false)
          |> assign(:search_timeout_ref, nil)
+         |> finish_search_timing()
+         |> start_pending_timeline()
          |> assign(:has_more_pages, true)}
       else
         # Continue to next chunk
@@ -2563,14 +2586,27 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
 
-    socket
-    |> assign(:search_loading, false)
-    |> assign(:scan_complete, true)
-    |> assign(:search_task_pid, nil)
-    |> assign(:search_timeout_ref, nil)
-    |> deliver_results(page_results)
-    |> assign(:has_more_pages, has_more)
-    |> assign(:total_count, length(accumulated))
+    socket =
+      socket
+      |> assign(:search_loading, false)
+      |> assign(:scan_complete, true)
+      |> assign(:search_task_pid, nil)
+      |> assign(:search_timeout_ref, nil)
+      |> finish_search_timing()
+      |> deliver_results(page_results)
+      |> assign(:has_more_pages, has_more)
+
+    # The whole range was scanned, so the count is exact. An empty scan makes
+    # the timeline pointless (same as the single-query path) — cancel rather
+    # than start it; otherwise let the deferred stats run now.
+    socket =
+      if accumulated == [] and socket.assigns.timeline_loading do
+        cancel_timeline(socket)
+      else
+        start_pending_timeline(socket)
+      end
+
+    assign(socket, :total_count, length(accumulated))
   end
 
   defp constrain_query_to_chunk(query, chunk_from, chunk_to) do
@@ -2684,6 +2720,7 @@ defmodule ReactiveProxyWeb.SearchLive do
            |> assign(:timeline_loading, false)
            |> assign(:timeline_task_pid, nil)
            |> assign(:timeline_timeout_ref, nil)
+           |> finish_timeline_timing()
            |> assign(:total_count, socket.assigns.timeline_count_accumulator)}
         end
 
@@ -2699,6 +2736,7 @@ defmodule ReactiveProxyWeb.SearchLive do
          |> assign(:timeline_loading, false)
          |> assign(:timeline_task_pid, nil)
          |> assign(:timeline_has_data, false)
+         |> finish_timeline_timing()
          |> assign(:total_count, socket.assigns.timeline_count_accumulator)
          |> notify_warning("Timeline query failed.")
          |> push_event("timeline:error", %{
@@ -3236,6 +3274,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> assign(:search_loading, true)
         |> assign(:search_ref, search_ref)
         |> assign(:search_timeout_ref, search_timeout_ref)
+        |> start_search_timing()
         |> assign(:has_more_pages, false)
         |> assign(:chunked_search_active, false)
 
@@ -3244,6 +3283,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
         socket
         |> assign(:search_loading, false)
+        |> clear_timeline_data()
         |> notify_error("Search failed to start. Please try again.")
     end
   end
@@ -3367,6 +3407,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         :search_timeout_ref,
         Process.send_after(self(), {:search_timeout, search_ref}, @search_timeout_ms)
       )
+      |> start_search_timing()
       |> assign(:has_more_pages, false)
 
     # Start scanning — boundaries will be computed in the first async task
@@ -3473,9 +3514,41 @@ defmodule ReactiveProxyWeb.SearchLive do
     tenant_id = get_tenant_id(socket.assigns)
     current_user = socket.assigns[:current_user]
 
-    socket = assign(socket, :search_loading, true)
+    # Scan time keeps accumulating across "Search deeper" resumes (paused time
+    # excluded), so the figure stays "time spent scanning", not time since click.
+    resumed_start = System.monotonic_time(:millisecond) - (socket.assigns.search_elapsed_ms || 0)
+
+    socket =
+      socket
+      |> assign(:search_loading, true)
+      |> assign(:search_started_at, resumed_start)
+
     send(self(), {:search_next_chunk, ref, query, tenant_id, current_user})
     socket
+  end
+
+  # -- Search timing (wall clock, shown next to the result count) --
+
+  defp start_search_timing(socket) do
+    socket
+    |> assign(:search_started_at, System.monotonic_time(:millisecond))
+    |> assign(:search_elapsed_ms, nil)
+  end
+
+  defp update_search_elapsed(socket) do
+    case socket.assigns.search_started_at do
+      nil ->
+        socket
+
+      started_at ->
+        assign(socket, :search_elapsed_ms, System.monotonic_time(:millisecond) - started_at)
+    end
+  end
+
+  defp finish_search_timing(socket) do
+    socket
+    |> update_search_elapsed()
+    |> assign(:search_started_at, nil)
   end
 
   defp build_search_query(assigns, date_range) do
@@ -3670,7 +3743,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     if socket.assigns.timeline_collapsed do
       clear_timeline_data(socket)
     else
-      load_timeline_data(socket, tenant_id, date_range)
+      # Results first, stats second: the chart initialises now but its queries
+      # wait until the search has delivered a page (start_pending_timeline/1).
+      load_timeline_data(socket, tenant_id, date_range, socket.assigns.timeline_graph,
+        deferred: true
+      )
     end
   end
 
@@ -3693,6 +3770,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:timeline_has_data, false)
     |> assign(:timeline_task_pid, nil)
     |> assign(:timeline_timeout_ref, nil)
+    |> assign(:timeline_pending_request, nil)
+    |> assign(:timeline_started_at, nil)
     |> assign(:timeline_count_accumulator, 0)
     |> assign(:total_count, 0)
   end
@@ -3713,6 +3792,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:timeline_loading, false)
     |> assign(:timeline_task_pid, nil)
     |> assign(:timeline_timeout_ref, nil)
+    |> assign(:timeline_pending_request, nil)
+    |> assign(:timeline_started_at, nil)
     |> assign(:timeline_count_accumulator, 0)
     |> assign(:sort_restricted, true)
     |> assign(:total_count, nil)
@@ -4293,6 +4374,11 @@ defmodule ReactiveProxyWeb.SearchLive do
   #   preserve_sort_restricted: boolean — when true, keeps the current sort_restricted value
   #   instead of resetting to false. Use for graph-type switches where the result set hasn't
   #   changed and a restriction that is already active should remain active.
+  #   deferred: boolean — when true, the chart is initialised and the request is parked in
+  #   `timeline_pending_request` instead of being started. A new search uses this so the
+  #   per-bucket COUNT queries (which carry the same ILIKE filters as the search) don't
+  #   compete with the results query for the SearchRepo pool and disk; the results table
+  #   fills first, then start_pending_timeline/1 runs the stats.
   defp load_timeline_data(socket, tenant_id, {from, to}, graph_type, opts \\ []) do
     # Build an Ecto query with all current filters applied
     # This ensures timeline matches the search results exactly
@@ -4317,18 +4403,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       load_ref: socket.assigns.timeline_load_ref
     }
 
-    # Send message to self to start loading timeline in background
-    send(self(), {:load_timeline_batch, timeline_request, nil, true})
-
-    # Watchdog: if all timeline tasks stall (pool exhaustion, slow query beyond @query_timeout),
-    # reset loading state so total_count and sort restriction don't stay stuck forever.
     # Cancel the previous watchdog first — its load_ref no longer matches, but cancelling
     # avoids unnecessary process mailbox noise.
     if ref = socket.assigns.timeline_timeout_ref, do: Process.cancel_timer(ref)
-    load_ref = socket.assigns.timeline_load_ref
-
-    timeline_timeout_ref =
-      Process.send_after(self(), {:timeline_load_timeout, load_ref}, @timeline_timeout_ms)
 
     # Terminate any in-flight task from a previous search before starting fresh.
     # Its result is already rejected by the load_ref rotation in maybe_load_timeline_data,
@@ -4338,10 +4415,23 @@ defmodule ReactiveProxyWeb.SearchLive do
       Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
     end
 
+    socket =
+      socket
+      |> assign(:timeline_loading, true)
+      |> assign(:timeline_task_pid, nil)
+      |> assign(:timeline_timeout_ref, nil)
+      |> assign(:timeline_elapsed_ms, nil)
+
+    socket =
+      if Keyword.get(opts, :deferred, false) do
+        assign(socket, :timeline_pending_request, timeline_request)
+      else
+        socket
+        |> assign(:timeline_pending_request, nil)
+        |> start_timeline_request(timeline_request)
+      end
+
     socket
-    |> assign(:timeline_loading, true)
-    |> assign(:timeline_task_pid, nil)
-    |> assign(:timeline_timeout_ref, timeline_timeout_ref)
     |> assign(:timeline_resolution, resolution)
     |> assign(:timeline_bucket_duration, bucket_duration)
     |> assign(:timeline_count_accumulator, 0)
@@ -4365,6 +4455,48 @@ defmodule ReactiveProxyWeb.SearchLive do
       to: DateTime.to_iso8601(to),
       theme: "dark"
     })
+  end
+
+  # Kick off the batch loop for a prepared timeline request and arm its watchdog.
+  defp start_timeline_request(socket, %{load_ref: load_ref} = timeline_request) do
+    send(self(), {:load_timeline_batch, timeline_request, nil, true})
+
+    # Watchdog: if all timeline tasks stall (pool exhaustion, slow query beyond @query_timeout),
+    # reset loading state so total_count and sort restriction don't stay stuck forever.
+    timeline_timeout_ref =
+      Process.send_after(self(), {:timeline_load_timeout, load_ref}, @timeline_timeout_ms)
+
+    socket
+    |> assign(:timeline_timeout_ref, timeline_timeout_ref)
+    |> assign(:timeline_started_at, System.monotonic_time(:millisecond))
+  end
+
+  # Start the timeline parked by a `deferred: true` load once the results table has
+  # been populated. A no-op when nothing is pending or the pending request belongs to
+  # a superseded search (its load_ref no longer matches).
+  defp start_pending_timeline(socket) do
+    case socket.assigns.timeline_pending_request do
+      %{load_ref: load_ref} = request when load_ref == socket.assigns.timeline_load_ref ->
+        socket
+        |> assign(:timeline_pending_request, nil)
+        |> start_timeline_request(request)
+
+      _ ->
+        assign(socket, :timeline_pending_request, nil)
+    end
+  end
+
+  # Record how long the timeline took once its last batch (or an error) lands.
+  defp finish_timeline_timing(socket) do
+    case socket.assigns.timeline_started_at do
+      nil ->
+        socket
+
+      started_at ->
+        socket
+        |> assign(:timeline_elapsed_ms, System.monotonic_time(:millisecond) - started_at)
+        |> assign(:timeline_started_at, nil)
+    end
   end
 
   defp build_timeline_query(socket, tenant_id, from, to) do
@@ -4889,6 +5021,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:timeline_has_data, false)
     |> assign(:timeline_resolution, nil)
     |> assign(:timeline_bucket_duration, 60)
+    # A timeline prepared for a new search but not yet started — it waits for
+    # the results table to be populated first (see start_pending_timeline/1).
+    |> assign(:timeline_pending_request, nil)
+    |> assign(:timeline_started_at, nil)
+    |> assign(:timeline_elapsed_ms, nil)
   end
 
   defp assign_pagination_state(socket) do
@@ -4912,6 +5049,9 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:search_task_pid, nil)
     |> assign(:search_timeout_ref, nil)
     |> assign(:error_message, nil)
+    # Wall-clock timing shown next to the result count
+    |> assign(:search_started_at, nil)
+    |> assign(:search_elapsed_ms, nil)
     # Chunked search state
     |> assign(:chunked_search_active, false)
     |> assign(:next_chunk_upper, nil)
