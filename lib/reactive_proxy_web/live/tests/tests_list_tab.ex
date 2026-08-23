@@ -3114,7 +3114,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
     case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
       {:ok, test} ->
-        Test.update(test, %{update_available: has_pending},
+        Test.record_staleness_state(test, %{update_available: has_pending},
           actor: current_user,
           tenant: tenant_id
         )

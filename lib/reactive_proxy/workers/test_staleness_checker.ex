@@ -176,16 +176,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
     case get_tenant(tenant_id) do
       {:ok, tenant} ->
-        result = check_tenant_mocks(tenant)
-
-        duration_ms = System.monotonic_time(:millisecond) - start_time
-
-        Logger.info(
-          "Completed mock staleness check for tenant #{tenant_id} in #{duration_ms}ms: " <>
-            "#{result.tests_checked} tests checked, #{result.candidates_created} update candidates created"
-        )
-
-        {:ok, result}
+        finish_tenant_scan(check_tenant_mocks(tenant), tenant_id, start_time)
 
       {:error, reason} ->
         Logger.error("Failed to get tenant #{tenant_id}: #{inspect(reason)}")
@@ -207,6 +198,25 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
       Logger.info("Scheduled staleness scan skipped: automated scanning is not licensed")
       {:ok, %{skipped: true, reason: :scheduled_scan_requires_pro}}
     end
+  end
+
+  defp finish_tenant_scan({:ok, result}, tenant_id, start_time) do
+    duration_ms = System.monotonic_time(:millisecond) - start_time
+
+    Logger.info(
+      "Completed mock staleness check for tenant #{tenant_id} in #{duration_ms}ms: " <>
+        "#{result.tests_checked} tests checked, #{result.candidates_created} update candidates created, " <>
+        "#{result.errors} not checked"
+    )
+
+    {:ok, result}
+  end
+
+  # The listing query already logged the cause; failing the job is what makes
+  # it visible as work, and Oban retries it.
+  defp finish_tenant_scan({:error, reason}, tenant_id, _start_time) do
+    Logger.error("Mock staleness check for tenant #{tenant_id} could not list its tests")
+    {:error, reason}
   end
 
   defp queue_all_tenant_jobs do
@@ -317,33 +327,53 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     end
   end
 
+  # A failing listing query must not read as a quiet tenant. Swallowing it into
+  # `[]` is what let this scan report clean runs for months while checking
+  # nothing, so the failure is returned and the Oban job fails with it.
   defp check_tenant_mocks(tenant) do
-    # Get all enabled mock-type tests that need checking
-    tests = get_tests_to_check(tenant.id, effective_staleness_settings(tenant))
+    case get_test_ids_to_check(tenant.id, effective_staleness_settings(tenant)) do
+      {:ok, test_ids} -> {:ok, check_listed_tests(test_ids, tenant)}
+      {:error, reason} -> {:error, reason}
+    end
+  end
 
-    Logger.info("Found #{length(tests)} tests to check for staleness")
+  defp check_listed_tests(test_ids, tenant) do
+    Logger.info("Found #{length(test_ids)} tests to check for staleness")
 
-    # Process tests in batches
+    # No cap on the ID list: every due test is checked. Oban's uniqueness
+    # covers the executing job, so a slow run delays the next tick rather than
+    # overlapping it, and nothing is silently dropped.
     results =
-      tests
+      test_ids
       |> Enum.chunk_every(@batch_size)
-      |> Enum.flat_map(fn batch ->
-        Enum.map(batch, &check_test_for_staleness(&1, tenant.id, tenant))
+      |> Enum.flat_map(fn batch_ids ->
+        case load_test_batch(batch_ids, tenant.id) do
+          {:ok, tests} ->
+            Enum.map(tests, &check_test_for_staleness(&1, tenant.id, tenant))
+
+          {:error, _reason} ->
+            # Counted, not swallowed: these tests were due and were not checked.
+            Enum.map(batch_ids, fn _id -> {:error, :batch_load_failed} end)
+        end
       end)
 
-    # Aggregate results
-    tests_checked = length(results)
-
+    # `tests_checked` counts the tests a staleness comparison actually ran for.
+    # A test whose batch failed to load, or whose own check timed out or
+    # crashed, was NOT compared against anything — counting it here would read
+    # as work done and hide the gap behind an `errors` figure nobody
+    # cross-references. Both figures are reported, and both are logged.
+    tests_checked = Enum.count(results, &match?({:ok, _}, &1))
+    errors = Enum.count(results, &match?({:error, _}, &1))
     candidates_created = Enum.sum(for {:ok, count} <- results, do: count)
 
     %{
       tests_checked: tests_checked,
       candidates_created: candidates_created,
-      errors: Enum.count(results, &match?({:error, _}, &1))
+      errors: errors
     }
   end
 
-  defp get_tests_to_check(tenant_id, settings) do
+  defp get_test_ids_to_check(tenant_id, settings) do
     cutoff_time = DateTime.utc_now() |> DateTime.add(-settings.check_interval_hours, :hour)
 
     query =
@@ -356,39 +386,66 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         is_nil(last_staleness_check_at) or last_staleness_check_at < ^cutoff_time
       )
       |> Ash.Query.sort(updated_at: :asc)
-      |> Ash.Query.select([
-        :id,
-        :tenant_id,
-        :url,
-        :method,
-        :query_params,
-        :request_headers,
-        :status_code,
-        :conditions,
-        :environment_id,
-        :request_text_body,
-        :request_binary_body,
-        :request_body_file_path,
-        :request_content_type,
-        :response_headers,
-        :response_text_body,
-        :response_binary_body,
-        :response_body_file_path,
-        :response_content_type,
-        :updated_at,
-        :similarity_config,
-        :url_pattern_config,
-        :ignored_diff_patterns
-      ])
+      |> Ash.Query.select([:id])
 
     case Ash.read(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, tests} ->
-        tests
+        {:ok, Enum.map(tests, & &1.id)}
 
       {:error, error} ->
-        Logger.error("Failed to query tests for staleness check: #{inspect(error)}")
-        []
+        Logger.error(
+          "Failed to query tests for staleness check for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
     end
+  end
+
+  # Full rows, no `select`. A mock's request identity lives in `:conditions`,
+  # not in a `:url`/`:method` attribute, and the readers reach for a dozen
+  # further fields across `SimilarityMatcher`, `RequestIdentity`,
+  # `ResponseDiffer` and `IgnoreRuleMatcher`; a hand-maintained field list here
+  # drifted out of the resource once already and took the whole scan down with
+  # it. The batch is what bounds the memory, so the list buys nothing.
+  defp load_test_batch(ids, tenant_id) do
+    # The ID list is a snapshot: a scan of a large tenant walks it over many
+    # batches, and a mock can be disabled, retyped or deleted while it waits
+    # its turn. Re-asserting the structural predicates here means the run
+    # honours that decision instead of the state at listing time. The check
+    # interval is deliberately NOT re-applied — this run is what is about to
+    # stamp it.
+    query =
+      Test
+      |> Ash.Query.filter(id in ^ids)
+      |> Ash.Query.filter(enabled == true)
+      |> Ash.Query.filter(type == :mock)
+
+    case Ash.read(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, tests} ->
+        {:ok, order_by_ids(tests, ids)}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to load a staleness batch of #{length(ids)} tests: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  # `id in ^ids` returns rows in whatever order the DB likes, which would drop
+  # the oldest-first ordering the ID query established. Restoring it keeps a
+  # run that cannot finish working through the tenant in a predictable order.
+  # Rows that vanished between listing and loading simply fall out here.
+  defp order_by_ids(tests, ids) do
+    by_id = Map.new(tests, &{&1.id, &1})
+
+    Enum.flat_map(ids, fn id ->
+      case Map.get(by_id, id) do
+        nil -> []
+        test -> [test]
+      end
+    end)
   end
 
   defp check_test_for_staleness(test, tenant_id, tenant) do
@@ -434,7 +491,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
       )
 
       update_check_timestamp(test)
-      mark_update_available(test, true)
+      CandidateSweeper.refresh_update_available(test, tenant_id)
       {:ok, 0}
     else
       do_process_test(test, tenant_id, tenant, pending_count, settings)
@@ -515,11 +572,11 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
       candidates_created = Enum.count(results, &match?({:ok, _}, &1)) + findings
 
-      refresh_update_available(test, tenant_id)
+      CandidateSweeper.refresh_update_available(test, tenant_id)
 
       {:ok, candidates_created}
     else
-      refresh_update_available(test, tenant_id)
+      CandidateSweeper.refresh_update_available(test, tenant_id)
 
       {:ok, findings}
     end
@@ -898,16 +955,6 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
   defp json_content_type?(_), do: false
 
-  # Decide the flag from a FRESH count, never from the `pending_count` captured
-  # at the top of the run. That value is read before any candidate is created,
-  # so a repeated or concurrent check — which creates nothing new because the
-  # candidate already exists — would otherwise clear `update_available` while a
-  # candidate is still pending, making the "Updates Available" section vanish on
-  # the second press of "Check staleness".
-  defp refresh_update_available(test, tenant_id) do
-    mark_update_available(test, count_pending_candidates(test.id, tenant_id) > 0)
-  end
-
   defp create_update_candidate(
          test,
          exchange,
@@ -1207,7 +1254,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   end
 
   defp update_check_timestamp(test) do
-    case Test.update(test, %{last_staleness_check_at: DateTime.utc_now()},
+    case Test.record_staleness_state(test, %{last_staleness_check_at: DateTime.utc_now()},
            tenant: test.tenant_id,
            actor: ReactiveProxy.SystemActor.new()
          ) do
@@ -1216,23 +1263,6 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
       {:error, error} ->
         Logger.error("Failed to update check timestamp for test #{test.id}: #{inspect(error)}")
-        {:error, error}
-    end
-  end
-
-  defp mark_update_available(test, available) do
-    case Test.update(test, %{update_available: available},
-           tenant: test.tenant_id,
-           actor: ReactiveProxy.SystemActor.new()
-         ) do
-      {:ok, _} ->
-        :ok
-
-      {:error, error} ->
-        Logger.error(
-          "Failed to update update_available flag for test #{test.id}: #{inspect(error)}"
-        )
-
         {:error, error}
     end
   end
