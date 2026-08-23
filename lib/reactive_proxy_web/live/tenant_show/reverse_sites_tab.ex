@@ -13,10 +13,8 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
 
   use ReactiveProxyWeb, :live_component
   require Logger
-  require Ash.Query
 
   alias ReactiveProxy.Proxy.ReverseSite
-  alias ReactiveProxy.Proxy.ReverseSiteHostname
   alias ReactiveProxy.SSL.ServerCertificate
 
   @scheme_options [{"http", "HTTP"}, {"https", "HTTPS"}]
@@ -312,12 +310,15 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
-    query = ReverseSite |> Ash.Query.sort(inserted_at: :asc)
+    query =
+      ReverseSite
+      |> Ash.Query.sort(inserted_at: :asc)
+      |> Ash.Query.load(:hostnames)
 
     sites =
       case Ash.read(query, actor: current_user, tenant: tenant_id) do
         {:ok, sites} ->
-          fill_hostnames(sites, tenant_id)
+          sites
 
         {:error, error} ->
           Logger.error("Failed to load reverse sites for tenant #{tenant_id}: #{inspect(error)}")
@@ -328,28 +329,6 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
     |> assign(:sites_by_id, Map.new(sites, &{&1.id, &1}))
     |> assign(:site_count, length(sites))
     |> stream(:sites, sites, reset: true)
-  end
-
-  # The `hostnames` aggregate on ReverseSite can't be loaded with a
-  # tenant-admin actor: ReverseSiteHostname's policies deny all direct access
-  # (it is only ever touched internally with authorize?: false), which makes
-  # the aggregate come back empty for non-bypass actors. Load the rows here
-  # the same way ManageHostnames does — authorize?: false, explicitly scoped
-  # to this tenant's own sites — and fill the aggregate field on each record.
-  defp fill_hostnames([], _tenant_id), do: []
-
-  defp fill_hostnames(sites, tenant_id) do
-    site_ids = Enum.map(sites, & &1.id)
-
-    hostnames_by_site =
-      ReverseSiteHostname
-      |> Ash.Query.filter(reverse_site_id in ^site_ids and tenant_id == ^tenant_id)
-      |> Ash.read!(authorize?: false)
-      |> Enum.group_by(& &1.reverse_site_id, & &1.hostname)
-
-    Enum.map(sites, fn site ->
-      %{site | hostnames: Enum.sort(Map.get(hostnames_by_site, site.id, []))}
-    end)
   end
 
   defp reload_certificates(socket) do

@@ -55,6 +55,95 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
     {:ok, conn: conn, tenant: tenant, tenant_id: tenant.id, other_tenant: other_tenant}
   end
 
+  describe "hostnames render for a tenant_admin, not just a super admin" do
+    # Every other test in this file authenticates with a `:super_admin` key,
+    # which takes ReverseSiteHostname's SuperAdminCheck bypass — so the
+    # policy real callers hit was never exercised, and the API shipped
+    # reporting `hostnames: []` to every tenant-scoped key and tenant admin
+    # (found live 2026-08-23 via the conformance suites' own API key).
+    setup %{conn: conn, tenant: tenant} do
+      user =
+        ReactiveProxy.TestHelpers.create_user(%{
+          is_super_admin: false,
+          current_tenant_id: tenant.id
+        })
+
+      {:ok, api_key} =
+        ReactiveProxy.Accounts.ApiKey
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            user_id: user.id,
+            name: "Tenant Admin Key",
+            role: :tenant_admin,
+            tenant_id: tenant.id,
+            expires_at: DateTime.utc_now() |> DateTime.add(365, :day)
+          },
+          authorize?: false
+        )
+        |> Ash.create()
+
+      tenant_conn =
+        Phoenix.ConnTest.build_conn()
+        |> put_req_header("authorization", "Bearer #{api_key.__metadata__[:plaintext_api_key]}")
+        |> put_req_header("content-type", "application/vnd.api+json")
+
+      {:ok, tenant_conn: tenant_conn, admin_conn: conn}
+    end
+
+    test "index includes them", %{
+      admin_conn: admin_conn,
+      tenant_conn: tenant_conn,
+      tenant_id: tenant_id
+    } do
+      hostname = unique_hostname()
+      site = create_site!(admin_conn, tenant_id, %{"hostnames" => [hostname]})
+
+      conn = get(tenant_conn, sites_path(tenant_id))
+      assert json = json_response(conn, 200)
+
+      listed = Enum.find(json["data"], &(&1["id"] == site["data"]["id"]))
+      assert listed, "the tenant_admin could not see the site at all"
+
+      assert hostname in extract_hostnames(listed),
+             "hostnames came back as #{inspect(extract_hostnames(listed))} — the aggregate is " <>
+               "not authorized for this actor, so the site reads as claiming no hostname"
+    end
+
+    test "show includes them", %{
+      admin_conn: admin_conn,
+      tenant_conn: tenant_conn,
+      tenant_id: tenant_id
+    } do
+      hostname = unique_hostname()
+      site = create_site!(admin_conn, tenant_id, %{"hostnames" => [hostname]})
+
+      conn = get(tenant_conn, site_path(tenant_id, site["data"]["id"]))
+      assert json = json_response(conn, 200)
+
+      assert hostname in extract_hostnames(json["data"])
+    end
+
+    test "another tenant's hostnames are still not visible", %{
+      admin_conn: admin_conn,
+      tenant_conn: tenant_conn,
+      tenant_id: tenant_id,
+      other_tenant: other_tenant
+    } do
+      # The parent site's own policies are what scope visibility; loading the
+      # aggregate must not widen it.
+      mine = create_site!(admin_conn, tenant_id, %{"hostnames" => [unique_hostname()]})
+      theirs = create_site!(admin_conn, other_tenant.id, %{"hostnames" => [unique_hostname()]})
+
+      conn = get(tenant_conn, sites_path(tenant_id))
+      assert json = json_response(conn, 200)
+
+      ids = Enum.map(json["data"], & &1["id"])
+      assert mine["data"]["id"] in ids
+      refute theirs["data"]["id"] in ids
+    end
+  end
+
   describe "GET /api/json/tenants/:tenant_id/reverse-sites (index)" do
     test "lists the tenant's sites including hostnames", %{conn: conn, tenant_id: tenant_id} do
       hostname_a = unique_hostname()
