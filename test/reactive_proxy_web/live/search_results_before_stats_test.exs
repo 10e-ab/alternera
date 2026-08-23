@@ -128,6 +128,28 @@ defmodule ReactiveProxyWeb.SearchResultsBeforeStatsTest do
       assert is_integer(assigns.timeline_started_at)
     end
 
+    test "switching the graph type mid-search defers too", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      ex = create_http_exchange(tenant, %{url: "https://graph.example.test/one"})
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search?url=graph.example.test")
+      assert_row_rendered(view, ex.id)
+      wait_until(view, &(&1.timeline_pending_request == nil and not &1.timeline_loading))
+
+      put_assigns(view, %{search_loading: true})
+      render_click(view, "switch_timeline_graph", %{"graph" => "status_codes"})
+      assert_patch(view)
+
+      assigns = assigns(view)
+      assert assigns.timeline_graph == "status_codes"
+      assert assigns.timeline_pending_request != nil
+      assert assigns.timeline_started_at == nil
+    end
+
     test "an empty search never runs the timeline", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/search?url=nothing-matches.example.test")

@@ -447,8 +447,13 @@ defmodule ReactiveProxyWeb.SearchLive do
 
         # Preserve sort_restricted: switching graph types doesn't change the result set
         # size, so an already-restricted table should stay restricted.
+        #
+        # Defers behind an in-flight search for the same reason the expand path
+        # does — a graph switch mid-search would otherwise put the per-bucket
+        # queries back in contention with the results query.
         load_timeline_data(socket, tenant_id, date_range, graph_type,
-          preserve_sort_restricted: socket.assigns.sort_restricted
+          preserve_sort_restricted: socket.assigns.sort_restricted,
+          deferred: socket.assigns.search_loading
         )
       else
         socket
@@ -4438,7 +4443,12 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     socket =
       if Keyword.get(opts, :deferred, false) do
-        assign(socket, :timeline_pending_request, timeline_request)
+        # Drop any start stamp from the run just terminated above, so the parked
+        # request is timed from when it actually starts rather than from a
+        # previous run (start_timeline_request/2 stamps it when it fires).
+        socket
+        |> assign(:timeline_pending_request, timeline_request)
+        |> assign(:timeline_started_at, nil)
       else
         socket
         |> assign(:timeline_pending_request, nil)
