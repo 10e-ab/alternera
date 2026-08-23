@@ -298,6 +298,41 @@ defmodule ReactiveProxyWeb.SearchResultsBeforeStatsTest do
       assert assigns.search_elapsed_ms >= 4_000
     end
 
+    test "a timed-out search still reports how long it ran", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      ex = create_http_exchange(tenant, %{url: "https://timeout.example.test/one"})
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search?url=timeout.example.test")
+      assert_row_rendered(view, ex.id)
+      wait_until(view, &(&1.timeline_pending_request == nil and not &1.timeline_loading))
+
+      # Stand in for a search that has been running past the watchdog: on a
+      # standard search search_elapsed_ms is nil until it finishes, so clearing
+      # the start without stamping would take the whole badge off screen.
+      ref = make_ref()
+
+      put_assigns(view, %{
+        search_ref: ref,
+        search_task_pid: nil,
+        search_loading: true,
+        search_started_at: System.monotonic_time(:millisecond) - 3_000,
+        search_elapsed_ms: nil
+      })
+
+      send(view.pid, {:search_timeout, ref})
+      render(view)
+
+      assigns = assigns(view)
+      refute assigns.search_loading
+      assert assigns.search_started_at == nil
+      assert assigns.search_elapsed_ms >= 3_000
+      assert element_text(view, "#simple-search-timing") =~ "search"
+    end
+
     test "is absent before any search has run", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/search")

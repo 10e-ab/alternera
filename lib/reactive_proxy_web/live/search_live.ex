@@ -2128,7 +2128,9 @@ defmodule ReactiveProxyWeb.SearchLive do
        |> assign(:search_loading, false)
        |> assign(:search_task_pid, nil)
        |> assign(:search_ref, nil)
-       |> assign(:search_started_at, nil)
+       # Stamp how long it ran before giving up, like every other exit path —
+       # clearing the start without it would take the whole badge off screen.
+       |> finish_search_timing()
        |> clear_timeline_data()
        |> notify_error("Search timed out. Try narrowing your filters or time range.")}
     else
@@ -2230,7 +2232,9 @@ defmodule ReactiveProxyWeb.SearchLive do
          |> assign(:scan_complete, true)
          |> assign(:chunked_search_active, false)
          |> assign(:search_task_pid, nil)
-         |> assign(:search_started_at, nil)
+         # Same as the timeout path: a scan that dies partway still cost the
+         # user that time, so stamp it rather than blanking the badge.
+         |> finish_search_timing()
          |> clear_timeline_data()
          |> notify_error("Search failed. Please try a narrower time range or simpler filters.")}
       else
