@@ -231,10 +231,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPoolTest do
           {:ok, :ok, conn}
         end)
 
-      assert_receive {:tel, [:reactive_proxy, :streaming, :h1_pool, :worker, :init], _, meta},
+      # Match this pool's tenant IN THE PATTERN: the handler is attached
+      # globally, so a pool from another test in this module can emit its
+      # own worker event first (a killed pool's workers terminate whenever
+      # their upstream listener dies). Asserting on the first event to
+      # arrive made this test order-dependent.
+      assert_receive {:tel, [:reactive_proxy, :streaming, :h1_pool, :worker, :init], _,
+                      %{tenant_id: "tenant-tel"} = meta},
                      500
 
-      assert meta.tenant_id == "tenant-tel"
       assert meta.host == "127.0.0.1"
       assert meta.port == port
       assert meta.scheme == :http
@@ -254,11 +259,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPoolTest do
       # always run the worker callback before the GenServer is gone.
       _ = H1ConnectionPool.transaction(pool, fn _conn -> {:close, :ok} end)
 
+      # This pool's tenant is part of the pattern — see the :init test.
       assert_receive {:tel, [:reactive_proxy, :streaming, :h1_pool, :worker, :terminate], _,
-                      meta},
+                      %{tenant_id: "tenant-tel-term"} = meta},
                      500
 
-      assert meta.tenant_id == "tenant-tel-term"
       assert meta.reason == :caller_closed
     end
   end
