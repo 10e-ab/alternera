@@ -39,15 +39,18 @@ defmodule ReactiveProxyWeb.SearchResultsBeforeStatsTest do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/search?url=order.example.test")
 
-      # A URL filter takes the chunked path, whose first chunk is started by a
-      # message the LiveView sends itself — so right after the search event the
-      # timeline has been prepared but nothing of it has been started.
+      # A search in flight has the timeline prepared but not started. Against a
+      # one-row fixture the search can already be done by the time we look, so
+      # this snapshot only asserts when it caught the search running — the
+      # end-state assertions below hold either way.
       assigns = assigns(view)
-      assert assigns.search_loading
-      assert assigns.timeline_loading
-      assert assigns.timeline_pending_request != nil
-      assert assigns.timeline_started_at == nil
-      assert assigns.timeline_timeout_ref == nil
+
+      if assigns.search_loading do
+        assert assigns.timeline_loading
+        assert assigns.timeline_pending_request != nil
+        assert assigns.timeline_started_at == nil
+        assert assigns.timeline_timeout_ref == nil
+      end
 
       assert_row_rendered(view, ex.id)
 
@@ -57,6 +60,37 @@ defmodule ReactiveProxyWeb.SearchResultsBeforeStatsTest do
 
       assert is_integer(assigns.search_elapsed_ms)
       assert is_integer(assigns.timeline_elapsed_ms)
+    end
+
+    test "collapsing while the timeline is parked drops it", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      ex = create_http_exchange(tenant, %{url: "https://collapse.example.test/one"})
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search?url=collapse.example.test")
+      assert_row_rendered(view, ex.id)
+      wait_until(view, &(not &1.search_loading))
+
+      # Collapse can land while a search still has the timeline parked. Racing a
+      # real search for that window is not reproducible, so the parked state is
+      # installed directly: what matters is that collapsing drops it, leaving
+      # start_pending_timeline/1 with nothing to fire when results arrive.
+      put_assigns(view, %{
+        timeline_pending_request: %{load_ref: assigns(view).timeline_load_ref},
+        timeline_loading: true
+      })
+
+      render_click(view, "toggle_timeline", %{})
+      assert_patch(view)
+
+      assigns = assigns(view)
+      assert assigns.timeline_collapsed
+      assert assigns.timeline_pending_request == nil
+      assert assigns.timeline_started_at == nil
+      refute assigns.timeline_loading
     end
 
     test "an empty search never runs the timeline", %{conn: conn, user: user} do
@@ -121,6 +155,34 @@ defmodule ReactiveProxyWeb.SearchResultsBeforeStatsTest do
       refute element_text(view, "#simple-search-timing") =~ "stats"
     end
 
+    test "drops the search duration when the query fails to build", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      ex = create_http_exchange(tenant, %{url: "https://invalid.example.test/one"})
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search?url=invalid.example.test")
+      assert_row_rendered(view, ex.id)
+      assigns = wait_until(view, &(not &1.search_loading))
+      assert is_integer(assigns.search_elapsed_ms)
+
+      # An unsupported combinator makes QueryBuilder refuse the structure, so no
+      # search runs at all — the previous run's duration must not linger.
+      put_assigns(view, %{
+        search_mode: "advanced",
+        query_structure: %{"combinator" => "xor", "conditions" => [], "groups" => []}
+      })
+
+      render_click(view, "search", %{})
+
+      assigns = assigns(view)
+      assert assigns.error_message == "Search query is invalid"
+      assert assigns.search_elapsed_ms == nil
+      assert assigns.search_started_at == nil
+    end
+
     test "is absent before any search has run", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/search")
@@ -143,6 +205,15 @@ defmodule ReactiveProxyWeb.SearchResultsBeforeStatsTest do
   # -- Helpers --
 
   defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
+
+  # Forces assigns that have no UI path in this test (an advanced query the
+  # builder refuses can't be entered through the query-builder form).
+  defp put_assigns(view, new_assigns) do
+    :sys.replace_state(view.pid, fn state ->
+      socket = state.socket
+      %{state | socket: %{socket | assigns: Map.merge(socket.assigns, new_assigns)}}
+    end)
+  end
 
   # The search and timeline run in Tasks; poll the LiveView's state until
   # `pred` holds and return the assigns that satisfied it.

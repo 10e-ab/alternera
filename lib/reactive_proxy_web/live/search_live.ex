@@ -1579,10 +1579,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Load timeline data when expanding (if we have valid filters)
     socket =
       if new_collapsed do
-        # Clear timeline data when collapsing
-        socket
-        |> assign(:timeline_has_data, false)
-        |> assign(:timeline_loading, false)
+        collapse_timeline(socket)
       else
         tenant_id = socket.assigns.current_tenant_id
         date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
@@ -1614,10 +1611,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Load timeline data when expanding (if we have valid filters)
     socket =
       if collapsed do
-        # Clear timeline data when collapsing
-        socket
-        |> assign(:timeline_has_data, false)
-        |> assign(:timeline_loading, false)
+        collapse_timeline(socket)
       else
         tenant_id = socket.assigns.current_tenant_id
 
@@ -3183,6 +3177,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         # while the search itself shows an error toast.
         socket
         |> assign(:search_loading, false)
+        |> reset_search_timing()
         |> clear_timeline_data()
         |> handle_search_errors(query_error, nil)
       else
@@ -3197,6 +3192,7 @@ defmodule ReactiveProxyWeb.SearchLive do
           if chunk_query_error do
             socket
             |> assign(:search_loading, false)
+            |> reset_search_timing()
             |> clear_timeline_data()
             |> handle_search_errors(chunk_query_error, nil)
           else
@@ -3283,6 +3279,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
         socket
         |> assign(:search_loading, false)
+        |> reset_search_timing()
         |> clear_timeline_data()
         |> notify_error("Search failed to start. Please try again.")
     end
@@ -3528,6 +3525,14 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # -- Search timing (wall clock, shown next to the result count) --
+
+  # No search ran (e.g. the query failed to build), so the previous search's
+  # duration must not stay on the badge next to the new error.
+  defp reset_search_timing(socket) do
+    socket
+    |> assign(:search_started_at, nil)
+    |> assign(:search_elapsed_ms, nil)
+  end
 
   defp start_search_timing(socket) do
     socket
@@ -4486,6 +4491,18 @@ defmodule ReactiveProxyWeb.SearchLive do
       _ ->
         assign(socket, :timeline_pending_request, nil)
     end
+  end
+
+  # Collapsing hides the chart, so a timeline parked by the deferred flow must be
+  # dropped: without this, start_pending_timeline/1 would still fire its per-bucket
+  # COUNT queries when the results land — the pool contention this flow avoids — and
+  # flip the badge back to "stats running…" for a chart that is not on screen.
+  defp collapse_timeline(socket) do
+    socket
+    |> assign(:timeline_has_data, false)
+    |> assign(:timeline_loading, false)
+    |> assign(:timeline_pending_request, nil)
+    |> assign(:timeline_started_at, nil)
   end
 
   # Record how long the timeline took once its last batch (or an error) lands.
