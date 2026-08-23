@@ -273,6 +273,12 @@ end
 #   in-flight connections to finish before force-killing them. MUST be less than
 #   the container orchestrator's graceful-stop window (Docker stopGracePeriod,
 #   Kubernetes terminationGracePeriodSeconds) minus 5 seconds.
+# REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS: How long SIGTERM holds BEFORE the
+#   supervision tree comes down, with the node marked draining and Phoenix still
+#   serving, so a load balancer polling GET /up sees the 503 and stops sending
+#   new connections. Runs before the drain above, so the orchestrator's
+#   graceful-stop window must exceed hold + drain + 5 seconds. Default 0 (no
+#   hold) — only set it behind a load balancer that health-checks /up.
 proxy_overrides =
   [
     if(val = env_int.("REACTIVE_PROXY_PORT"), do: {:port, val}),
@@ -287,6 +293,9 @@ proxy_overrides =
     ),
     if(val = env_int.("REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS"),
       do: {:shutdown_drain_seconds, val}
+    ),
+    if(val = env_int.("REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS"),
+      do: {:shutdown_drain_hold_seconds, val}
     ),
     # Security hardening settings
     if(val = env_int.("REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP"),

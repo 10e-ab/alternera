@@ -599,17 +599,36 @@ defmodule ReactiveProxyWeb.HealthController do
           Logger.error("[health] proxy listener has no running accept workers")
         end
 
-        Map.merge(base, %{
+        base
+        |> Map.merge(%{
           status: if(workers > 0, do: "UP", else: "DOWN"),
           port: HttpProxyServer.bound_port(),
           acceptWorkers: workers,
           activeConnections: ConnectionTracker.count()
         })
+        |> put_draining()
     end
   rescue
     e ->
       Logger.error("[health] proxy listener check raised: #{Exception.message(e)}")
       %{name: "Proxy Listener", status: "DOWN", error: Exception.message(e)}
+  end
+
+  # A preemptive drain is an ATTRIBUTE of the listener, not a verdict: the
+  # node is still accepting and serving, an operator just took it out of the
+  # LB rotation on purpose. So the worker check above runs unchanged — a
+  # listener that dies mid-drain must still read DOWN, that is exactly when an
+  # operator is watching — and the flag is layered on top. Reporting UP rather
+  # than DOWN for a healthy drained node keeps a planned deploy from paging.
+  defp put_draining(dep) do
+    if ProxyHelpers.draining?() do
+      Map.merge(dep, %{
+        draining: true,
+        note: "node marked draining — out of LB rotation, still serving"
+      })
+    else
+      dep
+    end
   end
 
   # ── Recording buffers ────────────────────────────────────────────────────

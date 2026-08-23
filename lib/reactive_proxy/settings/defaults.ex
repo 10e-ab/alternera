@@ -625,6 +625,28 @@ defmodule ReactiveProxy.Settings.Defaults do
   """
   def shutdown_drain_seconds, do: proxy_setting(:shutdown_drain_seconds, 10)
 
+  @doc """
+  How long `ReactiveProxy.Application.prep_stop/1` holds on SIGTERM *before*
+  the supervision tree comes down, with the node marked draining.
+
+  Distinct from `shutdown_drain_seconds/0`, and they run back to back:
+
+    * this hold happens while Phoenix is still serving, so `GET /up` can
+      actually answer 503 and the load balancer can stop sending new
+      connections — size it to a few LB check intervals (HAProxy default
+      `inter 2s` with `fall 3` needs ~6s to mark a server down);
+    * `shutdown_drain_seconds/0` then bounds how long the closing listener
+      waits for connections already in flight.
+
+  Defaults to 0 — no hold. A hold is only useful behind a load balancer that
+  polls `/up`, and paying it on every local `mix phx.server` restart and at
+  the end of every test run would be a tax for nothing. Set
+  `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS` in the deployments that have
+  one, and keep the orchestrator's stop grace period above
+  hold + drain + 5s.
+  """
+  def shutdown_drain_hold_seconds, do: proxy_setting(:shutdown_drain_hold_seconds, 0)
+
   # Reads from :proxy config (env var overrides) with :proxy_defaults fallback.
   defp proxy_setting(key, default) do
     proxy_config = Application.get_env(:reactive_proxy, :proxy, [])

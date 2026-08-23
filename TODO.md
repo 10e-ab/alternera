@@ -1,9 +1,48 @@
 # TODO List
-- [ ] Decide the fate of the rule evaluation-mode cache TTL (`@eval_mode_cache_ttl_ms`, 5 min, `RoutingRules.RuleEvaluator`)
-  - Now: every write path that can change the mode refreshes the cache (`refresh_eval_mode_cache/1` from the primary `:update` + `:set_active_version` after_transaction hooks, and `Storage.update_compilation_status/2`), so on a SINGLE instance the TTL no longer protects correctness — it only guarantees a periodic compilation-status DB read lands on a request (the recurring ms spike in the monitor's Rules badge).
-  - But: the cache is per-node and invalidation is a local `:ets.delete`, so the TTL is currently the ONLY way a second instance notices an activation. PubSub can't replace it while clustering is off.
-  - Options: (a) single-instance — raise the TTL a lot or drop it; (b) multi-instance — keep a TTL as a backstop but refresh in the background (periodic task / serve-stale-while-revalidating) so it never lands on a request; (c) proper fix — cross-instance invalidation (PubSub once clustered, or poll the status row's `updated_at`), then the TTL becomes a true safety net and can be long.
-  - Decide by deployment shape first; (a) is a one-line constant, (b)/(c) are real work.
+- [ ] Search page should first list the 20 hits in the table then go on with the stats/graphs. And lets add a excution/search time info
+- [ ] Rename SEQ in test/policy to STEP
+- [ ] Change the order of Response Assertions and Request Assertion in Spies UI
+- [x] Decide the fate of the rule evaluation-mode cache TTL (`@eval_mode_cache_ttl_ms`, `RoutingRules.RuleEvaluator`)
+  - DONE 2026-08-23 (uncommitted) — **option (b)**, stale-while-revalidate. The
+    deployment shape is multi-instance (`deploy/ha-example`), so dropping the TTL
+    was out; the fix was to stop a request ever paying for it.
+  - `@eval_mode_cache_ttl_ms` is now `@eval_mode_ttl_ms` and is a *revalidation
+    trigger*, not a request-path cost: an expired entry is served as-is and the
+    compilation-status read runs in a `Task` under `ReactiveProxy.TaskSupervisor`.
+    So after the first request for a tenant, that DB read never lands on a
+    request again — the recurring ms spike in the monitor's Rules badge is gone —
+    while the expiry still bounds how long a second instance can miss a peer's
+    activation.
+  - Guards, all with tests: single-flight via an `:eval_mode_refreshing` ETS slot
+    (`insert_new`), stealable after `@eval_mode_refresh_lock_ms` (30s) so a
+    killed task can't wedge a tenant; `@eval_mode_max_stale_ms` (15 min) ceiling
+    past which the caller does pay, so persistent refresh failure degrades to the
+    old behavior rather than serving an answer nobody confirmed;
+    `commit_refresh/4` writes only if the entry it set out to replace is still
+    there, so a refresh in flight during an activation cannot resurrect the
+    pre-activation mode and pin it for another TTL.
+  - ⚠️ **Latent bug fixed en route:** `fetch_evaluation_mode/1` collapsed
+    `{:error, _}` into `:interpreted` **and cached it**, so one DB blip dropped a
+    tenant off its compiled rules for a full 5 minutes, silently. It now returns
+    `{:ok, mode} | :error`; only `{:ok, _}` is cached, and the error is logged.
+  - Review fixes (2026-08-23, same day): a 5s **negative-cache window**
+    (`@eval_mode_error_retry_ms`, key `:eval_mode_retry_after`) so a failing DB
+    costs one read per window per tenant, not one per request, and never spawns
+    a refresh Task per request; a failed sync read past the staleness ceiling
+    now serves the STALE mode, not `:interpreted`; `resolve_compiled_mode/2`
+    returns `{:ok, _} | :error` and only `:not_found`/`:code.load_binary`
+    failures are cacheable (a DB error reading bytecode is not — it used to be
+    cached as interpreted, pre-existing); every confirmed-mode write goes
+    through `store_mode/4`, which drops the TTL-less `:host_has_rules` verdicts
+    when the mode actually changed; a failed rules read no longer caches a
+    `false` host gate; `start_child` is wrapped in `catch :exit`. Telemetry
+    `[:reactive_proxy, :routing_rules, :eval_mode, :refresh_scheduled |
+    :refreshed | :refresh_failed]`, registered in `RoutingRulesHandler`. Tests:
+    `test/reactive_proxy/routing_rules/rule_evaluator_eval_mode_cache_test.exs`
+    (the CAS test is deterministic: it holds the shared sandbox connection in a
+    transaction so the refresh task's read queues behind the re-prime).
+  - Still open (unchanged, and now a genuine safety net rather than the only
+    mechanism): cross-instance invalidation via PubSub once clustering is on.
 - [ ] UUIDv7 codegen cycle: Observatory tables. (`performance_metric_snapshots.id` and the `protocol_version` → `upstream_protocol` rename are both DONE 2026-08-22 and no longer part of this.)
   - Investigated 2026-08-22: the old "Now" was stale. `performance_metric_snapshots.id` has had `DEFAULT uuidv7()` (native PG18) in dev AND test since `20260321170634_switch_traffic_tables_to_native_uuidv7` — it's a partitioned traffic table and was swept up with the rest. The resource is already `uuid_v7_primary_key`. DONE 2026-08-22 (uncommitted): redundant `writable?: true` + `:id` accept + explicit `Uniq.UUID.uuid7()` removed from PerformanceMetricSnapshot AND PassthroughStats (`uuid_v7_primary_key` defaults app-side to `Ash.UUIDv7.generate/0`); comments corrected.
   - ⚠️ Codegen trap: `Repo.min_pg_version` is 16, so `use_builtin_uuidv7_function?` is false and codegen emits `fragment("uuid_generate_v7()")` — a function `20260321170634` DROPPED. The July snapshot (`performance_metric_snapshots/20260711182909.json`) already records that dead default (no migration ever applied it; live DB differs). Any `uuid_v7_primary_key` migration generated as-is would FAIL on apply. DONE 2026-08-22 (uncommitted): `min_pg_version` bumped to 18 in Repo (SearchRepo delegates); codegen now emits `uuidv7()`; snapshots reconciled via no-op migration `20260822073127` (a real `SET DEFAULT` would ACCESS-EXCLUSIVE-lock ~1,100 partitions for nothing). ⚠️ Side effect accepted: AshPostgres gates `merge_upsert?` on `>= 17`, so `Notification :create` / `InstanceRegistry :heartbeat` upserts now render `MERGE` (no ON CONFLICT speculative-insert retry under a true insert race; `upsert_with_merge?: false` restores the old path).
@@ -22,7 +61,10 @@
   - ⚠️ Correction (review, 2026-08-23): the SIGTERM 503 window does NOT exist. `:shutting_down` is set by `HttpProxyServer.terminate/2`, but `Application` lists `Proxy.Supervisor` BEFORE `ReactiveProxyWeb.Endpoint` and OTP terminates children in reverse — Phoenix stops serving first, so an LB polling through a SIGTERM sees refused connections, never `draining: true`. It still evicts the node, just less gracefully. The `draining` branch goes live only for a flag set while the endpoint is up, which is the follow-up below.
   - ⚠️ The load-bearing detail: `config/prod.exs` excludes `/up` from `force_ssl`. Without it a plain-HTTP probe gets a 301 before reaching the controller, and any LB check accepting 3xx (like the old `rstatus ^[23]`) would call a draining node healthy forever. Both `deploy/ha-example` HAProxy configs now check `GET /up` with `http-check expect status 200`.
   - DB health is deliberately NOT part of the verdict — failing readiness on a shared dependency would pull every node at once. That stays in the deep bearer-gated `/health`.
-  - Follow-up (unbuilt): preemptive drain — marking a RUNNING node as draining without terminating it. Round-one item 2 in `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md`. It must ALSO set the flag before the supervision tree comes down (`Application.prep_stop/1`) and hold long enough for the LB to poll, or SIGTERM drains stay ungraceful per the correction above.
+  - Follow-up DONE 2026-08-23 (uncommitted): **preemptive drain**, round-one item 2 in `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md`. `HttpProxyServer.start_draining/0` / `stop_draining/0` / `draining?/0` (delegating to `ProxyHelpers`) flip a `{HttpProxyServer, :draining}` persistent_term that takes `/up` to 503 while the node **keeps accepting and serving unchanged** — deliberately a SEPARATE flag from `:shutting_down`, which the H1/HTTPS/CONNECT keep-alive loops read to bail before their next request (right for a closing listener, wrong for a drain). `/up` reads both flags and reports `reason: "draining"` vs `"shutting down"`; `reset_draining_on_boot/0` clears the flag at `Application.start/2` (persistent_term outlives an in-VM app restart); the hold is clamped at 120s (a hold longer than the orchestrator grace period is SIGKILLed before the drain runs).
+  - **The SIGTERM 503 window now exists**, closing the correction above: `Application.prep_stop/1` sets the drain flag while the whole tree is still up, then holds for `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS` (`Defaults.shutdown_drain_hold_seconds/0`) so the LB can poll and act. Default **0** — a hold is only useful behind an LB, and paying it on every `mix phx.server` restart and at the end of every test run would be a tax for nothing. Keep the orchestrator's stop grace period above hold + `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS` + 5s. `prep_stop/1` never raises; a crash there would abort the orderly stop.
+  - ⚠️ Behavior change: `/up` now checks the drain flags BEFORE the `DISABLE_PROXY_SERVER` branch, so a drained **web-only** node also reports 503 (it is still behind the LB, and `prep_stop/1` drains every node). `/up` distinguishes `reason: "draining"` from `reason: "shutting down"`; `/health` reports a drained node as `UP` with `draining: true` rather than DOWN — the listener is healthy, an operator took it out of rotation on purpose, and calling that an error would page someone mid-deploy.
+  - Not built (deliberate): an authenticated HTTP endpoint for the same lever. RPC is this project's documented ops path and needs no new auth surface on an action that takes a node out of production. Tests: `test/reactive_proxy/proxy/preemptive_drain_test.exs`.
 ## UI/Frontend
 - [ ] Manually test body transformers
 - [ ] Add Role/Flag: Allow user to see masked data. Should also control what API/MCP users can see
@@ -50,14 +92,19 @@
 - [ ] Migrate Observatory tables (test_runs, test_results, performance_metrics) to UUIDv7 — currently use random UUIDs so `LimitDefaultDateRange` can't apply time-based filtering. Need UUIDv7 IDs to enable partition pruning and time-range queries like the traffic tables. (The `performance_metric_snapshots.id` default and the `upstream_protocol` rename, once batched here, are DONE 2026-08-22.)
 
 ## Testing Infrastructure
-- [ ] Fix pre-existing `mix test --only integration` failures. **Re-baselined 2026-08-22: 6 failures / 338 tests** (was 40/193 on 2026-05-31 at `8b2f6701`; the suite has roughly doubled since). Both originally-listed causes are FIXED, and three more were found and fixed on the way:
+- [x] Fix pre-existing `mix test --only integration` failures. **GREEN 2026-08-23: 339 passed / 1 skipped / 0 failures** (was 6/338 on 2026-08-22, and 40/193 on 2026-05-31 at `8b2f6701`). All five originally-listed causes stay fixed:
   - [x] **Stale schema reference** — `connection_partition_test.exs` inserted `scheme:` into `outbound_connections`, renamed to `connection_type` by `20260208075139`. Also swapped the dead `pool_type: "mint_http2"` for `:streaming_h2_holder`.
   - [x] **"Partition setup"** — NOT a missing helper. The traffic tables are range-sub-partitioned on the **UUIDv7 timestamp prefix**, and the test minted ids with `Ecto.UUID.generate()` (v4), whose random "timestamp" bits land outside every week partition → `check_violation: no partition of relation … found for row`. Fixed by generating `Uniq.UUID.uuid7()`, matching what the app writes. File is now 15/15.
   - [x] **`routing_rules.tenant_id` is a real FK now** (added by the tenant-deletion work) — `port_routing_test.exs` and `wildcard_matching_test.exs` both fabricated `tenant_id = Ecto.UUID.generate()` in setup, so all 16 tests died at `Invalid value provided for tenant_id: does not exist`. Both now create a real tenant via `TestHelpers.create_tenant/0`.
   - [x] **`execution_time_ms` → `execution_time_us`** — `rule_execution_partition_test.exs` still wrote the old field name (`NoSuchInput`).
   - [x] **Silent pass uncovered** — `port_routing_test.exs` "logs execution details" passed a bare boolean to `assert_eventually/1`, which only retries on a *raised* assertion; the first poll returned `false` and the test passed having asserted nothing. Made real (`assert [execution] = executions` + per-field asserts) — and it then failed for cause: `RoutingRuleEngine.save_rule_executions/3` writes via `TrafficRepo` from a `Task`, whose sandbox transaction the reading side (Ash on `Repo`) cannot see. Fixed with a `traffic_repo/0` indirection reading `Application.get_env(:reactive_proxy, :traffic_repo, TrafficRepo)`, pointed at `Repo` in `config/test.exs` — the same escape hatch already used for `:search_repo` / `Timeline.repo/0`. A process-dictionary override cannot work here because the write happens in a spawned `Task`.
-  - **Remaining 5 (all intentional):** `h2_holder_codec_dispatch_test.exs` "dispatch parity (integration)" is five `flunk("T009…T012: requires DB-backed mock + Bandit upstream harness")` placeholders — unwritten tests from the 023/024 task list, not defects. Either write them or convert them to `@tag :skip`; leaving them as flunks means `--only integration` can never be green.
-  - ⚠️ **Flaky (not a failure to chase):** `upstream_mtls_handshake_test.exs` "H2 connector: same classification through the holder acquire" failed once in the full run with `:einval` instead of `{:client_cert_required, host}` — the 0ms alert-harvest recv loses the race under suite load. 3/3 green when the file runs alone.
+  - [x] **The last 5 — the `flunk("T009…T012")` placeholders — are WRITTEN** (2026-08-23, uncommitted). They live in `test/reactive_proxy/proxy/streaming/h2_holder_codec_dispatch_test.exs` (the old note said `test/integration/`, which was wrong). The file moved to `use ReactiveProxy.DataCase, async: false` + `@moduletag :use_traffic_repo`: the codec runs in a spawned process, so it needs the *shared* sandbox owner, and the recording buffers write via TrafficRepo.
+    - Harness: loopback socket pair + hand-rolled H2 client (SETTINGS exchange, HPACK pair threaded per connection — a fresh codec per request desyncs both sides' dynamic tables) against a real Bandit upstream whose plug **reports every request it serves back to the test process**. That makes "the mock fired before upstream was contacted" a positive assertion (`refute_receive {:upstream_hit, _}`) rather than something inferred from a body a live upstream could also have produced.
+    - ⚠️ **The non-obvious prerequisite:** body-condition matching (Phase B) only engages when `handle_connection/2` is handed `streaming_decision: %{inspection_buffer: :allocate, inspection_cap_bytes: N}`. Production threads this in from `PathSelector`; every other `h2_holder_codec*_test.exs` leaves it nil, which is why none of them defer. Without it the body-matcher tests silently forward upstream instead.
+    - ⚠️ **A URL-only mock always shadows a body-matcher mock on the same path**, because `match_before_dispatch/3` runs at HEADERS time with `body = <<>>` and any match there is served immediately — deferral only happens on `:no_match`. So the over-cap test cannot be "two mocks, same path, watch the winner change with the cap"; that shape passes regardless of the cap. It instead sends an over-cap POST to a path where only the body matcher lives (asserting it does NOT fire and the upstream gets the full body) and then a second stream on the SAME connection to a URL-only mock (asserting URL matching still works and the over-cap stream did not poison the connection).
+    - All five were **mutation-checked**: removing the mock, removing the rule, dropping `streaming_decision`, and widening the cap each make exactly the intended test fail. They pass first try otherwise, which for tests this involved is worth not trusting on its own.
+    - The hand-rolled H2 client now lives in **`test/support/h2_test_client.ex`** (`ReactiveProxy.H2TestClient`: `connect/2`, `send_request/4`, `read_response/2`, `recv_content_frame/1`, `start_bandit/1`, `loopback_pair/0`, …) — this file is its first consumer. The other six `h2_*` test files still carry byte-identical private copies (`loopback_pair` ×6, `encode_frame` ×11); migrating them is mechanical and was left out of scope.
+  - ⚠️ **Flaky (not a failure to chase):** `upstream_mtls_handshake_test.exs` "H2 connector: same classification through the holder acquire" failed once in the 2026-08-22 full run with `:einval` instead of `{:client_cert_required, host}` — the 0ms alert-harvest recv loses the race under suite load. Green in the 2026-08-23 full run and 3/3 when the file runs alone.
 
 ## Code Quality & Refactoring
 - [ ] Can we start fresh with one migration? (If yes, natural umbrella for the UUIDv7/rename migration batch above)

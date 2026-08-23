@@ -56,11 +56,25 @@ docker stop rp_ha_rp1      # SIGTERM → graceful drain (20s budget)
 docker start rp_ha_rp1     # rp1 returns after 2 green checks
 ```
 
-**Graceful drain** — `docker stop` sends SIGTERM, which triggers the app's
-multi-phase drain (close listener → finish in-flight → H2 GOAWAY / WS Close →
-force-kill stragglers). `stop_grace_period: 35s` in the compose file keeps
-Docker's SIGKILL beyond the 20s drain budget — the kill-grace rule from the
-plan doc.
+**Graceful drain** — `docker stop` sends SIGTERM. First the app marks itself
+draining and holds for `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS` (6s here)
+with everything still serving, so HAProxy's `/up` check (inter 2s, fall 2)
+sees a 503 and stops routing to it; then the multi-phase drain runs (close
+listener → finish in-flight → H2 GOAWAY / WS Close → force-kill stragglers).
+`stop_grace_period: 45s` keeps Docker's SIGKILL beyond hold + the 20s drain
+budget + Phoenix's own drainers — the kill-grace rule from the plan doc. A
+SIGKILL inside the hold would skip the drain entirely, so size this first.
+
+**Preemptive drain** — to take a node out of rotation *without* stopping it
+(watch connections fall, then SIGTERM):
+
+```bash
+docker exec rp_ha_rp1 bin/reactive_proxy rpc \
+  'ReactiveProxy.Proxy.HttpProxyServer.start_draining()'
+# /up answers 503 reason "draining"; the node keeps serving. Undo:
+docker exec rp_ha_rp1 bin/reactive_proxy rpc \
+  'ReactiveProxy.Proxy.HttpProxyServer.stop_draining()'
+```
 
 **Stickiness** — sign in at :4000, note the `SERVERID` cookie; your LiveView
 session stays on one node. Delete the cookie and reload a few times to hop.
@@ -103,20 +117,18 @@ Two things to know about that check:
   the *web UI* backend too. On this single-container example the node is
   broken either way, but if you split the tiers, give the UI backend a
   UI-specific check.
-- **A SIGTERM'd node does not answer 503** — it stops answering. The
-  `:shutting_down` flag `/up` reports is set by `HttpProxyServer.terminate/2`,
-  and the application stops `ReactiveProxyWeb.Endpoint` *before*
-  `Proxy.Supervisor` (children terminate in reverse order), so Phoenix is
-  already down by then. HAProxy still evicts the node — on refused
-  connections rather than a clean 503. Getting the graceful version needs the
-  app-side preemptive drain (round-one item 2): flag a *running* node, let the
-  LB notice over a few checks, then SIGTERM.
+- **A SIGTERM'd node answers 503 only during the pre-stop hold.** The flag
+  is set by `Application.prep_stop/1`, which runs before the supervision tree
+  comes down; once the tree starts stopping, `ReactiveProxyWeb.Endpoint` goes
+  first (children terminate in reverse order) and the node simply stops
+  answering. So the hold is what makes the eviction graceful — with
+  `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS` unset (the default, 0) HAProxy
+  still evicts the node, on refused connections rather than a clean 503.
 
 ## Deliberate limitations (this is a demo, not production)
 
 | Limitation | Production answer (plan doc) |
 |---|---|
-| No preemptive drain — only SIGTERM drain | Round-one item 2 (`start_draining` hook flipping `/up` to 503) |
 | Nodes are NOT clustered | Monitor live-tail only shows traffic proxied by the node your UI session landed on; production sets `DNS_CLUSTER_QUERY` + `RELEASE_DISTRIBUTION=name` |
 | Dev-only public secrets, shared dev DB | Real secrets per environment; managed/dedicated Postgres |
 | Single machine, single HAProxy | 2–3 VMs, keepalived/VRRP HAProxy pair |

@@ -22,7 +22,8 @@ x-hostnet-common: &hostnet-common
   image: reactive_proxy:ha-example
   restart: unless-stopped
   network_mode: host
-  stop_grace_period: 35s
+  # hold (6) + drain (20) + Phoenix drainers (~10s) + margin
+  stop_grace_period: 45s
   ulimits:
     nofile: { soft: 65536, hard: 524288 }
 
@@ -43,6 +44,7 @@ x-hostnet-env: &hostnet-env
   # distributed node names collide. This experiment doesn't need clustering.
   RELEASE_DISTRIBUTION: "none"
   REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS: "20"
+  REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS: "6"
   OBSERVATORY_ENABLED: "false"
   # The suites drive /api/test/* to reset/configure tenants and toggle metrics.
   TEST_MODE_ENABLED: "true"

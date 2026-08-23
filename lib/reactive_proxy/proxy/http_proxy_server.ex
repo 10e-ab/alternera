@@ -1455,6 +1455,27 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :persistent_term.get({__MODULE__, :bound_port}, Defaults.server_port())
   end
 
+  @doc """
+  Marks this node as draining so a load balancer polling `GET /up` takes it
+  out of rotation, while the node keeps accepting and serving normally.
+
+  See `ReactiveProxy.Proxy.ProxyHelpers.start_draining/0` for the semantics
+  and why this is not the same flag as the shutdown one. Exposed here because
+  this is the module an operator reaches for over RPC.
+  """
+  @spec start_draining() :: :ok
+  defdelegate start_draining(), to: ProxyHelpers
+
+  @doc """
+  Clears a preemptive drain, putting the node back in the rotation.
+  """
+  @spec stop_draining() :: :ok
+  defdelegate stop_draining(), to: ProxyHelpers
+
+  @doc "True while a preemptive drain is in effect."
+  @spec draining?() :: boolean()
+  defdelegate draining?(), to: ProxyHelpers
+
   @doc false
   # Exposed for unit testing. Returns `{:ok, headers_map}` when the head is
   # complete in `initial_data`, `:incomplete` when more bytes are needed,

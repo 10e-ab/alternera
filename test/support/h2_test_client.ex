@@ -1,0 +1,266 @@
+defmodule ReactiveProxy.H2TestClient do
+  @moduledoc """
+  Hand-rolled HTTP/2 client for driving `H2HolderCodec` (and friends) over a
+  loopback socket pair in tests.
+
+  Every H2 codec test used to carry its own copy of these helpers — seven
+  byte-identical `loopback_pair/0`s, a dozen `encode_frame/4`s in two
+  variants, and `recv_content_frame/2` whose control-frame skipping had to
+  be rediscovered per file after the same flake. This is the one place to
+  fix them. New H2 tests should start here; existing ones can adopt it
+  mechanically.
+
+  The shape is a plain `conn` map threaded through every call:
+
+      conn = H2TestClient.connect(tenant_id, codec_opts)
+      conn = H2TestClient.send_request(conn, 1, headers, body)
+      {conn, status, body, decoded} = H2TestClient.read_response(conn, 1)
+
+  `connect/2` spawns the codec on the server end of the pair, hands it the
+  socket, and completes the SETTINGS exchange. One HPACK pair lives on the
+  `conn` for the connection's lifetime: both sides' dynamic tables are
+  connection-scoped, so a fresh codec per request would desync them the
+  moment either side used incremental indexing.
+  """
+
+  import Bitwise, only: [|||: 2]
+  import ExUnit.Callbacks, only: [on_exit: 1]
+
+  alias ReactiveProxy.Proxy.Streaming.{H2FrameRouter, H2HolderCodec, H2HpackCodecPair}
+
+  @type conn :: %{
+          sock: port(),
+          router: H2FrameRouter.t(),
+          pending: [term()],
+          hpack: H2HpackCodecPair.t()
+        }
+
+  @recv_timeout_ms 5_000
+
+  @doc """
+  A connected `{client, server}` TCP socket pair on loopback, both owned by
+  the caller, both passive binary mode.
+  """
+  def loopback_pair do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+
+    parent = self()
+    ref = make_ref()
+
+    spawn(fn ->
+      {:ok, sock} = :gen_tcp.accept(listener, 1_000)
+      :gen_tcp.close(listener)
+      :ok = :gen_tcp.controlling_process(sock, parent)
+      send(parent, {ref, sock})
+    end)
+
+    {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+
+    server =
+      receive do
+        {^ref, s} -> s
+      after
+        2_000 -> raise "loopback accept timeout"
+      end
+
+    {client, server}
+  end
+
+  @doc """
+  Starts a port-0 Bandit upstream and returns its port. Stopped on exit.
+
+  `plug` is anything `Bandit.start_link/1` accepts — a module, or
+  `{module, opts}` for plugs that want to report back to the test process.
+  """
+  def start_bandit(plug) do
+    {:ok, sup} =
+      Bandit.start_link(
+        plug: plug,
+        scheme: :http,
+        port: 0,
+        ip: {127, 0, 0, 1},
+        thousand_island_options: [num_acceptors: 1]
+      )
+
+    on_exit(fn ->
+      if Process.alive?(sup) do
+        try do
+          Supervisor.stop(sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    listener =
+      sup
+      |> Supervisor.which_children()
+      |> Enum.find_value(fn
+        {:listener, p, _, _} -> p
+        _ -> nil
+      end) || raise "listener not found"
+
+    {_ip, port} = ThousandIsland.Listener.listener_info(listener)
+    port
+  end
+
+  @doc """
+  Spawns `H2HolderCodec.handle_connection/2` on the server end of a fresh
+  loopback pair, transfers socket ownership to it, and completes the
+  SETTINGS exchange. Returns the client `conn`.
+
+  `opts` are merged over the defaults (`tenant_id`, loopback `client_ip`,
+  `upstream_scheme: :http`, a 10s idle timeout, and `auth_info:
+  %{record_exchange: false}` — recording is off unless a test asks for it).
+  The codec's `{:codec_done, result}` is sent to the calling process.
+  """
+  def connect(tenant_id, opts \\ []) do
+    {test_sock, codec_sock} = loopback_pair()
+    parent = self()
+
+    codec_opts =
+      Keyword.merge(
+        [
+          tenant_id: tenant_id,
+          client_ip: "127.0.0.1",
+          upstream_scheme: :http,
+          idle_timeout_ms: 10_000,
+          auth_info: %{record_exchange: false}
+        ],
+        opts
+      )
+
+    codec_pid =
+      spawn_link(fn ->
+        receive do
+          :start ->
+            send(parent, {:codec_done, H2HolderCodec.handle_connection(codec_sock, codec_opts)})
+        end
+      end)
+
+    # Ownership must transfer BEFORE the codec starts, or its `set_active`
+    # would deliver inbound frames to the test process instead.
+    :ok = :gen_tcp.controlling_process(codec_sock, codec_pid)
+    send(codec_pid, :start)
+
+    conn = %{
+      sock: test_sock,
+      router: H2FrameRouter.new(),
+      pending: [],
+      hpack: H2HpackCodecPair.new(4096, 4096)
+    }
+
+    {{:settings, false, _}, conn} = recv_frame(conn)
+    {{:window_update, 0, _}, conn} = recv_frame(conn)
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0, 0, <<>>))
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0x1, 0, <<>>))
+    {{:settings, true, _}, conn} = recv_frame(conn)
+
+    on_exit(fn -> :gen_tcp.close(test_sock) end)
+
+    conn
+  end
+
+  @doc """
+  Sends a request on `sid`. With `body: nil` the HEADERS frame carries
+  END_STREAM; otherwise `content-length` is appended and the body follows in
+  one DATA frame with END_STREAM — the shape that makes the stream eligible
+  for inspection-buffer deferral.
+  """
+  def send_request(conn, sid, headers, body \\ nil) do
+    headers =
+      if body,
+        do: headers ++ [{"content-length", Integer.to_string(byte_size(body))}],
+        else: headers
+
+    {:ok, block, hpack} = H2HpackCodecPair.encode(conn.hpack, headers)
+    conn = %{conn | hpack: hpack}
+
+    end_stream = if body, do: 0x0, else: 0x1
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x1, end_stream ||| 0x4, sid, block))
+    if body, do: :ok = :gen_tcp.send(conn.sock, encode_frame(0x0, 0x1, sid, body))
+
+    conn
+  end
+
+  @doc """
+  Reads the response HEADERS (and DATA until END_STREAM) for `sid`.
+  Returns `{conn, status, body, decoded_headers}`.
+  """
+  def read_response(conn, sid) do
+    {{:headers, ^sid, end_stream?, true, block}, conn} = recv_content_frame(conn)
+    {:ok, decoded, hpack} = H2HpackCodecPair.decode(conn.hpack, block)
+    conn = %{conn | hpack: hpack}
+
+    status = Enum.find_value(decoded, fn {k, v} -> if k == ":status", do: v end)
+    {body, conn} = if end_stream?, do: {"", conn}, else: drain_body(conn, sid, "")
+
+    {conn, status, body, decoded}
+  end
+
+  @doc "Reads DATA frames on `sid` until END_STREAM. Returns `{body, conn}`."
+  def drain_body(conn, sid, acc \\ "") do
+    case recv_frame(conn) do
+      {{:data, ^sid, true, payload, _}, conn} -> {acc <> payload, conn}
+      {{:data, ^sid, false, payload, _}, conn} -> drain_body(conn, sid, acc <> payload)
+      {_other, conn} -> drain_body(conn, sid, acc)
+    end
+  end
+
+  @doc """
+  The next *content* frame (HEADERS / DATA / RST_STREAM / GOAWAY …),
+  transparently skipping the connection-management frames a compliant peer
+  may interleave at any time: SETTINGS (the codec re-advertises
+  MAX_CONCURRENT_STREAMS whenever the shared StreamBudget changes — which
+  happens under full-suite load), WINDOW_UPDATE, and PING. Matching strictly
+  on `recv_frame/1` instead flakes when one of those lands between request
+  and response.
+  """
+  def recv_content_frame(conn) do
+    case recv_frame(conn) do
+      {{:settings, _ack, _}, conn} -> recv_content_frame(conn)
+      {{:window_update, _sid, _}, conn} -> recv_content_frame(conn)
+      {{:ping, _ack, _}, conn} -> recv_content_frame(conn)
+      other -> other
+    end
+  end
+
+  @doc "The next frame of any kind. Returns `{frame, conn}`."
+  def recv_frame(%{pending: [frame | rest]} = conn), do: {frame, %{conn | pending: rest}}
+
+  def recv_frame(%{pending: []} = conn) do
+    case :gen_tcp.recv(conn.sock, 0, @recv_timeout_ms) do
+      {:ok, bytes} ->
+        case H2FrameRouter.feed(conn.router, bytes) do
+          {:ok, [f | rest], router} -> {f, %{conn | router: router, pending: rest}}
+          {:ok, [], router} -> recv_frame(%{conn | router: router})
+          err -> raise "frame parse failed: #{inspect(err)}"
+        end
+
+      err ->
+        raise "frame recv failed: #{inspect(err)}"
+    end
+  end
+
+  @doc "Raw frame bytes: 9-byte header + payload."
+  def encode_frame(type, flags, stream_id, payload) do
+    <<byte_size(payload)::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
+  end
+
+  @doc "Pseudo-headers for a GET."
+  def get_headers(authority, path) do
+    [{":method", "GET"}, {":scheme", "http"}, {":authority", authority}, {":path", path}]
+  end
+
+  @doc "Pseudo-headers for a JSON POST (body is sent separately)."
+  def post_headers(authority, path) do
+    [
+      {":method", "POST"},
+      {":scheme", "http"},
+      {":authority", authority},
+      {":path", path},
+      {"content-type", "application/json"}
+    ]
+  end
+end

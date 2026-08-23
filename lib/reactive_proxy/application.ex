@@ -12,10 +12,13 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Observatory.TestRun, as: ObservatoryTestRun
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.ConnectionCleanupWorker
+  alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.SecureIngress
   alias ReactiveProxy.Proxy.Streaming.H1Connection
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
   alias ReactiveProxy.ReverseProxy.SiteCache
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner
@@ -44,6 +47,10 @@ defmodule ReactiveProxy.Application do
     # :running from before this boot are orphans; anything started after is
     # live. Captured before the supervision tree starts.
     boot_time = DateTime.utc_now()
+
+    # A drain flag survives an in-VM restart; the listener we are about to
+    # start is not draining.
+    ProxyHelpers.reset_draining_on_boot()
 
     # Initialize SSL certificate manager
     CertificateManager.init()
@@ -230,6 +237,89 @@ defmodule ReactiveProxy.Application do
 
       error ->
         error
+    end
+  end
+
+  @doc """
+  Runs on SIGTERM before the supervision tree is taken down.
+
+  Its whole job is to make the shutdown *visible to a load balancer*. OTP
+  terminates children in reverse order and `ReactiveProxyWeb.Endpoint` is
+  listed after `Proxy.Supervisor`, so by the time `HttpProxyServer.terminate/2`
+  sets the `:shutting_down` flag, Phoenix has already stopped serving — an LB
+  polling `GET /up` through a SIGTERM never saw a 503, only refused
+  connections. It still evicted the node, just abruptly, dropping whatever it
+  had in flight to it.
+
+  `prep_stop/1` runs while the tree is fully up, so marking the node draining
+  here does reach `/up`. The hold that follows gives the LB time to poll and
+  act before anything stops listening; `Defaults.shutdown_drain_hold_seconds/0`
+  is 0 by default, so this is a no-op unless a deployment opts in.
+
+  Never allowed to raise: a crash here aborts the orderly stop, which is a far
+  worse outcome than a missed drain window.
+  """
+  @impl true
+  def prep_stop(state) do
+    ProxyHelpers.start_draining()
+
+    case shutdown_drain_hold_seconds() do
+      0 ->
+        :ok
+
+      hold ->
+        Logger.info(
+          "[proxy-shutdown] pre-stop hold #{hold}s — marked draining, /up answers 503 while " <>
+            "the endpoint is still up (#{ConnectionTracker.count()} active connections)"
+        )
+
+        Process.sleep(hold * 1_000)
+
+        Logger.info(
+          "[proxy-shutdown] pre-stop hold elapsed — bringing the supervision tree down " <>
+            "(#{ConnectionTracker.count()} active connections)"
+        )
+    end
+
+    state
+  rescue
+    error ->
+      Logger.error("[proxy-shutdown] prep_stop failed: #{inspect(error)}")
+      state
+  end
+
+  # Upper bound on the pre-stop hold. The in-flight connection drain
+  # (`ConnectionTracker.shutdown_all/1`) only runs once the supervision tree
+  # starts coming down, i.e. AFTER this hold — so a hold longer than the
+  # orchestrator's grace period means SIGKILL lands mid-sleep and no drain
+  # phase ever runs, which is strictly worse than no hold at all. An LB needs
+  # a few check intervals to notice a 503; nothing legitimate needs minutes.
+  @max_shutdown_drain_hold_seconds 120
+
+  # Validated read of `Defaults.shutdown_drain_hold_seconds/0`. Always returns
+  # a non-negative integer ≤ the cap; anything else is logged and treated as
+  # "no hold" (or the cap) rather than crashing the orderly stop.
+  defp shutdown_drain_hold_seconds do
+    case Defaults.shutdown_drain_hold_seconds() do
+      hold when is_integer(hold) and hold > @max_shutdown_drain_hold_seconds ->
+        Logger.warning(
+          "[proxy-shutdown] shutdown_drain_hold_seconds=#{hold} exceeds the " <>
+            "#{@max_shutdown_drain_hold_seconds}s cap — clamping. A hold longer than the " <>
+            "orchestrator's grace period would be SIGKILLed before the connection drain runs."
+        )
+
+        @max_shutdown_drain_hold_seconds
+
+      hold when is_integer(hold) and hold >= 0 ->
+        hold
+
+      other ->
+        Logger.warning(
+          "[proxy-shutdown] ignoring invalid shutdown_drain_hold_seconds=#{inspect(other)} " <>
+            "(expected a non-negative integer) — no pre-stop hold"
+        )
+
+        0
     end
   end
 

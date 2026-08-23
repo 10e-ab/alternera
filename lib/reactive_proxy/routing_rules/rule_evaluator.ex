@@ -10,8 +10,38 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   alias ReactiveProxy.RoutingRules.{RulesCompiler, Runtime, Storage}
   alias ReactiveProxy.Settings.TenantFlags
 
-  # Cache TTL for evaluation mode and compiler options (5 minutes)
-  @eval_mode_cache_ttl_ms 300_000
+  # Evaluation-mode cache timings.
+  #
+  # `@eval_mode_ttl_ms` is a *revalidation trigger*, not a request-path cost:
+  # once an entry passes it the stale mode is served immediately and the
+  # compilation-status read happens in the background. It therefore bounds
+  # how long a second instance can keep using the pre-activation mode
+  # (invalidation is a node-local `:ets.delete`, so on a multi-instance
+  # deployment this expiry is the only thing that notices a peer's
+  # activation), without that bound being paid by a request. NB: it bounds
+  # the mode only — the `:host_has_rules` gate derived from it is dropped
+  # explicitly whenever a refresh changes the mode (see `store_mode/4`).
+  #
+  # `@eval_mode_max_stale_ms` is the ceiling on that: an entry this old means
+  # the tenant has been idle long enough that the value is not worth vouching
+  # for, so the caller pays for a synchronous read. If that read FAILS the
+  # stale mode is still served — a confirmed-but-old answer beats a guess.
+  #
+  # `@eval_mode_error_retry_ms` is the negative-cache window. A failed read
+  # (DB down) is never stored as a mode, but it must not be retried on every
+  # request either — the old code bounded a DB blip to one read per TTL, and
+  # one read per request against a pool that is already failing is a
+  # thundering herd. Within this window no request or refresh touches the DB
+  # for the tenant; a stale mode keeps serving if there is one.
+  @eval_mode_ttl_ms 300_000
+  @eval_mode_max_stale_ms 900_000
+  @eval_mode_error_retry_ms 5_000
+
+  # A refresh that never released its slot (task brutally killed, node under
+  # memory pressure) must not wedge the tenant on stale reads until
+  # `@eval_mode_max_stale_ms`. Past this the slot is stealable.
+  @eval_mode_refresh_lock_ms 30_000
+
   @compiler_options_cache_ttl_ms 300_000
 
   @doc """
@@ -39,7 +69,15 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   @doc """
   Gets the evaluation mode for a tenant (compiled vs interpreted).
   Returns {:compiled, module_name, version} or :interpreted.
-  Uses caching to avoid database queries on every request.
+
+  The result is cached per node in `:routing_rules_cache`. The cache is
+  **stale-while-revalidate**: an expired entry is served as-is and the
+  compilation-status read that rebuilds it runs in a background task, so
+  after the first request for a tenant no request pays for that read. See
+  `@eval_mode_ttl_ms` for what the expiry does still bound,
+  `@eval_mode_max_stale_ms` for the point at which a caller does pay, and
+  `@eval_mode_error_retry_ms` for how a failing DB is kept off the request
+  path.
 
   When `rule_version_override` is provided:
     - nil: use tenant default (cached)
@@ -52,41 +90,42 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
     cache_key = {tenant_id, :eval_mode}
     now = System.monotonic_time(:millisecond)
 
-    # Check cache first
     case :ets.lookup(:routing_rules_cache, cache_key) do
-      [{^cache_key, {mode, cached_at}}] when now - cached_at < @eval_mode_cache_ttl_ms ->
-        # Cache hit
-        mode
+      [{^cache_key, {mode, cached_at} = entry}] ->
+        age = now - cached_at
+
+        cond do
+          age < @eval_mode_ttl_ms ->
+            mode
+
+          age < @eval_mode_max_stale_ms ->
+            # Serve the stale mode and rebuild off the request path. `entry` is
+            # handed to the refresher so it can tell whether its write is still
+            # the newest one by the time the DB answers.
+            schedule_eval_mode_refresh(tenant_id, cache_key, entry, now)
+            mode
+
+          true ->
+            # Too old to vouch for — pay for a read, but fall back to the
+            # stale mode (not a guess) if the read fails.
+            sync_fetch_evaluation_mode(tenant_id, cache_key, now, mode)
+        end
 
       _ ->
-        # Cache miss or expired - fetch and cache
-        mode = fetch_evaluation_mode(tenant_id)
-        :ets.insert(:routing_rules_cache, {cache_key, {mode, now}})
-        mode
+        sync_fetch_evaluation_mode(tenant_id, cache_key, now, :interpreted)
     end
   end
 
   def get_evaluation_mode(_tenant_id, 0), do: :interpreted
 
+  # Per-user version pin. Never cached — the pin is already an explicit choice,
+  # and `Code.ensure_loaded/1` is a code-server lookup, not a DB read. A load
+  # failure here is a real answer for this request (interpreted), whatever
+  # its cause; nothing is stored.
   def get_evaluation_mode(tenant_id, version) when is_integer(version) and version > 0 do
-    module_name = RulesCompiler.module_name_for_tenant(tenant_id, version)
-
-    case Code.ensure_loaded(module_name) do
-      {:module, ^module_name} ->
-        {:compiled, module_name, version}
-
-      {:error, _} ->
-        case Runtime.load_module(tenant_id, version) do
-          :ok ->
-            {:compiled, module_name, version}
-
-          {:error, reason} ->
-            Logger.warning(
-              "Failed to load compiled rule module for tenant #{tenant_id} version #{version} (per-user override): #{inspect(reason)}"
-            )
-
-            :interpreted
-        end
+    case resolve_compiled_mode(tenant_id, version) do
+      {:ok, mode} -> mode
+      :error -> :interpreted
     end
   end
 
@@ -96,6 +135,15 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   """
   def invalidate_eval_mode_cache(tenant_id) do
     :ets.delete(:routing_rules_cache, {tenant_id, :eval_mode})
+
+    # Drop any in-flight refresh's slot and any negative-cache window too. The
+    # task itself is harmless — it checks the entry it set out to replace
+    # before writing (`commit_refresh/4`) and will find it gone — but leaving
+    # the slot behind would block the next request from starting a refresh of
+    # the entry we just invalidated, and a retry window left over from a DB
+    # blip must not delay an explicit activation.
+    :ets.delete(:routing_rules_cache, {tenant_id, :eval_mode_refreshing})
+    :ets.delete(:routing_rules_cache, {tenant_id, :eval_mode_retry_after})
 
     # Also invalidate compiler options cache for all versions
     match_spec = [
@@ -138,45 +186,298 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
     end
   end
 
+  # Read the compilation status now and cache it. `fallback` is what to answer
+  # when the read cannot happen or fails: the stale mode when there is one
+  # (a confirmed-but-old answer), `:interpreted` when there is nothing.
+  #
+  # Only a *successful* read is cached as a mode. A failure opens a short
+  # negative-cache window (`@eval_mode_error_retry_ms`) during which nobody
+  # re-reads, so a DB outage costs one failed read per window per tenant
+  # rather than one per request — and never pins the tenant to a guess for a
+  # full TTL, which is what the old unconditional insert did.
+  defp sync_fetch_evaluation_mode(tenant_id, cache_key, now, fallback) do
+    if in_error_retry_window?(tenant_id, now) do
+      fallback
+    else
+      case fetch_evaluation_mode(tenant_id) do
+        {:ok, mode} ->
+          store_mode(tenant_id, cache_key, mode, now)
+          mode
+
+        :error ->
+          open_error_retry_window(tenant_id, now)
+          fallback
+      end
+    end
+  end
+
+  # Rebuild an expired entry in the background so the request that noticed the
+  # expiry does not pay for the read.
+  defp schedule_eval_mode_refresh(tenant_id, cache_key, expected_entry, now) do
+    lock_key = {tenant_id, :eval_mode_refreshing}
+
+    if not in_error_retry_window?(tenant_id, now) and claim_refresh_slot(lock_key, now) do
+      start_refresh_task(tenant_id, cache_key, expected_entry, lock_key, now)
+    end
+
+    :ok
+  end
+
+  defp start_refresh_task(tenant_id, cache_key, expected_entry, lock_key, now) do
+    start =
+      try do
+        Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fn ->
+          try do
+            run_eval_mode_refresh(tenant_id, cache_key, expected_entry)
+          after
+            :ets.delete(:routing_rules_cache, lock_key)
+          end
+        end)
+      catch
+        # `start_child/2` is a GenServer.call; a supervisor that is not
+        # registered (mid-restart) EXITS rather than returning an error tuple.
+        # A cache refresh must never take a request down with it.
+        :exit, reason -> {:error, {:exit, reason}}
+      end
+
+    case start do
+      {:ok, _pid} ->
+        :telemetry.execute(
+          [:reactive_proxy, :routing_rules, :eval_mode, :refresh_scheduled],
+          %{age: now - elem(expected_entry, 1)},
+          %{tenant_id: tenant_id}
+        )
+
+      {:error, reason} ->
+        # Release the slot so the next request can try again instead of
+        # serving stale until the lock times out.
+        :ets.delete(:routing_rules_cache, lock_key)
+
+        Logger.warning(
+          "Failed to start evaluation mode refresh for tenant #{tenant_id}: #{inspect(reason)}"
+        )
+
+        :telemetry.execute(
+          [:reactive_proxy, :routing_rules, :eval_mode, :refresh_failed],
+          %{count: 1},
+          %{tenant_id: tenant_id, reason: :start_failed}
+        )
+    end
+
+    :ok
+  end
+
+  # Single-flight guard. Under load every concurrent request sees the same
+  # expired entry; exactly one of them should turn that into a DB read.
+  #
+  # Probe with a read first: `:routing_rules_cache` is read-concurrent with no
+  # write concurrency, so a failing `insert_new` on a held slot would still
+  # take the table-wide write lock — on every request, for the whole refresh
+  # window, stalling the rules/regex lookups that share the table.
+  defp claim_refresh_slot(lock_key, now) do
+    case :ets.lookup(:routing_rules_cache, lock_key) do
+      [] ->
+        # `insert_new` still arbitrates racers on the absent case.
+        :ets.insert_new(:routing_rules_cache, {lock_key, now})
+
+      [{^lock_key, started_at}] when now - started_at > @eval_mode_refresh_lock_ms ->
+        # Previous holder died without releasing. Two racers can both steal
+        # here; a duplicate refresh is idempotent, a wedged tenant is not.
+        :ets.insert(:routing_rules_cache, {lock_key, now})
+        true
+
+      _ ->
+        false
+    end
+  end
+
+  defp run_eval_mode_refresh(tenant_id, cache_key, expected_entry) do
+    case fetch_evaluation_mode(tenant_id) do
+      {:ok, mode} ->
+        committed =
+          commit_refresh(
+            tenant_id,
+            cache_key,
+            expected_entry,
+            mode,
+            System.monotonic_time(:millisecond)
+          )
+
+        :telemetry.execute(
+          [:reactive_proxy, :routing_rules, :eval_mode, :refreshed],
+          %{committed: if(committed, do: 1, else: 0)},
+          %{tenant_id: tenant_id, mode: mode}
+        )
+
+      :error ->
+        # Already logged by fetch_evaluation_mode/1. Leaving the stale entry in
+        # place is deliberate: it keeps serving. The retry window keeps the
+        # next requests from spawning a refresh each until the DB is back.
+        open_error_retry_window(tenant_id, System.monotonic_time(:millisecond))
+
+        :telemetry.execute(
+          [:reactive_proxy, :routing_rules, :eval_mode, :refresh_failed],
+          %{count: 1},
+          %{tenant_id: tenant_id, reason: :fetch_failed}
+        )
+    end
+
+    :ok
+  end
+
+  # Write the refreshed mode only if the entry we set out to refresh is still
+  # the one in the table.
+  #
+  # An `invalidate_eval_mode_cache/1` (or the prime that follows it) landing
+  # while this task was in the DB produced a value that is newer than ours by
+  # construction, and it must win — otherwise a refresh started before an
+  # activation would resurrect the pre-activation mode and pin it for another
+  # full TTL, which is precisely the staleness this cache is supposed to bound.
+  defp commit_refresh(tenant_id, cache_key, expected_entry, mode, now) do
+    case :ets.lookup(:routing_rules_cache, cache_key) do
+      [{^cache_key, ^expected_entry}] ->
+        store_mode(tenant_id, cache_key, mode, now)
+        true
+
+      _ ->
+        false
+    end
+  end
+
+  # The one place a confirmed mode is written. If the mode CHANGED, the
+  # per-host "does any rule match this host" verdicts were computed from the
+  # old mode (in compiled mode they are the old module's answer) and have no
+  # TTL of their own — drop them, or `RoutingRuleEngine.apply_rules/2` keeps
+  # skipping rule evaluation for hosts the new version has rules for.
+  defp store_mode(tenant_id, cache_key, mode, now) do
+    previous =
+      case :ets.lookup(:routing_rules_cache, cache_key) do
+        [{^cache_key, {prev, _}}] -> prev
+        _ -> :none
+      end
+
+    :ets.insert(:routing_rules_cache, {cache_key, {mode, now}})
+    :ets.delete(:routing_rules_cache, {tenant_id, :eval_mode_retry_after})
+
+    if previous != :none and previous != mode do
+      invalidate_host_rules_cache(tenant_id)
+    end
+
+    :ok
+  end
+
+  defp in_error_retry_window?(tenant_id, now) do
+    case :ets.lookup(:routing_rules_cache, {tenant_id, :eval_mode_retry_after}) do
+      [{_, retry_after}] -> now < retry_after
+      [] -> false
+    end
+  end
+
+  defp open_error_retry_window(tenant_id, now) do
+    :ets.insert(
+      :routing_rules_cache,
+      {{tenant_id, :eval_mode_retry_after}, now + @eval_mode_error_retry_ms}
+    )
+  end
+
+  # Returns `{:ok, mode}` on a definitive answer, `:error` when the
+  # compilation status (or the bytecode an active version needs) could not be
+  # read at all.
+  #
+  # The distinction matters: only `{:ok, _}` is cached. Collapsing a failed
+  # read into `:interpreted` (as this used to) cached a guess, silently
+  # dropping a tenant off its compiled rules for the whole TTL.
   defp fetch_evaluation_mode(tenant_id) do
     # Check compilation status for this tenant
     case RoutingRules.get_compilation_status_by_tenant(tenant_id,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
-      {:ok, [%{active_version: nil}]} ->
+      {:ok, [%{active_version: nil} | _]} ->
         # User explicitly selected "None (Use Interpreted)"
-        :interpreted
+        {:ok, :interpreted}
 
-      {:ok, [%{active_version: version}]} when is_integer(version) ->
-        # User selected a specific version
-        module_name = RulesCompiler.module_name_for_tenant(tenant_id, version)
+      {:ok, [%{active_version: version} | _]} when is_integer(version) ->
+        resolve_compiled_mode(tenant_id, version)
 
-        # Check if module is loaded using Code.ensure_loaded
-        case Code.ensure_loaded(module_name) do
-          {:module, ^module_name} ->
-            {:compiled, module_name, version}
+      {:ok, []} ->
+        # Tenant has never compiled — interpreted, and that is a real answer.
+        {:ok, :interpreted}
 
-          {:error, _} ->
-            # Try to load it from database
-            case Runtime.load_module(tenant_id, version) do
-              :ok ->
-                {:compiled, module_name, version}
+      {:error, error} ->
+        Logger.error(
+          "Failed to read compilation status for tenant #{tenant_id}: #{inspect(error)}"
+        )
 
-              {:error, reason} ->
-                Logger.warning(
-                  "Failed to load compiled module for tenant #{tenant_id} version #{version}: #{inspect(reason)}"
-                )
+        :error
 
-                :interpreted
-            end
-        end
+      {:ok, other} ->
+        # Row present but not a shape we recognise. Interpreted is the correct
+        # answer (there is no version to run) and it IS an answer, so cache it —
+        # but it should never happen, so say so.
+        Logger.warning(
+          "Unexpected compilation status shape for tenant #{tenant_id}: #{inspect(other)}"
+        )
 
-      _ ->
-        # No compilation status or error - use interpreted
-        :interpreted
+        {:ok, :interpreted}
+
+      other ->
+        Logger.error(
+          "Unexpected compilation status result for tenant #{tenant_id}: #{inspect(other)}"
+        )
+
+        :error
     end
   end
+
+  # Resolve an active version to a loaded module, loading it from the DB if it
+  # is not in the code server yet.
+  #
+  # Two failure classes, and they must not be conflated:
+  #   * the module is genuinely unusable — no row for that version
+  #     (`:not_found`) or bytecode the VM refuses to load. `{:ok, :interpreted}`:
+  #     a real, cacheable answer.
+  #   * the bytecode could not be READ — a DB/pool error while fetching it.
+  #     `:error`: not an answer, never cached, so a blip during the first
+  #     request after an activation cannot pin the tenant to interpreted.
+  # `Runtime.load_module/2` already logs both.
+  defp resolve_compiled_mode(tenant_id, version) do
+    module_name = RulesCompiler.module_name_for_tenant(tenant_id, version)
+
+    case Code.ensure_loaded(module_name) do
+      {:module, ^module_name} ->
+        {:ok, {:compiled, module_name, version}}
+
+      {:error, _} ->
+        case Runtime.load_module(tenant_id, version) do
+          :ok ->
+            {:ok, {:compiled, module_name, version}}
+
+          {:error, reason} ->
+            if unusable_module_reason?(reason) do
+              Logger.warning(
+                "Compiled module for tenant #{tenant_id} version #{version} is unusable " <>
+                  "(#{inspect(reason)}); evaluating interpreted"
+              )
+
+              {:ok, :interpreted}
+            else
+              :error
+            end
+        end
+    end
+  end
+
+  # `:not_found` is Storage.get_bytecode's "no such row"; the rest are what
+  # `:code.load_binary/3` returns for bytecode it will not load. Anything
+  # else (an `Ash.Error`, a `DBConnection.ConnectionError`, …) is a read
+  # failure.
+  defp unusable_module_reason?(:not_found), do: true
+  defp unusable_module_reason?(:badfile), do: true
+  defp unusable_module_reason?(:not_purged), do: true
+  defp unusable_module_reason?(:on_load_failure), do: true
+  defp unusable_module_reason?(:sticky_directory), do: true
+  defp unusable_module_reason?(_), do: false
 
   # Evaluate using compiled module
   defp evaluate_compiled(request, tenant_id, module_name, version, rules, start_time) do
@@ -403,12 +704,25 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
 
   # Get tenant rules from database
   defp get_tenant_rules(tenant_id) do
+    case fetch_tenant_rules(tenant_id) do
+      {:ok, rules} -> rules
+      :error -> []
+    end
+  end
+
+  # `{:ok, rules}` or `:error` — callers that CACHE a verdict derived from the
+  # rules need to know the difference between "no rules" and "could not read".
+  defp fetch_tenant_rules(tenant_id) do
     case RoutingRules.list_enabled_rules_by_tenant(tenant_id,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
-      {:ok, rules} -> rules
-      _ -> []
+      {:ok, rules} ->
+        {:ok, rules}
+
+      {:error, error} ->
+        Logger.error("Failed to read routing rules for tenant #{tenant_id}: #{inspect(error)}")
+        :error
     end
   end
 
@@ -533,7 +847,7 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
         {:compiled, module_name, _version} ->
           # Use compiled module's function if available
           if function_exported?(module_name, :has_rules_for_host?, 1) do
-            module_name.has_rules_for_host?(host)
+            {:ok, module_name.has_rules_for_host?(host)}
           else
             # Fallback to interpreted check if function not available
             check_rules_for_host_interpreted(tenant_id, host)
@@ -543,24 +857,32 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
           check_rules_for_host_interpreted(tenant_id, host)
       end
 
-    # Cache the result
-    :ets.insert(:routing_rules_cache, {cache_key, result})
+    case result do
+      {:ok, true} ->
+        :ets.insert(:routing_rules_cache, {cache_key, true})
+        :has_rules
 
-    if result do
-      :has_rules
-    else
-      :no_rules
+      {:ok, false} ->
+        :ets.insert(:routing_rules_cache, {cache_key, false})
+        :no_rules
+
+      :error ->
+        # The rules could not be read. This entry has no TTL — caching a
+        # `false` here would skip every rule for this host until the next
+        # rule edit. Answer for this request only; the next one retries.
+        :no_rules
     end
   end
 
   # Check if any rule's host_pattern matches using interpreted rules
   defp check_rules_for_host_interpreted(tenant_id, host) do
-    rules = get_tenant_rules(tenant_id)
-
-    Enum.any?(rules, fn rule ->
-      pattern = rule.host_pattern || rule[:host_pattern]
-      pattern && RoutingRuleMatcher.host_pattern_matches?(pattern, host)
-    end)
+    with {:ok, rules} <- fetch_tenant_rules(tenant_id) do
+      {:ok,
+       Enum.any?(rules, fn rule ->
+         pattern = rule.host_pattern || rule[:host_pattern]
+         pattern && RoutingRuleMatcher.host_pattern_matches?(pattern, host)
+       end)}
+    end
   end
 
   @doc """

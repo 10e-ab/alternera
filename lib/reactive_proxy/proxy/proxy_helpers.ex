@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
   require Logger
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ConnectionRecorder
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.HTTPError
   alias ReactiveProxy.Settings
 
@@ -83,6 +84,90 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
   # request from a persistent connection during graceful shutdown.
   def shutting_down? do
     :persistent_term.get({ReactiveProxy.Proxy.HttpProxyServer, :shutting_down}, false)
+  end
+
+  @draining_key {ReactiveProxy.Proxy.HttpProxyServer, :draining}
+
+  @doc """
+  Marks this node as draining: `GET /up` starts answering 503 so the load
+  balancer takes it out of rotation, while the node **keeps accepting and
+  serving normally**.
+
+  Deliberately NOT the same flag as `shutting_down?/0`. That one makes
+  keep-alive loops bail before their next request, which is right when the
+  listener is already closing and wrong here — a preemptive drain wants the
+  node to behave exactly as before to everything already connected, and to
+  everything the LB has not stopped sending yet. The only thing that changes
+  is the answer an LB health check gets.
+
+  Operator flow: drain -> watch `ConnectionTracker.count/0` fall -> SIGTERM
+  (the shutdown drain handles whatever is left). Undo with `stop_draining/0`.
+
+  Reachable over RPC on a running node:
+
+      :rpc.call(:"reactive_proxy@host", ReactiveProxy.Proxy.HttpProxyServer,
+                :start_draining, [])
+  """
+  def start_draining do
+    already = draining?()
+    :persistent_term.put(@draining_key, true)
+
+    unless already do
+      Logger.warning(
+        "[proxy-drain] node marked DRAINING — /up now answers 503; still accepting and serving " <>
+          "(#{ConnectionTracker.count()} active connections)"
+      )
+
+      :telemetry.execute(
+        [:reactive_proxy, :drain, :start],
+        %{system_time: System.system_time()},
+        %{}
+      )
+    end
+
+    :ok
+  end
+
+  @doc """
+  Clears the preemptive drain flag, putting the node back in the rotation.
+
+  Has no effect on `shutting_down?/0` — a node already in `terminate/2` stays
+  out of rotation regardless.
+  """
+  def stop_draining do
+    if draining?() do
+      :persistent_term.put(@draining_key, false)
+      Logger.warning("[proxy-drain] drain cleared — /up answers 200 again")
+
+      :telemetry.execute(
+        [:reactive_proxy, :drain, :stop],
+        %{system_time: System.system_time()},
+        %{}
+      )
+    end
+
+    :ok
+  end
+
+  @doc "True while a preemptive drain is in effect (see `start_draining/0`)."
+  def draining? do
+    :persistent_term.get(@draining_key, false)
+  end
+
+  @doc """
+  Clears a drain flag left over from a previous run of the application in
+  this VM.
+
+  `Application.prep_stop/1` sets the flag on every stop and `:persistent_term`
+  outlives the application, so without this an in-VM restart
+  (`Application.stop/1` + `start/1` from a console, any hot-restart tooling)
+  would come back permanently out of the LB rotation with a healthy listener
+  and — because `start_draining/0` only logs the transition — no log line
+  saying why. Same reason `HttpProxyServer.init/1` resets `:shutting_down`.
+  """
+  def reset_draining_on_boot do
+    :persistent_term.put(@draining_key, false)
+    :ok
   end
 
   def get_socket_peername_port(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket do

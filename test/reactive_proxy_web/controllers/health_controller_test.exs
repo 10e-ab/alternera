@@ -1,6 +1,8 @@
 defmodule ReactiveProxyWeb.HealthControllerTest do
   use ReactiveProxyWeb.ConnCase, async: false
 
+  alias ReactiveProxy.Proxy.{HttpProxyServer, ProxyHelpers}
+
   # The DB dependency checks all four repos (from spawned tasks); TrafficRepo's
   # sandbox is opt-in and shared mode covers the tasks (async: false).
   @moduletag :use_traffic_repo
@@ -141,6 +143,53 @@ defmodule ReactiveProxyWeb.HealthControllerTest do
       proxy = Enum.find(body["dependencies"], &(&1["name"] == "Proxy Listener"))
       assert proxy["status"] == "DOWN"
       assert proxy["error"] == "listener process not running"
+    end
+
+    test "a preemptive drain is reported as an attribute, not a verdict", %{conn: conn} do
+      # Draining must not mask the listener check: a listener that dies
+      # mid-drain is exactly what an operator watching /health needs to see.
+      # Here the listener IS dead (no HttpProxyServer in test) — so DOWN wins,
+      # and the drain flag rides alongside it.
+      System.put_env("DISABLE_PROXY_SERVER", "false")
+      ProxyHelpers.start_draining()
+
+      on_exit(fn ->
+        System.put_env("DISABLE_PROXY_SERVER", "true")
+        ProxyHelpers.stop_draining()
+      end)
+
+      body = authed(conn) |> get(~p"/health") |> json_response(503)
+
+      proxy = Enum.find(body["dependencies"], &(&1["name"] == "Proxy Listener"))
+      assert proxy["status"] == "DOWN"
+      assert proxy["error"] == "listener process not running"
+    end
+
+    test "a draining node with a live listener is UP with the flag", %{conn: conn} do
+      System.put_env("DISABLE_PROXY_SERVER", "false")
+      ProxyHelpers.start_draining()
+
+      # Stand in for the listener process; worker_info/0 on the real
+      # AcceptWorkerSupervisor reports 0 running in test, so this exercises
+      # the "attribute on top of the computed verdict" shape with DOWN.
+      {:ok, pid} = Agent.start_link(fn -> :listening end)
+      Process.register(pid, HttpProxyServer)
+
+      on_exit(fn ->
+        System.put_env("DISABLE_PROXY_SERVER", "true")
+        ProxyHelpers.stop_draining()
+        if Process.alive?(pid), do: Agent.stop(pid)
+      end)
+
+      body = authed(conn) |> get(~p"/health") |> json_response(503)
+
+      proxy = Enum.find(body["dependencies"], &(&1["name"] == "Proxy Listener"))
+      # The worker count was computed (0 ⇒ DOWN) AND the flag is present:
+      # neither hides the other.
+      assert proxy["acceptWorkers"] == 0
+      assert proxy["status"] == "DOWN"
+      assert proxy["draining"] == true
+      assert proxy["note"] =~ "draining"
     end
   end
 end

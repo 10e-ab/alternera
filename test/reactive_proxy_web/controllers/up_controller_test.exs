@@ -3,14 +3,16 @@ defmodule ReactiveProxyWeb.UpControllerTest do
   Readiness probe (`GET /up`) — round-one item 1 of the LB rollout in
   `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md`.
 
-  `async: false`: the drain assertions flip the process-wide
-  `:shutting_down` persistent_term that the real listener reads.
+  `async: false`: the drain assertions flip the process-wide `:shutting_down`
+  and `:draining` persistent_terms that the real listener reads.
   """
   use ReactiveProxyWeb.ConnCase, async: false
 
   alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.ProxyHelpers
 
   @shutting_down_key {HttpProxyServer, :shutting_down}
+  @draining_key {HttpProxyServer, :draining}
 
   # The suite runs with DISABLE_PROXY_SERVER=true (no listener), so the
   # listener-dependent branches are exercised by clearing it for one test and
@@ -46,10 +48,19 @@ defmodule ReactiveProxyWeb.UpControllerTest do
     end
   end
 
-  defp drain(value) do
+  # The shutdown flag — set by `HttpProxyServer.terminate/2`.
+  defp shutting_down(value) do
     original = :persistent_term.get(@shutting_down_key, false)
     :persistent_term.put(@shutting_down_key, value)
     on_exit(fn -> :persistent_term.put(@shutting_down_key, original) end)
+  end
+
+  # The preemptive drain flag — set by an operator (or by `prep_stop/1`) while
+  # the node is still running and serving.
+  defp draining(value) do
+    original = :persistent_term.get(@draining_key, false)
+    if value, do: ProxyHelpers.start_draining(), else: ProxyHelpers.stop_draining()
+    on_exit(fn -> :persistent_term.put(@draining_key, original) end)
   end
 
   describe "authentication" do
@@ -112,10 +123,9 @@ defmodule ReactiveProxyWeb.UpControllerTest do
     defp redirected?(path) do
       init = Plug.SSL.init(@prod_force_ssl ++ [host: nil])
 
-      conn =
-        %Plug.Conn{Plug.Test.conn(:get, "http://proxy.example.com" <> path) | scheme: :http}
+      %Plug.Conn{} = base = Plug.Test.conn(:get, "http://proxy.example.com" <> path)
 
-      Plug.SSL.call(conn, init).status == 301
+      Plug.SSL.call(%{base | scheme: :http}, init).status == 301
     end
 
     test "/up is not redirected" do
@@ -129,9 +139,9 @@ defmodule ReactiveProxyWeb.UpControllerTest do
   end
 
   describe "readiness verdict" do
-    test "a draining node reports 503 so the LB stops sending new work", %{conn: conn} do
+    test "a preemptively drained node reports 503 so the LB stops sending new work", %{conn: conn} do
       with_proxy_enabled(fn ->
-        drain(true)
+        draining(true)
 
         body = json_response(with_listener(fn -> get(conn, ~p"/up") end), 503)
 
@@ -141,12 +151,41 @@ defmodule ReactiveProxyWeb.UpControllerTest do
       end)
     end
 
-    test "draining still reports 200 on a proxy-disabled node", %{conn: conn} do
-      # A web-only node has no listener to drain; the flag must not take the
-      # web tier out of rotation.
-      drain(true)
+    test "a shutting-down node is distinguishable from a preemptive drain", %{conn: conn} do
+      # Same status code, different reason. An operator reading the body needs
+      # to tell "someone drained this on purpose" from "this node is going
+      # away right now".
+      with_proxy_enabled(fn ->
+        shutting_down(true)
 
-      assert %{"status" => "UP"} = json_response(get(conn, ~p"/up"), 200)
+        body = json_response(with_listener(fn -> get(conn, ~p"/up") end), 503)
+
+        assert body["status"] == "DOWN"
+        assert body["draining"] == true
+        assert body["reason"] == "shutting down"
+      end)
+    end
+
+    test "stop_draining/0 puts the node back in the rotation", %{conn: conn} do
+      draining(true)
+      assert %{status: 503} = get(conn, ~p"/up")
+
+      ProxyHelpers.stop_draining()
+      assert %{"status" => "UP", "draining" => false} = json_response(get(conn, ~p"/up"), 200)
+    end
+
+    test "a drained proxy-disabled node also leaves the rotation", %{conn: conn} do
+      # A web-only node has no listener, but it is still behind the LB, and
+      # `Application.prep_stop/1` drains every node on SIGTERM. Answering 200
+      # here would keep sending it web traffic while it shuts down.
+      draining(true)
+
+      body = json_response(get(conn, ~p"/up"), 503)
+
+      assert body["status"] == "DOWN"
+      assert body["draining"] == true
+      # No listener to describe — and inventing one would be worse than nil.
+      assert body["proxy"] == nil
     end
 
     test "a dead listener process reports 503", %{conn: conn} do

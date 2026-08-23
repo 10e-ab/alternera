@@ -143,14 +143,13 @@ Not yet implemented; this section is the decision record.
    301 would be read as healthy by any 3xx-tolerant LB check), and both
    `deploy/ha-example` HAProxy configs check it with
    `http-check expect status 200`.
-   ⚠️ **The SIGTERM 503 window does NOT exist yet, and it is item 2's job to
-   create it.** `:shutting_down` is set by `HttpProxyServer.terminate/2`, but
-   `ReactiveProxy.Application` lists `Proxy.Supervisor` before
-   `ReactiveProxyWeb.Endpoint` and OTP terminates children in reverse, so
-   Phoenix stops serving first — an LB polling through a SIGTERM sees refused
-   connections, never `draining: true`. Item 2 must therefore also set the
-   flag BEFORE the tree comes down (an `Application.prep_stop/1` hook) and
-   hold long enough for the LB to poll, or the drain stays ungraceful.
+   ✅ **The SIGTERM 503 window now exists** — closed by item 2 (2026-08-23).
+   `:shutting_down` is still set too late to be seen (`terminate/2` runs after
+   OTP has already stopped `ReactiveProxyWeb.Endpoint`, which is listed after
+   `Proxy.Supervisor` and therefore terminated first), so the drain flag is
+   set in `ReactiveProxy.Application.prep_stop/1` instead, which runs while
+   the whole tree is still up. `/up` reports `reason: "shutting down"` for the
+   terminate flag and `reason: "draining"` for a preemptive one.
    Original scope, unchanged:
    Reflects the
    `:shutting_down` persistent_term flag (503 when set) + proxy listener
@@ -162,21 +161,56 @@ Not yet implemented; this section is the decision record.
    dependency. Report DB state as an informational field (or a separate
    `/up/full`), not as the health verdict. The proxy port itself gets
    TCP-connect checks only.
-2. **Preemptive drain hook (new work item — exists nowhere today).**
-   A way to mark a *running* node as draining without terminating it:
-   authenticated admin action (API endpoint and/or RPC, e.g.
-   `HttpProxyServer.start_draining/0`) that flips `/up` to 503 while the
-   node **keeps accepting** until the LB reacts (avoids a refused-connection
-   window); undoable via `stop_draining`. Today `:shutting_down` is only set
-   inside `terminate/2`, so the only drain is SIGTERM. Operator flow:
-   drain → watch `ConnectionTracker.count()` fall → SIGTERM (internal drain
-   handles stragglers). HAProxy's `set server state drain` remains the
-   LB-side second lever.
+2. **Preemptive drain hook.** ✅ **BUILT** (2026-08-23).
+   `HttpProxyServer.start_draining/0` / `stop_draining/0` / `draining?/0`
+   (delegating to `ReactiveProxy.Proxy.ProxyHelpers`) flip a
+   `{HttpProxyServer, :draining}` persistent_term that takes `/up` to 503
+   while the node **keeps accepting and serving exactly as before** — only
+   the health-check answer changes, so nothing in flight is disturbed and
+   there is no refused-connection window. Reachable over RPC on a running
+   node:
+
+   ```
+   :rpc.call(:"reactive_proxy@host", ReactiveProxy.Proxy.HttpProxyServer, :start_draining, [])
+   ```
+
+   Deliberately a **separate flag from `:shutting_down`**: that one is read by
+   the HTTP/1.1, HTTPS and CONNECT keep-alive loops to bail before their next
+   request, which is right for a closing listener and wrong for a drain.
+   `/up` reads both and reports `reason: "draining"` vs `"shutting down"`.
+   `ProxyHelpers.reset_draining_on_boot/0` clears it at `Application.start/2`
+   — `:persistent_term` outlives the application, so an in-VM restart would
+   otherwise come back permanently out of rotation. `prep_stop/1` clamps the
+   hold at 120s: a hold longer than the orchestrator's grace period gets
+   SIGKILLed before the connection drain runs, which is worse than no hold.
+
+   `Application.prep_stop/1` sets the same flag on SIGTERM before the
+   supervision tree comes down, then holds for
+   `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS`
+   (`Defaults.shutdown_drain_hold_seconds/0`, default **0** so local restarts
+   and test runs pay nothing) so the LB can actually poll and act. Size it to
+   a few check intervals — HAProxy's default `inter 2s` with `fall 3` needs
+   ~6s — and keep the orchestrator's stop grace period above
+   hold + `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS` + 5s. `prep_stop/1` never
+   raises; a crash there would abort the orderly stop.
+
+   `/health` reports a drained node as `UP` with `draining: true` rather than
+   DOWN — the listener is healthy, an operator took it out of rotation on
+   purpose, and paging someone mid-deploy for that would be wrong.
+
+   Operator flow: drain → watch `ConnectionTracker.count()` fall → SIGTERM
+   (the shutdown drain handles stragglers). HAProxy's
+   `set server state drain` remains the LB-side second lever.
+
+   Not built: an authenticated HTTP endpoint for the same lever. RPC is this
+   project's documented ops path (see CLAUDE.md) and needs no new auth
+   surface on an action that takes a node out of production.
 3. **HAProxy topology:** `mode tcp`, `balance leastconn` (long-lived tunnels
    skew round-robin), `send-proxy` + `PROXY_PROTOCOL_ENABLED=true`, health
    checks against `/up` (`check port 4000`), 2–3 nodes, rolling deploys
    gated on `/up` green, orchestrator kill-grace >
-   `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS + 5s`, alerting on fleet health.
+   `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS +
+   REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS + 5s`, alerting on fleet health.
    HAProxy itself made redundant (keepalived/VRRP or cloud VIP). Default
    drain budget of 10s is likely too short for production tunnels/WS —
    revisit (30–60s+).
@@ -208,8 +242,9 @@ by design, and the availability comes from 2–3 separate VMs. Shape:
 - Per-VM container: production `Dockerfile` release, pinned image tag
   (rollback = re-up previous tag), `restart: unless-stopped`, unique
   `INSTANCE_ID`, `PROXY_PROTOCOL_ENABLED=true`, production-sized
-  `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS` (30–60s) with
-  `stop_grace_period` > drain + 5s.
+  `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS` (30–60s) and
+  `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS` (a few LB check intervals) with
+  `stop_grace_period` > hold + drain + 5s.
 - **HAProxy**: keepalived/VRRP pair — either tiny dedicated VMs (cleanest)
   or containers on the proxy VMs floating a VIP (fewer machines, coupled
   failure domains). Containerizing HAProxy in the same compose file is fine.
@@ -544,7 +579,8 @@ rows" from "your live rows".
     for the UI backend, `on-marked-down shutdown-sessions` optional), rolling
     restart script: `drain node in LB → wait → SIGTERM → deploy → /up green →
     enable`. Keep orchestrator kill grace >
-    `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS + 5s` (runtime.exs already warns).
+    `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS +
+    REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS + 5s` (runtime.exs already warns).
 14. Config hygiene: use `REACTIVE_PROXY_PORT` (the `PROXY_PORT` var in
     fly.toml/compose does **not** configure the listener — it only feeds the
     Observatory test worker; it happens to match the 8888 default). No

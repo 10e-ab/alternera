@@ -20,6 +20,11 @@ defmodule ReactiveProxy.Telemetry.RoutingRulesHandler do
       [:reactive_proxy, :routing_rules, :cache, :hit],
       [:reactive_proxy, :routing_rules, :cache, :miss],
 
+      # Evaluation-mode cache (stale-while-revalidate) lifecycle
+      [:reactive_proxy, :routing_rules, :eval_mode, :refresh_scheduled],
+      [:reactive_proxy, :routing_rules, :eval_mode, :refreshed],
+      [:reactive_proxy, :routing_rules, :eval_mode, :refresh_failed],
+
       # Matching and transformation events
       [:reactive_proxy, :routing_rules, :match],
       [:reactive_proxy, :routing_rules, :transform],
@@ -109,6 +114,50 @@ defmodule ReactiveProxy.Telemetry.RoutingRulesHandler do
 
     report_metric(:counter, "routing_rules.cache.#{cache_result}", 1, metadata)
     report_metric(:histogram, "routing_rules.cache.duration", duration_us, metadata)
+  end
+
+  def handle_event(
+        [:reactive_proxy, :routing_rules, :eval_mode, :refresh_scheduled],
+        measurements,
+        metadata,
+        _config
+      ) do
+    Logger.debug(
+      "Evaluation mode refresh scheduled for tenant #{metadata.tenant_id} " <>
+        "(entry age #{measurements.age}ms)"
+    )
+
+    report_metric(:counter, "routing_rules.eval_mode.refresh_scheduled", 1, metadata)
+  end
+
+  def handle_event(
+        [:reactive_proxy, :routing_rules, :eval_mode, :refreshed],
+        measurements,
+        metadata,
+        _config
+      ) do
+    Logger.debug(
+      "Evaluation mode refreshed for tenant #{metadata.tenant_id}: " <>
+        "#{inspect(metadata.mode)} (committed=#{measurements.committed})"
+    )
+
+    report_metric(:counter, "routing_rules.eval_mode.refreshed", 1, metadata)
+  end
+
+  def handle_event(
+        [:reactive_proxy, :routing_rules, :eval_mode, :refresh_failed],
+        _measurements,
+        metadata,
+        _config
+      ) do
+    # The failure itself is logged where it happened (fetch / task start); this
+    # is the counter an operator watches to see a tenant stuck on stale.
+    Logger.warning(
+      "Evaluation mode refresh failed for tenant #{metadata.tenant_id} " <>
+        "(#{metadata.reason}) — serving the cached mode until the next retry window"
+    )
+
+    report_metric(:counter, "routing_rules.eval_mode.refresh_failed", 1, metadata)
   end
 
   def handle_event(
