@@ -133,7 +133,26 @@ serials.
 Agreed scope for putting a load balancer in front of N proxy instances.
 Not yet implemented; this section is the decision record.
 
-1. **Unauthenticated `GET /up` readiness endpoint.** Reflects the
+1. **Unauthenticated `GET /up` readiness endpoint.** ✅ **BUILT** (2026-08-22,
+   `ReactiveProxyWeb.UpController`): 200 when the listener is up with running
+   accept workers, 503 while `:shutting_down` is set or there are no workers;
+   body carries `draining` and `proxy.{port,acceptWorkers,activeConnections}`.
+   No DB, no token, `cache-control: no-store`. Deliberately carries NO node
+   identity — the endpoint is unauthenticated and `node()` would disclose the
+   internal host/IP. `config/prod.exs` excludes the path from `force_ssl` (a
+   301 would be read as healthy by any 3xx-tolerant LB check), and both
+   `deploy/ha-example` HAProxy configs check it with
+   `http-check expect status 200`.
+   ⚠️ **The SIGTERM 503 window does NOT exist yet, and it is item 2's job to
+   create it.** `:shutting_down` is set by `HttpProxyServer.terminate/2`, but
+   `ReactiveProxy.Application` lists `Proxy.Supervisor` before
+   `ReactiveProxyWeb.Endpoint` and OTP terminates children in reverse, so
+   Phoenix stops serving first — an LB polling through a SIGTERM sees refused
+   connections, never `draining: true`. Item 2 must therefore also set the
+   flag BEFORE the tree comes down (an `Application.prep_stop/1` hook) and
+   hold long enough for the LB to poll, or the drain stays ungraceful.
+   Original scope, unchanged:
+   Reflects the
    `:shutting_down` persistent_term flag (503 when set) + proxy listener
    bound; expose `ConnectionTracker.count()` (and `counts_by_type/0`) in the
    body for drain observability. **Revision to item 10 below:** DB

@@ -4,8 +4,10 @@ defmodule ReactiveProxyWeb.HealthController do
 
   NOT a load-balancer probe: the checks here run real DB queries and OS
   probes and the endpoint is gated by a bearer token
-  (`ReactiveProxyWeb.Plugs.HealthToken`). A future LB endpoint (`/up`)
-  should stay separate and cheap.
+  (`ReactiveProxyWeb.Plugs.HealthToken`). The LB probe is a separate, cheap
+  endpoint: `GET /up` (`ReactiveProxyWeb.UpController`) — unauthenticated, no
+  DB, no OS probes. Keep them apart: this one is for an operator or monitor
+  reading a body, that one is for a verdict an LB acts on automatically.
 
   Three-state statuses (per dependency and overall):
   - `UP` / overall `OK` — everything healthy (HTTP 200)

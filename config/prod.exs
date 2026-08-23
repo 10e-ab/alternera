@@ -13,7 +13,12 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   # are not redirect-looped.
   force_ssl: [
     hsts: true,
-    rewrite_on: [:x_forwarded_proto]
+    rewrite_on: [:x_forwarded_proto],
+    # `:exclude` REPLACES Plug.SSL's default, so the default hosts are
+    # restated here. `/up` is the LB readiness probe: a plain-HTTP probe must
+    # reach the controller, because a 301 would be read as healthy by any LB
+    # accepting 3xx and a draining node would never leave the rotation.
+    exclude: [hosts: ["localhost", "127.0.0.1"], paths: ["/up"]]
   ]
 
 # Configures Swoosh API Client

@@ -389,6 +389,15 @@ defmodule ReactiveProxyWeb.Router do
     get "/health", HealthController, :show
   end
 
+  # Load-balancer readiness probe: unauthenticated, no DB, no session.
+  # Deliberately NOT in a pipeline — an LB probe should traverse as little as
+  # possible, and every plug is another way for the check to answer something
+  # other than the node's actual readiness. Excluded from force_ssl in
+  # config/prod.exs so a plain-HTTP probe is not answered with a 301.
+  scope "/", ReactiveProxyWeb do
+    get "/up", UpController, :show
+  end
+
   # Webhook routes (no authentication required, uses token-based auth)
   scope "/api/webhooks", ReactiveProxyWeb do
     pipe_through [:api]

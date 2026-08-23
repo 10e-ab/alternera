@@ -92,15 +92,30 @@ Caveat: on the UI backend, `drain` still admits clients whose `SERVERID`
 cookie pins them to the draining node (that's what stickiness means); use
 `state maint` to evict them immediately instead.
 
-In production this LB-side lever pairs with the app-side preemptive drain
-(`/up` returning 503 — round-one item 2), which does the same thing from the
-node's side and works with any LB.
+Both HAProxy configs health-check `GET /up` on the Phoenix port and accept
+**status 200 only** — not `rstatus ^[23]`. A 3xx-tolerant check would read a
+`force_ssl` redirect as healthy; `config/prod.exs` excludes `/up` from that
+redirect for the same reason.
+
+Two things to know about that check:
+
+- **Both backends use it**, so a proxy-listener failure pulls the node out of
+  the *web UI* backend too. On this single-container example the node is
+  broken either way, but if you split the tiers, give the UI backend a
+  UI-specific check.
+- **A SIGTERM'd node does not answer 503** — it stops answering. The
+  `:shutting_down` flag `/up` reports is set by `HttpProxyServer.terminate/2`,
+  and the application stops `ReactiveProxyWeb.Endpoint` *before*
+  `Proxy.Supervisor` (children terminate in reverse order), so Phoenix is
+  already down by then. HAProxy still evicts the node — on refused
+  connections rather than a clean 503. Getting the graceful version needs the
+  app-side preemptive drain (round-one item 2): flag a *running* node, let the
+  LB notice over a few checks, then SIGTERM.
 
 ## Deliberate limitations (this is a demo, not production)
 
 | Limitation | Production answer (plan doc) |
 |---|---|
-| Health check is `GET /` on :4000 | The unauthenticated `/up` readiness endpoint (round-one item 1 — not built yet) |
 | No preemptive drain — only SIGTERM drain | Round-one item 2 (`start_draining` hook flipping `/up` to 503) |
 | Nodes are NOT clustered | Monitor live-tail only shows traffic proxied by the node your UI session landed on; production sets `DNS_CLUSTER_QUERY` + `RELEASE_DISTRIBUTION=name` |
 | Dev-only public secrets, shared dev DB | Real secrets per environment; managed/dedicated Postgres |
