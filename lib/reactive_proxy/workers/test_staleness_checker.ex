@@ -176,17 +176,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
     case get_tenant(tenant_id) do
       {:ok, tenant} ->
-        result = check_tenant_mocks(tenant)
-
-        duration_ms = System.monotonic_time(:millisecond) - start_time
-
-        Logger.info(
-          "Completed mock staleness check for tenant #{tenant_id} in #{duration_ms}ms: " <>
-            "#{result.tests_checked} tests checked, #{result.candidates_created} update candidates created, " <>
-            "#{result.errors} not checked"
-        )
-
-        {:ok, result}
+        finish_tenant_scan(check_tenant_mocks(tenant), tenant_id, start_time)
 
       {:error, reason} ->
         Logger.error("Failed to get tenant #{tenant_id}: #{inspect(reason)}")
@@ -208,6 +198,25 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
       Logger.info("Scheduled staleness scan skipped: automated scanning is not licensed")
       {:ok, %{skipped: true, reason: :scheduled_scan_requires_pro}}
     end
+  end
+
+  defp finish_tenant_scan({:ok, result}, tenant_id, start_time) do
+    duration_ms = System.monotonic_time(:millisecond) - start_time
+
+    Logger.info(
+      "Completed mock staleness check for tenant #{tenant_id} in #{duration_ms}ms: " <>
+        "#{result.tests_checked} tests checked, #{result.candidates_created} update candidates created, " <>
+        "#{result.errors} not checked"
+    )
+
+    {:ok, result}
+  end
+
+  # The listing query already logged the cause; failing the job is what makes
+  # it visible as work, and Oban retries it.
+  defp finish_tenant_scan({:error, reason}, tenant_id, _start_time) do
+    Logger.error("Mock staleness check for tenant #{tenant_id} could not list its tests")
+    {:error, reason}
   end
 
   defp queue_all_tenant_jobs do
@@ -318,13 +327,17 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     end
   end
 
+  # A failing listing query must not read as a quiet tenant. Swallowing it into
+  # `[]` is what let this scan report clean runs for months while checking
+  # nothing, so the failure is returned and the Oban job fails with it.
   defp check_tenant_mocks(tenant) do
-    # Only the IDs up front: a mock carries its request and response bodies
-    # inline (up to the 64 KB spill threshold each), so loading every due test
-    # of a large tenant at once would hold hundreds of megabytes for the whole
-    # run. The rows themselves are read one batch at a time, below.
-    test_ids = get_test_ids_to_check(tenant.id, effective_staleness_settings(tenant))
+    case get_test_ids_to_check(tenant.id, effective_staleness_settings(tenant)) do
+      {:ok, test_ids} -> {:ok, check_listed_tests(test_ids, tenant)}
+      {:error, reason} -> {:error, reason}
+    end
+  end
 
+  defp check_listed_tests(test_ids, tenant) do
     Logger.info("Found #{length(test_ids)} tests to check for staleness")
 
     # No cap on the ID list: every due test is checked. Oban's uniqueness
@@ -377,11 +390,14 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
     case Ash.read(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, tests} ->
-        Enum.map(tests, & &1.id)
+        {:ok, Enum.map(tests, & &1.id)}
 
       {:error, error} ->
-        Logger.error("Failed to query tests for staleness check: #{inspect(error)}")
-        []
+        Logger.error(
+          "Failed to query tests for staleness check for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
     end
   end
 
