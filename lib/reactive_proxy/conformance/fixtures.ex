@@ -411,14 +411,14 @@ defmodule ReactiveProxy.Conformance.Fixtures do
     end
   end
 
-  defp create_site(api, log, hostnames, attributes) do
+  defp create_site(api, log, hostnames, attributes, reclaimed? \\ false) do
     body = %{
       data: %{
         type: "reverse_site",
         attributes:
           Map.merge(
             %{
-              name: "conformance-#{api.tag}-#{System.unique_integer([:positive])}",
+              name: site_name(api),
               hostnames: hostnames
             },
             attributes
@@ -432,14 +432,70 @@ defmodule ReactiveProxy.Conformance.Fixtures do
         log.("[#{api.tag}] created reverse site #{id} for #{Enum.join(hostnames, ", ")}")
         {:ok, id}
 
+      # Reverse-site hostnames are globally unique, and these are fixed
+      # fixture names, so a run killed before its `after` block permanently
+      # blocks every later run. Reclaim OUR OWN leftover and retry once.
+      {:ok, 409, resp} when not reclaimed? ->
+        case reclaim_leaked_site(api, log, hostnames) do
+          :ok -> create_site(api, log, hostnames, attributes, true)
+          {:error, why} -> {:error, hostname_taken_message(hostnames, 409, resp, why)}
+        end
+
       {:ok, status, resp} ->
-        {:error,
-         "reverse-site create failed (a leaked #{inspect(hostnames)} site from an earlier " <>
-           "run? hostnames are globally unique): #{status} #{brief(resp)}"}
+        {:error, hostname_taken_message(hostnames, status, resp, nil)}
 
       {:error, _} = error ->
         error
     end
+  end
+
+  defp site_name(api), do: "conformance-#{api.tag}-#{System.unique_integer([:positive])}"
+
+  # Only a site this suite created is ever deleted: the name prefix is the
+  # ownership marker. A hostname held by a real site belongs to the operator
+  # and the run fails loudly instead.
+  defp reclaim_leaked_site(api, log, hostnames) do
+    wanted = MapSet.new(hostnames)
+
+    with {:ok, 200, %{"data" => sites}} <-
+           json_api(api, :get, "/tenants/#{api.tenant_id}/reverse-sites"),
+         %{"id" => id} = site <- Enum.find(sites, &holds_hostname?(&1, wanted)) do
+      if conformance_site?(site) do
+        log.("[#{api.tag}] reclaiming leaked reverse site #{id} from an earlier run")
+        delete_resource(api, "/tenants/#{api.tenant_id}/reverse-sites/#{id}", "leaked site", log)
+        :ok
+      else
+        {:error,
+         "the hostname belongs to reverse site #{id} " <>
+           "(#{inspect(site["attributes"]["name"])}), which this suite did not create — " <>
+           "rename or remove that site, or point the suite at a different hostname"}
+      end
+    else
+      nil -> {:error, "no reverse site holds it in this tenant (a site in ANOTHER tenant?)"}
+      {:ok, status, resp} -> {:error, "could not list reverse sites: #{status} #{brief(resp)}"}
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  @doc false
+  @spec holds_hostname?(map(), MapSet.t()) :: boolean()
+  def holds_hostname?(site, wanted) do
+    site
+    |> get_in(["attributes", "hostnames"])
+    |> List.wrap()
+    |> Enum.any?(&MapSet.member?(wanted, &1))
+  end
+
+  @doc false
+  @spec conformance_site?(map()) :: boolean()
+  def conformance_site?(site) do
+    site |> get_in(["attributes", "name"]) |> to_string() |> String.starts_with?("conformance-")
+  end
+
+  defp hostname_taken_message(hostnames, status, resp, why) do
+    "reverse-site create failed (a leaked #{inspect(hostnames)} site from an earlier " <>
+      "run? hostnames are globally unique): #{status} #{brief(resp)}" <>
+      if(why, do: " — could not reclaim it: #{why}", else: "")
   end
 
   @doc "Deletes a resource, logging rather than raising when it cannot."
