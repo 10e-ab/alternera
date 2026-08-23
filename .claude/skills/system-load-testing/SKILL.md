@@ -102,6 +102,7 @@ a finding to triage, never a gate.
 | Suite | Protocol | Target listener | Needs |
 |---|---|---|---|
 | `h2spec` | HTTP/2 + HPACK | reverse TLS `:8443` | `h2spec` on PATH or docker |
+| `h2spec-forward` | the same 147 assertions over h2c, annotated with what the reverse door did | forward proxy `:8888` | **docker only**, plus host prerequisites (below) |
 | `autobahn-server` | WebSocket, our server role | reverse plain `:8080` | docker |
 | `autobahn-client` | WebSocket, our upstream-client role | reverse plain `:8080` | docker |
 | `testssl-ingress` | TLS config of the proxy port | secure ingress `:8888` | `testssl.sh` on PATH or docker; **no tenant, no dashboard** |
@@ -123,6 +124,9 @@ TEST_TENANT_ID=… ./conformance/run_conformance.sh autobahn-client --exclude-ca
 # The garden takes group names, ids or globs
 TEST_TENANT_ID=… ./conformance/run_conformance.sh http-garden-reverse --cases "trophy ours/*chunk*"
 TEST_TENANT_ID=… ./conformance/run_conformance.sh http-garden-forward
+
+# h2spec through the forward door (shares the probe's /etc/hosts line, port 18081)
+TEST_TENANT_ID=… ./conformance/run_conformance.sh h2spec-forward
 
 # The probe takes ONE category or exact test ids (no globs — it filters in the tool)
 TEST_TENANT_ID=… ./conformance/run_conformance.sh http11probe-reverse
@@ -153,6 +157,19 @@ origin's alias `127.0.0.5` up, `127.0.0.5 http11probe` in `/etc/hosts`, and
 `http11probe` on the SSRF allowlist — the probe's `Host` is the address it dialled and a forward
 proxy dials `Host`, so the two ends must resolve the same name differently. Its
 preflight sends one real request and names whichever is missing.
+
+**h2spec-forward prerequisites.** The SAME `/etc/hosts` line, SSRF allowlist
+entry and `127.0.0.3` source as `http11probe-forward`, one port up (`18081`), so
+a box set up for the probe needs nothing more. It is **docker only**: h2spec has
+one host flag (`-h`), which is both the connect address and the `:authority`, and
+the split horizon needs that name resolved two ways — a native binary would
+measure the origin and call it the proxy, so the runner refuses `H2SPEC=<path>`
+here. ⚠️ The run NARROWS the tenant's `allowed_outbound_protocols` to `[http1]`
+and restores it: without that a forward `http://` dial takes h2c prior knowledge
+and 502s against an HTTP/1.1-only origin (finding F14). Its preflight is one raw
+h2c exchange through the whole chain and names whichever prerequisite is missing.
+A mid-run `dial tcp <gateway>:18081: i/o timeout` discards the run (h2spec's JUnit
+is all-or-nothing) — re-run it.
 
 ⚠️ The probe's origin (`Conformance.ProbeUpstream`) **never answers 4xx/5xx** on
 purpose: with a strict origin, eleven cases scored as the proxy's pass because

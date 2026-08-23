@@ -6,8 +6,10 @@ worked on independently of the suites that found them.
 
 F12 and N4 were measured on 2026-08-23 by `http11probe-forward`. F13
 was measured on 2026-08-23 by the `h2spec-forward` spike
-([H2SPEC_FORWARD_PLAN.md](H2SPEC_FORWARD_PLAN.md) §2) — the one finding
-here from HTTP/2, and the one that blocks that suite from existing.
+([H2SPEC_FORWARD_PLAN.md](H2SPEC_FORWARD_PLAN.md) §2) and fixed the same
+day; F14 and F15 are what the finished `h2spec-forward` suite measured
+once it could run — the three HTTP/2 findings here, all on the forward
+door.
 F1–F6 and N1 were measured on 2026-08-22 by the `http-garden-reverse`
 differential suite against the plain reverse listener, across three runs
 with an identical failing set; F7, F8 and N2 by `http-garden-forward`
@@ -46,6 +48,13 @@ preparation:
 TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh http11probe-reverse --cases "RFC9112-7.1-MISSING-HOST COMP-HOST-EMPTY-VALUE SMUG-CHUNK-NEGATIVE COMP-NO-1XX-HTTP10"
 ```
 
+For the HTTP/2 findings (F14, F15), which need the same `/etc/hosts` line
+and SSRF allowlist entry as `http11probe-forward`:
+
+```bash
+TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh h2spec-forward --cases "http2/6.5.2 http2/6.9 http2/8.2"
+```
+
 The case detail in the report carries the raw bytes every proxy emitted,
 which is the actual evidence. Reading guide and full baseline:
 [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md).
@@ -67,6 +76,8 @@ which is the actual evidence. Reading guide and full baseline:
 | [F11](#f11) | **We send `100 Continue` to an HTTP/1.0 client** (RFC 9110 §10.1.1 MUST NOT) | 1 | Low–Medium |
 | [F12](#f12) | **Forward door:** oversized header names and values are forwarded, where the reverse listener answers `431` | 3 | Medium |
 | [F13](#f13) | **Forward door, HTTP/2:** the client's SETTINGS was not ACKed until the first HEADERS arrived — a client that completes the handshake first hung (RFC 9113 §6.5.3 MUST) — **FIXED 2026-08-23** | 43 of 44 `generic` (timeout) | was Medium |
+| [F14](#f14) | **Forward door, HTTP/2:** an `http://` upstream is dialled with **h2c prior knowledge**, so an HTTP/1.1-only origin gets `502` — the reverse door bridges the same shape | preflight; whole suite | Medium |
+| [F15](#f15) | **Forward door, HTTP/2:** the HEADERS peek loop ACKs SETTINGS without validating any parameter, and ignores the connection-level frames it does not need | 9 | Medium |
 | [N1](#n1) | We refuse bare-LF request heads that every reference accepts | 1 | Not a bug |
 | [N2](#n2) | The forward door routes absolute-form by its authority and ignores `Host` | 1 | Not a bug |
 | [N3](#n3) | Four cases where the normative suite and the differential suite disagree — and the normative one is right | 4 | Not a bug |
@@ -660,9 +671,10 @@ never needed the ACK first. The reverse listener is unaffected: it starts
 the codec at byte 0 and has no peek stage — which is also why the reverse
 `h2spec` suite passes 101 cases while the forward door passes one.
 
-The same peek stage is predicted to own a second, larger block of reds
-once this is fixed (every h2spec case whose trigger precedes the first
-HEADERS — see the plan's §9); F13 is the part that is measured.
+The same peek stage was predicted to own a second, larger block of reds
+once this was fixed (every h2spec case whose trigger precedes the first
+HEADERS — the plan's §9 guessed 20–35). Measured with the finished suite
+on 2026-08-23: **nine**, and they are [F15](#f15).
 
 **Severity: Medium.** No desync, no crash, one connection. But it is a
 MUST on every HTTP/2 entry point of the main proxy port, it makes the
@@ -678,6 +690,104 @@ relay is **44 / 44** with the origin answering 114 requests. Pinned by
 `test/reactive_proxy/proxy/http2_handler_peek_handshake_test.exs` and the
 "prefix SETTINGS … not ACKed again" case in `H2HolderCodecTest`. What the
 fix deliberately leaves for the suite to measure: plan §3.3.
+
+---
+
+## F14 — A cleartext upstream is dialled with h2c prior knowledge, so an HTTP/1.1 origin gets a 502 {#f14}
+
+**Cases:** the `h2spec-forward` preflight, and — before the runner started
+pinning the tenant — the whole suite. An inbound h2c `GET http://origin/`
+through the forward port, with an origin that speaks only HTTP/1.1:
+
+```
+client → h2c preface, SETTINGS, HEADERS(:authority origin:18081)
+proxy  → 502 "Upstream connect failed for origin:18081 - upstream unreachable"
+origin →  … answered THREE requests, none of them an HTTP request …
+```
+
+The three "requests" are the origin's parser being handed
+`PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n`, once per retry.
+
+`H2HolderCodec.bridge_auto_engages?/4` sends an H2 connection to the
+H2→H1 translator when any of three things hold: the request is for a
+**reverse-proxy site with a plaintext upstream** (feature 026, FR-022), an
+`:explicit` bridge policy names the wire pair, or the tenant allows no H2
+outbound at all. A forward-proxy request for an `http://` URL matches none
+of them, so the holder dials the upstream with **h2c prior knowledge** —
+and a cleartext dial has no ALPN to fall back from. The origin answers the
+preface as if it were a request, the SETTINGS exchange never completes, and
+the connection is reported as a failed dial. Neither
+`outbound_protocol_preference: http1` nor `http2_fallback_to_http1: true`
+changes it.
+
+The reverse door's carve-out exists because "origins behind a reverse
+proxy overwhelmingly speak HTTP/1.1" (its own comment). The same is at
+least as true of arbitrary `http://` origins reached through a forward
+proxy, where the operator has no site configuration to state a preference
+with — and where the TLS case is already handled: `H2AlpnCache` remembers
+upstreams that did not negotiate `h2`. There is no equivalent for
+cleartext, so every such connection pays the failure again.
+
+Workaround, and what the suite does: narrowing the tenant's
+`allowed_outbound_protocols` to `[http1, https1]` engages the bridge and
+the same request returns `200` from the origin, one request, no retries.
+`h2spec-forward` pins that for the duration of a run and records it under
+`observations.upstream_leg`, so the two h2spec baselines differ by the
+DOOR rather than by which upstream leg happened to work.
+
+**Severity: Medium.** Not a desync and not a hang: it fails fast and
+closed. But it is a whole class of upstream — cleartext HTTP/1.1 origins,
+which is most of them — unreachable over inbound HTTP/2 on the main proxy
+port unless the tenant is configured out of the default, and the failure
+names the wrong party ("upstream unreachable" when the upstream answered).
+
+---
+
+## F15 — The HEADERS peek loop ACKs SETTINGS blind and ignores the rest {#f15}
+
+**Cases:** nine, all differing from the reverse listener in the
+`h2spec-forward` baseline of 2026-08-23:
+
+| case | what it sends | reverse | forward |
+|---|---|---|---|
+| `http2/6.5.2/1` | `SETTINGS_ENABLE_PUSH` other than 0 or 1 | `GOAWAY(PROTOCOL_ERROR)` | ACK |
+| `http2/6.5.2/2` | `SETTINGS_INITIAL_WINDOW_SIZE` above the maximum | `GOAWAY(FLOW_CONTROL_ERROR)` | ACK |
+| `http2/6.5.2/3–4` | `SETTINGS_MAX_FRAME_SIZE` below the initial / above the maximum | `GOAWAY(PROTOCOL_ERROR)` | ACK |
+| `http2/6.9.2/3` | `SETTINGS_INITIAL_WINDOW_SIZE` overflowing an existing window | `GOAWAY(FLOW_CONTROL_ERROR)` | ACK |
+| `http2/6.9/1`, `6.9.1/2` | `WINDOW_UPDATE` overflowing the flow-control window | `GOAWAY` | timeout |
+| `http2/8.2/1` | a client-sent `PUSH_PROMISE` | `GOAWAY(PROTOCOL_ERROR)` | timeout |
+| `http2/3.5/2` | an invalid connection preface | `GOAWAY(PROTOCOL_ERROR)`, then close | close, no GOAWAY |
+
+All nine send their trigger frame **before the first HEADERS**, so all nine
+are answered by `Http2Handler`'s peek loop
+(`do_read_until_first_headers/6`) rather than by `H2HolderCodec`. The peek
+exists only to find `:authority` before the codec — which is 1:1 with an
+upstream — can be started, and it is a second, minimal H2 endpoint: since
+the F13 fix it answers PING and SETTINGS in wire order, and that is all.
+`validate_settings/1` lives in the codec, which has not been started yet,
+so the ACK goes out without a single parameter being looked at; every other
+connection-level frame is passed through the router and ignored, and the
+case waits out its timeout.
+
+The consequence is not "h2spec is unhappy". A peer that sends
+`SETTINGS_INITIAL_WINDOW_SIZE: 2^31` gets an ACK saying we applied it, and
+then the codec starts and applies its own view of the settings — the two
+endpoints on our side of one connection do not agree about what was
+negotiated, and the client was told the first one's answer.
+
+Two fixes are on the table, and this measurement is what sizes them
+([H2SPEC_FORWARD_PLAN.md](H2SPEC_FORWARD_PLAN.md) §3.2-B): teach the peek
+to validate before ACKing and to answer the handful of connection-level
+errors it currently ignores, or delete the second endpoint — start the
+codec at byte 0 with a "deferred upstream" state that resolves at the
+first HEADERS. The plan predicted 20–35 red cases and got **nine**, which
+argues for the first.
+
+**Severity: Medium.** No desync and no crash: every one of these is a
+connection the peer opened in order to be told it was wrong. But five of
+them are an ACK for settings we never applied, which is a lie on the wire,
+and it is the main proxy port's HTTP/2 entry for all three transports
+(plain h2c, h2c in the TLS leg, CONNECT-MITM inner H2).
 
 ---
 
@@ -771,8 +881,9 @@ to start. Details in [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) and
 * **45 red h2spec cases**, still untriaged. The §8.1.x malformed-request
   hangs (17 cases that wait for a timeout instead of answering
   `RST_STREAM PROTOCOL_ERROR`) and the `generic/2` body stall look worst.
-  All 45 are on the **reverse** door; the forward door has not been
-  measured beyond [F13](#f13), which has to be fixed before it can be.
+  All 45 are inside `H2HolderCodec`, and the forward door — measured on
+  2026-08-23, once [F13](#f13) was fixed — reproduces every one of them
+  exactly, plus the nine of [F15](#f15) that are its own.
 * **Two testssl decisions, not defects:** the endpoint certificate is minted
   for 3650 days, and the reverse listener advertises `RSA+SHA1` among its
   TLS 1.2 signature algorithms while the secure ingress does not.

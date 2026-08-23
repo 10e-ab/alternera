@@ -6,10 +6,10 @@ Date: 2026-08-23. Branch `claude/http-testing-tools-research-53d334`
 [H2SPEC_FORWARD_HANDOFF.md](H2SPEC_FORWARD_HANDOFF.md), whose §6 spike
 this document records in §2.
 
-**Status: step 1 done, suite not built.** The spike found a defect that
-blocked the suite outright (§3); it was fixed the same day (§3.2-A, step 1
-of §11) and the `generic` section now passes 44 / 44 through the chain
-(§11 step 2 measured). Steps 3–8 are open.
+**Status: built and baselined 2026-08-23.** The spike found a defect that
+blocked the suite outright (§3), fixed the same day; the suite exists,
+runs from `./conformance/run_conformance.sh h2spec-forward`, and its first
+baseline is **147: 92 / 54 / 1**. §12 records where this plan was wrong.
 
 The model is [HTTP11PROBE_PLAN.md](HTTP11PROBE_PLAN.md): §0 is the
 decision table, §12 is reserved for where the build proves it wrong.
@@ -47,7 +47,7 @@ other direction: the forward door has reds the reverse door cannot have.
 
 ## 2. The spike, as run (2026-08-23)
 
-Script: scratchpad `h2spec_forward_spike.exs` — `ProbeUpstream` on
+Script: `scripts/h2spec_forward_spike.exs` — `ProbeUpstream` on
 `127.0.0.5:18081`, `LoopbackRelay` `127.0.0.1:18081 → 127.0.0.1:8888`
 from `127.0.0.3`, then
 `docker run --add-host http11probe:192.168.65.254 summerwind/h2spec -h http11probe -p 18081 --strict -o 3 generic`.
@@ -344,26 +344,148 @@ measurement from this door.
    `generic/2/2`, `2/3`, `5/1` — so the first full run will carry
    `[differs-from-reverse]` in the forward-better direction too; §9 did
    not predict that and the full run should say why.
-3. Verify the two §4 assumptions: `getent` exists in the h2spec image;
-   native h2spec indeed cannot split connect-address from `:authority`.
-4. `H2specRunner` `:forward` branch (§6), suite file, registry, shell
-   runner case. Unit tests for the listener axis mirror the probe
-   runner's.
-5. `H2specReport.annotate_with_reverse/3` + tests (§7).
-6. Validity gates (§8) + tests, including the `econnrefused` and
-   uniform-timeout shapes replayed from real reports.
-7. First full run. Compare against §9 — record the actual block and
-   decide §3.2-B. Two consecutive runs with zero case differences before
-   calling it a baseline.
-8. Docs: `CONFORMANCE_TESTING.md` (tenth suite, baseline, gates),
-   `CONFORMANCE_FINDINGS.md` (F13 is already recorded; add the measured
-   peek-stage block), `HTTP_CONFORMANCE_TOOLING.md` §6 (the inference is
-   now measured — rewrite the paragraph), §12 of this file.
-
-Effort: step 1 an hour, steps 2–6 an afternoon, step 7 depends on how far
-§9 is off. The probe plan's "one day" held for a suite with a new origin
-and a new report; this one reuses both.
+3. ~~Verify the two §4 assumptions~~ **Done.** `getent` is in the h2spec
+   image (`docker run --rm --entrypoint getent summerwind/h2spec hosts
+   host.docker.internal` → `192.168.65.254`), so no second image is
+   needed. `h2spec --help` confirms `-h` is the ONLY host flag: no way to
+   separate the connect address from `:authority`, so the native binary is
+   refused for `:forward`.
+4. ~~`H2specRunner` `:forward` branch, suite file, registry, shell runner
+   case~~ **Done**, 41 unit tests.
+5. ~~`H2specReport.annotate_with_reverse/3` + tests~~ **Done**, 12 tests.
+6. ~~Validity gates + tests~~ **Done**: `H2cPreflight` (11 tests replaying
+   every failure shape against a scripted socket) + the origin-survived
+   and uniform-timeout gates.
+7. ~~First full run~~ **Done. 147: 92 / 54 / 1**, two consecutive runs with
+   zero case differences. §9 was off (see §12).
+8. ~~Docs~~ **Done**: `CONFORMANCE_TESTING.md` (tenth suite, baseline,
+   gates, blast radius), `CONFORMANCE_FINDINGS.md` (F14, F15; F13 updated),
+   `HTTP_CONFORMANCE_TOOLING.md` §3 and §6, §12 below.
 
 ## 12. As built
 
-*(reserved — filled in when the suite exists)*
+**Baseline 2026-08-23: 147 cases, 92 passed, 54 failed, 1 skipped.** Two
+consecutive runs, zero case differences. Nine cases differ from the
+reverse baseline (`conformance_h2spec_20260822_121402.json`, 101 / 45 / 1),
+all forward-worse; the other 45 reds reproduce exactly, as §9 predicted.
+
+### Where §9 was wrong
+
+**Predicted 20–35 forward-only reds and ~70 total. Measured 9 and 54.**
+The peek loop's frame router is far more permissive than §9 read it as, and
+`refuse_connection/3`'s blanket `GOAWAY(HTTP_1_1_REQUIRED)` — predicted to
+give the wrong error code across `4.2`, `4.3`, `5.1/4`, `5.4.1`, `6.x` and
+all of `hpack/*` — essentially never fires. Nothing in `hpack/*` flipped,
+so the peek's HPACK decode of the first HEADERS is fine; nothing in `6.7`
+or `5.4.1` flipped, so the blind PING ACK is not a problem in practice.
+The nine are two behaviours: **five blind SETTINGS ACKs** (`6.5.2/1–4`,
+`6.9.2/3`), **three ignored connection-level frames that time out**
+(`6.9/1`, `6.9.1/2`, `8.2/1`), and `3.5/2` closing on an invalid preface
+without a GOAWAY. Recorded as [F15](CONFORMANCE_FINDINGS.md#f15).
+
+**§3.2-B is therefore NOT called for.** A block of nine, all in one stage
+and all shallow, does not justify rewriting `H2HolderCodec`'s state
+machine into a deferred-upstream codec. §3.2-A's shape extended — validate
+before ACKing, answer the handful of connection-level errors the router
+currently drops — covers all nine. That decision is what step 7 existed to
+make.
+
+### What the plan did not anticipate at all
+
+**F14: the upstream leg does not agree between the two doors.** Both
+suites use an HTTP/1.1 origin, and §5 assumed that made the H2→H1 bridge a
+constant. It is not: the reverse door has an explicit carve-out for a
+plaintext reverse-site upstream (026 FR-022) and the forward door has
+none, so a forward `http://` dial takes h2c prior knowledge and 502s
+against an H1-only origin. The first full run died in the preflight
+because of it — correctly, which is the gate earning its place on day one.
+The runner now pins the tenant's `allowed_outbound_protocols` to
+`[http1]` for the run (`Fixtures.with_outbound_protocols_pinned/4`) and
+records the pin in `observations.upstream_leg`; the behaviour itself is
+[F14](CONFORMANCE_FINDINGS.md#f14).
+
+**The reverse baseline lookup could not use the probe's rule.** §7 said to
+reuse `reverse_baseline/1` verbatim, whose "newest full run" test is
+`selection == %{cases: [], exclude: []}`. Every h2spec report written
+before `selection` existed has no such key, so the probe's rule treats all
+of them as full runs — and the first working comparison ran against a
+**ten-case** section report while a 147-case baseline sat next to it.
+Candidates are now ranked `{declared full, cases executed, newest}`, so an
+undeclared big run beats an undeclared small one.
+
+**The gateway is not the first token of `getent`'s output.** The h2spec
+image is amd64 under emulation here, so `docker run` prints a platform
+WARNING onto the same stream; the runner takes the first token that parses
+as an IP address.
+
+### Deviations from §6
+
+* `opts_from_env/2` was added to the runner and BOTH suite files now use
+  it, rather than the forward file duplicating the reverse file's inline
+  env mapping. `H2SPEC_SECTIONS` still works; `CONFORMANCE_CASES` wins
+  when both are set.
+* Reports now carry `"selection"`, which h2spec's never did. Without it the
+  Observatory's run-to-run diff compares a section run with a full one, and
+  the baseline lookup above has nothing to rank on.
+* The uniform-timeout gate lives in `H2specReport.validity_problems/1`
+  (pure, replayed against the real reverse baseline in tests), not in the
+  runner.
+
+### Blast radius, measured
+
+147 sequential connections, ~3 minutes, 62–86 requests reaching the
+origin. One run in four aborted mid-suite with
+`dial tcp <gateway>:18081: i/o timeout` — the known Docker Desktop NAT
+drop; h2spec's JUnit is all-or-nothing so the run is reported as an error
+and re-run. No `error.log` lines: §10 expected `HPAX.Huffman.decode/1`
+crashes from the `hpack/5.2` cases through the peek's decoder, and none
+occurred — the peek does not decode far enough to reach them.
+
+## 13. Starting a fresh session on this
+
+Read, in this order: this file (§0, §3.3, §6–§9, §11), then
+[H2SPEC_FORWARD_HANDOFF.md](H2SPEC_FORWARD_HANDOFF.md) **§5** for the
+machine state (server env, tenant, allowlist, aliases) and **§4.3–4.4**
+for the split-horizon and h2spec-CLI facts; the rest of the handoff is
+superseded here. The code to copy from is `Http11ProbeRunner`
+(forward branch: `resolve_gateway/1`, `relay_bind/2`, `with_origin/5`,
+`with_relay/4`, `annotate/4`, `reverse_baseline/1`) and the existing
+`H2specRunner`/`H2specJunit`; the tests to mirror are theirs.
+
+Verify before trusting any of it: `git log --oneline -3` (the F13 fix is
+`626e9976`), `git status`, and that the proxy on `:8888` is up and was
+started with `http11probe` on `SSRF_CONNECT_ALLOWLIST` (`ps eww -o
+command= -p $(lsof -t -iTCP:8888 -sTCP:LISTEN) | tr ' ' '\n' | grep SSRF`).
+
+The suite itself is now the reproduction:
+
+```bash
+TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh h2spec-forward
+```
+
+The two scripts below predate it and are kept because they reproduce the
+F13 measurement without any suite machinery:
+
+```bash
+elixir scripts/h2_settings_ack_probe.exs
+```
+
+must print `[{4,0,0,12}, {8,0,0,4}, {4,1,0,0}]` — the trailing ACK is the
+F13 fix. And
+
+```bash
+SPIKE_REPORTS=/tmp/h2spec SPIKE_SECTIONS=generic MIX_ENV=dev mix run --no-deps-check --no-start scripts/h2spec_forward_spike.exs
+```
+
+must end `44 tests, 44 passed`. With `SPIKE_SECTIONS=` empty it runs all
+147 (~4 min) — that is the §9 measurement, and it can be taken before any
+runner code exists. The reverse baseline to diff against is
+`conformance/reports/conformance_h2spec_20260822_121402.json`
+(147: 101 / 45 / 1).
+
+Gotchas already paid for: a run during a proxy restart is uniform `EOF`
+(check the log timestamp); `--add-host` needs the gateway resolved from
+inside a container, not `host-gateway`; the h2spec image is amd64 under
+emulation here and that is fine; the MCP session defaults to the ACME
+tenant — fixtures go to the System Test tenant via `TEST_TENANT_ID`;
+`config/*.exs` edits 500 the running dashboard until the user restarts.

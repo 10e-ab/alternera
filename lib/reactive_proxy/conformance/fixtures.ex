@@ -23,6 +23,11 @@ defmodule ReactiveProxy.Conformance.Fixtures do
 
   require Logger
 
+  # `ReactiveProxy.Accounts.Tenant`'s own default for
+  # `allowed_outbound_protocols`, so a tenant that reads back as `nil`
+  # ("never narrowed") can still be restored with a concrete PATCH.
+  @default_outbound_protocols [:http1, :https1, :h2c, :h2]
+
   @type api :: %{base: String.t(), key: String.t(), tenant_id: String.t(), tag: String.t()}
 
   @doc """
@@ -185,6 +190,74 @@ defmodule ReactiveProxy.Conformance.Fixtures do
       after
         if widened, do: restore_protocols(api, original, log)
       end
+    end
+  end
+
+  @doc """
+  Runs `fun` with the tenant's allowed OUTBOUND protocols pinned to exactly
+  `protocols`, restoring the previous list afterwards.
+
+  Unlike `with_protocols/5`, which only ever WIDENS, this narrows — and it
+  exists for one measurement. A forward-proxy H2 request for an `http://`
+  upstream takes the H2 holder's **h2c prior-knowledge** dial whenever the
+  tenant allows any H2 outbound: no ALPN to fall back from, no carve-out
+  like the reverse door's plaintext-site rule, so an HTTP/1.1-only origin
+  answers the preface as a request and the connection 502s (measured
+  2026-08-23; see `docs/CONFORMANCE_FINDINGS.md`). Removing the H2 variants
+  is the tenant-level lever that makes the H2→H1 bridge engage, which is
+  the stack the reverse suite measures — so pinning it here is what holds
+  the bridge constant across the two doors.
+
+  A tenant that never narrowed the list reads back as `nil` ("resource
+  default"), which cannot be PATCHed back; the resource's own default is
+  written instead, so the restore is still exact.
+  """
+  @spec with_outbound_protocols_pinned(api(), (-> term()), [atom()], (-> term())) :: term()
+  def with_outbound_protocols_pinned(api, log, protocols, fun) do
+    with {:ok, original} <- read_protocols(api),
+         :ok <- pin_outbound(api, protocols, log) do
+      try do
+        fun.()
+      after
+        restore_outbound(api, original.outbound || @default_outbound_protocols, log)
+      end
+    end
+  end
+
+  defp pin_outbound(api, protocols, log) do
+    case patch_protocols(api, %{allowed_outbound_protocols: protocols}) do
+      {:ok, 200, _} ->
+        log.(
+          "[#{api.tag}] pinned tenant #{api.tenant_id} outbound protocols to #{inspect(protocols)}"
+        )
+
+        :ok
+
+      {:ok, status, resp} ->
+        {:error,
+         "could not pin the tenant's allowed outbound protocols: #{status} #{brief(resp)}"}
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  defp restore_outbound(api, protocols, log) do
+    case patch_protocols(api, %{allowed_outbound_protocols: protocols}) do
+      {:ok, 200, _} ->
+        log.("[#{api.tag}] restored tenant #{api.tenant_id} outbound protocols")
+
+      {:ok, status, resp} ->
+        Logger.error(
+          "[Conformance.#{api.tag}] failed to restore the tenant's allowed outbound " <>
+            "protocols: #{status} #{brief(resp)} — the tenant is left narrowed"
+        )
+
+      {:error, message} ->
+        Logger.error(
+          "[Conformance.#{api.tag}] failed to restore the tenant's allowed outbound " <>
+            "protocols: #{message} — the tenant is left narrowed"
+        )
     end
   end
 

@@ -1,0 +1,1199 @@
+{
+ "artifacts": {
+  "junit": "conformance/reports/conformance_h2spec_20260822_121402.xml",
+  "log": "conformance/reports/conformance_h2spec_20260822_121402.log"
+ },
+ "cases": [
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/1/1",
+   "section": "generic/1",
+   "status": "pass",
+   "title": "Sends a client connection preface"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/2/1",
+   "section": "generic/2",
+   "status": "pass",
+   "title": "Sends a PRIORITY frame on idle stream"
+  },
+  {
+   "detail": "expected DATA frame | got HEADERS Frame (length:89, flags:0x04, stream_id:1)",
+   "duration_ms": 3029,
+   "id": "generic/2/2",
+   "section": "generic/2",
+   "status": "fail",
+   "title": "Sends a WINDOW_UPDATE frame on half-closed (remote) stream"
+  },
+  {
+   "detail": "expected DATA frame | got HEADERS Frame (length:89, flags:0x04, stream_id:1)",
+   "duration_ms": 3003,
+   "id": "generic/2/3",
+   "section": "generic/2",
+   "status": "fail",
+   "title": "Sends a PRIORITY frame on half-closed (remote) stream"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/2/4",
+   "section": "generic/2",
+   "status": "pass",
+   "title": "Sends a RST_STREAM frame on half-closed (remote) stream"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "generic/2/5",
+   "section": "generic/2",
+   "status": "pass",
+   "title": "Sends a PRIORITY frame on closed stream"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/3.1/1",
+   "section": "generic/3.1",
+   "status": "pass",
+   "title": "Sends a DATA frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/3.1/2",
+   "section": "generic/3.1",
+   "status": "pass",
+   "title": "Sends multiple DATA frames"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/3.1/3",
+   "section": "generic/3.1",
+   "status": "pass",
+   "title": "Sends a DATA frame with padding"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/3.2/1",
+   "section": "generic/3.2",
+   "status": "pass",
+   "title": "Sends a HEADERS frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/3.2/2",
+   "section": "generic/3.2",
+   "status": "pass",
+   "title": "Sends a HEADERS frame with padding"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/3.2/3",
+   "section": "generic/3.2",
+   "status": "pass",
+   "title": "Sends a HEADERS frame with priority"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/3.3/1",
+   "section": "generic/3.3",
+   "status": "pass",
+   "title": "Sends a PRIORITY frame with priority 1"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/3.3/2",
+   "section": "generic/3.3",
+   "status": "pass",
+   "title": "Sends a PRIORITY frame with priority 256"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/3.3/3",
+   "section": "generic/3.3",
+   "status": "pass",
+   "title": "Sends a PRIORITY frame with stream dependency"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/3.3/4",
+   "section": "generic/3.3",
+   "status": "pass",
+   "title": "Sends a PRIORITY frame with exclusive"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/3.3/5",
+   "section": "generic/3.3",
+   "status": "pass",
+   "title": "Sends a PRIORITY frame for an idle stream, then send a HEADER frame for a lower stream ID"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/3.4/1",
+   "section": "generic/3.4",
+   "status": "pass",
+   "title": "Sends a RST_STREAM frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/3.5/1",
+   "section": "generic/3.5",
+   "status": "pass",
+   "title": "Sends a SETTINGS frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/3.7/1",
+   "section": "generic/3.7",
+   "status": "pass",
+   "title": "Sends a PING frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/3.8/1",
+   "section": "generic/3.8",
+   "status": "pass",
+   "title": "Sends a GOAWAY frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/3.9/1",
+   "section": "generic/3.9",
+   "status": "pass",
+   "title": "Sends a WINDOW_UPDATE frame with stream ID 0"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/3.9/2",
+   "section": "generic/3.9",
+   "status": "pass",
+   "title": "Sends a WINDOW_UPDATE frame with stream ID 1"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/3.10/1",
+   "section": "generic/3.10",
+   "status": "pass",
+   "title": "Sends a CONTINUATION frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/3.10/2",
+   "section": "generic/3.10",
+   "status": "pass",
+   "title": "Sends multiple CONTINUATION frames"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/4/1",
+   "section": "generic/4",
+   "status": "pass",
+   "title": "Sends a GET request"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/4/2",
+   "section": "generic/4",
+   "status": "pass",
+   "title": "Sends a HEAD request"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/4/3",
+   "section": "generic/4",
+   "status": "pass",
+   "title": "Sends a POST request"
+  },
+  {
+   "detail": null,
+   "duration_ms": 4,
+   "id": "generic/4/4",
+   "section": "generic/4",
+   "status": "pass",
+   "title": "Sends a POST request with trailers"
+  },
+  {
+   "detail": "expected HEADERS Frame (stream_id:1) | got RST_STREAM Frame (length:4, flags:0x00, stream_id:1)",
+   "duration_ms": 3002,
+   "id": "generic/5/1",
+   "section": "generic/5",
+   "status": "fail",
+   "title": "Sends a indexed header field representation"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/5/2",
+   "section": "generic/5",
+   "status": "pass",
+   "title": "Sends a literal header field with incremental indexing - indexed name"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/5/3",
+   "section": "generic/5",
+   "status": "pass",
+   "title": "Sends a literal header field with incremental indexing - indexed name (with Huffman coding)"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/5/4",
+   "section": "generic/5",
+   "status": "pass",
+   "title": "Sends a literal header field with incremental indexing - new name"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/5/5",
+   "section": "generic/5",
+   "status": "pass",
+   "title": "Sends a literal header field with incremental indexing - new name (with Huffman coding)"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/5/6",
+   "section": "generic/5",
+   "status": "pass",
+   "title": "Sends a literal header field without indexing - indexed name"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/5/7",
+   "section": "generic/5",
+   "status": "pass",
+   "title": "Sends a literal header field without indexing - indexed name (with Huffman coding)"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/5/8",
+   "section": "generic/5",
+   "status": "pass",
+   "title": "Sends a literal header field without indexing - new name"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/5/9",
+   "section": "generic/5",
+   "status": "pass",
+   "title": "Sends a literal header field without indexing - new name (huffman encoded)"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "generic/5/10",
+   "section": "generic/5",
+   "status": "pass",
+   "title": "Sends a literal header field never indexed - indexed name"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/5/11",
+   "section": "generic/5",
+   "status": "pass",
+   "title": "Sends a literal header field never indexed - indexed name (huffman encoded)"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/5/12",
+   "section": "generic/5",
+   "status": "pass",
+   "title": "Sends a literal header field never indexed - new name"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "generic/5/13",
+   "section": "generic/5",
+   "status": "pass",
+   "title": "Sends a literal header field never indexed - new name (huffman encoded)"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "generic/5/14",
+   "section": "generic/5",
+   "status": "pass",
+   "title": "Sends a dynamic table size update"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "generic/5/15",
+   "section": "generic/5",
+   "status": "pass",
+   "title": "Sends multiple dynamic table size update"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/3.5/1",
+   "section": "http2/3.5",
+   "status": "pass",
+   "title": "Sends client connection preface"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/3.5/2",
+   "section": "http2/3.5",
+   "status": "pass",
+   "title": "Sends invalid connection preface"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/4.1/1",
+   "section": "http2/4.1",
+   "status": "pass",
+   "title": "Sends a frame with unknown type"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/4.1/2",
+   "section": "http2/4.1",
+   "status": "pass",
+   "title": "Sends a frame with undefined flag"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/4.1/3",
+   "section": "http2/4.1",
+   "status": "pass",
+   "title": "Sends a frame with reserved field bit"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "http2/4.2/1",
+   "section": "http2/4.2",
+   "status": "pass",
+   "title": "Sends a DATA frame with 2^14 octets in length"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "http2/4.2/2",
+   "section": "http2/4.2",
+   "status": "pass",
+   "title": "Sends a large size DATA frame that exceeds the SETTINGS_MAX_FRAME_SIZE"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/4.2/3",
+   "section": "http2/4.2",
+   "status": "pass",
+   "title": "Sends a large size HEADERS frame that exceeds the SETTINGS_MAX_FRAME_SIZE"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/4.3/1",
+   "section": "http2/4.3",
+   "status": "pass",
+   "title": "Sends invalid header block fragment"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3002,
+   "id": "http2/4.3/2",
+   "section": "http2/4.3",
+   "status": "fail",
+   "title": "Sends a PRIORITY frame while sending the header blocks"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "http2/4.3/3",
+   "section": "http2/4.3",
+   "status": "pass",
+   "title": "Sends a HEADERS frame to another stream while sending the header blocks"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3002,
+   "id": "http2/5.1/1",
+   "section": "http2/5.1",
+   "status": "fail",
+   "title": "idle: Sends a DATA frame"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3002,
+   "id": "http2/5.1/2",
+   "section": "http2/5.1",
+   "status": "fail",
+   "title": "idle: Sends a RST_STREAM frame"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3003,
+   "id": "http2/5.1/3",
+   "section": "http2/5.1",
+   "status": "fail",
+   "title": "idle: Sends a WINDOW_UPDATE frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "http2/5.1/4",
+   "section": "http2/5.1",
+   "status": "pass",
+   "title": "idle: Sends a CONTINUATION frame"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: STREAM_CLOSED) / RST_STREAM Frame (Error Code: STREAM_CLOSED) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:1)",
+   "duration_ms": 3007,
+   "id": "http2/5.1/5",
+   "section": "http2/5.1",
+   "status": "fail",
+   "title": "half closed (remote): Sends a DATA frame"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: STREAM_CLOSED) / RST_STREAM Frame (Error Code: STREAM_CLOSED) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:1)",
+   "duration_ms": 3006,
+   "id": "http2/5.1/6",
+   "section": "http2/5.1",
+   "status": "fail",
+   "title": "half closed (remote): Sends a HEADERS frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "http2/5.1/7",
+   "section": "http2/5.1",
+   "status": "pass",
+   "title": "half closed (remote): Sends a CONTINUATION frame"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: STREAM_CLOSED) / RST_STREAM Frame (Error Code: STREAM_CLOSED) / Connection closed | got Timeout",
+   "duration_ms": 3004,
+   "id": "http2/5.1/8",
+   "section": "http2/5.1",
+   "status": "fail",
+   "title": "closed: Sends a DATA frame after sending RST_STREAM frame"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: STREAM_CLOSED) / RST_STREAM Frame (Error Code: STREAM_CLOSED) / Connection closed | got Timeout",
+   "duration_ms": 3002,
+   "id": "http2/5.1/9",
+   "section": "http2/5.1",
+   "status": "fail",
+   "title": "closed: Sends a HEADERS frame after sending RST_STREAM frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 4,
+   "id": "http2/5.1/10",
+   "section": "http2/5.1",
+   "status": "pass",
+   "title": "closed: Sends a CONTINUATION frame after sending RST_STREAM frame"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: STREAM_CLOSED) / RST_STREAM Frame (Error Code: STREAM_CLOSED) / Connection closed | got Timeout",
+   "duration_ms": 3006,
+   "id": "http2/5.1/11",
+   "section": "http2/5.1",
+   "status": "fail",
+   "title": "closed: Sends a DATA frame"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: STREAM_CLOSED) / Connection closed | got Timeout",
+   "duration_ms": 3005,
+   "id": "http2/5.1/12",
+   "section": "http2/5.1",
+   "status": "fail",
+   "title": "closed: Sends a HEADERS frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 5,
+   "id": "http2/5.1/13",
+   "section": "http2/5.1",
+   "status": "pass",
+   "title": "closed: Sends a CONTINUATION frame"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:2)",
+   "duration_ms": 3006,
+   "id": "http2/5.1.1/1",
+   "section": "http2/5.1.1",
+   "status": "fail",
+   "title": "Sends even-numbered stream identifier"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:5)",
+   "duration_ms": 3007,
+   "id": "http2/5.1.1/2",
+   "section": "http2/5.1.1",
+   "status": "fail",
+   "title": "Sends stream identifier that is numerically smaller than previous"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / GOAWAY Frame (Error Code: REFUSED_STREAM) / RST_STREAM Frame (Error Code: REFUSED_STREAM) / Connection closed | got HEADERS Frame (length:5, flags:0x04, stream_id:13)",
+   "duration_ms": 3012,
+   "id": "http2/5.1.2/1",
+   "section": "http2/5.1.2",
+   "status": "fail",
+   "title": "Sends HEADERS frames that causes their advertised concurrent stream limit to be exceeded"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:1)",
+   "duration_ms": 3022,
+   "id": "http2/5.3.1/1",
+   "section": "http2/5.3.1",
+   "status": "fail",
+   "title": "Sends HEADERS frame that depends on itself"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3005,
+   "id": "http2/5.3.1/2",
+   "section": "http2/5.3.1",
+   "status": "fail",
+   "title": "Sends PRIORITY frame that depend on itself"
+  },
+  {
+   "detail": null,
+   "duration_ms": 4,
+   "id": "http2/5.4.1/1",
+   "section": "http2/5.4.1",
+   "status": "pass",
+   "title": "Sends an invalid PING frame for connection close"
+  },
+  {
+   "detail": null,
+   "duration_ms": 4,
+   "id": "http2/5.4.1/2",
+   "section": "http2/5.4.1",
+   "status": "pass",
+   "title": "Sends an invalid PING frame to receive GOAWAY frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 4,
+   "id": "http2/5.5/1",
+   "section": "http2/5.5",
+   "status": "pass",
+   "title": "Sends an unknown extension frame"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3003,
+   "id": "http2/5.5/2",
+   "section": "http2/5.5",
+   "status": "fail",
+   "title": "Sends an unknown extension frame in the middle of a header block"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "http2/6.1/1",
+   "section": "http2/6.1",
+   "status": "pass",
+   "title": "Sends a DATA frame with 0x0 stream identifier"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: STREAM_CLOSED) / RST_STREAM Frame (Error Code: STREAM_CLOSED) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:1)",
+   "duration_ms": 3006,
+   "id": "http2/6.1/2",
+   "section": "http2/6.1",
+   "status": "fail",
+   "title": "Sends a DATA frame on the stream that is not in &#34;open&#34; or &#34;half-closed (local)&#34; state"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "http2/6.1/3",
+   "section": "http2/6.1",
+   "status": "pass",
+   "title": "Sends a DATA frame with invalid pad length"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3002,
+   "id": "http2/6.2/1",
+   "section": "http2/6.2",
+   "status": "fail",
+   "title": "Sends a HEADERS frame without the END_HEADERS flag, and a PRIORITY frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "http2/6.2/2",
+   "section": "http2/6.2",
+   "status": "pass",
+   "title": "Sends a HEADERS frame to another stream while sending a HEADERS frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "http2/6.2/3",
+   "section": "http2/6.2",
+   "status": "pass",
+   "title": "Sends a HEADERS frame with 0x0 stream identifier"
+  },
+  {
+   "detail": null,
+   "duration_ms": 4,
+   "id": "http2/6.2/4",
+   "section": "http2/6.2",
+   "status": "pass",
+   "title": "Sends a HEADERS frame with invalid pad length"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3002,
+   "id": "http2/6.3/1",
+   "section": "http2/6.3",
+   "status": "fail",
+   "title": "Sends a PRIORITY frame with 0x0 stream identifier"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: FRAME_SIZE_ERROR) / RST_STREAM Frame (Error Code: FRAME_SIZE_ERROR) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:1)",
+   "duration_ms": 3005,
+   "id": "http2/6.3/2",
+   "section": "http2/6.3",
+   "status": "fail",
+   "title": "Sends a PRIORITY frame with a length other than 5 octets"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "http2/6.4/1",
+   "section": "http2/6.4",
+   "status": "pass",
+   "title": "Sends a RST_STREAM frame with 0x0 stream identifier"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3002,
+   "id": "http2/6.4/2",
+   "section": "http2/6.4",
+   "status": "fail",
+   "title": "Sends a RST_STREAM frame on a idle stream"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "http2/6.4/3",
+   "section": "http2/6.4",
+   "status": "pass",
+   "title": "Sends a RST_STREAM frame with a length other than 4 octets"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "http2/6.5/1",
+   "section": "http2/6.5",
+   "status": "pass",
+   "title": "Sends a SETTINGS frame with ACK flag and payload"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/6.5/2",
+   "section": "http2/6.5",
+   "status": "pass",
+   "title": "Sends a SETTINGS frame with a stream identifier other than 0x0"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "http2/6.5/3",
+   "section": "http2/6.5",
+   "status": "pass",
+   "title": "Sends a SETTINGS frame with a length other than a multiple of 6 octets"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "http2/6.5.2/1",
+   "section": "http2/6.5.2",
+   "status": "pass",
+   "title": "SETTINGS_ENABLE_PUSH (0x2): Sends the value other than 0 or 1"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/6.5.2/2",
+   "section": "http2/6.5.2",
+   "status": "pass",
+   "title": "SETTINGS_INITIAL_WINDOW_SIZE (0x4): Sends the value above the maximum flow control window size"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "http2/6.5.2/3",
+   "section": "http2/6.5.2",
+   "status": "pass",
+   "title": "SETTINGS_MAX_FRAME_SIZE (0x5): Sends the value below the initial value"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/6.5.2/4",
+   "section": "http2/6.5.2",
+   "status": "pass",
+   "title": "SETTINGS_MAX_FRAME_SIZE (0x5): Sends the value above the maximum allowed frame size"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/6.5.2/5",
+   "section": "http2/6.5.2",
+   "status": "pass",
+   "title": "Sends a SETTINGS frame with unknown identifier"
+  },
+  {
+   "detail": "expected DATA Frame (length:1, flags:0x00, stream_id:1) | got HEADERS Frame (length:89, flags:0x04, stream_id:1)",
+   "duration_ms": 3009,
+   "id": "http2/6.5.3/1",
+   "section": "http2/6.5.3",
+   "status": "fail",
+   "title": "Sends multiple values of SETTINGS_INITIAL_WINDOW_SIZE"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "http2/6.5.3/2",
+   "section": "http2/6.5.3",
+   "status": "pass",
+   "title": "Sends a SETTINGS frame without ACK flag"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "http2/6.7/1",
+   "section": "http2/6.7",
+   "status": "pass",
+   "title": "Sends a PING frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "http2/6.7/2",
+   "section": "http2/6.7",
+   "status": "pass",
+   "title": "Sends a PING frame with ACK"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "http2/6.7/3",
+   "section": "http2/6.7",
+   "status": "pass",
+   "title": "Sends a PING frame with a stream identifier field value other than 0x0"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "http2/6.7/4",
+   "section": "http2/6.7",
+   "status": "pass",
+   "title": "Sends a PING frame with a length field value other than 8"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "http2/6.8/1",
+   "section": "http2/6.8",
+   "status": "pass",
+   "title": "Sends a GOAWAY frame with a stream identifier other than 0x0"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/6.9/1",
+   "section": "http2/6.9",
+   "status": "pass",
+   "title": "Sends a WINDOW_UPDATE frame with a flow control window increment of 0"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3004,
+   "id": "http2/6.9/2",
+   "section": "http2/6.9",
+   "status": "fail",
+   "title": "Sends a WINDOW_UPDATE frame with a flow control window increment of 0 on a stream"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "http2/6.9/3",
+   "section": "http2/6.9",
+   "status": "pass",
+   "title": "Sends a WINDOW_UPDATE frame with a length other than 4 octets"
+  },
+  {
+   "detail": "expected DATA Frame (length:1, flags:0x00, stream_id:1) | got HEADERS Frame (length:89, flags:0x04, stream_id:1)",
+   "duration_ms": 3015,
+   "id": "http2/6.9.1/1",
+   "section": "http2/6.9.1",
+   "status": "fail",
+   "title": "Sends SETTINGS frame to set the initial window size to 1 and sends HEADERS frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "http2/6.9.1/2",
+   "section": "http2/6.9.1",
+   "status": "pass",
+   "title": "Sends multiple WINDOW_UPDATE frames increasing the flow control window to above 2^31-1"
+  },
+  {
+   "detail": null,
+   "duration_ms": 4,
+   "id": "http2/6.9.1/3",
+   "section": "http2/6.9.1",
+   "status": "pass",
+   "title": "Sends multiple WINDOW_UPDATE frames increasing the flow control window to above 2^31-1 on a stream"
+  },
+  {
+   "detail": "expected DATA Frame (length:1, flags:0x00, stream_id:1) | got HEADERS Frame (length:89, flags:0x04, stream_id:1)",
+   "duration_ms": 3017,
+   "id": "http2/6.9.2/1",
+   "section": "http2/6.9.2",
+   "status": "fail",
+   "title": "Changes SETTINGS_INITIAL_WINDOW_SIZE after sending HEADERS frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 12,
+   "id": "http2/6.9.2/2",
+   "section": "http2/6.9.2",
+   "status": "skip",
+   "title": "Sends a SETTINGS frame for window size to be negative"
+  },
+  {
+   "detail": null,
+   "duration_ms": 5,
+   "id": "http2/6.9.2/3",
+   "section": "http2/6.9.2",
+   "status": "pass",
+   "title": "Sends a SETTINGS_INITIAL_WINDOW_SIZE settings with an exceeded maximum window size value"
+  },
+  {
+   "detail": null,
+   "duration_ms": 6,
+   "id": "http2/6.10/1",
+   "section": "http2/6.10",
+   "status": "pass",
+   "title": "Sends multiple CONTINUATION frames preceded by a HEADERS frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 9,
+   "id": "http2/6.10/2",
+   "section": "http2/6.10",
+   "status": "pass",
+   "title": "Sends a CONTINUATION frame followed by any frame other than CONTINUATION"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/6.10/3",
+   "section": "http2/6.10",
+   "status": "pass",
+   "title": "Sends a CONTINUATION frame with 0x0 stream identifier"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "http2/6.10/4",
+   "section": "http2/6.10",
+   "status": "pass",
+   "title": "Sends a CONTINUATION frame preceded by a HEADERS frame with END_HEADERS flag"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/6.10/5",
+   "section": "http2/6.10",
+   "status": "pass",
+   "title": "Sends a CONTINUATION frame preceded by a CONTINUATION frame with END_HEADERS flag"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/6.10/6",
+   "section": "http2/6.10",
+   "status": "pass",
+   "title": "Sends a CONTINUATION frame preceded by a DATA frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/7/1",
+   "section": "http2/7",
+   "status": "pass",
+   "title": "Sends a GOAWAY frame with unknown error code"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "http2/7/2",
+   "section": "http2/7",
+   "status": "pass",
+   "title": "Sends a RST_STREAM frame with unknown error code"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:1)",
+   "duration_ms": 3007,
+   "id": "http2/8.1/1",
+   "section": "http2/8.1",
+   "status": "fail",
+   "title": "Sends a second HEADERS frame without the END_STREAM flag"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:1)",
+   "duration_ms": 3007,
+   "id": "http2/8.1.2/1",
+   "section": "http2/8.1.2",
+   "status": "fail",
+   "title": "Sends a HEADERS frame that contains the header field name in uppercase letters"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:1)",
+   "duration_ms": 3005,
+   "id": "http2/8.1.2.1/1",
+   "section": "http2/8.1.2.1",
+   "status": "fail",
+   "title": "Sends a HEADERS frame that contains a unknown pseudo-header field"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:1)",
+   "duration_ms": 3006,
+   "id": "http2/8.1.2.1/2",
+   "section": "http2/8.1.2.1",
+   "status": "fail",
+   "title": "Sends a HEADERS frame that contains the pseudo-header field defined for response"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:1)",
+   "duration_ms": 3005,
+   "id": "http2/8.1.2.1/3",
+   "section": "http2/8.1.2.1",
+   "status": "fail",
+   "title": "Sends a HEADERS frame that contains a pseudo-header field as trailers"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:1)",
+   "duration_ms": 3007,
+   "id": "http2/8.1.2.1/4",
+   "section": "http2/8.1.2.1",
+   "status": "fail",
+   "title": "Sends a HEADERS frame that contains a pseudo-header field that appears in a header block after a regular header field"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:1)",
+   "duration_ms": 3005,
+   "id": "http2/8.1.2.2/1",
+   "section": "http2/8.1.2.2",
+   "status": "fail",
+   "title": "Sends a HEADERS frame that contains the connection-specific header field"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:1)",
+   "duration_ms": 3005,
+   "id": "http2/8.1.2.2/2",
+   "section": "http2/8.1.2.2",
+   "status": "fail",
+   "title": "Sends a HEADERS frame that contains the TE header field with any value other than &#34;trailers&#34;"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3006,
+   "id": "http2/8.1.2.3/1",
+   "section": "http2/8.1.2.3",
+   "status": "fail",
+   "title": "Sends a HEADERS frame with empty &#34;:path&#34; pseudo-header field"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3004,
+   "id": "http2/8.1.2.3/2",
+   "section": "http2/8.1.2.3",
+   "status": "fail",
+   "title": "Sends a HEADERS frame that omits &#34;:method&#34; pseudo-header field"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got DATA Frame (length:0, flags:0x01, stream_id:1)",
+   "duration_ms": 3004,
+   "id": "http2/8.1.2.3/3",
+   "section": "http2/8.1.2.3",
+   "status": "fail",
+   "title": "Sends a HEADERS frame that omits &#34;:scheme&#34; pseudo-header field"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3003,
+   "id": "http2/8.1.2.3/4",
+   "section": "http2/8.1.2.3",
+   "status": "fail",
+   "title": "Sends a HEADERS frame that omits &#34;:path&#34; pseudo-header field"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3004,
+   "id": "http2/8.1.2.3/5",
+   "section": "http2/8.1.2.3",
+   "status": "fail",
+   "title": "Sends a HEADERS frame with duplicated &#34;:method&#34; pseudo-header field"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3009,
+   "id": "http2/8.1.2.3/6",
+   "section": "http2/8.1.2.3",
+   "status": "fail",
+   "title": "Sends a HEADERS frame with duplicated &#34;:scheme&#34; pseudo-header field"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3004,
+   "id": "http2/8.1.2.3/7",
+   "section": "http2/8.1.2.3",
+   "status": "fail",
+   "title": "Sends a HEADERS frame with duplicated &#34;:path&#34; pseudo-header field"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3006,
+   "id": "http2/8.1.2.6/1",
+   "section": "http2/8.1.2.6",
+   "status": "fail",
+   "title": "Sends a HEADERS frame with the &#34;content-length&#34; header field which does not equal the DATA frame payload length"
+  },
+  {
+   "detail": "expected GOAWAY Frame (Error Code: PROTOCOL_ERROR) / RST_STREAM Frame (Error Code: PROTOCOL_ERROR) / Connection closed | got Timeout",
+   "duration_ms": 3005,
+   "id": "http2/8.1.2.6/2",
+   "section": "http2/8.1.2.6",
+   "status": "fail",
+   "title": "Sends a HEADERS frame with the &#34;content-length&#34; header field which does not equal the sum of the multiple DATA frames payload length"
+  },
+  {
+   "detail": null,
+   "duration_ms": 5,
+   "id": "http2/8.2/1",
+   "section": "http2/8.2",
+   "status": "pass",
+   "title": "Sends a PUSH_PROMISE frame"
+  },
+  {
+   "detail": null,
+   "duration_ms": 3,
+   "id": "hpack/2.3.3/1",
+   "section": "hpack/2.3.3",
+   "status": "pass",
+   "title": "Sends a indexed header field representation with invalid index"
+  },
+  {
+   "detail": null,
+   "duration_ms": 2,
+   "id": "hpack/2.3.3/2",
+   "section": "hpack/2.3.3",
+   "status": "pass",
+   "title": "Sends a literal header field representation with invalid index"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "hpack/4.2/1",
+   "section": "hpack/4.2",
+   "status": "pass",
+   "title": "Sends a dynamic table size update at the end of header block"
+  },
+  {
+   "detail": null,
+   "duration_ms": 4,
+   "id": "hpack/5.2/1",
+   "section": "hpack/5.2",
+   "status": "pass",
+   "title": "Sends a Huffman-encoded string literal representation with padding longer than 7 bits"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "hpack/5.2/2",
+   "section": "hpack/5.2",
+   "status": "pass",
+   "title": "Sends a Huffman-encoded string literal representation padded by zero"
+  },
+  {
+   "detail": null,
+   "duration_ms": 4,
+   "id": "hpack/5.2/3",
+   "section": "hpack/5.2",
+   "status": "pass",
+   "title": "Sends a Huffman-encoded string literal representation containing the EOS symbol"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "hpack/6.1/1",
+   "section": "hpack/6.1",
+   "status": "pass",
+   "title": "Sends a indexed header field representation with index 0"
+  },
+  {
+   "detail": null,
+   "duration_ms": 1,
+   "id": "hpack/6.3/1",
+   "section": "hpack/6.3",
+   "status": "pass",
+   "title": "Sends a dynamic table size update larger than the value of SETTINGS_HEADER_TABLE_SIZE"
+  }
+ ],
+ "error": null,
+ "failed": 45,
+ "finished_at": "2026-08-22T12:16:21.332314Z",
+ "passed": 101,
+ "runner": "docker summerwind/h2spec",
+ "schema": 1,
+ "skipped": 1,
+ "started_at": "2026-08-22T12:14:02.736851Z",
+ "status": "completed",
+ "suite": "h2spec",
+ "target": {
+  "host": "host.docker.internal",
+  "port": 8443
+ },
+ "total": 147
+}

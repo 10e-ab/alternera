@@ -21,6 +21,7 @@ Background research on which suites exist and why these were picked:
 | Suite | What it checks | Target | Runner |
 |---|---|---|---|
 | `h2spec` | HTTP/2 (RFC 7540) + HPACK (RFC 7541), `--strict` | the **TLS reverse listener** (`:8443` by default) | `h2spec` binary on PATH (`brew install h2spec`; baked into the release runner bundle) or `docker run summerwind/h2spec` |
+| `h2spec-forward` | the same 147 assertions over **h2c prior knowledge**, each case annotated with what the reverse listener did (`[differs-from-reverse]`) | the **forward proxy** (`:8888`), reached through a source-bound relay | `docker` only (below), plus host prerequisites |
 | `autobahn-server` | WebSocket (RFC 6455) + permessage-deflate (RFC 7692), ~500 cases — our **server** role | the **plain reverse listener** (`:8080` by default) | `docker run crossbario/autobahn-testsuite` (**docker only**) |
 | `autobahn-client` | the same suite against our **upstream client** role | the same listener, with the fuzzer as the upstream | same image, two containers |
 | `testssl-ingress` | TLS configuration: protocols, ciphers, key exchange, certificate, known vulnerabilities | the **secure ingress on the proxy port** (`:8888`) | `testssl.sh` on PATH (baked into the release runner bundle) or `docker run ghcr.io/testssl/testssl.sh:3.2` |
@@ -169,18 +170,43 @@ release runner bundle; the Observatory greys the suite out where docker is
 absent. On Apple silicon the image runs under emulation (it is amd64
 only), which is slower but works.
 
-### Why h2spec targets the reverse listener
+### Why h2spec is two suites
 
-h2spec derives `:authority` from the host it connects to, so on the forward
-proxy port every request would target the proxy itself. The runner instead
-creates a **reverse site** for the run (hostnames `localhost` and
-`host.docker.internal`, a throwaway self-signed certificate) whose upstream
-is an in-process Bandit server answering `200 OK` to everything, runs
-h2spec against `:8443`, and deletes the site and certificate afterwards.
-The plain `:8080` reverse listener has no h2c prior-knowledge path, so TLS
-is the only target.
+h2spec derives `:authority` from the host it connects to, so pointing it
+straight at the forward proxy port would make every request target the
+proxy itself. `h2spec` (the reverse suite) therefore creates a **reverse
+site** for the run (hostnames `localhost` and `host.docker.internal`, a
+throwaway self-signed certificate) whose upstream is an in-process Bandit
+server answering `200 OK` to everything, runs h2spec against `:8443`, and
+deletes the site and certificate afterwards. The plain `:8080` reverse
+listener has no h2c prior-knowledge path, so TLS is the only target there.
 
-Consequences:
+`h2spec-forward` reaches the forward port anyway, with the **split-horizon
+naming** the two Http11Probe suites already use: one name, one port, two
+addresses — h2spec dials it and reaches the relay, the proxy resolves it
+and reaches the origin. It shares the probe suite's `/etc/hosts` line and
+SSRF allowlist entry, on port `18081` rather than `18080` so the two can
+run back to back.
+
+That matters because the forward door is **not** the same code. A forward
+H2 connection first meets the HEADERS **peek loop**
+(`Http2Handler.attempt_streaming_forward/4`), a second, minimal H2
+endpoint that exists to find the `:authority` before the codec can be
+started — so every frame sent *before the first HEADERS* is answered by
+the peek, not by `H2HolderCodec`. The reverse door has no such stage. The
+diff between the two baselines is therefore the peek loop, and that is the
+suite's whole reason to exist. Plain h2c, h2c inside the TLS leg and the
+CONNECT-MITM inner H2 all share that entry, so what the suite finds
+applies to all three.
+
+**`h2spec-forward` is docker-only.** h2spec has exactly one host flag
+(`-h`), which is both the address it connects to and the `:authority` it
+sends — and the split horizon needs that one name resolved two different
+ways. A native binary on the host would resolve it to the origin and
+measure the origin while calling it the proxy, so the runner refuses
+`H2SPEC=<path>` for the forward listener rather than producing a number.
+
+Consequences (reverse suite):
 
 - The target must have the reverse proxy enabled
   (`REVERSE_PROXY_ENABLED=true` + the `:reverse_proxy` licensed feature).
@@ -482,6 +508,17 @@ is answered from the hosts file with no special casing. The HTTP Garden's
 TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http11probe-forward
 ```
 
+`h2spec-forward` reuses that same `/etc/hosts` line, the same allowlist
+entry and the same `127.0.0.3` source, one port up:
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh h2spec-forward
+```
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh h2spec-forward --cases "http2/6.5 hpack"
+```
+
 Two checks stand between a typo and a wasted run. `run_conformance.sh`
 verifies, before it starts anything, that the name **resolves here**, that
 it resolves to the **origin** rather than the relay (pointing it at the
@@ -736,6 +773,96 @@ H2 codec (forward H2 is affected equally):
 - **`generic/2/2-3`:** after a `WINDOW_UPDATE` or `PRIORITY` on a
   half-closed(remote) stream the response body never arrives.
 - **`generic/5/1`:** a fully-indexed HPACK header block gets `RST_STREAM`.
+
+## h2spec-forward baseline (2026-08-23, the peek loop in front of the codec)
+
+147 cases: **92 pass, 54 fail, 1 skip**. Two consecutive runs, zero case
+differences. Against the reverse baseline above: **9 cases differ, all in
+the forward-worse direction**, and the other 45 reds reproduce exactly —
+which is the expected result, because they are all inside the codec and
+nothing in the forward path changes it.
+
+The 9 are the measurement. Every one of them is a frame sent **before the
+first HEADERS**, so every one of them met the peek loop rather than
+`H2HolderCodec`:
+
+| case | what it sends | reverse | forward |
+|---|---|---|---|
+| `http2/6.5.2/1–4` | `SETTINGS` with an invalid `ENABLE_PUSH`, an over-max `INITIAL_WINDOW_SIZE`, an under- or over-range `MAX_FRAME_SIZE` | GOAWAY | **plain ACK** |
+| `http2/6.9.2/3` | `SETTINGS_INITIAL_WINDOW_SIZE` that overflows an existing window | GOAWAY | **plain ACK** |
+| `http2/6.9/1`, `6.9.1/2` | `WINDOW_UPDATE` overflowing the flow-control window | GOAWAY | **timeout** |
+| `http2/8.2/1` | a client `PUSH_PROMISE` | GOAWAY | **timeout** |
+| `http2/3.5/2` | an invalid connection preface | GOAWAY, then close | **close with no GOAWAY** |
+
+Two distinct behaviours, one cause. The peek ACKs SETTINGS **blind** — it
+answers the frame without validating a single parameter, because
+validation lives in `H2HolderCodec.validate_settings/1` and the codec has
+not been started yet — and it *ignores* every other connection-level frame
+it does not need, so the case waits out its timeout.
+
+The plan predicted 20–35 such cases and 45 + 25 ≈ 70 red. The measured
+block is **9**, and the shape says why: the peek's frame router is far more
+permissive than the plan read it as. Nothing in `hpack/*`, `4.2`, `5.1/4`,
+`5.4.1` or `6.7` flipped, so the peek's PING handling and its HPACK decode
+of the first HEADERS are not the problem the plan expected them to be, and
+`refuse_connection/3`'s blanket `GOAWAY(HTTP_1_1_REQUIRED)` — predicted to
+give the wrong error code all over the matrix — barely fires. Nine cases,
+one stage, two behaviours.
+
+Whether to fix it by teaching the peek to validate (a handful of inline
+checks) or by deleting the second endpoint altogether (a codec that starts
+at byte 0 and resolves its upstream at the first HEADERS) is
+[H2SPEC_FORWARD_PLAN.md](H2SPEC_FORWARD_PLAN.md) §3.2's open question; a
+block of nine argues for the cheap fix.
+
+### The forward run pins the tenant's outbound protocols, on purpose
+
+For the two baselines to differ by the DOOR, they have to agree on
+everything else — and the upstream leg does not agree by default. Both
+suites use an HTTP/1.1 origin, but the reverse door has an explicit
+carve-out for a plaintext reverse-site upstream (feature 026 FR-022) that
+sends it through the H2→H1 bridge, and the forward door has none: it takes
+the H2 holder's **h2c prior-knowledge** dial and 502s against an origin
+that only speaks HTTP/1.1. So the forward runner narrows the tenant's
+`allowed_outbound_protocols` to `[http1]` for the duration and restores it
+afterwards, which is the tenant-level lever that engages the bridge. The
+report records it under `observations.upstream_leg`. The underlying
+behaviour is a finding in its own right —
+[CONFORMANCE_FINDINGS.md](CONFORMANCE_FINDINGS.md) F14.
+
+### Three ways an h2spec-forward run refuses to be recorded
+
+h2spec writes its JUnit only when the whole suite finishes, so an aborted
+run is already an error. What it does *not* catch is a run that completed
+against a door that was not answering — and on this suite that is not
+hypothetical, it is what finding F13 looked like.
+
+1. **The preflight.** One raw h2c exchange through the whole chain before
+   the 147: preface, SETTINGS, wait for the ACK, then `GET /` with
+   `:authority`, and the origin's request count must go up. Each failure
+   shape gets its own sentence — a connection closed with zero bytes is an
+   unauthenticated source, `GOAWAY(HTTP_1_1_REQUIRED)` is the tenant's
+   inbound protocol list, a missing ACK is F13 regressing, a 502 is
+   `/etc/hosts` or the SSRF allowlist (and the runner resolves the name to
+   say which).
+2. **The origin survived.** Checked after the run, as in the probe suites.
+3. **Uniform timeout.** More than 80 % of executed cases timing out is
+   refused as a report. The reverse baseline has 22 timeouts in 147 (15 %);
+   the pre-fix F13 run had 43 in 44 (98 %). Skipped for selections under 20
+   cases, where all-timeouts can be legitimate.
+
+### Blast radius, measured
+
+147 sequential connections, ~3 minutes. Every refused connection is one
+`[Http2Handler] refusing H2 connection` info line. The relay's source
+`127.0.0.3` is IP-authed, so no `AuthRateLimiter` exposure. Between 62 and
+86 requests reach the origin depending on how far each case gets.
+
+⚠️ **A mid-run `dial tcp <gateway>:18081: i/o timeout` discards the run.**
+Seen once in four runs on Docker Desktop: h2spec opens 147 connections
+back to back through the VM's NAT and one SYN gets dropped. The JUnit is
+all-or-nothing, so the runner reports `status: "error"` and the completed
+cases survive only in the `.log`. Re-run it.
 
 ## testssl baselines (2026-08-22)
 

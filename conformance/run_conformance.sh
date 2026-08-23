@@ -9,6 +9,14 @@
 #   h2spec            HTTP/2 (RFC 7540) + HPACK (RFC 7541) — needs the TLS
 #                     reverse listener (REVERSE_PROXY_ENABLED=true) and h2spec
 #                     or docker. Case patterns are spec sections ("http2/6.5").
+#   h2spec-forward    The same 147 assertions through the FORWARD proxy port
+#                     over h2c, each case annotated with what the reverse
+#                     listener did. Docker only (h2spec has one host flag, and
+#                     the split-horizon topology needs two resolutions of it),
+#                     plus, on the proxy host: `127.0.0.5 http11probe` in
+#                     /etc/hosts, `http11probe` on the SSRF allowlist, and
+#                     H2SPEC_SOURCE_IP (default 127.0.0.3) bound to a proxy user
+#                     in TEST_TENANT_ID. The preflight names whichever is missing.
 #   autobahn-server   WebSocket (RFC 6455 + RFC 7692), our SERVER role — needs
 #                     the PLAIN reverse listener and docker. Case patterns are
 #                     Autobahn case ids ("6.*", "9.1.1").
@@ -64,6 +72,8 @@
 #   CONFORMANCE_CASES                case patterns, same as --cases
 #   CONFORMANCE_EXCLUDE_CASES        case patterns to skip, same as --exclude-cases
 #   H2SPEC / H2SPEC_SECTIONS         see conformance/suites/h2spec.exs
+#   H2SPEC_PORT / H2SPEC_TARGET_NAME / H2SPEC_RELAY_BIND / H2SPEC_SOURCE_IP /
+#   H2SPEC_ORIGIN_IP                 see conformance/suites/h2spec-forward.exs
 #   AUTOBAHN_IMAGE / AUTOBAHN_TIMEOUT_MS / CONFORMANCE_FUZZINGSERVER_PORT
 #                                    see conformance/suites/autobahn-server.exs
 #   TESTSSL / TESTSSL_IMAGE / TESTSSL_TIMEOUT_MS
@@ -124,7 +134,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --help)
-      sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,62p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*)
@@ -139,7 +149,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [ -z "$SUITE" ]; then
-  echo "ERROR: no suite given (try: h2spec, autobahn-server, autobahn-client, testssl-ingress, testssl-reverse, http11probe-reverse, http11probe-forward, http-garden-reverse, http-garden-forward)"
+  echo "ERROR: no suite given (try: h2spec, h2spec-forward, autobahn-server, autobahn-client, testssl-ingress, testssl-reverse, http11probe-reverse, http11probe-forward, http-garden-reverse, http-garden-forward)"
   finish 2
 fi
 
@@ -275,6 +285,14 @@ case "$SUITE" in
     REQUIRE_HOSTS="a=127.0.0.1"
     REQUIRE_ADDRS="${HTTP_GARDEN_SOURCE_IP:-127.0.0.3}"
     echo "Proxy: ${PROXY_HOST}:${PROXY_PORT} (relayed from ${HTTP_GARDEN_SOURCE_IP:-127.0.0.3})  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}"
+    ;;
+  h2spec-forward)
+    # The split-horizon name is shared with the Http11Probe forward suite
+    # (one /etc/hosts line, one allowlist entry, two suites) — see the
+    # H2specRunner moduledoc.
+    REQUIRE_HOSTS="${H2SPEC_TARGET_NAME:-http11probe}=${H2SPEC_ORIGIN_IP:-127.0.0.5}"
+    REQUIRE_ADDRS="${H2SPEC_SOURCE_IP:-127.0.0.3}"
+    echo "Proxy: ${PROXY_HOST}:${PROXY_PORT} (h2c, relayed from ${H2SPEC_SOURCE_IP:-127.0.0.3})  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}"
     ;;
   http11probe-reverse)
     NEED_PROXY=0

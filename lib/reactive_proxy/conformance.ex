@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Conformance do
   @moduledoc """
   Protocol-conformance suites: external, off-the-shelf test suites (h2spec,
-  Autobahn, testssl.sh and the HTTP Garden today; h1spec planned) run
+  Autobahn, testssl.sh, the HTTP Garden and Http11Probe today) run
   against a live proxy
   and recorded as Observatory runs of type `:conformance`.
 
@@ -21,10 +21,15 @@ defmodule ReactiveProxy.Conformance do
     * `conformance/suites/<suite>.exs` — per-suite `mix run` script; a thin
       shell around the runner module below so the logic is compiled,
       typed, and unit-tested.
-    * `ReactiveProxy.Conformance.H2specRunner` — sets up the fixtures
-      (reverse site + certificate + OK upstream), executes h2spec, parses
-      the JUnit report, tears the fixtures down, writes the report.
-    * `ReactiveProxy.Conformance.H2specJunit` — pure JUnit parser.
+    * `ReactiveProxy.Conformance.H2specRunner` — both h2spec suites (the
+      reverse TLS listener and the forward port over h2c, behind
+      `:listener`): sets up the fixtures, executes h2spec, parses the JUnit
+      report, tears the fixtures down, writes the report.
+    * `ReactiveProxy.Conformance.H2specJunit` — pure JUnit parser, with
+      `ReactiveProxy.Conformance.H2specReport` for the reverse-baseline
+      comparison and the run-validity refusals, and
+      `ReactiveProxy.Conformance.H2cPreflight` for the forward run's
+      one-exchange preflight.
     * `ReactiveProxy.Conformance.AutobahnRunner` — both Autobahn roles
       (our server role and our upstream-client role), with
       `ReactiveProxy.Conformance.AutobahnReport` as the pure parser.
@@ -73,15 +78,36 @@ defmodule ReactiveProxy.Conformance do
   @suites [
     %{
       id: "h2spec",
-      name: "h2spec",
+      # The id stays `h2spec`: it names every report file on disk, the
+      # Observatory's run history and the baseline the forward suite diffs
+      # against. Only the display name gains the door.
+      name: "h2spec (reverse proxy)",
       description: "HTTP/2 (RFC 7540) + HPACK (RFC 7541) server conformance",
       script: "conformance/suites/h2spec.exs",
-      # Where the suite connects: the TLS reverse listener (see the runner
-      # moduledoc for why the forward port can't be the target).
+      # Where the suite connects: the TLS reverse listener. The plain
+      # reverse listener has no h2c prior-knowledge path, and the forward
+      # port needs the whole split-horizon topology of `h2spec-forward` —
+      # see the runner's moduledoc.
       target: "reverse TLS listener",
       # h2spec is baked into the runner bundle and installable locally, so
       # the suite has no external prerequisite beyond the runner tree.
       requires: []
+    },
+    %{
+      id: "h2spec-forward",
+      name: "h2spec (forward proxy)",
+      description:
+        "The same 147 HTTP/2 + HPACK assertions through the forward proxy port over h2c, " <>
+          "which runs the HEADERS peek loop in front of the codec; each case is annotated " <>
+          "with what the reverse listener did",
+      script: "conformance/suites/h2spec-forward.exs",
+      target: "forward proxy port (h2c)",
+      # Docker-only: h2spec has ONE host flag, and the forward topology
+      # needs that name to resolve to the relay for h2spec and to the
+      # origin for the proxy — see the runner's moduledoc. Plus the same
+      # host prerequisites as http11probe-forward, which the preflight
+      # verifies with a real h2c exchange.
+      requires: [:docker]
     },
     %{
       id: "autobahn-server",
