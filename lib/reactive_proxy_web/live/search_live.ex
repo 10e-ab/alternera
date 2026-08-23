@@ -4514,6 +4514,12 @@ defmodule ReactiveProxyWeb.SearchLive do
   # dropped: without this, start_pending_timeline/1 would still fire its per-bucket
   # COUNT queries when the results land — the pool contention this flow avoids — and
   # flip the badge back to "stats running…" for a chart that is not on screen.
+  #
+  # `timeline_elapsed_ms` is deliberately kept: a finished run's duration
+  # describes the search the user is looking at, and `total_count` — which that
+  # same run produced — stays on screen too, so dropping only the duration would
+  # be the inconsistent choice. The stale case is a NEW search while collapsed,
+  # and that goes through clear_timeline_data/1, which does reset it.
   defp collapse_timeline(socket) do
     socket
     |> assign(:timeline_has_data, false)

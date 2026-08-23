@@ -240,6 +240,36 @@ defmodule ReactiveProxyWeb.SearchResultsBeforeStatsTest do
       assert assigns.search_started_at == nil
     end
 
+    test "keeps a finished stats duration when the chart is collapsed", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      ex = create_http_exchange(tenant, %{url: "https://keep.example.test/one"})
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search?url=keep.example.test")
+      assert_row_rendered(view, ex.id)
+
+      assigns =
+        wait_until(view, &(&1.timeline_pending_request == nil and not &1.timeline_loading))
+
+      assert is_integer(assigns.timeline_elapsed_ms)
+      total_count = assigns.total_count
+
+      # Collapsing hides the chart, not the record of what this search cost.
+      # The count the timeline produced stays on screen, so its duration stays
+      # with it — the stale case is a NEW search, cleared by clear_timeline_data.
+      render_click(view, "toggle_timeline", %{})
+      assert_patch(view)
+
+      assigns = assigns(view)
+      assert assigns.timeline_collapsed
+      assert assigns.total_count == total_count
+      assert assigns.timeline_elapsed_ms != nil
+      assert element_text(view, "#simple-search-timing") =~ "stats"
+    end
+
     test "is absent before any search has run", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/search")
