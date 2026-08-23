@@ -977,7 +977,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
       |> Enum.unzip()
 
     if db_records != [] do
-      case TrafficRepo.insert_all("rule_executions", db_records) do
+      case traffic_repo().insert_all("rule_executions", db_records) do
         {count, _} when count > 0 ->
           # Broadcast all executions after successful insert
           Enum.each(broadcast_records, &broadcast_rule_execution(&1, tenant_id))
@@ -988,6 +988,14 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           )
       end
     end
+  end
+
+  # Rule executions are written from an unlinked `Task`, so a process-dictionary
+  # override (the `Timeline.repo/0` trick) cannot reach it. Application env can:
+  # tests point this at the sandboxed main `Repo` so the write is visible to the
+  # reads that assert on it. Same escape hatch as `:search_repo`.
+  defp traffic_repo do
+    Application.get_env(:reactive_proxy, :traffic_repo, TrafficRepo)
   end
 
   defp build_execution_record(rule, exchange_id, tenant_id, now) do

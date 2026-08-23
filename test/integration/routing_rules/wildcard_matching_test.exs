@@ -2,12 +2,15 @@ defmodule ReactiveProxy.Integration.RoutingRules.WildcardMatchingTest do
   use ReactiveProxy.DataCase, async: true
   @moduletag :integration
   import ReactiveProxy.RoutingRuleFactory
+  import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
 
   alias ReactiveProxy.Proxy.RoutingRuleEngine
 
   describe "wildcard pattern matching" do
     setup do
-      tenant_id = Ecto.UUID.generate()
+      # routing_rules.tenant_id is a real FK since the tenant-deletion work,
+      # so a fabricated uuid no longer inserts.
+      tenant_id = create_tenant().id
 
       # Create rules with different wildcard patterns
       subdomain_rule =

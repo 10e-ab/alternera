@@ -141,7 +141,7 @@ defmodule ReactiveProxy.Integration.RuleExecutionPartitionTest do
             original_url: "https://example.com/test",
             success: true,
             conditions_matched: true,
-            execution_time_ms: 1.5
+            execution_time_us: 1500
           },
           actor: system_actor,
           tenant: tenant_id

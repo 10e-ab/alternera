@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
   use ReactiveProxy.DataCase, async: false
   import ReactiveProxy.RoutingRuleFactory
-  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
+  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1, create_tenant: 0]
 
   @moduletag :integration
 
@@ -11,7 +11,9 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
 
   describe "port routing transformation" do
     setup do
-      tenant_id = Ecto.UUID.generate()
+      # routing_rules.tenant_id is a real FK since the tenant-deletion work,
+      # so a fabricated uuid no longer inserts.
+      tenant_id = create_tenant().id
 
       # Create partitions for rule_executions (required for logging)
       :ok = Manager.create_tenant_partition(:rule_executions, tenant_id)
@@ -180,12 +182,17 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
             tenant: tenant_id
           )
 
-        length(executions) == 1 &&
-          hd(executions).original_url == "http://localhost:8082/api/orders" &&
-          hd(executions).transformed_url == "http://localhost:8089/api/orders" &&
-          hd(executions).method == "POST" &&
-          hd(executions).success == true &&
-          hd(executions).execution_time_ms > 0
+        # assert_eventually only retries on a raised assertion — a bare
+        # boolean returns on the first poll and passes vacuously.
+        assert [execution] = executions
+        assert execution.original_url == "http://localhost:8082/api/orders"
+        assert execution.transformed_url == "http://localhost:8089/api/orders"
+        assert execution.method == "POST"
+        assert execution.success == true
+        # Integer µs from a monotonic-clock delta: a warm single-rule apply can
+        # legitimately truncate to 0, so assert the shape, not the magnitude.
+        assert is_integer(execution.execution_time_us)
+        assert execution.execution_time_us >= 0
       end)
     end
 
@@ -260,6 +267,65 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
 
       assert transformed.url == "https://localhost:8112/translate-sapi/v1/health"
       assert transformed.headers["Host"] == "localhost:8112"
+    end
+  end
+
+  describe "rule execution persistence through TrafficRepo" do
+    # config/test.exs redirects the engine's `:traffic_repo` to the main Repo
+    # so the other tests can read executions back through Ash. That leaves the
+    # production `TrafficRepo.insert_all/2` path untested; this test pins the
+    # real repo for one write and reads it back on TrafficRepo's own sandbox.
+    #
+    # Deliberately NO partition DDL here: partitions created inside Repo's
+    # sandbox transaction are invisible to TrafficRepo's connection (and the
+    # CREATE TABLE … PARTITION OF lock would block the insert until the test
+    # ends), so the row lands in `rule_exec_default` — which is fine, the
+    # point is that the write reaches TrafficRepo at all.
+    @tag :use_traffic_repo
+    test "writes executions via the real TrafficRepo when not redirected" do
+      tenant_id = create_tenant().id
+
+      insert_routing_rule(%{
+        tenant_id: tenant_id,
+        name: "TrafficRepo Write Rule",
+        host_pattern: "localhost:8082",
+        enabled: true,
+        priority: 10,
+        request_transformations: [
+          %{"type" => "rewrite_host", "target_host" => "localhost:8089"}
+        ]
+      })
+
+      previous = Application.fetch_env(:reactive_proxy, :traffic_repo)
+      Application.put_env(:reactive_proxy, :traffic_repo, ReactiveProxy.TrafficRepo)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, repo} -> Application.put_env(:reactive_proxy, :traffic_repo, repo)
+          :error -> Application.delete_env(:reactive_proxy, :traffic_repo)
+        end
+      end)
+
+      request = %{
+        method: "GET",
+        url: "http://localhost:8082/api/orders",
+        headers: %{"Host" => "localhost:8082", "X-Tenant-ID" => tenant_id},
+        path: "/api/orders",
+        request_id: "traffic-repo-req"
+      }
+
+      {:ok, _transformed, applied_rules} = RoutingRuleEngine.apply_rules(request, tenant_id)
+      :ok = RoutingRuleEngine.save_rule_executions(applied_rules, Ecto.UUID.generate(), tenant_id)
+
+      assert_eventually(fn ->
+        %{rows: [[count]]} =
+          ReactiveProxy.TrafficRepo.query!(
+            "SELECT count(*) FROM rule_executions WHERE tenant_id = $1",
+            [Ecto.UUID.dump!(tenant_id)]
+          )
+
+        assert count == 1
+      end)
     end
   end
 end

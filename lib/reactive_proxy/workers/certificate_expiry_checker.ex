@@ -5,6 +5,9 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   Runs daily at 6am UTC. For each tenant, checks:
   - TenantCertificate (active cert) - `valid_until`
   - UpstreamCaCertificate - `valid_until`
+  - UpstreamClientCertificate (active) - `valid_until`
+  - ProxyClientCertificate (active) - `valid_until`
+  - ServerCertificate (reverse-proxy TLS identity) - `not_after`
 
   Then, once per run rather than per tenant, checks the secure-ingress
   `EndpointCertificate` — the proxy's own TLS identity on the forward-proxy
@@ -34,6 +37,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
     CaNotifications,
     EndpointCertificate,
     ProxyClientCertificate,
+    ServerCertificate,
     TenantCertificate,
     UpstreamCaCertificate,
     UpstreamClientCertificate
@@ -89,7 +93,8 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
       find_expiring_tenant_certs(tenant, threshold, actor) ++
         find_expiring_upstream_ca_certs(tenant, threshold, actor) ++
         find_expiring_client_certs(tenant, threshold, actor) ++
-        find_expiring_proxy_client_certs(tenant, threshold, actor)
+        find_expiring_proxy_client_certs(tenant, threshold, actor) ++
+        find_expiring_server_certs(tenant, threshold, actor)
 
     # Create/update notifications for expiring certs
     created =
@@ -338,6 +343,47 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
     end
   end
 
+  # Reverse-proxy server certificates (feature 026) — the TLS identity a
+  # reverse site presents on :8443. No active flag to filter on: a certificate
+  # is "in use" by being referenced from a site, and a lapsed one takes that
+  # site's TLS down outright, so every stored certificate is reported (same
+  # stance as upstream CA certs). The resource names the expiry `not_after`,
+  # so it is mapped to the `valid_until` slot the shared tuple expects.
+  #
+  # Skipped when the reverse proxy is not licensed: the listener is off, the
+  # Reverse Sites tab the link points at is hidden, and the resource's own
+  # `:destroy` policy is gated — so a notification could neither be acted on
+  # nor resolved except by acknowledging it. Any notification created while
+  # the feature was on is retired by the sweep, because the finder now
+  # contributes nothing to `active_refs`.
+  defp find_expiring_server_certs(tenant, threshold, actor) do
+    if ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy) do
+      read_expiring_server_certs(tenant, threshold, actor)
+    else
+      []
+    end
+  end
+
+  defp read_expiring_server_certs(tenant, threshold, actor) do
+    # tenant_id filter is auto-injected by Ash multitenancy via the `tenant:` opt
+    case Ash.read(
+           ServerCertificate
+           |> Ash.Query.filter(expr(not_after <= ^threshold)),
+           actor: actor,
+           tenant: tenant.id
+         ) do
+      {:ok, certs} ->
+        Enum.map(certs, &{:server_cert, &1.id, &1.name, &1.not_after})
+
+      {:error, error} ->
+        Logger.warning(
+          "[CertificateExpiryChecker] Failed to read server certs for #{tenant.id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
   defp upsert_expiry_notification(tenant_id, type, cert_id, name, valid_until, now, actor) do
     days_until = DateTime.diff(valid_until, now, :day)
 
@@ -451,6 +497,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   defp format_cert_type(:upstream_ca_cert), do: "Upstream CA certificate"
   defp format_cert_type(:upstream_client_cert), do: "Upstream client certificate"
   defp format_cert_type(:proxy_client_cert), do: "Access certificate"
+  defp format_cert_type(:server_cert), do: "Server certificate"
   defp format_cert_type(:endpoint_cert), do: "Endpoint certificate"
 
   defp cert_link(tenant_id, :tenant_cert),
@@ -466,6 +513,11 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   # (moved there in the 029 amendment-3 restructure, Reverse-Sites precedent).
   defp cert_link(tenant_id, :proxy_client_cert),
     do: "/tenants/#{tenant_id}?tenants_tab=proxy"
+
+  # Server certificates are a section of the Reverse Sites tab (the separate
+  # `server_certificates` tab was folded in and is deliberately not aliased).
+  defp cert_link(tenant_id, :server_cert),
+    do: "/tenants/#{tenant_id}?tenants_tab=reverse_sites"
 
   # Installation-scoped: no tenant to link into, so this points at the
   # super-admin surface that lists installation notifications.
