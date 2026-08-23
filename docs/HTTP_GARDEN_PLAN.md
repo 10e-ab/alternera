@@ -17,6 +17,12 @@ with the first baseline". `TESTSSL_CONFORMANCE_PLAN.md` is the model.
 
 > Suite id: the plan below calls it `http-garden`; it **shipped as
 > `http-garden-reverse`** once a forward-port sibling was planned. See §12.
+>
+> **Phase 2 is done:** `http-garden-forward` was built and baselined on
+> 2026-08-22 — [HTTP_GARDEN_FORWARD_PLAN.md](HTTP_GARDEN_FORWARD_PLAN.md).
+> ⚠️ The forward mechanics sketched in §4 below (a `rewrite_host` rule)
+> were **proven wrong** while building it; that paragraph carries the
+> correction.
 
 | # | Question | Decision |
 |---|---|---|
@@ -207,11 +213,15 @@ payload classes the reverse ingress refuses (colon-less lines, NUL lines,
 `Content-Length : n`, tab-prefixed first header, `\x85` in a name) are
 forwarded **verbatim** on the forward path while the proxy's own view
 drops or re-reads them — the "proxy believes X, backend sees Y" shape that
-every High-risk transducer trophy has. Mechanics when wanted: a proxy user
-with `auth_methods: [:ip]` bound to the docker gateway address (or
-`TEST_AUTH_MODE` as the system tests do), a `rewrite_host` rule
-`host == "a"` → `127.0.0.1:56062` so the garden's `Host: a` lands on the
-echo, `port: 8888` in `external-services.yml`. Same driver, same corpus,
+every High-risk transducer trophy has. ⚠️ **The mechanics sketched here were wrong, and the
+build says so** ([HTTP_GARDEN_FORWARD_PLAN.md](HTTP_GARDEN_FORWARD_PLAN.md)
+§2–§3): a `rewrite_host` rule makes the forwarder rebuild the request head
+from its parsed view, erasing exactly these five findings, so the echo is
+reached by resolving `a` to loopback instead; and the driver's connection
+arrives as `127.0.0.1` (a real tenant's IP identity), so the identity comes
+from a source-bound relay in the runner's BEAM rather than a proxy user on
+the docker gateway. What survived: `port: <ours>` in
+`external-services.yml`. Same driver, same corpus,
 suite id `http-garden-forward`. Not in v1 because it needs auth fixtures
 the conformance `Fixtures` module does not have yet, and because the
 reverse run will already be a wall of new information.

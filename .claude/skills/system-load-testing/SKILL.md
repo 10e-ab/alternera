@@ -1,6 +1,6 @@
 ---
 name: system-load-testing
-description: "Runbook for ReactiveProxy system tests (system_test/, end-to-end against a live proxy), load tests (load_test/), and protocol-conformance suites (conformance/, h2spec + Autobahn) — how to run them, prerequisites, remote-server env vars, and report locations. Use when running or debugging system, load, or conformance tests."
+description: "Runbook for ReactiveProxy system tests (system_test/, end-to-end against a live proxy), load tests (load_test/), and protocol-conformance suites (conformance/: h2spec, Autobahn, testssl.sh, HTTP Garden) — how to run them, prerequisites, remote-server env vars, and report locations. Use when running or debugging system, load, or conformance tests."
 ---
 
 ## System Testing
@@ -104,6 +104,10 @@ a finding to triage, never a gate.
 | `h2spec` | HTTP/2 + HPACK | reverse TLS `:8443` | `h2spec` on PATH or docker |
 | `autobahn-server` | WebSocket, our server role | reverse plain `:8080` | docker |
 | `autobahn-client` | WebSocket, our upstream-client role | reverse plain `:8080` | docker |
+| `testssl-ingress` | TLS config of the proxy port | secure ingress `:8888` | `testssl.sh` on PATH or docker; **no tenant, no dashboard** |
+| `testssl-reverse` | the same scan + certificate chain | reverse TLS `:8443` | same |
+| `http-garden-reverse` | HTTP/1.1 parsing + forwarding, **differentially** vs haproxy/nginx/pound | reverse plain `:8080` | docker + one-time `./conformance/http_garden_prepare.sh` |
+| `http-garden-forward` | the same corpus through the lenient forward parser, annotated with what the reverse door did | forward proxy `:8888` | same, plus host prerequisites (below) |
 
 ```bash
 # Against the local server (reverse proxy must be enabled: REVERSE_PROXY_ENABLED=true)
@@ -113,7 +117,19 @@ TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh h2spec
 TEST_TENANT_ID=… ./conformance/run_conformance.sh h2spec --cases "http2/6.5 hpack"
 TEST_TENANT_ID=… ./conformance/run_conformance.sh autobahn-server --cases "7.*"
 TEST_TENANT_ID=… ./conformance/run_conformance.sh autobahn-client --exclude-cases "9.*"
+
+# The garden takes group names, ids or globs
+TEST_TENANT_ID=… ./conformance/run_conformance.sh http-garden-reverse --cases "trophy ours/*chunk*"
+TEST_TENANT_ID=… ./conformance/run_conformance.sh http-garden-forward
 ```
+
+**Garden prerequisites.** Both garden suites need `./conformance/http_garden_prepare.sh`
+run once per machine (it builds three reference proxies from source — tens of minutes,
+several GB, never inside a run). `http-garden-forward` additionally needs, on the proxy
+host: `HTTP_GARDEN_SOURCE_IP` (default `127.0.0.3`) bound to a proxy user in
+`TEST_TENANT_ID`, `127.0.0.1 a` in `/etc/hosts`, `a` on the SSRF allowlist, and port 80
+free. Its preflight sends one real request and names whichever is missing, so a
+misconfigured box costs one `407`, not a rate-limit lockout.
 
 A restricted run is only diffed against previous runs of the SAME selection, so
 iterating on one family never reports the rest of the suite as "fixed".
