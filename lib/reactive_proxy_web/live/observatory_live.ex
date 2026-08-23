@@ -78,6 +78,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     "filter_status" => "",
     "filter_payload" => "",
     "filter_protocol" => "",
+    "filter_suite" => "",
     "filter_target" => "",
     "show_direct" => "true"
   }
@@ -119,7 +120,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         send(self(), :load_deferred_state)
       end
 
-      filters = %{"status" => "", "payload" => "", "protocol" => "", "target" => ""}
+      filters = %{
+        "status" => "",
+        "payload" => "",
+        "protocol" => "",
+        "suite" => "",
+        "target" => ""
+      }
+
       conformance_suites = conformance_suites()
 
       {:ok,
@@ -323,6 +331,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         filter_status: filters["status"],
         filter_payload: filters["payload"],
         filter_protocol: filters["protocol"],
+        filter_suite: filters["suite"],
         filter_target: filters["target"],
         show_direct: toggles.show_direct
       })
@@ -395,6 +404,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "status" => validated_param(params["filter_status"], @valid_filter_statuses, ""),
       "payload" => validated_param(params["filter_payload"], @valid_payloads, ""),
       "protocol" => validated_param(params["filter_protocol"], @load_test_protocols, ""),
+      "suite" =>
+        validated_param(params["filter_suite"], ReactiveProxy.Conformance.suite_ids(), ""),
       "target" => target_filter_param(params["filter_target"])
     }
   end
@@ -494,6 +505,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.put("filter_status", new_filters["status"] || "")
       |> Map.put("filter_payload", new_filters["payload"] || "")
       |> Map.put("filter_protocol", new_filters["protocol"] || "")
+      |> Map.put("filter_suite", new_filters["suite"] || "")
       |> Map.put("filter_target", new_filters["target"] || "")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
@@ -505,6 +517,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.delete("filter_status")
       |> Map.delete("filter_payload")
       |> Map.delete("filter_protocol")
+      |> Map.delete("filter_suite")
       |> Map.delete("filter_target")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
@@ -2308,6 +2321,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               [{"All Protocols", ""}] ++
                 Enum.map(@load_test_protocols, fn p -> {p, p} end)
             }
+          />
+          <.reactive_filter_select
+            :if={@active_tab == "conformance"}
+            label="Suite"
+            name="filters[suite]"
+            value={@filters["suite"]}
+            options={[{"All Suites", ""}] ++ Enum.map(@conformance_suites, &{&1.name, &1.id})}
           />
           <.reactive_filter_select
             label="Time Range"
@@ -5788,16 +5808,22 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     |> maybe_filter_status(filters["status"])
     |> maybe_filter_target(filters["target"])
     |> then(fn q ->
-      # Payload and protocol filters are load-test-only concepts.
-      # System tests have nil payload/protocol (and conformance runs carry
-      # the suite id in protocol), so applying these filters on those tabs
-      # would exclude all results.
-      if tab_type in ["system", "conformance"] do
-        q
-      else
-        q
-        |> maybe_filter_payload(filters["payload"])
-        |> maybe_filter_protocol(filters["protocol"])
+      # Payload and protocol filters are load-test-only concepts, and the
+      # suite filter is conformance-only. System tests have nil
+      # payload/protocol; conformance runs carry the suite id in `protocol`
+      # (hence the suite filter's own key — the load protocol names and the
+      # suite ids are different vocabularies over the same column).
+      case tab_type do
+        "conformance" ->
+          maybe_filter_suite(q, filters["suite"])
+
+        "system" ->
+          q
+
+        _ ->
+          q
+          |> maybe_filter_payload(filters["payload"])
+          |> maybe_filter_protocol(filters["protocol"])
       end
     end)
   end
@@ -5856,6 +5882,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp maybe_filter_protocol(query, _protocol), do: query
 
+  defp maybe_filter_suite(query, nil), do: query
+  defp maybe_filter_suite(query, ""), do: query
+
+  defp maybe_filter_suite(query, suite) when is_binary(suite) do
+    if ReactiveProxy.Conformance.valid_suite?(suite) do
+      Ash.Query.filter(query, protocol == ^suite)
+    else
+      query
+    end
+  end
+
+  defp maybe_filter_suite(query, _suite), do: query
+
   defp count_active_filters(filters) do
     Enum.count(filters, fn {_k, v} -> v != "" and not is_nil(v) end)
   end
@@ -5904,7 +5943,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       (active_tab in ["system", "conformance"] or
          filter_matches?(filters["payload"], run.payload)) and
       (active_tab in ["system", "conformance"] or
-         filter_matches?(filters["protocol"], run.protocol))
+         filter_matches?(filters["protocol"], run.protocol)) and
+      (active_tab != "conformance" or filter_matches?(filters["suite"], run.protocol))
   end
 
   # Counts of new/fixed failures from a conformance run's stored diff, or nil.

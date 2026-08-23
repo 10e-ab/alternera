@@ -134,6 +134,78 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     refute has_element?(system_view, "#run-#{run.id}")
   end
 
+  test "the Suite filter narrows the list to one suite and round-trips through the URL",
+       %{conn: conn} do
+    h2spec = create_conformance_run!()
+    testssl = create_conformance_run!(nil, "testssl-reverse")
+
+    {:ok, view, _html} = live(conn, "/observatory?tab=conformance")
+
+    # The filter is conformance-only and offers every registered suite.
+    assert has_element?(view, "select[name='filters[suite]'] option[value='']", "All Suites")
+
+    for suite <- ReactiveProxy.Conformance.suites() do
+      assert has_element?(view, "select[name='filters[suite]'] option[value=#{suite.id}]")
+    end
+
+    assert has_element?(view, "#run-#{h2spec.id}")
+    assert has_element?(view, "#run-#{testssl.id}")
+
+    view
+    |> element("form[phx-change=update_filters]")
+    |> render_change(%{"filters" => %{"suite" => "h2spec"}})
+
+    assert has_element?(view, "#run-#{h2spec.id}")
+    refute has_element?(view, "#run-#{testssl.id}")
+    assert_patched_with_filter_suite(view, "h2spec")
+
+    # A live run of the filtered-out suite must not appear either.
+    other = create_conformance_run!(nil, "testssl-ingress")
+    send(view.pid, {:run_completed, other.id})
+    refute has_element?(view, "#run-#{other.id}")
+
+    # ...while one of the filtered suite does.
+    another = create_conformance_run!(nil, "h2spec")
+    send(view.pid, {:run_completed, another.id})
+    assert has_element?(view, "#run-#{another.id}")
+
+    view
+    |> element("button[phx-click=clear_filters]")
+    |> render_click()
+
+    assert has_element?(view, "#run-#{testssl.id}")
+  end
+
+  test "a suite filter in the URL is applied on mount, and a bogus one is ignored", %{conn: conn} do
+    h2spec = create_conformance_run!()
+    testssl = create_conformance_run!(nil, "testssl-reverse")
+
+    {:ok, view, _html} = live(conn, "/observatory?tab=conformance&filter_suite=testssl-reverse")
+
+    assert has_element?(view, "#run-#{testssl.id}")
+    refute has_element?(view, "#run-#{h2spec.id}")
+
+    assert has_element?(
+             view,
+             "select[name='filters[suite]'] option[value=testssl-reverse][selected]"
+           )
+
+    # An unknown suite id is dropped rather than filtering everything out.
+    {:ok, bogus_view, _html} = live(conn, "/observatory?tab=conformance&filter_suite=nope")
+
+    assert has_element?(bogus_view, "#run-#{testssl.id}")
+    assert has_element?(bogus_view, "#run-#{h2spec.id}")
+  end
+
+  test "the Suite filter is not offered on the load or system tabs", %{conn: conn} do
+    {:ok, load_view, _html} = live(conn, "/observatory?tab=load")
+    refute has_element?(load_view, "select[name='filters[suite]']")
+    assert has_element?(load_view, "select[name='filters[protocol]']")
+
+    {:ok, system_view, _html} = live(conn, "/observatory?tab=system")
+    refute has_element?(system_view, "select[name='filters[suite]']")
+  end
+
   test "expanding a run shows the section-grouped case table and the diff block", %{conn: conn} do
     run = create_conformance_run!()
 
@@ -326,7 +398,7 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     |> Phoenix.Flash.get(:error)
   end
 
-  defp create_conformance_run!(diff \\ default_diff()) do
+  defp create_conformance_run!(diff \\ default_diff(), suite \\ "h2spec") do
     actor = ReactiveProxy.SystemActor.new()
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
@@ -334,9 +406,9 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
       TestRun.create!(
         %{
           type: :conformance,
-          protocol: "h2spec",
+          protocol: suite,
           trigger: :manual,
-          config: %{"suite" => "h2spec"}
+          config: %{"suite" => suite}
         },
         actor: actor
       )
@@ -353,10 +425,14 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
         failed_count: 45,
         skipped_count: 1,
         failure_summary: "45 failing case(s) (+1 new, −2 fixed)",
-        config: %{"suite" => "h2spec", "diff" => diff}
+        config: %{"suite" => suite, "diff" => diff}
       },
       actor: actor
     )
+  end
+
+  defp assert_patched_with_filter_suite(view, suite) do
+    assert_patch(view) =~ "filter_suite=#{suite}"
   end
 
   defp default_diff do
