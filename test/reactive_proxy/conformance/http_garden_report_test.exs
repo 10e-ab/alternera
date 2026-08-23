@@ -628,4 +628,136 @@ defmodule ReactiveProxy.Conformance.HttpGardenReportTest do
                %{"total" => 2, "failed" => 1}
     end
   end
+
+  describe "annotate_with_reverse/3" do
+    defp kase(id, status, tags) do
+      %{
+        id: id,
+        section: "trophy",
+        title: id,
+        status: status,
+        detail: Enum.map_join(tags, "", &"[#{&1}] ") <> "detail",
+        duration_ms: nil,
+        tags: tags
+      }
+    end
+
+    defp reverse(cases, extra \\ %{}) do
+      Map.merge(
+        %{
+          "suite" => "http-garden-reverse",
+          "status" => "completed",
+          "started_at" => "2026-08-22T19:19:35Z",
+          "selection" => %{"cases" => [], "exclude" => []},
+          "cases" => cases
+        },
+        extra
+      )
+    end
+
+    test "a case red here and green there is tagged, and the detail names the other door" do
+      {[kase], info} =
+        Report.annotate_with_reverse(
+          [kase("trophy/14-colon-less-line", :fail, ["alone-lenient"])],
+          reverse([
+            %{"id" => "trophy/14-colon-less-line", "status" => "fail", "tags" => ["alone-strict"]}
+          ]),
+          "/reports/r.json"
+        )
+
+      assert kase.tags == ["differs-from-reverse", "alone-lenient"]
+      assert kase.status == :fail
+
+      assert kase.detail =~
+               "[differs-from-reverse] [alone-lenient] detail | reverse listener: fail [alone-strict]"
+
+      assert info["differing"] == ["trophy/14-colon-less-line"]
+      assert info["compared"] == 1
+      assert info["report"] == "/reports/r.json"
+      assert info["started_at"] == "2026-08-22T19:19:35Z"
+    end
+
+    test "a pass that was a fail on the other door is tagged too" do
+      {[kase], info} =
+        Report.annotate_with_reverse(
+          [kase("trophy/16-bare-lf-head", :pass, [])],
+          reverse([
+            %{"id" => "trophy/16-bare-lf-head", "status" => "fail", "tags" => ["alone-strict"]}
+          ])
+        )
+
+      assert "differs-from-reverse" in kase.tags
+      assert kase.status == :pass
+      assert info["differing"] == ["trophy/16-bare-lf-head"]
+    end
+
+    test "the same verdict with the same leading tag is left alone" do
+      {[kase], info} =
+        Report.annotate_with_reverse(
+          [kase("trophy/03-cr-in-chunk-ext", :fail, ["alone-lenient"])],
+          reverse([
+            %{
+              "id" => "trophy/03-cr-in-chunk-ext",
+              "status" => "fail",
+              "tags" => ["alone-lenient"]
+            }
+          ])
+        )
+
+      assert kase.tags == ["alone-lenient"]
+      refute kase.detail =~ "differs"
+      assert info["differing"] == []
+    end
+
+    test "tags on passes are not compared: [tied] vs plain pass is the same verdict" do
+      {[kase], _info} =
+        Report.annotate_with_reverse(
+          [kase("probe/persistence", :pass, [])],
+          reverse([%{"id" => "probe/persistence", "status" => "pass", "tags" => ["tied"]}])
+        )
+
+      refute "differs-from-reverse" in kase.tags
+    end
+
+    test "older reports without per-case tags are read from the detail prefix" do
+      {[kase], _info} =
+        Report.annotate_with_reverse(
+          [kase("ours/obs-fold", :fail, ["unparseable"])],
+          reverse([
+            %{"id" => "ours/obs-fold", "status" => "fail", "detail" => "[alone] everyone else…"}
+          ])
+        )
+
+      assert "differs-from-reverse" in kase.tags
+      assert kase.detail =~ "reverse listener: fail [alone]"
+    end
+
+    test "cases the reverse run did not execute are not compared" do
+      {[kase], info} =
+        Report.annotate_with_reverse(
+          [kase("ours/new-case", :fail, ["alone"])],
+          reverse([%{"id" => "trophy/01", "status" => "pass"}])
+        )
+
+      refute "differs-from-reverse" in kase.tags
+      assert info["compared"] == 0
+      assert info["cases"] == 1
+    end
+
+    test "counts are untouched by the annotation" do
+      cases = [
+        kase("a/1", :fail, ["alone-lenient"]),
+        kase("a/2", :pass, [])
+      ]
+
+      {annotated, _} =
+        Report.annotate_with_reverse(
+          cases,
+          reverse([%{"id" => "a/1", "status" => "pass"}, %{"id" => "a/2", "status" => "fail"}])
+        )
+
+      assert Report.summary(annotated) == Report.summary(cases)
+      assert Report.observations(%{"cases" => []}, annotated)["tags"]["differs-from-reverse"] == 2
+    end
+  end
 end

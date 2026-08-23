@@ -26,6 +26,7 @@ Background research on which suites exist and why these were picked:
 | `testssl-ingress` | TLS configuration: protocols, ciphers, key exchange, certificate, known vulnerabilities | the **secure ingress on the proxy port** (`:8888`) | `testssl.sh` on PATH (baked into the release runner bundle) or `docker run ghcr.io/testssl/testssl.sh:3.2` |
 | `testssl-reverse` | the same scan, plus HTTP response headers and whether the listener serves its certificate **chain** | the **TLS reverse listener** (`:8443`) | same |
 | `http-garden-reverse` | HTTP/1.1 request parsing and forwarding, **differentially** against haproxy, nginx and pound: what did each proxy *emit* for the same bytes? | the **plain reverse listener** (`:8080`) | `docker` + a one-time `./conformance/http_garden_prepare.sh` |
+| `http-garden-forward` | the same corpus through the **forward proxy port**, which runs only the lenient head parser; every case is annotated with what the reverse listener did (`[differs-from-reverse]`) | the **forward proxy** (`:8888`), reached through a source-bound relay so the run is attributed to the test tenant | same, plus host prerequisites (below) |
 
 Planned: h1spec.
 
@@ -320,6 +321,27 @@ Its case patterns are group names, ids or globs rather than spec sections:
 TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden-reverse --cases "trophy ours/*chunk*"
 ```
 
+The forward suite needs, on the proxy host, in addition to the garden images:
+the relay's source address bound to a proxy user in `TEST_TENANT_ID`
+(`mix run system_test/setup_tenants.exs` binds `127.0.0.3` to the System
+Test tenant; macOS also needs `sudo ifconfig lo0 alias 127.0.0.3 up`),
+`127.0.0.1 a` in `/etc/hosts`, `a` on the SSRF allowlist
+(`ssrf_connect_allowlist` in `config/dev.exs`, or `SSRF_CONNECT_ALLOWLIST`
+when starting the server), and port 80 free (the garden echo is published
+there, because the corpus says `Host: a` with no port). The suite sends one
+real request through the relay before starting any reference container and
+names whichever prerequisite is missing — a `407` here costs one
+`AuthRateLimiter` failure, not fifty-three.
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden-forward
+```
+
+Why no `rewrite_host` rule to reach the echo: a transforming rule makes the
+forwarder rebuild the request head from its parsed view, which erases exactly
+the lenient-parse findings this door exists to measure
+([HTTP_GARDEN_FORWARD_PLAN.md](HTTP_GARDEN_FORWARD_PLAN.md) §3).
+
 If a reference will not build on your platform, drop it — the verdict works
 with two:
 
@@ -358,6 +380,9 @@ Environment (same contract as the system-test runner):
 | `TESTSSL` | — | explicit `testssl.sh` path (else PATH, else docker) |
 | `TESTSSL_IMAGE` | pinned `ghcr.io/testssl/testssl.sh:3.2` | override when the pinned tag is withdrawn |
 | `TESTSSL_TIMEOUT_MS` | 20 min | hard cap; the container is killed, and the partial report is still read |
+| `HTTP_GARDEN_RELAY_PORT` | `18888` | `http-garden-forward`: port the driver container reaches the relay on |
+| `HTTP_GARDEN_RELAY_BIND` | `127.0.0.1` (macOS) / `0.0.0.0` (Linux) | relay bind address; Linux containers arrive on the docker bridge |
+| `HTTP_GARDEN_SOURCE_IP` | `127.0.0.3` | address the relay dials the proxy from — must be IP-bound to a proxy user in `TEST_TENANT_ID` |
 
 Artifacts land in `conformance/reports/conformance_<suite>_<ts>.*`: the
 JSON report the Observatory worker consumes, the raw console log, and for
@@ -712,7 +737,10 @@ The `Connection` header below is the worked example.
 ## http-garden-reverse baseline (2026-08-22)
 
 53 cases, **42 passed / 11 failed / 0 skipped**. Stable: two consecutive
-runs produced not just the same counts but the **identical failing set**.
+runs produced not just the same counts but the **identical failing set** —
+and a fourth full run the same evening, after the runner was refactored to
+carry both listeners (`http-garden-forward`), reproduced it again under the
+new suite id.
 Garden pinned at `b417e806`; references haproxy, nginx_proxy and pound, all
 built from source on aarch64.
 
@@ -808,6 +836,93 @@ without writing rows.
 Fixtures unwind cleanly even when the run fails early: a failed first
 attempt (a malformed `external-services.yml`) still deleted its site,
 removed its containers and restored `reverse_proxy_enabled`.
+
+## Reading an http-garden-forward run
+
+Everything above applies. Two additions:
+
+* **`[differs-from-reverse]`** on a case means its verdict differs from the
+  newest full `http-garden-reverse` report in the same reports directory
+  (status, or the leading tag of a failure); the detail ends with what the
+  other door did (`| reverse listener: pass`). Passes get the tag too — a
+  case red on the reverse door and green here is just as interesting.
+  `observations.reverse_baseline` names the report compared against
+  (`missing: true` when there is none); the annotation never changes a
+  verdict or a count.
+* **`target.via`** records the relay: the driver reached
+  `host.docker.internal:18888`, the proxy saw the connection from
+  `HTTP_GARDEN_SOURCE_IP`.
+
+## http-garden-forward baseline (2026-08-22)
+
+53 cases, **38 passed / 15 failed / 0 skipped**, ~8 min, zero
+canary failures. Stable: two consecutive full runs produced the identical
+failing set, and the second carried exactly the four `[differs-from-reverse]`
+tags below. Same garden pin and references as the reverse baseline.
+Run from this tree against the dev server on `:8888`, attributed to the
+System Test tenant via `127.0.0.3`.
+
+**The 11 reverse reds are all red here too** — F1–F5 and N1 live in the
+forwarder or in `Http1Head`, which both doors share. **Four cases are red
+only on this door**, and they are the reason the suite exists:
+
+| case | tag | what the forward door does | reverse door |
+|---|---|---|---|
+| `trophy/14-colon-less-line` | `unparseable` | forwards `Te\nst: test` verbatim — a bare LF inside a field name, which no parser reads as a request stream; every reference 400s | `400` |
+| `trophy/20-nul-header-line` | `unparseable` | forwards a NUL-bearing field line verbatim; every reference 400s | `400` |
+| `trophy/06-high-byte-header-name` | `invalid` | forwards `Header\x85: value` verbatim; every reference 400s | `400` |
+| `ours/space-before-colon` | `alone` (**silent**) | reads `Content-Length : 34` as a 34-byte body, then **waits for bytes the client never sends** — nothing comes back inside the garden's window; haproxy and nginx 400, pound forwards | `400` |
+
+The first three are the "accept leniently, forward verbatim" shape from
+F1–F4, one layer up: a field line our parser *drops* from its own view is
+still on the wire for the next hop to interpret. `ours/space-before-colon`
+is the same primitive in the other direction — we believe a body is coming
+that the client and every strict hop agree does not exist — and on a keep-
+alive connection that is where a desync starts. Written up as
+[F7](CONFORMANCE_FINDINGS.md#f7).
+
+**Predictions that missed, and why** (from
+[HTTP_GARDEN_FORWARD_PLAN.md](HTTP_GARDEN_FORWARD_PLAN.md) §6):
+
+* `ours/tab-first-header` was predicted red and is **green on both
+  doors**: its payload has no `Host` at all (`\tContent-Length: 1` is the
+  first line), so the forward path answers `400` for the missing target —
+  alongside haproxy and nginx. The tab-prefix leniency the case was written
+  for is real (measured by hand with a `\tHost: a` line: forwarded verbatim,
+  `Content-Length` honoured) but this corpus case cannot show it.
+* `ours/absolute-form-foreign` was predicted `alone-strict` and is a
+  **tied pass**: we `502` (`elsewhere.example` does not resolve; the SSRF
+  guard logs `dns_resolution_failed`), haproxy `400`s, nginx and pound
+  forward. Routing by the request-target's authority is the correct forward-
+  proxy behaviour (RFC 9112 §3.2.2).
+
+**Quirks.** The forward door adds nothing (`added=[]`: no `X-Forwarded-*`,
+which is reverse-only code), removes nothing the probe can see, and does not
+trash `Host`. `Connection` is still forwarded — and on a forward proxy that
+is the RFC 9110 §7.6.1 MUST, so F6 has its louder case here.
+
+### The finding the matrix cannot show, forward edition
+
+Recording. The reverse door refuses `trophy/06` before anything is
+recorded; the forward door forwards it and then **records** it, and the
+`\x85` in the header name is not UTF-8. Postgrex raises
+`DBConnection.EncodeError` on the bulk insert, `RecordingRetry.classify/1`
+has no clause for it and answers `:retriable`, and `ExchangeBuffer` has been
+retrying that batch once a second ever since — 500+ warnings in
+`logs/debug.log` by the time the run finished, and the rows sharing the
+batch never land. One request with one high byte. Written up — and fixed
+the same day, with retry now bounded for every recording buffer — as
+[F8](CONFORMANCE_FINDINGS.md#f8).
+
+### Blast radius, measured
+
+One full run plus one aborted by its own preflight (a real echo-readiness
+race, fixed: the runner now waits for the echo to *answer*, not for the
+published port to accept). `logs/error.log` in the window holds the expected
+SSRF warning for `elsewhere.example` and nothing else attributable to the
+suite; no `407`s, no rate-limit blocks, zero poisoned canaries. Fixtures:
+the only tenant write is the protocol list; the relay and echo container are
+removed on every exit path, including the preflight refusal.
 
 ### Known wart
 

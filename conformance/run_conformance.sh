@@ -27,6 +27,14 @@
 #                     Needs docker AND a one-time
 #                     ./conformance/http_garden_prepare.sh. Case patterns are
 #                     groups, ids or globs ("trophy", "ours/*chunk*").
+#   http-garden-forward   The same corpus through the FORWARD proxy port
+#                     (PROXY_HOST:PROXY_PORT), each case annotated with what
+#                     the reverse listener did. Needs the garden prerequisites
+#                     above PLUS, on the proxy host: `127.0.0.1 a` in
+#                     /etc/hosts, `a` on the SSRF allowlist, port 80 free, and
+#                     HTTP_GARDEN_SOURCE_IP (default 127.0.0.3) bound to a
+#                     proxy user in TEST_TENANT_ID. The preflight names
+#                     whichever is missing.
 #
 # --sections is kept as an alias for --cases (h2spec's word for the same thing).
 #
@@ -49,6 +57,8 @@
 #   HTTP_GARDEN_DIR / HTTP_GARDEN_REFS / HTTP_GARDEN_ECHO_PORT /
 #   HTTP_GARDEN_IMAGE / HTTP_GARDEN_TIMEOUT_MS / HTTP_GARDEN_SKIP_QUIRKS
 #                                    see conformance/suites/http-garden-reverse.exs
+#   HTTP_GARDEN_RELAY_PORT / HTTP_GARDEN_RELAY_BIND / HTTP_GARDEN_SOURCE_IP
+#                                    see conformance/suites/http-garden-forward.exs
 #
 # Output: streams the suite's progress, writes
 # conformance/reports/conformance_<suite>_<ts>.{json,xml,log}, and ends with
@@ -105,7 +115,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [ -z "$SUITE" ]; then
-  echo "ERROR: no suite given (try: h2spec, autobahn-server, autobahn-client, testssl-ingress, testssl-reverse, http-garden-reverse)"
+  echo "ERROR: no suite given (try: h2spec, autobahn-server, autobahn-client, testssl-ingress, testssl-reverse, http-garden-reverse, http-garden-forward)"
   finish 2
 fi
 
@@ -142,6 +152,9 @@ case "$SUITE" in
     NEED_PROXY=0
     echo "Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}  Reverse HTTP: 127.0.0.1:${REVERSE_HTTP_PORT}"
     ;;
+  http-garden-forward)
+    echo "Proxy: ${PROXY_HOST}:${PROXY_PORT} (relayed from ${HTTP_GARDEN_SOURCE_IP:-127.0.0.3})  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}"
+    ;;
   testssl-ingress)
     NEED_DASHBOARD=0
     echo "Target: TLS on the proxy port ${PROXY_HOST}:${PROXY_PORT} (no fixtures, no dashboard)"
@@ -176,6 +189,7 @@ fi
 # git binary — the lock check would shell out to git for git-sourced deps.
 MIX_ENV="${MIX_ENV:-dev}" \
 CONFORMANCE_REPORTS_DIR="$REPORTS_DIR" \
+PROXY_HOST="$PROXY_HOST" \
 PROXY_PORT="$PROXY_PORT" \
 CONFORMANCE_REVERSE_TLS_PORT="$REVERSE_TLS_PORT" \
 CONFORMANCE_REVERSE_HTTP_PORT="$REVERSE_HTTP_PORT" \

@@ -1,12 +1,13 @@
 # Open proxy findings from conformance testing
 
-Date: 2026-08-22. **Nothing here is fixed.** These are defects and
-decisions the conformance suites surfaced, written down so they can be
+Date: 2026-08-22. **Nothing here is fixed except F8.** These are defects
+and decisions the conformance suites surfaced, written down so they can be
 worked on independently of the suites that found them.
 
-Everything in §1 was measured on 2026-08-22 by the `http-garden-reverse`
+F1–F6 and N1 were measured on 2026-08-22 by the `http-garden-reverse`
 differential suite against the plain reverse listener, across three runs
-with an identical failing set. Each finding names the case(s) that prove
+with an identical failing set; F7, F8 and N2 by `http-garden-forward`
+against the forward proxy port the same day (all of F1–F6 reproduce there). Each finding names the case(s) that prove
 it, so a fix can be verified by re-running just those.
 
 Facts marked **(inferred)** are reasoning from the code, not measurements —
@@ -20,6 +21,10 @@ they are the parts to check first, not to trust.
 
 ```bash
 TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh http-garden-reverse --cases "ours/*chunk* trophy/03-cr-in-chunk-ext"
+```
+
+```bash
+TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh http-garden-forward --cases "trophy/14* trophy/20* trophy/06* ours/space-before-colon"
 ```
 
 The case detail in the report carries the raw bytes every proxy emitted,
@@ -36,7 +41,10 @@ which is the actual evidence. Reading guide and full baseline:
 | [F4](#f4) | obs-fold continuation lines forwarded verbatim | 1 | Low–Medium |
 | [F5](#f5) | Unknown HTTP minor version forwarded verbatim | 1 | Low |
 | [F6](#f6) | `Connection` (and `Keep-Alive`) forwarded to the upstream | 0 — quirks only | Medium (spec) |
+| [F7](#f7) | **Forward door:** field lines with no colon, a NUL, a high byte, or whitespace before the colon are accepted and forwarded verbatim; `Name : n` is read as `Name` and a missing body is waited for | 4 | **High** |
+| [F8](#f8) | **Recording:** a non-UTF-8 header name made a whole insert batch retry forever — **FIXED 2026-08-22** | 1 | was High (operational) |
 | [N1](#n1) | We refuse bare-LF request heads that every reference accepts | 1 | Not a bug |
+| [N2](#n2) | The forward door routes absolute-form by its authority and ignores `Host` | 1 | Not a bug |
 
 **On severity.** None of these is an exploit on its own. Each is a *desync
 primitive*: it only matters when the next hop reads the same bytes
@@ -322,6 +330,107 @@ what the monitor should show before changing what the wire carries.
 
 ---
 
+## F7 — The forward door forwards malformed field lines verbatim {#f7}
+
+**Cases:** `trophy/14-colon-less-line`, `trophy/20-nul-header-line`,
+`trophy/06-high-byte-header-name`, `ours/space-before-colon` — all green on
+`http-garden-reverse` (refused `400` by `ReverseProxy.Ingress`), all red on
+`http-garden-forward`. Every reference answers `400` to the first three;
+pound forwards the fourth.
+
+**What happens.** The forward port has no strict parser in front of the
+forwarder. The front-door peek (`HttpProxyServer.peek_request_headers/1`)
+and `Http1Head.parse_header_lines/1` are deliberately lenient — a line
+without a colon is *dropped* from the parsed view, not fatal — and the
+forwarder then sends the original `headers_block` bytes upstream
+(`H1PoolForwarder`, the verbatim send path). So:
+
+* `Te\nst: test` (a bare LF inside a field name), `a:b\0` (NUL), and
+  `Header\x85: v` go upstream exactly as received. Our parsed view does not
+  contain them; the next hop's does, or it rejects the request, or it
+  reads them some third way.
+* `Content-Length : 34` is parsed as `Content-Length` (whitespace before
+  the colon is not rejected), so the proxy believes a 34-byte body follows.
+  The corpus case sends none. The proxy **waits**, and the garden's window
+  expires with nothing emitted (`silent`). RFC 9112 §5.1: a server MUST
+  reject such a message or replace the whitespace-containing name.
+
+**Why it matters.** F1–F4 are "we accept, then forward verbatim" in the
+body framing; this is the same shape in the head, and the head is where
+the *next* framing decision is made. A client that can put a field line on
+the wire that we drop and the origin honours has a header-injection
+primitive; `Content-Length : n` in particular is read as a length by us and
+as a junk line by a strict hop, which is a request-boundary disagreement.
+
+**Where.** `lib/reactive_proxy/proxy/streaming/http1_head.ex`
+(`parse_header_lines/1`, `header_lines/1`) and the front-door
+`parse_peeked_head/1`. The strict grammar already exists in
+`ReverseProxy.Ingress` (via `:erlang.decode_packet`); the forward door
+needs the same refusal for field lines that are not `token ":" OWS value`,
+and the forwarder must never emit a line it dropped from its parsed view.
+
+**Verify with:** the four cases above on `http-garden-forward` go
+`alone-strict`/pass; the reverse suite must not move.
+
+## F8 — A non-UTF-8 header name stalled an ExchangeBuffer batch forever {#f8}
+
+**FIXED 2026-08-22, the same day** (uncommitted with the forward suite).
+Kept here because the forward suite is what found it, and because the
+second half of the fix is a policy change worth knowing about:
+
+1. `RecordingRetry.classify/1` now classifies the client-side encode
+   errors — `Jason.EncodeError` (the jsonb extension runs the JSON encoder
+   in the client; this is the exception the `\x85` header actually raised)
+   and `DBConnection.EncodeError` — as `:poison`, so the existing row-by-row
+   salvage runs: batchmates land, the bad row is quarantined loudly.
+   Verified live: `Bulk insert of 89 records rejected … salvaging
+   row-by-row` → one `QUARANTINED poison row`, 88 recorded, no loop.
+2. **Retry is now bounded for every recording buffer.** A row that keeps
+   failing with a "transient" error for longer than
+   `config :reactive_proxy, :recording_retry, max_age_ms:` (default 10
+   minutes) is quarantined on its next failure, under its own log line and
+   telemetry (`:bulk_insert_retry_exhausted`, `:retry_exhausted_quarantined`).
+   This is the backstop for the next exception the classifier does not
+   know. A database that is merely down keeps its rows: salvage re-inserts
+   each row, and only rows that STILL fail after the window are dropped —
+   loudly, never silently. Before this, "never drop" meant "retry forever",
+   and one request with one high byte could pin a batch until restart.
+
+**What happened.** `trophy/06-high-byte-header-name` on
+`http-garden-forward` (the reverse door never records it: it refuses
+first). **Not a garden verdict** — seen in the proxy's own log during the
+run.
+
+**What happens.** The exchange is recorded with the raw header name
+`"header\x85"`. Postgrex cannot encode that binary as `text` and raises
+`DBConnection.EncodeError` ("invalid byte 0x85 in …") on the bulk insert.
+`RecordingRetry.classify/1` has clauses for `DBConnection.ConnectionError`
+and for `Postgrex.Error` (server errors, by SQLSTATE class) and defaults
+everything else to `:retriable` — so `ExchangeBuffer.apply_flush_result/4`
+logs "hit a transient error, keeping for retry" and tries again on the
+next pass, one second later, forever. Measured: 544 warnings in
+`logs/debug.log` within ten minutes, and every row that shares the
+poisoned chunk (up to the batch size) stays in ETS with it.
+
+**Why it matters.** One request with one high byte in a header name —
+client-reachable on the forward port — wedges a slice of the recording
+buffer and emits a warning per second until the node restarts. The
+salvage path that exists for `:poison` (row-by-row insert, quarantine the
+bad row, land the rest) is exactly what should run here; it is skipped
+because the exception is client-side and has no `pg_code`.
+
+**Where.** `lib/reactive_proxy/proxy/recording_retry.ex` (`classify/1`,
+`salvage_row_by_row/5` with `exhausted?`, `max_age_ms/0`) and the
+`:retriable` branch of each buffer (`ExchangeBuffer`,
+`WebSocketMessageBuffer`, `WebSocketSessionBuffer`, `TestExecutionBuffer`).
+Still open, separately: whether header names should be sanitised (or stored
+as bytea) before they reach a `jsonb`/`text` column at all — today the
+exchange with the `\x85` header is simply not recorded.
+
+**Verify with:** run `trophy/06` on the forward suite and watch
+`logs/debug.log` — one "rejected … salvaging row-by-row" line and one
+"QUARANTINED" line, then silence. Unit: `test/reactive_proxy/proxy/recording_retry_test.exs`.
+
 ## N1 — We refuse bare-LF request heads; every reference accepts them {#n1}
 
 **Case:** `trophy/16-bare-lf-head` (`alone-strict`).
@@ -343,6 +452,16 @@ other proxies serve get a `400` from us — and because the tag
 `[alone-lenient]`. Recorded, not to be fixed unless someone reports it.
 
 ---
+
+## N2 — The forward door routes absolute-form by its authority {#n2}
+
+**Case:** `ours/absolute-form-foreign` (`GET http://elsewhere.example/x` +
+`Host: a`) — a tied pass on `http-garden-forward`. We dial
+`elsewhere.example:80` (and `502` because it does not resolve), haproxy
+`400`s, nginx and pound forward to `a`. RFC 9112 §3.2.2: a proxy MUST use
+the request-target's authority and ignore `Host`. Ours is the correct
+behaviour; recorded so the difference from the reverse door is not
+mistaken for one.
 
 ## Still open from the other suites
 
@@ -367,15 +486,15 @@ to start. Details in [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) and
 
 So the absence of findings below is not evidence of their absence:
 
-* **The forward proxy on `:8888`.** Every finding above was measured on the
-  reverse listener. F1, F2, F3 and F5 are in shared code and apply there
-  too, but the forward path is additionally exposed: the strict
-  `ReverseProxy.Ingress` parser does not run, so the lenient
-  `H1PoolForwarder`/`Http1Head` grammar is the only one. Payloads that are
-  refused at the reverse ingress today — colon-less field lines, `Header : v`,
-  tab-prefixed first headers, `\x85` in a name — are forwarded verbatim on
-  `:8888`. A `http-garden-forward` suite is planned
-  ([HTTP_GARDEN_PLAN.md](HTTP_GARDEN_PLAN.md) §4 and §10).
+* **The forward proxy's TLS leg and CONNECT-MITM inner requests.**
+  `http-garden-forward` measures the plain forward port only; the secure
+  ingress reaches the same forwarder but the identity there is a
+  certificate, not an IP, so the relay would have to carry TLS
+  ([HTTP_GARDEN_FORWARD_PLAN.md](HTTP_GARDEN_FORWARD_PLAN.md) §11).
+* **Tab-prefixed first header lines** on the forward door. Measured by hand
+  (`\tHost: a` is accepted as a header and the request is forwarded
+  verbatim) but the corpus case `ours/tab-first-header` has no `Host` and
+  is refused for that reason on both doors, so the suite cannot see it.
 * **The H1→H2 bridge.** The garden's echo speaks H1, so nothing above
   exercises HPACK translation. h2spec owns that surface.
 * **Responses.** The suite only compares emitted *requests*. See the F1

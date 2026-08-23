@@ -31,10 +31,13 @@ defmodule ReactiveProxy.Conformance do
     * `ReactiveProxy.Conformance.TestsslRunner` — both TLS targets (the
       secure ingress and the reverse listener), with
       `ReactiveProxy.Conformance.TestsslReport` as the pure parser.
-    * `ReactiveProxy.Conformance.HttpGardenRunner` — the HTTP Garden
-      differential suite, with `ReactiveProxy.Conformance.HttpGardenCorpus`
+    * `ReactiveProxy.Conformance.HttpGardenRunner` — both HTTP Garden
+      differential suites (the reverse listener and the forward port, behind
+      `:listener`), with `ReactiveProxy.Conformance.HttpGardenCorpus`
       (the payloads) and `ReactiveProxy.Conformance.HttpGardenReport` (the
-      verdict) as its pure halves.
+      verdict) as its pure halves, and
+      `ReactiveProxy.Conformance.LoopbackRelay` giving the forward run its
+      source address.
     * `ReactiveProxy.Conformance.Fixtures` — the JSON:API fixture
       scaffolding (tenant flags, certificate, reverse site) both runners
       share.
@@ -130,6 +133,20 @@ defmodule ReactiveProxy.Conformance do
       # Every reference transducer is a from-source docker build, so this
       # suite needs docker AND a one-time `conformance/http_garden_prepare.sh`;
       # the runner checks for the images and says so when they are missing.
+      requires: [:docker]
+    },
+    %{
+      id: "http-garden-forward",
+      name: "HTTP Garden (forward proxy)",
+      description:
+        "The same differential HTTP/1.1 corpus through the forward proxy port, which runs " <>
+          "only the lenient head parser; each case is annotated with what the reverse " <>
+          "listener did",
+      script: "conformance/suites/http-garden-forward.exs",
+      target: "forward proxy port, vs reference transducers",
+      # Docker as above, plus host prerequisites the runner's preflight
+      # verifies with a real request: an IP-bound proxy user for the relay's
+      # source address, `a` resolving to loopback, `a` on the SSRF allowlist.
       requires: [:docker]
     }
   ]

@@ -155,6 +155,89 @@ defmodule ReactiveProxy.Conformance.HttpGardenReport do
     }
   end
 
+  @doc """
+  Tags every case whose verdict differs from the reverse listener's.
+
+  `reverse` is a completed `http-garden-reverse` report (the JSON the
+  runner writes). A case differs when its status differs, or when both
+  are failures with a different leading tag — `alone-lenient` on one door
+  and `alone-strict` on the other is the most interesting row the two
+  suites can produce. Tags on PASSES are not compared (`tied` and
+  `lenient` describe the references' clustering, not us).
+
+  Returns `{cases, info}`; `info` is the `observations.reverse_baseline`
+  map. Verdicts never change — the annotation is a tag plus a detail
+  suffix naming what the other door did.
+  """
+  @spec annotate_with_reverse([case_result()], map(), Path.t() | nil) :: {[case_result()], map()}
+  def annotate_with_reverse(cases, %{"cases" => reverse_cases} = reverse, report_path \\ nil)
+      when is_list(reverse_cases) do
+    index = Map.new(reverse_cases, &{Map.get(&1, "id"), &1})
+
+    {annotated, differing} =
+      Enum.map_reduce(cases, [], fn kase, acc ->
+        case Map.fetch(index, kase.id) do
+          {:ok, other} ->
+            if differs?(kase, other) do
+              {mark_differs(kase, other), [kase.id | acc]}
+            else
+              {kase, acc}
+            end
+
+          :error ->
+            {kase, acc}
+        end
+      end)
+
+    info = %{
+      "report" => report_path,
+      "started_at" => Map.get(reverse, "started_at"),
+      "selection" => Map.get(reverse, "selection"),
+      "cases" => length(reverse_cases),
+      "compared" => Enum.count(cases, &Map.has_key?(index, &1.id)),
+      "differing" => Enum.reverse(differing)
+    }
+
+    {annotated, info}
+  end
+
+  defp differs?(kase, other) do
+    other_status = Map.get(other, "status")
+
+    cond do
+      Atom.to_string(kase.status) != other_status -> true
+      kase.status == :fail -> List.first(kase.tags) != leading_tag(other)
+      true -> false
+    end
+  end
+
+  defp mark_differs(kase, other) do
+    summary =
+      case leading_tag(other) do
+        nil -> Map.get(other, "status")
+        tag -> "#{Map.get(other, "status")} [#{tag}]"
+      end
+
+    %{
+      kase
+      | tags: ["differs-from-reverse" | kase.tags],
+        detail: "[differs-from-reverse] #{kase.detail || ""} | reverse listener: #{summary}"
+    }
+  end
+
+  # Reports written before `tags` was carried per case only have the
+  # `[tag] …` prefix in `detail`.
+  defp leading_tag(%{"tags" => [tag | _]}) when is_binary(tag), do: tag
+
+  defp leading_tag(%{"detail" => detail}) when is_binary(detail) do
+    case Regex.run(~r/^\[([a-z-]+)\]/, detail) do
+      [_, tag] -> tag
+      nil -> nil
+    end
+  end
+
+  defp leading_tag(_other), do: nil
+
   # How often the references disagreed with EACH OTHER. A high number means
   # "we agree with haproxy" is a weak green on those cases, and the reader
   # should look at the raw bytes rather than the verdict.

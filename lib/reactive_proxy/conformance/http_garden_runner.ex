@@ -1,8 +1,14 @@
 defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   @moduledoc """
   Runs the HTTP Garden (https://github.com/narfindustries/http-garden)
-  against a LIVE proxy's PLAIN reverse listener and produces the report
-  described in `ReactiveProxy.Conformance`.
+  against a LIVE proxy and produces the report described in
+  `ReactiveProxy.Conformance`. Two suites live here behind `:listener`:
+
+    * `http-garden-reverse` — the PLAIN reverse listener (`:8080`), reached
+      through `ReverseProxy.Ingress`'s strict parser and then the forwarder.
+    * `http-garden-forward` — the forward proxy port (`:8888`), reached
+      through the lenient front-door peek and the same forwarder. Same
+      corpus, same references, same judge; a different first parser.
 
   Unlike every other suite here, the garden is not a test suite — it is a
   differential fuzzer. It sends a payload through several proxies to an
@@ -17,6 +23,10 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
         ├─► nginx_proxy  ──► its own echo   ├─ what did each proxy EMIT?
         ├─► pound        ──► its own echo   │
         └─► ReactiveProxy reverse :8080 ──► the garden's echo (container)
+
+      forward:
+        └─► host.docker.internal:18888 ─ LoopbackRelay ─► :8888 from 127.0.0.3
+                                                            └─► a:80 = the echo
 
   ## The three pieces, and why they are split that way
 
@@ -41,6 +51,24 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   deliberate: a payload that leaves a pooled upstream mid-request is a
   finding, and the canary after every case is what turns it into one.
 
+  ## The forward suite: identity and routing without fixtures
+
+  A container reaching the host arrives as `127.0.0.1`, which a real
+  tenant already owns. `LoopbackRelay` (in this BEAM) re-dials the proxy
+  FROM `127.0.0.3` — the address `system_test/setup_tenants.exs` binds to
+  the System Test tenant's IP-authed proxy user — so the run is
+  attributed without creating any auth fixture.
+
+  The corpus says `Host: a` and the forward path dials what `Host` says,
+  so `a` must resolve to loopback on the proxy host (`/etc/hosts`), the
+  echo is published on port 80, and `a` must be on the proxy's SSRF
+  allowlist. NOT a `rewrite_host` rule: a transforming rule makes the
+  forwarder REBUILD the header block from its parsed view, which erases
+  exactly the lenient-parse findings this door exists to measure. The
+  preflight sends one real request through the relay before any
+  container is started and turns each failure mode into an operator
+  message (see `HTTP_GARDEN_FORWARD_PLAN.md`).
+
   ## Prerequisites are a separate step
 
   Every garden image compiles its target from source under
@@ -53,13 +81,22 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   Runs in the RUNNER's BEAM (`mix run --no-start`), not the proxy's.
   """
 
+  alias ReactiveProxy.Conformance
   alias ReactiveProxy.Conformance.Fixtures
   alias ReactiveProxy.Conformance.HttpGardenCorpus
   alias ReactiveProxy.Conformance.HttpGardenReport
+  alias ReactiveProxy.Conformance.LoopbackRelay
 
   require Logger
 
-  @suite "http-garden-reverse"
+  @suites %{reverse: "http-garden-reverse", forward: "http-garden-forward"}
+  @listeners Map.keys(@suites)
+
+  # Forward suite: the corpus says `Host: a` with no port, so the proxy
+  # dials `a:80` — the echo's host-side port is not a knob.
+  @forward_echo_host_port 80
+  @default_relay_port 18_888
+  @default_source_ip "127.0.0.3"
 
   # Pinned: the corpus is upstream's trophy list and the judge is upstream's
   # `diff.py`, so a checkout bump can move the baseline with no code change.
@@ -85,11 +122,19 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   @echo_container "conformance-garden-echo"
   @driver_container "conformance-garden-driver"
 
+  @type listener :: :reverse | :forward
+
   @type opts :: [
+          listener: listener(),
           api_base_url: String.t(),
           api_key: String.t(),
           tenant_id: String.t(),
           reverse_http_port: pos_integer(),
+          proxy_host: String.t(),
+          proxy_port: pos_integer(),
+          relay_port: pos_integer(),
+          relay_bind: String.t(),
+          source_ip: String.t(),
           reports_dir: Path.t(),
           garden_dir: Path.t(),
           refs: [String.t()],
@@ -102,8 +147,33 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
           log: (String.t() -> any())
         ]
 
-  @doc "Suite id, as registered in `ReactiveProxy.Conformance`."
-  def suite_id, do: @suite
+  @doc "Suite id for a listener, as registered in `ReactiveProxy.Conformance`."
+  @spec suite_id(listener()) :: String.t()
+  def suite_id(listener \\ :reverse), do: Map.fetch!(@suites, listener)
+
+  @doc "The listeners this runner knows."
+  def listeners, do: @listeners
+
+  @doc "Host-side port the echo is published on for `opts`' listener."
+  @spec echo_host_port(opts()) :: pos_integer()
+  def echo_host_port(opts) do
+    case Keyword.fetch!(opts, :listener) do
+      :reverse -> Keyword.fetch!(opts, :echo_port)
+      :forward -> @forward_echo_host_port
+    end
+  end
+
+  @doc "The port the garden's driver reaches us on, for `opts`' listener."
+  @spec our_port(opts()) :: pos_integer()
+  def our_port(opts) do
+    case Keyword.fetch!(opts, :listener) do
+      :reverse -> Keyword.fetch!(opts, :reverse_http_port)
+      :forward -> Keyword.fetch!(opts, :relay_port)
+    end
+  end
+
+  defp suite(opts), do: suite_id(Keyword.fetch!(opts, :listener))
+  defp tag(opts), do: "[#{suite(opts)}]"
 
   @doc "The garden commit this suite is pinned to."
   def garden_sha, do: @garden_sha
@@ -115,21 +185,33 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   def default_refs, do: @default_refs
 
   @doc """
-  Builds `run/1` options from the runner environment. `{:error, message}`
+  Builds `run/1` options from the runner environment for a listener
+  (`:reverse` when only extra options are given). `{:error, message}`
   when a required variable is missing, so the suite script can exit 2 with
   something an operator can act on.
   """
-  @spec opts_from_env(keyword()) :: {:ok, opts()} | {:error, String.t()}
-  def opts_from_env(extra \\ []) do
+  @spec opts_from_env(listener() | keyword()) :: {:ok, opts()} | {:error, String.t()}
+  def opts_from_env(listener_or_extra \\ [])
+  def opts_from_env(extra) when is_list(extra), do: opts_from_env(:reverse, extra)
+  def opts_from_env(listener) when listener in @listeners, do: opts_from_env(listener, [])
+
+  @spec opts_from_env(listener(), keyword()) :: {:ok, opts()} | {:error, String.t()}
+  def opts_from_env(listener, extra) when listener in @listeners and is_list(extra) do
     with {:ok, api_key} <- env_api_key(),
          {:ok, tenant_id} <- env_tenant_id() do
       {:ok,
        Keyword.merge(
          [
+           listener: listener,
            api_base_url: env_api_base_url(),
            api_key: api_key,
            tenant_id: tenant_id,
            reverse_http_port: env_integer("CONFORMANCE_REVERSE_HTTP_PORT", 8080),
+           proxy_host: env("PROXY_HOST", "127.0.0.1"),
+           proxy_port: env_integer("PROXY_PORT", 8888),
+           relay_port: env_integer("HTTP_GARDEN_RELAY_PORT", @default_relay_port),
+           relay_bind: env("HTTP_GARDEN_RELAY_BIND", default_relay_bind()),
+           source_ip: env("HTTP_GARDEN_SOURCE_IP", @default_source_ip),
            reports_dir: env("CONFORMANCE_REPORTS_DIR", "conformance/reports"),
            garden_dir: env("HTTP_GARDEN_DIR", default_garden_dir()),
            refs: env_list("HTTP_GARDEN_REFS", @default_refs),
@@ -147,6 +229,19 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
 
   @doc "Where the vendored garden checkout lives by default."
   def default_garden_dir, do: Path.join(["conformance", "vendor", "http-garden"])
+
+  # Where the relay listens. Docker Desktop (macOS) delivers
+  # `host.docker.internal` to the host's loopback — measured 2026-08-22 —
+  # so loopback is enough there and keeps the System Test identity off the
+  # LAN. On Linux the driver arrives via `--add-host=…:host-gateway`, i.e.
+  # on the docker bridge, which a loopback-bound socket cannot see.
+  @doc false
+  def default_relay_bind do
+    case :os.type() do
+      {:unix, :linux} -> "0.0.0.0"
+      _ -> "127.0.0.1"
+    end
+  end
 
   defp env(name, default) do
     case System.get_env(name) do
@@ -215,16 +310,17 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   @spec run(opts()) :: {:ok, map()} | {:error, String.t()}
   def run(opts) do
     log = Keyword.get(opts, :log, &IO.puts/1)
+    suite = suite(opts)
     started_at = DateTime.utc_now()
     reports_dir = Keyword.fetch!(opts, :reports_dir)
     stamp = Calendar.strftime(started_at, "%Y%m%d_%H%M%S")
     File.mkdir_p!(reports_dir)
-    paths = paths(reports_dir, stamp)
+    paths = paths(suite, reports_dir, stamp)
     File.mkdir_p!(paths.work)
 
     base = %{
       "schema" => 1,
-      "suite" => @suite,
+      "suite" => suite,
       "started_at" => DateTime.to_iso8601(started_at),
       "selection" => selection(opts),
       "artifacts" => %{"results" => paths.results, "log" => paths.log}
@@ -240,7 +336,8 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
         File.write!(paths.log, output)
 
         case HttpGardenReport.parse(document) do
-          {:ok, case_results} ->
+          {:ok, parsed_cases} ->
+            {case_results, extra_observations} = annotate(opts, parsed_cases, reports_dir, log)
             summary = HttpGardenReport.summary(case_results)
 
             {:ok,
@@ -250,16 +347,16 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
                "runner" =>
                  "docker #{Keyword.fetch!(opts, :driver_image)} @ #{String.slice(@garden_sha, 0, 8)} " <>
                    "refs=#{Enum.join(Keyword.fetch!(opts, :refs), ",")}",
-               "target" => %{
-                 "host" => @docker_hostname,
-                 "port" => Keyword.fetch!(opts, :reverse_http_port)
-               },
+               "target" => target(opts),
                "finished_at" => DateTime.to_iso8601(DateTime.utc_now()),
                "total" => summary.total,
                "passed" => summary.passed,
                "failed" => summary.failed,
                "skipped" => summary.skipped,
-               "observations" => HttpGardenReport.observations(document, case_results),
+               "observations" =>
+                 document
+                 |> HttpGardenReport.observations(case_results)
+                 |> Map.merge(extra_observations),
                "cases" => Enum.map(case_results, &case_to_json/1)
              })}
 
@@ -271,15 +368,126 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
     finish(result, base, paths, log)
   end
 
-  defp finish({:ok, report}, _base, paths, log) do
+  defp target(opts) do
+    case Keyword.fetch!(opts, :listener) do
+      :reverse ->
+        %{"host" => @docker_hostname, "port" => Keyword.fetch!(opts, :reverse_http_port)}
+
+      :forward ->
+        %{
+          "host" => Keyword.fetch!(opts, :proxy_host),
+          "port" => Keyword.fetch!(opts, :proxy_port),
+          "via" =>
+            "#{@docker_hostname}:#{Keyword.fetch!(opts, :relay_port)} relayed from " <>
+              Keyword.fetch!(opts, :source_ip)
+        }
+    end
+  end
+
+  # The forward suite reads the newest reverse report and tags every case
+  # that behaves differently at the two doors — the single most useful
+  # output of having two suites, and the reason they share a corpus.
+  defp annotate(opts, cases, reports_dir, log) do
+    case Keyword.fetch!(opts, :listener) do
+      :reverse ->
+        {cases, %{}}
+
+      :forward ->
+        case reverse_baseline(reports_dir) do
+          {:ok, path, reverse} ->
+            {annotated, info} = HttpGardenReport.annotate_with_reverse(cases, reverse, path)
+
+            log.(
+              "#{tag(opts)} compared against #{path}: #{length(info["differing"])} of " <>
+                "#{info["compared"]} case(s) differ from the reverse listener"
+            )
+
+            {annotated, %{"reverse_baseline" => info}}
+
+          :none ->
+            log.(
+              "#{tag(opts)} no completed http-garden-reverse report under #{reports_dir} — " <>
+                "cases are not annotated against the reverse listener"
+            )
+
+            {cases, %{"reverse_baseline" => %{"missing" => true}}}
+        end
+    end
+  end
+
+  # The suite shipped as `http-garden` and was renamed the same day; the
+  # full baselines under the old name are still the best reverse record
+  # until a full run exists under the new one.
+  @legacy_reverse_suite "http-garden"
+
+  @doc """
+  The best reverse baseline under `reports_dir`, as `{:ok, path, report}`,
+  or `:none`: the newest COMPLETED `http-garden-reverse` report that ran
+  the WHOLE corpus, else the newest completed subset run. A subset run
+  compares only the cases it executed, so a full run from earlier in the
+  day beats a three-case run from a minute ago. Newest by the timestamp in
+  the file name, which is what the Observatory sorts on too.
+  """
+  @spec reverse_baseline(Path.t()) :: {:ok, Path.t(), map()} | :none
+  def reverse_baseline(reports_dir) do
+    regexes =
+      Enum.map([suite_id(:reverse), @legacy_reverse_suite], &Conformance.report_file_regex/1)
+
+    case File.ls(reports_dir) do
+      {:ok, files} ->
+        # Newest by the TIMESTAMP in the name, not by the name: the two
+        # suite ids differ at a `_` vs `-` and would otherwise sort the
+        # legacy name ahead of a newer report.
+        completed =
+          files
+          |> Enum.filter(fn name -> Enum.any?(regexes, &Regex.match?(&1, name)) end)
+          |> Enum.sort_by(&report_stamp/1, :desc)
+          |> Enum.flat_map(fn name ->
+            path = Path.join(reports_dir, name)
+
+            with {:ok, contents} <- File.read(path),
+                 {:ok, %{"status" => "completed", "cases" => [_ | _]} = report} <-
+                   Jason.decode(contents) do
+              [{path, report}]
+            else
+              _ -> []
+            end
+          end)
+
+        case Enum.find(completed, &full_run?/1) || List.first(completed) do
+          nil -> :none
+          {path, report} -> {:ok, path, report}
+        end
+
+      {:error, _reason} ->
+        :none
+    end
+  end
+
+  defp report_stamp(name) do
+    case Regex.run(~r/_(\d{8}_\d{6})\.json$/, name) do
+      [_, stamp] -> stamp
+      nil -> ""
+    end
+  end
+
+  defp full_run?({_path, report}) do
+    case Map.get(report, "selection") do
+      %{"cases" => [], "exclude" => []} -> true
+      nil -> true
+      _subset -> false
+    end
+  end
+
+  defp finish({:ok, report}, base, paths, log) do
     File.write!(paths.json, Jason.encode!(report, pretty: true))
-    log.("[#{@suite}] report written to #{paths.json}")
+    log.("[#{base["suite"]}] report written to #{paths.json}")
     {:ok, Map.put(report, "report_path", paths.json)}
   end
 
   defp finish({:error, reason}, base, paths, log) do
     message = to_message(reason)
-    Logger.error("[Conformance.#{@suite}] #{message}")
+    Logger.error("[Conformance.#{base["suite"]}] #{message}")
 
     report =
       Map.merge(base, %{
@@ -294,17 +502,18 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
       })
 
     File.write!(paths.json, Jason.encode!(report, pretty: true))
-    log.("[#{@suite}] ERROR: #{message}")
-    log.("[#{@suite}] report written to #{paths.json}")
+    log.("[#{base["suite"]}] ERROR: #{message}")
+    log.("[#{base["suite"]}] report written to #{paths.json}")
     {:error, message}
   end
 
-  defp paths(reports_dir, stamp) do
-    work = Path.join(reports_dir, "#{@suite}_#{stamp}")
+  defp paths(suite, reports_dir, stamp) do
+    work = Path.join(reports_dir, "#{suite}_#{stamp}")
 
     %{
-      json: Path.join(reports_dir, "conformance_#{@suite}_#{stamp}.json"),
-      log: Path.join(reports_dir, "conformance_#{@suite}_#{stamp}.log"),
+      suite: suite,
+      json: Path.join(reports_dir, "conformance_#{suite}_#{stamp}.json"),
+      log: Path.join(reports_dir, "conformance_#{suite}_#{stamp}.log"),
       work: work,
       corpus: Path.join(work, "corpus.json"),
       results: Path.join(work, "results.json"),
@@ -340,7 +549,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
 
   defp write_corpus(cases, paths, log) do
     File.write!(paths.corpus, Jason.encode!(HttpGardenCorpus.to_json(cases)))
-    log.("[#{@suite}] #{length(cases)} case(s) written to #{paths.corpus}")
+    log.("[#{paths.suite}] #{length(cases)} case(s) written to #{paths.corpus}")
     :ok
   end
 
@@ -366,7 +575,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
         {:error, prepare_hint("#{dir} is not an http-garden checkout")}
 
       true ->
-        log.("[#{@suite}] garden checkout #{dir} @ #{String.slice(@garden_sha, 0, 8)}")
+        log.("#{tag(opts)} garden checkout #{dir} @ #{String.slice(@garden_sha, 0, 8)}")
         {:ok, Path.expand(dir)}
     end
   end
@@ -378,7 +587,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
 
     case Enum.reject(required, &image_present?/1) do
       [] ->
-        log.("[#{@suite}] images present: #{Enum.join(required, ", ")}")
+        log.("#{tag(opts)} images present: #{Enum.join(required, ", ")}")
         :ok
 
       missing ->
@@ -408,9 +617,25 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
         api_base_url: Keyword.fetch!(opts, :api_base_url),
         api_key: Keyword.fetch!(opts, :api_key),
         tenant_id: Keyword.fetch!(opts, :tenant_id),
-        tag: @suite
+        tag: suite(opts)
       )
 
+    with_fixtures(Keyword.fetch!(opts, :listener), api, opts, garden_dir, paths, log)
+  end
+
+  # Forward: no site, no flag, no rule, no proxy user. The identity and
+  # the echo route are PREREQUISITES the preflight verifies with a real
+  # request; the only tenant write is the protocol list. Unwinds
+  # innermost-first: compose → echo → relay → protocols.
+  defp with_fixtures(:forward, api, opts, garden_dir, paths, log) do
+    Fixtures.with_protocols(api, log, [:http1], [:http1], fn ->
+      with_relay(opts, log, fn ->
+        with_echo(opts, garden_dir, log, fn -> forward_run(api, opts, garden_dir, paths, log) end)
+      end)
+    end)
+  end
+
+  defp with_fixtures(:reverse, api, opts, garden_dir, paths, log) do
     # Unwinds innermost-first: compose → echo → site → protocols → the
     # reverse-proxy flag.
     #
@@ -424,6 +649,13 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
         with_site(api, opts, garden_dir, paths, log)
       end)
     end)
+  end
+
+  defp forward_run(api, opts, garden_dir, paths, log) do
+    with :ok <- forward_preflight(opts, log) do
+      warn_enabled_rules(api, log)
+      with_compose(opts, garden_dir, log, fn -> execute(opts, garden_dir, paths, log) end)
+    end
   end
 
   defp with_site(api, opts, garden_dir, paths, log) do
@@ -463,8 +695,12 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
     }
   end
 
+  # The container always listens on `echo_port`; the HOST side is the port
+  # the proxy will dial — `echo_port` for the reverse site's fixed
+  # upstream, 80 for the forward door (`Host: a` names no port).
   defp with_echo(opts, garden_dir, log, fun) do
     port = Keyword.fetch!(opts, :echo_port)
+    host_port = echo_host_port(opts)
     image = Keyword.fetch!(opts, :driver_image)
     _ = docker(["rm", "-f", @echo_container])
 
@@ -475,7 +711,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
         "--name",
         @echo_container,
         "-p",
-        "127.0.0.1:#{port}:#{port}",
+        "127.0.0.1:#{host_port}:#{port}",
         "-v",
         "#{Path.join(garden_dir, "tools")}:/garden/tools:ro",
         image,
@@ -487,21 +723,194 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
 
     case docker(args) do
       {_out, 0} ->
-        log.("[#{@suite}] garden echo on 127.0.0.1:#{port} (container #{@echo_container})")
+        log.("#{tag(opts)} garden echo on 127.0.0.1:#{host_port} (container #{@echo_container})")
 
         try do
-          if await_port(port, 10_000) do
+          if await_echo(host_port, 10_000) do
             fun.()
           else
-            {:error, "the garden echo did not accept connections on 127.0.0.1:#{port}"}
+            {:error, "the garden echo did not answer on 127.0.0.1:#{host_port} within 10s"}
           end
         after
           docker(["rm", "-f", @echo_container])
-          log.("[#{@suite}] echo container removed")
+          log.("#{tag(opts)} echo container removed")
         end
 
       {out, _status} ->
-        {:error, "could not start the garden echo container: #{brief(out)}"}
+        {:error,
+         "could not start the garden echo container on 127.0.0.1:#{host_port}: #{brief(out)}"}
+    end
+  end
+
+  # ── forward: relay, preflight ─────────────────────────────────────────
+
+  defp with_relay(opts, log, fun) do
+    relay_port = Keyword.fetch!(opts, :relay_port)
+
+    with {:ok, bind_ip} <- LoopbackRelay.parse_ip(Keyword.fetch!(opts, :relay_bind)),
+         {:ok, source_ip} <- LoopbackRelay.parse_ip(Keyword.fetch!(opts, :source_ip)),
+         {:ok, relay} <- start_relay(opts, bind_ip, source_ip) do
+      log.(
+        "#{tag(opts)} relay #{Keyword.fetch!(opts, :relay_bind)}:#{relay_port} → " <>
+          "#{Keyword.fetch!(opts, :proxy_host)}:#{Keyword.fetch!(opts, :proxy_port)} " <>
+          "from #{Keyword.fetch!(opts, :source_ip)}"
+      )
+
+      try do
+        fun.()
+      after
+        LoopbackRelay.stop(relay)
+        log.("#{tag(opts)} relay stopped")
+      end
+    end
+  end
+
+  defp start_relay(opts, bind_ip, source_ip) do
+    case LoopbackRelay.start(
+           listen_ip: bind_ip,
+           listen_port: Keyword.fetch!(opts, :relay_port),
+           connect_host: String.to_charlist(Keyword.fetch!(opts, :proxy_host)),
+           connect_port: Keyword.fetch!(opts, :proxy_port),
+           source_ip: source_ip
+         ) do
+      {:ok, relay} ->
+        {:ok, relay}
+
+      {:error, {:listen_failed, _ip, port, reason}} ->
+        {:error,
+         "could not listen for the driver on #{Keyword.fetch!(opts, :relay_bind)}:#{port} " <>
+           "(#{inspect(reason)}) — set HTTP_GARDEN_RELAY_PORT to a free port"}
+
+      {:error, reason} ->
+        {:error, "could not start the relay: #{inspect(reason)}"}
+    end
+  end
+
+  # One canary through the relay, before compose is touched. Every failure
+  # mode below is a prerequisite the operator has to fix, and a 407 here
+  # costs ONE AuthRateLimiter failure rather than fifty-three.
+  defp forward_preflight(opts, log) do
+    [canary] = HttpGardenCorpus.canary()
+    relay_port = Keyword.fetch!(opts, :relay_port)
+
+    case probe(relay_port, canary) do
+      {:ok, ""} ->
+        {:error,
+         preflight_hint(opts, "the proxy answered nothing to the canary through the relay")}
+
+      {:ok, response} ->
+        case classify_preflight(response, canary) do
+          :ok ->
+            log.(
+              "#{tag(opts)} preflight ok: #{Keyword.fetch!(opts, :source_ip)} is authenticated, " <>
+                "`#{HttpGardenCorpus.host()}` reaches the echo on port #{@forward_echo_host_port}"
+            )
+
+            :ok
+
+          {:error, problem} ->
+            {:error, preflight_hint(opts, problem)}
+        end
+
+      {:error, reason} ->
+        {:error,
+         "preflight could not connect to the relay on 127.0.0.1:#{relay_port}: #{inspect(reason)}"}
+    end
+  end
+
+  @doc false
+  def classify_preflight(response, canary) do
+    {status_line, body} =
+      case :binary.split(response, "\r\n\r\n") do
+        [head, body] -> {head |> String.split("\r\n") |> hd(), body}
+        [head] -> {head |> String.split("\r\n") |> hd(), ""}
+      end
+
+    cond do
+      String.starts_with?(status_line, "HTTP/1.1 200") and String.contains?(body, canary) ->
+        :ok
+
+      String.starts_with?(status_line, "HTTP/1.1 200") ->
+        {:error,
+         "something other than the garden echo answered 200 — a mock or test in the tenant " <>
+           "intercepts `#{HttpGardenCorpus.host()}`; disable it for the run"}
+
+      String.starts_with?(status_line, "HTTP/1.1 407") ->
+        {:error,
+         "407: the source address is not bound to a proxy user (run " <>
+           "`mix run system_test/setup_tenants.exs`, and on macOS " <>
+           "`sudo ifconfig lo0 alias <source ip> up`)"}
+
+      String.starts_with?(status_line, "HTTP/1.1 429") ->
+        {:error, "429: the source address is rate-limited after earlier auth failures — wait 60s"}
+
+      String.starts_with?(status_line, "HTTP/") ->
+        {:error,
+         "#{status_line}: the proxy could not reach `#{HttpGardenCorpus.host()}:#{@forward_echo_host_port}` " <>
+           "— check `127.0.0.1 #{HttpGardenCorpus.host()}` in /etc/hosts and " <>
+           "`#{HttpGardenCorpus.host()}` in the SSRF allowlist " <>
+           "(config ssrf_connect_allowlist / SSRF_CONNECT_ALLOWLIST, then restart the proxy)"}
+
+      true ->
+        {:error, "unexpected answer to the canary: #{inspect(String.slice(response, 0, 120))}"}
+    end
+  end
+
+  defp preflight_hint(opts, problem) do
+    "forward preflight failed (#{Keyword.fetch!(opts, :source_ip)} → " <>
+      "#{Keyword.fetch!(opts, :proxy_host)}:#{Keyword.fetch!(opts, :proxy_port)}): #{problem}"
+  end
+
+  # Reads until the proxy closes or goes quiet: the echo answers with a
+  # Content-Length, but the proxy keeps the connection open.
+  defp probe(relay_port, payload) do
+    case :gen_tcp.connect({127, 0, 0, 1}, relay_port, [:binary, active: false], 3_000) do
+      {:ok, socket} ->
+        :ok = :gen_tcp.send(socket, payload)
+        response = recv_until_quiet(socket, "", 1_500)
+        :gen_tcp.close(socket)
+        {:ok, response}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp recv_until_quiet(socket, acc, quiet_ms) do
+    case :gen_tcp.recv(socket, 0, quiet_ms) do
+      {:ok, data} -> recv_until_quiet(socket, acc <> data, quiet_ms)
+      {:error, _closed_or_timeout} -> acc
+    end
+  end
+
+  # A rule that matches a corpus request would make the forwarder rebuild
+  # the head from its parsed view (see the moduledoc), so every red that
+  # depends on verbatim forwarding would quietly turn green. A warning,
+  # not a refusal: the operator may know the rules cannot match `a`.
+  defp warn_enabled_rules(api, log) do
+    path = "/tenants/#{api.tenant_id}/routing-rules?filter[enabled]=true&page[limit]=100"
+
+    case Fixtures.json_api(api, :get, path) do
+      {:ok, 200, %{"data" => rules}} when is_list(rules) and rules != [] ->
+        names = Enum.map_join(rules, ", ", &get_in(&1, ["attributes", "name"]))
+
+        log.(
+          "[#{api.tag}] WARNING: #{length(rules)} enabled routing rule(s) in tenant " <>
+            "#{api.tenant_id} (#{names}) — a rule that matches a corpus request " <>
+            "re-serialises its head, which hides the lenient-parse findings"
+        )
+
+      {:ok, 200, _} ->
+        :ok
+
+      {:ok, status, body} ->
+        Logger.warning(
+          "[Conformance.#{api.tag}] could not list routing rules (#{status}): " <>
+            Fixtures.brief(body)
+        )
+
+      {:error, message} ->
+        Logger.warning("[Conformance.#{api.tag}] could not list routing rules: #{message}")
     end
   end
 
@@ -512,14 +921,14 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
     already = running_services(garden_dir)
     to_start = refs -- already
 
-    if already != [], do: log.("[#{@suite}] already running: #{Enum.join(already, ", ")}")
+    if already != [], do: log.("#{tag(opts)} already running: #{Enum.join(already, ", ")}")
 
     case to_start do
       [] ->
         fun.()
 
       services ->
-        log.("[#{@suite}] starting #{Enum.join(services, ", ")}")
+        log.("#{tag(opts)} starting #{Enum.join(services, ", ")}")
 
         case compose(garden_dir, ["up", "-d"] ++ services) do
           {_out, 0} ->
@@ -530,7 +939,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
             try do
               fun.()
             after
-              log.("[#{@suite}] stopping #{Enum.join(services, ", ")}")
+              log.("#{tag(opts)} stopping #{Enum.join(services, ", ")}")
               compose(garden_dir, ["stop"] ++ services)
               compose(garden_dir, ["rm", "-f"] ++ services)
             end
@@ -559,9 +968,15 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
     with :ok <- write_external_services(opts, garden_dir, log) do
       _ = docker(["rm", "-f", @driver_container])
       args = docker_run_args(opts, garden_dir, paths)
-      log.("[#{@suite}] driver: docker #{Enum.join(args, " ")}")
+      log.("#{tag(opts)} driver: docker #{Enum.join(args, " ")}")
 
-      case run_docker(args, @driver_container, Keyword.fetch!(opts, :timeout_ms), log) do
+      run = %{
+        suite: suite(opts),
+        container: @driver_container,
+        timeout_ms: Keyword.fetch!(opts, :timeout_ms)
+      }
+
+      case run_docker(args, run, log) do
         {output, 0} ->
           read_results(paths, output)
 
@@ -572,7 +987,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
           case read_results(paths, output) do
             {:ok, document, out} ->
               log.(
-                "[#{@suite}] timed out — reporting the #{length(document["cases"])} case(s) that completed"
+                "#{tag(opts)} timed out — reporting the #{length(document["cases"])} case(s) that completed"
               )
 
               {:ok, document, out}
@@ -606,12 +1021,12 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   def external_services_yaml(opts) do
     """
     # Written by ReactiveProxy.Conformance.HttpGardenRunner - do not edit.
-    # Registers the RUNNING proxy as a garden transducer.
+    # Registers the RUNNING proxy as a garden transducer (#{suite(opts)}).
     #{@our_name}:
       x-props:
         role: transducer
         address: #{@docker_hostname}
-        port: #{Keyword.fetch!(opts, :reverse_http_port)}
+        port: #{our_port(opts)}
         timeout: 1.0
     """
   end
@@ -621,9 +1036,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
 
     case File.write(path, external_services_yaml(opts)) do
       :ok ->
-        log.(
-          "[#{@suite}] registered #{@our_name} at #{@docker_hostname}:#{Keyword.fetch!(opts, :reverse_http_port)}"
-        )
+        log.("#{tag(opts)} registered #{@our_name} at #{@docker_hostname}:#{our_port(opts)}")
 
         :ok
 
@@ -709,30 +1122,50 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
 
   defp docker(args), do: System.cmd("docker", args, stderr_to_stdout: true)
 
-  defp await_port(port, timeout_ms) do
+  # Wait for the ECHO, not the port. Docker's userland forwarder accepts
+  # on the published port about a second before the container process
+  # listens (measured 2026-08-22: the proxy's first dial in that window is
+  # reset and comes back as a 502), so "the port accepts" proves nothing.
+  # A canary answered with a 200 does.
+  defp await_echo(port, timeout_ms) do
     deadline = System.monotonic_time(:millisecond) + timeout_ms
-    do_await_port(port, deadline)
+    [canary] = HttpGardenCorpus.canary()
+    do_await_echo(port, canary, deadline)
   end
 
-  defp do_await_port(port, deadline) do
-    case :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false], 500) do
-      {:ok, socket} ->
-        :gen_tcp.close(socket)
+  defp do_await_echo(port, canary, deadline) do
+    answered? =
+      case :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false], 500) do
+        {:ok, socket} ->
+          response =
+            case :gen_tcp.send(socket, canary) do
+              :ok -> recv_until_quiet(socket, "", 500)
+              {:error, _} -> ""
+            end
+
+          :gen_tcp.close(socket)
+          String.starts_with?(response, "HTTP/1.1 200")
+
+        {:error, _} ->
+          false
+      end
+
+    cond do
+      answered? ->
         true
 
-      {:error, _} ->
-        if System.monotonic_time(:millisecond) < deadline do
-          Process.sleep(200)
-          do_await_port(port, deadline)
-        else
-          false
-        end
+      System.monotonic_time(:millisecond) >= deadline ->
+        false
+
+      true ->
+        Process.sleep(200)
+        do_await_echo(port, canary, deadline)
     end
   end
 
   # Streamed rather than `System.cmd/3` so an operator watching a run sees
   # a line per case, and named so a timeout can actually kill the work.
-  defp run_docker(args, container, timeout_ms, log) do
+  defp run_docker(args, run, log) do
     docker = System.find_executable("docker")
 
     port =
@@ -744,15 +1177,8 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
         args: args
       ])
 
-    deadline = System.monotonic_time(:millisecond) + timeout_ms
-
-    stream_docker(
-      port,
-      %{container: container, deadline: deadline, timeout_ms: timeout_ms},
-      log,
-      [],
-      ""
-    )
+    deadline = System.monotonic_time(:millisecond) + run.timeout_ms
+    stream_docker(port, Map.put(run, :deadline, deadline), log, [], "")
   end
 
   defp stream_docker(port, run, log, acc, buffer) do
@@ -770,7 +1196,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
     after
       remaining ->
         log.(
-          "[#{@suite}] timed out after #{div(run.timeout_ms, 60_000)} min — killing the driver"
+          "[#{run.suite}] timed out after #{div(run.timeout_ms, 60_000)} min — killing the driver"
         )
 
         System.cmd("docker", ["kill", run.container], stderr_to_stdout: true)
@@ -801,7 +1227,8 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
       "title" => c.title,
       "status" => Atom.to_string(c.status),
       "detail" => c.detail,
-      "duration_ms" => c.duration_ms
+      "duration_ms" => c.duration_ms,
+      "tags" => c.tags
     }
   end
 
