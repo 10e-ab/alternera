@@ -491,7 +491,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
       )
 
       update_check_timestamp(test)
-      mark_update_available(test, true)
+      CandidateSweeper.refresh_update_available(test, tenant_id)
       {:ok, 0}
     else
       do_process_test(test, tenant_id, tenant, pending_count, settings)
@@ -572,11 +572,11 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
       candidates_created = Enum.count(results, &match?({:ok, _}, &1)) + findings
 
-      refresh_update_available(test, tenant_id)
+      CandidateSweeper.refresh_update_available(test, tenant_id)
 
       {:ok, candidates_created}
     else
-      refresh_update_available(test, tenant_id)
+      CandidateSweeper.refresh_update_available(test, tenant_id)
 
       {:ok, findings}
     end
@@ -955,16 +955,6 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
   defp json_content_type?(_), do: false
 
-  # Decide the flag from a FRESH count, never from the `pending_count` captured
-  # at the top of the run. That value is read before any candidate is created,
-  # so a repeated or concurrent check — which creates nothing new because the
-  # candidate already exists — would otherwise clear `update_available` while a
-  # candidate is still pending, making the "Updates Available" section vanish on
-  # the second press of "Check staleness".
-  defp refresh_update_available(test, tenant_id) do
-    mark_update_available(test, count_pending_candidates(test.id, tenant_id) > 0)
-  end
-
   defp create_update_candidate(
          test,
          exchange,
@@ -1273,23 +1263,6 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
       {:error, error} ->
         Logger.error("Failed to update check timestamp for test #{test.id}: #{inspect(error)}")
-        {:error, error}
-    end
-  end
-
-  defp mark_update_available(test, available) do
-    case Test.record_staleness_state(test, %{update_available: available},
-           tenant: test.tenant_id,
-           actor: ReactiveProxy.SystemActor.new()
-         ) do
-      {:ok, _} ->
-        :ok
-
-      {:error, error} ->
-        Logger.error(
-          "Failed to update update_available flag for test #{test.id}: #{inspect(error)}"
-        )
-
         {:error, error}
     end
   end

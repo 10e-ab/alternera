@@ -194,6 +194,63 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
       assert pending_candidates(tenant, mock) == []
     end
 
+    # The sweep at the top of a run can clear the badge from under the struct
+    # the run is holding: it re-reads the row, retires what the rules now
+    # cover, and writes `update_available: false`. Ash then DROPS a write whose
+    # value already matches the loaded struct, so the run's own
+    # "candidates pending, badge on" write - computed from a fresh count - was
+    # silently skipped, leaving a pending candidate with the badge off.
+    test "a candidate raised after the sweep cleared the badge turns it back on",
+         %{tenant: tenant} do
+      mock = create_mock_test(tenant)
+
+      # Retired by the sweep: another status class is never an update source.
+      stale_exchange =
+        create_exchange(tenant, %{
+          status_code: 500,
+          response_text_body: ~s({"error":"boom"}),
+          requested_at: DateTime.utc_now()
+        })
+
+      ReactiveProxy.Testing.TestUpdateCandidate
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          test_id: mock.id,
+          exchange_id: stale_exchange.id,
+          similarity_score: 0.95,
+          diff_summary: %{"fields_changed" => 1},
+          response_diff: "- boom",
+          headers_diff: %{},
+          status_code_changed: false,
+          detected_at: DateTime.utc_now()
+        },
+        tenant: tenant.id
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      {:ok, mock} =
+        Test.record_staleness_state(mock, %{update_available: true},
+          tenant: tenant.id,
+          actor: ReactiveProxy.SystemActor.new()
+        )
+
+      assert mock.update_available
+
+      # And this one is a genuine new candidate for the same mock.
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob"}),
+        requested_at: DateTime.utc_now()
+      })
+
+      assert {:ok, %{tests_checked: 1, candidates_created: 1}} =
+               TestStalenessChecker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      assert [_new_candidate] = pending_candidates(tenant, mock)
+      assert Ash.get!(Test, mock.id, tenant: tenant.id, authorize?: false).update_available
+    end
+
     # The scan writes `last_staleness_check_at` on every test it touches and
     # `update_available` whenever the count moves. Both attributes are
     # paper-trail-ignored, so routing them through the `:update` action left a

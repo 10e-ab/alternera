@@ -286,7 +286,17 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
     end
   end
 
-  defp refresh_update_available(test, tenant_id) do
+  @doc """
+  Recomputes a test's `update_available` badge from the pending candidates in
+  the database and writes it against a freshly read row.
+
+  Both steps matter. Ash omits an attribute whose new value already equals the
+  one on the struct it was handed, so a caller holding a record from earlier in
+  its run - the staleness checker holds one for the length of a test's check,
+  and this module writes the same flag from under it - would have its write
+  dropped precisely when the two disagree.
+  """
+  def refresh_update_available(test, tenant_id) do
     has_pending =
       Repo.exists?(
         from(c in TestUpdateCandidate,
