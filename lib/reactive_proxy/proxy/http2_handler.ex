@@ -254,11 +254,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Phase 1: consume inbound bytes until the first HEADERS frame so we can
     # peek at :authority.
     case read_until_first_headers(inbound_sock, transport, remaining) do
-      {:ok, prefix_bytes, authority, scheme, path, host_header, proxy_auth} ->
+      {:ok, prefix, authority, scheme, path, host_header, proxy_auth} ->
         Logger.debug(fn ->
           "[StreamingH2Forward] peeked HEADERS: scheme=#{inspect(scheme)} " <>
             "authority=#{inspect(authority)} host=#{inspect(host_header)} " <>
-            "path=#{inspect(path)} prefix_size=#{byte_size(prefix_bytes)}"
+            "path=#{inspect(path)} prefix_size=#{byte_size(prefix.bytes)} " <>
+            "settings_acked=#{prefix.settings_acked}"
         end)
 
         if password_owed_and_unmet?(opts, proxy_auth) do
@@ -273,7 +274,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             transport,
             tenant_id,
             entry_point,
-            prefix_bytes,
+            prefix,
             authority,
             scheme,
             path,
@@ -315,7 +316,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          transport,
          tenant_id,
          entry_point,
-         prefix_bytes,
+         prefix,
          authority,
          scheme,
          path,
@@ -355,7 +356,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           entry_point,
           authority,
           scheme,
-          prefix_bytes,
+          prefix,
           client_ip,
           inbound_connection_id,
           auth_info
@@ -370,7 +371,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           entry_point,
           authority,
           scheme,
-          prefix_bytes,
+          prefix,
           client_ip,
           inbound_connection_id,
           auth_info,
@@ -385,7 +386,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           entry_point,
           authority,
           scheme,
-          prefix_bytes,
+          prefix,
           client_ip,
           inbound_connection_id,
           auth_info,
@@ -404,7 +405,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          _entry_point,
          authority,
          _scheme,
-         prefix_bytes,
+         prefix,
          _client_ip,
          _inbound_connection_id,
          _auth_info,
@@ -416,7 +417,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         "(authority=#{inspect(authority)} host=#{inspect(host_header)})"
     end)
 
-    {:fallback_with_replay, :authority_self_loop, prefix_bytes}
+    {:fallback_with_replay, :authority_self_loop, prefix.bytes}
   end
 
   defp dispatch_self_loop_authority(
@@ -427,7 +428,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          entry_point,
          authority,
          scheme,
-         prefix_bytes,
+         prefix,
          client_ip,
          inbound_connection_id,
          auth_info,
@@ -445,7 +446,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       entry_point,
       authority,
       scheme,
-      prefix_bytes,
+      prefix,
       client_ip,
       inbound_connection_id,
       auth_info,
@@ -546,7 +547,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          entry_point,
          _authority,
          scheme,
-         prefix_bytes,
+         prefix,
          client_ip,
          inbound_connection_id,
          auth_info,
@@ -568,7 +569,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       tenant_id,
       entry_point,
       scheme,
-      prefix_bytes,
+      prefix,
       client_ip,
       inbound_connection_id,
       auth_info,
@@ -581,7 +582,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          tenant_id,
          entry_point,
          scheme,
-         prefix_bytes,
+         %{bytes: prefix_bytes, settings_acked: prefix_settings_acked},
          client_ip,
          inbound_connection_id,
          auth_info,
@@ -614,7 +615,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       auth_info: auth_info,
       # SETTINGS was sent up-front in `attempt_streaming_forward` so the
       # HEADERS-peek loop could answer inline PINGs (RFC 7540 §3.5).
-      initial_settings_sent: true
+      initial_settings_sent: true,
+      # ...and the client's SETTINGS in the prefix were ACKed there too
+      # (RFC 9113 §6.5.3) — apply on replay, do not ACK again.
+      prefix_settings_acked: prefix_settings_acked
     ]
 
     opts =
@@ -690,12 +694,19 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
+  # Returns `{:ok, prefix, authority, scheme, path, host_header, proxy_auth}`
+  # where `prefix` is `%{bytes: binary, settings_acked: n}` — every byte read
+  # (replayed verbatim to the codec as `:prefix_bytes`) and how many of the
+  # client's SETTINGS frames in it this loop already ACKed (the codec's
+  # `:prefix_settings_acked`, so the replay applies them without a second
+  # ACK).
   defp read_until_first_headers(sock, transport, already_buffered) do
     do_read_until_first_headers(
       sock,
       transport,
       already_buffered,
       already_buffered,
+      0,
       H2FrameRouter.new(),
       H2HpackCodecPair.new(4096, 4096)
     )
@@ -705,18 +716,38 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # forwarder via `handle_upgrade_takeover`'s prefix argument.
   # `new_bytes` — only the bytes not yet fed to the parser; passed to
   # `H2FrameRouter.feed/2` (which keeps its own internal accumulator).
-  defp do_read_until_first_headers(sock, transport, cumulative, new_bytes, router, codec) do
+  # `settings_acked` — non-ACK SETTINGS frames answered inline so far.
+  defp do_read_until_first_headers(
+         sock,
+         transport,
+         cumulative,
+         new_bytes,
+         settings_acked,
+         router,
+         codec
+       ) do
     case H2FrameRouter.feed(router, new_bytes) do
       {:ok, frames, router_after} ->
-        # RFC 7540 §6.7: receivers of a non-ACK PING MUST reply with PING+ACK.
-        # When a client (e.g. `Mint.HTTP2`) connects and pings without
-        # immediately opening a stream, the peek loop would otherwise block
-        # in `do_recv` until timeout, never answering the PING.
-        :ok = ack_pings_inline(sock, transport, frames)
+        # Until the first HEADERS this loop IS the H2 endpoint, so the two
+        # control frames a client may legitimately wait on are answered
+        # here, in wire order:
+        #
+        #   * RFC 7540 §6.7: a non-ACK PING MUST be answered with PING+ACK.
+        #     A client (e.g. `Mint.HTTP2`) that pings before opening a
+        #     stream would otherwise sit in our `do_recv` until timeout.
+        #   * RFC 9113 §6.5.3: SETTINGS MUST be ACKed immediately. A client
+        #     that completes the handshake before opening a stream (h2spec,
+        #     strict nghttp2-based tooling) waits for this ACK before sending
+        #     any request — while we waited for the request. Deadlock, F13.
+        #
+        # The frames stay in `cumulative` for the codec to APPLY on replay;
+        # the SETTINGS count tells it not to ACK them a second time.
+        settings_acked = settings_acked + ack_control_frames_inline(sock, transport, frames)
 
         case find_authority(frames, codec) do
           {:ok, authority, scheme, path, host_header, proxy_auth, _codec_after} ->
-            {:ok, cumulative, authority, scheme, path, host_header, proxy_auth}
+            prefix = %{bytes: cumulative, settings_acked: settings_acked}
+            {:ok, prefix, authority, scheme, path, host_header, proxy_auth}
 
           :not_found when byte_size(cumulative) > @peek_max_bytes ->
             # Bound the pre-HEADERS accumulator: a client that streams an endless
@@ -735,6 +766,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
                   transport,
                   cumulative <> more,
                   more,
+                  settings_acked,
                   router_after,
                   codec
                 )
@@ -752,18 +784,24 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  defp ack_pings_inline(sock, transport, frames) do
-    Enum.each(frames, fn
-      {:ping, false, payload} ->
+  # Answers PINGs and non-ACK SETTINGS in the order they arrived; returns
+  # how many SETTINGS frames were ACKed. SETTINGS values are NOT applied
+  # here — the codec applies them, in order, when it replays the prefix.
+  defp ack_control_frames_inline(sock, transport, frames) do
+    Enum.reduce(frames, 0, fn
+      {:ping, false, payload}, acked ->
         # PING frame: length=8, type=0x6, flags=0x1 (ACK), stream_id=0.
-        ack = <<8::24, 0x6::8, 0x1::8, 0::1, 0::31, payload::binary>>
-        _ = do_send(sock, transport, ack)
+        _ = do_send(sock, transport, <<8::24, 0x6::8, 0x1::8, 0::1, 0::31, payload::binary>>)
+        acked
 
-      _ ->
-        :ok
+      {:settings, false, _settings}, acked ->
+        # SETTINGS frame: length=0, type=0x4, flags=0x1 (ACK), stream_id=0.
+        _ = do_send(sock, transport, <<0::24, 0x4::8, 0x1::8, 0::1, 0::31>>)
+        acked + 1
+
+      _other, acked ->
+        acked
     end)
-
-    :ok
   end
 
   defp do_send(sock, :gen_tcp, data), do: :gen_tcp.send(sock, data)

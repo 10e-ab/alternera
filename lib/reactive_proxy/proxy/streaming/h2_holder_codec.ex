@@ -121,6 +121,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       before this codec was invoked (e.g. the dispatcher already read
       the H2 preface and possibly some frames after it). Replayed
       through the parser before activating the socket.
+    * `:prefix_settings_acked` — how many non-ACK SETTINGS frames inside
+      `:prefix_bytes` the caller ALREADY acknowledged on the wire (RFC 9113
+      §6.5.3 wants the ACK immediately, and a caller that peeks before
+      handing over must send it itself or a client that completes the
+      handshake before opening a stream hangs — F13). The replay still
+      APPLIES those frames, in order, but emits no second ACK for them.
+      Defaults to 0.
     * `:reverse` — reverse-proxy ingress context (feature 026), nil on
       the forward path: `%{site_id: uuid, fixed_upstream: %{scheme:
       :http | :https, host: binary, port: 1..65535}, host_header_policy:
@@ -398,7 +405,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       last_activity_mono: nil,
       client_settings: %{},
       close_initiator: nil,
-      goaway_error_code: nil
+      goaway_error_code: nil,
+      # Replayed prefix SETTINGS the caller already ACKed (see
+      # `:prefix_settings_acked`); counts down to 0 as they are re-parsed.
+      prefix_settings_acked: Keyword.get(opts, :prefix_settings_acked, 0)
     }
   end
 
@@ -2450,7 +2460,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         peer_max_frame_size =
           clamp_max_frame_size(Map.get(settings, :max_frame_size, state.peer_max_frame_size))
 
-        send_inbound(state, encode_frame(0x4, 0x1, 0, <<>>))
+        # A SETTINGS frame replayed from `prefix_bytes` that the dispatcher
+        # already ACKed must not be ACKed twice; it is still applied above.
+        state =
+          if state.prefix_settings_acked > 0 do
+            %{state | prefix_settings_acked: state.prefix_settings_acked - 1}
+          else
+            send_inbound(state, encode_frame(0x4, 0x1, 0, <<>>))
+          end
 
         # Remember the client-advertised values for the connection row.
         # Later SETTINGS frames overwrite earlier ones, matching RFC
@@ -5615,7 +5632,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # http_proxy_server; connect.ex knows its own id) can update the
       # inbound_connections row without re-deriving the id.
       inbound_connection_id: state.inbound_connection_id,
-      tenant_id: state.tenant_id
+      tenant_id: state.tenant_id,
+      # The client's last-advertised SETTINGS, as applied (replayed prefix
+      # frames included) — diagnostic, and what the F13 regression test
+      # reads to prove a pre-ACKed prefix SETTINGS was still applied.
+      client_settings: state.client_settings
     }
   end
 

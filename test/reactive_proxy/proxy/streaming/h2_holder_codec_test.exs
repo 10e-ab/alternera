@@ -316,6 +316,81 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     assert summary.streams_total == 1
   end
 
+  # Every SETTINGS ACK the codec sends within `timeout_ms` of silence —
+  # ignoring the non-ACK SETTINGS the budget governor may push at any time.
+  defp recv_settings_acks(sock, ps, timeout_ms, acc \\ []) do
+    case :gen_tcp.recv(sock, 0, timeout_ms) do
+      {:ok, bytes} ->
+        {:ok, frames, router} = H2FrameRouter.feed(ps.router, bytes)
+        acks = Enum.filter(frames, &match?({:settings, true, _}, &1))
+        recv_settings_acks(sock, %{ps | router: router}, timeout_ms, acc ++ acks)
+
+      {:error, :timeout} ->
+        {acc, ps}
+    end
+  end
+
+  test "a prefix SETTINGS the dispatcher already ACKed is applied but not ACKed again" do
+    # F13 (2026-08-23): `Http2Handler.attempt_streaming_forward` now ACKs
+    # the client's SETTINGS during its HEADERS peek (RFC 9113 §6.5.3) and
+    # hands the same frame to us inside `prefix_bytes` with
+    # `prefix_settings_acked: 1`. A second ACK on the wire would be a
+    # protocol-visible regression, so: none for the replayed frame, exactly
+    # one for the next SETTINGS the client sends live.
+    {test_sock, codec_sock} = loopback_pair()
+    parent = self()
+
+    # MAX_FRAME_SIZE 20_000 — a value we can observe being applied: the
+    # codec clamps its peer_max_frame_size from it and exposes it in the
+    # close summary's client_settings.
+    prefix_settings = encode_frame(0x4, 0x0, 0, <<0x5::16, 20_000::32>>)
+
+    codec_pid =
+      spawn_link(fn ->
+        receive do
+          :start ->
+            result =
+              H2HolderCodec.handle_connection(codec_sock,
+                tenant_id: "prefix-settings-acked-tenant",
+                client_ip: "127.0.0.1",
+                upstream_scheme: :http,
+                idle_timeout_ms: 10_000,
+                prefix_bytes: prefix_settings,
+                prefix_settings_acked: 1
+              )
+
+            send(parent, {:codec_done, result})
+        end
+      end)
+
+    :ok = :gen_tcp.controlling_process(codec_sock, codec_pid)
+    send(codec_pid, :start)
+    Process.flag(:trap_exit, true)
+
+    ps = peer_state()
+    {server_settings, ps} = recv_one_frame(test_sock, ps)
+    assert {:settings, false, _} = server_settings
+    {server_window_update, ps} = recv_one_frame(test_sock, ps)
+    assert {:window_update, 0, _} = server_window_update
+
+    # The replayed prefix SETTINGS must produce NO ACK.
+    {acks, ps} = recv_settings_acks(test_sock, ps, 500)
+
+    assert acks == [],
+           "the dispatcher already ACKed the prefix SETTINGS; codec sent #{inspect(acks)}"
+
+    # A live SETTINGS after the prefix is ACKed exactly once.
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0x0, 0, <<>>))
+    {acks, _ps} = recv_settings_acks(test_sock, ps, 500)
+    assert acks == [{:settings, true, []}]
+
+    :gen_tcp.close(test_sock)
+    assert_receive {:codec_done, {:ok, summary}}, 5_000
+
+    # ...and the prefix frame was still APPLIED, not just skipped.
+    assert summary.client_settings[:max_frame_size] == 20_000
+  end
+
   test "registers for StreamBudget updates and re-advertises MAX_CONCURRENT_STREAMS on push" do
     # No upstream needed: the codec registers + handles the governor push
     # entirely on the inbound side.
