@@ -45,7 +45,10 @@
           <% end %>
         </div>
       </div>
-      <div class="hidden xl:block xl:flex-1 xl:min-w-[300px]">
+      <div class={[
+        "hidden xl:block xl:flex-1 xl:min-w-[300px]",
+        to_string(Map.get(@test, :type)) == "spy" && "xl:order-2"
+      ]}>
         <div class="flex items-center justify-between">
           <h3 class="text-lg font-bold text-gray-900 dark:text-white">
             {cond do
@@ -70,7 +73,10 @@
       </div>
       <div
         :if={to_string(Map.get(@test, :type)) in ["mock", "spy"]}
-        class="hidden xl:block xl:flex-1 xl:min-w-[300px]"
+        class={[
+          "hidden xl:block xl:flex-1 xl:min-w-[300px]",
+          to_string(Map.get(@test, :type)) == "spy" && "xl:order-1"
+        ]}
       >
         <h3 class="text-lg font-bold text-gray-900 dark:text-white">
           Request Assertions
@@ -733,8 +739,11 @@
       </div>
       <%!-- End LEFT COLUMN --%>
 
-      <%!-- MIDDLE COLUMN: Mock Response or Response Assertions --%>
-      <div class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start">
+      <%!-- MIDDLE COLUMN: Mock Response or Response Assertions (third column for spies) --%>
+      <div class={[
+        "w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start",
+        to_string(Map.get(@test, :type)) == "spy" && "order-2"
+      ]}>
         <%!-- Section header for mobile (hidden on xl) --%>
         <h3 class="xl:hidden text-lg font-bold text-gray-900 dark:text-white">
           {cond do
@@ -758,7 +767,7 @@
       </div>
       <%!-- End MIDDLE COLUMN --%>
 
-      <%!-- THIRD COLUMN: Request Assertions (mocks and spies) --%>
+      <%!-- THIRD COLUMN: Request Assertions (mocks and spies; middle column for spies) --%>
       <.request_assertions_column test={@test} myself={@myself} exchange_data={@exchange_data} />
       <%!-- End THIRD COLUMN --%>
     </div>

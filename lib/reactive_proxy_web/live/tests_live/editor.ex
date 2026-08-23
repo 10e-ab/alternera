@@ -3400,7 +3400,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # ============================================================================
 
   @doc """
-  Renders the Request Assertions column (THIRD COLUMN) - only shown for mocks.
+  Renders the Request Assertions column - shown for mocks and spies.
+
+  For mocks it is the third column (after Mock Response); for spies it is
+  ordered before Response Assertions since the request side is what a spy
+  primarily validates.
   """
   attr :test, :map, required: true
   attr :myself, :any, required: true
@@ -3410,7 +3414,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     ~H"""
     <div
       :if={to_string(Map.get(@test, :type)) in ["mock", "spy"]}
-      class="w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start"
+      class={[
+        "w-full xl:flex-1 xl:min-w-[300px] space-y-4 self-start",
+        to_string(Map.get(@test, :type)) == "spy" && "order-1"
+      ]}
     >
       <h3 class="xl:hidden text-lg font-bold text-gray-900 dark:text-white">
         Request Assertions
