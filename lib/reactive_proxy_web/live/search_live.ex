@@ -4370,10 +4370,17 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Timeline functions
 
-  # Load timeline data for the current graph type (from socket assigns)
+  # Load timeline data for the current graph type (from socket assigns) —
+  # the expand path. While a search is still in flight its results have not
+  # landed yet, so the stats defer exactly as they do for a new search rather
+  # than reintroducing the pool contention from the other side; once the page is
+  # on screen (or the scan pauses) there is nothing to wait for and they run now.
   defp load_timeline_data(socket, tenant_id, {from, to}) do
     graph_type = socket.assigns.timeline_graph
-    load_timeline_data(socket, tenant_id, {from, to}, graph_type)
+
+    load_timeline_data(socket, tenant_id, {from, to}, graph_type,
+      deferred: socket.assigns.search_loading
+    )
   end
 
   # Load timeline data for a specific graph type.
@@ -4386,7 +4393,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   #   per-bucket COUNT queries (which carry the same ILIKE filters as the search) don't
   #   compete with the results query for the SearchRepo pool and disk; the results table
   #   fills first, then start_pending_timeline/1 runs the stats.
-  defp load_timeline_data(socket, tenant_id, {from, to}, graph_type, opts \\ []) do
+  defp load_timeline_data(socket, tenant_id, {from, to}, graph_type, opts) do
     # Build an Ecto query with all current filters applied
     # This ensures timeline matches the search results exactly
     base_query = build_timeline_query(socket, tenant_id, from, to)

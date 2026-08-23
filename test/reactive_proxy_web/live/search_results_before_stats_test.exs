@@ -93,6 +93,41 @@ defmodule ReactiveProxyWeb.SearchResultsBeforeStatsTest do
       refute assigns.timeline_loading
     end
 
+    test "expanding mid-search defers too, expanding after it does not", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      ex = create_http_exchange(tenant, %{url: "https://expand.example.test/one"})
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/search?url=expand.example.test&timeline_collapsed=true")
+      assert_row_rendered(view, ex.id)
+      wait_until(view, &(not &1.search_loading))
+
+      # A search still in flight has no results on screen yet, so an expand must
+      # park like a new search does instead of racing the results query.
+      put_assigns(view, %{search_loading: true})
+      render_click(view, "toggle_timeline", %{})
+      assert_patch(view)
+
+      assigns = assigns(view)
+      assert assigns.timeline_pending_request != nil
+      assert assigns.timeline_started_at == nil
+
+      # Collapse, clear the in-flight flag, expand again: with the results
+      # already delivered there is nothing to wait for.
+      render_click(view, "toggle_timeline", %{})
+      assert_patch(view)
+      put_assigns(view, %{search_loading: false})
+      render_click(view, "toggle_timeline", %{})
+      assert_patch(view)
+
+      assigns = assigns(view)
+      assert assigns.timeline_pending_request == nil
+      assert is_integer(assigns.timeline_started_at)
+    end
+
     test "an empty search never runs the timeline", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/search?url=nothing-matches.example.test")

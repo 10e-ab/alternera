@@ -73,6 +73,8 @@ defmodule ReactiveProxyWeb.UpController do
 
   use ReactiveProxyWeb, :controller
 
+  require Logger
+
   alias ReactiveProxy.Proxy.AcceptWorkerSupervisor
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.HttpProxyServer
@@ -128,12 +130,19 @@ defmodule ReactiveProxyWeb.UpController do
     # A probe that raises would otherwise answer 500 through the error view.
     # Most LBs read that as unhealthy anyway, but answer deliberately.
     e ->
+      Logger.error(
+        "[Up] Readiness probe raised: #{Exception.message(e)}\n" <>
+          Exception.format_stacktrace(__STACKTRACE__)
+      )
+
       {503, %{status: "DOWN", draining: false, reason: Exception.message(e)}}
   catch
     # Not merely defensive: every reader below is a call into another process,
     # so a supervisor or tracker that is down (or restarting) exits the caller
     # rather than raising, and `rescue` alone would not see it.
     :exit, reason ->
+      Logger.error("[Up] Readiness probe exited: #{inspect(reason)}")
+
       {503, %{status: "DOWN", draining: false, reason: "probe failed: #{inspect(reason)}"}}
   end
 
