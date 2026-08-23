@@ -338,6 +338,12 @@ config :reactive_proxy,
     # LiveView tenant membership cache (LiveUserAuth)
     tenant_membership_cache_ttl_ms: 300_000
   ],
+  # Every recording buffer: a row that keeps failing with a transient error
+  # for longer than this is quarantined (loudly) on its next failure instead
+  # of being retried forever. See ReactiveProxy.Proxy.RecordingRetry.
+  recording_retry: [
+    max_age_ms: 10 * 60 * 1_000
+  ],
   # Exchange buffer - batches HTTP exchange inserts to reduce DB round-trips
   # Higher thresholds = fewer inserts but more memory and delayed visibility
   exchange_buffer: [

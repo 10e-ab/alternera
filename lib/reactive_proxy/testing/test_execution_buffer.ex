@@ -176,12 +176,29 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
         {batch_size, state}
 
       {:error, :retriable, e} ->
-        Logger.warning(
-          "[TestExecutionBuffer] Bulk insert of #{batch_size} records hit a transient " <>
-            "error, keeping for retry: #{Exception.message(e)}"
-        )
+        case overdue_ids(batch) do
+          [] ->
+            Logger.warning(
+              "[TestExecutionBuffer] Bulk insert of #{batch_size} records hit a transient " <>
+                "error, keeping for retry: #{Exception.message(e)}"
+            )
 
-        {0, state}
+            {0, state}
+
+          overdue ->
+            # Bounded retry (RecordingRetry moduledoc): rows past the retry
+            # window go through salvage, and the ones that STILL fail are
+            # quarantined instead of pinning this batch forever.
+            Logger.error(
+              "[TestExecutionBuffer] Bulk insert of #{batch_size} records failed again with a " <>
+                "transient error and #{length(overdue)} of them have been retrying for " <>
+                "longer than #{RecordingRetry.max_age_ms()}ms — salvaging row-by-row; rows " <>
+                "that still fail are QUARANTINED: #{Exception.message(e)}"
+            )
+
+            overdue = MapSet.new(overdue)
+            salvage_batch(batch, state, exhausted?: &MapSet.member?(overdue, &1))
+        end
 
       {:error, :poison, e} ->
         Logger.warning(
@@ -189,32 +206,51 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
             "(#{Exception.message(e)}) — salvaging row-by-row"
         )
 
-        by_id = Map.new(batch)
-        rows = Enum.map(batch, fn {id, {db_record, _data, _fn, _ts}} -> {id, db_record} end)
-
-        %{durable: durable} =
-          RecordingRetry.salvage_row_by_row("test_executions", rows, "[TestExecutionBuffer]", %{
-            durable: fn id ->
-              {_db_record, execution_data, broadcast_fn, ts} = Map.fetch!(by_id, id)
-              :ets.delete(@buffer_table, id)
-              run_broadcast(broadcast_fn, id, execution_data, ts)
-            end,
-            quarantine: fn id, _e ->
-              :ets.delete(@buffer_table, id)
-            end
-          })
-
-        state =
-          if durable > 0 do
-            state
-            |> put_in([:stats, :flushed], state.stats.flushed + durable)
-            |> put_in([:stats, :flushes], state.stats.flushes + 1)
-          else
-            state
-          end
-
-        {durable, state}
+        salvage_batch(batch, state, [])
     end
+  end
+
+  # Row-by-row salvage of one batch: good rows land, poison rows (and, when
+  # `opts[:exhausted?]` says so, rows whose retry budget is spent) are
+  # quarantined. Rows leave the buffer table only through those two paths.
+  defp salvage_batch(batch, state, opts) do
+    by_id = Map.new(batch)
+    rows = Enum.map(batch, fn {id, {db_record, _data, _fn, _ts}} -> {id, db_record} end)
+
+    %{durable: durable} =
+      RecordingRetry.salvage_row_by_row(
+        "test_executions",
+        rows,
+        "[TestExecutionBuffer]",
+        %{
+          durable: fn id ->
+            {_db_record, execution_data, broadcast_fn, ts} = Map.fetch!(by_id, id)
+            :ets.delete(@buffer_table, id)
+            run_broadcast(broadcast_fn, id, execution_data, ts)
+          end,
+          quarantine: fn id, _e ->
+            :ets.delete(@buffer_table, id)
+          end
+        },
+        opts
+      )
+
+    state =
+      if durable > 0 do
+        state
+        |> put_in([:stats, :flushed], state.stats.flushed + durable)
+        |> put_in([:stats, :flushes], state.stats.flushes + 1)
+      else
+        state
+      end
+
+    {durable, state}
+  end
+
+  defp overdue_ids(batch) do
+    batch
+    |> Enum.map(fn {id, {_db_record, _data, _fn, ts}} -> {id, ts} end)
+    |> RecordingRetry.overdue_ids(RecordingRetry.max_age_ms())
   end
 
   # Live-tail freshness gate (StreamBuffer.fresh?/1): a backlog draining

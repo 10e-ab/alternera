@@ -36,6 +36,18 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
       end
     end
 
+    test "client-side encode errors are poison: those bytes can never be encoded" do
+      # F8 (docs/CONFORMANCE_FINDINGS.md): a non-UTF-8 header name reached a
+      # jsonb column; the JSON encoder raised BEFORE the server saw the row,
+      # so there is no pg_code — and the batch was retried once a second,
+      # forever.
+      assert RecordingRetry.classify(%Jason.EncodeError{message: "invalid byte 0x85 in <<…>>"}) ==
+               :poison
+
+      assert RecordingRetry.classify(%DBConnection.EncodeError{message: "expected a binary"}) ==
+               :poison
+    end
+
     test "unknown exceptions default to retriable" do
       # Keeping a row too long is recoverable; deleting it is not.
       assert RecordingRetry.classify(%RuntimeError{message: "?"}) == :retriable
@@ -69,6 +81,131 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
 
       assert {:error, :poison, %Postgrex.Error{}} =
                RecordingRetry.insert_classified("websocket_messages", [poison])
+    end
+  end
+
+  describe "insert_classified/2 with bytes Postgrex cannot encode" do
+    setup do
+      tenant = create_tenant(%{})
+      session_id = insert_session!(tenant.id)
+      %{tenant: tenant, session_id: session_id}
+    end
+
+    test "a non-UTF-8 value in a text column is rejected by the server: poison", ctx do
+      poison =
+        message_db_record(ctx.session_id, ctx.tenant.id, %{payload_text: "header" <> <<0x85>>})
+
+      assert {:error, :poison, %Postgrex.Error{postgres: %{pg_code: "22021"}}} =
+               RecordingRetry.insert_classified("websocket_messages", [poison])
+    end
+
+    test "a non-UTF-8 key in a jsonb column fails in the JSON encoder: poison, not transient",
+         ctx do
+      # This is the F8 shape: the header map goes to jsonb, and the encoder
+      # raises client-side with no SQLSTATE.
+      poison =
+        message_db_record(ctx.session_id, ctx.tenant.id, %{metadata: %{"header\x85" => "v"}})
+
+      assert {:error, :poison, %Jason.EncodeError{}} =
+               RecordingRetry.insert_classified("websocket_messages", [poison])
+    end
+
+    test "its batchmates land and it is quarantined instead of retried forever", ctx do
+      good1 = message_db_record(ctx.session_id, ctx.tenant.id)
+
+      poison =
+        message_db_record(ctx.session_id, ctx.tenant.id, %{metadata: %{"header\x85" => "v"}})
+
+      good2 = message_db_record(ctx.session_id, ctx.tenant.id)
+
+      Enum.each([good1, poison, good2], &seed_buffer(&1, ctx.tenant.id))
+
+      {:ok, _flushed} = WebSocketMessageBuffer.flush()
+
+      assert message_count(good1.id) == 1
+      assert message_count(good2.id) == 1
+      assert message_count(poison.id) == 0
+
+      for record <- [good1, poison, good2] do
+        assert :ets.lookup(:websocket_message_buffer, record.id) == []
+      end
+    end
+  end
+
+  describe "bounded retry" do
+    test "a row is overdue once it has waited max_age or longer" do
+      refute RecordingRetry.retry_exhausted?(1_000, 500, 1_499)
+      assert RecordingRetry.retry_exhausted?(1_000, 500, 1_500)
+      assert RecordingRetry.overdue_ids([{:a, 0}, {:b, 900}, {:c, 100}], 500, 1_000) == [:a, :c]
+    end
+
+    test "the window is configured and positive" do
+      assert RecordingRetry.max_age_ms() ==
+               Application.get_env(:reactive_proxy, :recording_retry)[:max_age_ms]
+
+      assert is_integer(RecordingRetry.max_age_ms()) and RecordingRetry.max_age_ms() > 0
+    end
+
+    test "salvage quarantines an overdue row that fails again, keeps a fresh one, lands the rest" do
+      test = self()
+      transient = %DBConnection.ConnectionError{message: "down"}
+
+      insert = fn _table, [%{id: id}] ->
+        if id == :lands, do: {:ok, 1}, else: {:error, :retriable, transient}
+      end
+
+      result =
+        RecordingRetry.salvage_row_by_row(
+          "t",
+          [{:overdue, %{id: :overdue}}, {:fresh, %{id: :fresh}}, {:lands, %{id: :lands}}],
+          "[test]",
+          %{
+            durable: fn id -> send(test, {:durable, id}) end,
+            quarantine: fn id, _e -> send(test, {:quarantine, id}) end,
+            exhausted: fn id, _e -> send(test, {:exhausted, id}) end
+          },
+          insert: insert,
+          exhausted?: &(&1 == :overdue)
+        )
+
+      assert result == %{durable: 1, retriable: 1, quarantined: 0, exhausted: 1}
+      assert_received {:durable, :lands}
+      assert_received {:exhausted, :overdue}
+      refute_received {:quarantine, _}
+      refute_received {:exhausted, :fresh}
+    end
+
+    test "without an exhausted callback, an overdue row goes through quarantine" do
+      test = self()
+
+      result =
+        RecordingRetry.salvage_row_by_row(
+          "t",
+          [{:overdue, %{id: :overdue}}],
+          "[test]",
+          %{
+            durable: fn _ -> :ok end,
+            quarantine: fn id, _e -> send(test, {:quarantine, id}) end
+          },
+          insert: fn _, _ -> {:error, :retriable, %RuntimeError{message: "?"}} end,
+          exhausted?: fn _ -> true end
+        )
+
+      assert result.exhausted == 1
+      assert_received {:quarantine, :overdue}
+    end
+
+    test "without an exhausted? predicate, nothing is ever quarantined for being old" do
+      result =
+        RecordingRetry.salvage_row_by_row(
+          "t",
+          [{:row, %{id: :row}}],
+          "[test]",
+          %{durable: fn _ -> :ok end, quarantine: fn _, _ -> flunk("must not quarantine") end},
+          insert: fn _, _ -> {:error, :retriable, %RuntimeError{message: "?"}} end
+        )
+
+      assert result == %{durable: 0, retriable: 1, quarantined: 0, exhausted: 0}
     end
   end
 
