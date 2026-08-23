@@ -312,6 +312,8 @@ defmodule ReactiveProxyWeb.SearchResultsBeforeStatsTest do
     test "picks a unit by magnitude" do
       assert format_elapsed(850) == "850ms"
       assert format_elapsed(1_230) == "1.23s"
+      # Exact seconds keep both decimals so the live badge does not jitter.
+      assert format_elapsed(5_000) == "5.00s"
       assert format_elapsed(65_000) == "1m 05s"
       assert format_elapsed(nil) == ""
     end

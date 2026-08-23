@@ -44,10 +44,20 @@ defmodule ReactiveProxyWeb.Components.SearchTiming do
     """
   end
 
-  @doc "Formats a millisecond duration compactly: `850ms`, `1.23s`, `1m 05s`."
+  @doc """
+  Formats a millisecond duration compactly: `850ms`, `1.23s`, `5.00s`, `1m 05s`.
+
+  Seconds always carry two decimals (`float_to_binary/2` rather than
+  `Float.round/2`, which would render an exact second as `5.0s`): the badge
+  ticks live while a chunked scan runs, and a fixed width keeps it from
+  jittering as the value crosses a whole second.
+  """
   def format_elapsed(nil), do: ""
   def format_elapsed(ms) when ms < 1_000, do: "#{ms}ms"
-  def format_elapsed(ms) when ms < 60_000, do: "#{Float.round(ms / 1_000, 2)}s"
+
+  def format_elapsed(ms) when ms < 60_000 do
+    :erlang.float_to_binary(ms / 1_000, decimals: 2) <> "s"
+  end
 
   def format_elapsed(ms) do
     minutes = div(ms, 60_000)
