@@ -68,7 +68,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files suite sections cases exclude_cases)
+  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files suite suites sections cases exclude_cases)
 
   defp do_perform(args, attempt) do
     test_type = Map.get(args, "test_type", "system")
@@ -336,7 +336,9 @@ defmodule ReactiveProxy.Observatory.PullWorker do
 
     # Conformance runs carry their suite in `protocol` (TestRun moduledoc).
     # An unknown suite is refused here rather than at execution time, so the
-    # run never exists in a half-configured state.
+    # run never exists in a half-configured state. A multi-suite trigger
+    # (`suites`) creates the FIRST suite's run here; TestWorker creates the
+    # follow-on runs for the rest, one per suite, and runs them in order.
     with {:ok, protocol, config} <- conformance_protocol(type, ctx.load_config, config),
          {:ok, run} <-
            TestRun.create(
@@ -360,13 +362,21 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   end
 
   defp conformance_protocol(:conformance, load_config, config) do
-    suite = Map.get(load_config, "suite") || ReactiveProxy.Conformance.default_suite_id()
+    suites = ReactiveProxy.Conformance.requested_suites(load_config)
 
-    if ReactiveProxy.Conformance.valid_suite?(suite) do
-      {:ok, suite, Map.put(config, "suite", suite)}
-    else
-      Logger.error("Observatory PullWorker: unknown conformance suite #{inspect(suite)}")
-      {:error, {:unknown_conformance_suite, suite}}
+    case Enum.reject(suites, &ReactiveProxy.Conformance.valid_suite?/1) do
+      [] ->
+        [suite | _] = suites
+        config = Map.put(config, "suite", suite)
+
+        config =
+          if length(suites) > 1, do: Map.put(config, "suites", suites), else: config
+
+        {:ok, suite, config}
+
+      [unknown | _] ->
+        Logger.error("Observatory PullWorker: unknown conformance suite #{inspect(unknown)}")
+        {:error, {:unknown_conformance_suite, unknown}}
     end
   end
 

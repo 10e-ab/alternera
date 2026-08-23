@@ -85,6 +85,57 @@ defmodule ReactiveProxy.Observatory.TestWorkerConformanceTest do
     )
   end
 
+  describe "create_follow_on_conformance_run/3" do
+    test "copies the batch's attribution, swaps the suite and drops the first run's outcome" do
+      first =
+        create_run(%{
+          trigger: :scheduled,
+          config: %{
+            "suites" => ["h2spec", "testssl-reverse"],
+            "triggered_by" => %{"via" => "dashboard"}
+          }
+        })
+
+      # The first run finished before the follow-on exists, so its config
+      # already carries its own diff/selection.
+      TestRun.complete!(
+        first.id,
+        %{
+          status: :failed,
+          finished_at: DateTime.utc_now(),
+          config:
+            first.config
+            |> Map.put("diff", %{"new_failures" => ["http2/5.1/2"]})
+            |> Map.put("selection", %{})
+        },
+        actor: @actor
+      )
+
+      assert {:ok, follow_on_id} =
+               TestWorker.create_follow_on_conformance_run(first.id, "testssl-reverse", @actor)
+
+      follow_on = Ash.get!(TestRun, follow_on_id, actor: @actor)
+
+      assert follow_on.type == :conformance
+      assert follow_on.protocol == "testssl-reverse"
+      assert follow_on.status == :pending
+      assert follow_on.trigger == :scheduled
+      assert follow_on.git_sha == "abc123"
+      assert follow_on.git_branch == "main"
+      assert follow_on.config["suite"] == "testssl-reverse"
+      assert follow_on.config["suites"] == ["h2spec", "testssl-reverse"]
+      assert follow_on.config["triggered_by"] == %{"via" => "dashboard"}
+      assert follow_on.config["target_snapshot"] == first.config["target_snapshot"]
+      refute Map.has_key?(follow_on.config, "diff")
+      refute Map.has_key?(follow_on.config, "selection")
+    end
+
+    test "a missing first run is an error, not a crash" do
+      assert :error =
+               TestWorker.create_follow_on_conformance_run(Ash.UUID.generate(), "h2spec", @actor)
+    end
+  end
+
   test "stores one TestResult per case with id/title/detail" do
     run = create_run()
 

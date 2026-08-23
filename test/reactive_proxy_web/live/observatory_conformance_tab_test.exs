@@ -49,8 +49,10 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
 
     assert has_element?(view, "#conformance-selector")
     assert has_element?(view, "#conformance-suite-h2spec", "h2spec")
-    assert has_element?(view, "#conformance-selector", "Runs against the local target")
+    assert has_element?(view, "#conformance-target", "local")
     assert has_element?(view, "#trigger-conformance-button")
+    assert has_element?(view, "button[phx-click=select_all_conformance_suites]", "All")
+    assert has_element?(view, "button[phx-click=deselect_all_conformance_suites]", "None")
 
     # Load-test-only trigger surfaces are not shown on this tab
     refute has_element?(view, "button[phx-click=toggle_load_selector]")
@@ -66,15 +68,54 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     end
   end
 
-  test "the picker names the listener the SELECTED suite connects to", %{conn: conn} do
+  test "the picker names the listener each suite connects to", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/observatory?tab=conformance")
     view |> element("#run-conformance-button") |> render_click()
 
-    assert has_element?(view, "#conformance-selector", "reverse TLS listener")
+    assert has_element?(view, "#conformance-suite-h2spec", "reverse TLS listener")
+    assert has_element?(view, "#conformance-suite-autobahn-server", "reverse plain listener")
+  end
 
-    view |> element("#conformance-suite-autobahn-server") |> render_click()
+  test "the picker is a multi-select with All/None and a counted Run button", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/observatory?tab=conformance")
+    view |> element("#run-conformance-button") |> render_click()
 
-    assert has_element?(view, "#conformance-selector", "reverse plain listener")
+    # Every suite this box can run starts selected, like the load picker's
+    # protocols; unavailable ones are rendered disabled and never selected.
+    available =
+      ReactiveProxy.Conformance.suites()
+      |> Enum.filter(&ReactiveProxy.Conformance.suite_available?/1)
+
+    assert has_element?(
+             view,
+             "#trigger-conformance-button",
+             "Run #{length(available)} Suite"
+           )
+
+    for suite <- ReactiveProxy.Conformance.suites() do
+      checkbox = "#conformance-suite-#{suite.id} input[type=checkbox]"
+
+      if suite in available do
+        assert has_element?(view, "#{checkbox}[checked]")
+        refute has_element?(view, "#{checkbox}[disabled]")
+      else
+        refute has_element?(view, "#{checkbox}[checked]")
+        assert has_element?(view, "#{checkbox}[disabled]")
+      end
+    end
+
+    view |> element("button[phx-click=deselect_all_conformance_suites]") |> render_click()
+    assert has_element?(view, "#trigger-conformance-button[disabled]", "Run 0 Suites")
+
+    view |> element("#conformance-suite-h2spec input[type=checkbox]") |> render_click()
+    assert has_element?(view, "#trigger-conformance-button", "Run 1 Suite")
+    refute has_element?(view, "#trigger-conformance-button[disabled]")
+
+    view |> element("#conformance-suite-testssl-reverse input[type=checkbox]") |> render_click()
+    assert has_element?(view, "#trigger-conformance-button", "Run 2 Suites")
+
+    view |> element("button[phx-click=select_all_conformance_suites]") |> render_click()
+    assert has_element?(view, "#trigger-conformance-button", "Run #{length(available)} Suite")
   end
 
   test "lists a completed conformance run with case counts and the diff badge", %{conn: conn} do
@@ -127,33 +168,61 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     assert has_element?(view, diff, "hpack/4.2/1")
   end
 
-  test "schedule modal offers a suite select for conformance and saves the suite option", %{
-    conn: conn
-  } do
+  test "schedule modal offers suite checkboxes for conformance and saves the suites option",
+       %{conn: conn} do
     target = create_target!(%{name: "Local", is_local: true})
 
     {:ok, view, _html} = live(conn, "/observatory?tab=config")
 
     view |> element("#new-schedule-button") |> render_click()
     assert has_element?(view, "#schedule-form")
-    refute has_element?(view, "#schedule_suite")
+    refute has_element?(view, "#schedule_suites")
 
     view
     |> element("#schedule-form")
     |> render_change(%{"schedule" => %{"test_type" => "conformance"}})
 
-    assert has_element?(view, "#schedule_suite")
-    assert has_element?(view, "#schedule_suite option[value=h2spec]")
+    assert has_element?(view, "#schedule_suites")
 
+    # Switching the type seeds every suite ticked (the change event that
+    # switched the type carried no suites — the load form has none).
+    for suite <- ReactiveProxy.Conformance.suites() do
+      assert has_element?(
+               view,
+               "#schedule_suites input[name='schedule[suites][]'][value=#{suite.id}][checked]"
+             )
+    end
+
+    # ...while unticking everything with the type unchanged stays unticked.
+    # (Payloads sent straight to the event: `element |> render_change` merges
+    # the DOM's ticked boxes back in, which a browser does not do.)
+    render_change(view, "validate_schedule", %{
+      "schedule" => %{"test_type" => "conformance", "name" => "x"}
+    })
+
+    refute has_element?(view, "#schedule_suites input[checked]")
+
+    # And switching back to load re-seeds the protocols the same way.
+    render_change(view, "validate_schedule", %{
+      "schedule" => %{"test_type" => "load", "name" => "x"}
+    })
+
+    assert has_element?(view, "#schedule-form input[name='schedule[protocols][]'][checked]")
+
+    render_change(view, "validate_schedule", %{
+      "schedule" => %{"test_type" => "conformance", "name" => "x"}
+    })
+
+    # Ticked out of order: stored in registry (= execution) order.
     view
     |> element("#schedule-form")
     |> render_submit(%{
       "schedule" => %{
-        "name" => "Nightly h2spec",
+        "name" => "Nightly conformance",
         "cron_schedule" => "0 3 * * *",
         "test_type" => "conformance",
         "target_id" => target.id,
-        "suite" => "h2spec",
+        "suites" => ["testssl-reverse", "h2spec"],
         "enabled" => "true"
       }
     })
@@ -163,11 +232,68 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     assert [schedule] =
              Schedule
              |> Ash.read!(authorize?: false)
-             |> Enum.filter(&(&1.name == "Nightly h2spec"))
+             |> Enum.filter(&(&1.name == "Nightly conformance"))
 
     assert schedule.test_type == :conformance
-    assert schedule.options == %{"suite" => "h2spec"}
+    assert schedule.options == %{"suites" => ["h2spec", "testssl-reverse"]}
     assert has_element?(view, "#observatory-schedules", "conformance")
+
+    # Editing shows the saved suites ticked and nothing else
+    view |> element("#edit-schedule-#{schedule.id}") |> render_click()
+    assert has_element?(view, "#schedule_suites input[value=h2spec][checked]")
+    assert has_element?(view, "#schedule_suites input[value=testssl-reverse][checked]")
+    refute has_element?(view, "#schedule_suites input[value=autobahn-server][checked]")
+  end
+
+  test "a conformance schedule with no suite ticked is refused", %{conn: conn} do
+    target = create_target!(%{name: "Local", is_local: true})
+
+    {:ok, view, _html} = live(conn, "/observatory?tab=config")
+    view |> element("#new-schedule-button") |> render_click()
+
+    view
+    |> element("#schedule-form")
+    |> render_submit(%{
+      "schedule" => %{
+        "name" => "Empty",
+        "cron_schedule" => "0 3 * * *",
+        "test_type" => "conformance",
+        "target_id" => target.id,
+        "enabled" => "true"
+      }
+    })
+
+    # Flash messages are not rendered into the page HTML in this app, so
+    # assert it on the socket.
+    assert flash_error(view) == "Select at least one suite"
+    assert has_element?(view, "#schedule-form")
+    assert [] = Schedule |> Ash.read!(authorize?: false) |> Enum.filter(&(&1.name == "Empty"))
+  end
+
+  test "editing a legacy single-suite conformance schedule ticks that suite", %{conn: conn} do
+    target = create_target!(%{name: "Local", is_local: true})
+
+    schedule =
+      Schedule
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          name: "Legacy h2spec",
+          cron_schedule: "0 4 * * *",
+          test_type: :conformance,
+          target_id: target.id,
+          options: %{"suite" => "h2spec"},
+          enabled: true
+        },
+        authorize?: false
+      )
+      |> Ash.create!()
+
+    {:ok, view, _html} = live(conn, "/observatory?tab=config")
+    view |> element("#edit-schedule-#{schedule.id}") |> render_click()
+
+    assert has_element?(view, "#schedule_suites input[value=h2spec][checked]")
+    refute has_element?(view, "#schedule_suites input[value=testssl-reverse][checked]")
   end
 
   test "run detail page renders the diff block and the case table", %{conn: conn} do
@@ -191,6 +317,13 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     assert has_element?(view, "#conformance-cases tr[data-conformance-section='http2/5.1']")
     assert has_element?(view, "#conformance-cases", "expected GOAWAY | got Timeout")
     assert has_element?(view, "#conformance-cases", "generic/1/1")
+  end
+
+  defp flash_error(view) do
+    view.pid
+    |> :sys.get_state()
+    |> then(& &1.socket.assigns.flash)
+    |> Phoenix.Flash.get(:error)
   end
 
   defp create_conformance_run!(diff \\ default_diff()) do

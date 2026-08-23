@@ -375,11 +375,24 @@ repairs the document, keeps what was reached, and sets
 
 ### From the Observatory
 
-Observatory → **Conformance** tab → *Run Conformance* → pick the suite →
-*Run*. The run streams its output live; when it completes the row shows
-`passed/executed` plus the diff badge, and expanding it shows the case
-matrix. Schedules (Configuration tab) accept `Conformance` as a test type
-with a suite option.
+Observatory → **Conformance** tab → *Run Conformance* → tick the suites
+(every suite this box can run starts ticked; *All* / *None* as on the load
+picker; a suite whose prerequisite is missing is greyed out with the
+reason) → *Run N Suites*. The suites run **one after another** — they all
+dial the same listeners — each as its own run row, so a batch of three
+produces three rows with three diffs. Each run streams its output live;
+when it completes the row shows `passed/executed` plus the diff badge, and
+expanding it shows the case matrix. Schedules (Configuration tab) accept
+`Conformance` as a test type with the same suite checkboxes, stored as
+`options["suites"]` (older rows with a single `options["suite"]` still
+run).
+
+A batch is a single trigger: the PullWorker creates the first suite's run
+and the TestWorker creates each later run right before it starts (not up
+front as pending — `StuckRunCleanupWorker` fails anything pending for more
+than five minutes, and the earlier suites take longer). Follow-on rows share
+the batch's trigger, target, schedule and git attribution and carry the
+full list in `config["suites"]`.
 
 MCP: `list_conformance_suites` (each suite reports whether this deployment
 can run it, and why not when it cannot), `run_conformance_tests` (`suite`,

@@ -223,6 +223,27 @@ defmodule ReactiveProxy.Conformance do
   def default_suite_id, do: hd(@suites).id
 
   @doc """
+  The suites a trigger asked for, in request order and deduplicated:
+  `"suites"` (a list) wins over `"suite"`, and a trigger naming neither
+  gets the default. Never empty; ids are NOT validated here — see
+  `valid_suite?/1`.
+  """
+  def requested_suites(config) when is_map(config) do
+    suites =
+      case Map.get(config, "suites") do
+        [_ | _] = list -> list
+        _ -> [Map.get(config, "suite")]
+      end
+
+    suites
+    |> Enum.map(fn
+      nil -> default_suite_id()
+      id -> to_string(id)
+    end)
+    |> Enum.uniq()
+  end
+
+  @doc """
   Directory the runner writes reports to (`<runner_root>/conformance/reports`).
   """
   def reports_dir(root \\ Observatory.runner_root()) do

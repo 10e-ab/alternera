@@ -731,11 +731,82 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   # ── Conformance suite execution (ReactiveProxy.Conformance) ──────────
 
+  # A trigger may name several suites (the dashboard's multi-select, a
+  # schedule's `suites` option). PullWorker created the run for the FIRST
+  # one; each further suite gets its own run here, created right before it
+  # starts — NOT up front as `:pending`, because `StuckRunCleanupWorker`
+  # fails anything pending for more than five minutes and the earlier suites
+  # take longer than that. Suites run one after another: they all dial the
+  # same listeners, so concurrency would just make them flaky. The run rows
+  # share trigger/target/schedule/git attribution and `config["suites"]`,
+  # so the batch is recognisable in history.
   defp run_conformance_tests(run_id, args, target) do
     actor = ReactiveProxy.SystemActor.new()
     project_root = Observatory.runner_root()
-    suite = Map.get(args, "suite") || Conformance.default_suite_id()
+    [suite | rest] = Conformance.requested_suites(args)
 
+    run_conformance_suite(run_id, suite, args, project_root, actor, target)
+
+    Enum.each(rest, fn follow_on_suite ->
+      case create_follow_on_conformance_run(run_id, follow_on_suite, actor) do
+        {:ok, follow_on_id} ->
+          run_conformance_suite(
+            follow_on_id,
+            follow_on_suite,
+            Map.put(args, "suite", follow_on_suite),
+            project_root,
+            actor,
+            target
+          )
+
+        :error ->
+          :ok
+      end
+    end)
+
+    :ok
+  end
+
+  @doc false
+  # The run for a later suite of a multi-suite batch: same trigger, target,
+  # schedule and git attribution as the batch's first run; `config` carries
+  # the batch's `suites` with `suite` swapped, minus the first run's own
+  # outcome (`diff`/`selection`, which its completion wrote).
+  def create_follow_on_conformance_run(run_id, suite, actor) do
+    with {:ok, %TestRun{} = first} <- Ash.get(TestRun, run_id, actor: actor, error?: false),
+         {:ok, run} <-
+           TestRun.create(
+             %{
+               type: :conformance,
+               protocol: suite,
+               trigger: first.trigger,
+               git_sha: first.git_sha,
+               git_branch: first.git_branch,
+               git_commit_message: first.git_commit_message,
+               target_id: first.target_id,
+               schedule_id: first.schedule_id,
+               self_update_ran: first.self_update_ran,
+               config:
+                 (first.config || %{})
+                 |> Map.put("suite", suite)
+                 |> Map.drop(["diff", "selection"])
+             },
+             actor: actor
+           ) do
+      broadcast_run_created(run.id)
+      {:ok, run.id}
+    else
+      other ->
+        Logger.error(
+          "Observatory: failed to create follow-on conformance run for suite #{suite} " <>
+            "after run #{run_id}: #{inspect(other)}"
+        )
+
+        :error
+    end
+  end
+
+  defp run_conformance_suite(run_id, suite, args, project_root, actor, target) do
     Logger.info("Observatory TestWorker: starting conformance suite #{suite} for run #{run_id}")
 
     log_ash_error(TestRun.start(run_id, %{}, actor: actor), "start run #{run_id}")

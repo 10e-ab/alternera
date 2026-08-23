@@ -120,6 +120,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       end
 
       filters = %{"status" => "", "payload" => "", "protocol" => "", "target" => ""}
+      conformance_suites = conformance_suites()
 
       {:ok,
        socket
@@ -161,8 +162,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          show_system_selector: false,
          # Conformance suites (local target only — no target picker)
          conformance_running?: false,
-         conformance_suites: conformance_suites(),
-         selected_conformance_suite: ReactiveProxy.Conformance.default_suite_id(),
+         conformance_suites: conformance_suites,
+         selected_conformance_suites: default_selected_conformance_suites(conformance_suites),
          show_conformance_selector: false,
          conformance_trend_empty?: true,
          conformance_runner_available?: ReactiveProxy.Conformance.runner_available?(),
@@ -654,32 +655,66 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {:noreply, assign(socket, show_conformance_selector: false)}
   end
 
-  def handle_event("select_conformance_suite", %{"suite" => suite}, socket) do
+  def handle_event("toggle_conformance_suite", %{"suite" => suite}, socket) do
     if ReactiveProxy.Conformance.valid_suite?(suite) do
-      {:noreply, assign(socket, selected_conformance_suite: suite)}
+      selected = socket.assigns.selected_conformance_suites
+
+      selected =
+        if MapSet.member?(selected, suite),
+          do: MapSet.delete(selected, suite),
+          else: MapSet.put(selected, suite)
+
+      {:noreply, assign(socket, selected_conformance_suites: selected)}
     else
       {:noreply, socket}
     end
   end
 
+  def handle_event("select_all_conformance_suites", _, socket) do
+    {:noreply,
+     assign(socket,
+       selected_conformance_suites:
+         default_selected_conformance_suites(socket.assigns.conformance_suites)
+     )}
+  end
+
+  def handle_event("deselect_all_conformance_suites", _, socket) do
+    {:noreply, assign(socket, selected_conformance_suites: MapSet.new())}
+  end
+
   def handle_event("trigger_conformance", _, socket) do
-    suite = socket.assigns.selected_conformance_suite
+    # Registry order, not MapSet order: the suites run one after another
+    # and the history should read the way the picker does.
+    suites =
+      socket.assigns.conformance_suites
+      |> Enum.map(& &1.id)
+      |> Enum.filter(&MapSet.member?(socket.assigns.selected_conformance_suites, &1))
+
+    # Per-suite prerequisites (Autobahn is docker-only) — refuse here
+    # rather than letting the worker fail the run minutes later.
+    unavailable = Enum.reject(suites, &ReactiveProxy.Conformance.suite_available?/1)
 
     cond do
       not socket.assigns.runner_available? or not socket.assigns.conformance_runner_available? ->
         {:noreply,
          put_flash(socket, :error, "Conformance runner is not available on this deployment")}
 
-      # Per-suite prerequisites (Autobahn is docker-only) — refuse here
-      # rather than letting the worker fail the run minutes later.
-      not ReactiveProxy.Conformance.suite_available?(suite) ->
-        {:noreply, put_flash(socket, :error, ReactiveProxy.Conformance.unavailable_reason(suite))}
+      suites == [] ->
+        {:noreply, put_flash(socket, :error, "Select at least one suite")}
+
+      unavailable != [] ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           ReactiveProxy.Conformance.unavailable_reason(hd(unavailable))
+         )}
 
       TestRun.has_active_run?(:conformance) ->
         {:noreply, put_flash(socket, :error, "A conformance suite is already running")}
 
       true ->
-        config = %{"suite" => suite}
+        config = %{"suites" => suites}
 
         case enqueue_pull_worker(socket, "conformance", config) do
           {:ok, _job} ->
@@ -687,8 +722,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
              assign(socket, conformance_running?: true, show_conformance_selector: false)}
 
           {:error, reason} ->
-            Logger.error("Observatory: failed to enqueue conformance suite: #{inspect(reason)}")
-            {:noreply, put_flash(socket, :error, "Failed to start conformance suite")}
+            Logger.error("Observatory: failed to enqueue conformance suites: #{inspect(reason)}")
+            {:noreply, put_flash(socket, :error, "Failed to start conformance suites")}
         end
     end
   end
@@ -1104,11 +1139,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # Schedules (config tab)
 
   def handle_event("new_schedule", _, socket) do
+    params = new_schedule_params(socket)
+
     {:noreply,
      assign(socket,
        show_schedule_modal: true,
        editing_schedule: nil,
-       schedule_form: to_form(new_schedule_params(socket), as: :schedule)
+       schedule_seed_params: params,
+       schedule_form: to_form(params, as: :schedule)
      )}
   end
 
@@ -1118,11 +1156,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         {:noreply, socket}
 
       %Schedule{} = schedule ->
+        params = schedule_form_params(schedule)
+
         {:noreply,
          assign(socket,
            show_schedule_modal: true,
            editing_schedule: schedule,
-           schedule_form: to_form(schedule_form_params(schedule), as: :schedule)
+           schedule_seed_params: params,
+           schedule_form: to_form(params, as: :schedule)
          )}
     end
   end
@@ -1133,6 +1174,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   def handle_event("validate_schedule", %{"schedule" => params}, socket) do
+    params =
+      carry_type_options_on_type_switch(
+        params,
+        socket.assigns.schedule_form,
+        socket.assigns[:schedule_seed_params]
+      )
+
     {:noreply, assign(socket, schedule_form: to_form(params, as: :schedule))}
   end
 
@@ -1283,15 +1331,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # docker on the box running the suite, which a compiled release may not
   # have, and a suite that cannot run should say so in the picker rather
   # than failing a run minutes in.
-  # What the SELECTED suite connects to — h2spec wants the TLS listener,
-  # Autobahn the plain one, and the picker should not claim otherwise.
-  defp selected_conformance_target(suites, selected) do
-    case Enum.find(suites, &(&1.id == selected)) do
-      nil -> "reverse listener"
-      suite -> suite.target
-    end
-  end
-
   defp conformance_suites do
     Enum.map(ReactiveProxy.Conformance.suites(), fn suite ->
       Map.merge(suite, %{
@@ -1300,6 +1339,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       })
     end)
   end
+
+  # "All" for the conformance picker means every suite this box can run —
+  # an unavailable one is rendered disabled, so it must never be selected.
+  defp default_selected_conformance_suites(suites) do
+    suites
+    |> Enum.filter(& &1.available?)
+    |> MapSet.new(& &1.id)
+  end
+
+  defp run_conformance_label(1), do: "Run 1 Suite"
+  defp run_conformance_label(n), do: "Run #{n} Suites"
 
   # Run attribution — persisted into the run's config by PullWorker.
   defp triggered_by(user) do
@@ -1452,6 +1502,29 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   # Schedule form helpers
 
+  # The type-specific inputs (load protocols/payloads/…, conformance suites)
+  # only exist in the DOM for the type being shown, so the change event that
+  # switches the type carries none of the NEW type's values and every
+  # checkbox would render unticked. Re-seed them from the params the modal
+  # opened with (defaults, or the schedule being edited) — but only on a
+  # type switch: with the type unchanged, a missing key means the user
+  # unticked everything, and must stay missing.
+  @schedule_type_option_keys ~w(protocols payloads warmup multiplier suites)
+
+  defp carry_type_options_on_type_switch(
+         params,
+         %Phoenix.HTML.Form{params: previous},
+         %{} = seed
+       ) do
+    if params["test_type"] == previous["test_type"] do
+      params
+    else
+      Map.merge(Map.take(seed, @schedule_type_option_keys), params)
+    end
+  end
+
+  defp carry_type_options_on_type_switch(params, _form, _seed), do: params
+
   defp new_schedule_params(socket) do
     %{
       "name" => "",
@@ -1462,7 +1535,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "payloads" => ["small"],
       "warmup" => "1",
       "multiplier" => "1",
-      "suite" => ReactiveProxy.Conformance.default_suite_id(),
+      "suites" => ReactiveProxy.Conformance.suite_ids(),
       "enabled" => "true"
     }
   end
@@ -1479,7 +1552,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "payloads" => Map.get(options, "payloads") || ["small"],
       "warmup" => to_string(Map.get(options, "warmup") || "1"),
       "multiplier" => to_string(Map.get(options, "multiplier") || "1"),
-      "suite" => Map.get(options, "suite") || ReactiveProxy.Conformance.default_suite_id(),
+      "suites" => schedule_suites(schedule),
       "enabled" => to_string(schedule.enabled)
     }
   end
@@ -1503,13 +1576,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # System schedules run the full suite in v1 — no per-run options yet.
   defp schedule_options_from_params("system", _params), do: {:ok, %{}}
 
+  # Stored in registry order (the order the suites will run in), whatever
+  # order the checkboxes were ticked in.
   defp schedule_options_from_params("conformance", params) do
-    suite = params["suite"]
+    requested = params["suites"] |> List.wrap() |> MapSet.new()
 
-    if ReactiveProxy.Conformance.valid_suite?(suite) do
-      {:ok, %{"suite" => suite}}
+    suites =
+      ReactiveProxy.Conformance.suite_ids()
+      |> Enum.filter(&MapSet.member?(requested, &1))
+
+    if suites == [] do
+      {:error, "Select at least one suite"}
     else
-      {:error, "Select a conformance suite"}
+      {:ok, %{"suites" => suites}}
     end
   end
 
@@ -1534,6 +1613,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          }}
     end
   end
+
+  # Conformance schedules saved before the multi-select stored a single
+  # `suite`; the form edits either shape as a list.
+  defp schedule_suites(%Schedule{test_type: :conformance, options: options}) do
+    ReactiveProxy.Conformance.requested_suites(options || %{})
+  end
+
+  defp schedule_suites(%Schedule{}), do: ReactiveProxy.Conformance.suite_ids()
 
   defp normalize_multiplier(value) do
     case Integer.parse(to_string(value || "1")) do
@@ -2406,7 +2493,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   class="absolute right-0 top-full mt-1 z-50 bg-white dark:bg-[#18181B] border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg"
                   phx-click-away="close_conformance_selector"
                 >
-                  <div class="min-w-[300px] p-3">
+                  <div class="min-w-[260px] p-3">
                     <.runner_unavailable_banner :if={not @runner_available?} />
                     <div
                       :if={@runner_available? and not @conformance_runner_available?}
@@ -2414,64 +2501,110 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                     >
                       The conformance runner is not bundled with this deployment.
                     </div>
-                    <div class="space-y-1">
-                      <button
-                        :for={suite <- @conformance_suites}
-                        type="button"
-                        id={"conformance-suite-#{suite.id}"}
-                        phx-click="select_conformance_suite"
-                        phx-value-suite={suite.id}
-                        disabled={not suite.available?}
-                        class={[
-                          "w-full text-left px-2 py-1.5 rounded-md border text-sm",
-                          cond do
-                            not suite.available? ->
-                              "border-gray-200 dark:border-gray-700 text-gray-400 dark:text-gray-500 cursor-not-allowed"
-
-                            @selected_conformance_suite == suite.id ->
-                              "border-purple-500 bg-purple-50 dark:bg-purple-900/20 text-purple-900 dark:text-purple-200"
-
-                            true ->
-                              "border-gray-200 dark:border-gray-700 text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
-                          end
-                        ]}
+                    <div class="mb-2">
+                      <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                        Target
+                      </span>
+                      <div
+                        id="conformance-target"
+                        class="mt-1 px-2 py-1 text-sm rounded flex items-center justify-between gap-2 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300"
+                        title="Conformance suites dial back to this instance's own listeners"
                       >
-                        <div class="font-medium">{suite.name}</div>
-                        <div class="text-xs text-gray-500 dark:text-gray-400">
-                          {suite.description}
-                        </div>
-                        <div
-                          :if={not suite.available?}
-                          class="text-xs text-amber-600 dark:text-amber-400 mt-0.5"
-                        >
-                          {suite.unavailable_reason}
-                        </div>
-                      </button>
+                        <span class="truncate">local</span>
+                        <.icon name="hero-check" class="w-4 h-4 shrink-0" />
+                      </div>
                     </div>
-                    <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                      Runs against the local target ({selected_conformance_target(
-                        @conformance_suites,
-                        @selected_conformance_suite
-                      )})
-                    </p>
-                    <div class="mt-3 pt-2 border-t border-gray-200 dark:border-gray-700">
-                      <button
-                        type="button"
-                        id="trigger-conformance-button"
-                        phx-click="trigger_conformance"
-                        disabled={not @runner_available? or not @conformance_runner_available?}
+                    <div class="flex items-center justify-between mb-2 text-xs">
+                      <span class="font-medium text-gray-700 dark:text-gray-300">Suites</span>
+                      <div class="flex gap-2">
+                        <button
+                          type="button"
+                          phx-click="select_all_conformance_suites"
+                          class="text-blue-600 dark:text-blue-400 hover:underline"
+                        >
+                          All
+                        </button>
+                        <button
+                          type="button"
+                          phx-click="deselect_all_conformance_suites"
+                          class="text-blue-600 dark:text-blue-400 hover:underline"
+                        >
+                          None
+                        </button>
+                      </div>
+                    </div>
+                    <div class="space-y-1 max-h-[280px] overflow-y-auto">
+                      <label
+                        :for={suite <- @conformance_suites}
+                        id={"conformance-suite-#{suite.id}"}
+                        title={
+                          if(suite.available?,
+                            do: suite.description,
+                            else: suite.unavailable_reason
+                          )
+                        }
                         class={[
-                          "w-full h-[32px] px-3 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 flex items-center justify-center",
-                          if(@runner_available? and @conformance_runner_available?,
-                            do: "bg-purple-600 text-white hover:bg-purple-700",
-                            else:
-                              "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                          "flex items-start gap-2 px-2 py-1 rounded text-sm",
+                          if(suite.available?,
+                            do: "hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer",
+                            else: "cursor-not-allowed"
                           )
                         ]}
                       >
-                        <.icon name="hero-play" class="w-4 h-4 mr-1" /> Run
-                      </button>
+                        <input
+                          type="checkbox"
+                          checked={MapSet.member?(@selected_conformance_suites, suite.id)}
+                          disabled={not suite.available?}
+                          phx-click="toggle_conformance_suite"
+                          phx-value-suite={suite.id}
+                          class="mt-0.5 rounded border-gray-300 dark:border-gray-600"
+                        />
+                        <span class="min-w-0">
+                          <span class={[
+                            "block",
+                            if(suite.available?,
+                              do: "text-gray-800 dark:text-gray-200",
+                              else: "text-gray-400 dark:text-gray-500"
+                            )
+                          ]}>
+                            {suite.name}
+                          </span>
+                          <span class="block text-xs text-gray-500 dark:text-gray-400">
+                            {suite.target}
+                          </span>
+                          <span
+                            :if={not suite.available?}
+                            class="block text-xs text-amber-600 dark:text-amber-400"
+                          >
+                            {suite.unavailable_reason}
+                          </span>
+                        </span>
+                      </label>
                     </div>
+                    <button
+                      type="button"
+                      id="trigger-conformance-button"
+                      phx-click="trigger_conformance"
+                      disabled={
+                        not @runner_available? or not @conformance_runner_available? or
+                          @conformance_running? or
+                          MapSet.size(@selected_conformance_suites) == 0
+                      }
+                      class={[
+                        "mt-2 w-full h-[32px] text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 flex items-center justify-center",
+                        if(
+                          not @runner_available? or not @conformance_runner_available? or
+                            @conformance_running? or
+                            MapSet.size(@selected_conformance_suites) == 0,
+                          do:
+                            "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+                          else: "bg-purple-600 text-white hover:bg-purple-700"
+                        )
+                      ]}
+                    >
+                      <.icon name="hero-play" class="w-4 h-4 mr-1" />
+                      {run_conformance_label(MapSet.size(@selected_conformance_suites))}
+                    </button>
                   </div>
                 </div>
               <% end %>
@@ -4365,15 +4498,36 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             />
           </div>
           <%= if @form[:test_type].value == "conformance" do %>
-            <.reactive_select
-              label="Suite"
-              id="schedule_suite"
-              name="schedule[suite]"
-              value={@form[:suite].value}
-              options={Enum.map(@conformance_suites, &{&1.id, &1.name})}
-              error={field_error(@form[:suite])}
-              help="Conformance suites run against the local target's reverse listener."
-            />
+            <div>
+              <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Suites
+              </span>
+              <div
+                id="schedule_suites"
+                class="space-y-1 max-h-[140px] overflow-y-auto border border-gray-300 dark:border-gray-600 rounded-md p-2"
+              >
+                <label
+                  :for={suite <- @conformance_suites}
+                  title={suite.description}
+                  class="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer text-sm"
+                >
+                  <input
+                    type="checkbox"
+                    name="schedule[suites][]"
+                    value={suite.id}
+                    checked={suite.id in List.wrap(@form[:suites].value || [])}
+                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="text-gray-800 dark:text-gray-200">{suite.name}</span>
+                  <span class="text-xs text-gray-500 dark:text-gray-400 truncate">
+                    {suite.target}
+                  </span>
+                </label>
+              </div>
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                Conformance suites run one after another against the local target's listeners.
+              </p>
+            </div>
           <% end %>
           <%= if @form[:test_type].value == "load" do %>
             <div>
