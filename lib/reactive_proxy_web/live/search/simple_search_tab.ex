@@ -7,6 +7,8 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
 
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
+  import ReactiveProxyWeb.Components.SearchTiming
+
   @impl true
   def mount(socket) do
     {:ok, assign(socket, :initialized, false)}
@@ -29,6 +31,9 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
       |> assign(:rows_scanned, assigns[:rows_scanned] || 0)
       |> assign(:accumulated_count, assigns[:accumulated_count] || 0)
       |> assign(:scan_complete, assigns[:scan_complete] || false)
+      |> assign(:search_elapsed_ms, assigns[:search_elapsed_ms])
+      |> assign(:timeline_elapsed_ms, assigns[:timeline_elapsed_ms])
+      |> assign(:timeline_pending, assigns[:timeline_pending] || false)
       |> assign(:filter_errors, assigns[:filter_errors] || %{})
       |> assign(:initialized, true)
 

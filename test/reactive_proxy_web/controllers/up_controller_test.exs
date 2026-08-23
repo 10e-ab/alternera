@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.UpControllerTest do
   """
   use ReactiveProxyWeb.ConnCase, async: false
 
+  alias ReactiveProxy.Proxy.AcceptWorkerSupervisor
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.ProxyHelpers
 
@@ -186,6 +187,47 @@ defmodule ReactiveProxyWeb.UpControllerTest do
       assert body["draining"] == true
       # No listener to describe — and inventing one would be worse than nil.
       assert body["proxy"] == nil
+    end
+
+    test "a probe that exits reports 503 and logs why", %{conn: conn} do
+      # Stand in for the accept-worker supervisor with a process that does not
+      # answer `count_children/1`: it dies on the call and exits the probe —
+      # the case the `catch` clause exists for. Operators need a log line for
+      # it, so this asserts the log, not just the status.
+      original = Process.whereis(AcceptWorkerSupervisor)
+      if original, do: Process.unregister(AcceptWorkerSupervisor)
+      # Unlinked: the stand-in is meant to die, and must not take the test with it.
+      {:ok, stub} = Agent.start(fn -> :not_a_supervisor end)
+      Process.register(stub, AcceptWorkerSupervisor)
+
+      on_exit(fn ->
+        if Process.whereis(AcceptWorkerSupervisor) == stub do
+          Process.unregister(AcceptWorkerSupervisor)
+        end
+
+        if original && Process.alive?(original) && Process.whereis(AcceptWorkerSupervisor) == nil do
+          Process.register(original, AcceptWorkerSupervisor)
+        end
+      end)
+
+      # The test env pins `config :logger, level: :none`, which filters at the
+      # source — a capture handler alone would see nothing.
+      previous = Logger.level()
+      Logger.configure(level: :error)
+      on_exit(fn -> Logger.configure(level: previous) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          with_proxy_enabled(fn ->
+            with_listener(fn ->
+              body = json_response(get(conn, ~p"/up"), 503)
+              assert body["status"] == "DOWN"
+              assert body["reason"] =~ "probe failed"
+            end)
+          end)
+        end)
+
+      assert log =~ "[Up] Readiness probe exited"
     end
 
     test "a dead listener process reports 503", %{conn: conn} do

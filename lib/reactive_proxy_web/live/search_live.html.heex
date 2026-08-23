@@ -52,6 +52,9 @@
         }
         accumulated_count={@accumulated_count}
         scan_complete={@scan_complete}
+        search_elapsed_ms={@search_elapsed_ms}
+        timeline_elapsed_ms={@timeline_elapsed_ms}
+        timeline_pending={@timeline_pending_request != nil}
         filter_errors={@filter_errors}
       />
     <% else %>
@@ -81,6 +84,9 @@
         }
         accumulated_count={@accumulated_count}
         scan_complete={@scan_complete}
+        search_elapsed_ms={@search_elapsed_ms}
+        timeline_elapsed_ms={@timeline_elapsed_ms}
+        timeline_pending={@timeline_pending_request != nil}
         filter_errors={@filter_errors}
       />
     <% end %>
