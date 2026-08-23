@@ -223,15 +223,65 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
     end)
   end
 
+  # RFC 9112 §7.1:
+  #
+  #     chunk          = chunk-size [ chunk-ext ] CRLF chunk-data CRLF
+  #     chunk-size     = 1*HEXDIG
+  #     chunk-ext      = *( BWS ";" BWS chunk-ext-name [ BWS "=" BWS chunk-ext-val ] )
+  #     chunk-ext-name = token
+  #     chunk-ext-val  = token / quoted-string
+  #
+  # 1*HEXDIG and nothing else: no sign, no padding, and the only thing that may
+  # follow is a ";" chunk-ext. The previous implementation split on ";" and ran
+  # `Integer.parse(String.trim(hex_part), 16)`, which leaked twice —
+  # `String.trim/1` strips leading and trailing whitespace INCLUDING `\r`, so
+  # `\t5`, `           0` and `2\r\r` were all valid sizes, and `Integer.parse/2`
+  # accepts a leading sign, so `+5` and `-0` parsed (`-1` did not, only because
+  # of the `n >= 0` guard).
+  #
+  # This matters because of what we do next: we accept the line and forward the
+  # ORIGINAL bytes to the upstream unchanged. Accepting leniently and
+  # re-emitting canonically would be safe; refusing would be safe; accepting and
+  # forwarding verbatim hands the disagreement to the backend, which is the
+  # whole of request smuggling. `trophy/03-cr-in-chunk-ext` is the proof: it
+  # hides a second request behind a `2\r\r;a` chunk-size line, and all three
+  # reference proxies answer 400.
   defp parse_chunk_size(line) do
-    [hex_part | _] = String.split(line, ";", parts: 2)
+    case :binary.split(line, ";") do
+      [size] ->
+        parse_hex_size(size)
 
-    # RFC 7230 §4.1: chunk-size = 1*HEXDIG. Any trailing bytes not introduced by
-    # ";" (chunk-ext) must be rejected, not silently truncated — accepting e.g.
-    # "5xyz" as size 5 is a chunk-boundary smuggling differential vs a stricter hop.
-    case Integer.parse(String.trim(hex_part), 16) do
-      {n, ""} when n >= 0 -> {:ok, n}
-      _ -> :error
+      [size, ext] ->
+        with {:ok, n} <- parse_hex_size(size), :ok <- validate_chunk_ext(ext), do: {:ok, n}
     end
   end
+
+  defp parse_hex_size(<<>>), do: :error
+
+  defp parse_hex_size(size) do
+    if hexdigits_only?(size) do
+      {:ok, String.to_integer(size, 16)}
+    else
+      :error
+    end
+  end
+
+  defp hexdigits_only?(<<>>), do: true
+  defp hexdigits_only?(<<c, rest::binary>>) when c in ?0..?9, do: hexdigits_only?(rest)
+  defp hexdigits_only?(<<c, rest::binary>>) when c in ?a..?f, do: hexdigits_only?(rest)
+  defp hexdigits_only?(<<c, rest::binary>>) when c in ?A..?F, do: hexdigits_only?(rest)
+  defp hexdigits_only?(_), do: false
+
+  # We do not parse the extension grammar in full — nothing downstream reads
+  # chunk extensions, and a strict token/quoted-string parser would refuse
+  # real-world clients for no gain. What has to be refused is the part that
+  # creates a differential: a control character (bare CR or LF, NUL) inside the
+  # extension, which a stricter or sloppier hop may treat as ending the line in
+  # a different place than we do. Everything else is passed through, as it is
+  # today.
+  defp validate_chunk_ext(ext), do: if(control_char?(ext), do: :error, else: :ok)
+
+  defp control_char?(<<>>), do: false
+  defp control_char?(<<c, _rest::binary>>) when c < 0x20 or c == 0x7F, do: true
+  defp control_char?(<<_c, rest::binary>>), do: control_char?(rest)
 end

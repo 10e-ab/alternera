@@ -2440,12 +2440,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # RFC 9112 §6.2: `Content-Length = 1*DIGIT`. Digits and nothing else —
+  # `Integer.parse/1` accepts a leading sign, so `+5` and `-0` used to read as
+  # clean values here and then be forwarded verbatim, which is the same
+  # accept-leniently-then-forward shape as the chunk-size grammar: a hop that
+  # refuses the sign and a hop that ignores it disagree about the body length.
+  # (Surrounding OWS is legitimately stripped from a field value per RFC 9110
+  # §5.5, so the trim stays.)
   defp clean_content_length?(v) do
-    case Integer.parse(String.trim(v)) do
-      {n, ""} when n >= 0 -> true
-      _ -> false
+    case String.trim(v) do
+      "" -> false
+      trimmed -> digits_only?(trimmed)
     end
   end
+
+  defp digits_only?(<<>>), do: true
+  defp digits_only?(<<c, rest::binary>>) when c in ?0..?9, do: digits_only?(rest)
+  defp digits_only?(_), do: false
 
   defp keep_alive_from("HTTP/1.0", "keep-alive"), do: true
 
@@ -4267,8 +4278,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # returning the error here. Do NOT re-emit at this layer — that
         # would double-record. The body matches what the inner phase
         # recorded: both derive from the same `reason` via
-        # `upstream_502_body/2`.
-        send_error_safe(state, 502, upstream_502_body(parsed, reason))
+        # `request_failure_status/1` + `request_failure_body/2`.
+        send_error_safe(
+          state,
+          request_failure_status(reason),
+          request_failure_body(parsed, reason)
+        )
+
         emit_request_stop(state, parsed, started_us, nil, {:error, reason})
         {:error, reason}
     end
@@ -4283,6 +4299,44 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     "Upstream request failed for #{parsed.host}:#{parsed.port} - " <>
       UpstreamFailure.describe(reason)
   end
+
+  # `H1ChunkedDecoder` framing errors, tagged with the side of the exchange
+  # they came from. The SAME reasons arise reading the client's request body
+  # and reading the upstream's response body, and they mean opposite things:
+  # the request side is the client's fault (400), the response side is the
+  # upstream's (502). Only the request-body pump calls this, so an untagged
+  # reason reaching `request_failure_status/1` is by construction not a client
+  # framing error.
+  @client_framing_reasons [
+    :invalid_chunk_size,
+    :chunk_size_line_too_long,
+    :missing_chunk_crlf,
+    :trailer_section_too_long
+  ]
+
+  defp classify_request_body_error(reason) when reason in @client_framing_reasons do
+    {:client_framing, reason}
+  end
+
+  defp classify_request_body_error(reason), do: reason
+
+  defp request_failure_status({:client_framing, _}), do: 400
+  defp request_failure_status(_), do: 502
+
+  # Two things were wrong with answering `502 upstream unreachable` here, and
+  # they are separable (F10 in docs/CONFORMANCE_FINDINGS.md). The request
+  # should have been refused — that is the chunk-size grammar, fixed in
+  # `H1ChunkedDecoder.parse_chunk_size/1`. But even with a malformed body we
+  # forwarded, blaming a named backend for bytes the CLIENT sent is misleading
+  # in a log — it makes a client-side defect look like an infrastructure
+  # incident, which is how real outages get misdiagnosed — and the 502 body
+  # quotes the upstream's address, a small information leak on a failure the
+  # upstream had no part in.
+  defp request_failure_body(_parsed, {:client_framing, reason}) do
+    "Bad request - invalid chunked message framing (#{reason})"
+  end
+
+  defp request_failure_body(parsed, reason), do: upstream_502_body(parsed, reason)
 
   # Runs inside the NimblePool checkout fn — this IS the codec process.
   # Threads the H1Connection struct through every operation; socket I/O
@@ -4500,7 +4554,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         if parsed.body_mode == :none and transient_transport_error?(reason) do
           {:retry, reason}
         else
-          emit_failure_recording(state, parsed, acc, 502, upstream_502_body(parsed, reason))
+          # These bytes came from the CLIENT. A framing error in them is a
+          # 400, and `run_transaction`'s error arm has to know that too —
+          # it is what puts the status on the wire, and the same decoder
+          # reasons arise on the RESPONSE side, where they genuinely are a
+          # 502. Wrapping is what tells the two apart; a bare reason there
+          # is indistinguishable from an upstream that framed badly.
+          reason = classify_request_body_error(reason)
+          status = request_failure_status(reason)
+
+          emit_failure_recording(
+            state,
+            parsed,
+            acc,
+            status,
+            request_failure_body(parsed, reason)
+          )
+
           {:error, reason}
         end
     end

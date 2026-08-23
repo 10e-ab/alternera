@@ -198,27 +198,153 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
        "CONNECT refused on reverse listener (client=#{client_ip} " <>
          "target=#{inspect(parsed.path)}) — never tunneled"}
     else
-      route_by_host(parsed, pinned_entry, client_ip)
+      case validate_request_syntax(parsed, client_ip) do
+        :ok -> route_by_host(parsed, pinned_entry, client_ip)
+        {:refuse, _, _, _} = refusal -> refusal
+      end
     end
   end
+
+  # F3/F4: request-line and field syntax, refused at the reverse door.
+  #
+  # **Why here and not in the forwarder.** The H1 path forwards the client's
+  # header bytes to the upstream VERBATIM, so anything we accept we also hand
+  # on unchanged — and a bare CR in a field value is a response-splitting
+  # primitive against any hop that treats it as a line break. There are only
+  # two safe answers: re-emit canonically, or refuse. This refuses.
+  #
+  # **Why only the reverse door.** The reverse listener is an origin's front
+  # door facing internet clients; every reference proxy (haproxy, nginx)
+  # answers 400 here. The FORWARD proxy is an interception/debugging tool
+  # whose value is showing exactly what a client sent, so it is deliberately
+  # left alone — the forward door's leniency is its own open finding (F7/F12,
+  # candidate #14 "forward-door parity"), and a decision to make separately
+  # rather than a side effect of this one.
+  defp validate_request_syntax(parsed, client_ip) do
+    cond do
+      not ascii_request_target?(parsed.path) ->
+        {:refuse, 400, :invalid_request_target,
+         "non-ASCII or control byte in request target #{inspect(parsed.path)} " <>
+           "(client=#{client_ip}) — RFC 9112 §3.1"}
+
+      bad_field = Enum.find(parsed.headers, &invalid_field?/1) ->
+        {:refuse, 400, :invalid_field,
+         "invalid header field #{inspect(bad_field)} (client=#{client_ip}) — RFC 9110 §5"}
+
+      true ->
+        :ok
+    end
+  end
+
+  # RFC 9112 §3.1: the request-target is US-ASCII. Anything outside visible
+  # ASCII — a raw UTF-8 byte, a control character, a space — makes the target
+  # we route on differ from the target the next hop parses.
+  defp ascii_request_target?(target) when is_binary(target) do
+    for(<<c <- target>>, c < 0x21 or c > 0x7E, do: c) == []
+  end
+
+  defp ascii_request_target?(_), do: false
+
+  # RFC 9110 §5.1 field-name is a token, and §5.5 field-value admits VCHAR,
+  # SP, HTAB and obs-text (0x80-0xFF) but NO other control characters. CR and
+  # LF are the dangerous ones (header injection); NUL and the rest are refused
+  # with them because a value carrying them cannot survive a hop intact — and,
+  # locally, cannot even be recorded (Postgres text rejects NUL, which is what
+  # quarantined those exchanges as poison rows).
+  #
+  # An obs-fold continuation is caught by the same rule: `Http1RequestParser`
+  # hands the folded value back with its CRLF embedded (`"1\r\n 2"`), so it
+  # fails the value check. RFC 9112 §5.2 lets a proxy reject or replace the
+  # fold with SP; forwarding it unchanged — what we did — is the one option
+  # not on the list.
+  defp invalid_field?({name, value}) do
+    not token?(name) or control_char_in_value?(value)
+  end
+
+  @tchar ~c"!#$%&'*+-.^_`|~"
+
+  defp token?(<<>>), do: false
+  defp token?(name) when is_binary(name), do: all_tchar?(name)
+  defp token?(_), do: false
+
+  defp all_tchar?(<<>>), do: true
+
+  defp all_tchar?(<<c, rest::binary>>)
+       when c in ?0..?9 or c in ?a..?z or c in ?A..?Z,
+       do: all_tchar?(rest)
+
+  defp all_tchar?(<<c, rest::binary>>) do
+    if c in @tchar, do: all_tchar?(rest), else: false
+  end
+
+  # HTAB (0x09) is legal inside a field value; every other C0 control, and
+  # DEL, is not. obs-text (0x80-0xFF) is legal — this is not an ASCII check.
+  defp control_char_in_value?(value) when is_binary(value) do
+    for(<<c <- value>>, (c < 0x20 and c != 0x09) or c == 0x7F, do: c) != []
+  end
+
+  defp control_char_in_value?(_), do: false
 
   defp route_by_host(parsed, pinned_entry, client_ip) do
     host = strip_port(parsed.host)
 
-    case SiteCache.match(host) do
-      {:ok, host_site} ->
-        if pinned_entry != nil and host_site.site_id != pinned_entry.site_id do
-          {:refuse, 421, :sni_host_mismatch,
-           "SNI/Host cross-site mismatch (client=#{client_ip} " <>
-             "sni_site=#{pinned_entry.hostname} host=#{host}) — FR-003"}
-        else
-          check_absolute_form(parsed, host_site, client_ip)
-        end
+    # RFC 9112 §3.2: a request with no `Host`, or one whose field value is
+    # invalid, MUST be answered `400`. Before this guard every such head
+    # reached `SiteCache.match/1` as "a host that matches no site" and got the
+    # `:no_match` answer — `421 Misdirected Request`, which means something
+    # else entirely ("this connection reached a server that cannot produce a
+    # response for this authority") and which RFC 9110 §15.5.22 invites the
+    # client to RETRY on a fresh connection. Retrying a request with no Host
+    # fails identically, forever. `421` stays exactly where it belongs: a
+    # well-formed authority that names a site we do not serve (feature 026's
+    # ingress contract, amended in
+    # `specs/026-reverse-proxy-support/contracts/ingress_behavior.md`).
+    # NB the RAW field value is validated, not `host`: `strip_port/1` splits at
+    # the first `:`, so `Host: probe:8080/path` reaches it as a clean `probe`
+    # and the path is already gone. That case (`COMP-HOST-WITH-PATH`) was
+    # forwarded with a `200` before this.
+    if valid_host_field?(parsed.host) do
+      case SiteCache.match(host) do
+        {:ok, host_site} ->
+          if pinned_entry != nil and host_site.site_id != pinned_entry.site_id do
+            {:refuse, 421, :sni_host_mismatch,
+             "SNI/Host cross-site mismatch (client=#{client_ip} " <>
+               "sni_site=#{pinned_entry.hostname} host=#{host}) — FR-003"}
+          else
+            check_absolute_form(parsed, host_site, client_ip)
+          end
 
-      :no_match ->
-        {:refuse, 421, :unknown_host, "unknown Host #{inspect(host)} (client=#{client_ip})"}
+        :no_match ->
+          {:refuse, 421, :unknown_host, "unknown Host #{inspect(host)} (client=#{client_ip})"}
+      end
+    else
+      {:refuse, 400, :invalid_host_field,
+       "invalid or absent Host field #{inspect(parsed.host)} (client=#{client_ip}) — " <>
+         "RFC 9112 §3.2"}
     end
   end
+
+  # A `Host` field value is `uri-host [":" port]` (RFC 9112 §3.2). It is NOT a
+  # full authority: userinfo is not allowed, and neither is anything from the
+  # path/query/fragment that follows an authority in a URI. A comma is
+  # rejected for a different reason: `Host: a, b` is how a multi-Host request
+  # survives a hop that folds duplicate fields into one value, and different
+  # hops disagree about which half wins.
+  #
+  # `:` (the port separator) and `[`/`]` (IPv6 literals) must stay legal —
+  # this runs on the raw field value, before `strip_port/1`.
+  @invalid_host_chars [?@, ?/, ?\\, ??, ?#, ?,, ?\s, ?\t]
+
+  defp valid_host_field?(host) when is_binary(host) and byte_size(host) > 0 do
+    not String.contains?(host, Enum.map(@invalid_host_chars, &<<&1>>)) and
+      not control_char?(host)
+  end
+
+  defp valid_host_field?(_), do: false
+
+  defp control_char?(<<>>), do: false
+  defp control_char?(<<c, _rest::binary>>) when c < 0x20 or c == 0x7F, do: true
+  defp control_char?(<<_c, rest::binary>>), do: control_char?(rest)
 
   # Absolute-form request lines are routed by THEIR authority: forwarded
   # only when it names the already-matched site, else 421 — the reverse
@@ -403,7 +529,16 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
           {:incomplete, parser} ->
             if byte_size(buffer) > @max_head_bytes do
-              {:error, :head_too_large}
+              # `431 Request Header Fields Too Large` is the right answer when
+              # the HEADER FIELDS are what blew the cap. If we are still
+              # reading the request line — no CRLF anywhere in the buffer —
+              # there are no header fields yet and the method/target is simply
+              # malformed, which RFC 9112 §3 answers with `400`.
+              if String.contains?(buffer, "\r\n") do
+                {:error, :head_too_large}
+              else
+                {:error, {:malformed, :request_line_too_large}}
+              end
             else
               do_read_head(socket, transport, parser, buffer, deadline)
             end

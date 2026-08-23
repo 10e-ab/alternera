@@ -347,6 +347,71 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       Task.await(task, 3_000)
     end
 
+    test "signed Content-Length → 400 (RFC 9112 §6.2 is 1*DIGIT)" do
+      # `Integer.parse/1` accepts a leading sign, so `+5` used to read as a
+      # clean length and then be forwarded verbatim — a hop that refuses the
+      # sign and a hop that ignores it disagree about where the body ends.
+      for value <- ["+5", "-0", " +5 "] do
+        {client_sock, task} =
+          start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+        :ok =
+          :gen_tcp.send(
+            client_sock,
+            "POST /x HTTP/1.1\r\nHost: 127.0.0.1:9\r\n" <>
+              "Content-Length: #{value}\r\nConnection: close\r\n\r\nhello"
+          )
+
+        {:ok, response} = recv_response(client_sock)
+
+        assert String.starts_with?(response, "HTTP/1.1 400"),
+               "expected Content-Length #{inspect(value)} to be refused, got: " <>
+                 inspect(binary_part(response, 0, min(40, byte_size(response))))
+
+        Task.await(task, 3_000)
+      end
+    end
+
+    test "invalid chunk size → 400, and the error does not blame the upstream" do
+      # F1 + F10. The chunk-size line is the client's and it is invalid; we
+      # used to forward it, let the origin fail to frame it and close, and then
+      # report that to the client as `502 ... upstream unreachable` — naming a
+      # backend that was reachable, answered, and was right to give up. The
+      # upstream here is live and sticky, so a 502 could only mean we blamed it.
+      {upstream_port, _pid} =
+        start_upstream_server("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+      tenant_id = "h1pf-#{:rand.uniform(1_000_000)}"
+
+      # Pin body inspection OFF so this takes the STREAMING body pump. The
+      # prebuffer path (body inspection on) reads the whole body before any
+      # upstream contact and already answered 400 for a framing error; the
+      # streaming path is the one that forwarded and then blamed the upstream,
+      # and it is what a tenant with no body matchers uses.
+      :ok = TenantFlags.put(tenant_id, %{body_inspection_required: false})
+
+      {client_sock, task} = start_forwarder(tenant_id: tenant_id, upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "POST /x HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n" <>
+            "+5\r\nhello\r\n0\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+
+      assert String.starts_with?(response, "HTTP/1.1 400")
+      assert response =~ "invalid chunked message framing"
+
+      # The information-leak half: the 502 body quoted the upstream address.
+      refute response =~ "#{upstream_port}"
+      refute response =~ "upstream"
+
+      Task.await(task, 3_000)
+    end
+
     test "duplicate Content-Length headers → 400" do
       {client_sock, task} =
         start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)

@@ -1,7 +1,7 @@
 # Open proxy findings from conformance testing
 
-Date: 2026-08-23. **Fixed so far: F8, F13, F16, F17, F18 — everything else here
-is open.** These are defects
+Date: 2026-08-23. **Fixed so far: F1, F3, F4, F8, F9, F10, F13, F16, F17,
+F18 — everything else here is open.** These are defects
 and decisions the conformance suites surfaced, written down so they can be
 worked on independently of the suites that found them.
 
@@ -75,16 +75,16 @@ which is the actual evidence. Reading guide and full baseline:
 
 | # | Finding | Cases | Severity |
 |---|---|---|---|
-| [F1](#f1) | Chunk-size lines: leading `+`/`-` and surrounding whitespace (including CR) accepted, then forwarded verbatim | 5 | **High** |
+| [F1](#f1) | Chunk-size lines: leading `+`/`-` and surrounding whitespace (including CR) accepted, then forwarded verbatim — **FIXED 2026-08-23** | 5 | was **High** |
 | [F2](#f2) | `Transfer-Encoding: ,chunked` and duplicate `Transfer-Encoding` accepted, then forwarded verbatim | 2 | **High** / Medium |
-| [F3](#f3) | Bare CR forwarded inside header values | 1 | Medium |
-| [F4](#f4) | obs-fold continuation lines forwarded verbatim | 1 | Low–Medium |
+| [F3](#f3) | Bare CR forwarded inside header values — **FIXED 2026-08-23** (reverse door) | 1 | was Medium |
+| [F4](#f4) | obs-fold continuation lines forwarded verbatim — **FIXED 2026-08-23** (reverse door) | 1 | was Low–Medium |
 | [F5](#f5) | Unknown HTTP minor version forwarded verbatim | 1 | Low |
 | [F6](#f6) | `Connection` (and `Keep-Alive`) forwarded to the upstream | 0 — quirks only | Medium (spec) |
 | [F7](#f7) | **Forward door:** field lines with no colon, a NUL, a high byte, or whitespace before the colon are accepted and forwarded verbatim; `Name : n` is read as `Name` and a missing body is waited for | 4 | **High** |
 | [F8](#f8) | **Recording:** a non-UTF-8 header name made a whole insert batch retry forever — **FIXED 2026-08-22** | 1 | was High (operational) |
-| [F9](#f9) | **We answer `421` where RFC 9112 requires `400`** — a missing, empty or malformed `Host` is not a misdirected request | 5 | Medium |
-| [F10](#f10) | **A client-side framing error is reported as `502 upstream unreachable`** — we blame the backend for bytes the client sent | 7 | Medium |
+| [F9](#f9) | **We answer `421` where RFC 9112 requires `400`** — a missing, empty or malformed `Host` is not a misdirected request — **FIXED 2026-08-23** | 5 → 8 | was Medium |
+| [F10](#f10) | **A client-side framing error is reported as `502 upstream unreachable`** — we blame the backend for bytes the client sent — **FIXED 2026-08-23** | 7 | was Medium |
 | [F11](#f11) | **We send `100 Continue` to an HTTP/1.0 client** (RFC 9110 §10.1.1 MUST NOT) | 1 | Low–Medium |
 | [F12](#f12) | **Forward door:** oversized header names and values are forwarded, where the reverse listener answers `431` | 3 | Medium |
 | [F13](#f13) | **Forward door, HTTP/2:** the client's SETTINGS was not ACKed until the first HEADERS arrived — a client that completes the handshake first hung (RFC 9113 §6.5.3 MUST) — **FIXED 2026-08-23** | 43 of 44 `generic` (timeout) | was Medium |
@@ -103,6 +103,7 @@ which is the actual evidence. Reading guide and full baseline:
 | [N3](#n3) | Four cases where the normative suite and the differential suite disagree — and the normative one is right | 4 | Not a bug |
 | [N4](#n4) | The forward door answers `CONNECT` with `200 Connection established`, which a server-tester scores as a failure | 1 | Not a bug |
 | [N5](#n5) | `SETTINGS_MAX_CONCURRENT_STREAMS` is advertised but not enforced per connection — a deliberate revert, not an oversight | 1 | Decision (open) |
+| [N6](#n6) | We refuse a trailing space in a chunk-size line where all three references forward it — alone in the strictest SAFE option | 1 | Not a bug |
 
 ### Fix candidates, ranked
 
@@ -118,19 +119,19 @@ of the counts in the rest of the table.
 | ~~1~~ | ~~Map `{:malformed_request, _}` / `{:content_length_overflow, …}` to `PROTOCOL_ERROR` in `h2_internal_error_for/1`~~ **DONE 2026-08-23** | F16 | 8 h2spec | three clauses |
 | ~~2~~ | ~~Normalise `nil` header values to `""` in `H2HpackCodecPair.decode/2`~~ **DONE 2026-08-23** | F17 | 1 h2spec | one line |
 | ~~3~~ | ~~Rescue the `HPAX` raise in the same function → `GOAWAY(COMPRESSION_ERROR)`~~ **DONE 2026-08-23** | F18 | 0 (crash) | small |
-| 4 | Answer a missing, empty or malformed `Host` with `400` in `Ingress.route_by_host/3`; `431` → `400` for an oversized method | F9 | 7 probe | one guard |
-| 5 | `chunk-size = 1*HEXDIG` + a real chunk-ext grammar in `H1ChunkedDecoder.parse_chunk_size/1` | F1 | 5 garden + ~7 probe | one function |
-| 6 | `Content-Length` is `1*DIGIT`: no sign (`+5`, `-0`) | with F1 | 2 probe | one regex |
+| ~~4~~ | ~~Answer a missing, empty or malformed `Host` with `400` in `Ingress.route_by_host/3`; `431` → `400` for an oversized method~~ **DONE 2026-08-23** | F9 | 8 probe | one guard |
+| ~~5~~ | ~~`chunk-size = 1*HEXDIG` + a real chunk-ext grammar in `H1ChunkedDecoder.parse_chunk_size/1`~~ **DONE 2026-08-23** | F1 | 5 garden + 13 probe | one function |
+| ~~6~~ | ~~`Content-Length` is `1*DIGIT`: no sign (`+5`, `-0`)~~ **DONE 2026-08-23** | with F1 | 2 probe | one guard |
 | 7 | Clamp a DATA chunk to the available send window instead of refusing it | F19 | 5 h2spec | small, `H2FlowControl` |
 | 8 | Decode PRIORITY far enough to validate it | F20 | 4 h2spec | parser only |
 | 9 | Run the CONTINUATION interleave check on skipped frames too | F21 | 3 h2spec | parser only |
-| 10 | Answer a client framing error with `400`, never `502` | F10 | 8 probe + 2 hangs | mostly falls out of #5 |
+| ~~10~~ | ~~Answer a client framing error with `400`, never `502`~~ **DONE 2026-08-23** | F10 | 8 probe + 2 hangs | fell out of #5, plus a reason tag |
 | 11 | Idle-stream frames → `GOAWAY(PROTOCOL_ERROR)` (sid above the highest, even sid, lower sid) | F23 (idle half) | 6 h2spec | small |
 | 12 | Do not forward `100 Continue` to an HTTP/1.0 client | F11 | 1 probe | one guard |
 | 13 | Drop `RSA+SHA1` from the reverse listener's TLS 1.2 signature algorithms | testssl-reverse | 1 | one option |
 | 14 | Forward-door request-head validation parity with the reverse ingress | F7, F12 | 12 probe + 4 garden | share the validator |
 | 15 | Extend `HeaderTranslator.validate_request_pseudo/1` and run it on the direct H2→H2 path | F22 | 9 h2spec | medium |
-| 16 | Refuse bare CR, obs-fold, control/NUL bytes in field values, non-ASCII request targets | F3, F4 | 7 probe + 2 garden | medium |
+| ~~16~~ | ~~Refuse bare CR, obs-fold, control/NUL bytes in field values, non-ASCII request targets~~ **DONE 2026-08-23** (reverse door only) | F3, F4 | 7 probe + 2 garden | one guard |
 | 17 | Half-closed / closed stream tracking | F23 (rest) | 8 h2spec | medium — see F23 |
 | 18 | ~~Validate settings in the peek loop~~ (done in `4d0d550f`), or start the codec at byte 0 to close the remaining four | F15 | 4 h2spec-forward | plan §3.2-B |
 | 19 | `Transfer-Encoding` list parsing | F2 | 2 garden | small |
@@ -142,7 +143,9 @@ scanner artifact, fixture) and Autobahn `6.1.2` (fixture).
 
 **On severity.** None of these is an exploit on its own. Each is a *desync
 primitive*: it only matters when the next hop reads the same bytes
-differently than we do. That is also exactly why they are worth fixing — a
+differently than we do. (The largest one, [F1](#f1), is fixed: the
+chunk-size grammar was the single function behind five garden cases and
+thirteen probe cases.) That is also exactly why they are worth fixing — a
 proxy's job is to make sure that cannot happen, and the whole class of
 request-smuggling attacks lives in the gap.
 
@@ -154,7 +157,15 @@ disagreement to the backend.
 
 ---
 
-## F1 — Chunk-size line parsing is too lenient {#f1}
+## F1 — Chunk-size line parsing is too lenient — FIXED {#f1}
+
+**Fixed 2026-08-23.** `H1ChunkedDecoder.parse_chunk_size/1` validates the hex
+run directly (`1*HEXDIG`, no sign, no padding) instead of normalising first,
+and refuses a control character inside a chunk extension. Measured on
+`http11probe-reverse`: **16 cases fixed, 0 new** (121/38/54 → 137/22/54),
+which is F1, F10 and candidate #6 together — see each section for its share.
+On `http-garden-reverse`: **all 5 fixed** (42/11 → 46/7), with one new
+failure that is [N6](#n6), not a regression.
 
 **Cases:** `ours/plus-chunk-size`, `ours/minus-chunk-size`,
 `ours/tab-chunk-size`, `trophy/24-ws-chunk-size`,
@@ -209,23 +220,37 @@ Application Load Balancer.
 **What is NOT wrong** (checked, so the fix does not over-correct): `0x`
 prefixes (`trophy/19`, `-0x0`), longest-valid-prefix sizes
 (`trophy/07`), non-hex garbage (`trophy/02`) and bare-LF chunk terminators
-(`trophy/13`) are all correctly refused today. A trailing space (`5 `) is
-accepted by us *and* by all three references, so it is not a differential —
-tightening it is optional.
+(`trophy/13`) are all correctly refused today. A trailing space (`5 `) was
+accepted by us *and* by all three references, so it was not a differential and
+the original note called tightening it optional. It is tightened anyway: the
+normative suite disagrees with the references here and the normative suite is
+right (`SMUG-CHUNK-SIZE-TRAILING-OWS` is in the fixed set), which is the same
+shape as [N3](#n3).
 
-**Suggested fix.** Validate the hex run directly rather than normalising
-first — reject anything that is not `1*HEXDIG` before the optional `;`:
+**The fix.** A `hexdigits_only?/1` walk over the size, with the split on `;`
+kept so an extension is still allowed:
 
 ```elixir
-case hex_part do
-  <<_, _::binary>> = hex ->
-    if hex =~ ~r/\A[0-9a-fA-F]+\z/, do: parse_hex(hex), else: :error
-  _ -> :error
+defp parse_chunk_size(line) do
+  case :binary.split(line, ";") do
+    [size] -> parse_hex_size(size)
+    [size, ext] -> with {:ok, n} <- parse_hex_size(size),
+                        :ok <- validate_chunk_ext(ext),
+                        do: {:ok, n}
+  end
 end
 ```
 
-Keep the existing `{n, ""}` strictness for the numeric conversion. The
-existing unit tests for `0x`/prefix/garbage rejection should be unaffected.
+**The chunk-ext grammar is deliberately NOT parsed in full.** Nothing
+downstream reads extensions, and a strict token/quoted-string parser would
+refuse real-world clients for no gain. What is refused is the part that
+creates a differential — a control character (bare CR, LF, NUL, DEL) inside
+the extension, which a stricter or sloppier hop may treat as ending the line
+somewhere else than we do. That decision leaves exactly two probe cases red
+on purpose: `SMUG-CHUNK-BARE-SEMICOLON` and `SMUG-CHUNK-EXT-INVALID-TOKEN`.
+Both are extension *syntax*, neither moves the chunk boundary. Closing them
+means writing the full grammar; the trade is written down here rather than
+left as an unexplained red.
 
 **Scope — wider than the reverse listener.** The same decoder parses
 **upstream response bodies** in
@@ -243,8 +268,9 @@ explicit test when fixing.
 TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden-reverse --cases "ours/*chunk-size trophy/24-ws-chunk-size trophy/03-cr-in-chunk-ext"
 ```
 
-All five should go green; `ours/trailing-space-chunk-size` should stay green
-either way.
+All five went green (run `c156f90f`). `ours/trailing-space-chunk-size` turned
+red in the same run — that is [N6](#n6), and it is the most instructive case
+in the file.
 
 ---
 
@@ -287,7 +313,38 @@ refused today and pass.
 
 ---
 
-## F3 — Bare CR forwarded inside header values {#f3}
+## F3 — Bare CR forwarded inside header values — FIXED {#f3}
+
+**Fixed 2026-08-23, at the reverse door only.**
+`Ingress.validate_request_syntax/2` refuses a field name that is not a token
+and a field value carrying any C0 control or DEL (HTAB excepted). Measured on
+`http11probe-reverse`: **7 cases fixed, 0 new** (145/14/54 → 152/7/54),
+covering F3, F4 and the request-target cases with one guard —
+`malformed-input` is now a clean sweep. On `http-garden-reverse`: **2 fixed,
+0 new** (46/7 → 48/5), which is this finding and [F4](#f4).
+
+**The tension below is resolved by SCOPE, and it is worth stating plainly
+because the finding asked for a deliberate decision rather than a patch.**
+The reverse listener is an origin's front door facing internet clients, and
+every reference proxy answers `400` there; refusing costs nothing a real
+client wanted. The FORWARD proxy is an interception and debugging tool whose
+entire value is showing exactly what a client sent — refusing there would
+break the thing it exists to do. So the forward door is deliberately
+untouched, and its leniency remains its own open finding
+([F7](#f7)/[F12](#f12), candidate #14) to be decided on its own terms.
+
+Note the design doc the tension cites,
+[BYTE_FAITHFUL_FORWARDING.md](BYTE_FAITHFUL_FORWARDING.md), is **stale** —
+it describes an opt-in per-tenant path and a `forwarding_mode` column that
+features 023/024 removed. The substance still held (the H1 path does forward
+header bytes verbatim), but the document should not be read as current.
+
+**A recording bug went with it.** The doc's own blast-radius note recorded
+"three `logs/error.log` lines per run, all `[ExchangeBuffer] QUARANTINED
+poison row`" — a NUL and an overlong-UTF-8 sequence in forwarded headers that
+Postgres text cannot hold, so those exchanges were **not recorded at all**.
+Measured across the two runs either side of this fix: **3 poison rows before,
+0 after.** A smuggling-shaped request is exactly the one you want in the log.
 
 **Case:** `trophy/10-cr-in-value` (`invalid`).
 
@@ -309,17 +366,23 @@ rejects the same octets. So the exposure is the H1→H1 verbatim path only.
 injection primitive against any hop that treats bare CR as a line break.
 RFC 9110 §5.5 excludes CR and LF from field values outright.
 
-**Tension to resolve, not just a patch.** Rejecting CR conflicts with the
-verbatim-forwarding design that the whole H1 path is built around (see
-[BYTE_FAITHFUL_FORWARDING.md](BYTE_FAITHFUL_FORWARDING.md)). The two honest
-options are to refuse the request at parse time (what haproxy and nginx do)
-or to keep forwarding and accept that we are a transparent pipe for an
-injection primitive. This is a decision, and it should be made deliberately
-rather than by adding a guard where one happens to fit.
+**Tension to resolve, not just a patch** *(recorded as originally written;
+resolved by scope — see the banner above).* Rejecting CR conflicts with the
+verbatim-forwarding design that the whole H1 path is built around. The two
+honest options are to refuse the request at parse time (what haproxy and
+nginx do) or to keep forwarding and accept that we are a transparent pipe for
+an injection primitive. This is a decision, and it should be made
+deliberately rather than by adding a guard where one happens to fit.
 
 ---
 
-## F4 — obs-fold continuation lines forwarded verbatim {#f4}
+## F4 — obs-fold continuation lines forwarded verbatim — FIXED {#f4}
+
+**Fixed 2026-08-23** by the same guard as [F3](#f3), and by a pleasing
+accident: `Http1RequestParser` hands a folded value back with its CRLF still
+embedded (`"1\r\n 2"`), so an obs-fold fails the field-value control-character
+check without needing a rule of its own. RFC 9112 §5.2 allows reject or
+replace-with-SP; this rejects.
 
 **Case:** `ours/obs-fold` (`unparseable`).
 
@@ -338,8 +401,10 @@ Note our *parsed* view already ignores continuations (they have no colon, so
 understanding of the request and the bytes it forwards already disagree.
 That gap is the finding.
 
-**Suggested fix.** Follow the RFC: replace the fold with SP when building
-the upstream header block, or refuse. Either brings us into a cluster.
+**The fix.** Refuse — see above. The note that our *parsed* view already
+disagreed with the bytes we forwarded is what made "keep forwarding"
+indefensible: the proxy's own understanding of the request and the request it
+handed on were two different messages.
 
 ---
 
@@ -525,7 +590,25 @@ exchange with the `\x85` header is simply not recorded.
 `logs/debug.log` — one "rejected … salvaging row-by-row" line and one
 "QUARANTINED" line, then silence. Unit: `test/reactive_proxy/proxy/recording_retry_test.exs`.
 
-## F9 — `421` where RFC 9112 requires `400` {#f9}
+## F9 — `421` where RFC 9112 requires `400` — FIXED {#f9}
+
+**Fixed 2026-08-23.** A `valid_host_field?/1` guard in
+[`Ingress.route_by_host/3`](../lib/reactive_proxy/reverse_proxy/ingress.ex)
+runs before `SiteCache.match/1`; `421` now means only what it should — a
+well-formed authority naming a site we do not serve. Measured on
+`http11probe-reverse`: **8 cases fixed, 0 new** (137/22/54 → 145/14/54).
+
+Three of those eight were not in the original list, and each is worth a line
+because the write-up did not predict them:
+
+  * `COMP-HOST-WITH-PATH` (`Host: probe:8080/path`) was **forwarded with a
+    200**, not answered 421. `strip_port/1` splits at the first `:`, so the
+    path was already gone by the time anything looked at the value — the
+    guard therefore validates the RAW field value, before the port strip.
+  * `SMUG-MULTIPLE-HOST-COMMA` (`Host: a, b`) came free: a comma is how a
+    multi-Host request survives a hop that folds duplicate fields into one
+    value, and `duplicate_host?/1` only ever caught *separate* headers.
+  * `MAL-LONG-METHOD` needed its own change — see below.
 
 **Cases:** `RFC9112-7.1-MISSING-HOST`, `COMP-HOST-EMPTY-VALUE`,
 `COMP-HOST-WITH-USERINFO`, `RFC9112-3-CR-ONLY-LINE-ENDING`,
@@ -560,17 +643,41 @@ land here for the same reason: the head never parsed into a usable
 `Host`, so the missing-host path answered. `421` is a misleading
 description of both.
 
-**Severity: Medium.** No desync — every one of these is refused, which is
-the safe direction. It is a wrong status code on the reject path, worth
-fixing because `421` invites a client retry that cannot succeed.
+**Severity: was Medium.** No desync — every one of these was refused, which
+is the safe direction. It was a wrong status code on the reject path, worth
+fixing because `421` invites a client retry that cannot succeed. The
+exception was `COMP-HOST-WITH-PATH`, which was not refused at all.
 
-**Adjacent, same shape:** `MAL-LONG-METHOD` (a 200-byte method) is
-answered `431 Request Header Fields Too Large`. The method is not a
-header field; `400` is the answer RFC 9112 §3 asks for.
+**Adjacent, same shape — also fixed:** `MAL-LONG-METHOD` was answered `431
+Request Header Fields Too Large`. That came from the head-size cap in
+`do_read_head/5`, which cannot tell "the field section is enormous" from "we
+are still reading the request line". It can now: if the buffer holds no CRLF
+yet there are no header fields, so an oversized request LINE is `400` and the
+field-section cap keeps its `431`. Both halves are pinned by a test.
 
 ---
 
-## F10 — A client framing error is reported as `502 upstream unreachable` {#f10}
+## F10 — A client framing error is reported as `502 upstream unreachable` — FIXED {#f10}
+
+**Fixed 2026-08-23**, both halves.
+
+  1. The request is now refused — that is [F1](#f1).
+  2. The status is now `400`, and the body no longer names the upstream.
+
+The second half needed more than a status swap, because the SAME
+`H1ChunkedDecoder` reasons arise reading the upstream's RESPONSE body, where
+they genuinely are a 502. The request-body pump therefore tags its errors —
+`classify_request_body_error/1` wraps them as `{:client_framing, reason}` —
+and `request_failure_status/1` + `request_failure_body/2` read that tag at
+both the recording site and `run_transaction`'s wire site, which had to stay
+in agreement. An untagged reason is by construction not client-caused.
+
+Worth knowing for anyone reading the original measurement: the **prebuffer**
+path (body inspection on) already answered `400` here — it reads the whole
+body before any upstream contact and has its own error branch. Only the
+**streaming** pump, which is what a tenant with no body matchers uses, blamed
+the upstream. The regression test pins `body_inspection_required: false` for
+exactly that reason; without it the test passes against the unfixed code.
 
 **Cases:** `SMUG-CHUNK-UNDERSCORE`, `SMUG-CHUNK-HEX-PREFIX`,
 `SMUG-CHUNK-MISSING-TRAILING-CRLF`, `SMUG-CHUNK-SPILL`,
@@ -610,9 +717,9 @@ Two things are wrong and they are separable:
      *client* caused is both misleading in a log and a small information
      leak (the response quotes `127.0.0.1:49493`).
 
-**Severity: Medium.** Safe direction — the request does not reach the
-origin intact — but it makes a client-side defect look like an
-infrastructure incident, which is how real outages get misdiagnosed.
+**Severity: was Medium.** Safe direction — the request does not reach the
+origin intact — but it made a client-side defect look like an infrastructure
+incident, which is how real outages get misdiagnosed.
 
 ---
 
@@ -1386,6 +1493,38 @@ case should not be read as one.
 * The per-tenant System Test tenant is the one the suites use
   (`TEST_TENANT_ID`); its uuid is in the tenants table, and the API key is
   `.system_test_api_key` at the repo root.
+
+## N6 — We refuse a trailing space in a chunk-size line, alone {#n6}
+
+**Case:** `ours/trailing-space-chunk-size` (`http-garden-reverse`), red since
+the [F1](#f1) fix. **Not a bug.**
+
+The original F1 write-up called tightening this "optional": a trailing space
+was accepted by us *and* by all three references, so it was not a
+differential. It is tightened anyway, and the garden's own detail is why —
+it shows all four proxies' emitted bytes for `5 \r\n`:
+
+| proxy | emitted | shape |
+|---|---|---|
+| haproxy | `5\r\nhello\r\n0\r\n\r\n` | **normalised** — space dropped |
+| nginx | `Content-Length: 5` + `hello` | **re-framed** — chunked → CL |
+| pound | `5 \r\nhello\r\n0\r\n\r\n` | **verbatim** |
+| us | `400 Bad request - invalid chunked message framing` | **refused** |
+
+Three of those four are safe and one is not, and it is exactly the split this
+file's thesis predicts: accepting leniently and **re-emitting canonically** is
+safe (haproxy, nginx), **refusing** is safe (us), and accepting and
+**forwarding verbatim** hands the disagreement to the backend (pound). The
+garden tags us `[alone-strict]`, and that tag is doing its job: we are alone,
+in the strictest of the safe options.
+
+The normative suite agrees with the strictness —
+`SMUG-CHUNK-SIZE-TRAILING-OWS` is in `http11probe-reverse`'s fixed set, and
+RFC 9112 §7.1 is `chunk-size = 1*HEXDIG` with no room for OWS. So this is the
+same shape as [N3](#n3): the two suites disagree and the normative one is
+right. Keep the refusal; keep the case red.
+
+---
 
 ## Still open from the other suites
 

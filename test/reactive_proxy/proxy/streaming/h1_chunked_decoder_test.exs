@@ -181,4 +181,76 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
                String.duplicate("Quick brown fox jumps over the lazy dog. ", 40)
     end
   end
+
+  describe "chunk-size grammar (RFC 9112 §7.1) — F1" do
+    # `chunk-size = 1*HEXDIG`. Each of these was accepted before, and then the
+    # ORIGINAL bytes were forwarded to the upstream unchanged — accepting
+    # leniently and forwarding verbatim is what hands the framing disagreement
+    # to the backend. All three reference proxies in the HTTP Garden answer 400.
+    test "refuses a signed chunk size" do
+      # `Integer.parse/2` accepts a leading sign: `+5` read as 5 and `-0` as 0,
+      # i.e. as the terminating chunk. (`-1` was already refused, but only by
+      # the `n >= 0` guard, not by the grammar.)
+      for size <- ["+5", "-0", "-1", "+0"] do
+        assert {:error, :invalid_chunk_size} =
+                 H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), size <> "\r\nhello\r\n0\r\n\r\n"),
+               "expected #{inspect(size)} to be refused as a chunk size"
+      end
+    end
+
+    test "refuses whitespace around the chunk size, including a bare CR" do
+      # `String.trim/1` stripped leading and trailing whitespace INCLUDING
+      # `\r`, so `2\r\r;a` parsed as size 2. That is `trophy/03-cr-in-chunk-ext`,
+      # which hides a second request behind exactly that line.
+      for size <- ["\t5", "           0", " 5", "5 ", "2\r"] do
+        assert {:error, :invalid_chunk_size} =
+                 H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), size <> "\r\nhello\r\n0\r\n\r\n"),
+               "expected #{inspect(size)} to be refused as a chunk size"
+      end
+    end
+
+    test "refuses a chunk size that is not pure hex" do
+      # NB "0b1" belongs on the ACCEPT side — it is three hex digits (0xB1),
+      # not a binary literal.
+      for size <- ["5_", "0x5", "5xyz", "", "5g", "٥"] do
+        assert {:error, :invalid_chunk_size} =
+                 H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), size <> "\r\nhello\r\n0\r\n\r\n"),
+               "expected #{inspect(size)} to be refused as a chunk size"
+      end
+    end
+
+    test "accepts hex in either case, and a chunk extension" do
+      assert {:done, _, <<>>, _} =
+               H1ChunkedDecoder.feed(
+                 H1ChunkedDecoder.new(unwrap: true),
+                 "A\r\n0123456789\r\n0\r\n\r\n"
+               )
+
+      assert {:done, "hello", <<>>, _} =
+               H1ChunkedDecoder.feed(
+                 H1ChunkedDecoder.new(unwrap: true),
+                 "5;name=value\r\nhello\r\n0\r\n\r\n"
+               )
+
+      assert {:done, "hello", <<>>, _} =
+               H1ChunkedDecoder.feed(
+                 H1ChunkedDecoder.new(unwrap: true),
+                 "5;n=\"v;x\"\r\nhello\r\n0\r\n\r\n"
+               )
+    end
+
+    test "refuses a control character inside a chunk extension" do
+      # The extension grammar is not parsed in full (nothing reads extensions),
+      # but a CTL inside one is where a stricter or sloppier hop would end the
+      # line somewhere else than we do.
+      for ext <- [";a\rb", ";a\0b", ";a\x7Fb"] do
+        assert {:error, :invalid_chunk_size} =
+                 H1ChunkedDecoder.feed(
+                   H1ChunkedDecoder.new(),
+                   "5" <> ext <> "\r\nhello\r\n0\r\n\r\n"
+                 ),
+               "expected #{inspect(ext)} to be refused as a chunk extension"
+      end
+    end
+  end
 end
