@@ -196,8 +196,14 @@ defmodule ReactiveProxy.Conformance.TestsslRunnerTest do
     end
 
     test "an empty explicit path is ignored rather than used as a runner" do
-      assert {:ok, runner} = TestsslRunner.resolve_runner(opts(testssl: ""))
-      refute runner == {:binary, ""}
+      # Whether ANY runner resolves depends on the host (a testssl.sh on PATH,
+      # or docker) — CI has neither. So assert what this is actually about:
+      # the empty value is ignored, i.e. it resolves to exactly what passing
+      # no option at all resolves to, and never to a runner at "".
+      assert TestsslRunner.resolve_runner(opts(testssl: "")) ==
+               TestsslRunner.resolve_runner(opts())
+
+      refute TestsslRunner.resolve_runner(opts(testssl: "")) == {:ok, {:binary, ""}}
     end
 
     test "the pinned image can be overridden" do

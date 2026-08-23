@@ -486,8 +486,18 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
   @doc false
   def relay_bind(opts, gateway) do
     case Keyword.get(opts, :relay_bind) do
-      bind when is_binary(bind) and bind != "" -> bind
-      _ -> if match?({:unix, :linux}, :os.type()), do: gateway, else: "127.0.0.1"
+      bind when is_binary(bind) and bind != "" ->
+        bind
+
+      _ ->
+        # `gateway` is nil wherever the bridge has not been inspected — the
+        # preflight hint builds its message before that. Naming loopback is
+        # then a guess, but a hostless ":18081" is not an address at all.
+        if match?({:unix, :linux}, :os.type()) and is_binary(gateway) and gateway != "" do
+          gateway
+        else
+          "127.0.0.1"
+        end
     end
   end
 
