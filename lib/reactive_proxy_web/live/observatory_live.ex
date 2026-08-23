@@ -2996,7 +2996,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                         +{diff.new} new
                       </span>
                       <span :if={diff.fixed > 0} class="text-green-600 dark:text-green-400">
-                        −{diff.fixed} fixed
+                        +{diff.fixed} fixed
                       </span>
                       <span :if={diff.new == 0 and diff.fixed == 0} class="text-gray-400">
                         unchanged

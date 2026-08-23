@@ -211,7 +211,7 @@ defmodule ReactiveProxy.Observatory.TestWorkerConformanceTest do
              "fixed" => ["http2/5.1/2", "http2/6.9/2"]
            }
 
-    assert result.failure_summary == "2 failing case(s) (+1 new, −2 fixed)"
+    assert result.failure_summary == "2 failing case(s) (+1 new, +2 fixed)"
   end
 
   test "unchanged failing set is reported as such" do

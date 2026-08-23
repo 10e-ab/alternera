@@ -1079,11 +1079,17 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   defp diff_suffix(nil), do: ""
 
+  # Both counts are rendered "+N": the sign is not a delta on some signed
+  # quantity, it just marks a count that moved, and the WORD carries the
+  # direction (the run list colours them red/green for the same reason). A
+  # "−N fixed" reads coherently next to this function's own "N failing
+  # case(s)", but the run-list badge puts the same string after a PASS count
+  # ("✗ 137/159"), where a minus says the opposite of what happened.
   defp diff_suffix(%{"new_failures" => new, "fixed" => fixed}) do
     parts =
       [
         if(new != [], do: "+#{length(new)} new"),
-        if(fixed != [], do: "−#{length(fixed)} fixed")
+        if(fixed != [], do: "+#{length(fixed)} fixed")
       ]
       |> Enum.reject(&is_nil/1)
 

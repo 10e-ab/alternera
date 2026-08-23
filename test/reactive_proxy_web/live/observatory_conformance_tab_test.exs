@@ -127,7 +127,7 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     assert has_element?(view, "#run-#{run.id}", "h2spec-reverse")
     assert has_element?(view, "#run-#{run.id}", "101/146")
     assert has_element?(view, "#run-#{run.id}", "+1 new")
-    assert has_element?(view, "#run-#{run.id}", "−2 fixed")
+    assert has_element?(view, "#run-#{run.id}", "+2 fixed")
 
     # Conformance runs stay off the other tabs
     {:ok, system_view, _html} = live(conn, "/observatory?tab=system")
@@ -424,7 +424,7 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
         passed_count: 101,
         failed_count: 45,
         skipped_count: 1,
-        failure_summary: "45 failing case(s) (+1 new, −2 fixed)",
+        failure_summary: "45 failing case(s) (+1 new, +2 fixed)",
         config: %{"suite" => suite, "diff" => diff}
       },
       actor: actor
