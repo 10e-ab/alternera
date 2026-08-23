@@ -79,6 +79,14 @@ load_test/reports/*
 system_test/reports/*
 !system_test/reports/.gitkeep
 
+# Conformance suite reports
+conformance/reports/*
+!conformance/reports/.gitkeep
+
+# The HTTP Garden checkout, cloned at a pinned SHA by
+# conformance/http_garden_prepare.sh. Vendored, never committed.
+conformance/vendor/
+
 # Download test API key (created once, reused)
 .download_test_api_key
 

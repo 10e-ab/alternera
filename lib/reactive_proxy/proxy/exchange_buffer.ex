@@ -290,41 +290,32 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
 
         {batch_size, %{state | flushes: state.flushes + 1}}
 
-      {:error, :retriable, e} ->
-        Logger.warning(
-          "[ExchangeBuffer] Bulk insert of #{batch_size} records hit a transient " <>
-            "error, keeping for retry: #{Exception.message(e)}"
-        )
-
-        emit_error_telemetry(:bulk_insert_retrying)
-        {0, state}
-
-      {:error, :poison, e} ->
-        Logger.warning(
-          "[ExchangeBuffer] Bulk insert of #{batch_size} records rejected " <>
-            "(#{Exception.message(e)}) — salvaging row-by-row"
-        )
-
-        emit_error_telemetry(:bulk_insert_rejected)
-
-        by_id = Map.new(batch)
-        rows = Enum.map(batch, fn {id, {db_record, _exchange, _opts, _ts}} -> {id, db_record} end)
-
-        %{durable: durable} =
-          RecordingRetry.salvage_row_by_row("http_exchanges", rows, "[ExchangeBuffer]", %{
-            durable: fn id ->
-              {_db_record, exchange, opts, _ts} = Map.fetch!(by_id, id)
-              :ets.delete(@buffer_table, id)
-              handle_post_insert(exchange, opts)
-            end,
-            quarantine: fn id, _e ->
-              :ets.delete(@buffer_table, id)
-              emit_error_telemetry(:poison_row_quarantined)
-            end
-          })
-
-        {durable, state}
+      {:error, class, e} ->
+        # The retry/salvage/quarantine policy is shared by every recording
+        # buffer — see RecordingRetry.handle_failed_batch/4.
+        {RecordingRetry.handle_failed_batch(class, e, retry_rows(batch), retry_ctx(batch)), state}
     end
+  end
+
+  # Rows leave the buffer table only when durably inserted or discarded.
+  defp retry_ctx(batch) do
+    by_id = Map.new(batch)
+
+    %{
+      table: "http_exchanges",
+      log_prefix: "[ExchangeBuffer]",
+      durable: fn id ->
+        {_db_record, exchange, opts, _ts} = Map.fetch!(by_id, id)
+        :ets.delete(@buffer_table, id)
+        handle_post_insert(exchange, opts)
+      end,
+      discard: fn id -> :ets.delete(@buffer_table, id) end,
+      telemetry: &emit_error_telemetry/1
+    }
+  end
+
+  defp retry_rows(batch) do
+    Enum.map(batch, fn {id, {db_record, _exchange, _opts, ts}} -> {id, db_record, ts} end)
   end
 
   defp handle_post_insert(exchange, opts) do

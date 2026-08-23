@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
   import ReactiveProxy.TestHelpers, only: [create_tenant: 1]
 
   alias ReactiveProxy.Proxy.RecordingRetry
+  alias ReactiveProxy.Proxy.RecordingRetry.PoolExitError
   alias ReactiveProxy.Proxy.WebSocketMessageBuffer
   alias ReactiveProxy.TrafficRepo
 
@@ -34,6 +35,18 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
         assert RecordingRetry.classify(%Postgrex.Error{postgres: %{pg_code: pg_code}}) ==
                  :poison
       end
+    end
+
+    test "client-side encode errors are poison: those bytes can never be encoded" do
+      # F8 (docs/CONFORMANCE_FINDINGS.md): a non-UTF-8 header name reached a
+      # jsonb column; the JSON encoder raised BEFORE the server saw the row,
+      # so there is no pg_code — and the batch was retried once a second,
+      # forever.
+      assert RecordingRetry.classify(%Jason.EncodeError{message: "invalid byte 0x85 in <<…>>"}) ==
+               :poison
+
+      assert RecordingRetry.classify(%DBConnection.EncodeError{message: "expected a binary"}) ==
+               :poison
     end
 
     test "unknown exceptions default to retriable" do
@@ -72,6 +85,229 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
     end
   end
 
+  describe "insert_classified/2 with bytes Postgrex cannot encode" do
+    setup do
+      tenant = create_tenant(%{})
+      session_id = insert_session!(tenant.id)
+      %{tenant: tenant, session_id: session_id}
+    end
+
+    test "a non-UTF-8 value in a text column is rejected by the server: poison", ctx do
+      poison =
+        message_db_record(ctx.session_id, ctx.tenant.id, %{payload_text: "header" <> <<0x85>>})
+
+      assert {:error, :poison, %Postgrex.Error{postgres: %{pg_code: "22021"}}} =
+               RecordingRetry.insert_classified("websocket_messages", [poison])
+    end
+
+    test "a non-UTF-8 key in a jsonb column fails in the JSON encoder: poison, not transient",
+         ctx do
+      # This is the F8 shape: the header map goes to jsonb, and the encoder
+      # raises client-side with no SQLSTATE.
+      poison =
+        message_db_record(ctx.session_id, ctx.tenant.id, %{metadata: %{"header\x85" => "v"}})
+
+      assert {:error, :poison, %Jason.EncodeError{}} =
+               RecordingRetry.insert_classified("websocket_messages", [poison])
+    end
+
+    test "its batchmates land and it is quarantined instead of retried forever", ctx do
+      good1 = message_db_record(ctx.session_id, ctx.tenant.id)
+
+      poison =
+        message_db_record(ctx.session_id, ctx.tenant.id, %{metadata: %{"header\x85" => "v"}})
+
+      good2 = message_db_record(ctx.session_id, ctx.tenant.id)
+
+      Enum.each([good1, poison, good2], &seed_buffer(&1, ctx.tenant.id))
+
+      {:ok, _flushed} = WebSocketMessageBuffer.flush()
+
+      assert message_count(good1.id) == 1
+      assert message_count(good2.id) == 1
+      assert message_count(poison.id) == 0
+
+      for record <- [good1, poison, good2] do
+        assert :ets.lookup(:websocket_message_buffer, record.id) == []
+      end
+    end
+  end
+
+  describe "known_transient?/1" do
+    test "connection-availability failures are known transient" do
+      assert RecordingRetry.known_transient?(%DBConnection.ConnectionError{message: "down"})
+      assert RecordingRetry.known_transient?(%PoolExitError{reason: :timeout})
+
+      for pg_code <- ~w(08006 40001 53300 57P01 58000 XX000) do
+        assert RecordingRetry.known_transient?(%Postgrex.Error{postgres: %{pg_code: pg_code}})
+      end
+    end
+
+    test "an exception the classifier does not recognise is NOT known transient" do
+      # This is what the retry budget exists for: it is retriable only because
+      # deleting an unknown-failure row would be worse, not because we know it
+      # will pass later.
+      refute RecordingRetry.known_transient?(%RuntimeError{message: "?"})
+      refute RecordingRetry.known_transient?(%Postgrex.Error{postgres: %{pg_code: "23502"}})
+    end
+  end
+
+  describe "bounded retry" do
+    test "a row is overdue once it has waited max_age or longer" do
+      rows = [{:a, %{}, 0}, {:b, %{}, 900}, {:c, %{}, 100}]
+      unknown = %RuntimeError{message: "?"}
+
+      max_age = RecordingRetry.max_age_ms()
+      assert RecordingRetry.overdue_ids(rows, unknown, max_age + 500) == [:a, :c]
+      assert RecordingRetry.overdue_ids(rows, unknown, max_age + 899) == [:a, :c]
+      assert RecordingRetry.overdue_ids(rows, unknown, max_age) == [:a]
+      assert RecordingRetry.overdue_ids(rows, unknown, max_age - 1) == []
+    end
+
+    test "rows stamped with a DateTime are aged too, not crashed on" do
+      # TestExecutionBuffer stamps `DateTime.utc_now()` (it also feeds that to
+      # StreamBuffer.fresh?/1); the proxy buffers stamp monotonic ms.
+      # Subtracting a DateTime raised inside the flush and took the buffer's
+      # GenServer down with it.
+      unknown = %RuntimeError{message: "?"}
+      max_age = RecordingRetry.max_age_ms()
+      old = DateTime.add(DateTime.utc_now(), -max_age - 1_000, :millisecond)
+
+      rows = [{:old, %{}, old}, {:now, %{}, DateTime.utc_now()}]
+
+      assert RecordingRetry.overdue_ids(rows, unknown, 0) == [:old]
+    end
+
+    test "the window is configured and positive" do
+      assert RecordingRetry.max_age_ms() ==
+               Application.get_env(:reactive_proxy, :recording_retry)[:max_age_ms]
+
+      assert is_integer(RecordingRetry.max_age_ms()) and RecordingRetry.max_age_ms() > 0
+    end
+
+    test "a database that is merely DOWN never ages rows out, however long it stays down" do
+      # The never-drop contract: an outage longer than the retry window must
+      # not delete a single buffered row. `ts` is the row's BUFFERING time and
+      # is never refreshed, so age-alone would quarantine everything here.
+      old = [{:a, %{}, 0}, {:b, %{}, 0}]
+      a_year_later = 365 * 24 * 60 * 60 * 1_000
+
+      for down <- [
+            %DBConnection.ConnectionError{message: "tcp connect: econnrefused"},
+            %PoolExitError{reason: {:timeout, {DBConnection.Holder, :checkout, []}}},
+            %Postgrex.Error{postgres: %{pg_code: "57P01"}}
+          ] do
+        assert RecordingRetry.overdue_ids(old, down, a_year_later) == []
+      end
+    end
+
+    test "handle_failed_batch keeps the whole batch — and never salvages — while the DB is down" do
+      # Row-by-row salvage against a dead pool costs one checkout timeout per
+      # row, serially, in the buffer process. It must not even be attempted.
+      ctx =
+        ctx(
+          insert: fn _, _ -> flunk("must not insert row-by-row while the pool is down") end,
+          now_ms: 10 * RecordingRetry.max_age_ms()
+        )
+
+      assert RecordingRetry.handle_failed_batch(
+               :retriable,
+               %DBConnection.ConnectionError{message: "down"},
+               [{:ancient, %{id: :ancient}, 0}],
+               ctx
+             ) == 0
+
+      refute_received {:discard, _}
+      assert_received {:telemetry, :bulk_insert_retrying}
+    end
+
+    test "an unrecognised error past the window quarantines the overdue row only" do
+      unknown = %RuntimeError{message: "boom"}
+
+      insert = fn _table, [%{id: id}] ->
+        if id == :lands, do: {:ok, 1}, else: {:error, :retriable, unknown}
+      end
+
+      max_age = RecordingRetry.max_age_ms()
+
+      # Buffered at 0 is exactly at the window at `now_ms`; buffered at 1 is
+      # one millisecond inside it.
+      rows = [
+        {:overdue, %{id: :overdue}, 0},
+        {:fresh, %{id: :fresh}, 1},
+        {:lands, %{id: :lands}, 0}
+      ]
+
+      ctx = ctx(insert: insert, now_ms: max_age)
+
+      assert RecordingRetry.handle_failed_batch(:retriable, unknown, rows, ctx) == 1
+
+      assert_received {:telemetry, :bulk_insert_retry_exhausted}
+      assert_received {:durable, :lands}
+      assert_received {:discard, :overdue}
+      assert_received {:telemetry, :retry_exhausted_quarantined}
+      refute_received {:discard, :fresh}
+    end
+
+    test "an overdue row is kept if the salvage insert fails because the DB went down" do
+      # The batch qualified for salvage on an unrecognised error, but by the
+      # time the row is retried individually the pool is gone — that failure
+      # says nothing about the row, so it must not consume the budget.
+      ctx =
+        ctx(
+          insert: fn _, _ -> {:error, :retriable, %DBConnection.ConnectionError{message: "d"}} end,
+          now_ms: RecordingRetry.max_age_ms()
+        )
+
+      assert RecordingRetry.handle_failed_batch(
+               :retriable,
+               %RuntimeError{message: "?"},
+               [{:overdue, %{id: :overdue}, 0}],
+               ctx
+             ) == 0
+
+      refute_received {:discard, _}
+    end
+
+    test "a poison batch is salvaged whatever the rows' age" do
+      insert = fn _table, [%{id: id}] ->
+        if id == :bad,
+          do: {:error, :poison, %Postgrex.Error{postgres: %{pg_code: "23502"}}},
+          else: {:ok, 1}
+      end
+
+      rows = [{:good, %{id: :good}, 0}, {:bad, %{id: :bad}, 0}]
+
+      assert RecordingRetry.handle_failed_batch(
+               :poison,
+               %Postgrex.Error{postgres: %{pg_code: "23502"}},
+               rows,
+               ctx(insert: insert, now_ms: 0)
+             ) == 1
+
+      assert_received {:telemetry, :bulk_insert_rejected}
+      assert_received {:durable, :good}
+      assert_received {:discard, :bad}
+      assert_received {:telemetry, :poison_row_quarantined}
+      refute_received {:discard, :good}
+    end
+
+    test "the telemetry callback is optional" do
+      ctx =
+        %{
+          table: "t",
+          log_prefix: "[test]",
+          durable: fn _ -> :ok end,
+          discard: fn _ -> :ok end,
+          insert: fn _, _ -> {:ok, 1} end,
+          now_ms: 0
+        }
+
+      assert RecordingRetry.handle_failed_batch(:poison, %RuntimeError{message: "?"}, [], ctx) ==
+               0
+    end
+  end
+
   describe "WebSocketMessageBuffer poison-batch salvage" do
     setup do
       tenant = create_tenant(%{})
@@ -101,6 +337,21 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
   end
 
   ## ── helpers ─────────────────────────────────────────────────────────────
+
+  # A RecordingRetry ctx that reports every callback back to the test process.
+  defp ctx(opts) do
+    test = self()
+
+    %{
+      table: "t",
+      log_prefix: "[test]",
+      durable: fn id -> send(test, {:durable, id}) end,
+      discard: fn id -> send(test, {:discard, id}) end,
+      telemetry: fn event -> send(test, {:telemetry, event}) end,
+      insert: Keyword.fetch!(opts, :insert),
+      now_ms: Keyword.fetch!(opts, :now_ms)
+    }
+  end
 
   defp insert_session!(tenant_id) do
     id = Uniq.UUID.uuid7()

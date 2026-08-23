@@ -61,7 +61,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_put(:tls_to_proxy, attrs[:tls_to_proxy])
       |> maybe_put(:client_cert_fingerprint, attrs[:client_cert_fingerprint])
 
-    spawn_writer("inbound connection insert", fn ->
+    spawn_open_writer(id, "inbound connection insert", fn ->
       # on_conflict: :nothing — the id is client-generated (UUIDv7), so a retry
       # after an insert that landed but whose ack was lost must be a no-op, not
       # a unique_violation misclassified as poison.
@@ -155,7 +155,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     # Allow callers to pass tenant_id to skip the SELECT query
     known_tenant_id = stats[:tenant_id]
 
-    spawn_writer("inbound connection close", fn ->
+    spawn_followup_writer(id, "inbound connection close", fn ->
       dumped_id = Ecto.UUID.dump!(id)
 
       # Use caller-provided tenant_id if available, otherwise SELECT from DB
@@ -189,8 +189,16 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         |> maybe_add_field(:close_initiator, stats[:close_initiator])
         |> maybe_add_field(:goaway_error_code, stats[:goaway_error_code])
 
-      from(c in "inbound_connections", where: c.id == ^dumped_id)
-      |> TrafficRepo.update_all(set: updates)
+      {updated, _} =
+        from(c in "inbound_connections", where: c.id == ^dumped_id)
+        |> TrafficRepo.update_all(set: updates)
+
+      # This runs AFTER the insert writer finished (spawn_followup_writer/3),
+      # so no row means the row is never coming: its insert was permanently
+      # rejected (already logged) or its partition was dropped under a
+      # long-lived connection. Nothing to retry — say so once and carry on to
+      # the broadcast, which the live Monitor row needs either way.
+      log_missing_row(updated, "inbound_connections", id)
 
       # Broadcast close event for real-time UI
       if tenant_id do
@@ -228,7 +236,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_add_field(:client_initial_window_size, window_size)
 
     if updates != [] do
-      spawn_writer("inbound client-settings flush", fn ->
+      spawn_followup_writer(id, "inbound client-settings flush", fn ->
         dumped_id = Ecto.UUID.dump!(id)
 
         from(c in "inbound_connections",
@@ -251,7 +259,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   """
   @spec update_inbound_stream_refusals(binary(), non_neg_integer(), map()) :: :ok
   def update_inbound_stream_refusals(id, count, reasons) when is_binary(id) do
-    spawn_writer("inbound stream-refusal flush", fn ->
+    spawn_followup_writer(id, "inbound stream-refusal flush", fn ->
       dumped_id = Ecto.UUID.dump!(id)
 
       # Writers are independent unordered spawns (with sleep-backoff retries),
@@ -298,13 +306,25 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_add_field(:proxy_user_id, dump_uuid(proxy_user_id))
 
     if updates != [] do
-      spawn_writer("inbound auth stamp", fn ->
+      spawn_followup_writer(id, "inbound auth stamp", fn ->
         dumped_id = Ecto.UUID.dump!(id)
 
-        from(c in "inbound_connections",
-          where: c.id == ^dumped_id and is_nil(c.disconnected_at)
-        )
-        |> TrafficRepo.update_all(set: updates ++ [updated_at: DateTime.utc_now()])
+        {updated, _} =
+          from(c in "inbound_connections",
+            where: c.id == ^dumped_id and is_nil(c.disconnected_at)
+          )
+          |> TrafficRepo.update_all(set: updates ++ [updated_at: DateTime.utc_now()])
+
+        # Ordered behind the insert, so zero rows is not a race any more: the
+        # row is gone, or already closed. Either way this connection's
+        # attribution is lost and the row will read as unauthenticated —
+        # never let that happen silently.
+        if updated == 0 do
+          Logger.warning(
+            "[ConnectionRecorder] inbound auth stamp matched no open row for #{id}; " <>
+              "the connection will be recorded without its proxy user"
+          )
+        end
       end)
     end
 
@@ -351,7 +371,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_put(:server_cert_san, attrs[:server_cert_san])
       |> maybe_put(:tls_session_resumed, attrs[:tls_session_resumed])
 
-    spawn_writer("outbound connection insert", fn ->
+    spawn_open_writer(id, "outbound connection insert", fn ->
       # on_conflict: :nothing — same retry-idempotence rationale as the inbound
       # insert above.
       TrafficRepo.insert_all("outbound_connections", [db_record], on_conflict: :nothing)
@@ -401,7 +421,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     reason_str = stringify_reason(close_reason)
     known_tenant_id = stats[:tenant_id]
 
-    spawn_writer("outbound connection close", fn ->
+    spawn_followup_writer(id, "outbound connection close", fn ->
       dumped_id = Ecto.UUID.dump!(id)
 
       # Use caller-provided tenant_id if available, otherwise SELECT from DB
@@ -428,8 +448,12 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         |> maybe_add_stat(:connection_reuse_count, stats[:connection_reuse_count])
         |> maybe_add_field(:goaway_error_code, stats[:goaway_error_code])
 
-      from(c in "outbound_connections", where: c.id == ^dumped_id)
-      |> TrafficRepo.update_all(set: updates)
+      {updated, _} =
+        from(c in "outbound_connections", where: c.id == ^dumped_id)
+        |> TrafficRepo.update_all(set: updates)
+
+      # Ordered behind the insert, as on the inbound side.
+      log_missing_row(updated, "outbound_connections", id)
 
       # Broadcast close event for real-time UI
       if tenant_id do
@@ -473,15 +497,121 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   # docs/WS_RECORDER_DROP_RETHINK.md).
   @writer_backoffs_ms [50, 150, 400, 1000]
 
-  defp spawn_writer(label, fun) when is_binary(label) and is_function(fun, 0) do
+  # id -> pid of the writer inserting that row. Owned by
+  # `RecordingBufferTables`; see `spawn_open_writer/3`.
+  @open_writer_table :connection_recorder_open_writers
+
+  # How long a follow-up writer waits for its row's insert to finish before
+  # giving up on ordering and running anyway. Sized above the insert writer's
+  # own worst case (5 attempts, each able to sit in the DBConnection queue up
+  # to `queue_target`, plus 1.6s of backoff sleeps).
+  @open_writer_wait_ms 30_000
+
+  @doc false
+  @spec ets_table_specs() :: [{atom(), list()}]
+  def ets_table_specs do
+    [{@open_writer_table, [:named_table, :public, :set, {:write_concurrency, true}]}]
+  end
+
+  # A follow-up writer runs after its insert writer, so a zero-row UPDATE is
+  # final information rather than a lost race: the insert was permanently
+  # rejected (already logged loudly) or the row's partition was dropped under
+  # a connection that outlived its retention. Neither is retriable, and
+  # neither is the caller's fault — one line at info, no error, no backoff.
+  defp log_missing_row(0, table, id) do
+    Logger.info(
+      "[ConnectionRecorder] #{table} row #{id} no longer exists; close not recorded " <>
+        "(insert rejected, or the partition was dropped under a long-lived connection)"
+    )
+  end
+
+  defp log_missing_row(_updated, _table, _id), do: :ok
+
+  # The INSERT writer for `id`. Registered before it can run so every later
+  # writer for the same row can wait for it — see `spawn_followup_writer/3`.
+  #
+  # The registration cannot be done inside the spawned process: a close that
+  # follows the open by microseconds (an SSRF-refused CONNECT, an immediate
+  # econnrefused) could look up the id before the insert process was even
+  # scheduled, find nothing, and run out of order — the exact race this
+  # exists to close. So the caller registers the pid and only then releases
+  # the writer, which deregisters itself when it is done, whatever the
+  # outcome.
+  defp spawn_open_writer(id, label, fun) when is_binary(id) do
+    callers = [self() | Process.get(:"$callers", [])]
+    table = open_writer_table()
+
+    pid =
+      spawn(fn ->
+        Process.put(:"$callers", callers)
+
+        receive do
+          :run ->
+            try do
+              run_writer_with_retry(label, fun, @writer_backoffs_ms)
+            after
+              if table, do: :ets.delete(table, id)
+            end
+        end
+      end)
+
+    if table, do: :ets.insert(table, {id, pid})
+    send(pid, :run)
+    :ok
+  end
+
+  # A writer that UPDATES an existing row: it runs only once that row's
+  # insert writer has finished.
+  #
+  # Open and close (and the auth stamp, and the mid-life flushes) are
+  # independent spawns, so without this a close could win the race and update
+  # nothing — leaving the row "open" forever, silently, because a zero-row
+  # UPDATE is indistinguishable from success. Waiting means a zero-row result
+  # is now MEANINGFUL: the insert is finished, so the row either exists or
+  # never will (permanently rejected insert, or a partition dropped under a
+  # long-lived connection). Callers report that themselves; nothing retries a
+  # row that is not coming.
+  defp spawn_followup_writer(id, label, fun) when is_binary(id) do
     callers = [self() | Process.get(:"$callers", [])]
 
     spawn(fn ->
       Process.put(:"$callers", callers)
+      await_open_writer(id, label)
       run_writer_with_retry(label, fun, @writer_backoffs_ms)
     end)
 
     :ok
+  end
+
+  defp await_open_writer(id, label) do
+    with table when table != nil <- open_writer_table(),
+         [{^id, pid}] <- :ets.lookup(table, id) do
+      ref = Process.monitor(pid)
+
+      receive do
+        {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+      after
+        @open_writer_wait_ms ->
+          Process.demonitor(ref, [:flush])
+
+          Logger.warning(
+            "[ConnectionRecorder] #{label} waited #{@open_writer_wait_ms}ms for the row's " <>
+              "insert and gave up; running unordered"
+          )
+      end
+    else
+      _ -> :ok
+    end
+  end
+
+  # nil when the table does not exist — RecordingBufferTables owns it, and a
+  # standalone/unit context may not have started it. Writers then behave as
+  # they did before ordering existed rather than crashing the data plane.
+  defp open_writer_table do
+    case :ets.whereis(@open_writer_table) do
+      :undefined -> nil
+      _tid -> @open_writer_table
+    end
   end
 
   defp run_writer_with_retry(label, fun, backoffs) do

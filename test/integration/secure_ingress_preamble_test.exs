@@ -25,7 +25,6 @@ defmodule ReactiveProxy.Integration.SecureIngressPreambleTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
-  alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Test.MtlsFixtures
   alias ReactiveProxy.TrafficRepo
 
@@ -1008,16 +1007,6 @@ defmodule ReactiveProxy.Integration.SecureIngressPreambleTest do
       table = Authenticator.ip_table_name()
       if :ets.whereis(table) != :undefined, do: :ets.delete(table, ip)
     end)
-  end
-
-  defp set_tenant!(tenant, attrs) do
-    updated =
-      tenant
-      |> Ash.Changeset.for_update(:update, attrs)
-      |> Ash.update!(authorize?: false)
-
-    SettingsCache.update_tenant_settings_sync(updated.id, updated)
-    updated
   end
 
   ## ── recording query helpers (secure_ingress_scheme_test.exs technique) ───

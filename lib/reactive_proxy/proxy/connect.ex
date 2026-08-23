@@ -393,108 +393,28 @@ defmodule ReactiveProxy.Proxy.Connect do
       )
     end
 
-    # SECURITY: Validate host to prevent SSRF attacks
-    ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+    connect_start = System.monotonic_time(:microsecond)
 
-    case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
-      :ok ->
-        # Host validation passed, proceed with connection
-        connect_to_upstream(
+    # SECURITY (SSRF): a blind tunnel dials exactly the CONNECT authority, so
+    # the allowlist check and the dial are one step — see dial_passthrough/3.
+    case dial_passthrough(host, port, label: "[CONNECT]", client_ip: client_ip) do
+      {:ok, upstream_socket} ->
+        establish_passthrough_tunnel(
           socket,
+          upstream_socket,
           host,
           port,
-          request_data,
           client_ip,
           tenant_id,
-          user_id,
           auth_info
         )
 
-      {:error, reason} ->
-        Logger.error(
-          "[CONNECT] ⛔ SSRF protection blocked connection to #{host}:#{port} - reason: #{inspect(reason)}"
-        )
-
-        error_response = """
-        HTTP/1.1 403 Forbidden\r
-        Content-Type: text/plain\r
-        Connection: close\r
-        \r
-        Access denied
-        """
-
-        ProxyHelpers.send_to_socket(socket, error_response)
+      {:error, {:ssrf_blocked, _reason}} ->
+        ProxyHelpers.send_to_socket(socket, ssrf_refusal_response())
         :gen_tcp.close(socket)
         :error
-    end
-  end
 
-  # Connect to upstream server (extracted for clarity after SSRF check)
-  # Note: Initially passive for TLS handshake capture, then switched to active mode for tunnel
-  defp connect_to_upstream(
-         socket,
-         host,
-         port,
-         request_data,
-         client_ip,
-         tenant_id,
-         user_id,
-         auth_info
-       ) do
-    connect_start = System.monotonic_time(:microsecond)
-
-    case :gen_tcp.connect(
-           String.to_charlist(host),
-           port,
-           [:binary, active: false, packet: :raw],
-           30_000
-         ) do
-      {:ok, upstream_socket} ->
-        # Send 200 Connection established to client
-        response = "HTTP/1.1 200 Connection established\r\n\r\n"
-
-        case ProxyHelpers.send_to_socket(socket, response) do
-          :ok ->
-            Logger.debug("[CONNECT] 🔓 Passthrough tunnel established: #{host}:#{port}")
-            # Set client socket to raw mode for tunneling
-            :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
-
-            # Capture TLS handshake metadata before starting blind tunnel
-            case capture_passthrough_tls_handshake(socket, upstream_socket) do
-              {:ok, tls_info} ->
-                # Record passthrough connection
-                inbound_id =
-                  record_passthrough_connection(
-                    socket,
-                    host,
-                    port,
-                    client_ip,
-                    tenant_id,
-                    tls_info,
-                    auth_info
-                  )
-
-                # Start tunnel for remaining traffic
-                # tunnel_data handles active mode setup and socket control transfer
-                tunnel_data(socket, upstream_socket, tenant_id, host, inbound_id)
-
-              {:error, :fatal} ->
-                # Handshake forwarding failed — connection is broken, close both sides
-                Logger.error(
-                  "[CONNECT] Passthrough tunnel aborted due to handshake forwarding failure: #{host}:#{port}"
-                )
-
-                :gen_tcp.close(upstream_socket)
-                :gen_tcp.close(socket)
-            end
-
-          {:error, reason} ->
-            Logger.error("[CONNECT] Failed to send response: #{inspect(reason)}")
-            :gen_tcp.close(upstream_socket)
-            :gen_tcp.close(socket)
-        end
-
-      {:error, reason} ->
+      {:error, {:connect_failed, reason}} ->
         Logger.error(
           "[CONNECT] Failed to connect to upstream #{host}:#{port}: #{inspect(reason)}"
         )
@@ -511,6 +431,121 @@ defmodule ReactiveProxy.Proxy.Connect do
           connect_start: connect_start
         })
 
+        :gen_tcp.close(socket)
+    end
+  end
+
+  @doc """
+  Dial a blind passthrough tunnel's target: the SSRF allowlist check and the
+  TCP connect as ONE step, so no passthrough relay can exist without the check.
+
+  A passthrough tunnel dials exactly the authority the client named — nothing
+  rewrites it — which makes this the one correct place for the client-SSRF
+  guard on that path. (Intercepted tunnels are different: rules run on the
+  decrypted request and `rewrite_host` may retarget it, so their dial is
+  validated against the post-rewrite host by the streaming codecs.)
+
+  Public because every blind relay must use it: this leg's
+  `handle_passthrough_connect/6` and handshake-fallback tunnel, and the TLS
+  leg's `SecureIngress.passthrough_relay/5`. The check used to be hand-copied
+  next to each dial, and the TLS leg's copy landed on the wrong layer (ahead
+  of interception) — one function cannot be misplaced.
+
+  A refusal is logged here (once, at error level, with the client IP); the
+  caller owns the wire answer and the inbound-row close. Options:
+  `:label` (log prefix), `:client_ip`, `:socket_opts` (default
+  `[:binary, active: false, packet: :raw]`), `:timeout` (default 30 s).
+  """
+  @spec dial_passthrough(String.t(), :inet.port_number(), keyword()) ::
+          {:ok, :gen_tcp.socket()}
+          | {:error, {:ssrf_blocked, term()}}
+          | {:error, {:connect_failed, term()}}
+  def dial_passthrough(host, port, opts \\ []) do
+    allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+
+    case SsrfProtection.validate_connection(host, port, allowlist: allowlist) do
+      :ok ->
+        socket_opts = Keyword.get(opts, :socket_opts, [:binary, active: false, packet: :raw])
+        timeout = Keyword.get(opts, :timeout, 30_000)
+
+        case :gen_tcp.connect(String.to_charlist(host), port, socket_opts, timeout) do
+          {:ok, upstream} -> {:ok, upstream}
+          {:error, reason} -> {:error, {:connect_failed, reason}}
+        end
+
+      {:error, reason} ->
+        Logger.error(
+          "#{Keyword.get(opts, :label, "[CONNECT]")} ⛔ SSRF protection blocked passthrough " <>
+            "to #{host}:#{port} from #{inspect(Keyword.get(opts, :client_ip))} - " <>
+            "reason: #{inspect(reason)}"
+        )
+
+        {:error, {:ssrf_blocked, reason}}
+    end
+  end
+
+  @doc """
+  The 403 both front doors answer to an SSRF-refused passthrough CONNECT.
+  One literal, so the two legs cannot drift on the wire.
+  """
+  @spec ssrf_refusal_response() :: String.t()
+  def ssrf_refusal_response do
+    "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nAccess denied\n"
+  end
+
+  # The passthrough target is dialed: answer 200, forward the TLS handshake
+  # for recording, then relay blind.
+  # Note: Initially passive for TLS handshake capture, then switched to active mode for tunnel
+  defp establish_passthrough_tunnel(
+         socket,
+         upstream_socket,
+         host,
+         port,
+         client_ip,
+         tenant_id,
+         auth_info
+       ) do
+    # Send 200 Connection established to client
+    response = "HTTP/1.1 200 Connection established\r\n\r\n"
+
+    case ProxyHelpers.send_to_socket(socket, response) do
+      :ok ->
+        Logger.debug("[CONNECT] 🔓 Passthrough tunnel established: #{host}:#{port}")
+        # Set client socket to raw mode for tunneling
+        :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
+
+        # Capture TLS handshake metadata before starting blind tunnel
+        case capture_passthrough_tls_handshake(socket, upstream_socket) do
+          {:ok, tls_info} ->
+            # Record passthrough connection
+            inbound_id =
+              record_passthrough_connection(
+                socket,
+                host,
+                port,
+                client_ip,
+                tenant_id,
+                tls_info,
+                auth_info
+              )
+
+            # Start tunnel for remaining traffic
+            # tunnel_data handles active mode setup and socket control transfer
+            tunnel_data(socket, upstream_socket, tenant_id, host, inbound_id)
+
+          {:error, :fatal} ->
+            # Handshake forwarding failed — connection is broken, close both sides
+            Logger.error(
+              "[CONNECT] Passthrough tunnel aborted due to handshake forwarding failure: #{host}:#{port}"
+            )
+
+            :gen_tcp.close(upstream_socket)
+            :gen_tcp.close(socket)
+        end
+
+      {:error, reason} ->
+        Logger.error("[CONNECT] Failed to send response: #{inspect(reason)}")
+        :gen_tcp.close(upstream_socket)
         :gen_tcp.close(socket)
     end
   end
@@ -1828,31 +1863,19 @@ defmodule ReactiveProxy.Proxy.Connect do
     # SECURITY (SSRF): intercepted CONNECT targets skip SSRF validation until
     # AFTER a successful TLS handshake, so a client can deliberately fail the
     # inner handshake (non-TLS / garbled first byte) to force this fallback and
-    # reach a raw TCP tunnel to an internal/link-local address. Validate the
-    # destination here too, mirroring handle_passthrough_connect/6, before dialing.
-    ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
-
-    case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
-      :ok ->
-        do_fallback_tunnel_connect(client_socket, host, port, tenant_id, client_ip, inbound_id)
-
-      {:error, reason} ->
-        Logger.warning(
-          "[Connect] SSRF-blocked tunnel fallback to #{host}:#{port}: #{inspect(reason)}"
-        )
-
-        emit_fallback_telemetry(tenant_id, client_ip, host, port, :ssrf_blocked)
-        ProxyHelpers.close_connection(client_socket, inbound_id, :ssrf_blocked)
-    end
-  end
-
-  defp do_fallback_tunnel_connect(client_socket, host, port, tenant_id, client_ip, inbound_id) do
-    case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false], 30_000) do
+    # reach a raw TCP tunnel to an internal/link-local address. This fallback
+    # is a blind relay, so it dials through the guarded dialer like every
+    # other one.
+    case dial_passthrough(host, port, label: "[Connect] tunnel fallback", client_ip: client_ip) do
       {:ok, upstream_socket} ->
         Logger.debug("Connected to upstream #{host}:#{port}, starting tunnel")
         tunnel_data(client_socket, upstream_socket, tenant_id, host, inbound_id)
 
-      {:error, tunnel_reason} ->
+      {:error, {:ssrf_blocked, _reason}} ->
+        emit_fallback_telemetry(tenant_id, client_ip, host, port, :ssrf_blocked)
+        ProxyHelpers.close_connection(client_socket, inbound_id, :ssrf_blocked)
+
+      {:error, {:connect_failed, tunnel_reason}} ->
         Logger.error("Failed to connect to upstream #{host}:#{port}: #{inspect(tunnel_reason)}")
 
         emit_fallback_telemetry(tenant_id, client_ip, host, port, :upstream_connection_failed)
@@ -1882,7 +1905,7 @@ defmodule ReactiveProxy.Proxy.Connect do
   Record the 502 row an unreachable CONNECT target produces.
 
   Public because BOTH front doors must record the same row for the same
-  failure: this leg's `connect_to_upstream/8` and the TLS leg's
+  failure: this leg's `handle_passthrough_connect/6` and the TLS leg's
   `SecureIngress.passthrough_relay/5`. A second copy over there is exactly
   how the two legs drift — the TLS leg answered 502 on the wire while
   recording nothing at all, so tunnel failures behind the companion relay

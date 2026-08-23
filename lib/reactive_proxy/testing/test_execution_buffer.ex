@@ -175,34 +175,11 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
         state = put_in(state, [:stats, :flushes], state.stats.flushes + 1)
         {batch_size, state}
 
-      {:error, :retriable, e} ->
-        Logger.warning(
-          "[TestExecutionBuffer] Bulk insert of #{batch_size} records hit a transient " <>
-            "error, keeping for retry: #{Exception.message(e)}"
-        )
-
-        {0, state}
-
-      {:error, :poison, e} ->
-        Logger.warning(
-          "[TestExecutionBuffer] Bulk insert of #{batch_size} records rejected " <>
-            "(#{Exception.message(e)}) — salvaging row-by-row"
-        )
-
-        by_id = Map.new(batch)
-        rows = Enum.map(batch, fn {id, {db_record, _data, _fn, _ts}} -> {id, db_record} end)
-
-        %{durable: durable} =
-          RecordingRetry.salvage_row_by_row("test_executions", rows, "[TestExecutionBuffer]", %{
-            durable: fn id ->
-              {_db_record, execution_data, broadcast_fn, ts} = Map.fetch!(by_id, id)
-              :ets.delete(@buffer_table, id)
-              run_broadcast(broadcast_fn, id, execution_data, ts)
-            end,
-            quarantine: fn id, _e ->
-              :ets.delete(@buffer_table, id)
-            end
-          })
+      {:error, class, e} ->
+        # The retry/salvage/quarantine policy is shared by every recording
+        # buffer — see RecordingRetry.handle_failed_batch/4.
+        durable =
+          RecordingRetry.handle_failed_batch(class, e, retry_rows(batch), retry_ctx(batch))
 
         state =
           if durable > 0 do
@@ -215,6 +192,26 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
 
         {durable, state}
     end
+  end
+
+  # Rows leave the buffer table only when durably inserted or discarded.
+  defp retry_ctx(batch) do
+    by_id = Map.new(batch)
+
+    %{
+      table: "test_executions",
+      log_prefix: "[TestExecutionBuffer]",
+      durable: fn id ->
+        {_db_record, execution_data, broadcast_fn, ts} = Map.fetch!(by_id, id)
+        :ets.delete(@buffer_table, id)
+        run_broadcast(broadcast_fn, id, execution_data, ts)
+      end,
+      discard: fn id -> :ets.delete(@buffer_table, id) end
+    }
+  end
+
+  defp retry_rows(batch) do
+    Enum.map(batch, fn {id, {db_record, _data, _fn, ts}} -> {id, db_record, ts} end)
   end
 
   # Live-tail freshness gate (StreamBuffer.fresh?/1): a backlog draining

@@ -201,37 +201,92 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
   describe "post-101 carryover seeding (W6.5)" do
     alias ReactiveProxy.Proxy.WebSocketFrameRecorder
 
-    test "carryover bytes are fed into the u2c recorder so it doesn't start mid-frame" do
+    test "carryover bytes are handed to the relay, NOT fed in this process" do
+      recorder = WebSocketFrameRecorder.new("session-w65", :server_to_client)
+
+      # Upstream coalesced the first half of a text frame with its 101 head.
+      frame = <<0x81, 0x05, "hello"::binary>>
+      carryover = binary_part(frame, 0, 3)
+
+      opts = WebSocketUpgrade.seed_u2c_carryover([u2c_recorder: recorder], carryover)
+
+      # The recorder is passed through UNTOUCHED: it is fed by the relay's
+      # direction process, which is the process that must own any zlib stream
+      # the first compressed frame opens.
+      assert Keyword.fetch!(opts, :u2c_recorder) == recorder
+      assert Keyword.fetch!(opts, :u2c_seed_bytes) == carryover
+    end
+
+    test "the relay feeds the seed so the recorder doesn't start mid-frame" do
       test_pid = self()
 
       recorder =
-        WebSocketFrameRecorder.new("session-w65", :server_to_client,
+        WebSocketFrameRecorder.new("session-w65c", :server_to_client,
           record_fun: fn _ref, _dir, type, payload, meta ->
             send(test_pid, {:recorded, type, payload, meta})
           end
         )
 
-      # Upstream coalesced the first half of a text frame with its 101 head.
       frame = <<0x81, 0x05, "hello"::binary>>
       carryover = binary_part(frame, 0, 3)
       remainder = binary_part(frame, 3, byte_size(frame) - 3)
 
-      opts = WebSocketUpgrade.seed_u2c_carryover([u2c_recorder: recorder], carryover)
-      seeded = Keyword.fetch!(opts, :u2c_recorder)
-
-      # Streaming capture consumes the carryover immediately: the header is
-      # parsed and the first payload byte is already in the in-progress
-      # message — nothing left in the raw buffer, recorder alive mid-frame.
+      # What WebSocketRelay does with :u2c_seed_bytes, inside the direction
+      # process: seed first, then the live bytes — the message completes
+      # cleanly instead of the recorder mis-parsing from mid-payload.
+      seeded = WebSocketFrameRecorder.feed(recorder, carryover)
       refute seeded.dead
       assert seeded.buffer == <<>>
       assert seeded.frame.remaining == 4
 
-      # The relay then feeds the rest — the message completes cleanly
-      # instead of the recorder mis-parsing from the middle of the payload.
       completed = WebSocketFrameRecorder.feed(seeded, remainder)
       refute completed.dead
       assert completed.buffer == <<>>
       assert_receive {:recorded, :text, "hello", %{total_size: 5, truncated?: false}}
+    end
+
+    test "a permessage-deflate recorder survives being seeded and then fed elsewhere" do
+      # The regression: `seed_*_carryover` used to FEED the recorder in the
+      # connection process. A compressed carryover frame opened the zlib
+      # stream there, and the relay's direction process then failed every
+      # inflate with `:not_on_controlling_process` — the session recorded
+      # nothing (216/216 sessions, 2026-08-22).
+      test_pid = self()
+
+      recorder =
+        WebSocketFrameRecorder.new("session-w65-pmd", :server_to_client,
+          pmd: true,
+          record_fun: fn _ref, _dir, type, payload, _meta ->
+            send(test_pid, {:recorded, type, payload})
+          end
+        )
+
+      # A complete permessage-deflate text frame: FIN + RSV1 + opcode 1.
+      z = :zlib.open()
+      :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+      deflated = z |> :zlib.deflate("hello", :sync) |> IO.iodata_to_binary()
+      :ok = :zlib.close(z)
+      payload = binary_part(deflated, 0, byte_size(deflated) - 4)
+      carryover = <<0xC1, byte_size(payload)::8, payload::binary>>
+
+      opts = WebSocketUpgrade.seed_u2c_carryover([u2c_recorder: recorder], carryover)
+
+      # Feed it where the relay does — in the direction process, not here.
+      parent = self()
+
+      spawn_link(fn ->
+        fed =
+          WebSocketFrameRecorder.feed(
+            Keyword.fetch!(opts, :u2c_recorder),
+            Keyword.fetch!(opts, :u2c_seed_bytes)
+          )
+
+        send(parent, {:fed, fed.dead})
+      end)
+
+      assert_receive {:fed, dead}, 2_000
+      refute dead, "recording died on the seeded compressed frame"
+      assert_receive {:recorded, :text, "hello"}
     end
 
     test "empty carryover and missing recorder are no-ops" do

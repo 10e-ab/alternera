@@ -68,16 +68,29 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
       use as a passive frame tee for client→upstream traffic. Defaults
       to `nil` (no per-frame recording on this direction).
     * `:u2c_recorder` — same for upstream→client traffic.
+    * `:c2u_seed_bytes` / `:u2c_seed_bytes` — bytes ALREADY relayed before
+      this call (the carryover coalesced with the 101 handshake) that the
+      direction's recorder still has to see, or it starts parsing mid-frame.
+      They are fed to the recorder inside the direction process and are not
+      forwarded or counted again. Feeding them in the caller instead would
+      open a permessage-deflate zlib stream in the wrong process — see
+      `WebSocketUpgrade.seed_u2c_carryover/2`.
   """
   @spec relay(socket(), socket(), keyword()) :: {:ok, summary()} | {:error, term()}
   def relay(inbound, upstream, opts \\ []) do
     drain_timeout = Keyword.get(opts, :drain_timeout_ms, @drain_timeout_ms)
     c2u_recorder = Keyword.get(opts, :c2u_recorder)
     u2c_recorder = Keyword.get(opts, :u2c_recorder)
+
+    seeds = %{
+      c2u: Keyword.get(opts, :c2u_seed_bytes, <<>>),
+      u2c: Keyword.get(opts, :u2c_seed_bytes, <<>>)
+    }
+
     started_at = System.monotonic_time(:microsecond)
 
     with {:ok, %{c2u_pid: c2u_pid, u2c_pid: u2c_pid}} <-
-           spawn_directions(inbound, upstream, c2u_recorder, u2c_recorder) do
+           spawn_directions(inbound, upstream, c2u_recorder, u2c_recorder, seeds) do
       summary =
         wait_for_completion(inbound, upstream, c2u_pid, u2c_pid, started_at, drain_timeout)
 
@@ -87,7 +100,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
     end
   end
 
-  defp spawn_directions(inbound, upstream, c2u_recorder, u2c_recorder) do
+  defp spawn_directions(inbound, upstream, c2u_recorder, u2c_recorder, seeds) do
     parent = self()
 
     # Direction processes inherit the connection's con_id so their logs stay
@@ -97,16 +110,21 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
     # 300s after the connection registered.
     con_id = Logger.metadata()[:con_id]
 
+    # The seed bytes are fed INSIDE the direction process: the recorder is
+    # this process's from here on, and a permessage-deflate recorder opens a
+    # process-owned zlib stream the first time it sees a compressed frame.
     c2u_pid =
       spawn_link(fn ->
         Logger.metadata(con_id: con_id)
-        run_direction(inbound, upstream, :c2u, parent, c2u_recorder)
+        recorder = feed_recorder(c2u_recorder, seeds.c2u)
+        run_direction(inbound, upstream, :c2u, parent, recorder)
       end)
 
     u2c_pid =
       spawn_link(fn ->
         Logger.metadata(con_id: con_id)
-        run_direction(upstream, inbound, :u2c, parent, u2c_recorder)
+        recorder = feed_recorder(u2c_recorder, seeds.u2c)
+        run_direction(upstream, inbound, :u2c, parent, recorder)
       end)
 
     with :ok <- give_socket(inbound, c2u_pid),
@@ -252,6 +270,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
   end
 
   defp feed_recorder(nil, _data), do: nil
+  defp feed_recorder(recorder, <<>>), do: recorder
 
   defp feed_recorder(recorder, data) do
     WebSocketFrameRecorder.feed(recorder, data)

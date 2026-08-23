@@ -1,0 +1,20 @@
+{
+   "AutobahnPython/0.10.9": {
+      "1.1.1": {
+         "behavior": "OK",
+         "behaviorClose": "OK",
+         "duration": 2,
+         "remoteCloseCode": 1000,
+         "reportfile": "autobahnpython_case_1_1_1.json"
+      }
+   },
+   "SomeOtherTestee/1.0": {
+      "1.1.1": {
+         "behavior": "FAILED",
+         "behaviorClose": "OK",
+         "duration": 2,
+         "remoteCloseCode": 1000,
+         "reportfile": "someothertestee_case_1_1_1.json"
+      }
+   }
+}

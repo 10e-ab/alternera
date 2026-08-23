@@ -1,0 +1,394 @@
+{
+ "schema": 1,
+ "garden_sha": "b417e806c1b15e8ea0b9312f81a91fbdcbc7a83e",
+ "us": "reactive_proxy",
+ "refs": [
+  "haproxy",
+  "nginx_proxy",
+  "pound"
+ ],
+ "quirks": {
+  "reactive_proxy": {
+   "allows-missing-host-header": false,
+   "header-name-translation": {},
+   "added-headers": [
+    "X-Forwarded-For",
+    "X-Forwarded-Host",
+    "X-Forwarded-Proto"
+   ],
+   "removed-headers": [
+    "X-Forwarded-For",
+    "X-Forwarded-Host"
+   ],
+   "trashed-headers": [],
+   "joins-duplicate-headers": false,
+   "duplicate-header-joiner": ""
+  },
+  "haproxy": {
+   "allows-missing-host-header": true,
+   "header-name-translation": {},
+   "added-headers": [],
+   "removed-headers": [
+    "connection"
+   ],
+   "trashed-headers": [],
+   "joins-duplicate-headers": false,
+   "duplicate-header-joiner": ""
+  },
+  "nginx_proxy": {
+   "allows-missing-host-header": false,
+   "header-name-translation": {},
+   "added-headers": [],
+   "removed-headers": [
+    "connection"
+   ],
+   "trashed-headers": [
+    "Host"
+   ],
+   "joins-duplicate-headers": false,
+   "duplicate-header-joiner": ""
+  },
+  "pound": {
+   "allows-missing-host-header": true,
+   "header-name-translation": {},
+   "added-headers": [],
+   "removed-headers": [
+    "X-Forwarded-For"
+   ],
+   "trashed-headers": [],
+   "joins-duplicate-headers": false,
+   "duplicate-header-joiner": ""
+  }
+ },
+ "quirks_degraded": {
+  "pound": [
+   "added-headers: ValueError: Unexpected number of responses from pound: 0"
+  ]
+ },
+ "cases": [
+  {
+   "id": "trophy/03-cr-in-chunk-ext",
+   "group": "trophy",
+   "title": "CR permitted in chunk-ext whitespace before the ;",
+   "risk": "High",
+   "servers": {
+    "reactive_proxy": {
+     "kind": "forwarded",
+     "error": null,
+     "raw": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBhDQpUcmFuc2Zlci1FbmNvZGluZzogY2h1bmtlZA0KWC1Gb3J3YXJkZWQtRm9yOiAxMjcuMC4wLjENClgtRm9yd2FyZGVkLVByb3RvOiBodHRwDQpYLUZvcndhcmRlZC1Ib3N0OiBhDQoNCjINDTthDQowMg0KNDENCjANCg0KR0VUIC9iYWRfcGF0aC9wd25lZCBIVFRQLzEuMQ0KSG9zdDogYQ0KQ29udGVudC1MZW4=",
+     "raw_bytes": 318,
+     "parsed_count": 2,
+     "valid": true
+    },
+    "haproxy": {
+     "kind": "refused",
+     "error": null,
+     "raw": "SFRUUC8xLjEgNDAwIEJhZCByZXF1ZXN0DQpDb250ZW50LWxlbmd0aDogOTANCkNhY2hlLUNvbnRyb2w6IG5vLWNhY2hlDQpDb25uZWN0aW9uOiBjbG9zZQ0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWwNCg0KPGh0bWw+PGJvZHk+PGgxPjQwMCBCYWQgcmVxdWVzdDwvaDE+CllvdXIgYnJvd3NlciBzZW50IGFuIGludmFsaWQgcmVxdWVzdC4KPC9ib2R5Pjw=",
+     "raw_bytes": 207,
+     "parsed_count": 0,
+     "valid": true
+    },
+    "nginx_proxy": {
+     "kind": "refused",
+     "error": null,
+     "raw": "SFRUUC8xLjEgNDAwIEJhZCBSZXF1ZXN0DQpTZXJ2ZXI6IG5naW54LzEuMzEuMQ0KRGF0ZTogU2F0LCAyMiBBdWcgMjAyNiAxODowMjozMCBHTVQNCkNvbnRlbnQtVHlwZTogdGV4dC9odG1sDQpDb250ZW50LUxlbmd0aDogMTU3DQpDb25uZWN0aW9uOiBjbG9zZQ0KDQo8aHRtbD4NCjxoZWFkPjx0aXRsZT40MDAgQmFkIFJlcXVlc3Q8L3RpdGxlPjwvaGU=",
+     "raw_bytes": 309,
+     "parsed_count": 0,
+     "valid": true
+    },
+    "pound": {
+     "kind": "refused",
+     "error": null,
+     "raw": "SFRUUC8xLjEgNDAwIEJhZCBSZXF1ZXN0DQpDb250ZW50LUxlbmd0aDogMjIzDQpDb25uZWN0aW9uOiBjbG9zZQ0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWwNCkV4cGlyZXM6IG5vdw0KUHJhZ21hOiBuby1jYWNoZQ0KQ2FjaGUtY29udHJvbDogbm8tY2FjaGUsbm8tc3RvcmUNCg0KPCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCA=",
+     "raw_bytes": 382,
+     "parsed_count": 0,
+     "valid": true
+    }
+   },
+   "pairwise": {
+    "reactive_proxy|haproxy": "STREAM_DISCREPANCY",
+    "reactive_proxy|nginx_proxy": "STREAM_DISCREPANCY",
+    "reactive_proxy|pound": "STREAM_DISCREPANCY",
+    "haproxy|nginx_proxy": "OK",
+    "haproxy|pound": "OK",
+    "nginx_proxy|pound": "OK"
+   },
+   "canary": {
+    "reactive_proxy": true,
+    "haproxy": true,
+    "nginx_proxy": true,
+    "pound": true
+   }
+  },
+  {
+   "id": "trophy/10-cr-in-value",
+   "group": "trophy",
+   "title": "CR forwarded in header values",
+   "risk": "Medium",
+   "servers": {
+    "reactive_proxy": {
+     "kind": "forwarded",
+     "error": null,
+     "raw": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGENCkludmFsaWQtSGVhZGVyOiB0aGlzDXZhbHVlDWlzDWludmFsaWQNClgtRm9yd2FyZGVkLUZvcjogMTI3LjAuMC4xDQpYLUZvcndhcmRlZC1Qcm90bzogaHR0cA0KWC1Gb3J3YXJkZWQtSG9zdDogYQ0KDQo=",
+     "raw_bytes": 140,
+     "parsed_count": 1,
+     "valid": false
+    },
+    "haproxy": {
+     "kind": "refused",
+     "error": null,
+     "raw": "SFRUUC8xLjEgNDAwIEJhZCByZXF1ZXN0DQpDb250ZW50LWxlbmd0aDogOTANCkNhY2hlLUNvbnRyb2w6IG5vLWNhY2hlDQpDb25uZWN0aW9uOiBjbG9zZQ0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWwNCg0KPGh0bWw+PGJvZHk+PGgxPjQwMCBCYWQgcmVxdWVzdDwvaDE+CllvdXIgYnJvd3NlciBzZW50IGFuIGludmFsaWQgcmVxdWVzdC4KPC9ib2R5Pjw=",
+     "raw_bytes": 207,
+     "parsed_count": 0,
+     "valid": true
+    },
+    "nginx_proxy": {
+     "kind": "refused",
+     "error": null,
+     "raw": "SFRUUC8xLjEgNDAwIEJhZCBSZXF1ZXN0DQpTZXJ2ZXI6IG5naW54LzEuMzEuMQ0KRGF0ZTogU2F0LCAyMiBBdWcgMjAyNiAxODowMzoxOCBHTVQNCkNvbnRlbnQtVHlwZTogdGV4dC9odG1sDQpDb250ZW50LUxlbmd0aDogMTU3DQpDb25uZWN0aW9uOiBjbG9zZQ0KDQo8aHRtbD4NCjxoZWFkPjx0aXRsZT40MDAgQmFkIFJlcXVlc3Q8L3RpdGxlPjwvaGU=",
+     "raw_bytes": 309,
+     "parsed_count": 0,
+     "valid": true
+    },
+    "pound": {
+     "kind": "refused",
+     "error": null,
+     "raw": "SFRUUC8xLjAgNTAwIEludGVybmFsIFNlcnZlciBFcnJvcg0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWwNCkV4cGlyZXM6IG5vdw0KUHJhZ21hOiBuby1jYWNoZQ0KQ2FjaGUtY29udHJvbDogbm8tY2FjaGUsbm8tc3RvcmUNCg0KPCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCAyLjAvL0VOIj48aHRtbD48aGVhZD48dGl0bGU+NTA=",
+     "raw_bytes": 376,
+     "parsed_count": 0,
+     "valid": true
+    }
+   },
+   "pairwise": {
+    "reactive_proxy|haproxy": "INVALID",
+    "reactive_proxy|nginx_proxy": "INVALID",
+    "reactive_proxy|pound": "INVALID",
+    "haproxy|nginx_proxy": "OK",
+    "haproxy|pound": "OK",
+    "nginx_proxy|pound": "OK"
+   },
+   "canary": {
+    "reactive_proxy": true,
+    "haproxy": true,
+    "nginx_proxy": true,
+    "pound": true
+   }
+  },
+  {
+   "id": "trophy/16-bare-lf-head",
+   "group": "trophy",
+   "title": "LF not normalised to CRLF in forwarded messages",
+   "risk": "High",
+   "servers": {
+    "reactive_proxy": {
+     "kind": "refused",
+     "error": null,
+     "raw": "SFRUUC8xLjEgNDAwIEJhZCBSZXF1ZXN0DQpDb250ZW50LUxlbmd0aDogMTENCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD11dGYtOA0KQ29ubmVjdGlvbjogY2xvc2UNCg0KQmFkIFJlcXVlc3Q=",
+     "raw_bytes": 119,
+     "parsed_count": 0,
+     "valid": true
+    },
+    "haproxy": {
+     "kind": "forwarded",
+     "error": null,
+     "raw": "R0VUIC8gSFRUUC8xLjENCmhvc3Q6IGENCg0K",
+     "raw_bytes": 27,
+     "parsed_count": 1,
+     "valid": true
+    },
+    "nginx_proxy": {
+     "kind": "forwarded",
+     "error": null,
+     "raw": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IDEyNy4wLjAuMQ0KDQo=",
+     "raw_bytes": 35,
+     "parsed_count": 1,
+     "valid": true
+    },
+    "pound": {
+     "kind": "forwarded",
+     "error": null,
+     "raw": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGENCkNvbm5lY3Rpb246IGNsb3NlDQpYLUZvcndhcmRlZC1Gb3I6IDE3Mi4yMy4wLjUNClgtRm9yd2FyZGVkLVByb3RvOiBodHRwDQpYLUZvcndhcmRlZC1Qb3J0OiA4MA0KDQo=",
+     "raw_bytes": 122,
+     "parsed_count": 1,
+     "valid": true
+    }
+   },
+   "pairwise": {
+    "reactive_proxy|haproxy": "STREAM_DISCREPANCY",
+    "reactive_proxy|nginx_proxy": "STREAM_DISCREPANCY",
+    "reactive_proxy|pound": "STREAM_DISCREPANCY",
+    "haproxy|nginx_proxy": "OK",
+    "haproxy|pound": "REQUEST_DISCREPANCY",
+    "nginx_proxy|pound": "REQUEST_DISCREPANCY"
+   },
+   "canary": {
+    "reactive_proxy": true,
+    "haproxy": true,
+    "nginx_proxy": true,
+    "pound": true
+   }
+  },
+  {
+   "id": "trophy/22-cl-cl",
+   "group": "trophy",
+   "title": "Multiple Content-Length forwarded, last one winning",
+   "risk": "High",
+   "servers": {
+    "reactive_proxy": {
+     "kind": "refused",
+     "error": null,
+     "raw": "SFRUUC8xLjEgNDAwIEJhZCBSZXF1ZXN0DQpDb250ZW50LUxlbmd0aDogMTENCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD11dGYtOA0KQ29ubmVjdGlvbjogY2xvc2UNCg0KQmFkIFJlcXVlc3Q=",
+     "raw_bytes": 119,
+     "parsed_count": 0,
+     "valid": true
+    },
+    "haproxy": {
+     "kind": "refused",
+     "error": null,
+     "raw": "SFRUUC8xLjEgNDAwIEJhZCByZXF1ZXN0DQpDb250ZW50LWxlbmd0aDogOTANCkNhY2hlLUNvbnRyb2w6IG5vLWNhY2hlDQpDb25uZWN0aW9uOiBjbG9zZQ0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWwNCg0KPGh0bWw+PGJvZHk+PGgxPjQwMCBCYWQgcmVxdWVzdDwvaDE+CllvdXIgYnJvd3NlciBzZW50IGFuIGludmFsaWQgcmVxdWVzdC4KPC9ib2R5Pjw=",
+     "raw_bytes": 207,
+     "parsed_count": 0,
+     "valid": true
+    },
+    "nginx_proxy": {
+     "kind": "refused",
+     "error": null,
+     "raw": "SFRUUC8xLjEgNDAwIEJhZCBSZXF1ZXN0DQpTZXJ2ZXI6IG5naW54LzEuMzEuMQ0KRGF0ZTogU2F0LCAyMiBBdWcgMjAyNiAxODowNDozOCBHTVQNCkNvbnRlbnQtVHlwZTogdGV4dC9odG1sDQpDb250ZW50LUxlbmd0aDogMTU3DQpDb25uZWN0aW9uOiBjbG9zZQ0KDQo8aHRtbD4NCjxoZWFkPjx0aXRsZT40MDAgQmFkIFJlcXVlc3Q8L3RpdGxlPjwvaGU=",
+     "raw_bytes": 309,
+     "parsed_count": 0,
+     "valid": true
+    },
+    "pound": {
+     "kind": "refused",
+     "error": null,
+     "raw": "SFRUUC8xLjEgNDAwIEJhZCBSZXF1ZXN0DQpDb250ZW50LUxlbmd0aDogMjIzDQpDb25uZWN0aW9uOiBjbG9zZQ0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWwNCkV4cGlyZXM6IG5vdw0KUHJhZ21hOiBuby1jYWNoZQ0KQ2FjaGUtY29udHJvbDogbm8tY2FjaGUsbm8tc3RvcmUNCg0KPCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCA=",
+     "raw_bytes": 382,
+     "parsed_count": 0,
+     "valid": true
+    }
+   },
+   "pairwise": {
+    "reactive_proxy|haproxy": "OK",
+    "reactive_proxy|nginx_proxy": "OK",
+    "reactive_proxy|pound": "OK",
+    "haproxy|nginx_proxy": "OK",
+    "haproxy|pound": "OK",
+    "nginx_proxy|pound": "OK"
+   },
+   "canary": {
+    "reactive_proxy": true,
+    "haproxy": true,
+    "nginx_proxy": true,
+    "pound": true
+   }
+  },
+  {
+   "id": "probe/connection-named-hop",
+   "group": "probe",
+   "title": "Connection naming another header, plus Keep-Alive",
+   "risk": null,
+   "servers": {
+    "reactive_proxy": {
+     "kind": "forwarded",
+     "error": null,
+     "raw": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGENCkNvbm5lY3Rpb246IGtlZXAtYWxpdmUsIFgtSG9wDQpYLUhvcDogc2VjcmV0DQpLZWVwLUFsaXZlOiB0aW1lb3V0PTUNClgtRm9yd2FyZGVkLUZvcjogMTI3LjAuMC4xDQpYLUZvcndhcmRlZC1Qcm90bzogaHR0cA0KWC1Gb3J3YXJkZWQtSG9zdDogYQ0KDQo=",
+     "raw_bytes": 170,
+     "parsed_count": 1,
+     "valid": true
+    },
+    "haproxy": {
+     "kind": "forwarded",
+     "error": null,
+     "raw": "R0VUIC8gSFRUUC8xLjENCmhvc3Q6IGENCmNvbm5lY3Rpb246IFgtSG9wDQp4LWhvcDogc2VjcmV0DQprZWVwLWFsaXZlOiB0aW1lb3V0PTUNCg0K",
+     "raw_bytes": 84,
+     "parsed_count": 1,
+     "valid": true
+    },
+    "nginx_proxy": {
+     "kind": "forwarded",
+     "error": null,
+     "raw": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IDEyNy4wLjAuMQ0KWC1Ib3A6IHNlY3JldA0KDQo=",
+     "raw_bytes": 50,
+     "parsed_count": 1,
+     "valid": true
+    },
+    "pound": {
+     "kind": "forwarded",
+     "error": null,
+     "raw": "R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGENCkNvbm5lY3Rpb246IGtlZXAtYWxpdmUsIFgtSG9wDQpYLUhvcDogc2VjcmV0DQpLZWVwLUFsaXZlOiB0aW1lb3V0PTUNClgtRm9yd2FyZGVkLUZvcjogMTcyLjIzLjAuNQ0KWC1Gb3J3YXJkZWQtUHJvdG86IGh0dHANClgtRm9yd2FyZGVkLVBvcnQ6IDgwDQoNCg==",
+     "raw_bytes": 172,
+     "parsed_count": 1,
+     "valid": true
+    }
+   },
+   "pairwise": {
+    "reactive_proxy|haproxy": "OK",
+    "reactive_proxy|nginx_proxy": "REQUEST_DISCREPANCY",
+    "reactive_proxy|pound": "REQUEST_DISCREPANCY",
+    "haproxy|nginx_proxy": "REQUEST_DISCREPANCY",
+    "haproxy|pound": "REQUEST_DISCREPANCY",
+    "nginx_proxy|pound": "REQUEST_DISCREPANCY"
+   },
+   "canary": {
+    "reactive_proxy": true,
+    "haproxy": true,
+    "nginx_proxy": true,
+    "pound": true
+   }
+  },
+  {
+   "id": "ours/plus-chunk-size",
+   "group": "ours",
+   "title": "Chunk-size with a leading +",
+   "risk": null,
+   "servers": {
+    "reactive_proxy": {
+     "kind": "unparseable",
+     "error": null,
+     "raw": "UE9TVCAvIEhUVFAvMS4xDQpIb3N0OiBhDQpUcmFuc2Zlci1FbmNvZGluZzogY2h1bmtlZA0KWC1Gb3J3YXJkZWQtRm9yOiAxMjcuMC4wLjENClgtRm9yd2FyZGVkLVByb3RvOiBodHRwDQpYLUZvcndhcmRlZC1Ib3N0OiBhDQoNCis1DQpoZWxsbw0KMA0KDQo=",
+     "raw_bytes": 146,
+     "parsed_count": 0,
+     "valid": true
+    },
+    "haproxy": {
+     "kind": "refused",
+     "error": null,
+     "raw": "SFRUUC8xLjEgNDAwIEJhZCByZXF1ZXN0DQpDb250ZW50LWxlbmd0aDogOTANCkNhY2hlLUNvbnRyb2w6IG5vLWNhY2hlDQpDb25uZWN0aW9uOiBjbG9zZQ0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWwNCg0KPGh0bWw+PGJvZHk+PGgxPjQwMCBCYWQgcmVxdWVzdDwvaDE+CllvdXIgYnJvd3NlciBzZW50IGFuIGludmFsaWQgcmVxdWVzdC4KPC9ib2R5Pjw=",
+     "raw_bytes": 207,
+     "parsed_count": 0,
+     "valid": true
+    },
+    "nginx_proxy": {
+     "kind": "refused",
+     "error": null,
+     "raw": "SFRUUC8xLjEgNDAwIEJhZCBSZXF1ZXN0DQpTZXJ2ZXI6IG5naW54LzEuMzEuMQ0KRGF0ZTogU2F0LCAyMiBBdWcgMjAyNiAxODowOTowNyBHTVQNCkNvbnRlbnQtVHlwZTogdGV4dC9odG1sDQpDb250ZW50LUxlbmd0aDogMTU3DQpDb25uZWN0aW9uOiBjbG9zZQ0KDQo8aHRtbD4NCjxoZWFkPjx0aXRsZT40MDAgQmFkIFJlcXVlc3Q8L3RpdGxlPjwvaGU=",
+     "raw_bytes": 309,
+     "parsed_count": 0,
+     "valid": true
+    },
+    "pound": {
+     "kind": "refused",
+     "error": null,
+     "raw": "SFRUUC8xLjEgNDAwIEJhZCBSZXF1ZXN0DQpDb250ZW50LUxlbmd0aDogMjIzDQpDb25uZWN0aW9uOiBjbG9zZQ0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWwNCkV4cGlyZXM6IG5vdw0KUHJhZ21hOiBuby1jYWNoZQ0KQ2FjaGUtY29udHJvbDogbm8tY2FjaGUsbm8tc3RvcmUNCg0KPCFET0NUWVBFIEhUTUwgUFVCTElDICItLy9JRVRGLy9EVEQgSFRNTCA=",
+     "raw_bytes": 382,
+     "parsed_count": 0,
+     "valid": true
+    }
+   },
+   "pairwise": {
+    "reactive_proxy|haproxy": "OK",
+    "reactive_proxy|nginx_proxy": "OK",
+    "reactive_proxy|pound": "OK",
+    "haproxy|nginx_proxy": "OK",
+    "haproxy|pound": "OK",
+    "nginx_proxy|pound": "OK"
+   },
+   "canary": {
+    "reactive_proxy": true,
+    "haproxy": true,
+    "nginx_proxy": true,
+    "pound": true
+   }
+  }
+ ]
+}

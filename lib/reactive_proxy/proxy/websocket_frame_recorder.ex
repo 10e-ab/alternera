@@ -62,6 +62,7 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
           buffer: binary(),
           frame: nil | map(),
           message: nil | map(),
+          pmd?: boolean(),
           inflate: nil | :zlib.zstream(),
           capture_threshold: pos_integer(),
           max_inflate_output: pos_integer(),
@@ -77,6 +78,7 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
     :inflate,
     :capture_threshold,
     :record_fun,
+    pmd?: false,
     buffer: <<>>,
     # In-progress frame: %{remaining, mask: nil | {key, offset}, fin, kind}
     # where kind is :data (feeds the current message) or :skip (control /
@@ -110,23 +112,14 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
   """
   @spec new(String.t(), direction(), keyword()) :: t()
   def new(session_id, direction, opts \\ []) do
-    pmd? = Keyword.get(opts, :pmd, false)
-
-    inflate =
-      if pmd? do
-        z = :zlib.open()
-        :ok = :zlib.inflateInit(z, -15)
-        z
-      else
-        nil
-      end
-
     %__MODULE__{
       session_id: session_id,
       session_ctx: Keyword.get(opts, :session_ctx),
       direction: direction,
       mask_expected: direction == :client_to_server,
-      inflate: inflate,
+      pmd?: Keyword.get(opts, :pmd, false),
+      # Opened on FIRST USE, not here — see `ensure_inflate/1`.
+      inflate: nil,
       capture_threshold:
         Keyword.get(opts, :capture_threshold, Defaults.body_inline_threshold_bytes()),
       max_inflate_output: Keyword.get(opts, :max_inflate_output, @max_inflate_output),
@@ -254,9 +247,12 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
             )
           end
 
+          compressed? = rsv1 == 1 and state.pmd?
+          state = if compressed?, do: ensure_inflate(state), else: state
+
           message = %{
             type: if(op == 0x1, do: :text, else: :binary),
-            pmd?: rsv1 == 1 and state.inflate != nil,
+            pmd?: compressed?,
             tee: BodyTee.init(on_overflow: :truncate, threshold: state.capture_threshold),
             inflated: 0
           }
@@ -278,6 +274,22 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
 
     %{state | frame: %{remaining: len, mask: mask, fin: fin, kind: kind}}
   end
+
+  # A zlib stream belongs to the process that called `:zlib.open/0`, and
+  # using it from any other process fails with
+  # `{:error, :not_on_controlling_process}`. These recorders are BUILT by
+  # `Streaming.WebSocketUpgrade` in the connection process and then FED by
+  # `Streaming.WebSocketRelay`'s per-direction processes, so the context
+  # has to be opened where it will be used: on the first compressed
+  # message, in the feeding process. Opening it in `new/3` made every
+  # permessage-deflate session stop recording on its first frame.
+  defp ensure_inflate(%{inflate: nil} = state) do
+    z = :zlib.open()
+    :ok = :zlib.inflateInit(z, -15)
+    %{state | inflate: z}
+  end
+
+  defp ensure_inflate(state), do: state
 
   defp end_frame(%{frame: frame} = state) do
     state = %{state | frame: nil}
@@ -318,10 +330,10 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
 
         go_dead(state, "pmd_inflate_ceiling")
 
-      :error ->
+      {:error, why} ->
         Logger.warning(
-          "WebSocketFrameRecorder: PMD inflate failed on #{state.direction}; " <>
-            "stopping recording for this session"
+          "WebSocketFrameRecorder: PMD inflate failed on #{state.direction} " <>
+            "(#{inspect(why)}); stopping recording for this session"
         )
 
         go_dead(state, "pmd_inflate_error")
@@ -374,10 +386,10 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
 
         go_dead(state, "pmd_inflate_ceiling")
 
-      :error ->
+      {:error, why} ->
         Logger.warning(
           "WebSocketFrameRecorder: PMD inflate failed at message end on " <>
-            "#{state.direction}; stopping recording for this session"
+            "#{state.direction} (#{inspect(why)}); stopping recording for this session"
         )
 
         go_dead(state, "pmd_inflate_error")
@@ -400,7 +412,7 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
   defp inflate_chunk(%{inflate: z, max_inflate_output: ceiling}, data, already) do
     collect_inflate(z, :zlib.safeInflate(z, data), [], 0, ceiling - already)
   catch
-    _, _ -> :error
+    kind, reason -> {:error, {kind, reason}}
   end
 
   defp collect_inflate(z, {verb, out}, acc, size, budget) when verb in [:continue, :finished] do

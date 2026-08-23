@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.Proxy.RecordingRetry do
   @moduledoc """
-  Shared insert-failure classification and salvage for the recording buffers
-  (`ExchangeBuffer`, `WebSocketMessageBuffer`, `WebSocketSessionBuffer`,
-  `TestExecutionBuffer`).
+  Shared insert-failure classification, retry policy and salvage for the
+  recording buffers (`ExchangeBuffer`, `WebSocketMessageBuffer`,
+  `WebSocketSessionBuffer`, `TestExecutionBuffer`).
 
   Recording rows are never silently deleted (docs/WS_RECORDER_DROP_RETHINK.md):
 
@@ -14,18 +14,159 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
       loudly (error log with row id + a per-buffer telemetry event) after a
       row-by-row salvage pass, so one bad row never takes its batchmates down
       with it. Quarantine is the only removal path and it is never silent.
+    * **Retry is bounded — but ONLY for errors this module does not
+      recognise.** `known_transient?/1` names every failure that means "the
+      database did not accept this batch for a reason that has nothing to do
+      with its bytes": the pool is down, the checkout exited, the server said
+      SQLSTATE 08/40/53/57/58/XX. Those retry forever, because the rows are
+      fine and the outage will end. Everything else that lands on the
+      `:retriable` catch-all is an exception the classifier does not know, and
+      THAT is what `max_age_ms/0` bounds: after the window such a row is
+      quarantined loudly rather than pinning its batch forever
+      (CONFORMANCE_FINDINGS.md F8: a `\\x85` header name did exactly that, once
+      a second, until restart).
+
+  The split matters in both directions. Without the bound, one misclassified
+  poison row blocks a buffer until restart. Without the `known_transient?`
+  exemption, a database that is merely down for longer than the window
+  destroys every row buffered before it — an outage would be converted into
+  permanent data loss, which is precisely what the never-drop policy forbids.
+  It also keeps the salvage pass off the hot path of an outage: row-by-row
+  inserts against a dead pool cost one checkout timeout EACH, serially, in the
+  buffer process, so a known-transient failure must never trigger one.
 
   All inserts go through `insert_classified/2`, which adds
   `on_conflict: :nothing`: recording rows carry client-generated UUID primary
   keys, so retrying an already-landed row is a no-op instead of a
   unique_violation — replay after a crash or partial flush is idempotent.
+
+  ## Using it from a buffer
+
+  A buffer owns its ETS table, its broadcasts and its telemetry names; the
+  policy above lives here. On a failed bulk insert it hands the batch over as
+  `[{id, db_record, buffered_at_ms}]` and gets back the number of rows that
+  became durable:
+
+      RecordingRetry.handle_failed_batch(class, exception, rows, %{
+        table: "http_exchanges",
+        log_prefix: "[ExchangeBuffer]",
+        durable: &land_row/1,
+        discard: &drop_row/1,
+        telemetry: &emit_error_telemetry/1
+      })
   """
 
   require Logger
 
+  alias ReactiveProxy.Proxy.RecordingRetry.PoolExitError
   alias ReactiveProxy.TrafficRepo
 
   @type classification :: :retriable | :poison
+
+  @typedoc """
+  What a buffer must supply to `handle_failed_batch/4` and
+  `salvage_row_by_row/3`.
+
+    * `:table` / `:log_prefix` — the pg table to insert into and the buffer's
+      log tag.
+    * `:durable` — runs for every row that is now in the database (inserted,
+      or already present via `on_conflict: :nothing`). The buffer deletes the
+      row from its table here and does its post-insert work (broadcasts…).
+    * `:discard` — runs for every row that will NEVER be recorded (poison, or
+      retry budget spent). The buffer deletes the row from its table; the log
+      line and the telemetry event are emitted here, so a buffer cannot forget
+      them.
+    * `:telemetry` — optional; called with the error event names
+      (`:bulk_insert_retrying`, `:bulk_insert_retry_exhausted`,
+      `:bulk_insert_rejected`, `:poison_row_quarantined`,
+      `:retry_exhausted_quarantined`). Defaults to a no-op.
+    * `:insert` / `:now_ms` — test seams.
+  """
+  @type ctx :: %{
+          required(:table) => String.t(),
+          required(:log_prefix) => String.t(),
+          required(:durable) => (term() -> any()),
+          required(:discard) => (term() -> any()),
+          optional(:telemetry) => (atom() -> any()),
+          optional(:insert) => (String.t(), [map()] -> term()),
+          optional(:now_ms) => integer()
+        }
+
+  @typedoc """
+  A buffered row: its id, the row to insert, and when it was buffered.
+
+  Buffers stamp rows either with `System.monotonic_time(:millisecond)` (the
+  three proxy buffers) or with a `DateTime` (`TestExecutionBuffer`, which also
+  feeds it to `StreamBuffer.fresh?/1`). Both are ages; `overdue_ids/3` reads
+  either rather than making the buffers keep two clocks per row.
+  """
+  @type row :: {term(), map(), integer() | DateTime.t()}
+
+  @default_max_age_ms 10 * 60 * 1_000
+
+  @doc """
+  How long a row may keep failing with an UNRECOGNISED error before its next
+  failure quarantines it. `config :reactive_proxy, :recording_retry,
+  max_age_ms: …` — one policy for every recording buffer.
+
+  Failures that `known_transient?/1` recognises never consume this budget.
+  """
+  @spec max_age_ms() :: pos_integer()
+  def max_age_ms do
+    :reactive_proxy
+    |> Application.get_env(:recording_retry, [])
+    |> Keyword.get(:max_age_ms, @default_max_age_ms)
+  end
+
+  @doc """
+  True when `exception` means the database never got a chance to judge the
+  row — the pool is unavailable, the checkout exited, or the server reported
+  a connectivity/resource/internal condition (SQLSTATE 08, 40, 53, 57, 58,
+  XX).
+
+  These rows are retried indefinitely: the bytes are not the problem, so
+  quarantining them would delete good recordings because of an outage. Every
+  other `:retriable` exception is one the classifier does not recognise, and
+  is bounded by `max_age_ms/0`.
+  """
+  @spec known_transient?(Exception.t()) :: boolean()
+  def known_transient?(%DBConnection.ConnectionError{}), do: true
+  def known_transient?(%PoolExitError{}), do: true
+
+  def known_transient?(%Postgrex.Error{postgres: %{pg_code: <<class::binary-size(2)>> <> _}}),
+    do: class in ~w(08 40 53 57 58 XX)
+
+  def known_transient?(_), do: false
+
+  @doc """
+  The ids in `rows` (`[{id, _db_record, buffered_at_ms}]`) whose retry budget
+  is spent at `now_ms`, given that the batch failed with `exception`.
+
+  Always `[]` for a `known_transient?/1` failure: an outage must not age rows
+  out of the buffer.
+  """
+  @spec overdue_ids([row()], Exception.t(), integer()) :: [term()]
+  def overdue_ids(rows, exception, now_ms) do
+    if known_transient?(exception) do
+      []
+    else
+      max_age = max_age_ms()
+
+      for {id, _db_record, buffered_at} <- rows,
+          overdue?(buffered_at, max_age, now_ms),
+          do: id
+    end
+  end
+
+  # `now_ms` is the monotonic clock the proxy buffers stamp with; a row
+  # stamped with a DateTime is aged against wall-clock instead. Reading the
+  # wrong one raises (`:erlang.-/2` on a DateTime), which used to take the
+  # buffer's GenServer down from inside its flush.
+  defp overdue?(buffered_at, max_age_ms, now_ms) when is_integer(buffered_at),
+    do: now_ms - buffered_at >= max_age_ms
+
+  defp overdue?(%DateTime{} = buffered_at, max_age_ms, _now_ms),
+    do: DateTime.diff(DateTime.utc_now(), buffered_at, :millisecond) >= max_age_ms
 
   @doc """
   Bulk insert with error classification. Returns `{:ok, count}` or
@@ -39,8 +180,9 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   rescue
     e -> {:error, classify(e), e}
   catch
-    :exit, reason ->
-      {:error, :retriable, %RuntimeError{message: "insert exited: #{inspect(reason)}"}}
+    # A pool checkout that timed out or a pool that is not running. Keeps its
+    # own type so `known_transient?/1` can exempt it from the retry budget.
+    :exit, reason -> {:error, :retriable, %PoolExitError{reason: reason}}
   end
 
   @doc """
@@ -53,11 +195,25 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   violations, encoding errors — is permanent: identical bytes will fail
   identically forever.
 
+  Encode errors are raised CLIENT-side, before the server sees the row:
+  `Jason.EncodeError` from the jsonb extension (a header name that is not
+  UTF-8 headed for a `jsonb` column) and `DBConnection.EncodeError` from a
+  type extension. They carry no SQLSTATE and the bytes are the same on
+  every retry, so they are poison. Measured 2026-08-22
+  (CONFORMANCE_FINDINGS.md F8): a `\\x85` in a header name made
+  `ExchangeBuffer` retry the same batch once a second, forever.
+
   Unknown exception types default to `:retriable`: keeping a row too long is
-  recoverable, deleting it is not.
+  recoverable, deleting it is not. They are the only `:retriable` failures
+  the `max_age_ms/0` budget applies to — see `known_transient?/1`.
   """
   @spec classify(Exception.t()) :: classification()
   def classify(%DBConnection.ConnectionError{}), do: :retriable
+  def classify(%PoolExitError{}), do: :retriable
+  def classify(%DBConnection.EncodeError{}), do: :poison
+  # The jsonb extension runs the JSON encoder client-side; a map key or value
+  # that is not valid UTF-8 raises here, not at the server.
+  def classify(%Jason.EncodeError{}), do: :poison
 
   def classify(%Postgrex.Error{postgres: %{pg_code: <<class::binary-size(2)>> <> _}})
       when class in ~w(08 40 53 57 58 XX),
@@ -67,51 +223,123 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   def classify(_), do: :retriable
 
   @doc """
-  Row-by-row salvage after a poison batch failure: inserts each row
-  individually so the good rows land and only genuinely poison rows are
-  quarantined.
+  Apply a FAILED bulk insert to the batch it failed on. Returns the number of
+  rows that became durable (0 unless a salvage pass ran).
 
-  `rows` is `[{id, db_record}]`. `callbacks.durable` runs for every row that
-  is now durable (inserted, or already present via `on_conflict: :nothing`);
-  `callbacks.quarantine` runs for every poison row (after it has been
-  logged). Rows that hit a transient error are left in the buffer table for
-  the next retry tick.
+  This is the whole retry policy in one place — every recording buffer calls
+  it with the same `rows` shape and its own `ctx` callbacks, so the policy
+  cannot drift between buffers:
 
-  Returns `%{durable: n, retriable: n, quarantined: n}`.
+    * `:poison` — the batch is salvaged row by row so the good rows land and
+      only the genuinely poison ones are discarded.
+    * `:retriable` with a `known_transient?/1` exception, or with no row past
+      the retry window — the batch is kept, untouched, for the next tick. No
+      per-row inserts: against a dead pool each one would cost a full checkout
+      timeout in the buffer process.
+    * `:retriable` with unrecognised exceptions and at least one row past the
+      window — salvaged row by row; overdue rows that fail again are
+      discarded, fresh ones stay.
   """
-  @spec salvage_row_by_row(String.t(), [{term(), map()}], String.t(), %{
-          durable: (term() -> any()),
-          quarantine: (term(), Exception.t() -> any())
-        }) :: %{
-          durable: non_neg_integer(),
-          retriable: non_neg_integer(),
-          quarantined: non_neg_integer()
-        }
-  def salvage_row_by_row(pg_table, rows, log_prefix, callbacks) do
-    Enum.reduce(rows, %{durable: 0, retriable: 0, quarantined: 0}, fn {id, db_record}, acc ->
-      case insert_classified(pg_table, [db_record]) do
+  @spec handle_failed_batch(classification(), Exception.t(), [row()], ctx()) ::
+          non_neg_integer()
+  def handle_failed_batch(:poison, exception, rows, ctx) do
+    Logger.warning(
+      "#{ctx.log_prefix} Bulk insert of #{length(rows)} records rejected " <>
+        "(#{Exception.message(exception)}) — salvaging row-by-row"
+    )
+
+    telemetry(ctx, :bulk_insert_rejected)
+    salvage_row_by_row(rows, ctx, MapSet.new())
+  end
+
+  def handle_failed_batch(:retriable, exception, rows, ctx) do
+    now_ms = Map.get_lazy(ctx, :now_ms, fn -> System.monotonic_time(:millisecond) end)
+
+    case overdue_ids(rows, exception, now_ms) do
+      [] ->
+        Logger.warning(
+          "#{ctx.log_prefix} Bulk insert of #{length(rows)} records hit a transient " <>
+            "error, keeping for retry: #{Exception.message(exception)}"
+        )
+
+        telemetry(ctx, :bulk_insert_retrying)
+        0
+
+      overdue ->
+        # The classifier does not recognise this error and some rows have been
+        # carrying it past the retry window — the F8 shape. Salvage so the
+        # batchmates land, and quarantine the overdue ones if they fail again.
+        Logger.error(
+          "#{ctx.log_prefix} Bulk insert of #{length(rows)} records failed again with an " <>
+            "unrecognised error and #{length(overdue)} of them have been retrying for " <>
+            "longer than #{max_age_ms()}ms — salvaging row-by-row; rows that still fail " <>
+            "are QUARANTINED: #{Exception.message(exception)}"
+        )
+
+        telemetry(ctx, :bulk_insert_retry_exhausted)
+        salvage_row_by_row(rows, ctx, MapSet.new(overdue))
+    end
+  end
+
+  @doc """
+  Insert `rows` one at a time so the good ones land and only the bad ones are
+  discarded. Returns the number that became durable.
+
+  `ctx.durable` runs for every row that is now durable; `ctx.discard` runs for
+  every row that will never be recorded — a poison row, or a row in `overdue`
+  that failed again. Rows that hit a transient error and are not overdue are
+  left in the buffer for the next tick.
+  """
+  @spec salvage_row_by_row([row()], ctx(), MapSet.t()) :: non_neg_integer()
+  def salvage_row_by_row(rows, ctx, overdue \\ MapSet.new()) do
+    insert = Map.get(ctx, :insert, &insert_classified/2)
+
+    Enum.reduce(rows, 0, fn {id, db_record, _buffered_at}, durable ->
+      case insert.(ctx.table, [db_record]) do
         {:ok, _} ->
-          callbacks.durable.(id)
-          %{acc | durable: acc.durable + 1}
+          ctx.durable.(id)
+          durable + 1
 
         {:error, :retriable, e} ->
-          Logger.warning(
-            "#{log_prefix} row #{format_id(id)} hit a transient error during salvage, " <>
-              "keeping for retry: #{Exception.message(e)}"
-          )
+          # An overdue row is only discarded for an error we still do not
+          # recognise — a pool that went down mid-salvage must not consume the
+          # budget it was exempt from a moment ago.
+          if MapSet.member?(overdue, id) and not known_transient?(e) do
+            Logger.error(
+              "#{ctx.log_prefix} QUARANTINED row #{format_id(id)} — it kept failing with an " <>
+                "unrecognised error for longer than the #{max_age_ms()}ms retry window " <>
+                "and will NOT be recorded: #{Exception.message(e)}"
+            )
 
-          %{acc | retriable: acc.retriable + 1}
+            telemetry(ctx, :retry_exhausted_quarantined)
+            ctx.discard.(id)
+          else
+            Logger.warning(
+              "#{ctx.log_prefix} row #{format_id(id)} hit a transient error during salvage, " <>
+                "keeping for retry: #{Exception.message(e)}"
+            )
+          end
+
+          durable
 
         {:error, :poison, e} ->
           Logger.error(
-            "#{log_prefix} QUARANTINED poison row #{format_id(id)} — the database " <>
+            "#{ctx.log_prefix} QUARANTINED poison row #{format_id(id)} — the database " <>
               "rejected it permanently and it will NOT be recorded: #{Exception.message(e)}"
           )
 
-          callbacks.quarantine.(id, e)
-          %{acc | quarantined: acc.quarantined + 1}
+          telemetry(ctx, :poison_row_quarantined)
+          ctx.discard.(id)
+          durable
       end
     end)
+  end
+
+  defp telemetry(ctx, event) do
+    case Map.get(ctx, :telemetry) do
+      nil -> :ok
+      fun -> fun.(event)
+    end
   end
 
   defp format_id(<<_::128>> = uuid), do: Ecto.UUID.cast!(uuid)

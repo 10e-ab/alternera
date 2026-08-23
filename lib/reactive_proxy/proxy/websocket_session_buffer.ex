@@ -492,46 +492,32 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
         state = %{state | stats: Map.update!(state.stats, :flushes, &(&1 + 1))}
         {batch_size, state}
 
-      {:error, :retriable, e} ->
-        Logger.warning(
-          "[WebSocketSessionBuffer] Bulk insert of #{batch_size} records hit a transient " <>
-            "error, keeping for retry: #{Exception.message(e)}"
-        )
-
-        emit_error_telemetry(:bulk_insert_retrying)
-        {0, state}
-
-      {:error, :poison, e} ->
-        Logger.warning(
-          "[WebSocketSessionBuffer] Bulk insert of #{batch_size} records rejected " <>
-            "(#{Exception.message(e)}) — salvaging row-by-row"
-        )
-
-        emit_error_telemetry(:bulk_insert_rejected)
-
-        by_id = Map.new(batch)
-        rows = Enum.map(batch, fn {id, {db_record, _session_attrs, _ts}} -> {id, db_record} end)
-
-        %{durable: durable} =
-          RecordingRetry.salvage_row_by_row(
-            "websocket_sessions",
-            rows,
-            "[WebSocketSessionBuffer]",
-            %{
-              durable: fn id ->
-                {_db_record, session_attrs, _ts} = Map.fetch!(by_id, id)
-                :ets.delete(@buffer_table, id)
-                broadcast_session_created(session_attrs)
-              end,
-              quarantine: fn id, _e ->
-                :ets.delete(@buffer_table, id)
-                emit_error_telemetry(:poison_row_quarantined)
-              end
-            }
-          )
-
-        {durable, state}
+      {:error, class, e} ->
+        # The retry/salvage/quarantine policy is shared by every recording
+        # buffer — see RecordingRetry.handle_failed_batch/4.
+        {RecordingRetry.handle_failed_batch(class, e, retry_rows(batch), retry_ctx(batch)), state}
     end
+  end
+
+  # Rows leave the buffer table only when durably inserted or discarded.
+  defp retry_ctx(batch) do
+    by_id = Map.new(batch)
+
+    %{
+      table: "websocket_sessions",
+      log_prefix: "[WebSocketSessionBuffer]",
+      durable: fn id ->
+        {_db_record, session_attrs, _ts} = Map.fetch!(by_id, id)
+        :ets.delete(@buffer_table, id)
+        broadcast_session_created(session_attrs)
+      end,
+      discard: fn id -> :ets.delete(@buffer_table, id) end,
+      telemetry: &emit_error_telemetry/1
+    }
+  end
+
+  defp retry_rows(batch) do
+    Enum.map(batch, fn {id, {db_record, _session_attrs, ts}} -> {id, db_record, ts} end)
   end
 
   # Live-tail freshness gate — see WebSocketMessageBuffer's twin and

@@ -346,6 +346,8 @@ defmodule ReactiveProxyWeb.Router do
         # Observatory tools
         :list_system_test_files,
         :run_system_tests,
+        :list_conformance_suites,
+        :run_conformance_tests,
         :list_load_test_options,
         :run_load_test,
         :list_test_runs,

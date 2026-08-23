@@ -121,6 +121,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       before this codec was invoked (e.g. the dispatcher already read
       the H2 preface and possibly some frames after it). Replayed
       through the parser before activating the socket.
+    * `:prefix_control_answered` — the caller was the H2 endpoint while it
+      read `:prefix_bytes` and already answered every control frame in them
+      on the wire: PING+ACK (RFC 7540 §6.7) and SETTINGS+ACK (RFC 9113
+      §6.5.3, which a client completing the handshake before opening a
+      stream waits for — F13). The replay still APPLIES those frames, in
+      order, but answers none of them a second time. Defaults to `false`,
+      which is right for any caller that only read the preface.
     * `:reverse` — reverse-proxy ingress context (feature 026), nil on
       the forward path: `%{site_id: uuid, fixed_upstream: %{scheme:
       :http | :https, host: binary, port: 1..65535}, host_header_policy:
@@ -168,11 +175,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       # Replay any prefix bytes the caller already consumed (typically
       # the H2 preface + any frames the dispatcher peeked at to decide
-      # routing).
+      # routing). A dispatcher that peeked WAS the H2 endpoint until it
+      # handed over, so it already answered the control frames in those
+      # bytes; replaying applies them but must not answer them twice.
       state =
-        if byte_size(prefix_bytes) > 0,
-          do: feed_inbound(state, prefix_bytes),
-          else: state
+        if byte_size(prefix_bytes) > 0 do
+          answered? = Keyword.get(opts, :prefix_control_answered, false)
+
+          %{state | replaying_prefix?: answered?}
+          |> feed_inbound(prefix_bytes)
+          |> Map.put(:replaying_prefix?, false)
+        else
+          state
+        end
 
       case set_active(state.inbound_socket, state.inbound_transport, :once) do
         :ok ->
@@ -398,7 +413,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       last_activity_mono: nil,
       client_settings: %{},
       close_initiator: nil,
-      goaway_error_code: nil
+      goaway_error_code: nil,
+      # True only while the prefix bytes are being re-parsed AND the caller
+      # already answered their control frames (see `:prefix_control_answered`).
+      # Set around the one `feed_inbound` call in `handle_connection/2`.
+      replaying_prefix?: false
     }
   end
 
@@ -2450,7 +2469,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         peer_max_frame_size =
           clamp_max_frame_size(Map.get(settings, :max_frame_size, state.peer_max_frame_size))
 
-        send_inbound(state, encode_frame(0x4, 0x1, 0, <<>>))
+        # A SETTINGS frame replayed from `prefix_bytes` was already ACKed by
+        # the dispatcher; it is still applied above, just not answered twice.
+        state =
+          if state.replaying_prefix?,
+            do: state,
+            else: send_inbound(state, encode_frame(0x4, 0x1, 0, <<>>))
 
         # Remember the client-advertised values for the connection row.
         # Later SETTINGS frames overwrite earlier ones, matching RFC
@@ -2546,8 +2570,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp handle_inbound_frame({:ping, false, payload}, state) do
-    send_inbound(state, encode_frame(0x6, 0x1, 0, payload))
-    state
+    # Same rule as the SETTINGS ACK above: a PING replayed from `prefix_bytes`
+    # was already answered inline by the dispatcher, and a second PING+ACK
+    # with the same opaque payload is a frame the client never asked for.
+    if state.replaying_prefix?,
+      do: state,
+      else: send_inbound(state, encode_frame(0x6, 0x1, 0, payload))
   end
 
   defp handle_inbound_frame({:ping, true, _}, state), do: state
@@ -5615,7 +5643,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # http_proxy_server; connect.ex knows its own id) can update the
       # inbound_connections row without re-deriving the id.
       inbound_connection_id: state.inbound_connection_id,
-      tenant_id: state.tenant_id
+      tenant_id: state.tenant_id,
+      # The client's last-advertised SETTINGS, as applied (replayed prefix
+      # frames included) — diagnostic, and what the F13 regression test
+      # reads to prove a pre-ACKed prefix SETTINGS was still applied.
+      client_settings: state.client_settings
     }
   end
 

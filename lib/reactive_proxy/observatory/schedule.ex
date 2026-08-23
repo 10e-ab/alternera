@@ -111,11 +111,11 @@ defmodule ReactiveProxy.Observatory.Schedule do
 
     attribute :test_type, :atom do
       allow_nil? false
-      constraints one_of: [:system, :load]
+      constraints one_of: [:system, :load, :conformance]
     end
 
     attribute :options, :map do
-      description "Run options, same shape the trigger UI produces: system -> %{mode, test_files}; load -> %{protocols, scenarios, payloads, warmup, multiplier}"
+      description "Run options, same shape the trigger UI produces: system -> %{mode, test_files}; load -> %{protocols, scenarios, payloads, warmup, multiplier}; conformance -> %{suite}"
     end
 
     attribute :last_run_at, :utc_datetime_usec do

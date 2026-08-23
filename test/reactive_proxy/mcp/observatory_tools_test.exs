@@ -222,6 +222,54 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
     end
   end
 
+  describe "conformance suites" do
+    test "list_conformance_suites returns the registry" do
+      assert {:ok, %{suites: suites}} = run_tool(:list_conformance_suites, %{})
+      assert Enum.any?(suites, &(&1.id == "h2spec"))
+      assert Enum.all?(suites, &is_binary(&1.description))
+    end
+
+    test "run_conformance_tests defaults to h2spec and enqueues a conformance PullWorker" do
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, %{status: "queued", suite: "h2spec"}} =
+                 run_tool(:run_conformance_tests, %{})
+
+        assert_enqueued(
+          worker: PullWorker,
+          args: %{"test_type" => "conformance", "trigger" => "manual", "suite" => "h2spec"}
+        )
+      end)
+    end
+
+    test "sections pass through to the job args" do
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, %{status: "queued"}} =
+                 run_tool(:run_conformance_tests, %{suite: "h2spec", sections: ["http2/6.5"]})
+
+        assert [job] = all_enqueued(worker: PullWorker)
+        assert job.args["sections"] == ["http2/6.5"]
+      end)
+    end
+
+    test "unknown suite is refused without enqueuing" do
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:error, message} = run_tool(:run_conformance_tests, %{suite: "nope"})
+        assert to_string_error(message) =~ "Unknown conformance suite"
+        assert all_enqueued(worker: PullWorker) == []
+      end)
+    end
+
+    test "refused while a conformance run is active" do
+      # A freshly created run is :pending, which already counts as active.
+      TestRun.create!(%{type: :conformance, protocol: "h2spec", trigger: :manual},
+        actor: @system_actor
+      )
+
+      assert {:error, message} = run_tool(:run_conformance_tests, %{})
+      assert to_string_error(message) =~ "already running"
+    end
+  end
+
   # MCP error results can be raw strings or Ash error structs depending on
   # the failure path — normalize for message assertions.
   defp to_string_error(message) when is_binary(message), do: message

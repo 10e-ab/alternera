@@ -77,15 +77,47 @@ COPY config/runtime.exs config/
 COPY rel rel
 RUN mix release
 
-# Observatory runner bundle (027): the system_test/ + load_test/ suites,
-# pre-built for MIX_ENV=dev (the suites hard-require dev/test-only deps such
-# as :test_server), with a pre-warmed Mix.install cache so NOTHING compiles
-# or fetches at run time. Contract: specs/027-observatory-compiled-mode/
-# contracts/runner_bundle.md.
+# h2spec (HTTP/2 conformance suite) for the Observatory's conformance runs.
+# Built from source so the runner works on arm64 too — upstream publishes
+# linux binaries for amd64 only. Only built when the runner stage is.
+FROM docker.io/golang:1.23-alpine AS h2spec-build
+ARG H2SPEC_VERSION=v2.6.0
+# Cloned + built rather than `go install …@v2.6.0`: upstream's go.mod keeps the
+# v1 module path on a v2 tag, which `go install` refuses.
+RUN apk add --no-cache git \
+  && git clone --depth 1 --branch ${H2SPEC_VERSION} https://github.com/summerwind/h2spec /src/h2spec \
+  && cd /src/h2spec \
+  && CGO_ENABLED=0 go build -ldflags "-X main.VERSION=${H2SPEC_VERSION#v} -X main.COMMIT=$(git rev-parse --short HEAD)" \
+       -o /go/bin/h2spec ./cmd/h2spec
+
+# testssl.sh (TLS conformance) for the Observatory's conformance runs.
+# Cloned rather than downloaded: upstream ships the repository itself as the
+# distribution, with no release archive. `t/` is its own test suite and `bin/`
+# holds statically-linked openssl builds for other architectures — neither is
+# needed, since testssl falls back to the OS openssl, which this image has.
+#
+# Pinned to the SAME version as the docker image TestsslRunner falls back to
+# (@docker_image). A baseline is only comparable between the two runners if
+# both run the same scanner, so these two versions move together or not at all.
+FROM docker.io/alpine:3.20 AS testssl-src
+ARG TESTSSL_VERSION=v3.2.4
+RUN apk add --no-cache git \
+  && git clone --depth 1 --branch ${TESTSSL_VERSION} https://github.com/testssl/testssl.sh /src/testssl \
+  && rm -rf /src/testssl/.git /src/testssl/t /src/testssl/bin
+
+# Observatory runner bundle (027): the system_test/ + load_test/ +
+# conformance/ suites, pre-built for MIX_ENV=dev (the suites hard-require
+# dev/test-only deps such as :test_server), with a pre-warmed Mix.install
+# cache so NOTHING compiles or fetches at run time. Contract:
+# specs/027-observatory-compiled-mode/contracts/runner_bundle.md.
 FROM ${BUILDER_IMAGE} AS runner
 
+# testssl.sh needs bash, an openssl, `hexdump` (bsdextrautils) and a DNS
+# client (dnsutils) — it refuses to start without the last two even when
+# invoked with --nodns none.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends build-essential git \
+       openssl procps bsdextrautils dnsutils \
   && rm -rf /var/lib/apt/lists/*
 
 # Build at the SAME absolute path the bundle occupies in the final image —
@@ -116,6 +148,17 @@ RUN mix compile
 COPY config/runtime.exs config/
 COPY system_test system_test
 COPY load_test load_test
+COPY conformance conformance
+
+# Conformance suite binaries land in /usr/local/bin, which the final image
+# copies wholesale from this stage (together with the Elixir toolchain).
+COPY --from=h2spec-build /go/bin/h2spec /usr/local/bin/h2spec
+
+# testssl.sh is a script plus a data directory (etc/) it locates relative to
+# itself, so it goes under /usr/local/lib — which the final image copies
+# alongside /usr/local/bin, keeping the symlink below resolvable.
+COPY --from=testssl-src /src/testssl /usr/local/lib/testssl
+RUN ln -s /usr/local/lib/testssl/testssl.sh /usr/local/bin/testssl.sh
 
 # Pre-warm the Mix.install cache with the EXACT dep list load_test.exs uses
 # (single-sourced from mix_install_deps.exs — the cache key is the list).
@@ -134,7 +177,7 @@ RUN set -e; \
   else \
     sha=unknown; branch=unknown; \
   fi; \
-  mkdir -p system_test/reports load_test/reports; \
+  mkdir -p system_test/reports load_test/reports conformance/reports; \
   { \
     echo "runner_version=1"; \
     echo "git_sha=$sha"; \
@@ -191,6 +234,13 @@ FROM final-base AS final-0
 # toolchain (mix run / elixir for the runner scripts). config/runtime.exs
 # defaults OBSERVATORY_RUNNER_ROOT to /app/runner in releases.
 FROM final-base AS final-1
+
+# The conformance runner shells out to testssl.sh, which needs `hexdump`
+# and a DNS client present even for a --nodns scan. They are installed only
+# in the runner-bearing variant so the slim image stays slim.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends procps bsdextrautils dnsutils \
+  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=runner /usr/local/lib /usr/local/lib
 COPY --from=runner /usr/local/bin /usr/local/bin

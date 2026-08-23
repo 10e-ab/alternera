@@ -33,7 +33,7 @@ defmodule ReactiveProxy.Observatory.ScheduleWorker do
   alias ReactiveProxy.Observatory.PullWorker
   alias ReactiveProxy.Observatory.Schedule
 
-  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files mode)
+  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files mode suite suites)
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do

@@ -318,6 +318,27 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
     list :hostnames, :hostname_records, :hostname do
       public? true
       description "Flat list of claimed hostnames (exact and wildcard patterns)"
+
+      # An aggregate authorizes by turning the TARGET resource's read policies
+      # into a filter, and that only works for filter checks (see Ash's
+      # `authorize?` docs). `ReverseSiteHostname`'s read policy is
+      # `accessing_from(ReverseSite, :hostname_records)` — a context check that
+      # Ash sets only on the relationship-load path, never for an aggregate —
+      # so it evaluated false here and filtered every row away. The result was
+      # silent and total: every actor that did not hit the SuperAdminCheck
+      # bypass (tenant admins, every tenant-scoped API key) saw
+      # `hostnames: []` on every site, in the API and anywhere else this
+      # aggregate is read.
+      #
+      # Skipping the target's policies is safe BECAUSE of the parent's. This
+      # aggregate is defined over `has_many :hostname_records`, so it can only
+      # ever count rows whose `reverse_site_id` is a site the caller's own
+      # (still enforced) ReverseSite policies already returned — the parent
+      # query is what scopes visibility, exactly as
+      # `ReverseSiteHostname`'s moduledoc describes. Direct reads of that
+      # resource stay forbidden by its own policies; this changes only how the
+      # hostnames of an ALREADY-VISIBLE site are loaded.
+      authorize? false
     end
   end
 end

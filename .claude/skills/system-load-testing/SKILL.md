@@ -1,6 +1,6 @@
 ---
 name: system-load-testing
-description: "Runbook for ReactiveProxy system tests (system_test/, end-to-end against a live proxy) and load tests (load_test/) — how to run them, prerequisites, remote-server env vars, and report locations. Use when running or debugging system tests or load tests."
+description: "Runbook for ReactiveProxy system tests (system_test/, end-to-end against a live proxy), load tests (load_test/), and protocol-conformance suites (conformance/: h2spec, Autobahn, testssl.sh, HTTP Garden, Http11Probe) — how to run them, prerequisites, remote-server env vars, and report locations. Use when running or debugging system, load, or conformance tests."
 ---
 
 ## System Testing
@@ -92,3 +92,97 @@ For detailed documentation, see:
 - `load_test/TUNING.md` - Performance tuning
 - `docs/REMOTE_TESTING_SUPPORT.md` - Remote testing implementation
 - `docs/REMOTE_TESTING_SECURITY.md` - Security considerations for test APIs
+
+## Conformance Suites
+External protocol-conformance suites are a **third Observatory run type**,
+separate from system and load tests. They run against a live proxy and record
+one result per suite case plus a diff against the previous run — a red case is
+a finding to triage, never a gate.
+
+| Suite | Protocol | Target listener | Needs |
+|---|---|---|---|
+| `h2spec` | HTTP/2 + HPACK | reverse TLS `:8443` | `h2spec` on PATH or docker |
+| `h2spec-forward` | the same 147 assertions over h2c, annotated with what the reverse door did | forward proxy `:8888` | **docker only**, plus host prerequisites (below) |
+| `autobahn-server` | WebSocket, our server role | reverse plain `:8080` | docker |
+| `autobahn-client` | WebSocket, our upstream-client role | reverse plain `:8080` | docker |
+| `testssl-ingress` | TLS config of the proxy port | secure ingress `:8888` | `testssl.sh` on PATH or docker; **no tenant, no dashboard** |
+| `testssl-reverse` | the same scan + certificate chain | reverse TLS `:8443` | same |
+| `http11probe-reverse` | HTTP/1.1 against what RFC 9110/9112 **require** (213 cases: compliance, smuggling, malformed input, normalization) | reverse plain `:8080` | docker + one-time `./conformance/http11probe_prepare.sh` |
+| `http11probe-forward` | the same normative corpus through the forward door, annotated with what the reverse door did | forward proxy `:8888` | same, plus host prerequisites (below) |
+| `http-garden-reverse` | HTTP/1.1 parsing + forwarding, **differentially** vs haproxy/nginx/pound | reverse plain `:8080` | docker + one-time `./conformance/http_garden_prepare.sh` |
+| `http-garden-forward` | the same corpus through the lenient forward parser, annotated with what the reverse door did | forward proxy `:8888` | same, plus host prerequisites (below) |
+
+```bash
+# Against the local server (reverse proxy must be enabled: REVERSE_PROXY_ENABLED=true)
+TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh h2spec
+
+# Subset — h2spec takes spec sections, Autobahn takes case-id globs
+TEST_TENANT_ID=… ./conformance/run_conformance.sh h2spec --cases "http2/6.5 hpack"
+TEST_TENANT_ID=… ./conformance/run_conformance.sh autobahn-server --cases "7.*"
+TEST_TENANT_ID=… ./conformance/run_conformance.sh autobahn-client --exclude-cases "9.*"
+
+# The garden takes group names, ids or globs
+TEST_TENANT_ID=… ./conformance/run_conformance.sh http-garden-reverse --cases "trophy ours/*chunk*"
+TEST_TENANT_ID=… ./conformance/run_conformance.sh http-garden-forward
+
+# h2spec through the forward door (shares the probe's /etc/hosts line, port 18081)
+TEST_TENANT_ID=… ./conformance/run_conformance.sh h2spec-forward
+
+# The probe takes ONE category or exact test ids (no globs — it filters in the tool)
+TEST_TENANT_ID=… ./conformance/run_conformance.sh http11probe-reverse
+TEST_TENANT_ID=… ./conformance/run_conformance.sh http11probe-reverse --cases "Smuggling"
+TEST_TENANT_ID=… ./conformance/run_conformance.sh http11probe-reverse --cases "SMUG-CHUNK-NEGATIVE"
+```
+
+**The two HTTP/1.1 suites answer different questions.** The garden is
+differential — green whenever all four proxies are wrong together. The probe is
+normative and ignores what anyone else does. Read them together; where they
+disagree is the interesting part (`docs/CONFORMANCE_FINDINGS.md` N3).
+
+**Garden prerequisites.** Both garden suites need `./conformance/http_garden_prepare.sh`
+run once per machine (it builds three reference proxies from source — tens of minutes,
+several GB, never inside a run). `http-garden-forward` additionally needs, on the proxy
+host: `HTTP_GARDEN_SOURCE_IP` (default `127.0.0.3`) bound to a proxy user in
+`TEST_TENANT_ID`, `127.0.0.1 a` in `/etc/hosts`, `a` on the SSRF allowlist, and port 80
+free. ⚠️ The garden's `a` is NOT renameable — `Host: a` is authored into the
+corpus bytes and seven payloads carry a `Content-Length` counting a body that
+contains it. Comment the /etc/hosts line rather than "improving" the name. Its preflight sends one real request and names whichever is missing, so a
+misconfigured box costs one `407`, not a rate-limit lockout.
+
+**Probe prerequisites.** `./conformance/http11probe_prepare.sh` once per machine
+(clones the pinned checkout, builds the .NET CLI image, snapshots the published
+comparison grid — ~2 min). `http11probe-forward` additionally needs, on the proxy
+host: the relay's source IP (default `127.0.0.3`) bound to a proxy user, the
+origin's alias `127.0.0.5` up, `127.0.0.5 http11probe` in `/etc/hosts`, and
+`http11probe` on the SSRF allowlist — the probe's `Host` is the address it dialled and a forward
+proxy dials `Host`, so the two ends must resolve the same name differently. Its
+preflight sends one real request and names whichever is missing.
+
+**h2spec-forward prerequisites.** The SAME `/etc/hosts` line, SSRF allowlist
+entry and `127.0.0.3` source as `http11probe-forward`, one port up (`18081`), so
+a box set up for the probe needs nothing more. It is **docker only**: h2spec has
+one host flag (`-h`), which is both the connect address and the `:authority`, and
+the split horizon needs that name resolved two ways — a native binary would
+measure the origin and call it the proxy, so the runner refuses `H2SPEC=<path>`
+here. ⚠️ The run NARROWS the tenant's `allowed_outbound_protocols` to `[http1]`
+and restores it: without that a forward `http://` dial takes h2c prior knowledge
+and 502s against an HTTP/1.1-only origin (finding F14). Its preflight is one raw
+h2c exchange through the whole chain and names whichever prerequisite is missing.
+A mid-run `dial tcp <gateway>:18081: i/o timeout` discards the run (h2spec's JUnit
+is all-or-nothing) — re-run it.
+
+⚠️ The probe's origin (`Conformance.ProbeUpstream`) **never answers 4xx/5xx** on
+purpose: with a strict origin, eleven cases scored as the proxy's pass because
+the ORIGIN refused what we had forwarded. A run refuses to be recorded if the
+origin ever refuses, or if it dies mid-run.
+
+A restricted run is only diffed against previous runs of the SAME selection, so
+iterating on one family never reports the rest of the suite as "fixed".
+
+`autobahn-client` runs the suite as 13 slices (one per case family), each with its
+own fuzzer container, because its report is only written after the LAST case — a
+blip mid-run would otherwise discard everything. A failed slice is named in the log
+and can be re-run alone with `--cases`.
+
+Reports: `conformance/reports/conformance_<suite>_<ts>.*`. From the UI:
+Observatory → Conformance tab. Full runbook: `docs/CONFORMANCE_TESTING.md`.

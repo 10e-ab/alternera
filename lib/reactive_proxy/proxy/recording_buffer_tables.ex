@@ -34,7 +34,12 @@ defmodule ReactiveProxy.Proxy.RecordingBufferTables do
     # Metrics table written by telemetry handlers that run in the EMITTING
     # process (StreamBuffer's hot path) — must survive metrics-process
     # restarts or the handlers badarg and permanently detach.
-    ReactiveProxy.Telemetry.StreamBufferMetrics
+    ReactiveProxy.Telemetry.StreamBufferMetrics,
+    # Connection-row writer ordering: id -> pid of the writer inserting that
+    # row, so a close/auth-stamp/flush waits for its insert instead of
+    # racing it. Written from short-lived spawned writers on the data plane,
+    # so it must outlive every one of them.
+    ReactiveProxy.Proxy.ConnectionRecorder
   ]
 
   def start_link(opts \\ []) do

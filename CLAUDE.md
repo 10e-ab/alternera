@@ -612,6 +612,28 @@ runbooks (prerequisites, remote-server env vars, scenarios, reports), use the
 `system-load-testing` skill, or run `./system_test/run_system_test.sh --help` and
 `./load_test/run_load_test.sh --help`.
 
+Protocol-conformance suites are a THIRD Observatory run type, not system tests:
+`./conformance/run_conformance.sh <suite>` or the Observatory Conformance tab;
+per-case results + run-to-run diff, never a gate. Ten suites today —
+`h2spec`/`h2spec-forward` (HTTP/2 at both front doors; the forward one is
+docker-only and its diff against the reverse baseline IS the HEADERS peek
+loop), `autobahn-server`/`autobahn-client` (WebSocket both directions),
+`testssl-ingress`/`testssl-reverse` (TLS), `http-garden-reverse`/
+`http-garden-forward` (DIFFERENTIAL HTTP/1.1 against haproxy, nginx and pound at
+both front doors) and `http11probe-reverse`/`http11probe-forward` (NORMATIVE
+HTTP/1.1 — RFC 9110/9112 MUSTs, 213 cases, plus an external comparison grid of
+40+ servers). Autobahn, h2spec-forward, both gardens and both probes are
+docker-only; the gardens
+need a one-time `./conformance/http_garden_prepare.sh` and the probes
+`./conformance/http11probe_prepare.sh`; both forward variants need host
+prerequisites their preflights name (h2spec-forward shares the probe's
+`/etc/hosts` line on port 18081). ⚠️ h2spec-forward NARROWS the tenant's
+`allowed_outbound_protocols` to `[http1]` for the run and restores it —
+without that a forward `http://` dial takes h2c prior knowledge and 502s
+against an H1-only origin (finding F14). ⚠️ The probe's origin
+(`Conformance.ProbeUpstream`) never answers 4xx/5xx by design — a strict origin
+made 11 cases score as OUR pass. See `docs/CONFORMANCE_TESTING.md`.
+
 <!-- phoenix:elixir-start -->
 ## phoenix:elixir usage
 ## Elixir guidelines

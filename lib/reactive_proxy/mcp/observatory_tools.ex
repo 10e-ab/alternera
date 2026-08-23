@@ -1,6 +1,7 @@
 defmodule ReactiveProxy.Mcp.ObservatoryTools do
   @moduledoc """
-  MCP tools for Observatory: system test and load test execution, run history, and metrics.
+  MCP tools for Observatory: system test, load test, and conformance-suite
+  execution, run history, and metrics.
   """
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
@@ -106,6 +107,129 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
 
                 {:error, "Failed to start system tests: #{inspect(reason)}"}
             end
+          end
+        catch
+          {:error, msg} -> {:error, msg}
+        end
+      end
+    end
+
+    # ── Conformance Suites ────────────────────────────────────────────
+
+    action :list_conformance_suites, :map do
+      description """
+      List the protocol-conformance suites the Observatory can run
+      (h2spec for HTTP/2, Autobahn for WebSocket in both directions), with
+      what each one targets and whether this deployment can run it.
+      """
+
+      run fn _input, _context ->
+        {:ok,
+         %{
+           suites:
+             Enum.map(ReactiveProxy.Conformance.suites(), fn s ->
+               %{
+                 id: s.id,
+                 name: s.name,
+                 description: s.description,
+                 target: s.target,
+                 requires: Enum.map(s.requires, &to_string/1),
+                 available: ReactiveProxy.Conformance.suite_available?(s),
+                 unavailable_reason: ReactiveProxy.Conformance.unavailable_reason(s)
+               }
+             end),
+           runner_available: ReactiveProxy.Conformance.runner_available?()
+         }}
+      end
+    end
+
+    action :run_conformance_tests, :map do
+      description """
+      Run a protocol-conformance suite (default: h2spec) against the local
+      target. Returns immediately; poll with get_test_run. Results are one
+      row per suite case plus a diff against the previous run of the same
+      suite — a failing case is a finding to triage, not a gate.
+      """
+
+      argument :suite, :string do
+        description "Suite id from list_conformance_suites (default: h2spec)"
+      end
+
+      argument :sections, {:array, :string} do
+        description """
+        Optional case patterns to restrict the run to. h2spec takes spec
+        sections such as ["http2/6.5", "hpack"]; Autobahn takes case-id
+        globs such as ["6.*", "9.1.1"]. A restricted run is only diffed
+        against previous runs of the SAME selection.
+        """
+      end
+
+      argument :exclude_cases, {:array, :string} do
+        description """
+        Optional case patterns to skip, e.g. ["9.*", "12.*", "13.*"] to
+        drop Autobahn's slowest families.
+        """
+      end
+
+      argument :target, :string do
+        description "Target name (must be the local target — conformance suites dial back to 127.0.0.1)"
+      end
+
+      run fn input, context ->
+        try do
+          suite = input.arguments[:suite] || ReactiveProxy.Conformance.default_suite_id()
+
+          cond do
+            not ReactiveProxy.Conformance.valid_suite?(suite) ->
+              {:error, "Unknown conformance suite #{inspect(suite)}; see list_conformance_suites"}
+
+            not ReactiveProxy.Conformance.suite_available?(suite) ->
+              {:error, ReactiveProxy.Conformance.unavailable_reason(suite)}
+
+            TestRun.has_active_run?(:conformance) ->
+              {:error, "A conformance suite is already running"}
+
+            true ->
+              actor = Map.get(context, :actor)
+              ensure_runner_available!()
+              target_args = resolve_target_args!(input.arguments[:target], actor)
+
+              config = %{"suite" => suite}
+
+              config =
+                case input.arguments[:sections] do
+                  [_ | _] = sections -> Map.put(config, "sections", sections)
+                  _ -> config
+                end
+
+              config =
+                case input.arguments[:exclude_cases] do
+                  [_ | _] = exclude -> Map.put(config, "exclude_cases", exclude)
+                  _ -> config
+                end
+
+              args =
+                config
+                |> Map.merge(%{"test_type" => "conformance", "trigger" => "manual"})
+                |> Map.merge(target_args)
+                |> Map.merge(triggered_by_args(actor, context))
+
+              case args |> PullWorker.new() |> Oban.insert() do
+                {:ok, _job} ->
+                  {:ok,
+                   %{
+                     status: "queued",
+                     suite: suite,
+                     message: "Conformance suite queued. Use list_test_runs to check progress."
+                   }}
+
+                {:error, reason} ->
+                  Logger.error(
+                    "Observatory MCP: failed to enqueue conformance suite: #{inspect(reason)}"
+                  )
+
+                  {:error, "Failed to start conformance suite: #{inspect(reason)}"}
+              end
           end
         catch
           {:error, msg} -> {:error, msg}
@@ -319,8 +443,8 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       """
 
       argument :type, :atom do
-        description "Filter by type: system or load"
-        constraints one_of: [:system, :load]
+        description "Filter by type: system, load, or conformance"
+        constraints one_of: [:system, :load, :conformance]
       end
 
       argument :status, :atom do
@@ -549,6 +673,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
     policy action([
              :list_system_test_files,
              :list_load_test_options,
+             :list_conformance_suites,
              :list_test_runs,
              :get_test_run,
              :get_test_run_failures,
@@ -566,7 +691,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
     end
 
     # Execution tools: test_admin or tenant_admin
-    policy action([:run_system_tests, :run_load_test]) do
+    policy action([:run_system_tests, :run_load_test, :run_conformance_tests]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
     end
   end
@@ -629,7 +754,9 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       })
 
     case run.type do
-      :system ->
+      # Conformance runs share the per-row shape: test_file = case id,
+      # test_name = case title, error_message = expected/got detail.
+      type when type in [:system, :conformance] ->
         results =
           TestResult
           |> Ash.Query.filter(test_run_id == ^run.id)

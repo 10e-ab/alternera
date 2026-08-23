@@ -11,7 +11,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   alias ReactiveProxy.Observatory.{PerformanceMetric, TestResult, TestRun}
+  alias ReactiveProxyWeb.ObservatoryLive.ConformanceComponents
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+
+  import ReactiveProxyWeb.ObservatoryLive.ConformanceComponents,
+    only: [conformance_diff_block: 1, conformance_case_table: 1]
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -30,6 +34,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
            run: run,
            test_results: test_results,
            metrics: metrics,
+           conformance_diff: ConformanceComponents.diff(run),
            target_snapshot: target_snapshot(run),
            schedule_name: schedule_name(run),
            show_raw_output: false,
@@ -74,6 +79,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
           |> Ash.Query.filter(test_run_id == ^run.id)
           |> Ash.Query.sort([:status, :test_file])
           |> Ash.read!(actor: actor)
+
+        {results, []}
+
+      :conformance ->
+        results =
+          TestResult
+          |> Ash.Query.filter(test_run_id == ^run.id)
+          |> Ash.read!(actor: actor)
+          |> ConformanceComponents.sort_results()
 
         {results, []}
 
@@ -223,6 +237,41 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
               </tbody>
             </table>
           </div>
+        <% end %>
+
+        <%!-- Conformance Results --%>
+        <%= if @run.type == :conformance do %>
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm bg-white dark:bg-gray-800 rounded-lg p-6 shadow-sm border border-gray-200 dark:border-gray-700 mb-6">
+            <div>
+              <div class="text-gray-500">Total</div>
+              <div>{@run.total_tests || 0}</div>
+            </div>
+            <div>
+              <div class="text-gray-500">Passed</div>
+              <div>{@run.passed_count || 0}</div>
+            </div>
+            <div>
+              <div class="text-gray-500">Failed</div>
+              <div>{@run.failed_count || 0}</div>
+            </div>
+            <div>
+              <div class="text-gray-500">Skipped</div>
+              <div>{@run.skipped_count || 0}</div>
+            </div>
+          </div>
+          <div :if={@conformance_diff} class="mb-6">
+            <.conformance_diff_block id="conformance-diff" diff={@conformance_diff} />
+          </div>
+          <%= if @test_results != [] do %>
+            <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 mb-6 overflow-hidden">
+              <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+                <h2 class="font-medium">
+                  Cases <span class="text-gray-400 font-normal">({length(@test_results)})</span>
+                </h2>
+              </div>
+              <.conformance_case_table id="conformance-cases" results={@test_results} />
+            </div>
+          <% end %>
         <% end %>
 
         <%!-- Load Test Metrics --%>

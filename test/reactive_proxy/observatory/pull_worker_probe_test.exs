@@ -126,6 +126,76 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
     end
   end
 
+  describe "conformance suites" do
+    test "a multi-suite trigger creates the FIRST suite's run and keeps the list in config",
+         %{target: target} do
+      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok =
+                 perform_job(PullWorker, %{
+                   "test_type" => "conformance",
+                   "trigger" => "manual",
+                   "target_id" => target.id,
+                   "suites" => ["h2spec", "testssl-reverse", "h2spec"]
+                 })
+
+        {:ok, [run]} = TestRun.by_type(:conformance, actor: @actor)
+        assert run.protocol == "h2spec"
+        assert run.config["suite"] == "h2spec"
+        assert run.config["suites"] == ["h2spec", "testssl-reverse"]
+
+        # The rest of the batch is the TestWorker's job (one run per suite,
+        # in order) — the list travels in its args.
+        assert_enqueued(
+          worker: TestWorker,
+          args: %{
+            "run_id" => run.id,
+            "test_type" => "conformance",
+            "suites" => ["h2spec", "testssl-reverse", "h2spec"]
+          }
+        )
+      end)
+    end
+
+    test "a single-suite trigger keeps the single-suite config shape", %{target: target} do
+      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok =
+                 perform_job(PullWorker, %{
+                   "test_type" => "conformance",
+                   "trigger" => "manual",
+                   "target_id" => target.id,
+                   "suite" => "testssl-reverse"
+                 })
+      end)
+
+      {:ok, [run]} = TestRun.by_type(:conformance, actor: @actor)
+      assert run.protocol == "testssl-reverse"
+      assert run.config["suite"] == "testssl-reverse"
+      refute Map.has_key?(run.config, "suites")
+    end
+
+    test "an unknown suite anywhere in the list refuses the whole batch", %{target: target} do
+      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:error, {:unknown_conformance_suite, "nope"}} =
+                 perform_job(PullWorker, %{
+                   "test_type" => "conformance",
+                   "trigger" => "manual",
+                   "target_id" => target.id,
+                   "suites" => ["h2spec", "nope"]
+                 })
+
+        refute_enqueued(worker: TestWorker, args: %{"suites" => ["h2spec", "nope"]})
+      end)
+
+      assert {:ok, []} = TestRun.by_type(:conformance, actor: @actor)
+    end
+  end
+
   describe "dev-checkout path" do
     test "manual run records self_update_ran: true and enqueues TestWorker", %{target: target} do
       Application.put_env(:reactive_proxy, :observatory_source_root, File.cwd!())

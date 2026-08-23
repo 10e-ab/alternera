@@ -1,6 +1,14 @@
 defmodule ReactiveProxy.Observatory.TestRun do
   @moduledoc """
-  Stores metadata for each test run (system tests or load tests).
+  Stores metadata for each test run (system tests, load tests, or
+  protocol-conformance suites).
+
+  For `type: :conformance` the `protocol` attribute carries the SUITE id
+  (`"h2spec"`, see `ReactiveProxy.Conformance`), per-case outcomes are
+  `TestResult` rows (`test_file` = case id such as `http2/5.1/2`,
+  `test_name` = case title), and `config["diff"]` records how the failing
+  set moved against the previous completed run of the same suite/target
+  (`%{"previous_run_id", "new_failures" => [ids], "fixed" => [ids]}`).
   """
 
   require Ash.Query
@@ -174,7 +182,9 @@ defmodule ReactiveProxy.Observatory.TestRun do
     end
 
     read :by_type do
-      argument :type, :atom, allow_nil?: false, constraints: [one_of: [:system, :load]]
+      argument :type, :atom,
+        allow_nil?: false,
+        constraints: [one_of: [:system, :load, :conformance]]
 
       filter expr(type == ^arg(:type))
 
@@ -257,7 +267,10 @@ defmodule ReactiveProxy.Observatory.TestRun do
         :skipped_count,
         :raw_output,
         :failure_summary,
-        :server_metrics
+        :server_metrics,
+        # Conformance runs merge their run-to-run diff into config at
+        # completion (see moduledoc); callers MUST pass the full map.
+        :config
       ]
 
       require_atomic? false
@@ -279,7 +292,7 @@ defmodule ReactiveProxy.Observatory.TestRun do
 
     attribute :type, :atom do
       allow_nil? false
-      constraints one_of: [:system, :load]
+      constraints one_of: [:system, :load, :conformance]
     end
 
     attribute :status, :atom do
