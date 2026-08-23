@@ -53,7 +53,7 @@ defmodule ReactiveProxy.Conformance do
 
       {
         "schema": 1,
-        "suite": "h2spec",
+        "suite": "h2spec-reverse",
         "status": "completed" | "error",
         "error": null | "human message",
         "runner": "…",                       # binary path or docker image
@@ -77,13 +77,18 @@ defmodule ReactiveProxy.Conformance do
 
   @suites [
     %{
-      id: "h2spec",
-      # The id stays `h2spec`: it names every report file on disk, the
-      # Observatory's run history and the baseline the forward suite diffs
-      # against. Only the display name gains the door.
+      id: "h2spec-reverse",
+      # Renamed from the bare `h2spec` on 2026-08-23 so the id names its door
+      # the way every other paired suite does (`testssl-reverse`,
+      # `http11probe-reverse`, `http-garden-reverse`). The id names every
+      # report file on disk, the Observatory's run history and the baseline
+      # the forward suite diffs against — a rename moves all three, so
+      # existing `conformance_h2spec_*.json` reports and `test_runs` rows
+      # with `protocol = "h2spec"` have to be renamed with it or the run
+      # history and the forward suite's baseline lookup both go blank.
       name: "h2spec (reverse proxy)",
       description: "HTTP/2 (RFC 7540) + HPACK (RFC 7541) server conformance",
-      script: "conformance/suites/h2spec.exs",
+      script: "conformance/suites/h2spec-reverse.exs",
       # Where the suite connects: the TLS reverse listener. The plain
       # reverse listener has no h2c prior-knowledge path, and the forward
       # port needs the whole split-horizon topology of `h2spec-forward` —

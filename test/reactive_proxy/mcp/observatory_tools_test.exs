@@ -225,18 +225,22 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
   describe "conformance suites" do
     test "list_conformance_suites returns the registry" do
       assert {:ok, %{suites: suites}} = run_tool(:list_conformance_suites, %{})
-      assert Enum.any?(suites, &(&1.id == "h2spec"))
+      assert Enum.any?(suites, &(&1.id == "h2spec-reverse"))
       assert Enum.all?(suites, &is_binary(&1.description))
     end
 
     test "run_conformance_tests defaults to h2spec and enqueues a conformance PullWorker" do
       Oban.Testing.with_testing_mode(:manual, fn ->
-        assert {:ok, %{status: "queued", suite: "h2spec"}} =
+        assert {:ok, %{status: "queued", suite: "h2spec-reverse"}} =
                  run_tool(:run_conformance_tests, %{})
 
         assert_enqueued(
           worker: PullWorker,
-          args: %{"test_type" => "conformance", "trigger" => "manual", "suite" => "h2spec"}
+          args: %{
+            "test_type" => "conformance",
+            "trigger" => "manual",
+            "suite" => "h2spec-reverse"
+          }
         )
       end)
     end
@@ -244,7 +248,10 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
     test "sections pass through to the job args" do
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert {:ok, %{status: "queued"}} =
-                 run_tool(:run_conformance_tests, %{suite: "h2spec", sections: ["http2/6.5"]})
+                 run_tool(:run_conformance_tests, %{
+                   suite: "h2spec-reverse",
+                   sections: ["http2/6.5"]
+                 })
 
         assert [job] = all_enqueued(worker: PullWorker)
         assert job.args["sections"] == ["http2/6.5"]
@@ -261,7 +268,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
 
     test "refused while a conformance run is active" do
       # A freshly created run is :pending, which already counts as active.
-      TestRun.create!(%{type: :conformance, protocol: "h2spec", trigger: :manual},
+      TestRun.create!(%{type: :conformance, protocol: "h2spec-reverse", trigger: :manual},
         actor: @system_actor
       )
 

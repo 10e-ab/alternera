@@ -48,7 +48,7 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     view |> element("#run-conformance-button") |> render_click()
 
     assert has_element?(view, "#conformance-selector")
-    assert has_element?(view, "#conformance-suite-h2spec", "h2spec")
+    assert has_element?(view, "#conformance-suite-h2spec-reverse", "h2spec (reverse proxy)")
     assert has_element?(view, "#conformance-target", "local")
     assert has_element?(view, "#trigger-conformance-button")
     assert has_element?(view, "button[phx-click=select_all_conformance_suites]", "All")
@@ -72,7 +72,7 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     {:ok, view, _html} = live(conn, "/observatory?tab=conformance")
     view |> element("#run-conformance-button") |> render_click()
 
-    assert has_element?(view, "#conformance-suite-h2spec", "reverse TLS listener")
+    assert has_element?(view, "#conformance-suite-h2spec-reverse", "reverse TLS listener")
     assert has_element?(view, "#conformance-suite-autobahn-server", "reverse plain listener")
   end
 
@@ -107,7 +107,7 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     view |> element("button[phx-click=deselect_all_conformance_suites]") |> render_click()
     assert has_element?(view, "#trigger-conformance-button[disabled]", "Run 0 Suites")
 
-    view |> element("#conformance-suite-h2spec input[type=checkbox]") |> render_click()
+    view |> element("#conformance-suite-h2spec-reverse input[type=checkbox]") |> render_click()
     assert has_element?(view, "#trigger-conformance-button", "Run 1 Suite")
     refute has_element?(view, "#trigger-conformance-button[disabled]")
 
@@ -124,7 +124,7 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     {:ok, view, _html} = live(conn, "/observatory?tab=conformance")
 
     assert has_element?(view, "#run-#{run.id}")
-    assert has_element?(view, "#run-#{run.id}", "h2spec")
+    assert has_element?(view, "#run-#{run.id}", "h2spec-reverse")
     assert has_element?(view, "#run-#{run.id}", "101/146")
     assert has_element?(view, "#run-#{run.id}", "+1 new")
     assert has_element?(view, "#run-#{run.id}", "−2 fixed")
@@ -153,11 +153,11 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
 
     view
     |> element("form[phx-change=update_filters]")
-    |> render_change(%{"filters" => %{"suite" => "h2spec"}})
+    |> render_change(%{"filters" => %{"suite" => "h2spec-reverse"}})
 
     assert has_element?(view, "#run-#{h2spec.id}")
     refute has_element?(view, "#run-#{testssl.id}")
-    assert_patched_with_filter_suite(view, "h2spec")
+    assert_patched_with_filter_suite(view, "h2spec-reverse")
 
     # A live run of the filtered-out suite must not appear either.
     other = create_conformance_run!(nil, "testssl-ingress")
@@ -165,7 +165,7 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     refute has_element?(view, "#run-#{other.id}")
 
     # ...while one of the filtered suite does.
-    another = create_conformance_run!(nil, "h2spec")
+    another = create_conformance_run!(nil, "h2spec-reverse")
     send(view.pid, {:run_completed, another.id})
     assert has_element?(view, "#run-#{another.id}")
 
@@ -294,7 +294,7 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
         "cron_schedule" => "0 3 * * *",
         "test_type" => "conformance",
         "target_id" => target.id,
-        "suites" => ["testssl-reverse", "h2spec"],
+        "suites" => ["testssl-reverse", "h2spec-reverse"],
         "enabled" => "true"
       }
     })
@@ -307,12 +307,12 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
              |> Enum.filter(&(&1.name == "Nightly conformance"))
 
     assert schedule.test_type == :conformance
-    assert schedule.options == %{"suites" => ["h2spec", "testssl-reverse"]}
+    assert schedule.options == %{"suites" => ["h2spec-reverse", "testssl-reverse"]}
     assert has_element?(view, "#observatory-schedules", "conformance")
 
     # Editing shows the saved suites ticked and nothing else
     view |> element("#edit-schedule-#{schedule.id}") |> render_click()
-    assert has_element?(view, "#schedule_suites input[value=h2spec][checked]")
+    assert has_element?(view, "#schedule_suites input[value=h2spec-reverse][checked]")
     assert has_element?(view, "#schedule_suites input[value=testssl-reverse][checked]")
     refute has_element?(view, "#schedule_suites input[value=autobahn-server][checked]")
   end
@@ -354,7 +354,7 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
           cron_schedule: "0 4 * * *",
           test_type: :conformance,
           target_id: target.id,
-          options: %{"suite" => "h2spec"},
+          options: %{"suite" => "h2spec-reverse"},
           enabled: true
         },
         authorize?: false
@@ -364,7 +364,7 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     {:ok, view, _html} = live(conn, "/observatory?tab=config")
     view |> element("#edit-schedule-#{schedule.id}") |> render_click()
 
-    assert has_element?(view, "#schedule_suites input[value=h2spec][checked]")
+    assert has_element?(view, "#schedule_suites input[value=h2spec-reverse][checked]")
     refute has_element?(view, "#schedule_suites input[value=testssl-reverse][checked]")
   end
 
@@ -383,7 +383,7 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     {:ok, view, _html} = live(conn, "/observatory/runs/#{run.id}")
 
     assert has_element?(view, "h1", "Conformance Test Run")
-    assert has_element?(view, "h1", "h2spec")
+    assert has_element?(view, "h1", "h2spec-reverse")
     assert has_element?(view, "#conformance-diff", "http2/6.9/2")
     assert has_element?(view, "#conformance-diff", "hpack/4.2/1")
     assert has_element?(view, "#conformance-cases tr[data-conformance-section='http2/5.1']")
@@ -398,7 +398,7 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     |> Phoenix.Flash.get(:error)
   end
 
-  defp create_conformance_run!(diff \\ default_diff(), suite \\ "h2spec") do
+  defp create_conformance_run!(diff \\ default_diff(), suite \\ "h2spec-reverse") do
     actor = ReactiveProxy.SystemActor.new()
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 

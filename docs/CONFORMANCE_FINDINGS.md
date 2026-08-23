@@ -1,6 +1,7 @@
 # Open proxy findings from conformance testing
 
-Date: 2026-08-23. **Nothing here is fixed except F8 and F13.** These are defects
+Date: 2026-08-23. **Fixed so far: F8, F13, F16, F17, F18 — everything else here
+is open.** These are defects
 and decisions the conformance suites surfaced, written down so they can be
 worked on independently of the suites that found them.
 
@@ -9,7 +10,11 @@ was measured on 2026-08-23 by the `h2spec-forward` spike
 ([H2SPEC_FORWARD_PLAN.md](H2SPEC_FORWARD_PLAN.md) §2) and fixed the same
 day; F14 and F15 are what the finished `h2spec-forward` suite measured
 once it could run — the three HTTP/2 findings here, all on the forward
-door.
+door. F16–F23 and N5 are the triage of the `h2spec-reverse` baseline's
+45 red cases, done on 2026-08-23 by re-running the sections against the
+live reverse listener and, where the report alone could not tell, with a
+raw `:ssl` HTTP/2 client that prints every frame it gets back — they are
+the first findings on the codec itself rather than on a front door.
 F1–F6 and N1 were measured on 2026-08-22 by the `http-garden-reverse`
 differential suite against the plain reverse listener, across three runs
 with an identical failing set; F7, F8 and N2 by `http-garden-forward`
@@ -55,6 +60,13 @@ and SSRF allowlist entry as `http11probe-forward`:
 TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh h2spec-forward --cases "http2/6.5.2 http2/6.9 http2/8.2"
 ```
 
+For the codec findings (F16–F23), which need only docker and the TLS
+reverse listener:
+
+```bash
+TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh h2spec-reverse --cases "generic/5 http2/8.1.2.3 http2/6.9.1 http2/6.3 http2/5.1"
+```
+
 The case detail in the report carries the raw bytes every proxy emitted,
 which is the actual evidence. Reading guide and full baseline:
 [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md).
@@ -77,11 +89,56 @@ which is the actual evidence. Reading guide and full baseline:
 | [F12](#f12) | **Forward door:** oversized header names and values are forwarded, where the reverse listener answers `431` | 3 | Medium |
 | [F13](#f13) | **Forward door, HTTP/2:** the client's SETTINGS was not ACKed until the first HEADERS arrived — a client that completes the handshake first hung (RFC 9113 §6.5.3 MUST) — **FIXED 2026-08-23** | 43 of 44 `generic` (timeout) | was Medium |
 | [F14](#f14) | **Forward door, HTTP/2:** an `http://` upstream is dialled with **h2c prior knowledge**, so an HTTP/1.1-only origin gets `502` — the reverse door bridges the same shape | preflight; whole suite | Medium |
-| [F15](#f15) | **Forward door, HTTP/2:** the HEADERS peek loop ACKs SETTINGS without validating any parameter, and ignores the connection-level frames it does not need | 9 | Medium |
+| [F15](#f15) | **Forward door, HTTP/2:** the HEADERS peek loop ACKs SETTINGS without validating any parameter, and ignores the connection-level frames it does not need — **SETTINGS half fixed 2026-08-23** (by `4d0d550f`, not by this work) | 9 → 4 | was Medium, now Low |
+| [F16](#f16) | **H2 codec:** a malformed request is refused with `RST_STREAM(INTERNAL_ERROR)` where RFC 9113 says `PROTOCOL_ERROR` — the validator is right, the error code is wrong — **FIXED 2026-08-23** | 8 | was Low (one mapping) |
+| [F17](#f17) | **H2 codec:** an HPACK static-table entry with an empty value decodes as `nil` and crashes the bridge translator — **FIXED 2026-08-23** | 1 | was Medium |
+| [F18](#f18) | **H2 codec:** malformed Huffman in a header block raises inside `HPAX` and tears the connection down instead of `GOAWAY(COMPRESSION_ERROR)` — **FIXED 2026-08-23** | 0 — hidden by the close | was Medium |
+| [F19](#f19) | **H2 codec:** the send window is all-or-nothing — a window smaller than the next chunk sends nothing | 5 | Medium |
+| [F20](#f20) | **H2 codec:** PRIORITY frames are discarded before any validation (stream 0, bad length, self-dependency) | 4 | Low |
+| [F21](#f21) | **H2 codec:** frame types the parser skips bypass the CONTINUATION interleave check | 3 | Low–Medium |
+| [F22](#f22) | **H2 codec:** request-header validation gaps (unknown/response pseudo-headers, pseudo in trailers or after a regular field, `connection`/`te`, uppercase names, missing `:scheme`, trailers without END_STREAM) — and the direct H2→H2 path runs no validator at all | 9 | Medium |
+| [F23](#f23) | **H2 codec:** no stream-state enforcement — frames on idle, half-closed and closed streams are silently dropped or served | 14 | Medium |
 | [N1](#n1) | We refuse bare-LF request heads that every reference accepts | 1 | Not a bug |
 | [N2](#n2) | The forward door routes absolute-form by its authority and ignores `Host` | 1 | Not a bug |
 | [N3](#n3) | Four cases where the normative suite and the differential suite disagree — and the normative one is right | 4 | Not a bug |
 | [N4](#n4) | The forward door answers `CONNECT` with `200 Connection established`, which a server-tester scores as a failure | 1 | Not a bug |
+| [N5](#n5) | `SETTINGS_MAX_CONCURRENT_STREAMS` is advertised but not enforced per connection — a deliberate revert, not an oversight | 1 | Decision (open) |
+
+### Fix candidates, ranked
+
+Cases-fixed per change, across all suites, from the run that measured each
+on 2026-08-23 (`h2spec-reverse` was 101/45/1 then, `http11probe-reverse` 121/38/54,
+`http-garden-reverse` 42/11; the forward variants add F7/F12/F15 on top).
+Tick them off here as they land. `h2spec-reverse` is now **110/36/1** — candidates
+1–3 are struck through below and the nine cases they moved are already out
+of the counts in the rest of the table.
+
+| # | Change | Findings | Cases | Effort |
+|---|---|---|---|---|
+| ~~1~~ | ~~Map `{:malformed_request, _}` / `{:content_length_overflow, …}` to `PROTOCOL_ERROR` in `h2_internal_error_for/1`~~ **DONE 2026-08-23** | F16 | 8 h2spec | three clauses |
+| ~~2~~ | ~~Normalise `nil` header values to `""` in `H2HpackCodecPair.decode/2`~~ **DONE 2026-08-23** | F17 | 1 h2spec | one line |
+| ~~3~~ | ~~Rescue the `HPAX` raise in the same function → `GOAWAY(COMPRESSION_ERROR)`~~ **DONE 2026-08-23** | F18 | 0 (crash) | small |
+| 4 | Answer a missing, empty or malformed `Host` with `400` in `Ingress.route_by_host/3`; `431` → `400` for an oversized method | F9 | 7 probe | one guard |
+| 5 | `chunk-size = 1*HEXDIG` + a real chunk-ext grammar in `H1ChunkedDecoder.parse_chunk_size/1` | F1 | 5 garden + ~7 probe | one function |
+| 6 | `Content-Length` is `1*DIGIT`: no sign (`+5`, `-0`) | with F1 | 2 probe | one regex |
+| 7 | Clamp a DATA chunk to the available send window instead of refusing it | F19 | 5 h2spec | small, `H2FlowControl` |
+| 8 | Decode PRIORITY far enough to validate it | F20 | 4 h2spec | parser only |
+| 9 | Run the CONTINUATION interleave check on skipped frames too | F21 | 3 h2spec | parser only |
+| 10 | Answer a client framing error with `400`, never `502` | F10 | 8 probe + 2 hangs | mostly falls out of #5 |
+| 11 | Idle-stream frames → `GOAWAY(PROTOCOL_ERROR)` (sid above the highest, even sid, lower sid) | F23 (idle half) | 6 h2spec | small |
+| 12 | Do not forward `100 Continue` to an HTTP/1.0 client | F11 | 1 probe | one guard |
+| 13 | Drop `RSA+SHA1` from the reverse listener's TLS 1.2 signature algorithms | testssl-reverse | 1 | one option |
+| 14 | Forward-door request-head validation parity with the reverse ingress | F7, F12 | 12 probe + 4 garden | share the validator |
+| 15 | Extend `HeaderTranslator.validate_request_pseudo/1` and run it on the direct H2→H2 path | F22 | 9 h2spec | medium |
+| 16 | Refuse bare CR, obs-fold, control/NUL bytes in field values, non-ASCII request targets | F3, F4 | 7 probe + 2 garden | medium |
+| 17 | Half-closed / closed stream tracking | F23 (rest) | 8 h2spec | medium — see F23 |
+| 18 | ~~Validate settings in the peek loop~~ (done in `4d0d550f`), or start the codec at byte 0 to close the remaining four | F15 | 4 h2spec-forward | plan §3.2-B |
+| 19 | `Transfer-Encoding` list parsing | F2 | 2 garden | small |
+| 20 | Version and request-target syntax (`HTTP/1.32`, `HTTP/01.01`, `GET *`) | F5 | 3 probe + 1 garden | small |
+
+Not candidates: N1–N5, the testssl `cert_extlifeSpan` / `HSTS` / `BREACH`
+/ `FS_KEMs` / `cert_revocation` findings (decision, fixture, fixture,
+scanner artifact, fixture) and Autobahn `6.1.2` (fixture).
 
 **On severity.** None of these is an exploit on its own. Each is a *desync
 primitive*: it only matters when the next hop reads the same bytes
@@ -669,7 +726,7 @@ companion relay's load tests all send HEADERS immediately after their
 SETTINGS, as RFC 9113 §3.4 permits, so every h2c path exercised so far
 never needed the ACK first. The reverse listener is unaffected: it starts
 the codec at byte 0 and has no peek stage — which is also why the reverse
-`h2spec` suite passes 101 cases while the forward door passes one.
+`h2spec-reverse` suite passes 101 cases while the forward door passes one.
 
 The same peek stage was predicted to own a second, larger block of reds
 once this was fixed (every h2spec case whose trigger precedes the first
@@ -743,17 +800,28 @@ names the wrong party ("upstream unreachable" when the upstream answered).
 
 ---
 
-## F15 — The HEADERS peek loop ACKs SETTINGS blind and ignores the rest {#f15}
+## F15 — The HEADERS peek loop ACKs SETTINGS blind and ignores the rest — HALF FIXED {#f15}
 
-**Cases:** nine, all differing from the reverse listener in the
-`h2spec-forward` baseline of 2026-08-23:
+**Half fixed 2026-08-23, and not by this work.** `4d0d550f` ("Fix recording
+data loss, H2 peek ACKs and WS pmd recording") calls
+`H2FrameRouter.validate_settings/1` in the peek loop, so the five ACK-shaped
+cases below (`http2/6.5.2/1–4`, `http2/6.9.2/3`) now answer `GOAWAY` on both
+doors. That commit is an ancestor of `main` but not of the sha the nine-case
+baseline ran at, so the first `h2spec-forward` measurement simply predates
+it. **Four cases remain**, all of them the "ignores the frame, waits out the
+timeout" half: `http2/6.9/1`, `6.9.1/2`, `8.2/1`, `3.5/2`. Re-measured
+2026-08-23: forward 147 / 106 / 40 / 1, four differing from reverse.
+
+**Cases:** nine when this was written, all differing from the reverse
+listener in the `h2spec-forward` baseline of 2026-08-23 — the first five
+struck through below are the ones `4d0d550f` closed:
 
 | case | what it sends | reverse | forward |
 |---|---|---|---|
-| `http2/6.5.2/1` | `SETTINGS_ENABLE_PUSH` other than 0 or 1 | `GOAWAY(PROTOCOL_ERROR)` | ACK |
-| `http2/6.5.2/2` | `SETTINGS_INITIAL_WINDOW_SIZE` above the maximum | `GOAWAY(FLOW_CONTROL_ERROR)` | ACK |
-| `http2/6.5.2/3–4` | `SETTINGS_MAX_FRAME_SIZE` below the initial / above the maximum | `GOAWAY(PROTOCOL_ERROR)` | ACK |
-| `http2/6.9.2/3` | `SETTINGS_INITIAL_WINDOW_SIZE` overflowing an existing window | `GOAWAY(FLOW_CONTROL_ERROR)` | ACK |
+| ~~`http2/6.5.2/1`~~ | `SETTINGS_ENABLE_PUSH` other than 0 or 1 | `GOAWAY(PROTOCOL_ERROR)` | ~~ACK~~ fixed |
+| ~~`http2/6.5.2/2`~~ | `SETTINGS_INITIAL_WINDOW_SIZE` above the maximum | `GOAWAY(FLOW_CONTROL_ERROR)` | ~~ACK~~ fixed |
+| ~~`http2/6.5.2/3–4`~~ | `SETTINGS_MAX_FRAME_SIZE` below the initial / above the maximum | `GOAWAY(PROTOCOL_ERROR)` | ~~ACK~~ fixed |
+| ~~`http2/6.9.2/3`~~ | `SETTINGS_INITIAL_WINDOW_SIZE` overflowing an existing window | `GOAWAY(FLOW_CONTROL_ERROR)` | ~~ACK~~ fixed |
 | `http2/6.9/1`, `6.9.1/2` | `WINDOW_UPDATE` overflowing the flow-control window | `GOAWAY` | timeout |
 | `http2/8.2/1` | a client-sent `PUSH_PROMISE` | `GOAWAY(PROTOCOL_ERROR)` | timeout |
 | `http2/3.5/2` | an invalid connection preface | `GOAWAY(PROTOCOL_ERROR)`, then close | close, no GOAWAY |
@@ -764,10 +832,11 @@ are answered by `Http2Handler`'s peek loop
 exists only to find `:authority` before the codec — which is 1:1 with an
 upstream — can be started, and it is a second, minimal H2 endpoint: since
 the F13 fix it answers PING and SETTINGS in wire order, and that is all.
-`validate_settings/1` lives in the codec, which has not been started yet,
-so the ACK goes out without a single parameter being looked at; every other
-connection-level frame is passed through the router and ignored, and the
-case waits out its timeout.
+`validate_settings/1` used to live only in the codec, which has not been
+started yet, so the ACK went out without a single parameter being looked
+at; `4d0d550f` moved that check into the peek and closed those five. What
+remains: every other connection-level frame is passed through the router
+and ignored, and the case waits out its timeout.
 
 The consequence is not "h2spec is unhappy". A peer that sends
 `SETTINGS_INITIAL_WINDOW_SIZE: 2^31` gets an ACK saying we applied it, and
@@ -783,11 +852,404 @@ codec at byte 0 with a "deferred upstream" state that resolves at the
 first HEADERS. The plan predicted 20–35 red cases and got **nine**, which
 argues for the first.
 
-**Severity: Medium.** No desync and no crash: every one of these is a
-connection the peer opened in order to be told it was wrong. But five of
-them are an ACK for settings we never applied, which is a lie on the wire,
-and it is the main proxy port's HTTP/2 entry for all three transports
-(plain h2c, h2c in the TLS leg, CONNECT-MITM inner H2).
+**Severity: was Medium, now Low.** No desync and no crash: every one of
+these is a connection the peer opened in order to be told it was wrong. The
+sharp half was the five ACKs for settings we never applied — a lie on the
+wire — and those are gone. What is left is four frames we ignore, on the
+main proxy port's HTTP/2 entry for all three transports (plain h2c, h2c in
+the TLS leg, CONNECT-MITM inner H2).
+
+---
+
+## F16 — A malformed request is refused with `INTERNAL_ERROR`, not `PROTOCOL_ERROR` — FIXED {#f16}
+
+**Fixed 2026-08-23.** Three clauses in `h2_internal_error_for/1`
+([h2_holder_codec.ex](../lib/reactive_proxy/proxy/streaming/h2_holder_codec.ex))
+map `{:malformed_request, _}`, `{:content_length_overflow, _, _}` and
+`{:content_length_underflow, _, _}` to `PROTOCOL_ERROR`. All eight cases are
+green — and now answer in 2–6 ms instead of scoring as h2spec's 3 s timeout.
+Regression tests: `test/reactive_proxy/proxy/streaming/h2_holder_codec_protocol_error_test.exs`.
+
+**Cases:** `http2/8.1.2.3/1` (empty `:path`), `/2` (no `:method`), `/4`
+(no `:path`), `/5`, `/6`, `/7` (duplicated `:method` / `:scheme` /
+`:path`), `http2/8.1.2.6/1` and `/2` (`content-length` that does not
+match the DATA received). Eight of the forty-five.
+
+All eight are reported as **"got Timeout"**, which is misleading: the
+codec answers every one of them within a millisecond. Measured with the
+raw client against the live reverse listener:
+
+```
+client → HEADERS (:scheme :path :authority — no :method) END_STREAM
+server → SETTINGS  WINDOW_UPDATE  SETTINGS+ACK  RST_STREAM(sid=1, code=2)
+```
+
+Code 2 is `INTERNAL_ERROR`. h2spec's `VerifyStreamError` keeps reading
+after a RST_STREAM with the wrong code until its 3 s timeout, so the
+report shows the timeout, not the frame. The server log shows the real
+sequence: `[H2ToH1Translator] exchange failed …
+{:malformed_request, :missing_pseudo_header}` followed by
+`[H2HolderCodec] bridge exchange failed sid=1`.
+
+**Where.** [`HeaderTranslator.validate_request_pseudo/1`](../lib/reactive_proxy/proxy/streaming/bridge/header_translator.ex#L66)
+already rejects all eight shapes (required pseudo-headers, duplicates,
+a `:path` that is not origin-form), and the translator's request-body
+framing catches the content-length mismatch
+(`{:content_length_overflow, declared, sent}`). The refusal reaches the
+codec as `{:exchange_failed, reason}` and is mapped by
+[`h2_internal_error_for/1`](../lib/reactive_proxy/proxy/streaming/h2_holder_codec.ex#L3701),
+which knows `:no_capacity` / `:goaway` / `:pool_full` and sends
+`INTERNAL_ERROR` for everything else.
+
+RFC 9113 §8.1.1: "Malformed requests or responses that are detected MUST
+be treated as a stream error of type PROTOCOL_ERROR." `INTERNAL_ERROR` tells
+the client *we* failed; a retry is reasonable and will fail the same way.
+
+**The fix.** Three clauses:
+
+```elixir
+defp h2_internal_error_for({:malformed_request, _}), do: @h2_protocol_error
+defp h2_internal_error_for({:content_length_overflow, _, _}), do: @h2_protocol_error
+defp h2_internal_error_for({:content_length_underflow, _, _}), do: @h2_protocol_error
+```
+
+(the underflow is what the same framing path produces when END_STREAM arrives
+short). The direct H2→H2 path never produces these reasons today — see
+[F22](#f22).
+
+**Severity: was Low.** Wrong error code on a stream we correctly refuse. It was
+first on the list because it is eight cases for three lines.
+
+**Verify with:**
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh h2spec-reverse --cases "http2/8.1.2.3 http2/8.1.2.6"
+```
+
+`http2/8.1.2.3/3` (missing `:scheme`) stays red — that one is F22. Measured
+after the fix: 26/27 on `generic/5 hpack/5.2 http2/8.1.2.3 http2/8.1.2.6`,
+`8.1.2.3/3` the only remaining failure.
+
+---
+
+## F17 — An HPACK static-table entry with an empty value decodes as `nil` and crashes the translator — FIXED {#f17}
+
+**Fixed 2026-08-23.** `H2HpackCodecPair.decode/2` normalises a `nil` value to
+`""` before returning (fast-pathed when every value is already a binary, so the
+common case does not rebuild the list). `generic/5` is 15/15.
+
+**Case:** `generic/5/1` ("Sends a indexed header field representation").
+The report says "expected HEADERS Frame … got RST_STREAM Frame", and the
+log for the same second says `{:translator_crash, "errors were found at
+the given arguments: 1st argument: not an iodata term"}`.
+
+h2spec sends its usual request headers and appends the single byte
+`0xba` — an indexed representation of static-table entry 58, which is
+`user-agent` with an empty value. `HPAX` decodes it as
+`{"user-agent", nil}`, not `{"user-agent", ""}`:
+
+```elixir
+iex> HPAX.decode(<<0x82, 0xba, 0x81>>, HPAX.new(4096))
+{:ok, [{":method", "GET"}, {"user-agent", nil}, {":authority", nil}], _}
+```
+
+The same is true of index 1, `:authority`. The H2→H1 translator builds the
+H1 head as iodata and raises on the `nil`; the `try/rescue` around the
+exchange turns that into `{:exchange_failed, {:translator_crash, _}}` and
+the stream is refused with `INTERNAL_ERROR`. A request that sends
+`user-agent: ""` as a literal (`{"user-agent", ""}`) is served normally —
+measured both ways — so it is only the indexed form.
+
+Nothing forbids a client from doing this; any HPACK encoder that finds a
+static-table match for name *and* value may use the indexed form, and
+`:authority` with an empty value is exactly what a client sends when it
+has no authority to give.
+
+**Where.** [`H2HpackCodecPair.decode/2`](../lib/reactive_proxy/proxy/streaming/h2_hpack_codec_pair.ex#L37)
+returns `HPAX`'s list as-is. The encode side of the same module already
+coerces non-binary values because `HPAX.encode/3` raises on them — the
+decode side has the mirror-image gap.
+
+**The fix.** Normalise in `decode/2`, so every consumer (rules, recording, the
+holder's re-encode, the bridge) sees what the wire meant. The encode side
+already coerced non-binary values for the mirror-image reason.
+
+**Severity: was Medium.** Client-reachable, one stream per occurrence, and
+the failure is attributed to us. Not a desync.
+
+**Verify with:** `--cases "generic/5"`.
+
+---
+
+## F18 — Malformed Huffman raises inside `HPAX` and tears the connection down — FIXED {#f18}
+
+**Fixed 2026-08-23.** `H2HpackCodecPair.decode/2` now has a `rescue`/`catch`
+returning `{:error, {:compression_error, detail}}`, and every HPACK-decode
+error branch in `H2HolderCodec` and `H2ConnectionHolder` sends
+`GOAWAY(COMPRESSION_ERROR, 0x9)` instead of `PROTOCOL_ERROR` (RFC 9113 §4.3).
+The three `hpack/5.2` cases still pass — now honestly. Unit tests feed the
+three h2spec byte strings through the pair, since the suite cannot tell the
+difference.
+
+**Cases:** none red — `hpack/5.2/1`, `/2`, `/3` (padding longer than 7
+bits, padding not all ones, the EOS symbol) all **pass**, because a closed
+connection satisfies "GOAWAY(COMPRESSION_ERROR) / Connection closed". The
+pass is the crash.
+
+```elixir
+iex> HPAX.decode(<<0x40, 0x01, 0x61, 0x83, 0xFF, 0xFF, 0xFF>>, HPAX.new(4096))
+** (FunctionClauseError) no function clause matching in HPAX.Huffman.decode/…
+```
+
+`HPAX` returns `{:error, _}` for a bad index or a table-size update over
+the limit (those three cases pass honestly) but **raises** on bad Huffman.
+`H2HpackCodecPair.decode/2` has no rescue; the codec's `step/1` catches
+the exception, logs it at `[error]` with a stacktrace, and closes the
+connection — every multiplexed stream on it, not just the bad one, and
+with no GOAWAY.
+
+**One correction to the measurement above.** Only two of the three shapes
+actually raise. `HPAX` detects "padding not all ones" itself and returns
+`{:error, {:protocol_error, :invalid_huffman_encoding}}` — which, being an
+HPACK decoding error, is now also a `COMPRESSION_ERROR` at the callers. The
+over-long padding and the explicit EOS symbol are the two that raised.
+
+**Severity: was Medium.** Client-reachable crash of a shared connection. Listed
+in "Still open" since 2026-08-22; now it has a number.
+
+---
+
+## F19 — The send window is all-or-nothing, so a partial window sends nothing {#f19}
+
+**Cases:** `generic/2/2`, `generic/2/3`, `http2/6.5.3/1`,
+`http2/6.9.1/1`, `http2/6.9.2/1`. All five set
+`SETTINGS_INITIAL_WINDOW_SIZE` to 1 (or shrink it to 1 mid-stream), send
+a request whose response body is 2 bytes, and expect a 1-byte DATA frame.
+All five report "expected DATA Frame (length:1) … got HEADERS Frame
+(length:89)": we send the response HEADERS and then nothing, and the case
+times out waiting for the single byte the window allows.
+
+**Where.** [`try_send_data_chunks/4`](../lib/reactive_proxy/proxy/streaming/h2_holder_codec.ex#L4817)
+sizes each chunk as `min(byte_size(bytes), max_frame_size)` and asks
+`H2FlowControl.consume_send/3` for exactly that many bytes;
+[`consume_send/3`](../lib/reactive_proxy/proxy/streaming/h2_flow_control.ex#L77)
+answers `{:error, :insufficient_window}` whenever either the stream or
+the connection window is smaller than the request, and the whole chunk is
+queued in `pending_send` until a WINDOW_UPDATE arrives.
+
+RFC 9113 §6.9.1: a sender "MUST NOT send a flow-controlled frame with a
+length that exceeds the space available" — it says nothing about waiting
+for the *whole* chunk to fit, and every other implementation sends what
+fits. With the defaults (65 535-byte windows, 16 384-byte chunks) this
+only bites when the remaining window is between 1 and 16 383 bytes: the
+last partial chunk of every window waits for the next credit instead of
+going out, which is a latency step on every large response and a stall
+against a client that credits only after it has received something.
+That last part is **(inferred)** — no case measures a real client, but
+the arithmetic is the same as the h2spec one.
+
+**Suggested fix.** Add `H2FlowControl.available_send/2` (the min of the
+stream and connection windows) and clamp the chunk to
+`min(byte_size, max_frame_size, available)` when `available > 0`; keep
+the `:insufficient_window` → queue path for `available == 0`. The
+END_STREAM bookkeeping already handles a chunk that is not the last.
+
+**Severity: Medium.** Correct bytes, late. Five cases, one small change.
+
+**Verify with:** `--cases "generic/2 http2/6.9.1 http2/6.9.2 http2/6.5.3"`.
+
+---
+
+## F20 — PRIORITY frames are discarded before any validation {#f20}
+
+**Cases:** `http2/6.3/1` (PRIORITY on stream 0 → expected
+`GOAWAY(PROTOCOL_ERROR)`, got timeout), `http2/6.3/2` (length other than
+5 → expected `FRAME_SIZE_ERROR`, got the normal response),
+`http2/5.3.1/1` (HEADERS whose priority field depends on its own stream),
+`http2/5.3.1/2` (PRIORITY that depends on its own stream) — both expected
+`PROTOCOL_ERROR`, got the normal response / timeout.
+
+**Where.** [`H2FrameRouter.decode_frame/4`](../lib/reactive_proxy/proxy/streaming/h2_frame_router.ex#L431):
+
+```elixir
+# ── PRIORITY (deprecated by RFC 9113) — silently skip ────────────────────
+defp decode_frame(@priority, _flags, _stream_id, _payload), do: :skip
+```
+
+and `strip_priority/2` in the HEADERS decoder drops the 5-byte priority
+field without reading it. Deprecated is right (RFC 9113 §5.3.2 says
+endpoints SHOULD ignore the *scheme*), but the frame-level rules still
+apply: stream 0 is a connection `PROTOCOL_ERROR`, a length other than 5 a
+stream `FRAME_SIZE_ERROR`, and a stream that depends on itself a
+`PROTOCOL_ERROR` — all §6.3 / §5.3.1 MUSTs.
+
+**Suggested fix.** Decode the frame far enough to check those three and
+emit `{:priority, sid, dependency}`; the codec can keep ignoring the
+priority itself. `strip_priority/2` gets the same self-dependency check.
+
+**Severity: Low.** Dropped frames on a deprecated feature. Four cases,
+parser-only, and it removes the one frame type that reaches the codec
+unparsed.
+
+**Verify with:** `--cases "http2/6.3 http2/5.3.1"`.
+
+---
+
+## F21 — Frame types the parser skips bypass the CONTINUATION interleave check {#f21}
+
+**Cases:** `http2/4.3/2` (PRIORITY in the middle of a header block),
+`http2/5.5/2` (an unknown extension frame in the middle of a header
+block), `http2/6.2/1` (HEADERS without END_HEADERS followed by
+PRIORITY). Expected `GOAWAY(PROTOCOL_ERROR)`; got timeout, timeout and
+— for `6.2/1` — a SETTINGS ACK, which shows the connection carried on
+as if nothing happened.
+
+**Where.** [`H2FrameRouter.parse_loop/2`](../lib/reactive_proxy/proxy/streaming/h2_frame_router.ex#L190):
+`parse_one/2` returns `{:skip, rest}` for PRIORITY and unknown types, and
+`parse_loop` consumes them **before** `integrate/2` — the function that
+holds the in-flight header block and refuses anything that is not a
+CONTINUATION for the same stream. So a peer can interleave exactly the
+frame types RFC 9113 §6.2 says terminate the sequence with an error, and
+we keep accumulating.
+
+**Suggested fix.** In `parse_loop`, treat `{:skip, _}` while
+`state.header_acc != nil` as `{:error, :protocol_error}`. Three lines,
+and it makes F20's decoded PRIORITY frame land in the same check.
+
+**Severity: Low–Medium.** No desync we can see — the header block is
+still reassembled correctly — but the peer was told nothing about a
+sequence the spec requires us to abort.
+
+**Verify with:** `--cases "http2/4.3 http2/5.5 http2/6.2"`.
+
+---
+
+## F22 — Request-header validation gaps, and the direct H2→H2 path has no validator {#f22}
+
+**Cases:** nine, all served with a normal `200` where
+`RST_STREAM(PROTOCOL_ERROR)` was required:
+
+| case | what it sends | RFC 9113 |
+|---|---|---|
+| `http2/8.1.2/1` | a field name with uppercase letters | §8.2.1 |
+| `http2/8.1.2.1/1` | an unknown pseudo-header (`:foo`) | §8.3 |
+| `http2/8.1.2.1/2` | a response pseudo-header (`:status`) in a request | §8.3 |
+| `http2/8.1.2.1/3` | a pseudo-header in trailers | §8.3 |
+| `http2/8.1.2.1/4` | a pseudo-header after a regular field | §8.3 |
+| `http2/8.1.2.2/1` | `connection: keep-alive` | §8.2.2 |
+| `http2/8.1.2.2/2` | `te: trailers, deflate` | §8.2.2 |
+| `http2/8.1.2.3/3` | no `:scheme` | §8.3.1 |
+| `http2/8.1/1` | a second HEADERS frame without END_STREAM | §8.1 |
+
+**Where.** Two places. The bridge's
+[`validate_request_pseudo/1`](../lib/reactive_proxy/proxy/streaming/bridge/header_translator.ex#L66)
+checks presence of `:method`/`:path`, duplicates, the method token, the
+path form, the authority and forbidden octets — and nothing in the table
+above. Trailers go through `handle_inbound_trailers/4` with no validation
+at all, and a second HEADERS is treated as trailers whether or not it
+carries END_STREAM. And on the direct H2→H2 path
+([`do_open_holder_stream/8`](../lib/reactive_proxy/proxy/streaming/h2_holder_codec.ex#L3425))
+only the forbidden-octet check runs; the comment there calls it "the
+missing parity guard" for CR/LF/NUL — the rest of the validator is still
+missing there, so `http2/8.1.2.3/2` (no `:method`) would be *forwarded*
+to an H2 upstream, which would then refuse it on our shared connection.
+
+`connection` and `te` are the ones with teeth: the H2→H1 bridge strips
+hop-by-hop fields, but an H2 upstream reached directly gets the
+connection-specific field re-encoded and is entitled to treat it as a
+connection error — on a holder shared by every stream of the tenant.
+
+**Suggested fix.** Grow `validate_request_pseudo/1` into
+`validate_request/1` (ordering: pseudo before regular; allowed pseudo
+set; `:scheme` required for non-CONNECT; lowercase names; `connection`,
+`keep-alive`, `proxy-connection`, `transfer-encoding`, `upgrade`
+refused; `te` only `trailers`), call it from both dispatch paths, and
+add `validate_trailers/1` (no pseudo-headers) plus a "second HEADERS
+must carry END_STREAM" check where trailers are detected. With F16 in
+place the refusals come out as `PROTOCOL_ERROR` automatically.
+
+**Severity: Medium.** The shared-holder consequence is **(inferred)** from
+the code path; the nine served requests are measured.
+
+**Verify with:** `--cases "http2/8.1 http2/8.1.2 http2/8.1.2.1 http2/8.1.2.2 http2/8.1.2.3"`.
+
+---
+
+## F23 — No stream-state enforcement: idle, half-closed and closed streams {#f23}
+
+**Cases:** fourteen, in three groups.
+
+*Idle* (frames on a stream that was never opened) — expected
+`GOAWAY(PROTOCOL_ERROR)`, got a timeout or a normal response:
+`http2/5.1/1` (DATA), `/2` (RST_STREAM), `/3` (WINDOW_UPDATE),
+`http2/6.4/2` (RST_STREAM), `http2/5.1.1/1` (HEADERS on an
+**even** stream id), `http2/5.1.1/2` (HEADERS on an id lower than one
+already used).
+
+*Half-closed (remote)* — the client sent END_STREAM, then more; expected
+`STREAM_CLOSED`, got the normal response: `http2/5.1/5` (DATA),
+`http2/5.1/6` (HEADERS).
+
+*Closed* — expected `STREAM_CLOSED`, got a timeout: `http2/5.1/8`, `/9`
+(DATA / HEADERS after the **client** sent RST_STREAM), `http2/5.1/11`,
+`/12` (DATA / HEADERS after the exchange completed), `http2/6.1/2` (DATA
+on a stream not open), `http2/6.9/2` (WINDOW_UPDATE with increment 0 —
+a `PROTOCOL_ERROR` in any state, §6.9; today it is a race: if the
+WINDOW_UPDATE lands while the stream is still tracked we answer
+`RST_STREAM(FLOW_CONTROL_ERROR)`, the wrong code, and once the stream is
+released it is ignored, which is what h2spec saw).
+
+**Where.** [`H2HolderCodec`](../lib/reactive_proxy/proxy/streaming/h2_holder_codec.ex)
+knows two things about a stream: whether it is in `state.streams`, and
+`highest_inbound_sid`. The DATA handler's fall-through is "DATA on an
+unknown stream — likely already RST'd. Drop."; the WINDOW_UPDATE handler
+ignores untracked streams on purpose (it used to resurrect entries); the
+RST_STREAM handler's `:error` branch is a no-op; HEADERS on a tracked
+stream are trailers regardless of END_STREAM; HEADERS on a lower id are
+decoded (to keep HPACK in step) and ignored, by a deliberate choice
+recorded in the comment. Each of those was the safe local answer, and
+together they mean no frame on a wrong stream is ever refused.
+
+Measured on the live listener: DATA on stream 3 after a request on
+stream 1, RST_STREAM on idle stream 3, DATA after END_STREAM on stream 1,
+a second HEADERS without END_STREAM — every one is absorbed and the
+original request is served normally.
+
+**What the RFC asks, and the one subtlety.** §5.1: idle → connection
+`PROTOCOL_ERROR`; half-closed (remote) and closed → stream
+`STREAM_CLOSED` — **except** that after *we* sent RST_STREAM, frames
+the peer had already in flight "MUST be ignored", and WINDOW_UPDATE /
+RST_STREAM may arrive briefly after we sent END_STREAM and must be
+ignored too. That exception is exactly what the current drop-everything
+behaviour protects, and it is why the drops cannot simply become
+refusals.
+
+**Suggested fix, in two steps.**
+
+1. *Idle* — no new state needed: a DATA / RST_STREAM / WINDOW_UPDATE /
+   HEADERS-as-trailers with `sid > highest_inbound_sid`, any even `sid`,
+   or a HEADERS with `sid < highest_inbound_sid` that is not tracked →
+   `GOAWAY(PROTOCOL_ERROR)`. Six cases. (The lower-id case reverses the
+   recorded choice to ignore; RFC 9113 §5.1.1 is a MUST and a client that
+   does this is broken in a way that will not get better by being
+   ignored.)
+2. *Half-closed / closed* — `inbound_done?` already exists on bridge
+   entries; set it for every entry and refuse DATA / HEADERS after it with
+   `RST_STREAM(STREAM_CLOSED)`. For closed streams keep a bounded set of
+   sids *we* reset (ignore those, per the exception) and treat everything
+   else below `highest_inbound_sid` as `STREAM_CLOSED` for DATA and
+   HEADERS; WINDOW_UPDATE with increment 0 → `RST_STREAM(PROTOCOL_ERROR)`
+   in every state, other WINDOW_UPDATE / RST_STREAM on closed streams
+   stay ignored. Eight cases.
+
+**Severity: Medium.** No desync and no crash: every dropped frame is one
+the peer should not have sent. But silent absorption on a multiplexed
+connection hides a misbehaving client from both sides, and the
+even-stream-id case is a client claiming server-initiated streams.
+
+**Verify with:** `--cases "http2/5.1 http2/5.1.1 http2/6.1 http2/6.4 http2/6.9"`
+(`http2/5.1.2/1` in that selection is [N5](#n5); `http2/6.9/1` and
+`6.9/3` already pass).
 
 ---
 
@@ -867,23 +1329,81 @@ CONNECT handling.
 
 ---
 
+## N5 — `SETTINGS_MAX_CONCURRENT_STREAMS` is advertised, not enforced — on purpose {#n5}
+
+**Case:** `http2/5.1.2/1`. h2spec reads the limit we advertise, opens one
+stream more, and expects `REFUSED_STREAM` or `PROTOCOL_ERROR`; we serve it.
+
+Per-connection enforcement **was implemented and reverted the same day**
+(2026-07-10, the note above `open_upstream_stream/4` in `H2HolderCodec`):
+counting claimed entries against `advertised_max_streams` refused tens of
+thousands of streams from the *compliant* load-test client at Overload,
+because the claimed-entry count and the client's own view of open streams
+diverge under bridge timing. The per-tenant `StreamBudget` is the real
+limiter; the advertised value is a cooperative hint. Re-adding the check
+needs an accounting that provably matches the client's view — that is
+an open finding in its own right, but it is not a one-line fix and this
+case should not be read as one.
+
+## Working on F16–F23
+
+* **Live probe:** `scripts/h2_live_probe.exs` — a raw `:ssl` HTTP/2 client
+  against the reverse listener that prints every frame it gets back, with
+  timing. No docker; it creates and removes its own certificate + site.
+  Edit the `probes` list to add a shape. This is how the "got Timeout"
+  cases were shown to be instant `RST_STREAM` frames with the wrong code —
+  h2spec's report never prints the code of a RST it did not expect, so do
+  not trust "Timeout" in a case detail without looking at the frames.
+
+  ```bash
+  TEST_TENANT_ID=<system-test-tenant-uuid> MIX_ENV=dev mix run --no-deps-check --no-start scripts/h2_live_probe.exs
+  ```
+
+* **Unit pins:** `test/support/h2_test_client.ex` drives `H2HolderCodec`
+  over a loopback pair with hand-built frames — the place for a test per
+  finding. Existing files to extend:
+  `test/reactive_proxy/proxy/streaming/h2_frame_router_test.exs` (F20,
+  F21), `h2_hpack_codec_pair_test.exs` (F17, F18),
+  `h2_flow_control_test.exs` (F19), `h2_holder_codec_test.exs` and
+  `h2_holder_codec_dispatch_test.exs` (F16, F22, F23),
+  `bridge/header_translator_test.exs` (F22). F18's three byte strings are
+  in its section; the others are the h2spec case descriptions.
+
+* **Suite verification** needs docker and the proxy running with the
+  reverse listener enabled (`REVERSE_PROXY_ENABLED=true`, TLS on `:8443`);
+  each finding's "Verify with" selects only its sections. Run the full
+  `h2spec-reverse` suite once at the end and compare with the baseline in
+  [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) (147 / 110 / 36 / 1
+  since F16–F18; it was 147 / 101 / 45 / 1 when these findings were
+  written); the forward variant moves by exactly the same cases and is
+  re-baselined at 147 / 106 / 40 / 1.
+
+* **Order that pays:** F16 then F22 — F16 (done) makes every refusal F22
+  adds come out with the right code. F21 after F20, so the decoded PRIORITY
+  frame lands in the interleave check. F23's idle half before its closed
+  half.
+
+* The per-tenant System Test tenant is the one the suites use
+  (`TEST_TENANT_ID`); its uuid is in the tenants table, and the API key is
+  `.system_test_api_key` at the repo root.
+
 ## Still open from the other suites
 
 Not from the garden, not triaged here, listed so this file is the one place
 to start. Details in [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) and
 [CONFORMANCE_HANDOFF.md](CONFORMANCE_HANDOFF.md).
 
-* **`HPAX.Huffman.decode/1` raises a `FunctionClauseError`** on malformed
-  HPACK and takes the per-connection `H2HolderCodec` loop down instead of
-  answering `COMPRESSION_ERROR`. One connection, not the node — but it is an
-  outright crash and it is client-reachable. The most consequential item on
-  this page.
-* **45 red h2spec cases**, still untriaged. The §8.1.x malformed-request
-  hangs (17 cases that wait for a timeout instead of answering
-  `RST_STREAM PROTOCOL_ERROR`) and the `generic/2` body stall look worst.
-  All 45 are inside `H2HolderCodec`, and the forward door — measured on
-  2026-08-23, once [F13](#f13) was fixed — reproduces every one of them
-  exactly, plus the nine of [F15](#f15) that are its own.
+* The **45 red h2spec cases were triaged** as [F16](#f16)–[F23](#f23) and
+  [N5](#n5) (8 + 1 + 5 + 4 + 3 + 9 + 14 + 1 = 45); the HPAX Huffman crash
+  that used to head this list is [F18](#f18). The forward door reproduces
+  every one of them plus the four that remain of [F15](#f15) (it was nine;
+  `4d0d550f` closed the five SETTINGS ones). What the earlier note
+  called "17 §8.1.x hangs" turned out to be eight wrong error codes
+  ([F16](#f16)) and nine validation gaps ([F22](#f22)) — the codec answers
+  the first group in under a millisecond. **F16 and F17 are fixed and the
+  baseline is re-measured: 147 / 110 / 36 / 1** (run `75f642e0`, 9 fixed,
+  0 new failures). The 36 that remain are F19–F23 and N5
+  (5 + 4 + 3 + 9 + 14 + 1 = 36).
 * **Two testssl decisions, not defects:** the endpoint certificate is minted
   for 3650 days, and the reverse listener advertises `RSA+SHA1` among its
   TLS 1.2 signature algorithms while the secure ingress does not.

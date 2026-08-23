@@ -31,7 +31,7 @@ decision table, §12 is reserved for where the build proves it wrong.
 
 ## 1. What the suite measures
 
-The same 147 assertions as `h2spec` (RFC 7540 §§3–8, HPACK, generic
+The same 147 assertions as `h2spec-reverse` (RFC 7540 §§3–8, HPACK, generic
 exchanges), through the forward proxy port's h2c prior-knowledge path.
 The reverse suite measures `ReverseProxy.Ingress` → `H2HolderCodec`; this
 one measures `HttpProxyServer.handle_http2_connection/4` →
@@ -255,12 +255,12 @@ H2SPEC_ORIGIN_IP            origin bind (default 127.0.0.5)
 
 ## 7. Report
 
-Same schema as `h2spec`, plus what the probe's forward report carries:
+Same schema as `h2spec-reverse`, plus what the probe's forward report carries:
 
 * `observations.reverse_baseline` — `{path, compared, differing}` from
   `H2specReport.annotate_with_reverse/3`, new module beside
   `H2specJunit` (the JUnit module stays a parser). The baseline lookup is
-  the probe's `reverse_baseline/1` rule: newest *completed full* `h2spec`
+  the probe's `reverse_baseline/1` rule: newest *completed full* `h2spec-reverse`
   report under `reports_dir`, else newest completed subset. Each differing
   case gets `[differs-from-reverse]` in `detail` **prepended**, keeping
   h2spec's own "expected … got …" text — that text is the attribution.
@@ -368,6 +368,8 @@ measurement from this door.
 consecutive runs, zero case differences. Nine cases differ from the
 reverse baseline (`conformance_h2spec_20260822_121402.json`, 101 / 45 / 1),
 all forward-worse; the other 45 reds reproduce exactly, as §9 predicted.
+(Re-measured 2026-08-23 after F16–F18 and `4d0d550f`: **106 / 40 / 1**, with
+only **4** differing — see the baseline section in CONFORMANCE_TESTING.md.)
 
 ### Where §9 was wrong
 

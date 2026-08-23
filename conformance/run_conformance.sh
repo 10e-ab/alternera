@@ -6,7 +6,7 @@
 #   ./conformance/run_conformance.sh <suite> [--cases "1.* 6.*"] [--exclude-cases "9.*"]
 #
 # Suites:
-#   h2spec            HTTP/2 (RFC 7540) + HPACK (RFC 7541) — needs the TLS
+#   h2spec-reverse    HTTP/2 (RFC 7540) + HPACK (RFC 7541) — needs the TLS
 #                     reverse listener (REVERSE_PROXY_ENABLED=true) and h2spec
 #                     or docker. Case patterns are spec sections ("http2/6.5").
 #   h2spec-forward    The same 147 assertions through the FORWARD proxy port
@@ -71,7 +71,7 @@
 #   CONFORMANCE_REVERSE_HTTP_PORT    plain reverse listener (default 8080, autobahn)
 #   CONFORMANCE_CASES                case patterns, same as --cases
 #   CONFORMANCE_EXCLUDE_CASES        case patterns to skip, same as --exclude-cases
-#   H2SPEC / H2SPEC_SECTIONS         see conformance/suites/h2spec.exs
+#   H2SPEC / H2SPEC_SECTIONS         see conformance/suites/h2spec-reverse.exs
 #   H2SPEC_PORT / H2SPEC_TARGET_NAME / H2SPEC_RELAY_BIND / H2SPEC_SOURCE_IP /
 #   H2SPEC_ORIGIN_IP                 see conformance/suites/h2spec-forward.exs
 #   AUTOBAHN_IMAGE / AUTOBAHN_TIMEOUT_MS / CONFORMANCE_FUZZINGSERVER_PORT
@@ -149,7 +149,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [ -z "$SUITE" ]; then
-  echo "ERROR: no suite given (try: h2spec, h2spec-forward, autobahn-server, autobahn-client, testssl-ingress, testssl-reverse, http11probe-reverse, http11probe-forward, http-garden-reverse, http-garden-forward)"
+  echo "ERROR: no suite given (try: h2spec-reverse, h2spec-forward, autobahn-server, autobahn-client, testssl-ingress, testssl-reverse, http11probe-reverse, http11probe-forward, http-garden-reverse, http-garden-forward)"
   finish 2
 fi
 

@@ -615,7 +615,7 @@ runbooks (prerequisites, remote-server env vars, scenarios, reports), use the
 Protocol-conformance suites are a THIRD Observatory run type, not system tests:
 `./conformance/run_conformance.sh <suite>` or the Observatory Conformance tab;
 per-case results + run-to-run diff, never a gate. Ten suites today —
-`h2spec`/`h2spec-forward` (HTTP/2 at both front doors; the forward one is
+`h2spec-reverse`/`h2spec-forward` (HTTP/2 at both front doors; the forward one is
 docker-only and its diff against the reverse baseline IS the HEADERS peek
 loop), `autobahn-server`/`autobahn-client` (WebSocket both directions),
 `testssl-ingress`/`testssl-reverse` (TLS), `http-garden-reverse`/

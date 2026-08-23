@@ -137,13 +137,13 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
                    "test_type" => "conformance",
                    "trigger" => "manual",
                    "target_id" => target.id,
-                   "suites" => ["h2spec", "testssl-reverse", "h2spec"]
+                   "suites" => ["h2spec-reverse", "testssl-reverse", "h2spec-reverse"]
                  })
 
         {:ok, [run]} = TestRun.by_type(:conformance, actor: @actor)
-        assert run.protocol == "h2spec"
-        assert run.config["suite"] == "h2spec"
-        assert run.config["suites"] == ["h2spec", "testssl-reverse"]
+        assert run.protocol == "h2spec-reverse"
+        assert run.config["suite"] == "h2spec-reverse"
+        assert run.config["suites"] == ["h2spec-reverse", "testssl-reverse"]
 
         # The rest of the batch is the TestWorker's job (one run per suite,
         # in order) — the list travels in its args.
@@ -152,7 +152,7 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
           args: %{
             "run_id" => run.id,
             "test_type" => "conformance",
-            "suites" => ["h2spec", "testssl-reverse", "h2spec"]
+            "suites" => ["h2spec-reverse", "testssl-reverse", "h2spec-reverse"]
           }
         )
       end)
@@ -186,10 +186,10 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
                    "test_type" => "conformance",
                    "trigger" => "manual",
                    "target_id" => target.id,
-                   "suites" => ["h2spec", "nope"]
+                   "suites" => ["h2spec-reverse", "nope"]
                  })
 
-        refute_enqueued(worker: TestWorker, args: %{"suites" => ["h2spec", "nope"]})
+        refute_enqueued(worker: TestWorker, args: %{"suites" => ["h2spec-reverse", "nope"]})
       end)
 
       assert {:ok, []} = TestRun.by_type(:conformance, actor: @actor)

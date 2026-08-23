@@ -20,7 +20,7 @@ Background research on which suites exist and why these were picked:
 
 | Suite | What it checks | Target | Runner |
 |---|---|---|---|
-| `h2spec` | HTTP/2 (RFC 7540) + HPACK (RFC 7541), `--strict` | the **TLS reverse listener** (`:8443` by default) | `h2spec` binary on PATH (`brew install h2spec`; baked into the release runner bundle) or `docker run summerwind/h2spec` |
+| `h2spec-reverse` | HTTP/2 (RFC 7540) + HPACK (RFC 7541), `--strict` | the **TLS reverse listener** (`:8443` by default) | `h2spec` binary on PATH (`brew install h2spec`; baked into the release runner bundle) or `docker run summerwind/h2spec` |
 | `h2spec-forward` | the same 147 assertions over **h2c prior knowledge**, each case annotated with what the reverse listener did (`[differs-from-reverse]`) | the **forward proxy** (`:8888`), reached through a source-bound relay | `docker` only (below), plus host prerequisites |
 | `autobahn-server` | WebSocket (RFC 6455) + permessage-deflate (RFC 7692), ~500 cases — our **server** role | the **plain reverse listener** (`:8080` by default) | `docker run crossbario/autobahn-testsuite` (**docker only**) |
 | `autobahn-client` | the same suite against our **upstream client** role | the same listener, with the fuzzer as the upstream | same image, two containers |
@@ -174,7 +174,7 @@ only), which is slower but works.
 
 h2spec derives `:authority` from the host it connects to, so pointing it
 straight at the forward proxy port would make every request target the
-proxy itself. `h2spec` (the reverse suite) therefore creates a **reverse
+proxy itself. `h2spec-reverse` therefore creates a **reverse
 site** for the run (hostnames `localhost` and `host.docker.internal`, a
 throwaway self-signed certificate) whose upstream is an in-process Bandit
 server answering `200 OK` to everything, runs h2spec against `:8443`, and
@@ -402,7 +402,7 @@ optional `sections` and `exclude_cases`), then
 ### From the shell
 
 ```bash
-TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh h2spec
+TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh h2spec-reverse
 ```
 
 A subset, for iterating on one family:
@@ -763,64 +763,94 @@ its context still decodes a `no_context_takeover` sender correctly
 handles any sender window ≤ 15. Neither parameter needs honouring for
 correct decoding.
 
-## h2spec baseline (2026-08-22, H2HolderCodec inbound path)
+## h2spec-reverse baseline (2026-08-23, H2HolderCodec inbound path)
 
-147 cases: 101 pass, 1 skip, 45 fail. Groups, all on the shared inbound
+147 cases: **110 pass, 1 skip, 36 fail**. Groups, all on the shared inbound
 H2 codec (forward H2 is affected equally):
 
-- **§8.1.x malformed requests (17):** missing/empty/duplicate
-  pseudo-headers, pseudo-headers after regular headers,
-  connection-specific headers, bad `TE`, `content-length` ≠ DATA — mostly
-  left hanging until the timeout instead of `RST_STREAM PROTOCOL_ERROR`;
-  uppercase header names are served 200.
-- **§5.1 stream-state machine (13):** frames on idle / half-closed /
+- **§8.1.x request validation (9):** unknown or response pseudo-headers, a
+  pseudo-header in trailers or after a regular field, `connection`, a bad
+  `te`, uppercase header names (served 200), a missing `:scheme` — the gaps
+  in `HeaderTranslator.validate_request_pseudo/1`
+  ([F22](CONFORMANCE_FINDINGS.md#f22)). The direct H2→H2 path runs no
+  validator at all.
+- **§5.1 stream-state machine (14):** frames on idle / half-closed /
   closed streams are ignored rather than answered with
   `STREAM_CLOSED`/`PROTOCOL_ERROR`; even and non-increasing stream ids are
-  served.
-- **Flow control (4):** DATA sent past a 1-byte window; a changed
-  `SETTINGS_INITIAL_WINDOW_SIZE` is ignored; zero-increment
-  `WINDOW_UPDATE` accepted.
-- **Misc (8):** `MAX_CONCURRENT_STREAMS` not enforced; self-dependency
-  accepted; PRIORITY/extension frame inside a header block not rejected;
-  PRIORITY on stream 0 / wrong length ignored.
-- **`generic/2/2-3`:** after a `WINDOW_UPDATE` or `PRIORITY` on a
-  half-closed(remote) stream the response body never arrives.
-- **`generic/5/1`:** a fully-indexed HPACK header block gets `RST_STREAM`.
+  served ([F23](CONFORMANCE_FINDINGS.md#f23)).
+- **Flow control (5):** the send window is all-or-nothing, so a window
+  smaller than the next chunk sends nothing — DATA past a 1-byte window, a
+  shrunk `SETTINGS_INITIAL_WINDOW_SIZE`, an overflowing `WINDOW_UPDATE`
+  ([F19](CONFORMANCE_FINDINGS.md#f19)), and `generic/2/2-3`, where the
+  response body never arrives after a `WINDOW_UPDATE` or `PRIORITY` on a
+  half-closed(remote) stream.
+- **PRIORITY (4):** discarded before any validation — stream 0, wrong
+  length, self-dependency ([F20](CONFORMANCE_FINDINGS.md#f20)).
+- **CONTINUATION interleave (3):** frame types the parser skips bypass the
+  check ([F21](CONFORMANCE_FINDINGS.md#f21)).
+- **`MAX_CONCURRENT_STREAMS` (1):** advertised but not enforced per
+  connection — a deliberate revert
+  ([N5](CONFORMANCE_FINDINGS.md#n5)), not a defect.
+
+**Moved from 45 red to 36 on 2026-08-23** (run `75f642e0`, diffed against
+the previous full run: 9 fixed, 0 new). The nine are
+`http2/8.1.2.3/{1,2,4,5,6,7}` and `http2/8.1.2.6/{1,2}` — a malformed
+request now refused with `RST_STREAM(PROTOCOL_ERROR)` rather than
+`INTERNAL_ERROR` ([F16](CONFORMANCE_FINDINGS.md#f16)) — plus `generic/5/1`,
+an indexed HPACK header block with an empty value that used to crash the
+bridge translator ([F17](CONFORMANCE_FINDINGS.md#f17)). The three
+`hpack/5.2` cases passed before and after, but they now pass honestly:
+malformed Huffman answers `GOAWAY(COMPRESSION_ERROR)` instead of raising
+inside HPAX and closing the connection with no GOAWAY at all
+([F18](CONFORMANCE_FINDINGS.md#f18)) — which the suite scored as a pass
+either way.
 
 ## h2spec-forward baseline (2026-08-23, the peek loop in front of the codec)
 
-147 cases: **92 pass, 54 fail, 1 skip**. Two consecutive runs, zero case
-differences. Against the reverse baseline above: **9 cases differ, all in
-the forward-worse direction**, and the other 45 reds reproduce exactly —
-which is the expected result, because they are all inside the codec and
-nothing in the forward path changes it.
+147 cases: **106 pass, 40 fail, 1 skip**. Against the reverse baseline
+above: **4 cases differ, all in the forward-worse direction**, and the
+other 36 reds reproduce exactly — which is the expected result, because
+they are all inside the codec and nothing in the forward path changes it.
 
-The 9 are the measurement. Every one of them is a frame sent **before the
+The 4 are the measurement. Every one of them is a frame sent **before the
 first HEADERS**, so every one of them met the peek loop rather than
 `H2HolderCodec`:
 
 | case | what it sends | reverse | forward |
 |---|---|---|---|
-| `http2/6.5.2/1–4` | `SETTINGS` with an invalid `ENABLE_PUSH`, an over-max `INITIAL_WINDOW_SIZE`, an under- or over-range `MAX_FRAME_SIZE` | GOAWAY | **plain ACK** |
-| `http2/6.9.2/3` | `SETTINGS_INITIAL_WINDOW_SIZE` that overflows an existing window | GOAWAY | **plain ACK** |
 | `http2/6.9/1`, `6.9.1/2` | `WINDOW_UPDATE` overflowing the flow-control window | GOAWAY | **timeout** |
 | `http2/8.2/1` | a client `PUSH_PROMISE` | GOAWAY | **timeout** |
 | `http2/3.5/2` | an invalid connection preface | GOAWAY, then close | **close with no GOAWAY** |
 
-Two distinct behaviours, one cause. The peek ACKs SETTINGS **blind** — it
-answers the frame without validating a single parameter, because
-validation lives in `H2HolderCodec.validate_settings/1` and the codec has
-not been started yet — and it *ignores* every other connection-level frame
-it does not need, so the case waits out its timeout.
+One cause: the peek *ignores* every connection-level frame it does not
+need, so the case waits out its timeout.
 
-The plan predicted 20–35 such cases and 45 + 25 ≈ 70 red. The measured
-block is **9**, and the shape says why: the peek's frame router is far more
-permissive than the plan read it as. Nothing in `hpack/*`, `4.2`, `5.1/4`,
-`5.4.1` or `6.7` flipped, so the peek's PING handling and its HPACK decode
-of the first HEADERS are not the problem the plan expected them to be, and
+### What moved, and what it was
+
+The first measurement of this suite, on 2026-08-23, was **92 / 54 / 1**
+with **9** differing cases. Both halves of the improvement have to be
+attributed separately, because they came from different changes and the
+two runs were not measured from the same tree — the 92/54 run was from a
+worktree on `claude/http-testing-tools-research-53d334` @ `31aa27bd`, this
+one from `main` @ `562d3d12` (dirty):
+
+- **9 cases** — `generic/5/1`, `http2/8.1.2.3/{1,2,4,5,6,7}`,
+  `http2/8.1.2.6/{1,2}` — are [F16](CONFORMANCE_FINDINGS.md#f16) and
+  [F17](CONFORMANCE_FINDINGS.md#f17), fixed in the codec, so they moved on
+  both doors.
+- **5 cases** — `http2/6.5.2/{1,2,3,4}` and `http2/6.9.2/3`, the SETTINGS
+  half of [F15](CONFORMANCE_FINDINGS.md#f15) — moved because
+  `H2FrameRouter.validate_settings/1` is now called in the peek loop
+  ([http2_handler.ex:791](../lib/reactive_proxy/proxy/http2_handler.ex#L791)).
+  That landed in `4d0d550f`, which is an ancestor of `main` but **not** of
+  the sha the 92/54 baseline ran at — so it is not part of the F16–F18
+  work, it is a change the old baseline simply predates.
+
 `refuse_connection/3`'s blanket `GOAWAY(HTTP_1_1_REQUIRED)` — predicted to
-give the wrong error code all over the matrix — barely fires. Nine cases,
-one stage, two behaviours.
+give the wrong error code all over the matrix — barely fires, and nothing
+in `hpack/*`, `4.2`, `5.1/4`, `5.4.1` or `6.7` ever differed, so the
+peek's PING handling and its HPACK decode of the first HEADERS are not the
+problem the original plan expected them to be.
 
 Whether to fix it by teaching the peek to validate (a handful of inline
 checks) or by deleting the second endpoint altogether (a codec that starts

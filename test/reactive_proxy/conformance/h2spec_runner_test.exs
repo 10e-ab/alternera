@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Conformance.H2specRunnerTest do
 
   describe "the suite pair" do
     test "each door has its own registered suite" do
-      assert Runner.suite_id(:reverse) == "h2spec"
+      assert Runner.suite_id(:reverse) == "h2spec-reverse"
       assert Runner.suite_id(:forward) == "h2spec-forward"
       assert Enum.sort(Runner.listeners()) == [:forward, :reverse]
 
@@ -52,7 +52,7 @@ defmodule ReactiveProxy.Conformance.H2specRunnerTest do
     test "the forward suite declares docker, because it cannot use the native binary" do
       assert ReactiveProxy.Conformance.suite("h2spec-forward").requires == [:docker]
       # The reverse suite keeps both runners, so it declares nothing.
-      assert ReactiveProxy.Conformance.suite("h2spec").requires == []
+      assert ReactiveProxy.Conformance.suite("h2spec-reverse").requires == []
     end
 
     test "each door has its own port" do
@@ -411,7 +411,7 @@ defmodule ReactiveProxy.Conformance.H2specRunnerTest do
     end
 
     defp write_report(dir, stamp, attrs, case_count \\ 1) do
-      name = "conformance_h2spec_#{stamp}.json"
+      name = "conformance_h2spec-reverse_#{stamp}.json"
 
       cases = Enum.map(1..case_count, &%{"id" => "http2/6.5/#{&1}"})
       report = Map.merge(%{"status" => "completed", "cases" => cases}, attrs)

@@ -1,7 +1,7 @@
 # h2spec conformance suite, REVERSE TLS listener — entry script for
 # conformance/run_conformance.sh.
 #
-#     MIX_ENV=dev mix run --no-deps-check --no-start conformance/suites/h2spec.exs
+#     MIX_ENV=dev mix run --no-deps-check --no-start conformance/suites/h2spec-reverse.exs
 #
 # Everything interesting lives in ReactiveProxy.Conformance.H2specRunner
 # (compiled, unit-tested); this file only maps the runner environment

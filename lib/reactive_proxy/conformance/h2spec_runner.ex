@@ -74,7 +74,7 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
 
   require Logger
 
-  @suites %{reverse: "h2spec", forward: "h2spec-forward"}
+  @suites %{reverse: "h2spec-reverse", forward: "h2spec-forward"}
   @listeners Map.keys(@suites)
 
   @local_hostname "localhost"
