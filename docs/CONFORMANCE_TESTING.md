@@ -482,8 +482,15 @@ is answered from the hosts file with no special casing. The HTTP Garden's
 TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http11probe-forward
 ```
 
-One real request goes through the whole chain before the other 212, and
-names whichever prerequisite is missing. `HTTP11PROBE_TARGET_NAME`
+Two checks stand between a typo and a wasted run. `run_conformance.sh`
+verifies, before it starts anything, that the name **resolves here**, that
+it resolves to the **origin** rather than the relay (pointing it at the
+relay makes the proxy dial itself), and that the address can actually be
+**bound** — the real prerequisite behind "is the loopback alias up",
+and what fails a minute into a run when it is not. Then one real request
+goes through the whole chain before the other 212, and names whichever
+prerequisite is still missing — distinguishing "the name does not
+resolve" from "it resolves fine and the SSRF allowlist is the block". `HTTP11PROBE_TARGET_NAME`
 changes the name if `http11probe` is awkward — it is also the
 reverse suite's site hostname, and those are unique across all tenants.
 Any name works: every probe payload that embeds the host inside a

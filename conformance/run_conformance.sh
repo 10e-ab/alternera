@@ -78,6 +78,12 @@
 #   HTTP11PROBE_PORT / HTTP11PROBE_RELAY_BIND / HTTP11PROBE_SOURCE_IP /
 #   HTTP11PROBE_ORIGIN_IP            see conformance/suites/http11probe-forward.exs
 #
+# Before a forward suite starts, the host it reaches the conformance origin
+# by is checked: it must RESOLVE on this machine, resolve to the ORIGIN
+# (not the relay — that is a loop), and be an address the origin can bind.
+# Each failure aborts with the /etc/hosts or `ifconfig` line to add, rather
+# than dying a minute later with fixtures already created.
+#
 # Output: streams the suite's progress, writes
 # conformance/reports/conformance_<suite>_<ts>.{json,xml,log}, and ends with
 # the `LOAD_TEST_EXIT_CODE:<n>` sentinel the Observatory worker watches for.
@@ -154,12 +160,104 @@ check_port() {
   fi
 }
 
+# ── host prerequisites ────────────────────────────────────────────────
+#
+# The forward suites reach the conformance origin by NAME: the probe's
+# `Host` is the address it dialled, and a forward proxy dials `Host`, so
+# the proxy host must resolve that name to the origin. Get it wrong and
+# the run dies 60+ seconds in, after images have been pulled and fixtures
+# created — or worse, resolves to the relay and the proxy dials itself.
+# Both are cheap to rule out first.
+
+# Resolve a name the way the OS will. `getent` does not exist on macOS,
+# so `dscacheutil` and then python3 stand in for it.
+resolve_host() {
+  local name=$1
+  if command -v getent &>/dev/null; then
+    getent hosts "$name" 2>/dev/null | awk '{print $1; exit}'
+  elif command -v dscacheutil &>/dev/null; then
+    dscacheutil -q host -a name "$name" 2>/dev/null | awk '/^ip_address:/ {print $2; exit}'
+  elif command -v python3 &>/dev/null; then
+    python3 -c 'import socket,sys
+try:
+    print(socket.gethostbyname(sys.argv[1]))
+except OSError:
+    pass' "$name"
+  fi
+}
+
+# Can this address be BOUND here? That is the actual prerequisite — the
+# runner binds the origin to it and source-binds the relay from it — and
+# it is exactly what fails when a loopback alias is missing. Preferred
+# over ping, which answers a different question (routing, not
+# assignment); ping is the fallback where python3 is absent.
+check_address() {
+  local ip=$1
+  if command -v python3 &>/dev/null; then
+    python3 -c 'import socket,sys
+s = socket.socket()
+try:
+    s.bind((sys.argv[1], 0))
+except OSError:
+    sys.exit(1)
+finally:
+    s.close()' "$ip"
+  elif [ "$(uname -s)" = "Darwin" ]; then
+    ping -c 1 -t 2 "$ip" &>/dev/null
+  else
+    ping -c 1 -W 2 "$ip" &>/dev/null
+  fi
+}
+
+require_host() {
+  local name=$1 expected=$2 resolved
+  resolved="$(resolve_host "$name")"
+
+  if [ -z "$resolved" ]; then
+    echo "ERROR: the host '$name' does not resolve on this machine, and this suite"
+    echo "       needs it to reach the conformance origin. Add it to /etc/hosts:"
+    echo "         sudo sh -c 'echo \"$expected $name\" >> /etc/hosts'"
+    finish 2
+  fi
+
+  if [ "$resolved" != "$expected" ]; then
+    echo "ERROR: the host '$name' resolves to $resolved, but this suite needs $expected."
+    echo "       The PROXY dials this name and must reach the conformance origin. If it"
+    echo "       points at the relay instead, the proxy dials itself — the loop this"
+    echo "       topology exists to avoid. Fix the /etc/hosts entry:  $expected $name"
+    finish 2
+  fi
+
+  if ! check_address "$resolved"; then
+    echo "ERROR: $resolved ($name) cannot be bound on this machine, so the origin has"
+    echo "       nowhere to listen. On macOS the alias has to be brought up after every"
+    echo "       reboot:  sudo ifconfig lo0 alias $resolved up"
+    finish 2
+  fi
+
+  echo "Host: $name -> $resolved"
+}
+
+require_address() {
+  local ip=$1 what=$2
+  if ! check_address "$ip"; then
+    echo "ERROR: $ip ($what) cannot be bound on this machine."
+    echo "       On macOS:  sudo ifconfig lo0 alias $ip up"
+    finish 2
+  fi
+  echo "Address: $ip ($what)"
+}
+
 # What each suite actually needs to be reachable before it starts. The
 # testssl suites are the reason this is per-suite rather than a fixed pair:
 # testssl-ingress scans the proxy port itself and creates no fixtures, so
 # requiring a dashboard would refuse a run that would have worked.
 NEED_PROXY=1
 NEED_DASHBOARD=1
+# `name=address` pairs the PROXY host must resolve, and bare addresses
+# that must be bindable. Only the forward suites need either.
+REQUIRE_HOSTS=""
+REQUIRE_ADDRS=""
 
 echo "Conformance suite: $SUITE"
 case "$SUITE" in
@@ -171,6 +269,11 @@ case "$SUITE" in
     echo "Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}  Reverse HTTP: 127.0.0.1:${REVERSE_HTTP_PORT}"
     ;;
   http-garden-forward)
+    # `a` is the corpus host and is NOT renameable — `Host: a` is authored
+    # into the payload bytes (see HttpGardenCorpus). The echo is published
+    # on 127.0.0.1:80, which is what the name must reach.
+    REQUIRE_HOSTS="a=127.0.0.1"
+    REQUIRE_ADDRS="${HTTP_GARDEN_SOURCE_IP:-127.0.0.3}"
     echo "Proxy: ${PROXY_HOST}:${PROXY_PORT} (relayed from ${HTTP_GARDEN_SOURCE_IP:-127.0.0.3})  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}"
     ;;
   http11probe-reverse)
@@ -178,6 +281,8 @@ case "$SUITE" in
     echo "Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}  Reverse HTTP: 127.0.0.1:${REVERSE_HTTP_PORT}"
     ;;
   http11probe-forward)
+    REQUIRE_HOSTS="${HTTP11PROBE_TARGET_NAME:-http11probe}=${HTTP11PROBE_ORIGIN_IP:-127.0.0.5}"
+    REQUIRE_ADDRS="${HTTP11PROBE_SOURCE_IP:-127.0.0.3}"
     echo "Proxy: ${PROXY_HOST}:${PROXY_PORT} (relayed from ${HTTP11PROBE_SOURCE_IP:-127.0.0.3})  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}"
     ;;
   testssl-ingress)
@@ -209,6 +314,14 @@ if [ "$NEED_DASHBOARD" = "1" ] && ! check_port "$PHOENIX_HOST" "$PHOENIX_PORT"; 
   echo "ERROR: dashboard not reachable on ${PHOENIX_HOST}:${PHOENIX_PORT} (the suite creates its fixtures through the JSON:API)"
   finish 2
 fi
+
+for pair in $REQUIRE_HOSTS; do
+  require_host "${pair%%=*}" "${pair#*=}"
+done
+
+for addr in $REQUIRE_ADDRS; do
+  require_address "$addr" "the relay's source address"
+done
 
 # --no-deps-check: the release runner bundle (027) is pre-built and has no
 # git binary — the lock check would shell out to git for git-sourced deps.
