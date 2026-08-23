@@ -61,7 +61,9 @@ defmodule ReactiveProxy.Proxy.Http2HandlerPeekHandshakeTest do
         {:ok, frames, router} = H2FrameRouter.feed(router, bytes)
         recv_frames(sock, timeout_ms, router, acc ++ frames)
 
-      {:error, :timeout} ->
+      # A refusal sends its GOAWAY and then closes, so the frames already
+      # read are the answer.
+      {:error, reason} when reason in [:timeout, :closed] ->
         acc
     end
   end
@@ -152,5 +154,38 @@ defmodule ReactiveProxy.Proxy.Http2HandlerPeekHandshakeTest do
 
     :gen_tcp.close(client)
     assert_receive {:dispatcher_done, {:error, {:recv_for_headers, :closed}}}, 5_000
+  end
+
+  describe "SETTINGS values are validated before they are ACKed (RFC 9113 §6.5.2)" do
+    # An ACK asserts the settings were applied (§6.5.3). ACKing a value we
+    # are required to reject tells the peer two contradictory things, and
+    # made the forward door disagree with the reverse door — which has no
+    # peek — on h2spec's 6.5.2 cases (F15).
+    for {name, payload, code} <- [
+          {"ENABLE_PUSH other than 0/1", <<0x2::16, 2::32>>, 0x1},
+          {"MAX_FRAME_SIZE below 2^14", <<0x5::16, 1::32>>, 0x1},
+          {"INITIAL_WINDOW_SIZE above 2^31-1", <<0x4::16, 2_147_483_648::32>>, 0x3}
+        ] do
+      test "#{name} is refused with GOAWAY, not ACKed" do
+        {client, server} = loopback_pair()
+        Process.flag(:trap_exit, true)
+
+        _pid = start_dispatcher(server, encode_frame(0x4, 0x0, 0, unquote(payload)))
+
+        frames = recv_frames(client, 1_000)
+
+        refute Enum.any?(frames, &match?({:settings, true, _}, &1)),
+               "an invalid SETTINGS must not be ACKed; got #{inspect(frames)}"
+
+        # PROTOCOL_ERROR / FLOW_CONTROL_ERROR from the validator itself —
+        # not the generic HTTP_1_1_REQUIRED refusal code.
+        assert Enum.any?(frames, &match?({:goaway, _, unquote(code), _}, &1)),
+               "expected GOAWAY(#{unquote(code)}), got #{inspect(frames)}"
+
+        assert_receive {:dispatcher_done, {:error, {:invalid_settings, unquote(code), _}}}, 5_000
+
+        :gen_tcp.close(client)
+      end
+    end
   end
 end

@@ -1139,46 +1139,40 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # W6.5: the upstream may coalesce its 101 head with the first server-pushed
   # frame bytes in one recv. Those carryover bytes are written to the inbound
   # by `maybe_send_carryover/2` but bypass the relay's `feed_recorder` — so
-  # without seeding them here the u2c frame recorder starts MID-FRAME and
-  # either dies on a bogus boundary or records garbage. Public (`@doc false`)
-  # for the unit test; the recorder pipeline needs DB session infra the unit
-  # harness doesn't have, so the seeding itself is tested directly.
+  # without handing them to the recorder the u2c frame recorder starts
+  # MID-FRAME and either dies on a bogus boundary or records garbage.
+  #
+  # They are handed over as BYTES, not fed here: a recorder opens its
+  # permessage-deflate zlib stream on the first compressed frame it sees, and
+  # a zlib stream belongs to the process that opened it. This function runs in
+  # the connection process, while the recorder is fed by `WebSocketRelay`'s
+  # per-direction processes — feeding it here would open the stream in the
+  # wrong process and every later inflate would fail with
+  # `:not_on_controlling_process`, killing recording for the session. The
+  # relay feeds these bytes as the direction's first input, in the process
+  # that owns the recorder from then on.
+  #
+  # Public (`@doc false`) for the unit test; the recorder pipeline needs DB
+  # session infra the unit harness doesn't have.
   @doc false
   @spec seed_u2c_carryover(keyword(), binary()) :: keyword()
-  def seed_u2c_carryover(relay_opts, <<>>), do: relay_opts
-
-  def seed_u2c_carryover(relay_opts, carryover) do
-    case Keyword.get(relay_opts, :u2c_recorder) do
-      nil ->
-        relay_opts
-
-      recorder ->
-        Keyword.put(
-          relay_opts,
-          :u2c_recorder,
-          WebSocketFrameRecorder.feed(recorder, carryover)
-        )
-    end
-  end
+  def seed_u2c_carryover(relay_opts, carryover),
+    do: seed_carryover(relay_opts, :u2c_recorder, :u2c_seed_bytes, carryover)
 
   # c2u mirror of seed_u2c_carryover/2: client bytes forwarded from the
   # forwarder's recv_buffer by `maybe_send_client_carryover/3` bypass the
   # relay's feed_recorder the same way the upstream's 101-coalesced bytes do.
   @doc false
   @spec seed_c2u_carryover(keyword(), binary()) :: keyword()
-  def seed_c2u_carryover(relay_opts, <<>>), do: relay_opts
+  def seed_c2u_carryover(relay_opts, carryover),
+    do: seed_carryover(relay_opts, :c2u_recorder, :c2u_seed_bytes, carryover)
 
-  def seed_c2u_carryover(relay_opts, carryover) do
-    case Keyword.get(relay_opts, :c2u_recorder) do
-      nil ->
-        relay_opts
+  defp seed_carryover(relay_opts, _recorder_key, _seed_key, <<>>), do: relay_opts
 
-      recorder ->
-        Keyword.put(
-          relay_opts,
-          :c2u_recorder,
-          WebSocketFrameRecorder.feed(recorder, carryover)
-        )
+  defp seed_carryover(relay_opts, recorder_key, seed_key, carryover) do
+    case Keyword.get(relay_opts, recorder_key) do
+      nil -> relay_opts
+      _recorder -> Keyword.put(relay_opts, seed_key, carryover)
     end
   end
 

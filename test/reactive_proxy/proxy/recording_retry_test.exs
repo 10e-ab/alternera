@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
   import ReactiveProxy.TestHelpers, only: [create_tenant: 1]
 
   alias ReactiveProxy.Proxy.RecordingRetry
+  alias ReactiveProxy.Proxy.RecordingRetry.PoolExitError
   alias ReactiveProxy.Proxy.WebSocketMessageBuffer
   alias ReactiveProxy.TrafficRepo
 
@@ -132,11 +133,49 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
     end
   end
 
+  describe "known_transient?/1" do
+    test "connection-availability failures are known transient" do
+      assert RecordingRetry.known_transient?(%DBConnection.ConnectionError{message: "down"})
+      assert RecordingRetry.known_transient?(%PoolExitError{reason: :timeout})
+
+      for pg_code <- ~w(08006 40001 53300 57P01 58000 XX000) do
+        assert RecordingRetry.known_transient?(%Postgrex.Error{postgres: %{pg_code: pg_code}})
+      end
+    end
+
+    test "an exception the classifier does not recognise is NOT known transient" do
+      # This is what the retry budget exists for: it is retriable only because
+      # deleting an unknown-failure row would be worse, not because we know it
+      # will pass later.
+      refute RecordingRetry.known_transient?(%RuntimeError{message: "?"})
+      refute RecordingRetry.known_transient?(%Postgrex.Error{postgres: %{pg_code: "23502"}})
+    end
+  end
+
   describe "bounded retry" do
     test "a row is overdue once it has waited max_age or longer" do
-      refute RecordingRetry.retry_exhausted?(1_000, 500, 1_499)
-      assert RecordingRetry.retry_exhausted?(1_000, 500, 1_500)
-      assert RecordingRetry.overdue_ids([{:a, 0}, {:b, 900}, {:c, 100}], 500, 1_000) == [:a, :c]
+      rows = [{:a, %{}, 0}, {:b, %{}, 900}, {:c, %{}, 100}]
+      unknown = %RuntimeError{message: "?"}
+
+      max_age = RecordingRetry.max_age_ms()
+      assert RecordingRetry.overdue_ids(rows, unknown, max_age + 500) == [:a, :c]
+      assert RecordingRetry.overdue_ids(rows, unknown, max_age + 899) == [:a, :c]
+      assert RecordingRetry.overdue_ids(rows, unknown, max_age) == [:a]
+      assert RecordingRetry.overdue_ids(rows, unknown, max_age - 1) == []
+    end
+
+    test "rows stamped with a DateTime are aged too, not crashed on" do
+      # TestExecutionBuffer stamps `DateTime.utc_now()` (it also feeds that to
+      # StreamBuffer.fresh?/1); the proxy buffers stamp monotonic ms.
+      # Subtracting a DateTime raised inside the flush and took the buffer's
+      # GenServer down with it.
+      unknown = %RuntimeError{message: "?"}
+      max_age = RecordingRetry.max_age_ms()
+      old = DateTime.add(DateTime.utc_now(), -max_age - 1_000, :millisecond)
+
+      rows = [{:old, %{}, old}, {:now, %{}, DateTime.utc_now()}]
+
+      assert RecordingRetry.overdue_ids(rows, unknown, 0) == [:old]
     end
 
     test "the window is configured and positive" do
@@ -146,66 +185,126 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
       assert is_integer(RecordingRetry.max_age_ms()) and RecordingRetry.max_age_ms() > 0
     end
 
-    test "salvage quarantines an overdue row that fails again, keeps a fresh one, lands the rest" do
-      test = self()
-      transient = %DBConnection.ConnectionError{message: "down"}
+    test "a database that is merely DOWN never ages rows out, however long it stays down" do
+      # The never-drop contract: an outage longer than the retry window must
+      # not delete a single buffered row. `ts` is the row's BUFFERING time and
+      # is never refreshed, so age-alone would quarantine everything here.
+      old = [{:a, %{}, 0}, {:b, %{}, 0}]
+      a_year_later = 365 * 24 * 60 * 60 * 1_000
+
+      for down <- [
+            %DBConnection.ConnectionError{message: "tcp connect: econnrefused"},
+            %PoolExitError{reason: {:timeout, {DBConnection.Holder, :checkout, []}}},
+            %Postgrex.Error{postgres: %{pg_code: "57P01"}}
+          ] do
+        assert RecordingRetry.overdue_ids(old, down, a_year_later) == []
+      end
+    end
+
+    test "handle_failed_batch keeps the whole batch — and never salvages — while the DB is down" do
+      # Row-by-row salvage against a dead pool costs one checkout timeout per
+      # row, serially, in the buffer process. It must not even be attempted.
+      ctx =
+        ctx(
+          insert: fn _, _ -> flunk("must not insert row-by-row while the pool is down") end,
+          now_ms: 10 * RecordingRetry.max_age_ms()
+        )
+
+      assert RecordingRetry.handle_failed_batch(
+               :retriable,
+               %DBConnection.ConnectionError{message: "down"},
+               [{:ancient, %{id: :ancient}, 0}],
+               ctx
+             ) == 0
+
+      refute_received {:discard, _}
+      assert_received {:telemetry, :bulk_insert_retrying}
+    end
+
+    test "an unrecognised error past the window quarantines the overdue row only" do
+      unknown = %RuntimeError{message: "boom"}
 
       insert = fn _table, [%{id: id}] ->
-        if id == :lands, do: {:ok, 1}, else: {:error, :retriable, transient}
+        if id == :lands, do: {:ok, 1}, else: {:error, :retriable, unknown}
       end
 
-      result =
-        RecordingRetry.salvage_row_by_row(
-          "t",
-          [{:overdue, %{id: :overdue}}, {:fresh, %{id: :fresh}}, {:lands, %{id: :lands}}],
-          "[test]",
-          %{
-            durable: fn id -> send(test, {:durable, id}) end,
-            quarantine: fn id, _e -> send(test, {:quarantine, id}) end,
-            exhausted: fn id, _e -> send(test, {:exhausted, id}) end
-          },
-          insert: insert,
-          exhausted?: &(&1 == :overdue)
-        )
+      max_age = RecordingRetry.max_age_ms()
 
-      assert result == %{durable: 1, retriable: 1, quarantined: 0, exhausted: 1}
+      # Buffered at 0 is exactly at the window at `now_ms`; buffered at 1 is
+      # one millisecond inside it.
+      rows = [
+        {:overdue, %{id: :overdue}, 0},
+        {:fresh, %{id: :fresh}, 1},
+        {:lands, %{id: :lands}, 0}
+      ]
+
+      ctx = ctx(insert: insert, now_ms: max_age)
+
+      assert RecordingRetry.handle_failed_batch(:retriable, unknown, rows, ctx) == 1
+
+      assert_received {:telemetry, :bulk_insert_retry_exhausted}
       assert_received {:durable, :lands}
-      assert_received {:exhausted, :overdue}
-      refute_received {:quarantine, _}
-      refute_received {:exhausted, :fresh}
+      assert_received {:discard, :overdue}
+      assert_received {:telemetry, :retry_exhausted_quarantined}
+      refute_received {:discard, :fresh}
     end
 
-    test "without an exhausted callback, an overdue row goes through quarantine" do
-      test = self()
-
-      result =
-        RecordingRetry.salvage_row_by_row(
-          "t",
-          [{:overdue, %{id: :overdue}}],
-          "[test]",
-          %{
-            durable: fn _ -> :ok end,
-            quarantine: fn id, _e -> send(test, {:quarantine, id}) end
-          },
-          insert: fn _, _ -> {:error, :retriable, %RuntimeError{message: "?"}} end,
-          exhausted?: fn _ -> true end
+    test "an overdue row is kept if the salvage insert fails because the DB went down" do
+      # The batch qualified for salvage on an unrecognised error, but by the
+      # time the row is retried individually the pool is gone — that failure
+      # says nothing about the row, so it must not consume the budget.
+      ctx =
+        ctx(
+          insert: fn _, _ -> {:error, :retriable, %DBConnection.ConnectionError{message: "d"}} end,
+          now_ms: RecordingRetry.max_age_ms()
         )
 
-      assert result.exhausted == 1
-      assert_received {:quarantine, :overdue}
+      assert RecordingRetry.handle_failed_batch(
+               :retriable,
+               %RuntimeError{message: "?"},
+               [{:overdue, %{id: :overdue}, 0}],
+               ctx
+             ) == 0
+
+      refute_received {:discard, _}
     end
 
-    test "without an exhausted? predicate, nothing is ever quarantined for being old" do
-      result =
-        RecordingRetry.salvage_row_by_row(
-          "t",
-          [{:row, %{id: :row}}],
-          "[test]",
-          %{durable: fn _ -> :ok end, quarantine: fn _, _ -> flunk("must not quarantine") end},
-          insert: fn _, _ -> {:error, :retriable, %RuntimeError{message: "?"}} end
-        )
+    test "a poison batch is salvaged whatever the rows' age" do
+      insert = fn _table, [%{id: id}] ->
+        if id == :bad,
+          do: {:error, :poison, %Postgrex.Error{postgres: %{pg_code: "23502"}}},
+          else: {:ok, 1}
+      end
 
-      assert result == %{durable: 0, retriable: 1, quarantined: 0, exhausted: 0}
+      rows = [{:good, %{id: :good}, 0}, {:bad, %{id: :bad}, 0}]
+
+      assert RecordingRetry.handle_failed_batch(
+               :poison,
+               %Postgrex.Error{postgres: %{pg_code: "23502"}},
+               rows,
+               ctx(insert: insert, now_ms: 0)
+             ) == 1
+
+      assert_received {:telemetry, :bulk_insert_rejected}
+      assert_received {:durable, :good}
+      assert_received {:discard, :bad}
+      assert_received {:telemetry, :poison_row_quarantined}
+      refute_received {:discard, :good}
+    end
+
+    test "the telemetry callback is optional" do
+      ctx =
+        %{
+          table: "t",
+          log_prefix: "[test]",
+          durable: fn _ -> :ok end,
+          discard: fn _ -> :ok end,
+          insert: fn _, _ -> {:ok, 1} end,
+          now_ms: 0
+        }
+
+      assert RecordingRetry.handle_failed_batch(:poison, %RuntimeError{message: "?"}, [], ctx) ==
+               0
     end
   end
 
@@ -238,6 +337,21 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
   end
 
   ## ── helpers ─────────────────────────────────────────────────────────────
+
+  # A RecordingRetry ctx that reports every callback back to the test process.
+  defp ctx(opts) do
+    test = self()
+
+    %{
+      table: "t",
+      log_prefix: "[test]",
+      durable: fn id -> send(test, {:durable, id}) end,
+      discard: fn id -> send(test, {:discard, id}) end,
+      telemetry: fn event -> send(test, {:telemetry, event}) end,
+      insert: Keyword.fetch!(opts, :insert),
+      now_ms: Keyword.fetch!(opts, :now_ms)
+    }
+  end
 
   defp insert_session!(tenant_id) do
     id = Uniq.UUID.uuid7()

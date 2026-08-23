@@ -460,20 +460,37 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
     end
   end
 
-  describe "record_inbound_close/3 racing its own insert" do
+  describe "writes to one connection row are ordered behind its insert" do
     # Open and close are independent spawned writers. A connection refused
     # right after its row is materialised (SSRF-refused passthrough CONNECT
-    # on the TLS leg, immediate econnrefused) can have its close run before
-    # the insert commits; the close must not be silently lost.
-    test "a close issued before the row exists still lands once it does", %{tenant: tenant} do
+    # on the TLS leg, immediate econnrefused) used to have its close run
+    # before the insert committed, update nothing, and be silently lost —
+    # the row stayed "open" forever. Every later writer for a row now waits
+    # for that row's insert writer to finish.
+    test "a close waits for the row's insert writer instead of racing it", %{tenant: tenant} do
       id = Uniq.UUID.uuid7()
+      test_pid = self()
 
-      # Close FIRST: the row does not exist yet, so the UPDATE matches
-      # nothing and the writer must retry rather than give up.
+      # Stand in for the insert writer: registered for `id` and still
+      # running, exactly as `record_inbound_open/1` leaves it.
+      insert_writer =
+        spawn(fn ->
+          send(test_pid, :registered)
+
+          receive do
+            :finish -> :ok
+          end
+        end)
+
+      :ets.insert(:connection_recorder_open_writers, {id, insert_writer})
+      assert_receive :registered, 1_000
+
       ConnectionRecorder.record_inbound_close(id, :ssrf_blocked, %{tenant_id: tenant.id})
 
-      # Let the first attempt run (and miss) before the row appears.
-      Process.sleep(20)
+      # While the insert writer lives, the close must not have run. (If it
+      # had, it would have matched no row and been dropped.)
+      Process.sleep(50)
+      refute get_inbound(id)
 
       now = DateTime.utc_now()
 
@@ -493,6 +510,8 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
         }
       ])
 
+      send(insert_writer, :finish)
+
       assert_eventually(
         fn ->
           conn = get_inbound(id)
@@ -501,6 +520,40 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
         end,
         timeout: 3_000
       )
+    end
+
+    test "record_inbound_open registers its insert writer before returning", %{tenant: tenant} do
+      id =
+        ConnectionRecorder.record_inbound_open(%{
+          connection_id: "ordering-1",
+          connection_type: :http,
+          client_ip: "10.0.0.12",
+          client_port: 5002,
+          target_host: "ordering.example",
+          target_port: 80,
+          tenant_id: tenant.id
+        })
+
+      # Either still registered (insert in flight) or already deregistered
+      # (insert finished) — never "never registered", which is what would
+      # let a follow-up writer overtake it.
+      assert :ets.lookup(:connection_recorder_open_writers, id) == [] or
+               match?([{^id, _pid}], :ets.lookup(:connection_recorder_open_writers, id))
+
+      assert_eventually(fn -> assert get_inbound(id) end)
+      assert :ets.lookup(:connection_recorder_open_writers, id) == []
+    end
+
+    test "a close for a row that never existed is dropped, not retried forever" do
+      id = Uniq.UUID.uuid7()
+
+      # No insert writer was ever registered, so the close runs immediately
+      # and finds nothing (a permanently rejected insert, or a partition
+      # dropped under a long-lived connection). It must simply stop.
+      assert :ok = ConnectionRecorder.record_inbound_close(id, :normal, %{})
+
+      Process.sleep(100)
+      refute get_inbound(id)
     end
   end
 

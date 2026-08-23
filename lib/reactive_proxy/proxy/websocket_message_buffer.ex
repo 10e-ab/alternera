@@ -294,81 +294,32 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBuffer do
 
         {batch_size, %{state | flushes: state.flushes + 1}}
 
-      {:error, :retriable, e} ->
-        case overdue_ids(batch) do
-          [] ->
-            Logger.warning(
-              "[WebSocketMessageBuffer] Bulk insert of #{batch_size} records hit a transient " <>
-                "error, keeping for retry: #{Exception.message(e)}"
-            )
-
-            emit_error_telemetry(:bulk_insert_retrying)
-            {0, state}
-
-          overdue ->
-            # Bounded retry (RecordingRetry moduledoc): rows past the retry
-            # window go through salvage, and the ones that STILL fail are
-            # quarantined instead of pinning this batch forever.
-            Logger.error(
-              "[WebSocketMessageBuffer] Bulk insert of #{batch_size} records failed again with a " <>
-                "transient error and #{length(overdue)} of them have been retrying for " <>
-                "longer than #{RecordingRetry.max_age_ms()}ms — salvaging row-by-row; rows " <>
-                "that still fail are QUARANTINED: #{Exception.message(e)}"
-            )
-
-            emit_error_telemetry(:bulk_insert_retry_exhausted)
-            overdue = MapSet.new(overdue)
-            salvage_batch(batch, state, exhausted?: &MapSet.member?(overdue, &1))
-        end
-
-      {:error, :poison, e} ->
-        Logger.warning(
-          "[WebSocketMessageBuffer] Bulk insert of #{batch_size} records rejected " <>
-            "(#{Exception.message(e)}) — salvaging row-by-row"
-        )
-
-        emit_error_telemetry(:bulk_insert_rejected)
-        salvage_batch(batch, state, [])
+      {:error, class, e} ->
+        # The retry/salvage/quarantine policy is shared by every recording
+        # buffer — see RecordingRetry.handle_failed_batch/4.
+        {RecordingRetry.handle_failed_batch(class, e, retry_rows(batch), retry_ctx(batch)), state}
     end
   end
 
-  # Row-by-row salvage of one batch: good rows land, poison rows (and, when
-  # `opts[:exhausted?]` says so, rows whose retry budget is spent) are
-  # quarantined. Rows leave the buffer table only through those two paths.
-  defp salvage_batch(batch, state, opts) do
+  # Rows leave the buffer table only when durably inserted or discarded.
+  defp retry_ctx(batch) do
     by_id = Map.new(batch)
-    rows = Enum.map(batch, fn {id, {db_record, _message_attrs, _ts}} -> {id, db_record} end)
 
-    %{durable: durable} =
-      RecordingRetry.salvage_row_by_row(
-        "websocket_messages",
-        rows,
-        "[WebSocketMessageBuffer]",
-        %{
-          durable: fn id ->
-            {_db_record, message_attrs, _ts} = Map.fetch!(by_id, id)
-            :ets.delete(@buffer_table, id)
-            broadcast_message_created(message_attrs)
-          end,
-          quarantine: fn id, _e ->
-            :ets.delete(@buffer_table, id)
-            emit_error_telemetry(:poison_row_quarantined)
-          end,
-          exhausted: fn id, _e ->
-            :ets.delete(@buffer_table, id)
-            emit_error_telemetry(:retry_exhausted_quarantined)
-          end
-        },
-        opts
-      )
-
-    {durable, state}
+    %{
+      table: "websocket_messages",
+      log_prefix: "[WebSocketMessageBuffer]",
+      durable: fn id ->
+        {_db_record, message_attrs, _ts} = Map.fetch!(by_id, id)
+        :ets.delete(@buffer_table, id)
+        broadcast_message_created(message_attrs)
+      end,
+      discard: fn id -> :ets.delete(@buffer_table, id) end,
+      telemetry: &emit_error_telemetry/1
+    }
   end
 
-  defp overdue_ids(batch) do
-    batch
-    |> Enum.map(fn {id, {_db_record, _message_attrs, ts}} -> {id, ts} end)
-    |> RecordingRetry.overdue_ids(RecordingRetry.max_age_ms())
+  defp retry_rows(batch) do
+    Enum.map(batch, fn {id, {db_record, _message_attrs, ts}} -> {id, db_record, ts} end)
   end
 
   # Skip the LIVE-tail broadcast for rows landing long after capture (a backlog

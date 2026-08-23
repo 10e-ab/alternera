@@ -171,7 +171,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
     [head | split_block(tail, chunk_size)]
   end
 
-  defp encode_frame(type, flags, stream_id, payload) do
+  @doc """
+  Encode one HTTP/2 frame header + payload.
+
+  Public because the HEADERS-peek loop in `Http2Handler` answers control
+  frames before any codec exists, and hand-written frame literals there are
+  exactly where a wrong flag bit or length would go unnoticed by the codec
+  tests.
+  """
+  @spec encode_frame(non_neg_integer(), non_neg_integer(), non_neg_integer(), binary()) ::
+          binary()
+  def encode_frame(type, flags, stream_id, payload) do
     <<byte_size(payload)::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
   end
 
