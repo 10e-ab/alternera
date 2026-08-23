@@ -633,6 +633,12 @@ without that a forward `http://` dial takes h2c prior knowledge and 502s
 against an H1-only origin (finding F14). ⚠️ The probe's origin
 (`Conformance.ProbeUpstream`) never answers 4xx/5xx by design — a strict origin
 made 11 cases score as OUR pass. See `docs/CONFORMANCE_TESTING.md`.
+⚠️ The suites FOUND defects and those are being fixed on branch
+`conformance-h2-codec-fixes` (unmerged): the register is
+`docs/CONFORMANCE_FINDINGS.md` (F1/F3/F4/F8–F10/F13/F16–F18 fixed; F2, F5,
+F7, F11, F12, F19–F23 open) and the handoff — state, baselines, decisions
+already made, traps — is `docs/CONFORMANCE_FIXES_HANDOFF.md`. READ THAT
+FIRST before touching H1 request parsing or the H2 codec.
 
 <!-- phoenix:elixir-start -->
 ## phoenix:elixir usage

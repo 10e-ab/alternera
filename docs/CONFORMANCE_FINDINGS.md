@@ -28,6 +28,12 @@ re-running just those.
 Facts marked **(inferred)** are reasoning from the code, not measurements —
 they are the parts to check first, not to trust.
 
+**Continuing this work in a fresh session?** Start with
+[CONFORMANCE_FIXES_HANDOFF.md](CONFORMANCE_FIXES_HANDOFF.md) — branch and
+commit state, current baselines for all four suites, the decisions already
+made (so they are not silently revisited), and the traps. The ranked table
+below is the work queue.
+
 ## How to reproduce any of this
 
 ```bash
