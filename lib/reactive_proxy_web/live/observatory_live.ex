@@ -1985,10 +1985,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           conformance_suites={@conformance_suites}
         />
 
-        <%!-- Performance Trends (collapsible) --%>
+        <%!-- Trends (collapsible) --%>
         <.collapsible_section
           :if={@active_tab != "config"}
-          title="Performance Trends"
+          title="Trends"
           collapsed={@trends_collapsed}
           toggle_event="toggle_trends"
         >
