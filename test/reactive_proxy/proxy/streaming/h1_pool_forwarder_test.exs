@@ -3,6 +3,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
 
   alias ReactiveProxy.Proxy.BodyTee
   alias ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.Proxy.Streaming.Recording
   alias ReactiveProxy.Settings.TenantFlags
@@ -139,6 +140,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       end)
 
     {client_sock, task}
+  end
+
+  # `recv_response/2` stops at the first complete message, which is the WRONG
+  # boundary when an interim `100 Continue` precedes the real response — it
+  # would return the interim alone and hide whatever followed. These tests
+  # want every byte the proxy sent, so read to close.
+  defp recv_all(sock), do: do_recv_all(sock, <<>>)
+
+  defp do_recv_all(sock, acc) do
+    case :gen_tcp.recv(sock, 0, 2_000) do
+      {:ok, bytes} -> do_recv_all(sock, acc <> bytes)
+      {:error, _} -> acc
+    end
   end
 
   defp recv_response(sock, timeout \\ 2_000) do
@@ -481,6 +495,508 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
 
       {:ok, response} = recv_response(client_sock)
       assert String.starts_with?(response, "HTTP/1.1 400")
+
+      Task.await(task, 3_000)
+    end
+
+    test "malformed Transfer-Encoding coding list -> 400 (F2)" do
+      # The old parser took only the LAST comma-separated element and
+      # `String.trim`ed it, so each of these framed the body as chunked here
+      # and was then forwarded VERBATIM — a hop that reads the field the other
+      # way sees an unframed body. haproxy answers 400, nginx 501.
+      values = [
+        # An empty list element is a parse error, not ignorable whitespace.
+        ",chunked",
+        "chunked,",
+        "gzip,,chunked",
+        "gzip, ,chunked",
+        # A coding name is a token, so this is not `chunked` with a stray
+        # suffix — it is not a coding at all.
+        "chunked/1",
+        # `chunked` MUST NOT be applied more than once (RFC 9112 §6.1).
+        "chunked, chunked"
+      ]
+
+      # NOTE: `chunked\v` and `chunked\f` cannot be exercised from here —
+      # `Http1Head.parse_headers/1` runs `String.trim/1` on every value, so
+      # those bytes are gone before any framing decision sees them. The
+      # reverse door refuses them at the field-syntax check (F3); the grammar
+      # itself is pinned in `H1GrammarTest`.
+
+      for value <- values do
+        {client_sock, task} =
+          start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+        :ok =
+          :gen_tcp.send(
+            client_sock,
+            "POST /x HTTP/1.1\r\nHost: 127.0.0.1:9\r\n" <>
+              "Transfer-Encoding: #{value}\r\nConnection: close\r\n\r\n0\r\n\r\nSMUGGLED"
+          )
+
+        {:ok, response} = recv_response(client_sock)
+
+        assert String.starts_with?(response, "HTTP/1.1 400"),
+               "expected Transfer-Encoding #{inspect(value)} to be refused, got: " <>
+                 inspect(binary_part(response, 0, min(40, byte_size(response))))
+
+        Task.await(task, 3_000)
+      end
+    end
+
+    test "duplicate Transfer-Encoding headers -> 400 (F2)" do
+      # RFC 9112 §6.1 lets a recipient join repeated fields into one list, but
+      # we forwarded BOTH copies unchanged and framed by the last one — so a
+      # first-wins hop and we could disagree. All three reference proxies
+      # refuse this.
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "POST /x HTTP/1.1\r\nHost: 127.0.0.1:9\r\n" <>
+            "Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n" <>
+            "Connection: close\r\n\r\n0\r\n\r\nSMUGGLED"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 400")
+
+      Task.await(task, 3_000)
+    end
+
+    test "a legal coding list ending in chunked is still forwarded (F2 guard rail)" do
+      # The stricter list parser must not refuse `gzip, chunked`: the grammar
+      # allows it, the framing is unambiguous (chunked is final), and every
+      # reference proxy forwards it.
+      {upstream_port, _} =
+        start_upstream_server(
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+        )
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "POST /x HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Transfer-Encoding: gzip, chunked\r\nConnection: close\r\n\r\n" <>
+            "5\r\nhello\r\n0\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n")
+
+      Task.await(task, 3_000)
+    end
+  end
+
+  describe "request-head limits (F12)" do
+    # The limits an operator configures (`:max_header_count`,
+    # `:max_header_size_bytes`, the 64 KB head cap) were enforced ONLY where
+    # the head was still incomplete: `HttpProxyServer.peek_request_headers/1`
+    # gives up with `:incomplete` when the head is not all in the first read,
+    # and both read loops checked their byte cap inside the "keep reading"
+    # branch. So a head that ARRIVED — in one packet, or split so the
+    # terminator landed in the second — was never measured at all.
+    test "a header-count bomb is refused with 431, however it arrives" do
+      many = Enum.map_join(1..300, "", fn i -> "X-H-#{i}: value\r\n" end)
+
+      for {label, writer} <- [{"one write", :whole}, {"split write", :split}] do
+        {client_sock, task} =
+          start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+        head = "GET /x HTTP/1.1\r\nHost: 127.0.0.1:9\r\n"
+        tail = many <> "Connection: close\r\n\r\n"
+
+        case writer do
+          :whole ->
+            :ok = :gen_tcp.send(client_sock, head <> tail)
+
+          :split ->
+            # The bypass in one line: write the head in two packets and the
+            # first read returns an incomplete head, which the peek declines
+            # to measure.
+            :ok = :gen_tcp.send(client_sock, head)
+            Process.sleep(50)
+            :ok = :gen_tcp.send(client_sock, tail)
+        end
+
+        {:ok, response} = recv_response(client_sock)
+
+        assert String.starts_with?(response, "HTTP/1.1 431"),
+               "#{label}: expected 431, got: " <>
+                 inspect(binary_part(response, 0, min(40, byte_size(response))))
+
+        Task.await(task, 3_000)
+      end
+    end
+
+    test "an oversized single field is refused with 431" do
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /x HTTP/1.1\r\nHost: 127.0.0.1:9\r\n" <>
+            "X-Big: " <> String.duplicate("v", 9_000) <> "\r\nConnection: close\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 431")
+
+      Task.await(task, 3_000)
+    end
+
+    test "an oversized request LINE is 400, not 431" do
+      # 431 means "Request Header Fields Too Large" and cannot be honest
+      # before any field has been read — the same split the reverse door
+      # makes, and what `MAL-LONG-METHOD` expects.
+      #
+      # A guard rail on the status mapping, not a reproduction: this harness
+      # drives the forwarder directly, so the head always arrives in pieces
+      # and takes the "still reading" branch that was never broken. The
+      # bypass itself (a complete head skipping the cap) was measured against
+      # the running proxy — `MAL-LONG-METHOD` forwarded with a 200 before and
+      # answers 400 after.
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          String.duplicate("A", 100_000) <>
+            " /x HTTP/1.1\r\nHost: 127.0.0.1:9\r\nConnection: close\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 400")
+
+      Task.await(task, 3_000)
+    end
+
+    # Guard rail, expected to pass either way — the limits must not fire on
+    # ordinary traffic.
+    test "an ordinary head with many small headers is still served" do
+      # The count limit is on LINES, and the default is 100 — a normal
+      # request with a few dozen headers must not trip it.
+      {upstream_port, _} =
+        start_upstream_server(
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+        )
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      headers = Enum.map_join(1..40, "", fn i -> "X-H-#{i}: value\r\n" end)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /x HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+            headers <> "Connection: close\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n")
+
+      Task.await(task, 3_000)
+    end
+  end
+
+  describe "request-line syntax at the forward door (F5)" do
+    test "a malformed HTTP-version is 400 and an unsupported major is 505" do
+      # `upstream_request_line/4` re-emits the client's request line VERBATIM
+      # for every non-absolute target, so each of these went to the origin
+      # unchanged. `parse_request_line/1` matches a bare `"HTTP/" <> v`
+      # prefix, which is why `HTTP/1` and `HTTP/ 1.1` reached it intact.
+      for {label, version, status} <- [
+            {"leading zeros", "HTTP/01.01", "400"},
+            {"two-digit minor", "HTTP/1.32", "400"},
+            {"missing minor", "HTTP/1", "400"},
+            {"whitespace in token", "HTTP/ 1.1", "400"},
+            {"unsupported major", "HTTP/9.9", "505"}
+          ] do
+        {client_sock, task} =
+          start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+        :ok =
+          :gen_tcp.send(
+            client_sock,
+            "GET /x #{version}\r\nHost: 127.0.0.1:9\r\nConnection: close\r\n\r\n"
+          )
+
+        {:ok, response} = recv_response(client_sock)
+
+        assert String.starts_with?(response, "HTTP/1.1 " <> status),
+               "#{label}: expected #{status}, got: " <>
+                 inspect(binary_part(response, 0, min(40, byte_size(response))))
+
+        Task.await(task, 3_000)
+      end
+    end
+
+    test "a non-ASCII request target is 400, and asterisk-form needs OPTIONS" do
+      for {label, line} <- [
+            {"raw UTF-8 target", "GET /caf\xC3\xA9 HTTP/1.1"},
+            {"overlong UTF-8 target", "GET /\xC0\xAF HTTP/1.1"},
+            {"asterisk with GET", "GET * HTTP/1.1"}
+          ] do
+        {client_sock, task} =
+          start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+        :ok =
+          :gen_tcp.send(
+            client_sock,
+            line <> "\r\nHost: 127.0.0.1:9\r\nConnection: close\r\n\r\n"
+          )
+
+        {:ok, response} = recv_response(client_sock)
+
+        assert String.starts_with?(response, "HTTP/1.1 400"),
+               "#{label}: expected 400, got: " <>
+                 inspect(binary_part(response, 0, min(40, byte_size(response))))
+
+        Task.await(task, 3_000)
+      end
+    end
+
+    test "ordinary request lines are untouched" do
+      # Including `OPTIONS *`, absolute-form (the proxy form this door exists
+      # for), a percent-encoded target, and the 1.x minors we do not
+      # implement but must still serve.
+      {upstream_port, _} =
+        start_upstream_server(
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+        )
+
+      lines = [
+        "GET /a%C0%AFb?q=1 HTTP/1.1",
+        "OPTIONS * HTTP/1.1",
+        "GET http://127.0.0.1:#{upstream_port}/abs HTTP/1.1",
+        "GET /x HTTP/1.0",
+        "GET /x HTTP/1.9"
+      ]
+
+      for line <- lines do
+        {client_sock, task} =
+          start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+        :ok =
+          :gen_tcp.send(
+            client_sock,
+            line <>
+              "\r\nHost: 127.0.0.1:#{upstream_port}\r\nConnection: close\r\n\r\n"
+          )
+
+        {:ok, response} = recv_response(client_sock)
+
+        assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n"),
+               "#{line}: expected 200, got: " <>
+                 inspect(binary_part(response, 0, min(40, byte_size(response))))
+
+        Task.await(task, 3_000)
+      end
+    end
+  end
+
+  describe "Host-field syntax at the forward door (F9)" do
+    test "a Host we would have to guess at is 400" do
+      # We route on this field AND forward it verbatim, so every hop
+      # downstream gets to disagree about which half is the authority.
+      # `host_from_value/2` splits at the first `:`, which already discarded
+      # the `/path` before anything looked at it — the RAW value is the only
+      # place the problem is still visible.
+      for {label, host} <- [
+            {"path in Host", "127.0.0.1:9/path"},
+            {"userinfo in Host", "user@127.0.0.1:9"},
+            {"comma-list Host", "127.0.0.1:9, evil.example"},
+            {"space in Host", "127.0.0.1 :9"},
+            {"query in Host", "127.0.0.1:9?x=1"},
+            {"empty Host", ""}
+          ] do
+        {client_sock, task} =
+          start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+        :ok =
+          :gen_tcp.send(
+            client_sock,
+            "GET /x HTTP/1.1\r\nHost: #{host}\r\nConnection: close\r\n\r\n"
+          )
+
+        {:ok, response} = recv_response(client_sock)
+
+        assert String.starts_with?(response, "HTTP/1.1 400"),
+               "#{label}: expected 400, got: " <>
+                 inspect(binary_part(response, 0, min(40, byte_size(response))))
+
+        Task.await(task, 3_000)
+      end
+    end
+
+    test "an ordinary Host, including a bracketed IPv6 literal, still routes" do
+      {upstream_port, _} =
+        start_upstream_server(
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+        )
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /x HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\nConnection: close\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n")
+
+      Task.await(task, 3_000)
+
+      # The bracket form carries none of the refused bytes — pinned at the
+      # grammar so a future tightening cannot quietly break IPv6.
+      assert H1Grammar.valid_host_field?("[::1]:8080")
+      assert H1Grammar.valid_host_field?("[2001:db8::1]")
+    end
+  end
+
+  describe "field lines we cannot faithfully represent (F7)" do
+    test "are refused with 400 instead of forwarded verbatim" do
+      # Every one of these used to be FORWARDED by the forward door: the
+      # parsed view dropped or mangled the line and the pool path sent the
+      # original `headers_block` bytes upstream anyway. We recorded one
+      # request and sent a different one.
+      malformed = [
+        # No colon: dropped from the parsed view, present on the wire.
+        {"colon-less line", "Te\nst: test"},
+        # RFC 9112 §5.1: the trimmed name reads as `content-length` here and
+        # as a junk line at a strict hop — we then wait for a body nobody is
+        # sending. The RAW name is the only place the space still exists.
+        {"space before colon", "Content-Length : 34"},
+        {"tab before colon", "Content-Length\t: 34"},
+        # Not a token, and not valid UTF-8 either — the exchange used to be
+        # quarantined as a poison row and never recorded at all.
+        {"high byte in name", "Header\x85: v"},
+        {"empty field name", ": empty-name"},
+        # NUL: same recording loss. CR: response splitting.
+        {"NUL in value", "X-Test: val\0ue"},
+        {"bare CR in value", "X-Test: val\rue"}
+      ]
+
+      for {label, line} <- malformed do
+        {client_sock, task} =
+          start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+        :ok =
+          :gen_tcp.send(
+            client_sock,
+            "GET /x HTTP/1.1\r\nHost: 127.0.0.1:9\r\n" <>
+              line <> "\r\nConnection: close\r\n\r\n"
+          )
+
+        {:ok, response} = recv_response(client_sock)
+
+        assert String.starts_with?(response, "HTTP/1.1 400"),
+               "#{label}: expected 400, got: " <>
+                 inspect(binary_part(response, 0, min(40, byte_size(response))))
+
+        Task.await(task, 3_000)
+      end
+    end
+
+    test "and everything RFC 9110 §5.5 actually allows still goes through" do
+      # The guard must not overreach. This is the half of the F3 scope
+      # decision that still stands: anything we CAN represent, we forward.
+      legal = [
+        {"HTAB in value", "X-Test: a\tb"},
+        {"obs-text in value", "X-Test: caf\xC3\xA9"},
+        {"tchar-heavy name", "X-A!\#$%&'*+-.^_`|~9: v"},
+        {"empty value", "X-Empty:"},
+        {"colon inside the value", "X-Time: 12:30:00"}
+      ]
+
+      for {label, line} <- legal do
+        {upstream_port, _} =
+          start_upstream_server(
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+          )
+
+        {client_sock, task} =
+          start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+        :ok =
+          :gen_tcp.send(
+            client_sock,
+            "GET /x HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+              line <> "\r\nConnection: close\r\n\r\n"
+          )
+
+        {:ok, response} = recv_response(client_sock)
+
+        assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n"),
+               "#{label}: expected 200, got: " <>
+                 inspect(binary_part(response, 0, min(40, byte_size(response))))
+
+        Task.await(task, 3_000)
+      end
+    end
+  end
+
+  describe "Expect: 100-continue" do
+    test "an HTTP/1.0 client never gets the interim response (F11)" do
+      # RFC 9110 §10.1.1: a server MUST ignore a 100-continue expectation in an
+      # HTTP/1.0 request. HTTP/1.0 has no interim responses, so a 1.0 client
+      # that does not know `100 Continue` reads it AS the response and is left
+      # with the real one still on the wire — a desynchronised response stream.
+      {upstream_port, _} =
+        start_upstream_server(
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+        )
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "POST /x HTTP/1.0\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Expect: 100-continue\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"
+        )
+
+      response = recv_all(client_sock)
+
+      refute String.contains?(response, "100 Continue"),
+             "an HTTP/1.0 client must never see an interim response, got: #{inspect(response)}"
+
+      assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n")
+
+      Task.await(task, 3_000)
+    end
+
+    test "an HTTP/1.1 client still gets the interim response" do
+      {upstream_port, _} =
+        start_upstream_server(
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+        )
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "POST /x HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Expect: 100-continue\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"
+        )
+
+      response = recv_all(client_sock)
+
+      assert String.starts_with?(response, "HTTP/1.1 100 Continue\r\n\r\n")
+      assert String.contains?(response, "HTTP/1.1 200 OK\r\n")
 
       Task.await(task, 3_000)
     end

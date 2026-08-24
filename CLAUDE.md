@@ -635,10 +635,25 @@ against an H1-only origin (finding F14). ⚠️ The probe's origin
 made 11 cases score as OUR pass. See `docs/CONFORMANCE_TESTING.md`.
 ⚠️ The suites FOUND defects and those are being fixed on branch
 `conformance-h2-codec-fixes` (unmerged): the register is
-`docs/CONFORMANCE_FINDINGS.md` (F1/F3/F4/F8–F10/F13/F16–F18 fixed; F2, F5,
-F7, F11, F12, F19–F23 open) and the handoff — state, baselines, decisions
-already made, traps — is `docs/CONFORMANCE_FIXES_HANDOFF.md`. READ THAT
-FIRST before touching H1 request parsing or the H2 codec.
+`docs/CONFORMANCE_FINDINGS.md` (F1–F5/F7–F13/F16–F18 fixed; F19–F23 open) —
+READ IT before touching H1 request parsing or the H2 codec.
+**Every addressable HTTP/1.1 finding is closed at BOTH front doors**:
+`http11probe-reverse` 156/3/54, `http11probe-forward` 155/4/54,
+`http-garden-reverse` 51/2, `http-garden-forward` 51/2 — every remaining red
+is deliberate (N1, N6, the two chunk-ext cases, `SMUG-CHUNK-LF-TRAILER`) or
+not a bug (N4 CONNECT). What is left is the H2 codec group (F19–F23, 36
+h2spec cases).
+**The H1 request-head grammar lives in three shared modules and BOTH doors
+run all of it** — `Streaming.H1Grammar` (token/OWS/transfer-coding/version/
+Host predicates), `Streaming.Http1Head` (field-line validity + the head-size
+limits) and `H1PoolForwarder.parse_request_head/2`, which is the assembly
+point both doors funnel through. Add a new rule THERE, not in one door.
+`ReverseProxy.Ingress` keeps its own copy of the same checks only because it
+refuses before dispatch. The F3 "forward door stays lenient" decision was
+narrowed on 2026-08-23 to a principle: **refuse what we cannot faithfully
+represent** (a line we drop but forward, a byte we cannot record, a field two
+hops read differently); everything else the client sends still goes through
+untouched. See F7 for what that keeps and what it gives up.
 
 <!-- phoenix:elixir-start -->
 ## phoenix:elixir usage

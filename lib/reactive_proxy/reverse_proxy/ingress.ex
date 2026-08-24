@@ -45,6 +45,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.Streaming.Forwarder
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
   alias ReactiveProxy.Proxy.Streaming.Http1RequestParser
   alias ReactiveProxy.Proxy.Streaming.PathSelector
   alias ReactiveProxy.ReverseProxy.SiteCache
@@ -205,7 +206,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
     end
   end
 
-  # F3/F4: request-line and field syntax, refused at the reverse door.
+  # F3/F4/F5: request-line and field syntax, refused at the reverse door.
   #
   # **Why here and not in the forwarder.** The H1 path forwards the client's
   # header bytes to the upstream VERBATIM, so anything we accept we also hand
@@ -231,10 +232,63 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
         {:refuse, 400, :invalid_field,
          "invalid header field #{inspect(bad_field)} (client=#{client_ip}) — RFC 9110 §5"}
 
+      refusal = invalid_version(parsed, client_ip) ->
+        refusal
+
+      asterisk_form_misuse?(parsed) ->
+        {:refuse, 400,
+         "asterisk-form request target with method #{inspect(parsed.method)} " <>
+           "(client=#{client_ip}) — RFC 9112 §3.2.4 admits `*` only for OPTIONS"}
+
       true ->
         :ok
     end
   end
+
+  # F5. RFC 9112 §2.3: `HTTP-version = "HTTP/" DIGIT "." DIGIT` — ONE digit
+  # each. `HTTP/01.01` and `HTTP/1.32` are not versions, and we forwarded both
+  # onward unchanged, which made us the only proxy in the differential run
+  # emitting a version nobody implements (haproxy and pound answer 400; nginx
+  # accepts but rewrites to `HTTP/1.1`).
+  #
+  # This has to read the RAW token: `:erlang.decode_packet` hands back
+  # `HTTP/01.01` and `HTTP/1.1` as the same `{1, 1}` tuple, so the parsed view
+  # cannot tell them apart. `nil` means the line had no version component at
+  # all (an HTTP/0.9-shaped `GET /`), which never completes a head here.
+  #
+  # A well-formed version whose MAJOR is not 1 gets `505`, which is what it
+  # means — we speak HTTP/1.x on this listener and cannot process the message
+  # — rather than `400`, which would claim the client's syntax was broken.
+  defp invalid_version(parsed, client_ip) do
+    case H1Grammar.version_token(parsed.raw_request_line) do
+      nil ->
+        nil
+
+      <<"HTTP/", major, ?., minor>> when major in ?0..?9 and minor in ?0..?9 ->
+        if major == ?1 do
+          nil
+        else
+          {:refuse, 505,
+           "unsupported HTTP major version #{<<major>>} (client=#{client_ip}) — RFC 9112 §2.3"}
+        end
+
+      token ->
+        {:refuse, 400,
+         "malformed HTTP-version #{inspect(token)} (client=#{client_ip}) — " <>
+           "RFC 9112 §2.3 is one digit either side of the dot"}
+    end
+  end
+
+  # RFC 9112 §3.2.4: asterisk-form is a request for the server itself, and the
+  # only method it is defined for is OPTIONS. `GET *` is a target we route on
+  # and the next hop reads as a path — refuse it rather than pass the
+  # disagreement along.
+  defp asterisk_form_misuse?(%{path: "*", method: method}), do: not options_method?(method)
+  defp asterisk_form_misuse?(_), do: false
+
+  defp options_method?(:OPTIONS), do: true
+  defp options_method?("OPTIONS"), do: true
+  defp options_method?(_), do: false
 
   # RFC 9112 §3.1: the request-target is US-ASCII. Anything outside visible
   # ASCII — a raw UTF-8 byte, a control character, a space — makes the target
@@ -258,23 +312,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
   # fold with SP; forwarding it unchanged — what we did — is the one option
   # not on the list.
   defp invalid_field?({name, value}) do
-    not token?(name) or control_char_in_value?(value)
-  end
-
-  @tchar ~c"!#$%&'*+-.^_`|~"
-
-  defp token?(<<>>), do: false
-  defp token?(name) when is_binary(name), do: all_tchar?(name)
-  defp token?(_), do: false
-
-  defp all_tchar?(<<>>), do: true
-
-  defp all_tchar?(<<c, rest::binary>>)
-       when c in ?0..?9 or c in ?a..?z or c in ?A..?Z,
-       do: all_tchar?(rest)
-
-  defp all_tchar?(<<c, rest::binary>>) do
-    if c in @tchar, do: all_tchar?(rest), else: false
+    not H1Grammar.token?(name) or control_char_in_value?(value)
   end
 
   # HTAB (0x09) is legal inside a field value; every other C0 control, and
@@ -333,18 +371,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
   #
   # `:` (the port separator) and `[`/`]` (IPv6 literals) must stay legal —
   # this runs on the raw field value, before `strip_port/1`.
-  @invalid_host_chars [?@, ?/, ?\\, ??, ?#, ?,, ?\s, ?\t]
-
-  defp valid_host_field?(host) when is_binary(host) and byte_size(host) > 0 do
-    not String.contains?(host, Enum.map(@invalid_host_chars, &<<&1>>)) and
-      not control_char?(host)
-  end
-
-  defp valid_host_field?(_), do: false
-
-  defp control_char?(<<>>), do: false
-  defp control_char?(<<c, _rest::binary>>) when c < 0x20 or c == 0x7F, do: true
-  defp control_char?(<<_c, rest::binary>>), do: control_char?(rest)
+  defdelegate valid_host_field?(host), to: H1Grammar
 
   # Absolute-form request lines are routed by THEIR authority: forwarded
   # only when it names the already-matched site, else 421 — the reverse
@@ -525,20 +552,20 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
         case Http1RequestParser.feed(parser, data) do
           {:complete, parsed, _rest} ->
-            {:ok, parsed, buffer}
+            # F12. The cap below used to be checked ONLY on the `:incomplete`
+            # branch, so it measured a head that was still arriving and never
+            # one that had arrived — a head that completed inside a single
+            # `recv` skipped it entirely. Same defect on the forward door,
+            # same fix: measure the assembled head.
+            if byte_size(buffer) > @max_head_bytes do
+              {:error, head_too_large_reason(buffer)}
+            else
+              {:ok, parsed, buffer}
+            end
 
           {:incomplete, parser} ->
             if byte_size(buffer) > @max_head_bytes do
-              # `431 Request Header Fields Too Large` is the right answer when
-              # the HEADER FIELDS are what blew the cap. If we are still
-              # reading the request line — no CRLF anywhere in the buffer —
-              # there are no header fields yet and the method/target is simply
-              # malformed, which RFC 9112 §3 answers with `400`.
-              if String.contains?(buffer, "\r\n") do
-                {:error, :head_too_large}
-              else
-                {:error, {:malformed, :request_line_too_large}}
-              end
+              {:error, head_too_large_reason(buffer)}
             else
               do_read_head(socket, transport, parser, buffer, deadline)
             end
@@ -549,6 +576,18 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  # `431 Request Header Fields Too Large` is the right answer when the HEADER
+  # FIELDS are what blew the cap. If the request line never finished — no CRLF
+  # anywhere in the buffer — there are no header fields yet and the
+  # method/target is simply malformed, which RFC 9112 §3 answers with `400`.
+  defp head_too_large_reason(buffer) do
+    if String.contains?(buffer, "\r\n") do
+      :head_too_large
+    else
+      {:malformed, :request_line_too_large}
     end
   end
 
@@ -662,9 +701,11 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
   defp reason_phrase(400), do: "Bad Request"
   defp reason_phrase(405), do: "Method Not Allowed"
+  defp reason_phrase(408), do: "Request Timeout"
   defp reason_phrase(421), do: "Misdirected Request"
   defp reason_phrase(431), do: "Request Header Fields Too Large"
   defp reason_phrase(500), do: "Internal Server Error"
   defp reason_phrase(503), do: "Service Unavailable"
+  defp reason_phrase(505), do: "HTTP Version Not Supported"
   defp reason_phrase(_), do: "Error"
 end

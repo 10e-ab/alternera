@@ -79,10 +79,9 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
         # A multi-Host request that survived a hop folding the duplicates into
         # one value. Different hops disagree about which half wins.
         {"comma-list Host", "GET / HTTP/1.1\r\nHost: #{ctx.host}, evil.example\r\n\r\n"},
-        # The head never parses into a usable Host: the bare CR swallows the
-        # Host line, and the HTTP/2 preface has no headers at all.
-        {"bare-CR line ending", "GET / HTTP/1.1\rHost: #{ctx.host}\r\n\r\n"},
-        {"HTTP/2 preface", "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"}
+        # The head never parses into a usable Host — the bare CR swallows the
+        # Host line.
+        {"bare-CR line ending", "GET / HTTP/1.1\rHost: #{ctx.host}\r\n\r\n"}
       ]
 
       for {label, raw} <- malformed do
@@ -92,6 +91,14 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
         assert response.status == 400,
                "#{label}: expected 400, got #{response.status}"
       end
+
+      # The HTTP/2 connection preface is the one member of this family that is
+      # NOT a malformed head: `PRI * HTTP/2.0` is a well-formed request line
+      # naming a version this listener does not speak, which is what 505 means
+      # (RFC 9113 §3.2). It moved here from the 400 list when the F5 version
+      # guard landed, and the normative suite accepts either.
+      assert {:ok, %{status: 505}} =
+               raw_h1_request(ctx.http_port, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
 
       assert upstream_connection_count(ctx.upstream) == 0
     end
@@ -152,6 +159,64 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
 
         assert response.status == 200, "#{label}: expected 200, got #{response.status}"
       end
+    end
+
+    # F5. All three were FORWARDED with a 200 before, which made us the only
+    # proxy in the differential run emitting a version nobody implements.
+    test "a malformed HTTP-version is 400 and an unsupported major is 505", ctx do
+      # RFC 9112 §2.3: `HTTP-version = "HTTP/" DIGIT "." DIGIT`. One digit
+      # either side — `:erlang.decode_packet` hands `HTTP/01.01` and
+      # `HTTP/1.1` back as the same `{1, 1}` tuple, so the check has to read
+      # the RAW request line or it cannot see the difference at all.
+      for {label, version} <- [
+            {"leading zeros", "HTTP/01.01"},
+            {"two-digit minor", "HTTP/1.32"},
+            {"two-digit major", "HTTP/11.1"}
+          ] do
+        assert {:ok, response} =
+                 raw_h1_request(ctx.http_port, "GET / #{version}\r\nHost: #{ctx.host}\r\n\r\n")
+
+        assert response.status == 400, "#{label}: expected 400, got #{response.status}"
+      end
+
+      # A well-formed version we cannot speak is 505 — "your syntax is broken"
+      # would be a lie, and the client can act on the difference.
+      assert {:ok, response} =
+               raw_h1_request(ctx.http_port, "GET / HTTP/9.9\r\nHost: #{ctx.host}\r\n\r\n")
+
+      assert response.status == 505
+
+      assert upstream_connection_count(ctx.upstream) == 0
+    end
+
+    test "HTTP/1.x minor versions we do not implement are still served", ctx do
+      # RFC 9112 §2.3: a recipient MAY process a higher 1.x minor as 1.1. The
+      # version guard must not overreach into refusing them.
+      for version <- ["HTTP/1.0", "HTTP/1.1", "HTTP/1.2", "HTTP/1.9"] do
+        assert {:ok, response} =
+                 raw_h1_request(ctx.http_port, "GET / #{version}\r\nHost: #{ctx.host}\r\n\r\n")
+
+        assert response.status == 200, "#{version}: expected 200, got #{response.status}"
+      end
+    end
+
+    test "asterisk-form is 400 for every method except OPTIONS", ctx do
+      # RFC 9112 §3.2.4: `*` is a request for the server itself, and OPTIONS
+      # is the only method it is defined for. `GET *` is a target we route on
+      # and the next hop reads as a path.
+      assert {:ok, response} =
+               raw_h1_request(ctx.http_port, "GET * HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n")
+
+      assert response.status == 400
+      assert upstream_connection_count(ctx.upstream) == 0
+
+      assert {:ok, response} =
+               raw_h1_request(
+                 ctx.http_port,
+                 "OPTIONS * HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"
+               )
+
+      assert response.status == 200
     end
 
     test "an oversized request LINE is 400; oversized header fields stay 431", ctx do

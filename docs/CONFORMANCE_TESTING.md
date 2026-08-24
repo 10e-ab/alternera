@@ -1018,12 +1018,16 @@ Other effects worth knowing before running one:
 - No `certificate_errors` rows: those are written only for a
   presented-but-unmatched client certificate, and testssl presents none.
 
-## http11probe-reverse baseline (2026-08-23, after F1/F3/F4/F9/F10)
+## http11probe-reverse baseline (2026-08-23, after F1–F5/F9/F10/F11)
 
-**213 cases, 152 passed, 7 failed, 54 skipped, ~80 s.**
+**213 cases, 156 passed, 3 failed, 54 skipped, ~75 s.**
 
-`malformed-input` is **clean** (25/25 scored), and only 7 of 159 scored cases
-remain — three of them deliberate.
+`compliance`, `malformed-input`, `normalization` and `web-sockets` are all
+**clean**. The only three failures left in 159 scored cases are the three
+deliberate ones — `SMUG-CHUNK-BARE-SEMICOLON` and
+`SMUG-CHUNK-EXT-INVALID-TOKEN` (the chunk-extension grammar is not parsed in
+full, see F1) and `SMUG-CHUNK-LF-TRAILER` (`0\r\n\n` hangs rather than
+deciding; RFC-May either way). **Nothing addressable is red.**
 
 The suite's own headline counts the tool's `Warn` verdicts as passes, and so
 does this report. The published grid does **not**: its `passed` column is
@@ -1031,7 +1035,7 @@ strict passes only.
 
 | category | total | passed | failed | unscored |
 |---|---|---|---|---|
-| compliance | 69 | 54 | 4 | 11 |
+| compliance | 69 | 58 | 0 | 11 |
 | smuggling | 87 | 64 | 3 | 20 |
 | malformed-input | 26 | 25 | 0 | 1 |
 | normalization | 5 | 4 | 0 | 1 |
@@ -1039,8 +1043,23 @@ strict passes only.
 | cookies | 12 | — | — | 12 |
 | capabilities | 9 | — | — | 9 |
 
-**Moved 121 → 137 → 145 → 152 on 2026-08-23**, in three steps, all with zero
-new failures.
+**Moved 121 → 137 → 145 → 152 → 156 on 2026-08-23**, in four steps, all with
+zero new failures.
+
+Step four (run `c1fbecef`, **4 fixed**) is
+[F5](CONFORMANCE_FINDINGS.md#f5) and [F11](CONFORMANCE_FINDINGS.md#f11):
+request-line syntax refused at the reverse door, and no interim `100 Continue`
+to an HTTP/1.0 client.
+
+```
+compliance/COMP-ASTERISK-WITH-GET       compliance/COMP-VERSION-LEADING-ZEROS
+compliance/RFC9112-2.3-INVALID-VERSION  compliance/COMP-NO-1XX-HTTP10
+```
+
+One case MOVED without changing verdict: `MAL-H2-PREFACE` (`PRI * HTTP/2.0`)
+answered `400` before and answers `505` now. The corpus accepts either, and
+505 is the truer one — the preface is a well-formed request line naming a
+version this listener does not speak.
 
 Step three (run `c12f30af`, **7 fixed**) is
 [F3](CONFORMANCE_FINDINGS.md#f3)/[F4](CONFORMANCE_FINDINGS.md#f4): field-name
@@ -1080,20 +1099,18 @@ smuggling/SMUG-CHUNK-SIZE-TRAILING-OWS  smuggling/SMUG-CHUNK-SPILL
 smuggling/SMUG-CHUNK-UNDERSCORE
 ```
 
-The smuggling category is the one that matters and it went 48 → 62 passing,
-5 failing. Two of those five (`SMUG-CHUNK-BARE-SEMICOLON`,
-`SMUG-CHUNK-EXT-INVALID-TOKEN`) are red **on purpose** — see F1 on why the
-chunk-extension grammar is not parsed in full.
+The smuggling category is the one that matters and it went 48 → 64 passing,
+3 failing — all three deliberate (above).
 
-Who answered: **89 forwarded** (the origin), **111 refused** (us), **4
+Who answered: **87 forwarded** (the origin), **114 refused** (us), **3
 mixed**, **9 silent**. Nine cases hang to the probe's per-case timeout. The
-split started at 108 forwarded / 91 refused, so **19 cases moved from "we
+split started at 108 forwarded / 91 refused, so **21 cases moved from "we
 passed it on" to "we refused it"** — that migration, not the pass count, is
 what these fixes were actually for.
 
 ### Where that puts us, honestly
 
-At **132** strict passes (152 − 20 warnings; it was 101 at the start of the
+At **136** strict passes (156 − 20 warnings; it was 101 at the start of the
 day) we are past Nginx (118), Envoy (119) and HAProxy (121), and well clear
 of Caddy (90), Traefik (87) and Pingora (67). Two caveats keep that honest: the exact
 rank is not restated because this run has `observations.grid = null` (the
@@ -1212,19 +1229,42 @@ The same applies if the origin dies mid-run — every later case becomes a
 `502` the proxy produced, which reads like a wall of findings and is not
 one.
 
-## http11probe-forward baseline (2026-08-23)
+## http11probe-forward baseline (2026-08-23, after F1–F5/F7/F9–F12)
 
-**213 cases, 116 passed, 43 failed, 54 skipped, ~90 s.** 95 strict passes
-(116 − 21 warnings). **19 cases behave differently at the two front
-doors**, which is the reason the suite exists.
+**213 cases, 155 passed, 4 failed, 54 skipped, ~75 s** (run `13fa89a5`). 134
+strict passes. It was 116/43/54 at the start of the day — **39 cases fixed,
+zero new failures**, in three steps.
 
-Who answered: **119 forwarded**, **80 refused**, **4 mixed**, **10
-silent** — the same shape as a reverse run, which is what makes the two
-comparable.
+Who answered: **85 forwarded**, **116 refused**, **3 mixed**, **9 silent**
+(it started at 119 forwarded / 80 refused).
 
-The forward door is **more lenient about header grammar** and **stricter
-about the request line**, and the 19 differences split along exactly that
-seam:
+**The two front doors now agree.** Three of the four remaining failures are
+the same deliberate three the reverse door has (`SMUG-CHUNK-BARE-SEMICOLON`,
+`SMUG-CHUNK-EXT-INVALID-TOKEN`, `SMUG-CHUNK-LF-TRAILER`). The fourth is
+`COMP-METHOD-CONNECT` — [N4](CONFORMANCE_FINDINGS.md#n4), a forward proxy
+answering `200 Connection established` to CONNECT is doing its job, and the
+reverse listener's `405` for the same bytes is equally correct. That is the
+one difference between the doors that is supposed to exist.
+
+Getting there took three steps, all measured on this suite:
+
+  * **130/29** — [F7](CONFORMANCE_FINDINGS.md#f7) field-line syntax and
+    [F12](CONFORMANCE_FINDINGS.md#f12) head limits (+15).
+  * **152/7** — [F5](CONFORMANCE_FINDINGS.md#f5) request-line version and
+    target syntax (+9).
+  * **155/4** — [F9](CONFORMANCE_FINDINGS.md#f9) Host-field syntax (+3).
+
+Earlier in the day this suite was where the [F3](CONFORMANCE_FINDINGS.md#f3)
+scope decision showed its cost: 26 of 29 failures carried
+`differs-from-reverse`, and the set GREW every time the reverse door got
+stricter (`MAL-LONG-METHOD` and `MAL-MANY-HEADERS` were reported as NEW
+failures without anyone touching this door). That widening is what made the
+decision worth revisiting; F7 records how far it was narrowed and what
+deliberately stayed lenient.
+
+The section below is the ORIGINAL 116/43 measurement, kept because the
+"lenient about header grammar, strict about the request line" split it
+describes is what the fixes above closed:
 
 **Forwarded here, refused at the reverse listener** (9 cases, all red):
 `RFC9112-5-HEADER-NO-COLON`, `RFC9112-5-INVALID-HEADER-NAME`,
@@ -1333,22 +1373,23 @@ findings live that the matrix *cannot* show, because the same quirk
 normalisation that makes the comparison fair also absorbs the difference.
 The `Connection` header below is the worked example.
 
-## http-garden-reverse baseline (2026-08-23, after F1/F3/F4)
+## http-garden-reverse baseline (2026-08-23, after F1–F5)
 
-53 cases, **48 passed / 5 failed / 0 skipped** (run `200eee62`). It was
+53 cases, **51 passed / 2 failed / 0 skipped** (run `8d35c0b7`). It was
 42/11 on 2026-08-22, stable across three full runs with an identical failing
-set. Two steps since, both with zero new failures beyond the one below:
+set. Three steps since, all with zero new failures beyond the one below:
 [F1](CONFORMANCE_FINDINGS.md#f1)'s chunk-size grammar fixed **all five**
 chunk-size cases and turned one new case red on purpose
-([N6](CONFORMANCE_FINDINGS.md#n6)), then
+([N6](CONFORMANCE_FINDINGS.md#n6)),
 [F3](CONFORMANCE_FINDINGS.md#f3)/[F4](CONFORMANCE_FINDINGS.md#f4) fixed
-`trophy/10-cr-in-value` and `ours/obs-fold`.
+`trophy/10-cr-in-value` and `ours/obs-fold`, and
+[F2](CONFORMANCE_FINDINGS.md#f2)/[F5](CONFORMANCE_FINDINGS.md#f5) fixed
+`trophy/09-comma-chunked`, `trophy/25-te-te` and `ours/version-1-32`.
 
-The five that remain are `ours/version-1-32` ([F5](CONFORMANCE_FINDINGS.md#f5)),
-`trophy/09-comma-chunked` and `trophy/25-te-te`
-([F2](CONFORMANCE_FINDINGS.md#f2)), and two that are red on purpose:
-`trophy/16-bare-lf-head` ([N1](CONFORMANCE_FINDINGS.md#n1)) and
-`ours/trailing-space-chunk-size` ([N6](CONFORMANCE_FINDINGS.md#n6)).
+**Both cases that remain are red on purpose** — `trophy/16-bare-lf-head`
+([N1](CONFORMANCE_FINDINGS.md#n1)) and `ours/trailing-space-chunk-size`
+([N6](CONFORMANCE_FINDINGS.md#n6)), each one where we are alone in the
+strictest SAFE option. Nothing addressable is red.
 Garden pinned at `b417e806`; references haproxy, nginx_proxy and pound, all
 built from source on aarch64.
 
@@ -1357,20 +1398,20 @@ window (it reads until a timeout rather than to a content length), paid once
 per proxy per case plus once per canary, so it scales with cases × proxies
 rather than with bytes.
 
-Failures by group: `trophy` 3/24, `ours` 2/14, **`probe` 0/15** — we
+Failures by group: `trophy` 1/24, `ours` 1/14, **`probe` 0/15** — we
 disagree with nobody about an ordinary request, which is the result that
 makes the rest worth reading.
 
-The five chunk-size rows below (`ours/{plus,minus,tab}-chunk-size`,
-`trophy/24-ws-chunk-size`, `trophy/03-cr-in-chunk-ext`) are **fixed** — kept
-in the table because what we USED to do is the clearest statement of what the
-grammar now refuses.
+Every struck-through row below is **fixed** — kept in the table because what
+we USED to do is the clearest statement of what the grammar now refuses. Only
+the two live rows (`trophy/16-bare-lf-head`, `ours/trailing-space-chunk-size`)
+are still red, and both deliberately.
 
 | case | tag | what we do |
 |---|---|---|
 | ~~`trophy/03-cr-in-chunk-ext`~~ **fixed** | `alone-lenient` | forwarded `2\r\r;a` as a chunk-size line, including the smuggled `GET /bad_path/pwned` behind it; all three references 400 |
-| `trophy/25-te-te` | `alone-lenient` | forward two `Transfer-Encoding: chunked` headers unchanged; all three 400 |
-| `trophy/09-comma-chunked` | `alone-lenient` | forward `Transfer-Encoding: ,chunked` and frame the body as chunked; haproxy 400s, nginx 501s (pound also forwards, but emits something different) |
+| ~~`trophy/25-te-te`~~ **fixed** | `alone-lenient` | forwarded two `Transfer-Encoding: chunked` headers unchanged; all three 400 |
+| ~~`trophy/09-comma-chunked`~~ **fixed** | `alone-lenient` | forwarded `Transfer-Encoding: ,chunked` and framed the body as chunked; haproxy 400s, nginx 501s (pound also forwards, but emits something different) |
 | ~~`trophy/10-cr-in-value`~~ **fixed** | `invalid` | forwarded bare CR inside a header value; haproxy and nginx 400, pound 500s |
 | ~~`ours/plus-chunk-size`~~ **fixed** | `unparseable` | accepted and forwarded `+5` as a chunk size |
 | ~~`ours/minus-chunk-size`~~ **fixed** | `unparseable` | accepted and forwarded `-0` |
@@ -1378,14 +1419,17 @@ grammar now refuses.
 | ~~`trophy/24-ws-chunk-size`~~ **fixed** | `unparseable` | accepted and forwarded `           0` |
 | ~~`ours/obs-fold`~~ **fixed** | `unparseable` | forwarded an obs-fold continuation verbatim; haproxy joins it to one value, pound drops it, nginx 400s |
 | `trophy/16-bare-lf-head` | `alone-strict` | 400 a bare-LF request head that all three references accept and normalise |
-| `ours/version-1-32` | `alone` | forward `HTTP/1.32` verbatim; nginx normalises it to `HTTP/1.1`, haproxy and pound 400 |
+| ~~`ours/version-1-32`~~ **fixed** | `alone` | forwarded `HTTP/1.32` verbatim; nginx normalises it to `HTTP/1.1`, haproxy and pound 400 |
 | `ours/trailing-space-chunk-size` | `alone-strict` | **NEW, and deliberate:** we 400 `5 ` where haproxy normalises it away, nginx re-frames to Content-Length and pound forwards it verbatim — three safe behaviours and one unsafe, and ours is the strictest safe one. See [N6](CONFORMANCE_FINDINGS.md#n6) |
 
 ### What the baseline means
 
-> Each of these is written up with its code location, a suggested fix and
-> the cases that verify it in
-> **[CONFORMANCE_FINDINGS.md](CONFORMANCE_FINDINGS.md)**. None is fixed.
+> Each of these is written up with its code location, the fix and the cases
+> that verify it in
+> **[CONFORMANCE_FINDINGS.md](CONFORMANCE_FINDINGS.md)**. Everything below
+> describes the ORIGINAL 42/11 baseline — all nine addressable cases in it
+> are now fixed; it is kept because the root-cause grouping is the useful
+> part.
 
 
 Four of the eleven are one root cause. `H1ChunkedDecoder.parse_chunk_size/1`
@@ -1396,9 +1440,9 @@ then forwarded **verbatim**. RFC 9112 §7.1 is `1*HEXDIG`. A hop that reads
 it strictly and a hop that reads it our way disagree about where the body
 ends, which is the definition of a desync.
 
-`trophy/09` and `trophy/25` are the same shape one layer up:
-`chunked_final_te?/1` takes the last comma-separated token, so `,chunked`
-reads as chunked, and the header goes upstream unchanged for the next hop to
+`trophy/09` and `trophy/25` were the same shape one layer up:
+`chunked_final_te?/1` took the last comma-separated token, so `,chunked`
+read as chunked, and the header went upstream unchanged for the next hop to
 disagree about.
 
 `trophy/16` (`alone-strict`) is the opposite direction and is arguably
@@ -1467,18 +1511,43 @@ Everything above applies. Two additions:
   `host.docker.internal:18888`, the proxy saw the connection from
   `HTTP_GARDEN_SOURCE_IP`.
 
-## http-garden-forward baseline (2026-08-22)
+## http-garden-forward baseline (2026-08-23, after F1–F5/F7/F9–F12)
 
-53 cases, **38 passed / 15 failed / 0 skipped**, ~8 min, zero
-canary failures. Stable: two consecutive full runs produced the identical
-failing set, and the second carried exactly the four `[differs-from-reverse]`
-tags below. Same garden pin and references as the reverse baseline.
-Run from this tree against the dev server on `:8888`, attributed to the
-System Test tenant via `127.0.0.3`.
+53 cases, **51 passed / 2 failed / 0 skipped**, ~8 min, zero canary failures
+(run `55bc08a3`, confirmed identical by a second run). It was 38/15 on
+2026-08-22 and 44/9 mid-day. Same garden pin and references as the reverse
+baseline. Run from this tree against the dev server on `:8888`, attributed to
+the System Test tenant via `127.0.0.3`.
 
-**The 11 reverse reds are all red here too** — F1–F5 and N1 live in the
-forwarder or in `Http1Head`, which both doors share. **Four cases are red
-only on this door**, and they are the reason the suite exists:
+**This is now byte-for-byte the reverse baseline**: the same 51 pass, and the
+same two are red — `trophy/16-bare-lf-head` ([N1](CONFORMANCE_FINDINGS.md#n1))
+and `ours/trailing-space-chunk-size` ([N6](CONFORMANCE_FINDINGS.md#n6)), both
+deliberate. The `differs-from-reverse` set is empty.
+
+The narrative below is the mid-day 44/9 measurement, kept because it is the
+clearest statement of what the two doors used to disagree about:
+
+**This run is where the scope decision becomes measurable.** Seven cases went
+green: the five chunk-size cases ([F1](CONFORMANCE_FINDINGS.md#f1), in the
+shared `H1ChunkedDecoder`) and `trophy/09-comma-chunked` +
+`trophy/25-te-te` ([F2](CONFORMANCE_FINDINGS.md#f2)). F2 is a FRAMING rule,
+so it is enforced at both doors on purpose — a body-boundary disagreement is
+dangerous whichever port it arrived on. One case went red,
+`ours/trailing-space-chunk-size`, which is [N6](CONFORMANCE_FINDINGS.md#n6)
+arriving here exactly as it did on the reverse door.
+
+The nine that remain are **two deliberate** (`trophy/16-bare-lf-head` = N1,
+`ours/trailing-space-chunk-size` = N6) and **seven tagged
+`differs-from-reverse`** — six [F7](CONFORMANCE_FINDINGS.md#f7) field-syntax
+cases plus `ours/version-1-32` ([F5](CONFORMANCE_FINDINGS.md#f5)). Every one
+of those seven is a reverse-door fix that this door did not take, which is
+the F3 scope call working as intended and not a regression. Note that the
+`differs-from-reverse` set GREW from four to seven as the reverse door got
+stricter: `ours/obs-fold`, `trophy/10-cr-in-value` and `ours/version-1-32`
+joined it without anyone touching this door.
+
+The table below is the ORIGINAL 2026-08-22 measurement, when only four cases
+were red on this door alone:
 
 | case | tag | what the forward door does | reverse door |
 |---|---|---|---|

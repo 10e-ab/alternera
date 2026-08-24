@@ -1,7 +1,9 @@
 # Open proxy findings from conformance testing
 
-Date: 2026-08-23. **Fixed so far: F1, F3, F4, F8, F9, F10, F13, F16, F17,
-F18 — everything else here is open.** These are defects
+Date: 2026-08-23. **Fixed so far: F1, F2, F3, F4, F5, F8, F9, F10, F11, F13,
+F16, F17, F18 — everything else here is open. Every addressable HTTP/1.1
+finding on the REVERSE door is now closed; what is left is the HTTP/2 codec
+group (F19–F23) and the forward door's leniency (F7/F12).** These are defects
 and decisions the conformance suites surfaced, written down so they can be
 worked on independently of the suites that found them.
 
@@ -82,17 +84,17 @@ which is the actual evidence. Reading guide and full baseline:
 | # | Finding | Cases | Severity |
 |---|---|---|---|
 | [F1](#f1) | Chunk-size lines: leading `+`/`-` and surrounding whitespace (including CR) accepted, then forwarded verbatim — **FIXED 2026-08-23** | 5 | was **High** |
-| [F2](#f2) | `Transfer-Encoding: ,chunked` and duplicate `Transfer-Encoding` accepted, then forwarded verbatim | 2 | **High** / Medium |
+| [F2](#f2) | `Transfer-Encoding: ,chunked` and duplicate `Transfer-Encoding` accepted, then forwarded verbatim — **FIXED 2026-08-23** | 2 | was **High** / Medium |
 | [F3](#f3) | Bare CR forwarded inside header values — **FIXED 2026-08-23** (reverse door) | 1 | was Medium |
 | [F4](#f4) | obs-fold continuation lines forwarded verbatim — **FIXED 2026-08-23** (reverse door) | 1 | was Low–Medium |
-| [F5](#f5) | Unknown HTTP minor version forwarded verbatim | 1 | Low |
+| [F5](#f5) | Unknown HTTP minor version — and asterisk-form with a non-OPTIONS method — forwarded verbatim — **FIXED 2026-08-23** | 4 | was Low |
 | [F6](#f6) | `Connection` (and `Keep-Alive`) forwarded to the upstream | 0 — quirks only | Medium (spec) |
 | [F7](#f7) | **Forward door:** field lines with no colon, a NUL, a high byte, or whitespace before the colon are accepted and forwarded verbatim; `Name : n` is read as `Name` and a missing body is waited for | 4 | **High** |
 | [F8](#f8) | **Recording:** a non-UTF-8 header name made a whole insert batch retry forever — **FIXED 2026-08-22** | 1 | was High (operational) |
 | [F9](#f9) | **We answer `421` where RFC 9112 requires `400`** — a missing, empty or malformed `Host` is not a misdirected request — **FIXED 2026-08-23** | 5 → 8 | was Medium |
 | [F10](#f10) | **A client-side framing error is reported as `502 upstream unreachable`** — we blame the backend for bytes the client sent — **FIXED 2026-08-23** | 7 | was Medium |
-| [F11](#f11) | **We send `100 Continue` to an HTTP/1.0 client** (RFC 9110 §10.1.1 MUST NOT) | 1 | Low–Medium |
-| [F12](#f12) | **Forward door:** oversized header names and values are forwarded, where the reverse listener answers `431` | 3 | Medium |
+| [F11](#f11) | **We send `100 Continue` to an HTTP/1.0 client** (RFC 9110 §10.1.1 MUST NOT) — **FIXED 2026-08-23** | 1 | was Low–Medium |
+| [F12](#f12) | **Forward door:** oversized header names, values, methods and header COUNTS are forwarded, where the reverse listener refuses | 3 → 5 | Medium |
 | [F13](#f13) | **Forward door, HTTP/2:** the client's SETTINGS was not ACKed until the first HEADERS arrived — a client that completes the handshake first hung (RFC 9113 §6.5.3 MUST) — **FIXED 2026-08-23** | 43 of 44 `generic` (timeout) | was Medium |
 | [F14](#f14) | **Forward door, HTTP/2:** an `http://` upstream is dialled with **h2c prior knowledge**, so an HTTP/1.1-only origin gets `502` — the reverse door bridges the same shape | preflight; whole suite | Medium |
 | [F15](#f15) | **Forward door, HTTP/2:** the HEADERS peek loop ACKs SETTINGS without validating any parameter, and ignores the connection-level frames it does not need — **SETTINGS half fixed 2026-08-23** (by `4d0d550f`, not by this work) | 9 → 4 | was Medium, now Low |
@@ -133,15 +135,15 @@ of the counts in the rest of the table.
 | 9 | Run the CONTINUATION interleave check on skipped frames too | F21 | 3 h2spec | parser only |
 | ~~10~~ | ~~Answer a client framing error with `400`, never `502`~~ **DONE 2026-08-23** | F10 | 8 probe + 2 hangs | fell out of #5, plus a reason tag |
 | 11 | Idle-stream frames → `GOAWAY(PROTOCOL_ERROR)` (sid above the highest, even sid, lower sid) | F23 (idle half) | 6 h2spec | small |
-| 12 | Do not forward `100 Continue` to an HTTP/1.0 client | F11 | 1 probe | one guard |
+| ~~12~~ | ~~Do not forward `100 Continue` to an HTTP/1.0 client~~ **DONE 2026-08-23** | F11 | 1 probe | one guard |
 | 13 | Drop `RSA+SHA1` from the reverse listener's TLS 1.2 signature algorithms | testssl-reverse | 1 | one option |
-| 14 | Forward-door request-head validation parity with the reverse ingress | F7, F12 | 12 probe + 4 garden | share the validator |
+| ~~14~~ | ~~Forward-door request-head validation parity with the reverse ingress~~ **DONE 2026-08-23** | F7, F12 | 26 probe + 7 garden | shared the validator |
 | 15 | Extend `HeaderTranslator.validate_request_pseudo/1` and run it on the direct H2→H2 path | F22 | 9 h2spec | medium |
 | ~~16~~ | ~~Refuse bare CR, obs-fold, control/NUL bytes in field values, non-ASCII request targets~~ **DONE 2026-08-23** (reverse door only) | F3, F4 | 7 probe + 2 garden | one guard |
 | 17 | Half-closed / closed stream tracking | F23 (rest) | 8 h2spec | medium — see F23 |
 | 18 | ~~Validate settings in the peek loop~~ (done in `4d0d550f`), or start the codec at byte 0 to close the remaining four | F15 | 4 h2spec-forward | plan §3.2-B |
-| 19 | `Transfer-Encoding` list parsing | F2 | 2 garden | small |
-| 20 | Version and request-target syntax (`HTTP/1.32`, `HTTP/01.01`, `GET *`) | F5 | 3 probe + 1 garden | small |
+| ~~19~~ | ~~`Transfer-Encoding` list parsing~~ **DONE 2026-08-23** | F2 | 2 garden | small |
+| ~~20~~ | ~~Version and request-target syntax (`HTTP/1.32`, `HTTP/01.01`, `GET *`)~~ **DONE 2026-08-23** | F5 | 3 probe + 1 garden | small |
 
 Not candidates: N1–N5, the testssl `cert_extlifeSpan` / `HSTS` / `BREACH`
 / `FS_KEMs` / `cert_revocation` findings (decision, fixture, fixture,
@@ -280,7 +282,19 @@ in the file.
 
 ---
 
-## F2 — `Transfer-Encoding` list parsing and duplicates {#f2}
+## F2 — `Transfer-Encoding` list parsing and duplicates — FIXED {#f2}
+
+**Fixed 2026-08-23.** The coding list is parsed in full by
+[`H1Grammar.transfer_codings/1`](../lib/reactive_proxy/proxy/streaming/h1_grammar.ex),
+and a duplicate `Transfer-Encoding` header joins the duplicate-`Content-Length`
+rule in `validate_request_head_framing/2`. Both refuse with `400 + close`.
+Measured on `http-garden-reverse`: **both cases fixed, 0 new**.
+
+Unlike F3/F4/F5 this is at BOTH doors. It is a framing rule, not a field-syntax
+rule: the neighbouring TE+CL and duplicate-`Content-Length` rejections have
+always applied to the forward proxy too, and `TE: TE` is the classic smuggling
+primitive — the one place where being a transparent pipe is the dangerous
+answer regardless of which port the request arrived on.
 
 **Cases:** `trophy/09-comma-chunked` (`alone`),
 `trophy/25-te-te` (`alone-lenient`).
@@ -414,9 +428,24 @@ handed on were two different messages.
 
 ---
 
-## F5 — Unknown HTTP minor version forwarded verbatim {#f5}
+## F5 — Request-line syntax forwarded verbatim — FIXED {#f5}
 
-**Case:** `ours/version-1-32` (`alone`).
+**Fixed 2026-08-23,** reverse door only (the F3 scope decision). The version
+guard reads the RAW request line — `:erlang.decode_packet` hands `HTTP/01.01`
+and `HTTP/1.1` back as the same `{1, 1}` tuple, so the parsed view cannot tell
+them apart at all. A malformed version is `400`; a well-formed one whose MAJOR
+is not 1 is `505`, which is what it means. Asterisk-form with a non-OPTIONS
+method is `400`. Measured on `http11probe-reverse`: **4 cases fixed, 0 new**
+(152/7/54 → 156/3/54, strict 132 → 136) — the fourth is [F11](#f11), fixed in
+the same pass.
+
+One case MOVED rather than being fixed: `MAL-H2-PREFACE` (`PRI * HTTP/2.0`) was
+answered `400` and is now `505`. It passes either way — and 505 is the better
+answer, since the preface is a well-formed request line naming a version this
+listener does not speak (RFC 9113 §3.2), not a malformed head.
+
+**Cases:** `ours/version-1-32` (`alone`), `COMP-VERSION-LEADING-ZEROS`,
+`RFC9112-2.3-INVALID-VERSION`, `COMP-ASTERISK-WITH-GET`.
 
 `GET /test HTTP/1.32` is accepted by both of our inbound parsers and the
 request line goes upstream **unchanged**. nginx accepts it too but rewrites
@@ -495,13 +524,59 @@ what the monitor should show before changing what the wire carries.
 
 ---
 
-## F7 — The forward door forwards malformed field lines verbatim {#f7}
+## F7 — The forward door forwards malformed field lines verbatim — FIXED {#f7}
+
+**Fixed 2026-08-23.** `Http1Head.invalid_field_line?/1` runs in
+`H1PoolForwarder.parse_request_head/2`, which is the head-assembly point both
+doors share — candidate #14's "share the validator", done at the one place
+where sharing is automatic. Measured together with F5's request-line guard,
+F9's Host guard and F12: `http11probe-forward` **116/43/54 → 155/4/54** (39
+cases, zero new failures) and `http-garden-forward` **38/15 → 51/2**. The
+reverse suites did not move (`http11probe-reverse` 156/3 unchanged).
+
+**It reads the RAW line, and that is the whole trick.**
+`Http1Head.parse_header_lines/1` runs `String.trim/1` on the name, so
+`Content-Length : 34` is already `content-length` by the time anything looks
+— the third time in this arc that validating the parsed view instead of the
+bytes would have missed the case entirely (after `strip_port/1` in F9 and
+`String.trim/1` in F2).
+
+**This NARROWS the F3 scope decision — deliberately, and only this far.** F3
+said the forward proxy stays lenient because its value is showing exactly
+what a client sent. That still holds for everything we can represent: obs-text
+in values, unusual-but-parseable requests, anything an origin might dislike
+all go through untouched, and the "legal bytes" test pins them. It does not
+hold for these three shapes, because for these the forward door was **not**
+showing what the client sent:
+
+  * a colon-less line was dropped from the parsed view and present on the
+    wire, so we recorded one request and forwarded a different one — an
+    interception proxy failing at the one job it exists for;
+  * a NUL or high byte in the head made the exchange a poison row, so it was
+    never recorded at all (the same loss F8 fixed);
+  * `Name : v` was read as a length here and as junk one hop later.
+
+Refusing loudly, with the offending bytes in the log, shows an operator
+strictly more than silently forwarding did. What is genuinely lost is using
+the proxy to probe an origin with deliberately malformed headers; if that
+turns out to matter, this is one predicate to gate.
 
 **Cases:** `trophy/14-colon-less-line`, `trophy/20-nul-header-line`,
-`trophy/06-high-byte-header-name`, `ours/space-before-colon` — all green on
-`http-garden-reverse` (refused `400` by `ReverseProxy.Ingress`), all red on
-`http-garden-forward`. Every reference answers `400` to the first three;
-pound forwards the fourth.
+`trophy/06-high-byte-header-name`, `ours/space-before-colon`, and — since the
+F3/F4 fix — `ours/obs-fold` and `trophy/10-cr-in-value`: six on
+`http-garden-forward`, all green on `http-garden-reverse` (refused `400` by
+`ReverseProxy.Ingress`). Every reference answers `400` to the first three;
+pound forwards the fourth. Normatively the same finding is 26 of the 29
+`http11probe-forward` failures, every one of them tagged
+`differs-from-reverse`.
+
+**The forward door has no other open finding.** As of the 2026-08-23 runs
+(`http11probe-forward` 130/29/54, `http-garden-forward` 44/9), every failure
+on this door is either this finding's family (F7/F12, plus F5's
+`ours/version-1-32`) or one of the three deliberate ones the reverse door
+also carries. The gap is exactly the scope decision, and it widens with every
+reverse-door fix — which is the number to weigh when deciding whether to
+close it.
 
 **What happens.** The forward port has no strict parser in front of the
 forwarder. The front-door peek (`HttpProxyServer.peek_request_headers/1`)
@@ -729,7 +804,14 @@ incident, which is how real outages get misdiagnosed.
 
 ---
 
-## F11 — `100 Continue` sent to an HTTP/1.0 client {#f11}
+## F11 — `100 Continue` sent to an HTTP/1.0 client — FIXED {#f11}
+
+**Fixed 2026-08-23.** `maybe_handle_100_continue/2` consults `parsed.version`
+and skips the interim for an HTTP/1.0 client. The `Expect` header is still
+stripped either way — RFC 9110 says to IGNORE the expectation, so the upstream
+must not be asked to answer one we declined to negotiate. Both doors, since the
+desync is in the response stream we write to the client. Measured on
+`http11probe-reverse` as part of the F5 run: **1 case fixed, 0 new**.
 
 **Case:** `COMP-NO-1XX-HTTP10` (reverse listener).
 
@@ -769,11 +851,57 @@ would still be better than an unbounded one.
 
 ---
 
-## F12 — The forward door forwards oversized header fields {#f12}
+## F12 — The head-size limits were measured on the wrong side of a branch — FIXED {#f12}
+
+**Fixed 2026-08-23, and the mechanism turned out to be worse than the
+write-up below.** This was filed as "the forward door has no limits". It has
+them — `:max_header_count` (100) and `:max_header_size_bytes` (8192), plus a
+64 KB head cap — and they were simply **never enforced on a head that had
+arrived**:
+
+  * `HttpProxyServer.peek_request_headers/1` measured the limits, but it only
+    ever sees a head that is complete in the FIRST read; otherwise it answers
+    `:incomplete`, IP auth resolves, and dispatch proceeds with the head
+    never measured.
+  * Both read loops (`H1PoolForwarder.do_read_request_head/2` and
+    `Ingress.do_read_head/5`) checked their byte cap inside the "keep
+    reading" branch — the one that runs while the head is still arriving.
+
+So **writing the request head in two packets was enough to walk a
+10,000-header request past a limit the operator had configured**, at either
+door. Verified directly against the running proxy: one `send` → `431`, the
+same bytes split across two `send`s with a 50 ms gap → `200` from the origin.
+That is not a missing limit, it is a limit that does not hold, which is worse
+— an operator reading `config/config.exs` has every reason to think they are
+protected.
+
+The fix measures the assembled head, at both doors:
+`Http1Head.validate_head_limits/2` is called from
+`H1PoolForwarder.parse_request_head/2`, the byte cap moved out of the
+"keep reading" branch, and the peek now calls the same shared function so the
+two cannot drift. An oversized request LINE still answers `400` rather than
+`431` (F9's rule: "header fields too large" cannot be honest before any field
+has been read).
+
+Cases fixed: `MAL-LONG-HEADER-NAME`, `MAL-LONG-HEADER-VALUE`,
+`MAL-LONG-METHOD`, `MAL-MANY-HEADERS`, `MAL-LONG-URL`.
+
+The original write-up follows, for the record.
 
 **Cases:** `MAL-LONG-HEADER-NAME`, `MAL-LONG-HEADER-VALUE`,
-`MAL-LONG-METHOD` (forward proxy port; measured 2026-08-23 by
-`http11probe-forward`).
+`MAL-LONG-METHOD`, `MAL-MANY-HEADERS` (forward proxy port; measured
+2026-08-23 by `http11probe-forward`).
+
+**Grew by two after F9, without anyone touching the forward door.** The
+2026-08-23 19:04 run reported `MAL-LONG-METHOD` and `MAL-MANY-HEADERS` as NEW
+failures, and neither is a regression: both are `differs-from-reverse`, and
+what changed is the other side of that comparison. F9 made the reverse
+listener answer `400` to an oversized request line, and the reverse header cap
+already answered `431` to 10,000 header fields — so a gap that was always
+there became visible the moment the reverse door stopped forwarding too. Every
+reverse-door fix widens this finding the same way. That is the cost of the F3
+scope decision, and it should be counted honestly when F7/F12 is next
+weighed.
 
 ```
 GET / HTTP/1.1
