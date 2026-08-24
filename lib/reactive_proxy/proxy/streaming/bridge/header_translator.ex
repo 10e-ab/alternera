@@ -39,11 +39,30 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   # outbound request, poisoning the shared pooled H1 connection.
   @forbidden_octets ["\r", "\n", <<0>>]
 
-  @doc """
-  Validate the request pseudo-headers of a decoded H2 request before it is
-  translated to an outbound H1 request line.
+  # RFC 9113 §8.3: the only pseudo-header fields defined for a request.
+  # Anything else — an unknown `:foo`, or a RESPONSE pseudo-header such as
+  # `:status` — makes the request malformed.
+  @request_pseudo_headers ~w(:method :scheme :authority :path)
 
-  Returns `:ok`, or `{:error, reason}` where reason is
+  # RFC 9113 §8.2.2: connection-specific fields have no meaning in HTTP/2 and
+  # MUST NOT be sent. On the H2→H1 bridge they would be re-serialized into the
+  # outbound head; on the direct H2→H2 path they are re-encoded onto a holder
+  # every stream of the tenant shares, and the upstream is entitled to answer
+  # a connection error for one tenant's bad request.
+  @connection_specific_fields ~w(connection keep-alive proxy-connection transfer-encoding upgrade)
+
+  @doc """
+  Validate a decoded H2 request head before it is dispatched — translated to an
+  outbound H1 request line on the bridge, or HPACK-re-encoded onto a shared
+  upstream holder on the direct H2→H2 path. Both doors run this.
+
+  Returns `:ok`, or `{:error, reason}`. The RFC 9113 §8.3 / §8.2 shape rules:
+  `:pseudo_after_regular`, `:unknown_pseudo_header` (an undefined `:foo` or a
+  response-only `:status`), `:duplicate_pseudo_header`, `:missing_scheme`
+  (required for everything but CONNECT), `:uppercase_field_name`,
+  `:connection_specific_field` (`connection`, `keep-alive`,
+  `proxy-connection`, `transfer-encoding`, `upgrade`) and `:invalid_te` (`te`
+  may only be `trailers`). The injection guards:
   `:missing_pseudo_header` (RFC 7540 §8.1.2.3 requires `:method` and `:path`),
   `:invalid_method` (not an RFC 7230 token — would inject into the request
   line), `:invalid_path` (contains CR/LF/SP/NUL — request-line injection /
@@ -54,28 +73,125 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   inbound H2 stream on error rather than forwarding a forged request to the
   upstream.
   """
-  @spec validate_request_pseudo([h2_header_pair()]) ::
+  @spec validate_request([h2_header_pair()]) ::
           :ok
           | {:error,
              :missing_pseudo_header
              | :duplicate_pseudo_header
+             | :pseudo_after_regular
+             | :unknown_pseudo_header
+             | :missing_scheme
+             | :uppercase_field_name
+             | :connection_specific_field
+             | :invalid_te
              | :invalid_method
              | :invalid_path
              | :invalid_authority
              | :invalid_header_value}
-  def validate_request_pseudo(decoded) do
+  def validate_request(decoded) do
     {pseudo, regular} = split_pseudo(decoded)
     method = pseudo_value(pseudo, ":method")
     path = pseudo_value(pseudo, ":path")
+    scheme = pseudo_value(pseudo, ":scheme")
     authority = pseudo_value(pseudo, ":authority")
 
-    with :ok <- validate_no_duplicate_pseudo(pseudo),
+    # Order is deliberate. The structural checks come first so the first
+    # failure names the actual problem; then the INJECTION guards (forbidden
+    # octets, an embedded colon), because a field name carrying CR/LF is an
+    # injection attempt and should be reported as one rather than as the
+    # uppercase letter it also happens to contain; then the remaining §8.2 /
+    # §8.3 shape rules.
+    with :ok <- validate_pseudo_order(decoded),
+         :ok <- validate_known_pseudo(pseudo),
+         :ok <- validate_no_duplicate_pseudo(pseudo),
          :ok <- validate_required_pseudo(method, path),
          :ok <- validate_method_token(method),
          :ok <- validate_path(path, method),
-         :ok <- validate_authority(authority) do
-      validate_regular_fields(regular)
+         :ok <- validate_authority(authority),
+         :ok <- validate_regular_fields(regular),
+         :ok <- validate_scheme(scheme, method),
+         :ok <- validate_field_names(regular) do
+      validate_connection_specific(regular)
     end
+  end
+
+  @doc """
+  Kept for callers and tests that predate the validator growing beyond the
+  pseudo-headers; `validate_request/1` is the name that describes what it does.
+  """
+  @spec validate_request_pseudo([h2_header_pair()]) :: :ok | {:error, atom()}
+  def validate_request_pseudo(decoded), do: validate_request(decoded)
+
+  @doc """
+  Validate a decoded H2 request TRAILER block.
+
+  RFC 9113 §8.3: pseudo-header fields are defined only for the leading header
+  block — a trailer section carrying one makes the request malformed. Trailers
+  reach an H1 upstream as chunked trailers and an H2 upstream re-encoded on a
+  shared holder, so this is checked before either forwards them.
+  """
+  @spec validate_trailers([h2_header_pair()]) :: :ok | {:error, :pseudo_in_trailers}
+  def validate_trailers(decoded) do
+    if Enum.any?(decoded, fn {k, _v} -> String.starts_with?(k, ":") end) do
+      {:error, :pseudo_in_trailers}
+    else
+      :ok
+    end
+  end
+
+  # RFC 9113 §8.3: "All pseudo-header fields MUST appear in a field block
+  # before all regular field lines." `split_pseudo/1` is order-agnostic, so
+  # this is the only place the ordering is seen at all.
+  defp validate_pseudo_order(decoded) do
+    decoded
+    |> Enum.drop_while(fn {k, _} -> String.starts_with?(k, ":") end)
+    |> Enum.any?(fn {k, _} -> String.starts_with?(k, ":") end)
+    |> case do
+      true -> {:error, :pseudo_after_regular}
+      false -> :ok
+    end
+  end
+
+  # RFC 9113 §8.3: an endpoint MUST treat a request with an undefined or
+  # response-only pseudo-header (`:status`) as malformed.
+  defp validate_known_pseudo(pseudo) do
+    if Enum.all?(pseudo, fn {k, _} -> k in @request_pseudo_headers end) do
+      :ok
+    else
+      {:error, :unknown_pseudo_header}
+    end
+  end
+
+  # RFC 9113 §8.3.1: `:scheme` is required for every request except CONNECT.
+  defp validate_scheme(scheme, method) do
+    cond do
+      method == "CONNECT" -> :ok
+      is_binary(scheme) and scheme != "" -> :ok
+      true -> {:error, :missing_scheme}
+    end
+  end
+
+  # RFC 9113 §8.2.1: field names MUST be lowercase. An uppercase name is not
+  # merely cosmetic — it is a field two hops may read differently, and on the
+  # H2→H1 bridge it changes what the upstream matches on.
+  defp validate_field_names(regular) do
+    if Enum.all?(regular, fn {k, _v} -> is_binary(k) and k != "" and String.downcase(k) == k end) do
+      :ok
+    else
+      {:error, :uppercase_field_name}
+    end
+  end
+
+  # RFC 9113 §8.2.2: connection-specific fields are forbidden, and `te` may
+  # carry only the value "trailers".
+  defp validate_connection_specific(regular) do
+    Enum.reduce_while(regular, :ok, fn {k, v}, :ok ->
+      cond do
+        k in @connection_specific_fields -> {:halt, {:error, :connection_specific_field}}
+        k == "te" and v != "trailers" -> {:halt, {:error, :invalid_te}}
+        true -> {:cont, :ok}
+      end
+    end)
   end
 
   # RFC 9113 §8.3: each pseudo-header field may appear at most once; a request

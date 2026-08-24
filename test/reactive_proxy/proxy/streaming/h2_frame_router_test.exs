@@ -17,6 +17,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
   # RFC 7540 §6 frame type codes
   @data 0x0
   @headers 0x1
+  @priority 0x2
   @rst_stream 0x3
   @settings 0x4
   @push_promise 0x5
@@ -447,6 +448,90 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
       payload = <<0::1, 2::31, 0x82>>
       bin = frame(@push_promise, @flag_end_headers, 0, payload)
       assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+  end
+
+  # ── F20 / F21 ───────────────────────────────────────────────────────────
+  #
+  # PRIORITY was `:skip`ped before a byte was read (RFC 9113 §5.3.2 deprecates
+  # the SCHEME, not the frame's own rules), and because `parse_loop/2` consumes
+  # a skip WITHOUT calling `integrate/2`, every skipped type — PRIORITY and any
+  # unknown extension frame — also slipped past the CONTINUATION interleave
+  # check that §6.10 requires. h2spec `http2/6.3/{1,2}`, `5.3.1/{1,2}`,
+  # `4.3/2`, `5.5/2`, `6.2/1`.
+  describe "PRIORITY frames (RFC 9113 §6.3, §5.3.1) — F20" do
+    test "a well-formed PRIORITY frame decodes instead of being discarded" do
+      # exclusive=0, stream dependency = 1, weight = 15
+      bin = frame(@priority, 0, 3, <<0::1, 1::31, 15::8>>)
+
+      assert [{:priority, 3, 1}] = feed_all(bin)
+    end
+
+    test "PRIORITY on stream 0 is a connection PROTOCOL_ERROR (§6.3)" do
+      bin = frame(@priority, 0, 0, <<0::1, 1::31, 15::8>>)
+
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "PRIORITY with a length other than 5 is a STREAM FRAME_SIZE_ERROR (§6.3)" do
+      # §6.3 is explicit that this one is a stream error, so the router emits a
+      # frame the codec can answer with RST_STREAM rather than tearing the
+      # whole connection down.
+      bin = frame(@priority, 0, 1, <<0::1, 1::31>>)
+
+      assert [{:priority_error, 1, :frame_size}] = feed_all(bin)
+    end
+
+    test "a PRIORITY frame that depends on its own stream is a PROTOCOL_ERROR (§5.3.1)" do
+      bin = frame(@priority, 0, 1, <<0::1, 1::31, 15::8>>)
+
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "a HEADERS frame whose priority field depends on its own stream is a PROTOCOL_ERROR (§5.3.1)" do
+      payload = <<0::1, 5::31, 15::8, "block">>
+      bin = frame(@headers, @flag_end_headers ||| @flag_priority, 5, payload)
+
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "a HEADERS frame with a priority field on another stream still decodes" do
+      payload = <<0::1, 3::31, 15::8, "block">>
+      bin = frame(@headers, @flag_end_headers ||| @flag_priority, 5, payload)
+
+      assert [{:headers, 5, false, true, "block"}] = feed_all(bin)
+    end
+  end
+
+  describe "skipped frame types still hit the CONTINUATION interleave check — F21" do
+    test "PRIORITY interleaved in a header block is a PROTOCOL_ERROR (§6.10)" do
+      bin =
+        frame(@headers, 0, 1, "part1") <>
+          frame(@priority, 0, 3, <<0::1, 1::31, 15::8>>) <>
+          frame(@continuation, @flag_end_headers, 1, "part2")
+
+      assert {:error, :continuation_interleaved} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "an unknown extension frame interleaved in a header block is a PROTOCOL_ERROR (§6.10)" do
+      bin =
+        frame(@headers, 0, 1, "part1") <>
+          frame(0x2A, 0, 1, "extension") <>
+          frame(@continuation, @flag_end_headers, 1, "part2")
+
+      assert {:error, :continuation_interleaved} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "HEADERS without END_HEADERS followed by PRIORITY is a PROTOCOL_ERROR (h2spec 6.2/1)" do
+      bin = frame(@headers, 0, 1, "part1") <> frame(@priority, 0, 1, <<0::1, 3::31, 15::8>>)
+
+      assert {:error, :continuation_interleaved} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "an unknown extension frame OUTSIDE a header block is still discarded (§4.1)" do
+      bin = frame(0x2A, 0, 1, "extension") <> frame(@data, @flag_end_stream, 1, "hi")
+
+      assert [{:data, 1, true, "hi", 2}] = feed_all(bin)
     end
   end
 

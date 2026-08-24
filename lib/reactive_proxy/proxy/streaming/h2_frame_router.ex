@@ -86,6 +86,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
           | {:altsvc, non_neg_integer, binary()}
           | {:origin, binary()}
           | {:priority_update, pos_integer, binary()}
+          | {:priority, pos_integer, non_neg_integer}
+          | {:priority_error, pos_integer, :frame_size}
 
   # RFC 9113 §6.5.2 value ranges + error codes for validate_settings/1.
   @max_window 2_147_483_647
@@ -196,8 +198,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
           {:error, _} = error -> error
         end
 
-      {:skip, rest} ->
+      {:skip, rest} when state.header_acc == nil ->
         parse_loop(%__MODULE__{state | buffer: rest}, acc)
+
+      {:skip, _rest} ->
+        # RFC 9113 §6.10: a header-block sequence may be interrupted ONLY by
+        # CONTINUATION frames for the same stream. A type we discard is still
+        # a frame on the wire, and consuming it here — before `integrate/2`
+        # sees it — let a peer interleave exactly what the spec says must
+        # abort the sequence, while we carried on accumulating (F21).
+        {:error, :continuation_interleaved}
 
       :need_more ->
         {:ok, Enum.reverse(acc), state}
@@ -338,7 +348,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
     end_headers = bit_set?(flags, @flag_end_headers)
 
     with {:ok, depadded} <- strip_padding(flags, payload),
-         {:ok, header_block} <- strip_priority(flags, depadded) do
+         {:ok, header_block} <- strip_priority(flags, depadded, stream_id) do
       {:ok, {:headers, stream_id, end_stream, end_headers, header_block}}
     end
   end
@@ -427,8 +437,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
     {:ok, {:priority_update, stream_id, priority}}
   end
 
-  # ── PRIORITY (deprecated by RFC 9113) — silently skip ────────────────────
-  defp decode_frame(@priority, _flags, _stream_id, _payload), do: :skip
+  # ── PRIORITY (RFC 9113 §5.3.2 deprecates the SCHEME, not the frame) ──────
+  # We still ignore the priority signal itself, but the frame's own rules are
+  # MUSTs: stream 0 is a connection PROTOCOL_ERROR and a length other than 5 a
+  # STREAM FRAME_SIZE_ERROR (§6.3), and a stream that depends on itself is a
+  # PROTOCOL_ERROR (§5.3.1). Skipping the frame before reading a byte also hid
+  # it from `integrate/2`, so an interleaved PRIORITY slipped past the §6.10
+  # CONTINUATION check — decoding it is what puts it back there (F20, F21).
+  defp decode_frame(@priority, _flags, 0, _payload), do: {:error, :protocol_error}
+
+  defp decode_frame(@priority, _flags, stream_id, <<_exclusive::1, stream_dep::31, _weight::8>>) do
+    if stream_dep == stream_id do
+      {:error, :protocol_error}
+    else
+      {:ok, {:priority, stream_id, stream_dep}}
+    end
+  end
+
+  # §6.3: "A PRIORITY frame with a length other than 5 octets MUST be treated
+  # as a stream error of type FRAME_SIZE_ERROR" — a stream error, so it is
+  # emitted as a frame the codec answers with RST_STREAM, not an `{:error, _}`
+  # that would tear down the whole connection.
+  defp decode_frame(@priority, _flags, stream_id, _payload) do
+    {:ok, {:priority_error, stream_id, :frame_size}}
+  end
 
   # ── W8.9: malformed KNOWN control frames are connection errors ───────────
   # These previously fell through to the unknown-type catch-all and were
@@ -489,11 +521,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
     end
   end
 
-  defp strip_priority(flags, payload) do
+  defp strip_priority(flags, payload, stream_id) do
     if bit_set?(flags, @flag_priority) do
       case payload do
-        <<_exclusive::1, _stream_dep::31, _weight::8, header_block::binary>> ->
-          {:ok, header_block}
+        <<_exclusive::1, stream_dep::31, _weight::8, header_block::binary>> ->
+          # RFC 9113 §5.3.1: a stream cannot depend on itself — in a HEADERS
+          # priority field just as in a PRIORITY frame.
+          if stream_dep == stream_id do
+            {:error, :protocol_error}
+          else
+            {:ok, header_block}
+          end
 
         _ ->
           {:error, :frame_size_error}

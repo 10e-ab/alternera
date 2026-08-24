@@ -29,6 +29,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # opening a stream (the per-read recv timeout doesn't bound total growth).
   @peek_max_bytes 262_144
 
+  # RFC 9113 §6.9.2: every connection's flow-control window starts at 65,535,
+  # and §6.9.1 caps it at 2^31-1. The peek tracks the connection window only to
+  # CHECK a WINDOW_UPDATE against it — the codec re-derives its own window from
+  # the replayed prefix, so nothing here is state the codec inherits.
+  @rfc_default_connection_window 65_535
+  @h2_max_window 2_147_483_647
+
   @frame_type_settings 0x04
 
   # Settings parameters used when constructing our SETTINGS frame.
@@ -455,11 +462,37 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # A SETTINGS frame the peek loop refused carries its own §6.5.2 error code
   # (PROTOCOL_ERROR / FLOW_CONTROL_ERROR) — answering that with
   # HTTP_1_1_REQUIRED would tell the client to retry over HTTP/1.1 when the
-  # problem is its own settings. Everything else here means "this connection
-  # cannot be served as streaming H2", i.e. HTTP_1_1_REQUIRED (0x0D) —
-  # matching `send_h2_goaway_close/1` and the holder codec's
-  # `@h2_http1_1_required`.
+  # problem is its own settings.
   defp goaway_error_code({:invalid_settings, code, _reason}), do: code
+
+  # A framing or compression error the peek's router caught is exactly that —
+  # not "this connection cannot be served as H2". Answering it with
+  # HTTP_1_1_REQUIRED told the peer to retry over HTTP/1.1 for a mistake that
+  # HTTP/1.1 will not fix, and left the two doors disagreeing about the same
+  # bytes: the codec answers PROTOCOL_ERROR / COMPRESSION_ERROR on the reverse
+  # listener while the forward door said 0x0D (candidate #21).
+  #
+  # `:header_block_too_large` maps to PROTOCOL_ERROR rather than
+  # ENHANCE_YOUR_CALM deliberately: `H2HolderCodec.feed_inbound/2` funnels
+  # EVERY router error through one GOAWAY(@h2_protocol_error), so that is what
+  # the reverse door already answers, and lockstep is the point of this map.
+  defp goaway_error_code({:frame_parse, :frame_size_error}), do: 0x06
+  defp goaway_error_code({:frame_parse, _reason}), do: 0x01
+  defp goaway_error_code({:hpack_decode, _reason}), do: 0x09
+
+  # The connection-level errors the peek answers itself (F15). Same codes the
+  # codec would have produced had it been the one to see the frame — the two
+  # H2 endpoints on our side of a forward-door connection must not disagree.
+  defp goaway_error_code(:client_push_promise), do: 0x01
+  defp goaway_error_code(:window_update_zero_increment), do: 0x01
+  defp goaway_error_code(:connection_window_overflow), do: 0x03
+  defp goaway_error_code({:idle_stream, _frame_kind}), do: 0x01
+
+  # Everything else genuinely means "we cannot serve this connection as
+  # streaming H2" — a retired path, credentials owed, no `:authority`, a peek
+  # that never found a request, a dead socket. HTTP_1_1_REQUIRED (0x0D) is the
+  # honest answer there, matching `send_h2_goaway_close/1` and the holder
+  # codec's `@h2_http1_1_required`.
   defp goaway_error_code(_reason), do: 0x0D
 
   defp refusal_hint(:legacy_path_retired),
@@ -714,7 +747,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       already_buffered,
       already_buffered,
       H2FrameRouter.new(),
-      H2HpackCodecPair.new(4096, 4096)
+      H2HpackCodecPair.new(4096, 4096),
+      @rfc_default_connection_window
     )
   end
 
@@ -722,10 +756,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # forwarder via `handle_upgrade_takeover`'s prefix argument.
   # `new_bytes` — only the bytes not yet fed to the parser; passed to
   # `H2FrameRouter.feed/2` (which keeps its own internal accumulator).
-  defp do_read_until_first_headers(sock, transport, cumulative, new_bytes, router, codec) do
+  defp do_read_until_first_headers(sock, transport, cumulative, new_bytes, router, codec, window) do
     case H2FrameRouter.feed(router, new_bytes) do
       {:ok, frames, router_after} ->
-        with :ok <- answer_control_frames_inline(sock, transport, frames) do
+        with {:ok, window} <- answer_control_frames_inline(sock, transport, frames, window) do
           case find_authority(frames, codec) do
             {:ok, authority, scheme, path, host_header, proxy_auth, _codec_after} ->
               {:ok, cumulative, authority, scheme, path, host_header, proxy_auth}
@@ -748,7 +782,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
                     cumulative <> more,
                     more,
                     router_after,
-                    codec
+                    codec,
+                    window
                   )
 
                 {:error, reason} ->
@@ -784,27 +819,90 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # such a frame with GOAWAY alone. Returns `{:error, {:invalid_settings,
   # code, reason}}` so `refuse_connection/3` sends GOAWAY with the
   # validator's own error code.
-  defp answer_control_frames_inline(sock, transport, frames) do
-    Enum.reduce_while(frames, :ok, fn
-      {:ping, false, payload}, :ok ->
+  # The peek is a second, minimal H2 endpoint standing in front of the codec
+  # until the first HEADERS names an `:authority`. It answers PING and SETTINGS
+  # in wire order (F13) and validates SETTINGS before ACKing them — and, since
+  # F15, it also ANSWERS the connection-level errors it used to pass through
+  # and ignore. Ignoring them is not harmless deferral: the frames that trigger
+  # these cases are never followed by a HEADERS, so the codec that would have
+  # caught them never starts and the peer waits out its timeout.
+  #
+  # The accumulator carries the connection-level send window (a CHECK only —
+  # the codec re-derives its own from the replayed prefix) and whether a HEADERS
+  # has been seen, which is what turns the idle-stream rules off: everything
+  # after the first HEADERS belongs to the codec, but control frames in the same
+  # batch must still be answered here, because the codec is told the whole
+  # prefix was already answered (`prefix_control_answered: true`).
+  defp answer_control_frames_inline(sock, transport, frames, window) do
+    frames
+    |> Enum.reduce_while({:ok, window, false}, &answer_one_control_frame(sock, transport, &1, &2))
+    |> case do
+      {:ok, window, _headers_seen?} -> {:ok, window}
+      {:error, _reason} = err -> err
+    end
+  end
+
+  defp answer_one_control_frame(sock, transport, frame, {:ok, window, headers_seen?} = acc) do
+    case frame do
+      {:ping, false, payload} ->
         # PING frame: length=8, type=0x6, flags=0x1 (ACK), stream_id=0.
         _ = do_send(sock, transport, H2FrameRouter.encode_frame(0x6, 0x1, 0, payload))
-        {:cont, :ok}
+        {:cont, acc}
 
-      {:settings, false, settings}, :ok ->
+      {:settings, false, settings} ->
         case H2FrameRouter.validate_settings(Map.new(settings)) do
           :ok ->
             # SETTINGS frame: length=0, type=0x4, flags=0x1 (ACK), stream_id=0.
             _ = do_send(sock, transport, H2FrameRouter.encode_frame(0x4, 0x1, 0, <<>>))
-            {:cont, :ok}
+            {:cont, acc}
 
           {:error, code, reason} ->
             {:halt, {:error, {:invalid_settings, code, reason}}}
         end
 
-      _other, :ok ->
-        {:cont, :ok}
-    end)
+      # RFC 9113 §8.2: a client MUST NOT send PUSH_PROMISE (h2spec `8.2/1`).
+      {:push_promise, _sid, _promised_id, _block} ->
+        {:halt, {:error, :client_push_promise}}
+
+      # §6.9: an increment of 0 is a PROTOCOL_ERROR — at the connection level a
+      # connection error (h2spec `6.9/1`).
+      {:window_update, 0, 0} ->
+        {:halt, {:error, :window_update_zero_increment}}
+
+      # §6.9.1: a connection window pushed above 2^31-1 is a FLOW_CONTROL_ERROR
+      # (h2spec `6.9.1/2`, which needs two frames to get there — hence a running
+      # total rather than a per-frame check).
+      {:window_update, 0, increment} ->
+        if window + increment > @h2_max_window do
+          {:halt, {:error, :connection_window_overflow}}
+        else
+          {:cont, {:ok, window + increment, headers_seen?}}
+        end
+
+      # The first HEADERS ends the idle period; `find_authority/2` takes it from
+      # here. Keep answering control frames after it, but stop applying the
+      # idle-stream rules — a POST arrives as HEADERS + DATA in one batch, and
+      # that DATA is perfectly legal.
+      {:headers, _sid, _end_stream?, _end_headers?, _block} ->
+        {:cont, {:ok, window, true}}
+
+      # §5.1: before any HEADERS, every stream on this connection is idle, and a
+      # DATA / RST_STREAM / stream-level WINDOW_UPDATE on an idle stream is a
+      # connection PROTOCOL_ERROR. The codec holds the same rule (F23) but only
+      # starts once a HEADERS has named an upstream — and these cases never send
+      # one (h2spec `5.1/{1,2,3}`, `6.4/2`).
+      {:data, _sid, _es?, _payload, _flow} when not headers_seen? ->
+        {:halt, {:error, {:idle_stream, :data}}}
+
+      {:rst_stream, _sid, _code} when not headers_seen? ->
+        {:halt, {:error, {:idle_stream, :rst_stream}}}
+
+      {:window_update, _sid, _increment} when not headers_seen? ->
+        {:halt, {:error, {:idle_stream, :window_update}}}
+
+      _other ->
+        {:cont, acc}
+    end
   end
 
   defp do_send(sock, :gen_tcp, data), do: :gen_tcp.send(sock, data)
