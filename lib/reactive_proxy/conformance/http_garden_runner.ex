@@ -713,7 +713,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
         "-p",
         "127.0.0.1:#{host_port}:#{port}",
         "-v",
-        "#{Path.join(garden_dir, "tools")}:/garden/tools:ro",
+        "#{ReactiveProxy.Conformance.docker_mount_path(Path.join(garden_dir, "tools"))}:/garden/tools:ro",
         image,
         "python3",
         "/garden/tools/echo_server.py",
@@ -1072,9 +1072,9 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
       "-v",
       "/var/run/docker.sock:/var/run/docker.sock",
       "-v",
-      "#{garden_dir}:/garden",
+      "#{ReactiveProxy.Conformance.docker_mount_path(garden_dir)}:/garden",
       "-v",
-      "#{Path.expand(paths.work)}:/work"
+      "#{ReactiveProxy.Conformance.docker_mount_path(paths.work)}:/work"
     ] ++
       host_gateway ++
       [

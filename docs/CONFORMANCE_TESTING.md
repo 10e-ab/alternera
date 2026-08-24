@@ -532,6 +532,88 @@ TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh h2spec-forward
 TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh h2spec-forward --cases "http2/6.5 hpack"
 ```
 
+### Check every prerequisite at once
+
+```bash
+./conformance/run_conformance.sh --doctor
+```
+
+One pass over everything a suite can need — docker CLI and daemon, the
+compose plugin, bind-mount translation when running in a container, the
+prepared images (with the tags actually pinned in the runner modules), the
+live listeners, and the forward suites' `/etc/hosts` names and loopback
+aliases — printing the fix for each and exiting non-zero if anything
+blocks. Worth running before the first suite on a new machine.
+
+It exists because these are otherwise found **one failed run at a time**,
+and several fail with a message that names something other than the cause:
+a missing CLI reads as "needs docker" on a host that has docker; an
+untranslated bind mount reads as "no usable JUnit report" *after* every
+case has run; an SSRF refusal reads as a stream reset. The doctor also
+states plainly what it *cannot* check from outside the server — the SSRF
+allowlist and `TEST_TENANT_ID` — rather than implying those are fine.
+
+It never prepares anything: the two prepare steps stay separate and
+deliberate (see below), so a run can never silently start a tens-of-minutes
+build that the Observatory's port timeout then kills halfway.
+
+The docker prerequisites are also checked as a fast gate before any
+docker-only suite, so a misconfiguration fails in seconds with the real
+cause instead of minutes in.
+
+### From the dev container (Docker-outside-of-Docker)
+
+When the app itself runs in `reactive_proxy_app` (`docker-compose.yml`,
+host networking), every docker-only suite spawns its tool as a **sibling**
+container through the host's daemon. That needs five things, all of which
+were missing on 2026-08-24 and each of which fails with a message that
+names something else:
+
+Run `--doctor` (above) first — it reports all of these in one pass. The
+list below is what each one means and why its own error message points
+somewhere else.
+
+1. **A `docker` CLI new enough for the host daemon**, plus the **compose
+   plugin** (`http-garden-*` shells out to `docker compose`, and
+   `docker-ce-cli` does *not* include it), the socket, and the
+   group. `Dockerfile.dev` installs `docker-ce-cli docker-compose-plugin`
+   from Docker's apt repo —
+   Debian bookworm's `docker.io` is API 1.41 and the daemon refuses
+   anything below 1.44 ("client version 1.41 is too old") — bind-mounts
+   `/var/run/docker.sock`, and gives `deploy` a `docker` group whose GID
+   matches the host's (`DOCKER_GID` build arg, default 989; `getent group
+   docker` on the host). Without the CLI the suite says *needs docker on
+   the machine running the suite*.
+2. **`HOST_PROJECT_DIR`** (compose sets it to `${PWD}`). A `docker run -v
+   /app/conformance/reports:/reports` from inside the container is
+   resolved by the **host** daemon against the **host** filesystem, where
+   `/app` does not exist — so h2spec ran all 147 cases and its JUnit
+   landed in an empty directory ("no usable JUnit report"). Every runner
+   passes its `-v` sources through `Conformance.docker_mount_path/1`,
+   which rewrites `/app` to that path; unset, paths pass through
+   unchanged (bare-metal, CI).
+3. **`python3` in the image** for the address checks. `check_address` binds
+   a socket with python3, falling back to `ip addr` / `ifconfig`
+   (assignment) and then `ping` (routing only, and 127/8 routes whether or
+   not the alias exists). *Fixed 2026-08-24:* with none of them available it
+   used to run a command that did not exist and report **"127.0.0.5 cannot
+   be bound on this machine"** about an address that was up — sending the
+   reader after a loopback alias instead of after the missing tool. It now
+   returns a distinct "could not determine", warns, and lets the run
+   proceed. Absence of a way to check is not a failed check.
+4. **`REVERSE_PROXY_ENABLED=true`** in `.env` — a boot-time flag, off by
+   default, and the reverse suites' target (`:8443` *not reachable*).
+5. **`SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,http11probe,a`** in
+   `.env` (the container reads `.env`, not a shell export). Without
+   `http11probe` the h2spec-forward preflight fails as *the proxy reset the
+   stream (0x2)*, and the only place that says why is the proxy log:
+   `{:ssrf_blocked, :loopback_address}`. `a` is the HTTP Garden's.
+
+Each `.env` change needs `docker compose up -d app`; the Dockerfile
+changes need `docker compose build app` first. Check for a running
+`rp-*` sibling container before restarting — a restart kills the run in
+flight.
+
 Two checks stand between a typo and a wasted run. `run_conformance.sh`
 verifies, before it starts anything, that the name **resolves here**, that
 it resolves to the **origin** rather than the relay (pointing it at the
@@ -765,8 +847,11 @@ correct decoding.
 
 ## h2spec-reverse baseline (2026-08-23, H2HolderCodec inbound path)
 
-147 cases: **110 pass, 1 skip, 36 fail**. Groups, all on the shared inbound
-H2 codec (forward H2 is affected equally):
+147 cases: **110 pass, 1 skip, 36 fail**. **Re-measured 2026-08-24** after
+the H1 pass (`23640c7d`), from the dev container: identical, 0 fixed /
+0 new. The fix plan for all 36 is
+[H2_CODEC_CONFORMANCE_PLAN.md](H2_CODEC_CONFORMANCE_PLAN.md). Groups, all
+on the shared inbound H2 codec (forward H2 is affected equally):
 
 - **§8.1.x request validation (9):** unknown or response pseudo-headers, a
   pseudo-header in trailers or after a regular field, `connection`, a bad
@@ -807,7 +892,8 @@ either way.
 
 ## h2spec-forward baseline (2026-08-23, the peek loop in front of the codec)
 
-147 cases: **106 pass, 40 fail, 1 skip**. Against the reverse baseline
+147 cases: **106 pass, 40 fail, 1 skip**. **Re-measured 2026-08-24**:
+identical, the same 4 `differing`. Against the reverse baseline
 above: **4 cases differ, all in the forward-worse direction**, and the
 other 36 reds reproduce exactly — which is the expected result, because
 they are all inside the codec and nothing in the forward path changes it.

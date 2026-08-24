@@ -861,7 +861,12 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
 
     docker_args =
       ["run", "--rm", "--name", container] ++
-        ["-v", "#{Path.expand(paths.work)}:/work", "--workdir", "/work"] ++
+        [
+          "-v",
+          "#{ReactiveProxy.Conformance.docker_mount_path(paths.work)}:/work",
+          "--workdir",
+          "/work"
+        ] ++
         host_gateway_args() ++ [image] ++ args
 
     run_command(System.find_executable("docker"), docker_args, timeout_ms, log, container)

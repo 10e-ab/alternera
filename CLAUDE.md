@@ -634,7 +634,8 @@ against an H1-only origin (finding F14). ⚠️ The probe's origin
 (`Conformance.ProbeUpstream`) never answers 4xx/5xx by design — a strict origin
 made 11 cases score as OUR pass. See `docs/CONFORMANCE_TESTING.md`.
 ⚠️ The suites FOUND defects and those are being fixed on branch
-`conformance-h2-codec-fixes` (unmerged): the register is
+`conformance-fixes` (unmerged; plan for the H2 group:
+`docs/H2_CODEC_CONFORMANCE_PLAN.md`): the register is
 `docs/CONFORMANCE_FINDINGS.md` (F1–F5/F7–F13/F16–F18 fixed; F19–F23 open) —
 READ IT before touching H1 request parsing or the H2 codec.
 **Every addressable HTTP/1.1 finding is closed at BOTH front doors**:

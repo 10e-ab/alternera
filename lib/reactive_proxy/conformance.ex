@@ -323,6 +323,39 @@ defmodule ReactiveProxy.Conformance do
   defp requirement_name(other), do: to_string(other)
 
   @doc """
+  Rewrites an in-process absolute path to the path the HOST's Docker daemon
+  must use for a `docker run -v` bind mount source.
+
+  Every docker-based runner (h2spec, Autobahn, HTTP Garden, Http11Probe,
+  testssl.sh) bind-mounts a reports/work directory it just wrote to and
+  expects the spawned container to see the same files. That holds when this
+  process's `docker` CLI talks to a *local* daemon — the CLI and the daemon
+  share a filesystem. It breaks under Docker-outside-of-Docker: when this
+  app itself runs inside a container (dev container, CI) and reaches the
+  HOST's daemon over the bind-mounted socket, `docker run` spawns a
+  *sibling* container, and any `-v` source is resolved by the daemon against
+  the HOST filesystem — not this process's. An absolute path like
+  `/app/conformance/reports` then means "create an empty `/app` on the
+  host," not "the directory I just wrote."
+
+  `HOST_PROJECT_DIR` (set in docker-compose.yml to the host's project
+  checkout path) names where this container's `/app` actually lives on the
+  host; every write under `/app` reaches the host at the same relative
+  offset because of the `.:/app` bind mount. Set it only when running this
+  way. Outside a container (bare-metal CI, a developer's host) it's unset
+  and paths pass through unchanged.
+  """
+  @spec docker_mount_path(Path.t()) :: Path.t()
+  def docker_mount_path(path) do
+    expanded = Path.expand(path)
+
+    case System.get_env("HOST_PROJECT_DIR") do
+      nil -> expanded
+      host_root -> String.replace_prefix(expanded, "/app", host_root)
+    end
+  end
+
+  @doc """
   The section a case id belongs to: the id minus its last segment.
 
   Suites number cases differently — h2spec's ids are slash-separated

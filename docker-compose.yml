@@ -37,6 +37,7 @@ services:
       args:
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        DOCKER_GID: ${DOCKER_GID:-989}
     container_name: reactive_proxy_app
     restart: unless-stopped
     # Graceful shutdown window. Docker sends SIGTERM, waits up to this long for
@@ -79,6 +80,11 @@ services:
       #   raise `stop_grace_period` above by the same amount.
       REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS: "10"
       GIT_SSH_KEY_PATH: /run/secrets/git_deploy_key
+      # Docker-outside-of-Docker: the host path this checkout lives at, so
+      # containers this app spawns via the host daemon (conformance suites)
+      # can bind-mount files this process wrote under /app. See
+      # ReactiveProxy.Conformance.docker_mount_path/1.
+      HOST_PROJECT_DIR: ${PWD}
     volumes:
       # Mount source code for hot reload
       - .:/app:cached
@@ -87,6 +93,9 @@ services:
       - build:/app/_build
       # Named volume for proxy data (certificates, uploaded files)
       - proxy_data:/app/proxy_data
+      # Docker-outside-of-Docker: host's daemon socket, for docker-only
+      # conformance suites (h2spec-forward, autobahn-client, http-garden, http11probe)
+      - /var/run/docker.sock:/var/run/docker.sock
       # SSH deploy key for Observatory git fetch/pull (read-only)
       - ${GIT_SSH_KEY_FILE}:/run/secrets/git_deploy_key:ro
       # SSH known_hosts for GitHub (container path uses /etc to avoid coupling to username)

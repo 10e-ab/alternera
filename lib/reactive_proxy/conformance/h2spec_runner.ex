@@ -924,7 +924,8 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
         :reverse -> host_gateway_args()
       end
 
-    ["run", "--rm", "-v", "#{mount_dir}:/reports"] ++ add_host ++ [image]
+    ["run", "--rm", "-v", "#{ReactiveProxy.Conformance.docker_mount_path(mount_dir)}:/reports"] ++
+      add_host ++ [image]
   end
 
   # ── validity and annotation ──────────────────────────────────────────

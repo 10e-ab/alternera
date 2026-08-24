@@ -1163,7 +1163,12 @@ defmodule ReactiveProxy.Conformance.Http11ProbeRunner do
       "rp-http11probe-#{paths.stamp}-#{System.unique_integer([:positive])}"
 
     ["run", "--rm", "--name", container] ++
-      ["-v", "#{Path.expand(paths.work)}:/work", "--workdir", "/work"] ++
+      [
+        "-v",
+        "#{ReactiveProxy.Conformance.docker_mount_path(paths.work)}:/work",
+        "--workdir",
+        "/work"
+      ] ++
       ["--add-host", "#{target_name(opts)}:#{gateway}"] ++
       [Keyword.fetch!(opts, :image)] ++
       ["--host", target_name(opts), "--port", to_string(probe_target_port(opts))] ++

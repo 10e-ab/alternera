@@ -494,9 +494,9 @@ defmodule ReactiveProxy.Conformance.AutobahnRunner do
         "-p",
         "127.0.0.1:#{port}:#{port}",
         "-v",
-        "#{paths.config}:/config",
+        "#{ReactiveProxy.Conformance.docker_mount_path(paths.config)}:/config",
         "-v",
-        "#{paths.reports}:/reports",
+        "#{ReactiveProxy.Conformance.docker_mount_path(paths.reports)}:/reports",
         image,
         "wstest",
         "--mode",
@@ -734,7 +734,12 @@ defmodule ReactiveProxy.Conformance.AutobahnRunner do
     # the docker pipe and a long case family looks wedged for minutes
     # while it is in fact working.
     ["run", "--rm", "--name", container, "-e", "PYTHONUNBUFFERED=1"] ++
-      ["-v", "#{paths.config}:/config", "-v", "#{paths.reports}:/reports"] ++
+      [
+        "-v",
+        "#{ReactiveProxy.Conformance.docker_mount_path(paths.config)}:/config",
+        "-v",
+        "#{ReactiveProxy.Conformance.docker_mount_path(paths.reports)}:/reports"
+      ] ++
       host_gateway ++ [image]
   end
 
