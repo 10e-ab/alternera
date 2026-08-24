@@ -64,7 +64,12 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
   alias X509.PrivateKey
   alias X509.RDNSequence
 
-  @default_validity_days 3650
+  # One year. Public CAs and the TLS scanners grade anything over 398 days
+  # as excessive (testssl `cert_extlifeSpan`), and the 3650 this used to be
+  # was the last real red on `testssl-ingress`. Only NEWLY minted endpoint
+  # certificates get this — an already-persisted one keeps its own validity
+  # until it is rotated.
+  @default_validity_days 365
   @default_key_size 2048
   @organization "ReactiveProxy"
   @cert_filename "endpoint.pem"

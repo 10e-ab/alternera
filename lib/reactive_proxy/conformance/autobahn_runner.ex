@@ -46,6 +46,7 @@ defmodule ReactiveProxy.Conformance.AutobahnRunner do
 
   alias ReactiveProxy.Conformance
   alias ReactiveProxy.Conformance.AutobahnReport
+  alias ReactiveProxy.Conformance.Waivers
   alias ReactiveProxy.Conformance.EchoWsUpstream
   alias ReactiveProxy.Conformance.Fixtures
 
@@ -211,6 +212,7 @@ defmodule ReactiveProxy.Conformance.AutobahnRunner do
            :ok <- check_listener(opts),
            {:ok, cases, output, meta} <- with_fixtures(opts, image, paths, log) do
         File.write!(paths.log, output)
+        cases = waive(cases, suite, log)
         summary = AutobahnReport.summary(cases)
 
         {:ok,
@@ -807,6 +809,31 @@ defmodule ReactiveProxy.Conformance.AutobahnRunner do
   end
 
   # ── Report collection ────────────────────────────────────────────────
+
+  # ── Waived cases ────────────────────────────────────────────────────────
+  #
+  # The register is `ReactiveProxy.Conformance.Waivers` — what qualifies, the
+  # long-form reasons, and the deliberate reds that are pointedly NOT waived.
+  # Applied once, after the slices are merged, so a waived case is counted the
+  # same way whether the run was sliced or not.
+  defp waive(cases, suite, log) do
+    waivers = Waivers.for_suite(suite)
+
+    if waivers == %{} do
+      cases
+    else
+      Enum.map(cases, fn c ->
+        case Map.fetch(waivers, c.id) do
+          {:ok, reason} when c.status != :skip ->
+            log.("[#{suite}] #{c.id} waived: #{reason}")
+            %{c | status: :skip, detail: reason}
+
+          _ ->
+            c
+        end
+      end)
+    end
+  end
 
   defp collect_cases(outdir, output, status, suite, log, log_path, opts \\ []) do
     index = Path.join(outdir, "index.json")

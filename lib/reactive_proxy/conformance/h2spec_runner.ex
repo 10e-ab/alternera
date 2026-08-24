@@ -71,6 +71,7 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
   alias ReactiveProxy.Conformance.LoopbackRelay
   alias ReactiveProxy.Conformance.OkUpstream
   alias ReactiveProxy.Conformance.ProbeUpstream
+  alias ReactiveProxy.Conformance.Waivers
 
   require Logger
 
@@ -278,6 +279,7 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
            {:ok, cases, runner_desc, output} <- with_fixtures(opts, runner, gateway, paths, log),
            :ok <- check_validity(opts, cases, log) do
         File.write!(paths.log, output)
+        cases = waive(cases, suite, log)
         {annotated, observations} = annotate(opts, cases, reports_dir, log)
         summary = H2specJunit.summary(annotated)
 
@@ -947,6 +949,31 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
   # The forward suite reads the newest reverse report and tags every case
   # that behaved differently at the two doors — the single most useful
   # output of having two suites, and the reason they share a corpus.
+  # ── Waived cases ────────────────────────────────────────────────────────
+  #
+  # The register itself is `ReactiveProxy.Conformance.Waivers` — what qualifies
+  # as a waiver, the long-form reasons, and the deliberate reds that are
+  # pointedly NOT waived. Applied here, before annotation, so a waived case is
+  # never counted as a difference from the reverse listener either.
+  defp waive(cases, suite, log) do
+    waivers = Waivers.for_suite(suite)
+
+    if waivers == %{} do
+      cases
+    else
+      Enum.map(cases, fn c ->
+        case Map.fetch(waivers, c.id) do
+          {:ok, reason} when c.status != :skip ->
+            log.("[#{suite}] #{c.id} waived: #{reason}")
+            %{c | status: :skip, detail: reason}
+
+          _ ->
+            c
+        end
+      end)
+    end
+  end
+
   defp annotate(opts, cases, reports_dir, log) do
     case Keyword.fetch!(opts, :listener) do
       :reverse ->

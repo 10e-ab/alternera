@@ -354,7 +354,16 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
   defp continue_handshake(hello_socket, entry, sni, token, started_us) do
     case site_cert_options(entry) do
       {:ok, cert_opts} ->
-        continue_opts = cert_opts ++ [alpn_preferred_protocols: ["h2", "http/1.1"]]
+        # Pin the TLS 1.2 signature algorithms to OTP's default set. testssl
+        # observed this listener signing with `RSA+SHA1` while the secure
+        # ingress, on the same OTP, does not (CONFORMANCE_FINDINGS.md
+        # candidate #13); the default set contains no SHA1.
+        continue_opts =
+          cert_opts ++
+            [
+              alpn_preferred_protocols: ["h2", "http/1.1"],
+              signature_algs: :ssl.signature_algs(:default, :"tlsv1.2")
+            ]
 
         case :ssl.handshake_continue(hello_socket, continue_opts, @handshake_timeout_ms) do
           {:ok, ssl_socket} ->

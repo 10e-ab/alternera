@@ -832,17 +832,20 @@ relay. Behaviour tallies were 509 `OK`, 4 `NON-STRICT`, 3 `INFORMATIONAL`,
 `UNCLEAN` and no `WRONG CODE`, so the relay's half-close and drain are
 behaving.
 
-### The one red case is the fixture, not the proxy
+### The one red case is the fixture, not the proxy — and is now waived
 
 `6.1.2` — *"Send fragmented text message, 3 fragments each of length 0"* —
-comes back `behavior FAILED | close FAILED | remote code 1008`. The middle
+came back `behavior FAILED | close FAILED | remote code 1008`. The middle
 frame is a zero-byte non-final continuation, and **Bandit** answers that
 with `1008 "Received zero byte non-fin continuation frame"`
 (`bandit/lib/bandit/websocket/connection.ex`). The proxy relayed the
-frames faithfully; our echo upstream chose to close. Treat it as a known
-red until the fixture changes — it is not a proxy finding, and it is a
-reminder that "the reference peer is green" is an assumption worth
-checking per case.
+frames faithfully; our echo upstream chose to close. Since 2026-08-24 it is
+**waived** in `Conformance.Waivers` (finding N9 in
+`docs/CONFORMANCE_FINDINGS.md`): the case still runs and is still in the
+report, as a skip carrying that reason, so `autobahn-server` reads
+**516 / 0 / 1**. It is not a proxy finding, and it is a reminder that "the
+reference peer is green" is an assumption worth checking per case — the
+waiver reopens if the fixture moves off Bandit.
 
 ### The real finding was invisible in the matrix — and is now FIXED
 
@@ -1172,7 +1175,7 @@ Worth reading rather than counting (`observations.highlights`):
   listener: the in-process `OkUpstream` sent no HSTS header and Bandit
   compressed its responses by default. They said nothing about the
   proxy's TLS, so on 2026-08-24 the fixture was changed to send
-  `Strict-Transport-Security` and to not compress (`http_1_options:
+  `Strict-Transport-Security` and to not compress (`http_options:
   [compress: false]`), and both are green. Not a waiver: the cases still
   grade the real response path, the origin just stopped tripping them.
 - **`cert_chain_of_trust` passes, and that is a positive result.** The

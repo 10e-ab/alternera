@@ -81,6 +81,7 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
   alias ReactiveProxy.Conformance.Fixtures
   alias ReactiveProxy.Conformance.OkUpstream
   alias ReactiveProxy.Conformance.TestsslReport
+  alias ReactiveProxy.Conformance.Waivers
 
   require Logger
 
@@ -768,7 +769,6 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
   defp interpret(opts, document, repaired?, output, status, target, suite, log) do
     with {:ok, cases} <-
            TestsslReport.parse(document, attributions: attributions(target)) do
-      summary = TestsslReport.summary(cases)
       problems = TestsslReport.validity_problems(cases, sections(opts, target))
 
       cond do
@@ -784,6 +784,11 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
              "than diffed as a regression. Re-run it."}
 
         true ->
+          # After `validity_problems/1`: a waiver must never be able to hide a
+          # run that cannot be believed.
+          cases = waive(cases, suite, log)
+          summary = TestsslReport.summary(cases)
+
           log.(
             "[#{suite}] #{summary.total} findings: #{summary.passed} passed, " <>
               "#{summary.failed} failed, #{summary.skipped} skipped"
@@ -794,6 +799,29 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
 
           {:ok, cases, document, output, meta(opts, repaired?, status)}
       end
+    end
+  end
+
+  # The register is `ReactiveProxy.Conformance.Waivers` — what qualifies, the
+  # long-form reasons, and the deliberate reds that are pointedly NOT waived.
+  # Same shape as the h2spec and probe runners: the case stays in the run
+  # and in the totals, as a `skip` carrying its reason.
+  defp waive(cases, suite, log) do
+    waivers = Waivers.for_suite(suite)
+
+    if waivers == %{} do
+      cases
+    else
+      Enum.map(cases, fn c ->
+        case Map.fetch(waivers, c.id) do
+          {:ok, reason} when c.status != :skip ->
+            log.("[#{suite}] #{c.id} waived: #{reason}")
+            %{c | status: :skip, detail: reason}
+
+          _ ->
+            c
+        end
+      end)
     end
   end
 

@@ -129,6 +129,7 @@ which is the actual evidence. Reading guide and full baseline:
 | [N6](#n6) | We refuse a trailing space in a chunk-size line where all three references forward it — alone in the strictest SAFE option | 1 | Not a bug |
 | [N7](#n7) | `http2/3.5/2` is red at the forward door because two CORRECT behaviours meet — **WAIVED 2026-08-24** (skip-with-reason, forward suite only) | 1 | Not a bug |
 | [N8](#n8) | `testssl-ingress` `cert_chain_of_trust` is red because the scanner's bundled OpenSSL 1.0.2 refuses the endpoint's own `CA:FALSE` leaf as a trust anchor — **WAIVED 2026-08-24** (ingress suite only) | 1 | Not a bug |
+| [N9](#n9) | Autobahn `6.1.2` is red because the Bandit echo fixture behind the relay closes 1008 on a zero-byte continuation frame — the relay forwarded every byte — **WAIVED 2026-08-24** (server suite only) | 1 | Not a bug |
 | [F24](#f24) | **Forward door:** error responses claim `Connection: keep-alive` and then close the socket; the reverse door says `close` | 0 — no suite measures it | Low |
 | [F25](#f25) | **Both doors:** a trailer section that is not the RFC grammar (a bare LF after the last chunk) is buffered forever instead of refused — the client times out — **FIXED 2026-08-24** | 1 (+1 already green) | was Medium |
 | [F26](#f26) | **Both doors:** the 4 KiB chunk-size-line cap was enforced only while the line was still arriving, so a line that arrived WITH its CRLF skipped it — an 80 KB extension was forwarded — **FIXED 2026-08-24** | 1 (flapping) | was Low–Medium |
@@ -171,7 +172,7 @@ of the counts in the rest of the table.
 
 Not candidates: N1–N5, the testssl `cert_extlifeSpan` / `HSTS` / `BREACH`
 / `FS_KEMs` / `cert_revocation` findings (decision, fixture, fixture,
-scanner artifact, fixture) and Autobahn `6.1.2` (fixture).
+scanner artifact, fixture) and Autobahn `6.1.2` (fixture — waived, [N9](#n9)).
 
 **On severity.** None of these is an exploit on its own. Each is a *desync
 primitive*: it only matters when the next hop reads the same bytes
@@ -2112,6 +2113,57 @@ intermediate it was given — so it is deliberately not waived there. If the
 ingress case ever turns green on its own, the pinned image moved; re-check
 `FS_KEMs` in the same run.
 
+
+## N9 — Autobahn `6.1.2` is the echo fixture closing, not the relay — WAIVED {#n9}
+
+**Case:** `6.1.2` — *"Send fragmented text message, 3 fragments each of
+length 0"* — `behavior FAILED | close FAILED | remote code 1008`. Red on
+`autobahn-server` in every run (2026-08-24 08:01, 13:20, 17:40 — the last is
+run `fceb7713`, 516 / 1 / 0, "unchanged"). `autobahn-client` is green.
+
+**What the tool sends:** one TEXT frame with `fin=0` and an empty payload,
+then two empty CONTINUATION frames (the second final), then CLOSE. The
+per-case report (`reports/reactiveproxy_case_6_1_2.json`) records
+`txFrameStats {"1": 1, "0": 2, "8": 1}` and expects an empty message echoed
+back with a 1000 close.
+
+**What came back:** `rxFrameStats {"8": 1}` — a single CLOSE frame,
+`remoteCloseCode 1008`, no reason text. Autobahn scores that "the
+connection was failed by the wrong endpoint".
+
+**Who sent the 1008:** the echo peer behind the relay,
+`Conformance.EchoWsUpstream`, is served by Bandit 1.12.4, and Bandit
+refuses the middle frame unconditionally —
+`deps/bandit/lib/bandit/websocket/connection.ex`:
+
+```elixir
+%Frame.Continuation{fin: false} = frame ->
+  if frame_size == 0 do
+    do_error(1008, "Received zero byte non-fin continuation frame", socket, connection)
+```
+
+A fragment-flood guard: RFC 6455 §5.4 permits zero-length fragments, but a
+peer that streams them forever costs a frame parse each for no message
+progress, and Bandit chooses to close. The relay forwarded all three frames
+to Bandit verbatim and Bandit's close back to the fuzzer, which is precisely
+what the wire shows and precisely what a proxy should do. Every neighbouring
+case is green — `6.1.1`, `6.1.3` and all twenty of the `5.*` fragmentation
+cases — so the relay's fragment handling is measured, and passes.
+
+**Why waive rather than leave red:** bar 2 in `Conformance.Waivers` — a
+decision with a named trigger. The behaviour is the fixture's, the relay
+cannot make it green without altering frames, and a permanent red on the one
+WebSocket suite was training readers to skip the matrix. Waived on
+`autobahn-server` only: `autobahn-client` tests our client role against
+Autobahn's own server and no Bandit sits in that path, so a red `6.1.2` there
+would be ours.
+
+**Reopens if** the fixture moves off Bandit or Bandit drops the guard — then
+the case measures the relay again and the waiver must go. Note the previous
+`EchoWsHandler` moduledoc claimed "Bandit's own Autobahn run of exactly this
+handler is green"; with an unconditional 1008 branch that cannot be true for
+`6.1.2` (Bandit's suite must exclude it), and the doc now says so.
+
 ## N6 — We refuse a trailing space in a chunk-size line, alone {#n6}
 
 **Case:** `ours/trailing-space-chunk-size` (`http-garden-reverse`), red since
@@ -2170,7 +2222,8 @@ to start. Details in [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) and
   [N8](#n8). The 3650-day endpoint certificate default became 365 days the
   same day (persisted certificates keep theirs until rotated). The two `[fixture]` reds on the reverse suite (`HSTS`,
   `BREACH`) were closed the same day by fixing the fixture upstream.
-* **One Autobahn red** (`6.1.2`) attributed to the fixture, not the proxy.
+* **One Autobahn red** (`6.1.2`) attributed to the fixture, not the proxy —
+  **waived 2026-08-24** ([N9](#n9)); `autobahn-server` now reads 516 / 0 / 1.
 * **A rare flake in the unit suite, harness-side, not a proxy defect.**
   `h1_pool_forwarder_test.exs` "a legal coding list ending in chunked is
   still forwarded (F2 guard rail)" fails roughly once in 30–100 runs with
