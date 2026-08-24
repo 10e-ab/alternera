@@ -3247,7 +3247,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <.details_field label="Total" value={to_string(@run.total_tests || 0)} />
           <.details_field label="Passed" value={to_string(@run.passed_count || 0)} />
           <.details_field label="Failed" value={to_string(@run.failed_count || 0)} />
-          <.details_field label="Skipped" value={to_string(@run.skipped_count || 0)} />
+          <%!-- NOT "Skipped": these cases ran and returned a verdict, the suite
+                just does not grade them (MAY-level, informational, or not
+                decidable from the response alone). See the run detail page. --%>
+          <.details_field label="Unscored" value={to_string(@run.skipped_count || 0)} />
         </.details_section>
       </.details_grid>
 

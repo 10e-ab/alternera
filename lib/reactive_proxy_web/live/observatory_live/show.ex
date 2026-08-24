@@ -255,10 +255,21 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
               <div>{@run.failed_count || 0}</div>
             </div>
             <div>
-              <div class="text-gray-500">Skipped</div>
+              <div class="text-gray-500">Unscored</div>
               <div>{@run.skipped_count || 0}</div>
             </div>
           </div>
+          <p
+            :if={(@run.skipped_count || 0) > 0}
+            class="-mt-4 mb-6 text-xs text-gray-500 dark:text-gray-400"
+          >
+            Unscored cases <span class="font-medium">run and report a verdict</span>
+            — they are not switched off. A suite leaves a case unscored when it is
+            MAY-level or informational, or when the observation cannot be graded
+            from the response alone (Http11Probe marks 54 of its 213 this way, the
+            same 54 for every server it publishes). Waived cases are counted here
+            too, with the reason on the case row.
+          </p>
           <div :if={@conformance_diff} class="mb-6">
             <.conformance_diff_block id="conformance-diff" diff={@conformance_diff} />
           </div>

@@ -29,7 +29,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
 
   @doc """
   Groups sorted results by section, preserving order. Each entry is
-  `{section, %{passed: n, failed: n, cases: [...]}}`.
+  `{section, %{passed: n, failed: n, unscored: n, cases: [...]}}`.
+
+  `unscored` is reported separately from `passed`/`failed` and is deliberately
+  NOT called "skipped": those cases ran and returned a verdict, the suite just
+  does not grade them.
   """
   @spec group_by_section([map()]) :: [{String.t(), map()}]
   def group_by_section(results) do
@@ -40,6 +44,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
        %{
          passed: Enum.count(cases, &(&1.status == :pass)),
          failed: Enum.count(cases, &(&1.status in [:fail, :error])),
+         unscored: Enum.count(cases, &(&1.status == :skip)),
          cases: cases
        }}
     end)
@@ -178,7 +183,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
                   {section}
                 </span>
                 <span class="ml-2 text-gray-500 dark:text-gray-400">
-                  {summary.passed} passed, {summary.failed} failed
+                  {section_summary_line(summary)}
                 </span>
               </td>
             </tr>
@@ -211,10 +216,27 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
       "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
       status_class(@status)
     ]}>
-      {@status}
+      {case_status_label(@status)}
     </span>
     """
   end
+
+  # Built here rather than inline in the template: an inline `<%= if %>` puts
+  # newlines and indentation into the middle of the sentence, which renders
+  # fine but makes the text untestable and awkward to read in the DOM.
+  defp section_summary_line(%{passed: p, failed: f, unscored: 0}),
+    do: "#{p} passed, #{f} failed"
+
+  defp section_summary_line(%{passed: p, failed: f, unscored: u}),
+    do: "#{p} passed, #{f} failed, #{u} unscored"
+
+  # `:skip` is shown as "unscored", never "skipped": the case ran and returned
+  # a verdict — the suite declined to GRADE it (MAY-level, informational, not
+  # decidable from the response alone), or it is waived with a reason in the
+  # Detail column. "Skipped" reads as "switched off", which is the one thing
+  # it does not mean.
+  defp case_status_label(:skip), do: "unscored"
+  defp case_status_label(status), do: status
 
   defp status_class(:pass),
     do: "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300"

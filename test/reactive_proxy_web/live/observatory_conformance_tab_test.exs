@@ -391,6 +391,57 @@ defmodule ReactiveProxyWeb.ObservatoryConformanceTabTest do
     assert has_element?(view, "#conformance-cases", "generic/1/1")
   end
 
+  test "an unscored case is never labelled 'skipped' anywhere on the run page",
+       %{conn: conn} do
+    # A case the suite declines to GRADE still RAN and returned a verdict.
+    # Calling that "skipped" reads as "switched off", which is the one thing
+    # it does not mean — and it is how 54 of Http11Probe's 213 cases, the same
+    # 54 for every server it publishes, were being presented.
+    run = create_conformance_run!()
+
+    create_result!(run, %{
+      test_file: "cookies/COOK-NUL",
+      test_name: "NUL byte in cookie value",
+      status: :skip,
+      error_message: "unscored by the tool (NotApplicable)"
+    })
+
+    create_result!(run, %{test_file: "generic/1/1", test_name: "preface", status: :pass})
+
+    {:ok, view, html} = live(conn, "/observatory/runs/#{run.id}")
+
+    assert html =~ "Unscored"
+    refute html =~ "Skipped"
+
+    # The per-case badge, not just the summary tile.
+    assert has_element?(view, "#conformance-cases", "unscored")
+    refute has_element?(view, "#conformance-cases td", "skip")
+
+    # And the reason still travels with the case.
+    assert has_element?(view, "#conformance-cases", "unscored by the tool (NotApplicable)")
+  end
+
+  test "the per-section rollup counts unscored separately from passed and failed",
+       %{conn: conn} do
+    run = create_conformance_run!()
+
+    for {file, status} <- [
+          {"cookies/COOK-NUL", :skip},
+          {"cookies/COOK-EMPTY", :skip},
+          {"cookies/COOK-ECHO", :pass}
+        ] do
+      create_result!(run, %{test_file: file, test_name: file, status: status})
+    end
+
+    {:ok, view, _html} = live(conn, "/observatory/runs/#{run.id}")
+
+    assert has_element?(
+             view,
+             "#conformance-cases tr[data-conformance-section='cookies']",
+             "1 passed, 0 failed, 2 unscored"
+           )
+  end
+
   defp flash_error(view) do
     view.pid
     |> :sys.get_state()
