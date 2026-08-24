@@ -85,37 +85,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
         {:error, :chunk_size_line_too_long}
 
       {pos, 2} ->
-        # `pos` indexes into `full` (size_buf <> bytes). Bytes already in
-        # size_buf were forwarded in earlier feed calls, so the only
-        # framing bytes "consumed" *this call* are the input bytes up to
-        # the end of the CRLF.
-        full_line = binary_part(full, 0, pos)
-        section_end = pos + 2
-        rest = binary_part(full, section_end, byte_size(full) - section_end)
-
-        bytes_from_input = max(0, section_end - byte_size(d.size_buf))
-
-        line_consumed_from_input =
-          if bytes_from_input == 0, do: <<>>, else: binary_part(bytes, 0, bytes_from_input)
-
-        next_consumed =
-          if d.unwrap?, do: consumed, else: consumed <> line_consumed_from_input
-
-        case parse_chunk_size(full_line) do
-          {:ok, 0} ->
-            new_d = %{d | phase: :trailers, size_buf: <<>>, trailer_buf: <<>>}
-            do_feed(new_d, rest, next_consumed)
-
-          {:ok, n} ->
-            new_d = %{d | phase: :chunk_data, size_buf: <<>>, remaining: n}
-            do_feed(new_d, rest, next_consumed)
-
-          {:error, reason} ->
-            {:error, reason}
-
-          :error ->
-            {:error, :invalid_chunk_size}
-        end
+        complete_size_line(d, bytes, consumed, full, pos)
     end
   end
 
@@ -244,6 +214,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
           []
       end
     end)
+  end
+
+  # The size line is complete: split it off `full`, work out how much of THIS
+  # call's input the line accounted for, and move to the phase its size names.
+  defp complete_size_line(d, bytes, consumed, full, pos) do
+    # `pos` indexes into `full` (size_buf <> bytes). Bytes already in
+    # size_buf were forwarded in earlier feed calls, so the only
+    # framing bytes "consumed" *this call* are the input bytes up to
+    # the end of the CRLF.
+    full_line = binary_part(full, 0, pos)
+    section_end = pos + 2
+    rest = binary_part(full, section_end, byte_size(full) - section_end)
+
+    bytes_from_input = max(0, section_end - byte_size(d.size_buf))
+
+    line_consumed_from_input =
+      if bytes_from_input == 0, do: <<>>, else: binary_part(bytes, 0, bytes_from_input)
+
+    next_consumed =
+      if d.unwrap?, do: consumed, else: consumed <> line_consumed_from_input
+
+    case parse_chunk_size(full_line) do
+      {:ok, 0} ->
+        new_d = %{d | phase: :trailers, size_buf: <<>>, trailer_buf: <<>>}
+        do_feed(new_d, rest, next_consumed)
+
+      {:ok, n} ->
+        new_d = %{d | phase: :chunk_data, size_buf: <<>>, remaining: n}
+        do_feed(new_d, rest, next_consumed)
+
+      {:error, reason} ->
+        {:error, reason}
+
+      :error ->
+        {:error, :invalid_chunk_size}
+    end
   end
 
   # RFC 9112 §7.1:

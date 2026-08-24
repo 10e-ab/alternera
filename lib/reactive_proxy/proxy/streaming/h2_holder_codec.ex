@@ -2414,16 +2414,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # `byte_size(payload)`, or a padded peer under-credits and stalls.
     state = credit_inbound_data_flow(state, sid, flow_size)
 
-    cond do
-      # RFC 9113 §5.1, half-closed (remote): the client sent END_STREAM, so its
-      # request half is finished and DATA on it is a STREAM error of type
-      # STREAM_CLOSED (h2spec `5.1/5`). We used to forward it to the upstream.
-      inbound_done?(state, sid) ->
-        stream_closed_error(state, sid, :data)
-
-      true ->
-        state = mark_inbound_done(state, sid, end_stream?)
-        dispatch_inbound_data(state, sid, end_stream?, payload)
+    # RFC 9113 §5.1, half-closed (remote): the client sent END_STREAM, so its
+    # request half is finished and DATA on it is a STREAM error of type
+    # STREAM_CLOSED (h2spec `5.1/5`). We used to forward it to the upstream.
+    if inbound_done?(state, sid) do
+      stream_closed_error(state, sid, :data)
+    else
+      state = mark_inbound_done(state, sid, end_stream?)
+      dispatch_inbound_data(state, sid, end_stream?, payload)
     end
   end
 
@@ -2753,29 +2751,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
 
       _ ->
-        cond do
-          idle_stream?(state, sid) ->
-            # RFC 9113 §5.1: any frame other than HEADERS or PRIORITY on a
-            # stream in the idle state is a connection PROTOCOL_ERROR (h2spec
-            # `5.1/1`). The connection-level flow credit already happened, so
-            # the window does not leak on the way out.
-            idle_stream_goaway(state, sid, :data)
+        dispatch_data_without_stream(state, sid)
+    end
+  end
 
-          Map.get(state.closed_sids, sid) == :completed ->
-            # Closed by the client's own END_STREAM — a CONNECTION error
-            # (h2spec `5.1/11`, `6.1/2`).
-            stream_closed_connection_error(state, sid, :data)
+  # DATA arrived for a stream we hold no entry for: either it was never opened,
+  # or it is already gone. Which of those decides between a connection error, a
+  # stream error and silence.
+  defp dispatch_data_without_stream(state, sid) do
+    cond do
+      idle_stream?(state, sid) ->
+        # RFC 9113 §5.1: any frame other than HEADERS or PRIORITY on a
+        # stream in the idle state is a connection PROTOCOL_ERROR (h2spec
+        # `5.1/1`). The connection-level flow credit already happened, so
+        # the window does not leak on the way out.
+        idle_stream_goaway(state, sid, :data)
 
-          Map.get(state.closed_sids, sid) == :peer_reset ->
-            # The client reset it and then kept sending — a STREAM error
-            # (h2spec `5.1/8`).
-            stream_closed_error(state, sid, :data)
+      Map.get(state.closed_sids, sid) == :completed ->
+        # Closed by the client's own END_STREAM — a CONNECTION error
+        # (h2spec `5.1/11`, `6.1/2`).
+        stream_closed_connection_error(state, sid, :data)
 
-          true ->
-            # A stream WE reset (§5.1: frames the peer already had in flight
-            # MUST be ignored), or one that has fallen off the bounded set.
-            state
-        end
+      Map.get(state.closed_sids, sid) == :peer_reset ->
+        # The client reset it and then kept sending — a STREAM error
+        # (h2spec `5.1/8`).
+        stream_closed_error(state, sid, :data)
+
+      true ->
+        # A stream WE reset (§5.1: frames the peer already had in flight
+        # MUST be ignored), or one that has fallen off the bounded set.
+        state
     end
   end
 

@@ -46,9 +46,9 @@ defmodule ReactiveProxy.Conformance.AutobahnRunner do
 
   alias ReactiveProxy.Conformance
   alias ReactiveProxy.Conformance.AutobahnReport
-  alias ReactiveProxy.Conformance.Waivers
   alias ReactiveProxy.Conformance.EchoWsUpstream
   alias ReactiveProxy.Conformance.Fixtures
+  alias ReactiveProxy.Conformance.Waivers
 
   require Logger
 

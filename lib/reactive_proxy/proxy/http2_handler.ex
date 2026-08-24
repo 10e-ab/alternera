@@ -842,68 +842,86 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  defp answer_one_control_frame(sock, transport, frame, {:ok, window, headers_seen?} = acc) do
-    case frame do
-      {:ping, false, payload} ->
-        # PING frame: length=8, type=0x6, flags=0x1 (ACK), stream_id=0.
-        _ = do_send(sock, transport, H2FrameRouter.encode_frame(0x6, 0x1, 0, payload))
+  defp answer_one_control_frame(sock, transport, frame, {:ok, _window, _headers_seen?} = acc) do
+    answer_frame(frame, sock, transport, acc)
+  end
+
+  defp answer_frame({:ping, false, payload}, sock, transport, acc) do
+    # PING frame: length=8, type=0x6, flags=0x1 (ACK), stream_id=0.
+    _ = do_send(sock, transport, H2FrameRouter.encode_frame(0x6, 0x1, 0, payload))
+    {:cont, acc}
+  end
+
+  defp answer_frame({:settings, false, settings}, sock, transport, acc) do
+    case H2FrameRouter.validate_settings(Map.new(settings)) do
+      :ok ->
+        # SETTINGS frame: length=0, type=0x4, flags=0x1 (ACK), stream_id=0.
+        _ = do_send(sock, transport, H2FrameRouter.encode_frame(0x4, 0x1, 0, <<>>))
         {:cont, acc}
 
-      {:settings, false, settings} ->
-        case H2FrameRouter.validate_settings(Map.new(settings)) do
-          :ok ->
-            # SETTINGS frame: length=0, type=0x4, flags=0x1 (ACK), stream_id=0.
-            _ = do_send(sock, transport, H2FrameRouter.encode_frame(0x4, 0x1, 0, <<>>))
-            {:cont, acc}
-
-          {:error, code, reason} ->
-            {:halt, {:error, {:invalid_settings, code, reason}}}
-        end
-
-      # RFC 9113 §8.2: a client MUST NOT send PUSH_PROMISE (h2spec `8.2/1`).
-      {:push_promise, _sid, _promised_id, _block} ->
-        {:halt, {:error, :client_push_promise}}
-
-      # §6.9: an increment of 0 is a PROTOCOL_ERROR — at the connection level a
-      # connection error (h2spec `6.9/1`).
-      {:window_update, 0, 0} ->
-        {:halt, {:error, :window_update_zero_increment}}
-
-      # §6.9.1: a connection window pushed above 2^31-1 is a FLOW_CONTROL_ERROR
-      # (h2spec `6.9.1/2`, which needs two frames to get there — hence a running
-      # total rather than a per-frame check).
-      {:window_update, 0, increment} ->
-        if window + increment > @h2_max_window do
-          {:halt, {:error, :connection_window_overflow}}
-        else
-          {:cont, {:ok, window + increment, headers_seen?}}
-        end
-
-      # The first HEADERS ends the idle period; `find_authority/2` takes it from
-      # here. Keep answering control frames after it, but stop applying the
-      # idle-stream rules — a POST arrives as HEADERS + DATA in one batch, and
-      # that DATA is perfectly legal.
-      {:headers, _sid, _end_stream?, _end_headers?, _block} ->
-        {:cont, {:ok, window, true}}
-
-      # §5.1: before any HEADERS, every stream on this connection is idle, and a
-      # DATA / RST_STREAM / stream-level WINDOW_UPDATE on an idle stream is a
-      # connection PROTOCOL_ERROR. The codec holds the same rule (F23) but only
-      # starts once a HEADERS has named an upstream — and these cases never send
-      # one (h2spec `5.1/{1,2,3}`, `6.4/2`).
-      {:data, _sid, _es?, _payload, _flow} when not headers_seen? ->
-        {:halt, {:error, {:idle_stream, :data}}}
-
-      {:rst_stream, _sid, _code} when not headers_seen? ->
-        {:halt, {:error, {:idle_stream, :rst_stream}}}
-
-      {:window_update, _sid, _increment} when not headers_seen? ->
-        {:halt, {:error, {:idle_stream, :window_update}}}
-
-      _other ->
-        {:cont, acc}
+      {:error, code, reason} ->
+        {:halt, {:error, {:invalid_settings, code, reason}}}
     end
   end
+
+  # RFC 9113 §8.2: a client MUST NOT send PUSH_PROMISE (h2spec `8.2/1`).
+  defp answer_frame({:push_promise, _sid, _promised_id, _block}, _sock, _transport, _acc) do
+    {:halt, {:error, :client_push_promise}}
+  end
+
+  # §6.9: an increment of 0 is a PROTOCOL_ERROR — at the connection level a
+  # connection error (h2spec `6.9/1`).
+  defp answer_frame({:window_update, 0, 0}, _sock, _transport, _acc) do
+    {:halt, {:error, :window_update_zero_increment}}
+  end
+
+  # §6.9.1: a connection window pushed above 2^31-1 is a FLOW_CONTROL_ERROR
+  # (h2spec `6.9.1/2`, which needs two frames to get there — hence a running
+  # total rather than a per-frame check).
+  defp answer_frame(
+         {:window_update, 0, increment},
+         _sock,
+         _transport,
+         {:ok, window, headers_seen?}
+       ) do
+    if window + increment > @h2_max_window do
+      {:halt, {:error, :connection_window_overflow}}
+    else
+      {:cont, {:ok, window + increment, headers_seen?}}
+    end
+  end
+
+  # The first HEADERS ends the idle period; `find_authority/2` takes it from
+  # here. Keep answering control frames after it, but stop applying the
+  # idle-stream rules — a POST arrives as HEADERS + DATA in one batch, and
+  # that DATA is perfectly legal.
+  defp answer_frame(
+         {:headers, _sid, _end_stream?, _end_headers?, _block},
+         _sock,
+         _transport,
+         {:ok, window, _headers_seen?}
+       ) do
+    {:cont, {:ok, window, true}}
+  end
+
+  # §5.1: before any HEADERS, every stream on this connection is idle, and a
+  # DATA / RST_STREAM / stream-level WINDOW_UPDATE on an idle stream is a
+  # connection PROTOCOL_ERROR. The codec holds the same rule (F23) but only
+  # starts once a HEADERS has named an upstream — and these cases never send
+  # one (h2spec `5.1/{1,2,3}`, `6.4/2`).
+  defp answer_frame({:data, _sid, _es?, _payload, _flow}, _sock, _transport, {:ok, _w, false}) do
+    {:halt, {:error, {:idle_stream, :data}}}
+  end
+
+  defp answer_frame({:rst_stream, _sid, _code}, _sock, _transport, {:ok, _w, false}) do
+    {:halt, {:error, {:idle_stream, :rst_stream}}}
+  end
+
+  defp answer_frame({:window_update, _sid, _increment}, _sock, _transport, {:ok, _w, false}) do
+    {:halt, {:error, {:idle_stream, :window_update}}}
+  end
+
+  defp answer_frame(_other, _sock, _transport, acc), do: {:cont, acc}
 
   defp do_send(sock, :gen_tcp, data), do: :gen_tcp.send(sock, data)
   defp do_send(sock, :ssl, data), do: :ssl.send(sock, data)
