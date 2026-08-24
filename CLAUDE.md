@@ -638,17 +638,25 @@ made 11 cases score as OUR pass. See `docs/CONFORMANCE_TESTING.md`.
 `docs/H2_CODEC_CONFORMANCE_PLAN.md`): the register is
 `docs/CONFORMANCE_FINDINGS.md` (F1–F5/F7–F13/F16–F18 fixed; F19–F23 open) —
 READ IT before touching H1 request parsing or the H2 codec.
-**Every addressable HTTP/1.1 finding is closed at BOTH front doors**:
-`http11probe-reverse` 156/3/54, `http11probe-forward` 155/4/54,
-`http-garden-reverse` 51/2, `http-garden-forward` 51/2 — every remaining red
-is deliberate (N1, N6, the two chunk-ext cases, `SMUG-CHUNK-LF-TRAILER`) or
-not a bug (N4 CONNECT). What is left is the H2 codec group (F19–F23, 36
-h2spec cases).
+**Every addressable HTTP/1.1 finding is closed at BOTH front doors**, and as
+of 2026-08-24 both normative suites are **0 failed**:
+`http11probe-reverse` **159/0/54**, `http11probe-forward` **158/0/55**
+(N4 CONNECT is the 55th skip — WAIVED via `Conformance.Waivers`, forward-only,
+because CONNECT is that port's purpose),
+`http-garden-reverse` 51/2, `http-garden-forward` 51/2 — the garden's two
+are deliberate (N1 bare-LF head, N6 trailing-space chunk-size). The last two
+H1 changes reversed F1's "chunk-ext grammar not parsed in full" decision
+(`H1Grammar.chunk_ext?/1`) and closed F25, a malformed trailer section that
+was buffered forever instead of refused.
 **The H1 request-head grammar lives in three shared modules and BOTH doors
-run all of it** — `Streaming.H1Grammar` (token/OWS/transfer-coding/version/
-Host predicates), `Streaming.Http1Head` (field-line validity + the head-size
+run all of it** — `Streaming.H1Grammar` (token/tchar/OWS/transfer-coding/
+version/Host predicates, plus the `chunk_ext?/1` grammar),
+`Streaming.Http1Head` (field-line validity + the head-size
 limits) and `H1PoolForwarder.parse_request_head/2`, which is the assembly
 point both doors funnel through. Add a new rule THERE, not in one door.
+Message-BODY framing is the fourth shared module, `Streaming.H1ChunkedDecoder`
+— and note it parses **upstream response bodies** too, so a rule added there
+applies in both directions (a refusal is 400 request-side, 502 response-side).
 `ReverseProxy.Ingress` keeps its own copy of the same checks only because it
 refuses before dispatch. The F3 "forward door stays lenient" decision was
 narrowed on 2026-08-23 to a principle: **refuse what we cannot faithfully

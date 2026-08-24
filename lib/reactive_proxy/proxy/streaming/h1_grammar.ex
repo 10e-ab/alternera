@@ -25,14 +25,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Grammar do
   def token?(bin) when is_binary(bin), do: all_tchar?(bin)
   def token?(_), do: false
 
+  @doc """
+  True when `c` is a single RFC 9110 §5.6.2 `tchar`.
+
+  The byte-level primitive under `token?/1`, exposed because scanners that
+  walk a line one byte at a time (chunk extensions, trailer field names)
+  need to ask about the *next* byte rather than a whole slice.
+  """
+  @spec tchar?(byte) :: boolean
+  def tchar?(c) when c in ?0..?9 or c in ?a..?z or c in ?A..?Z, do: true
+  def tchar?(c) when is_integer(c), do: c in @tchar
+
   defp all_tchar?(<<>>), do: true
 
-  defp all_tchar?(<<c, rest::binary>>)
-       when c in ?0..?9 or c in ?a..?z or c in ?A..?Z,
-       do: all_tchar?(rest)
-
   defp all_tchar?(<<c, rest::binary>>) do
-    if c in @tchar, do: all_tchar?(rest), else: false
+    if tchar?(c), do: all_tchar?(rest), else: false
   end
 
   @doc """
@@ -66,8 +73,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Grammar do
   `transfer-coding = token *( OWS ";" OWS transfer-parameter )`. An EMPTY list
   element is a parse error, not ignorable whitespace: `,chunked` is not
   `chunked`. Parameters are accepted but not returned — nothing downstream
-  reads them, and a strict parameter parser would refuse real clients for no
-  gain (the same call the chunk-extension grammar makes).
+  reads them. Note this is NOT the call `chunk_ext?/1` makes: a
+  transfer-parameter rides in a header field whose line boundaries the
+  field-line grammar has already settled, whereas a chunk extension rides on
+  the line that decides where the next chunk begins.
 
   Returns `{:ok, names}` or `:error`.
 
@@ -150,4 +159,94 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Grammar do
   end
 
   def version_token(_), do: nil
+
+  @doc """
+  True when `ext` is a valid RFC 9112 §7.1.1 chunk extension list.
+
+  `ext` is the part of a chunk-size line AFTER the first `;` — the caller has
+  already split there and validated `chunk-size = 1*HEXDIG` on the left.
+
+      chunk-ext      = *( BWS ";" BWS chunk-ext-name [ BWS "=" BWS chunk-ext-val ] )
+      chunk-ext-name = token
+      chunk-ext-val  = token / quoted-string
+
+  So `chunk_ext?/1` validates one name/value pair, then loops on each further
+  `;`. `BWS` is grammar-legal here and is accepted — unlike whitespace in the
+  chunk-size itself, which is not in the ABNF at all and stays refused (N6).
+
+  **Why this is parsed in full when transfer-parameters are not.** A chunk
+  extension sits on the line that decides where the next chunk begins, and we
+  forward that line's bytes to the upstream verbatim. Accepting a malformed
+  extension and forwarding it hands the disagreement to the backend, which is
+  request smuggling; refusing is the only safe option we have, because we do
+  not re-emit the line canonically. Splitting on `;` is not enough — a
+  quoted-string may contain one — hence the scanner.
+
+  The one extension deployed at scale, `;chunk-signature=<hex>` (AWS SigV4
+  streaming uploads), is `token "=" token` and passes.
+  """
+  @spec chunk_ext?(term) :: boolean
+  def chunk_ext?(bin) when is_binary(bin), do: ext_name(skip_bws(bin))
+  def chunk_ext?(_), do: false
+
+  defp ext_name(bin) do
+    case take_token(bin) do
+      {<<>>, _rest} -> false
+      {_name, rest} -> ext_after_name(skip_bws(rest))
+    end
+  end
+
+  defp ext_after_name(<<?=, rest::binary>>), do: ext_value(skip_bws(rest))
+  defp ext_after_name(rest), do: ext_end(rest)
+
+  defp ext_value(<<?", rest::binary>>) do
+    case quoted_string_rest(rest) do
+      {:ok, after_quote} -> ext_end(skip_bws(after_quote))
+      :error -> false
+    end
+  end
+
+  defp ext_value(bin) do
+    case take_token(bin) do
+      {<<>>, _rest} -> false
+      {_value, rest} -> ext_end(skip_bws(rest))
+    end
+  end
+
+  defp ext_end(<<>>), do: true
+  defp ext_end(<<?;, rest::binary>>), do: ext_name(skip_bws(rest))
+  defp ext_end(_), do: false
+
+  # Walks a quoted-string from just after the opening DQUOTE (RFC 9110 §5.6.4):
+  #
+  #     quoted-string = DQUOTE *( qdtext / quoted-pair ) DQUOTE
+  #     qdtext        = HTAB / SP / %x21 / %x23-5B / %x5D-7E / obs-text
+  #     quoted-pair   = "\" ( HTAB / SP / VCHAR / obs-text )
+  #
+  # CR and LF are in neither production, so a quoted-string can never hide the
+  # end of the chunk-size line — which is the whole point of scanning it.
+  defp quoted_string_rest(<<?", rest::binary>>), do: {:ok, rest}
+
+  defp quoted_string_rest(<<?\\, c, rest::binary>>)
+       when c == ?\t or (c >= 0x20 and c != 0x7F),
+       do: quoted_string_rest(rest)
+
+  defp quoted_string_rest(<<c, rest::binary>>)
+       when c == ?\t or (c >= 0x20 and c != 0x7F and c != ?" and c != ?\\),
+       do: quoted_string_rest(rest)
+
+  defp quoted_string_rest(_), do: :error
+
+  defp take_token(bin), do: take_token(bin, 0)
+
+  defp take_token(bin, n) do
+    if n < byte_size(bin) and tchar?(:binary.at(bin, n)) do
+      take_token(bin, n + 1)
+    else
+      {binary_part(bin, 0, n), binary_part(bin, n, byte_size(bin) - n)}
+    end
+  end
+
+  defp skip_bws(<<c, rest::binary>>) when c in @ows, do: skip_bws(rest)
+  defp skip_bws(bin), do: bin
 end

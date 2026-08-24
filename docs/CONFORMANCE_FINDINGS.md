@@ -1,11 +1,17 @@
 # Open proxy findings from conformance testing
 
-Date: 2026-08-23. **Fixed so far: F1, F2, F3, F4, F5, F8, F9, F10, F11, F13,
-F16, F17, F18 — everything else here is open. Every addressable HTTP/1.1
-finding on the REVERSE door is now closed; what is left is the HTTP/2 codec
-group (F19–F23) and the forward door's leniency (F7/F12).** These are defects
-and decisions the conformance suites surfaced, written down so they can be
-worked on independently of the suites that found them.
+Date: 2026-08-23. **Fixed so far: F1–F5, F7–F13, F15–F23, F25, F26. Open: F6
+(`Connection` forwarded to the upstream), F14 (h2c prior knowledge on a
+cleartext upstream) and F24 (`Connection: keep-alive` on a closing error
+response).** These are defects and decisions the conformance suites surfaced,
+written down so they can be worked on independently of the suites that found
+them.
+
+**Both HTTP/1.1 probe suites have no addressable red left** (2026-08-24):
+`http11probe-reverse` **159 / 0 / 54** and `http11probe-forward`
+**158 / 1 / 54**, the one being [N4](#n4), which is the tool applying a
+server's expectations to a proxy port. The last two H1 changes were
+[F25](#f25) and the reversal of F1's chunk-ext decision (candidates 23–24).
 
 F12 and N4 were measured on 2026-08-23 by `http11probe-forward`. F13
 was measured on 2026-08-23 by the `h2spec-forward` spike
@@ -35,6 +41,15 @@ they are the parts to check first, not to trust.
 commit state, current baselines for all four suites, the decisions already
 made (so they are not silently revisited), and the traps. The ranked table
 below is the work queue.
+
+**2026-08-24 — re-measured after the H1 pass (`23640c7d`), from the dev
+container.** `h2spec-reverse` **110 / 36 / 1** and `h2spec-forward`
+**106 / 40 / 1** — both unchanged, so the H1 work moved neither, as
+predicted. The 36 reverse reds map one-to-one onto F19 (5) + F20 (4) + F21
+(3) + F22 (9) + F23 (14) + N5 (1); the forward door's four extra are F15's.
+The sequenced work plan for that last cluster, with code anchors
+re-verified on this date, is
+[H2_CODEC_CONFORMANCE_PLAN.md](H2_CODEC_CONFORMANCE_PLAN.md).
 
 ## How to reproduce any of this
 
@@ -97,21 +112,26 @@ which is the actual evidence. Reading guide and full baseline:
 | [F12](#f12) | **Forward door:** oversized header names, values, methods and header COUNTS are forwarded, where the reverse listener refuses | 3 → 5 | Medium |
 | [F13](#f13) | **Forward door, HTTP/2:** the client's SETTINGS was not ACKed until the first HEADERS arrived — a client that completes the handshake first hung (RFC 9113 §6.5.3 MUST) — **FIXED 2026-08-23** | 43 of 44 `generic` (timeout) | was Medium |
 | [F14](#f14) | **Forward door, HTTP/2:** an `http://` upstream is dialled with **h2c prior knowledge**, so an HTTP/1.1-only origin gets `502` — the reverse door bridges the same shape | preflight; whole suite | Medium |
-| [F15](#f15) | **Forward door, HTTP/2:** the HEADERS peek loop ACKs SETTINGS without validating any parameter, and ignores the connection-level frames it does not need — **SETTINGS half fixed 2026-08-23** (by `4d0d550f`, not by this work) | 9 → 4 | was Medium, now Low |
+| [F15](#f15) | **Forward door, HTTP/2:** the HEADERS peek loop ACKs SETTINGS without validating any parameter, and ignores the connection-level frames it does not need — **FIXED 2026-08-24** (SETTINGS half by `4d0d550f`; the peek also had to take on F23's idle rule) | 9 → 8 → 0 | was Medium |
 | [F16](#f16) | **H2 codec:** a malformed request is refused with `RST_STREAM(INTERNAL_ERROR)` where RFC 9113 says `PROTOCOL_ERROR` — the validator is right, the error code is wrong — **FIXED 2026-08-23** | 8 | was Low (one mapping) |
 | [F17](#f17) | **H2 codec:** an HPACK static-table entry with an empty value decodes as `nil` and crashes the bridge translator — **FIXED 2026-08-23** | 1 | was Medium |
 | [F18](#f18) | **H2 codec:** malformed Huffman in a header block raises inside `HPAX` and tears the connection down instead of `GOAWAY(COMPRESSION_ERROR)` — **FIXED 2026-08-23** | 0 — hidden by the close | was Medium |
-| [F19](#f19) | **H2 codec:** the send window is all-or-nothing — a window smaller than the next chunk sends nothing | 5 | Medium |
-| [F20](#f20) | **H2 codec:** PRIORITY frames are discarded before any validation (stream 0, bad length, self-dependency) | 4 | Low |
-| [F21](#f21) | **H2 codec:** frame types the parser skips bypass the CONTINUATION interleave check | 3 | Low–Medium |
-| [F22](#f22) | **H2 codec:** request-header validation gaps (unknown/response pseudo-headers, pseudo in trailers or after a regular field, `connection`/`te`, uppercase names, missing `:scheme`, trailers without END_STREAM) — and the direct H2→H2 path runs no validator at all | 9 | Medium |
-| [F23](#f23) | **H2 codec:** no stream-state enforcement — frames on idle, half-closed and closed streams are silently dropped or served | 14 | Medium |
+| [F19](#f19) | **H2 codec:** the send window is all-or-nothing — a window smaller than the next chunk sends nothing — **FIXED 2026-08-24** | 5 | was Medium |
+| [F20](#f20) | **H2 codec:** PRIORITY frames are discarded before any validation (stream 0, bad length, self-dependency) — **FIXED 2026-08-24** | 4 | was Low |
+| [F21](#f21) | **H2 codec:** frame types the parser skips bypass the CONTINUATION interleave check — **FIXED 2026-08-24** | 3 | was Low–Medium |
+| [F22](#f22) | **H2 codec:** request-header validation gaps (unknown/response pseudo-headers, pseudo in trailers or after a regular field, `connection`/`te`, uppercase names, missing `:scheme`, trailers without END_STREAM) — and the direct H2→H2 path runs no validator at all — **FIXED 2026-08-24** | 9 | was Medium |
+| [F23](#f23) | **H2 codec:** no stream-state enforcement — frames on idle, half-closed and closed streams are silently dropped or served — **FIXED 2026-08-24** | 14 | was Medium |
 | [N1](#n1) | We refuse bare-LF request heads that every reference accepts | 1 | Not a bug |
 | [N2](#n2) | The forward door routes absolute-form by its authority and ignores `Host` | 1 | Not a bug |
 | [N3](#n3) | Four cases where the normative suite and the differential suite disagree — and the normative one is right | 4 | Not a bug |
 | [N4](#n4) | The forward door answers `CONNECT` with `200 Connection established`, which a server-tester scores as a failure | 1 | Not a bug |
-| [N5](#n5) | `SETTINGS_MAX_CONCURRENT_STREAMS` is advertised but not enforced per connection — a deliberate revert, not an oversight | 1 | Decision (open) |
+| [N5](#n5) | `SETTINGS_MAX_CONCURRENT_STREAMS` is advertised but not enforced per connection — a deliberate revert, not an oversight — **WAIVED 2026-08-24, expected to be revisited** | 1 | Decision (taken) |
 | [N6](#n6) | We refuse a trailing space in a chunk-size line where all three references forward it — alone in the strictest SAFE option | 1 | Not a bug |
+| [N7](#n7) | `http2/3.5/2` is red at the forward door because two CORRECT behaviours meet — **WAIVED 2026-08-24** (skip-with-reason, forward suite only) | 1 | Not a bug |
+| [N8](#n8) | `testssl-ingress` `cert_chain_of_trust` is red because the scanner's bundled OpenSSL 1.0.2 refuses the endpoint's own `CA:FALSE` leaf as a trust anchor — **WAIVED 2026-08-24** (ingress suite only) | 1 | Not a bug |
+| [F24](#f24) | **Forward door:** error responses claim `Connection: keep-alive` and then close the socket; the reverse door says `close` | 0 — no suite measures it | Low |
+| [F25](#f25) | **Both doors:** a trailer section that is not the RFC grammar (a bare LF after the last chunk) is buffered forever instead of refused — the client times out — **FIXED 2026-08-24** | 1 (+1 already green) | was Medium |
+| [F26](#f26) | **Both doors:** the 4 KiB chunk-size-line cap was enforced only while the line was still arriving, so a line that arrived WITH its CRLF skipped it — an 80 KB extension was forwarded — **FIXED 2026-08-24** | 1 (flapping) | was Low–Medium |
 
 ### Fix candidates, ranked
 
@@ -130,20 +150,24 @@ of the counts in the rest of the table.
 | ~~4~~ | ~~Answer a missing, empty or malformed `Host` with `400` in `Ingress.route_by_host/3`; `431` → `400` for an oversized method~~ **DONE 2026-08-23** | F9 | 8 probe | one guard |
 | ~~5~~ | ~~`chunk-size = 1*HEXDIG` + a real chunk-ext grammar in `H1ChunkedDecoder.parse_chunk_size/1`~~ **DONE 2026-08-23** | F1 | 5 garden + 13 probe | one function |
 | ~~6~~ | ~~`Content-Length` is `1*DIGIT`: no sign (`+5`, `-0`)~~ **DONE 2026-08-23** | with F1 | 2 probe | one guard |
-| 7 | Clamp a DATA chunk to the available send window instead of refusing it | F19 | 5 h2spec | small, `H2FlowControl` |
-| 8 | Decode PRIORITY far enough to validate it | F20 | 4 h2spec | parser only |
-| 9 | Run the CONTINUATION interleave check on skipped frames too | F21 | 3 h2spec | parser only |
+| ~~7~~ | ~~Clamp a DATA chunk to the available send window instead of refusing it~~ **DONE 2026-08-24** — `h2spec-reverse` 115 / 31 / 1, **+5 fixed / 0 new** (`generic/2/2`, `generic/2/3`, `http2/6.5.3/1`, `6.9.1/1`, `6.9.2/1`) | F19 | 5 h2spec | one clause (plan step 1) |
+| ~~8~~ | ~~Decode PRIORITY far enough to validate it~~ **DONE 2026-08-24** — with #9 and #21: `h2spec-reverse` 122 / 24 / 1 and `h2spec-forward` 118 / 28 / 1, **+7 fixed / 0 new** on both doors | F20 | 4 h2spec | parser only |
+| ~~9~~ | ~~Run the CONTINUATION interleave check on skipped frames too~~ **DONE 2026-08-24** — see #8 | F21 | 3 h2spec | parser only |
 | ~~10~~ | ~~Answer a client framing error with `400`, never `502`~~ **DONE 2026-08-23** | F10 | 8 probe + 2 hangs | fell out of #5, plus a reason tag |
-| 11 | Idle-stream frames → `GOAWAY(PROTOCOL_ERROR)` (sid above the highest, even sid, lower sid) | F23 (idle half) | 6 h2spec | small |
+| ~~11~~ | ~~Idle-stream frames → `GOAWAY(PROTOCOL_ERROR)` (sid above the highest, even sid, lower sid)~~ **DONE 2026-08-24** — `h2spec-reverse` 139 / 7 / 1 (**+8**: the six, plus `5.1/9` and `5.1/12` borrowed from #17); `h2spec-forward` 131 / 15 / 1 (**+4** — the four idle NON-HEADERS cases land before the first HEADERS, so they belong to the peek and move with #18) | F23 (idle half) | 6 h2spec | small |
 | ~~12~~ | ~~Do not forward `100 Continue` to an HTTP/1.0 client~~ **DONE 2026-08-23** | F11 | 1 probe | one guard |
-| 13 | Drop `RSA+SHA1` from the reverse listener's TLS 1.2 signature algorithms | testssl-reverse | 1 | one option |
+| 13 | Drop `RSA+SHA1` from the reverse listener's TLS 1.2 signature algorithms — **not** "one option": an explicit `signature_algs:` at `handshake_continue` was measured live on 2026-08-24 and changed nothing, and the `versions:` theory is falsified standalone; mechanism unknown (CONFORMANCE_TESTING.md, testssl-reverse baseline) | testssl-reverse | 1 | unknown |
 | ~~14~~ | ~~Forward-door request-head validation parity with the reverse ingress~~ **DONE 2026-08-23** | F7, F12 | 26 probe + 7 garden | shared the validator |
-| 15 | Extend `HeaderTranslator.validate_request_pseudo/1` and run it on the direct H2→H2 path | F22 | 9 h2spec | medium |
+| ~~15~~ | ~~Extend `HeaderTranslator.validate_request_pseudo/1` and run it on the direct H2→H2 path~~ **DONE 2026-08-24** — grown into `validate_request/1` (+ `validate_trailers/1`), called from BOTH dispatch paths: `h2spec-reverse` 131 / 15 / 1, `h2spec-forward` 127 / 19 / 1 | F22 | 9 h2spec | medium |
 | ~~16~~ | ~~Refuse bare CR, obs-fold, control/NUL bytes in field values, non-ASCII request targets~~ **DONE 2026-08-23** (reverse door only) | F3, F4 | 7 probe + 2 garden | one guard |
-| 17 | Half-closed / closed stream tracking | F23 (rest) | 8 h2spec | medium — see F23 |
-| 18 | ~~Validate settings in the peek loop~~ (done in `4d0d550f`), or start the codec at byte 0 to close the remaining four | F15 | 4 h2spec-forward | plan §3.2-B |
+| ~~17~~ | ~~Half-closed / closed stream tracking~~ **DONE 2026-08-24** — three closed-sid flavours (`:we_reset` ignore / `:peer_reset` stream error / `:completed` **connection** error): `h2spec-reverse` **145 / 1 / 1**, only N5 left; `h2spec-forward` 137 / 9 / 1 | F23 (rest) | ~~8~~ **6** h2spec (`5.1/9` and `5.1/12` fell to #11) | medium — see F23 |
+| ~~18~~ | ~~Validate settings in the peek loop, then answer the connection-level errors it ignored~~ **DONE 2026-08-24** — option A: PUSH_PROMISE, zero-increment and overflowing connection WINDOW_UPDATE, **and the idle-stream rule** (`5.1/{1,2,3}`, `6.4/2` arrive before the first HEADERS, so the codec that holds that rule never starts). `h2spec-forward` **144 / 1 / 2**, `differing` 4 → 1 → 0 (waived) | F15 | ~~4~~ **7** h2spec-forward + [N7](#n7) waived | plan step 6 |
 | ~~19~~ | ~~`Transfer-Encoding` list parsing~~ **DONE 2026-08-23** | F2 | 2 garden | small |
 | ~~20~~ | ~~Version and request-target syntax (`HTTP/1.32`, `HTTP/01.01`, `GET *`)~~ **DONE 2026-08-23** | F5 | 3 probe + 1 garden | small |
+| ~~21~~ | ~~**Forward door:** map the router's `{:frame_parse, reason}` and `{:hpack_decode, _}` to their RFC codes in `Http2Handler.goaway_error_code/1`~~ **DONE 2026-08-24** — `{:frame_parse, :frame_size_error}` → `0x6`, every other `{:frame_parse, _}` → `0x1`, `{:hpack_decode, _}` → `0x9`, everything else still `0x0D`. `:header_block_too_large` deliberately maps to `0x1`, not `ENHANCE_YOUR_CALM`: the codec answers every router error with `GOAWAY(PROTOCOL_ERROR)` from one site, and lockstep is the point | F20, F21 (forward door) | 0 new — keeps the doors in lockstep | four clauses (plan step 2) |
+| 22 | Give `ProxyHelpers.send_error_response/5` an explicit `Connection` value and send `close` from the paths that close (NOT a blanket flip — `407` must stay alive) | F24 | 0 cases — no suite measures it | small, but audit the call sites |
+| ~~23~~ | ~~Parse the chunk-ext grammar in full — reverses the F1 decision~~ **DONE 2026-08-24** — `H1Grammar.chunk_ext?/1`; `http11probe` **+2 at each door** (`SMUG-CHUNK-BARE-SEMICOLON`, `SMUG-CHUNK-EXT-INVALID-TOKEN`) | F1 | 2 probe × 2 doors | one scanner |
+| ~~24~~ | ~~Refuse a trailer section that cannot become valid, instead of buffering it~~ **DONE 2026-08-24** — `scan_trailer_section/1`; closed the last non-deliberate red the H1 probes had | F25 | 1 probe × 2 doors | small |
 
 Not candidates: N1–N5, the testssl `cert_extlifeSpan` / `HSTS` / `BREACH`
 / `FS_KEMs` / `cert_revocation` findings (decision, fixture, fixture,
@@ -241,34 +265,58 @@ kept so an extension is still allowed:
 ```elixir
 defp parse_chunk_size(line) do
   case :binary.split(line, ";") do
-    [size] -> parse_hex_size(size)
-    [size, ext] -> with {:ok, n} <- parse_hex_size(size),
-                        :ok <- validate_chunk_ext(ext),
-                        do: {:ok, n}
+    [size] ->
+      parse_hex_size(size)
+
+    [size, ext] ->
+      case parse_hex_size(size) do
+        {:ok, n} ->
+          if H1Grammar.chunk_ext?(ext), do: {:ok, n}, else: {:error, :invalid_chunk_ext}
+
+        :error ->
+          :error
+      end
   end
 end
 ```
 
-**The chunk-ext grammar is deliberately NOT parsed in full.** Nothing
-downstream reads extensions, and a strict token/quoted-string parser would
-refuse real-world clients for no gain. What is refused is the part that
-creates a differential — a control character (bare CR, LF, NUL, DEL) inside
-the extension, which a stricter or sloppier hop may treat as ending the line
-somewhere else than we do. That decision leaves exactly two probe cases red
-on purpose: `SMUG-CHUNK-BARE-SEMICOLON` and `SMUG-CHUNK-EXT-INVALID-TOKEN`.
-Both are extension *syntax*, neither moves the chunk boundary. Closing them
-means writing the full grammar; the trade is written down here rather than
-left as an unexplained red.
+**~~The chunk-ext grammar is deliberately NOT parsed in full.~~ REVERSED
+2026-08-24 — it is now parsed in full.** The original call was that nothing
+downstream reads extensions and a strict token/quoted-string parser would
+refuse real clients for no gain, so only a control character (bare CR, LF,
+NUL, DEL) inside the extension was refused. That left two probe cases red on
+purpose, `SMUG-CHUNK-BARE-SEMICOLON` and `SMUG-CHUNK-EXT-INVALID-TOKEN`, on
+the reasoning that both are extension *syntax* and neither moves the chunk
+boundary.
+
+The reasoning was wrong in one specific way, and the paragraph above it says
+why: **we forward the size line's original bytes.** "Neither moves the chunk
+boundary" is true of how *we* read the line — it says nothing about how the
+upstream reads it. A malformed extension we accept is one the backend may
+refuse, and that disagreement is the smuggling, exactly as with the sizes
+this finding already tightened. The cost that was predicted did not
+materialise: the grammar is ~60 lines
+(`H1Grammar.chunk_ext?/1`), and the one extension deployed at scale — AWS
+SigV4 streaming's `;chunk-signature=<hex>` — is `token "=" token` and passes.
+A quoted-string may contain `;`, so splitting on `;` is not enough; the
+implementation is a scanner. Refusals report `:invalid_chunk_ext` (400 on the
+request side, 502 on the response side) rather than the older
+`:invalid_chunk_size`.
+
+Both cases now pass at **both** front doors.
 
 **Scope — wider than the reverse listener.** The same decoder parses
 **upstream response bodies** in
 [`H1Connection`](../lib/reactive_proxy/proxy/streaming/h1_connection.ex#L1399),
-so the leniency is not confined to the request direction or to the reverse
-path: it applies to the forward proxy on `:8888` too, and to responses
-coming back from an upstream. The response-direction consequence (a lenient
-upstream desyncing us against our own client) is **(inferred)** — it
-follows from the shared decoder, but no case measures it yet. Worth an
-explicit test when fixing.
+so neither the old leniency nor the new strictness is confined to the request
+direction or to the reverse path: both apply to the forward proxy on `:8888`
+too, and to responses coming back from an upstream. The response-direction
+consequence (a lenient upstream desyncing us against our own client) is still
+**(inferred)** — it follows from the shared decoder, but no case measures it,
+and the probes only drive the request side. An upstream that emits malformed
+extensions now surfaces as a 502 where it was previously passed through; that
+is the intended trade, but it is the one behaviour change here that no suite
+covers.
 
 **Verify with:**
 
@@ -843,11 +891,12 @@ should keep being stripped either way.
 `Expect: 100-continue`, which is rare — but the failure mode is a
 desynchronised response stream, which is the expensive kind.
 
-**Adjacent:** two cases hang rather than decide —
-`SMUG-CHUNK-EXT-LF` (`5;\nhello`) and `SMUG-CHUNK-LF-TRAILER`
-(`0\r\n\n`) wait for bytes that will never arrive until the client
-times out. Both are RFC-May, so neither is a violation; a bounded wait
-would still be better than an unbounded one.
+**~~Adjacent:~~ FIXED 2026-08-24.** Two cases used to hang rather than
+decide — `SMUG-CHUNK-EXT-LF` (`5;\nhello`) and `SMUG-CHUNK-LF-TRAILER`
+(`0\r\n\n`) waited for bytes that would never arrive until the client timed
+out. Both are RFC-May, so neither was a violation, but a bounded wait is
+better than an unbounded one and refusing is better still. See
+[F25](#f25) — both now answer 400 at both doors.
 
 ---
 
@@ -1026,6 +1075,40 @@ with — and where the TLS case is already handled: `H2AlpnCache` remembers
 upstreams that did not negotiate `h2`. There is no equivalent for
 cleartext, so every such connection pays the failure again.
 
+### The blast radius reaches the garden suites — and silently (2026-08-24)
+
+**Both `http-garden` variants can score 53/53 canary failures for this
+reason, and the failure does not name it.** Measured twice on 2026-08-24
+(runs `170015` and `172520`): every case reported
+`CANARY FAILED: reactive_proxy`, the quirks probe reported
+`Unexpected number of responses from reactive_proxy: 0`, and the bytes the
+echo received were **HTTP/2 frames** — a SETTINGS frame followed by an
+HPACK HEADERS block carrying `:authority a`.
+
+The garden's canary is `GET / HTTP/1.1\r\nHost: a\r\n\r\n` — no body, no
+extensions, nothing exotic. When that cannot round-trip, the suite is not
+measuring HTTP/1.1 conformance at all; it is measuring a dial that spoke
+the wrong protocol, and **every case in the run is scored red regardless of
+what the case did.** The per-case verdicts still look sane in the log
+(`trophy/03-cr-in-chunk-ext: refused`, `ours/trailing-space-chunk-size:
+refused`), which makes the run easy to misread as a mass regression.
+
+**Why it is not caught:** `http_garden_runner` wraps both variants in
+`Fixtures.with_protocols(api, log, [:http1], [:http1], …)`, which
+**only ever WIDENS** — it adds `http1` and leaves `h2c`/`h2` in place. Only
+`h2spec-forward` uses the narrowing `with_outbound_protocols_pinned/4`. The
+tenant row after a garden run confirms it:
+`{http1,https1,h2c,h2}`, `updated_at` equal to the run's own start.
+
+So a garden baseline is only valid if the tenant's outbound list happened to
+exclude `h2`/`h2c` — which is what an *earlier* h2spec-forward run leaves
+behind if it is interrupted before its restore. The 51/2 baselines were
+almost certainly measured in that state. **Fix: give both garden variants
+`with_outbound_protocols_pinned([:http1])`**, the same lever h2spec already
+uses, so the suite states its own precondition instead of inheriting it. Until
+then, pin the tenant by hand before reading a garden run, and treat a run
+whose canaries failed as *no measurement*, not as a regression.
+
 Workaround, and what the suite does: narrowing the tenant's
 `allowed_outbound_protocols` to `[http1, https1]` engages the bridge and
 the same request returns `200` from the origin, one request, no retries.
@@ -1041,7 +1124,20 @@ names the wrong party ("upstream unreachable" when the upstream answered).
 
 ---
 
-## F15 — The HEADERS peek loop ACKs SETTINGS blind and ignores the rest — HALF FIXED {#f15}
+## F15 — The HEADERS peek loop ACKs SETTINGS blind and ignores the rest — FIXED {#f15}
+
+**Fixed 2026-08-24** (plan step 6). `answer_control_frames_inline/4` now
+refuses a client-sent PUSH_PROMISE, a zero-increment connection WINDOW_UPDATE,
+and connection WINDOW_UPDATEs whose running total passes 2^31-1 — the running
+total is why the window is threaded through the read loop rather than checked
+per frame. It also carries **F23's idle-stream rule**, which this finding did
+not anticipate: `5.1/{1,2,3}` and `6.4/2` send their frame BEFORE any HEADERS,
+so the codec that holds that rule never starts and there is no replay to fall
+through to. The accumulator tracks whether a HEADERS has been seen, because an
+ordinary POST arrives as HEADERS + DATA in one batch and that DATA is legal.
+`h2spec-forward` **144 / 1 / 2**; the four `differs-from-reverse` entries are
+down to zero (`3.5/2` waived — [N7](#n7)).
+
 
 **Half fixed 2026-08-23, and not by this work.** `4d0d550f` ("Fix recording
 data loss, H2 peek ACKs and WS pmd recording") calls
@@ -1051,7 +1147,15 @@ doors. That commit is an ancestor of `main` but not of the sha the nine-case
 baseline ran at, so the first `h2spec-forward` measurement simply predates
 it. **Four cases remain**, all of them the "ignores the frame, waits out the
 timeout" half: `http2/6.9/1`, `6.9.1/2`, `8.2/1`, `3.5/2`. Re-measured
-2026-08-23: forward 147 / 106 / 40 / 1, four differing from reverse.
+2026-08-23: forward 147 / 106 / 40 / 1, four differing from reverse;
+confirmed unchanged 2026-08-24. Fix: option A, three inline answers in
+the peek — [plan step 6](H2_CODEC_CONFORMANCE_PLAN.md). `3.5/2` is the
+odd one out: over plain h2c the preface *is* the protocol detection, so
+bytes that are not `PRI * HTTP/2.0` are an HTTP/1.1 request or garbage,
+not "an invalid H2 preface" — the door can only know the client meant
+HTTP/2 where ALPN said `h2` (the TLS leg, CONNECT-MITM). The plan
+recommends answering `GOAWAY(PROTOCOL_ERROR)` there and recording the
+plain-h2c case as a note (proposed N7).
 
 **Cases:** nine when this was written, all differing from the reverse
 listener in the `h2spec-forward` baseline of 2026-08-23 — the first five
@@ -1260,7 +1364,18 @@ in "Still open" since 2026-08-22; now it has a number.
 
 ---
 
-## F19 — The send window is all-or-nothing, so a partial window sends nothing {#f19}
+## F19 — The send window is all-or-nothing, so a partial window sends nothing — FIXED {#f19}
+
+**Fixed 2026-08-24** (plan step 1). `try_send_data_chunks/4` now sizes each
+chunk as `min(byte_size, max_frame_size, H2FlowControl.available_send/2)` and
+only parks the payload in `pending_send` when the available window is
+genuinely 0; the send body moved to `send_one_data_chunk/5` so the clamp reads
+as a guard. `h2spec-reverse` **115 / 31 / 1**, `+5 fixed / 0 new` — all five
+cases below. Pinned by "F19: a DATA chunk is clamped to the available send
+window" in `h2_holder_codec_test.exs` (SETTINGS `INITIAL_WINDOW_SIZE=1`, a
+2-byte body, DATA(1) → WINDOW_UPDATE(1) → DATA(1, END_STREAM)), confirmed
+failing without the clamp.
+
 
 **Cases:** `generic/2/2`, `generic/2/3`, `http2/6.5.3/1`,
 `http2/6.9.1/1`, `http2/6.9.2/1`. All five set
@@ -1289,11 +1404,15 @@ against a client that credits only after it has received something.
 That last part is **(inferred)** — no case measures a real client, but
 the arithmetic is the same as the h2spec one.
 
-**Suggested fix.** Add `H2FlowControl.available_send/2` (the min of the
-stream and connection windows) and clamp the chunk to
+**Suggested fix.** Clamp the chunk to
 `min(byte_size, max_frame_size, available)` when `available > 0`; keep
 the `:insufficient_window` → queue path for `available == 0`. The
 END_STREAM bookkeeping already handles a chunk that is not the last.
+*(2026-08-24: `H2FlowControl.available_send/2` — the min of the two
+windows, floored at 0 — **already exists** at `h2_flow_control.ex:126`,
+added for the synthetic-response accounting; nothing on the DATA path
+calls it. The fix is one clause in `try_send_data_chunks/4` —
+[plan step 1](H2_CODEC_CONFORMANCE_PLAN.md).)*
 
 **Severity: Medium.** Correct bytes, late. Five cases, one small change.
 
@@ -1301,7 +1420,18 @@ END_STREAM bookkeeping already handles a chunk that is not the last.
 
 ---
 
-## F20 — PRIORITY frames are discarded before any validation {#f20}
+## F20 — PRIORITY frames are discarded before any validation — FIXED {#f20}
+
+**Fixed 2026-08-24** (plan step 2). `decode_frame/4` now decodes PRIORITY:
+stream 0 → connection `PROTOCOL_ERROR`, `stream_dep == sid` → `PROTOCOL_ERROR`,
+any length but 5 → `{:priority_error, sid, :frame_size}`, which the codec
+answers with `RST_STREAM(FRAME_SIZE_ERROR)` — a stream error, as §6.3 requires,
+rather than tearing down a connection every other tenant stream shares.
+`strip_priority/2` took the stream id and gained the same self-dependency check
+for a HEADERS priority field. A valid frame emits `{:priority, sid, dep}`,
+which the codec ignores explicitly — the deprecation is of the SCHEME, not the
+frame's rules.
+
 
 **Cases:** `http2/6.3/1` (PRIORITY on stream 0 → expected
 `GOAWAY(PROTOCOL_ERROR)`, got timeout), `http2/6.3/2` (length other than
@@ -1336,7 +1466,13 @@ unparsed.
 
 ---
 
-## F21 — Frame types the parser skips bypass the CONTINUATION interleave check {#f21}
+## F21 — Frame types the parser skips bypass the CONTINUATION interleave check — FIXED {#f21}
+
+**Fixed 2026-08-24** (plan step 2). `parse_loop/2`'s `{:skip, rest}` clause is
+now guarded on `header_acc == nil`; a skipped frame arriving mid-header-block
+is `{:error, :continuation_interleaved}`. F20's decoded PRIORITY lands in the
+same check through `integrate/2`, which is why the two shipped together.
+
 
 **Cases:** `http2/4.3/2` (PRIORITY in the middle of a header block),
 `http2/5.5/2` (an unknown extension frame in the middle of a header
@@ -1365,7 +1501,19 @@ sequence the spec requires us to abort.
 
 ---
 
-## F22 — Request-header validation gaps, and the direct H2→H2 path has no validator {#f22}
+## F22 — Request-header validation gaps, and the direct H2→H2 path has no validator — FIXED {#f22}
+
+**Fixed 2026-08-24** (plan step 3). `validate_request_pseudo/1` grew into
+`validate_request/1` (the old name delegates) and gained, in order: the
+injection guards first, then pseudo-before-regular, the allowed pseudo set,
+`:scheme` required for non-CONNECT, lowercase field names, the
+connection-specific set and `te: trailers` only. New `validate_trailers/1`
+refuses a pseudo-header in a trailer section. `H2HolderCodec` now calls the
+validator from `do_open_holder_stream/8` — the direct H2→H2 path's
+forbidden-octet scan that called itself "the missing parity guard" is gone —
+and refuses a second HEADERS without END_STREAM (§8.1) before the trailer
+path sees it. All nine cases green at both doors.
+
 
 **Cases:** nine, all served with a normal `200` where
 `RST_STREAM(PROTOCOL_ERROR)` was required:
@@ -1570,7 +1718,50 @@ CONNECT handling.
 
 ---
 
-## N5 — `SETTINGS_MAX_CONCURRENT_STREAMS` is advertised, not enforced — on purpose {#n5}
+## N5 — `SETTINGS_MAX_CONCURRENT_STREAMS` is advertised, not enforced — WAIVED, REVISIT LATER {#n5}
+
+**Decided 2026-08-24 (operator call): leave it unenforced, waive
+`http2/5.1.2/1` at BOTH doors, and expect to revisit.** The waiver lives in
+`@waived_cases` in
+[`Conformance.H2specRunner`](../lib/reactive_proxy/conformance/h2spec_runner.ex)
+and the reasoning is repeated at the code site that would implement it
+(the note above `open_upstream_stream/4` in `H2HolderCodec`).
+
+**Why not enforce.** Per-connection enforcement was implemented and reverted
+the same day (2026-07-10): counting claimed entries diverges from the client's
+own view of open streams under bridge timing, and it refused tens of thousands
+of streams from the *compliant* load-test client at Overload.
+
+**Why not simply stop advertising it — the option this plan originally
+recommended, and the reason it was REJECTED.** h2spec does skip the case when
+the value is absent; that much is true and verified in its source
+(`http2/5_1_2_stream_concurrency.go`: `if !ok { return spec.ErrSkipped }`).
+But the advertised value is not a decoration. It is the cooperative
+backpressure signal `apply_stream_budget_update/2` broadcasts to every H2
+connection when the per-tenant AIMD `StreamBudget` tightens, and clients pace
+new-stream creation on it. The load-test client waits for our SETTINGS before
+bursting *precisely because* not having the value once produced a
+20k-instant-stream `REFUSED_STREAM` storm at scenario start — the incident is
+written up in `load_test/support/http2_client.exs`
+(`process_initial_settings/1`). Deleting the advertisement to make a test skip
+would have traded a working throttle for a green tick.
+
+**What actually limits concurrency today.** The per-tenant `StreamBudget`: an
+H2 stream claims a slot before any upstream resource is allocated and is
+refused with `RST_STREAM(REFUSED_STREAM)` on exhaustion; H1 claims against the
+same budget, so a tenant cannot dodge its H2 cap by switching protocol. The
+advertised number is the warning; the budget is the wall.
+
+**What stays open.** A client spreading one connection's worth of promised
+streams across many sockets stays inside the per-tenant budget while exceeding
+the per-connection value we advertised — the promise-sum bypass.
+
+**⚠️ Revisit when:** that bypass is exploited, or the accounting can track the
+client's view exactly (+1 on a HEADERS that opens a stream, −1 when it ends —
+our END_STREAM, or either side's RST_STREAM). Hot-path code: it cannot ship
+without an Overload `http2` load run on both payload sizes, and if that run
+shows refusals the proxy gets fixed, never the load-test client.
+
 
 **Case:** `http2/5.1.2/1`. h2spec reads the limit we advertise, opens one
 stream more, and expects `REFUSED_STREAM` or `PROTOCOL_ERROR`; we serve it.
@@ -1617,7 +1808,16 @@ case should not be read as one.
   [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) (147 / 110 / 36 / 1
   since F16–F18; it was 147 / 101 / 45 / 1 when these findings were
   written); the forward variant moves by exactly the same cases and is
-  re-baselined at 147 / 106 / 40 / 1.
+  re-baselined at 147 / 106 / 40 / 1. **Both confirmed unchanged on
+  2026-08-24** after the H1 pass. The expected count after each fix is
+  the trajectory table in
+  [H2_CODEC_CONFORMANCE_PLAN.md](H2_CODEC_CONFORMANCE_PLAN.md) §3.
+
+* **The forward door codes its refusals separately.** Until candidate #21
+  lands, `Http2Handler.goaway_error_code/1` answers `HTTP_1_1_REQUIRED`
+  for every peek-stage error but invalid SETTINGS — so a router fix (F20,
+  F21) that is green on the reverse door and still red on the forward
+  door is that mapping, not the peek ignoring the frame.
 
 * **Order that pays:** F16 then F22 — F16 (done) makes every refusal F22
   adds come out with the right code. F21 after F20, so the decoded PRIORITY
@@ -1627,6 +1827,290 @@ case should not be read as one.
 * The per-tenant System Test tenant is the one the suites use
   (`TEST_TENANT_ID`); its uuid is in the tenants table, and the API key is
   `.system_test_api_key` at the repo root.
+
+## F24 — The forward door's error responses claim `Connection: keep-alive`, then close {#f24}
+
+**Found 2026-08-24**, while establishing [N7](#n7) — no conformance case
+measures it, which is why it survived the H1 pass.
+
+**Evidence.** The same malformed request head, byte for byte, at each door:
+
+```
+$ printf 'INVALID CONNECTION PREFACE\r\n\r\n' | nc 127.0.0.1 8888   # forward
+HTTP/1.1 400 Bad Request
+Content-Length: 0
+Connection: keep-alive          <- and the socket is closed immediately after
+
+$ printf 'INVALID CONNECTION PREFACE\r\n\r\n' | nc 127.0.0.1 8080   # reverse
+HTTP/1.1 400 Bad Request
+Content-Length: 0
+Connection: close
+```
+
+**Where.**
+[`ProxyHelpers.send_error_response/5`](../lib/reactive_proxy/proxy/proxy_helpers.ex#L206)
+hardcodes `Connection: keep-alive` on **every** error it emits, in both
+branches. Two forward-door callers then close the socket the very next line —
+[`http_proxy_server.ex:1560`](../lib/reactive_proxy/proxy/http_proxy_server.ex#L1560)
+(`{:error, :malformed_head}`) and
+[`:1964`](../lib/reactive_proxy/proxy/http_proxy_server.ex#L1964) (the generic
+parse-failure `400`) — as does the `431` head-bomb path beside them.
+`ReverseProxy.Ingress` sends `Connection: close` for the same class of failure
+([ingress.ex:643](../lib/reactive_proxy/reverse_proxy/ingress.ex#L643)).
+
+RFC 9112 §9.6: a server that responds to a request it could not parse **ought
+to** close, because it cannot reliably locate the next message boundary — and
+§9.3 makes `Connection: close` the way that intent is signalled. We do the
+right thing and then describe it wrongly.
+
+**Severity: Low.** No desync — we DO close, so there is no second message to
+disagree about. What it costs is a client that believes the header: it returns
+the connection to its pool and spends a request discovering the socket is
+dead. It is also a doors-disagree of exactly the shape
+[F7](#f7)/[F11](#f11)/[F12](#f12) closed, and the parsed-view/wire divergence
+the F3 principle names — we said one thing and did another.
+
+**Fix.** Give `send_error_response/5` an explicit `Connection` choice rather
+than a hardcoded one, and pass `close` from the paths that close. **Not a
+blanket flip:** `407 Proxy Authentication Required` MUST keep the connection
+alive so the client can retry with credentials, and the CONNECT and upstream
+error paths have their own rules. Audit the call sites, do not change the
+default underneath them.
+
+**Verify with:** no conformance case covers it — the two `nc` invocations
+above, plus a unit pin at each door.
+
+---
+
+## F25 — A malformed trailer section hangs instead of being refused — FIXED {#f25}
+
+**Fixed 2026-08-24.** **Case:** `SMUG-CHUNK-LF-TRAILER`, red at both doors
+since the suite was first run, and the last non-deliberate red the
+HTTP/1.1 probes had.
+
+```
+POST / HTTP/1.1
+Transfer-Encoding: chunked
+
+5
+hello
+0
+<bare LF>
+```
+
+`H1ChunkedDecoder`'s trailer phase knew two shapes: the buffer starts with
+`\r\n` (no trailers, done) or contains `\r\n\r\n` (end of the trailer
+section). A bare `LF` after the last chunk is neither, so the decoder
+buffered it and asked for more bytes — and the client, which considers the
+message complete, sends none. Nobody is wrong enough to break the
+connection, so it sat there until the probe's own 5s timeout. The 16 KiB
+`@max_trailer_bytes` cap never fired, because the whole problem is that
+nothing further arrives.
+
+**Why it is worth fixing even though it is RFC-MAY.** The verdict was
+`TimedOut`, not a status code. A hang is the one answer a caller cannot
+act on: a 400 tells the client its framing is wrong, a 200 tells it the
+framing was accepted, and a timeout tells it nothing while holding a
+connection and a worker for the duration. It is also reachable from the
+**response** side — the same decoder reads upstream response bodies — where
+the peer holding the connection open is an origin we do not control.
+
+**The fix.** Decide as soon as the bytes cannot become a valid trailer
+section, rather than waiting for a terminator that may never come. A
+trailer field line starts with a `tchar` and ends with `\r\n`; the section
+ends with an empty line; a bare CR or LF anywhere else is exactly the byte
+one hop reads as a line ending and the next does not, so it is refused
+rather than forwarded. `scan_trailer_section/1` returns `:ok` for "valid so
+far, possibly incomplete" — a partial line, or a trailing `\r` whose `\n`
+has not arrived, must not be an error or byte-at-a-time input would be
+refused. Failures report `:malformed_trailer` (400 request-side, 502
+response-side).
+
+Obs-fold (a leading SP/HTAB continuation line) is refused with everything
+else, per RFC 9112 §5.2's requirement that a proxy reject or replace it —
+consistent with what [F3](#f3) already does for obs-fold in the head.
+
+**Fell out of the same fix:** `SMUG-CHUNK-EXT-LF` (`5;\nhello`), the other
+hang noted under [F11](#f11), was already answering 400 via the chunk-ext
+grammar ([F1](#f1)) by the time this was measured.
+
+**Verify with:**
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http11probe-reverse \
+  --cases "SMUG-CHUNK-LF-TRAILER SMUG-CHUNK-EXT-LF COMP-CHUNKED-TRAILER-VALID"
+```
+
+Green at both doors; `http11probe-reverse` went to **159 / 0 / 54** and
+`http11probe-forward` to **158 / 1 / 54** (the one being [N4](#n4)).
+
+---
+
+## F26 — The chunk-size line cap was enforced on only one branch — FIXED {#f26}
+
+**Fixed 2026-08-24.** **Case:** `MAL-CHUNK-EXT-64K` — which is how this was
+found, and the way it presented is the point.
+
+The case sends a 64 KB chunk extension. It passed at both doors all day, then
+after a server restart the forward door answered **200** where it had answered
+**400** an hour earlier on the same build — while the reverse door still
+answered 400. Nothing had changed in the code path. What changed was **where
+the socket reads happened to split**.
+
+`H1ChunkedDecoder` caps a chunk-size line at `@max_size_line_bytes` (4 KiB),
+but the check lived only on the `:nomatch` branch — the one taken while the
+line is *still arriving*:
+
+```elixir
+case :binary.match(full, "\r\n") do
+  :nomatch when byte_size(full) > @max_size_line_bytes -> {:error, …}   # capped
+  :nomatch -> …buffer and ask for more…
+  {pos, 2} -> …parse the line, NO length check…                          # not capped
+end
+```
+
+So a peer that put the whole line **and** its CRLF in one write skipped the
+cap entirely. Verified against the live proxy: `5` followed by 20 000
+repetitions of `;a=b` — 80 KB of *syntactically valid* extensions — returned
+`{:done, …}` and was forwarded. Split across two feeds, the identical bytes
+returned `{:error, :chunk_size_line_too_long}`.
+
+**This is the [F12](#f12) shape exactly** — a limit measured on the wrong side
+of a branch, enforced only where the data was incomplete — and it is the
+second time that shape has appeared in this codebase. Worth remembering as a
+class: when a limit lives inside a "need more bytes" branch, ask what happens
+when the bytes all arrive at once.
+
+**Not caused by the chunk-ext grammar** ([F1](#f1)'s reversal, the same day):
+the previous `validate_chunk_ext/1` only looked for control characters, so it
+accepted the 80 KB run too. The bug predates both, and the only reason it
+surfaced now is that a suite finally flapped on it.
+
+**Severity: Low-Medium.** The bypass is bounded by how much arrives in one
+read (typically a socket buffer, not unbounded), so it is not a memory
+exhaustion — it is a documented limit that silently did not hold, and an
+attacker chooses the write pattern.
+
+**The wider lesson for the suites.** A conformance case whose verdict depends
+on packetisation is worse than a red one: it passes in CI and fails in
+production, or the reverse, and a diff between two runs blames whatever
+changed in between. Both doors now refuse deterministically, and
+`MAL-CHUNK-EXT-64K` left the forward suite's `differs-from-reverse` set as a
+result.
+
+**Verify with:**
+
+```bash
+TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http11probe-forward --cases "MAL-CHUNK-EXT-64K"
+```
+
+Unit pin: "caps the chunk-size line whether or not the CRLF arrives with it"
+in `h1_chunked_decoder_test.exs`, which asserts BOTH split shapes.
+
+---
+
+## N7 — `http2/3.5/2` cannot be green at the forward door — WAIVED {#n7}
+
+**Case:** `http2/3.5/2` "Sends invalid connection preface". Red on
+`h2spec-forward`, green on `h2spec-reverse`, and the last
+`differs-from-reverse` entry on the forward baseline.
+
+**What h2spec actually sends** (captured 2026-08-24 by pointing h2spec at a
+logging TCP listener — do not take this from the case title):
+
+```
+INVALID CONNECTION PREFACE\r\n\r\n
+```
+
+No `PRI`, no version token, nothing that says the client meant HTTP/2. h2spec
+accepts either `GOAWAY(PROTOCOL_ERROR)` **or a closed connection**.
+
+**Why the two doors differ.** Not, as this file and the plan both said at
+first, because the reverse door answers a GOAWAY — it does not.
+
+| door | what happens | h2spec sees |
+|---|---|---|
+| reverse (`:8443`, TLS + ALPN `h2`) | ALPN already declared HTTP/2, so `Ingress.read_h2_preface/1` fails and closes having sent **zero bytes** ([ingress.ex:108](../lib/reactive_proxy/reverse_proxy/ingress.ex#L108)) | "Connection closed" → **pass** |
+| forward (`:8888`, plain h2c) | no preface, so `identify_protocol/1` correctly falls through to `:http1`, which answers **`400 Bad Request`** and closes | 71 bytes it parses as a frame header, then EOF → `unexpected EOF` → **fail** |
+
+On plain h2c the preface **is** the protocol detection:
+`identify_protocol/1` picks `:http2_cleartext` only when
+`H2PrefaceDetector.detect/1` says `:preface_present`, i.e. a fully valid
+preface. Anything else is an HTTP/1.1 request as far as the door can tell —
+and answering a malformed request head with `400` is precisely what
+[F10](#f10) asked for. Making this case green would mean suppressing that
+`400` for every unparseable request head, at every door, to satisfy one case.
+
+**Decision (2026-08-24): waived, not fixed and not left red.** It is
+`@waived_cases` in
+[`H2specRunner`](../lib/reactive_proxy/conformance/h2spec_runner.ex), which
+turns it into a `skip` carrying this reason — so the suite keeps all 147 cases
+and stays comparable with the reverse baseline, the reason travels in the
+report, and the run status stops presenting a settled decision as a
+regression. **Waived on the forward suite only**: the reverse listener has
+ALPN and genuinely passes, and blinding the one door that can see the case
+would be the real loss. Pinned by `h2spec_runner_test.exs`
+("the REVERSE suite waives nothing").
+
+⚠️ A waiver is not the register's normal answer to a deliberate red — N1, N4,
+N6 and the two chunk-extension cases are all left failing on purpose, because
+each is a behaviour we might yet change. This one is different: it is red
+because two CORRECT behaviours meet, and no change on our side makes it green
+without making the proxy worse.
+
+---
+
+## N8 — `testssl-ingress` `cert_chain_of_trust` fails inside the scanner, not the listener — WAIVED {#n8}
+
+**Case:** `serverDefaults/cert_chain_of_trust` — `CRITICAL: failed (chain
+incomplete)`. Red on `testssl-ingress` in every run since 2026-08-24 (08:34,
+13:51); green in the 2026-08-22 baseline. `testssl-reverse` is green.
+
+**What the runner does:** `testssl-ingress` cannot install a certificate per
+run — the endpoint certificate is minted at boot by
+`SSL.EndpointCertificateProvisioner` — so it reads the served certificate off
+the listener in preflight and hands that same certificate to testssl as the
+trust anchor (`--add-ca`). Tautological by design (TESTSSL_CONFORMANCE_PLAN.md
+§3): the point was to turn a permanent, meaningless CRITICAL into a green so
+the certificate checks that DO carry information stay visible.
+
+**What actually happens (reproduced 2026-08-24):**
+
+* The anchor written to the work dir and the certificate `:8888` serves are
+  byte-identical — SHA-256 `14AA30BA…D8D15A3`, `CN=localhost, O=ReactiveProxy`,
+  self-signed, `CA:FALSE`, one certificate on the wire.
+* Host `openssl verify -CAfile anchor.pem served.pem` → `OK`.
+* Inside the scanner's container, with testssl's own environment
+  (`SSL_CERT_DIR=/dev/null`) and its bundled binary
+  `/home/testssl/bin/openssl.Linux.x86_64` = **OpenSSL 1.0.2-bad**:
+  `verify -purpose sslserver -CAfile anchor.pem served.pem` →
+  `error 20 at 0 depth lookup: unable to get local issuer certificate`.
+  The image's system OpenSSL 3.3.7 on the same two files → `OK`.
+* `determine_trust()` in testssl 3.2.4 runs exactly that command per CA
+  bundle and maps error 20 to "chain incomplete".
+
+OpenSSL 1.0.2 does not accept a certificate without `CA:TRUE` as a trust
+anchor; OpenSSL ≥ 1.1 does. The anchor IS the served certificate, so nothing
+the listener does changes the outcome.
+
+**Why it was green on 2026-08-22** is not established: no report from that
+day survives under `conformance/reports/`, the runner has not changed in a
+way that touches the anchor, and `ghcr.io/testssl/testssl.sh:3.2` is a
+moving tag. An image rebuild swapping the bundled OpenSSL is the likely
+explanation and is unproven.
+
+**Rejected:** `--openssl /usr/bin/openssl` (would change every
+legacy-protocol probe in the matrix — the bundled 1.0.2 is there precisely
+because it still speaks SSLv2/3 and the export ciphers); dropping `--add-ca`
+on the ingress (same red, less information); minting the endpoint leaf with
+`CA:TRUE` (wrong on its face).
+
+**Waived** on `testssl-ingress` only, under bar 1: the case cannot be green
+without a different scanner. `testssl-reverse` trusts a real two-level CA
+and its chain check is the meaningful one — it proves the listener serves the
+intermediate it was given — so it is deliberately not waived there. If the
+ingress case ever turns green on its own, the pinned image moved; re-check
+`FS_KEMs` in the same run.
 
 ## N6 — We refuse a trailing space in a chunk-size line, alone {#n6}
 
@@ -1677,10 +2161,27 @@ to start. Details in [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) and
   baseline is re-measured: 147 / 110 / 36 / 1** (run `75f642e0`, 9 fixed,
   0 new failures). The 36 that remain are F19–F23 and N5
   (5 + 4 + 3 + 9 + 14 + 1 = 36).
-* **Two testssl decisions, not defects:** the endpoint certificate is minted
-  for 3650 days, and the reverse listener advertises `RSA+SHA1` among its
-  TLS 1.2 signature algorithms while the secure ingress does not.
+* **Two testssl decisions, not defects:** the endpoint certificate was minted
+  for 3650 days (default now 365), and the reverse listener advertises `RSA+SHA1` among its
+  TLS 1.2 signature algorithms while the secure ingress does not. A third
+  testssl red appeared on 2026-08-24 and is the **scanner's**: the ingress
+  `cert_chain_of_trust` fails because testssl's bundled OpenSSL 1.0.2
+  refuses the `CA:FALSE` endpoint leaf as a trust anchor — waived,
+  [N8](#n8). The 3650-day endpoint certificate default became 365 days the
+  same day (persisted certificates keep theirs until rotated). The two `[fixture]` reds on the reverse suite (`HSTS`,
+  `BREACH`) were closed the same day by fixing the fixture upstream.
 * **One Autobahn red** (`6.1.2`) attributed to the fixture, not the proxy.
+* **A rare flake in the unit suite, harness-side, not a proxy defect.**
+  `h1_pool_forwarder_test.exs` "a legal coding list ending in chunked is
+  still forwarded (F2 guard rail)" fails roughly once in 30–100 runs with
+  `** (MatchError) ... {:error, :closed}` at `serve_one/3`. The fake upstream
+  is `spawn_link`ed and asserts `:ok = :gen_tcp.send(sock, response_bytes)`;
+  the test sends `Connection: close`, so when the forwarder closes first the
+  send returns `{:error, :closed}`, the MatchError propagates through the
+  link and kills the test. Measured 0/30 both with and without the
+  2026-08-24 chunk changes after an initial 1/12 — it predates them.
+  The fix is in the harness (tolerate `{:error, :closed}` in `serve_one/3`),
+  not in the forwarder.
 
 ## What the garden has not looked at yet
 

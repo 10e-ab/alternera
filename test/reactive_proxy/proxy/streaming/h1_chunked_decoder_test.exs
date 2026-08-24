@@ -239,18 +239,132 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
                )
     end
 
+    test "caps the chunk-size line whether or not the CRLF arrives with it" do
+      # The 4 KiB cap was enforced only on the "still arriving" branch, so a
+      # peer that wrote the whole line AND its CRLF in one go skipped it: this
+      # 80 KB of syntactically VALID extensions was accepted and forwarded.
+      # Read boundaries are not a security boundary — both paths must refuse.
+      line = "5" <> String.duplicate(";a=b", 20_000)
+      whole = line <> "\r\nhello\r\n0\r\n\r\n"
+
+      assert {:error, :chunk_size_line_too_long} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), whole)
+
+      # Split so the CRLF lands in a later feed — the branch that always
+      # worked. The first part must stay UNDER the cap, or it is refused on
+      # the "still arriving" branch and the second branch is never reached.
+      {head, tail} = String.split_at(whole, 3_000)
+      {:more, _, d} = H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), head)
+      assert {:error, :chunk_size_line_too_long} = H1ChunkedDecoder.feed(d, tail)
+    end
+
     test "refuses a control character inside a chunk extension" do
-      # The extension grammar is not parsed in full (nothing reads extensions),
-      # but a CTL inside one is where a stricter or sloppier hop would end the
-      # line somewhere else than we do.
+      # A CTL inside an extension is where a stricter or sloppier hop would end
+      # the line somewhere else than we do.
       for ext <- [";a\rb", ";a\0b", ";a\x7Fb"] do
-        assert {:error, :invalid_chunk_size} =
+        assert {:error, :invalid_chunk_ext} =
                  H1ChunkedDecoder.feed(
                    H1ChunkedDecoder.new(),
                    "5" <> ext <> "\r\nhello\r\n0\r\n\r\n"
                  ),
                "expected #{inspect(ext)} to be refused as a chunk extension"
       end
+    end
+
+    test "refuses a chunk extension that is not the RFC 9112 §7.1.1 grammar" do
+      # `;` with no name is SMUG-CHUNK-BARE-SEMICOLON; `;bad[=x` is
+      # SMUG-CHUNK-EXT-INVALID-TOKEN. Both were forwarded with a 200 until
+      # 2026-08-24 — see the note above `scan_trailer_section/1`.
+      refusals = [
+        ";",
+        ";;a",
+        ";a;",
+        ";bad[=x",
+        # `=` with no value, and a value that is neither token nor quoted-string
+        ";a=",
+        ";a=b[c",
+        # unterminated quoted-string, and a quoted-string with a bare CR in it
+        ";a=\"unterminated",
+        ";a=\"v\rx\"",
+        # a token may not be quoted halfway through
+        ";a=b\"c\"",
+        # trailing junk after a complete quoted-string value
+        ";a=\"v\"x"
+      ]
+
+      for ext <- refusals do
+        assert {:error, :invalid_chunk_ext} =
+                 H1ChunkedDecoder.feed(
+                   H1ChunkedDecoder.new(),
+                   "5" <> ext <> "\r\nhello\r\n0\r\n\r\n"
+                 ),
+               "expected #{inspect(ext)} to be refused as a chunk extension"
+      end
+    end
+
+    test "accepts every chunk extension the grammar allows" do
+      accepted = [
+        ";a",
+        ";a=b",
+        ";a;b",
+        ";a=b;c=d",
+        # quoted-string values, including a quoted `;` and a quoted-pair
+        ";a=\"v;x\"",
+        ";a=\"v\\\"x\"",
+        ";a=\"\"",
+        # BWS is in the ABNF for chunk-ext (unlike the chunk-size itself, N6)
+        ";a = b",
+        "; a ; b = \"c\"",
+        # the one extension deployed at scale: AWS SigV4 streaming uploads
+        ";chunk-signature=1a2b3c"
+      ]
+
+      for ext <- accepted do
+        assert {:done, "hello", <<>>, []} =
+                 H1ChunkedDecoder.feed(
+                   H1ChunkedDecoder.new(unwrap: true),
+                   "5" <> ext <> "\r\nhello\r\n0\r\n\r\n"
+                 ),
+               "expected #{inspect(ext)} to be accepted as a chunk extension"
+      end
+    end
+  end
+
+  describe "trailer section" do
+    test "refuses a bare LF where the trailer section should be" do
+      # SMUG-CHUNK-LF-TRAILER. This used to buffer the `\n` and wait for bytes
+      # that never arrive, so the client timed out instead of getting an answer.
+      assert {:error, :malformed_trailer} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "5\r\nhello\r\n0\r\n\n")
+    end
+
+    test "refuses a bare CR or LF inside a trailer line, and obs-fold" do
+      for tail <- [
+            "X-A: b\r\n\n",
+            "X-A: b\nX-B: c\r\n\r\n",
+            "X-A: b\rX-B: c\r\n\r\n",
+            " X-A: b\r\n\r\n"
+          ] do
+        assert {:error, :malformed_trailer} =
+                 H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "0\r\n" <> tail),
+               "expected trailer section #{inspect(tail)} to be refused"
+      end
+    end
+
+    test "still accepts a valid trailer section, whole or split" do
+      assert {:done, _, <<>>, [{"x-a", "b"}]} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "0\r\nX-A: b\r\n\r\n")
+
+      # A partial line, and a `\r` whose `\n` has not arrived yet, are not
+      # errors — the scan has to say "valid so far" or byte-at-a-time input
+      # would be refused.
+      {:more, _, d} = H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "0\r\nX-A: b\r")
+      assert {:done, _, <<>>, [{"x-a", "b"}]} = H1ChunkedDecoder.feed(d, "\n\r\n")
+    end
+
+    test "accepts a message with no trailers at all" do
+      assert {:done, _, <<>>, []} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "5\r\nhello\r\n0\r\n\r\n")
     end
   end
 end

@@ -4499,8 +4499,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # framing error.
   @client_framing_reasons [
     :invalid_chunk_size,
+    :invalid_chunk_ext,
     :chunk_size_line_too_long,
     :missing_chunk_crlf,
+    :malformed_trailer,
     :trailer_section_too_long
   ]
 

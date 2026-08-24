@@ -15,6 +15,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
   #     which needs raw body bytes to relay as H2 DATA frames — H2 has
   #     no chunked transfer encoding.
 
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
+
   defstruct phase: :size_line,
             size_buf: <<>>,
             remaining: 0,
@@ -71,6 +73,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
         new_consumed = if d.unwrap?, do: consumed, else: consumed <> bytes
         {:more, new_consumed, %{d | size_buf: full}}
 
+      # The cap has to be checked HERE too, not only on the branch above.
+      # `@max_size_line_bytes` used to be enforced only while the line was
+      # still arriving, so a peer that put the whole line AND its CRLF in one
+      # write skipped it entirely: an 80 KB run of syntactically valid
+      # `;a=b` extensions parsed fine and was forwarded. That is the F12
+      # shape — a limit measured on the wrong side of a branch — and it made
+      # `MAL-CHUNK-EXT-64K` depend on socket read boundaries, passing at one
+      # door and not the other on the same build.
+      {pos, 2} when pos > @max_size_line_bytes ->
+        {:error, :chunk_size_line_too_long}
+
       {pos, 2} ->
         # `pos` indexes into `full` (size_buf <> bytes). Bytes already in
         # size_buf were forwarded in earlier feed calls, so the only
@@ -96,6 +109,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
           {:ok, n} ->
             new_d = %{d | phase: :chunk_data, size_buf: <<>>, remaining: n}
             do_feed(new_d, rest, next_consumed)
+
+          {:error, reason} ->
+            {:error, reason}
 
           :error ->
             {:error, :invalid_chunk_size}
@@ -155,6 +171,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
   defp do_feed(%__MODULE__{phase: :trailers} = d, bytes, consumed) do
     full = d.trailer_buf <> bytes
 
+    case scan_trailer_section(full) do
+      :error -> {:error, :malformed_trailer}
+      :ok -> trailers_after_scan(d, bytes, consumed, full)
+    end
+  end
+
+  defp trailers_after_scan(d, bytes, consumed, full) do
     cond do
       # No-trailers case: buffer starts with \r\n (the empty line terminator).
       byte_size(full) >= 2 and binary_part(full, 0, 2) == "\r\n" ->
@@ -252,7 +275,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
         parse_hex_size(size)
 
       [size, ext] ->
-        with {:ok, n} <- parse_hex_size(size), :ok <- validate_chunk_ext(ext), do: {:ok, n}
+        case parse_hex_size(size) do
+          {:ok, n} ->
+            if H1Grammar.chunk_ext?(ext), do: {:ok, n}, else: {:error, :invalid_chunk_ext}
+
+          :error ->
+            :error
+        end
     end
   end
 
@@ -272,16 +301,50 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
   defp hexdigits_only?(<<c, rest::binary>>) when c in ?A..?F, do: hexdigits_only?(rest)
   defp hexdigits_only?(_), do: false
 
-  # We do not parse the extension grammar in full — nothing downstream reads
-  # chunk extensions, and a strict token/quoted-string parser would refuse
-  # real-world clients for no gain. What has to be refused is the part that
-  # creates a differential: a control character (bare CR or LF, NUL) inside the
-  # extension, which a stricter or sloppier hop may treat as ending the line in
-  # a different place than we do. Everything else is passed through, as it is
-  # today.
-  defp validate_chunk_ext(ext), do: if(control_char?(ext), do: :error, else: :ok)
+  # The extension grammar is parsed in full by `H1Grammar.chunk_ext?/1`. It was
+  # deliberately NOT, until 2026-08-24: the argument was that nothing
+  # downstream reads extensions and a strict parser would refuse real clients
+  # for no gain, so only a control character inside the extension — the part
+  # that can move the line ending — was refused. What that missed is the
+  # comment three functions up: we forward the size line's ORIGINAL bytes. A
+  # malformed extension we accept is a malformed extension the upstream may
+  # refuse, and the disagreement is the smuggling. The RFC grammar is small,
+  # and the one extension deployed at scale (AWS `;chunk-signature=<hex>`) is
+  # token "=" token, so the "refuses real clients" cost did not materialise.
+  # Closed `SMUG-CHUNK-BARE-SEMICOLON` and `SMUG-CHUNK-EXT-INVALID-TOKEN` at
+  # both front doors.
 
-  defp control_char?(<<>>), do: false
-  defp control_char?(<<c, _rest::binary>>) when c < 0x20 or c == 0x7F, do: true
-  defp control_char?(<<_c, rest::binary>>), do: control_char?(rest)
+  # ── trailer-section shape ──────────────────────────────────────────────
+
+  # The trailer reader looks for `\r\n` (no trailers) or `\r\n\r\n` (end of the
+  # section) and buffers whatever else arrives. That is a hang waiting to
+  # happen: `0\r\n\n` terminates the message for a lenient peer but matches
+  # NEITHER pattern here, so the decoder buffers a byte that will never be
+  # followed by anything and the client waits out its own timeout
+  # (`SMUG-CHUNK-LF-TRAILER`, red at both doors and RFC-MAY). The 16 KiB cap
+  # never fires, because nothing more is sent.
+  #
+  # So decide as soon as the bytes cannot become a valid section. A trailer
+  # field line starts with a `tchar` (obs-fold is deprecated by RFC 9112 §5.2,
+  # so a leading SP/HTAB is refused too) and ends with `\r\n`; the section ends
+  # with an empty line. A bare CR or LF anywhere else is exactly the byte one
+  # hop reads as a line ending and the next does not — refuse it here rather
+  # than forward it.
+  #
+  # Returns `:ok` for "valid so far, possibly incomplete" — a partial line, or
+  # a trailing `\r` whose `\n` has not arrived, is not yet an error.
+  defp scan_trailer_section(<<>>), do: :ok
+  defp scan_trailer_section(<<"\r\n", _rest::binary>>), do: :ok
+  defp scan_trailer_section(<<"\r">>), do: :ok
+
+  defp scan_trailer_section(<<c, _rest::binary>> = bin) do
+    if H1Grammar.tchar?(c), do: scan_trailer_line(bin), else: :error
+  end
+
+  defp scan_trailer_line(<<>>), do: :ok
+  defp scan_trailer_line(<<"\r\n", rest::binary>>), do: scan_trailer_section(rest)
+  defp scan_trailer_line(<<"\r">>), do: :ok
+  defp scan_trailer_line(<<"\r", _rest::binary>>), do: :error
+  defp scan_trailer_line(<<"\n", _rest::binary>>), do: :error
+  defp scan_trailer_line(<<_c, rest::binary>>), do: scan_trailer_line(rest)
 end
