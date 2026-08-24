@@ -134,6 +134,37 @@ defmodule ReactiveProxy.Conformance.TestsslRunnerTest do
       assert "--add-ca" in args
     end
 
+    test "passes NO anchor when the ingress serves a CA-issued certificate" do
+      # Then testssl judges the chain against its own bundles, as it would
+      # for any public server — and N8 is not applied (see the runner).
+      args =
+        TestsslRunner.scan_args(
+          opts(trust_anchor: :none),
+          {:docker, "img"},
+          @paths,
+          ["protocols"],
+          "1.2.3.4"
+        )
+
+      refute "--add-ca" in args
+      refute "/work/trust_anchor.pem" in args
+      assert "/work/testssl.json" in args
+    end
+
+    test "the scan hostname follows TESTSSL_SCAN_HOSTNAME so an operator cert's name checks hold" do
+      args =
+        TestsslRunner.scan_args(
+          opts(scan_hostname: "proxy.example.com"),
+          {:docker, "img"},
+          @paths,
+          ["protocols"],
+          "1.2.3.4"
+        )
+
+      assert List.last(args) == "proxy.example.com:8888"
+      assert "1.2.3.4" in args
+    end
+
     test "docker paths point inside the bind mount, not at the host path" do
       args = TestsslRunner.scan_args(opts(), {:docker, "img"}, @paths, ["protocols"], "1.2.3.4")
 
@@ -221,11 +252,14 @@ defmodule ReactiveProxy.Conformance.TestsslRunnerTest do
       assert TestsslRunner.attributions(:ingress)["cert_revocation"] == :fixture
     end
 
-    test "FS_KEMs is recorded as a scanner artifact, not a proxy finding" do
-      # testssl 3.2.4 reports "No KEMs offered" while its OWN client
-      # simulations in the same run negotiate X25519MLKEM768, and a direct
-      # OTP handshake pinned to that group succeeds.
-      assert TestsslRunner.attributions(:ingress)["FS_KEMs"] == :scanner
+    test "FS_KEMs is NOT attributed — it is a real finding (F28)" do
+      # It carried a `[scanner]` label until 2026-08-24, on evidence
+      # gathered against the host BEAM (OpenSSL 3.5, ML-KEM present)
+      # rather than the container the proxy runs in (OpenSSL 3.0, no KEMs
+      # at all). Attributing a real finding is the expensive mistake this
+      # table can make, so it is pinned.
+      refute Map.has_key?(TestsslRunner.attributions(:ingress), "FS_KEMs")
+      refute Map.has_key?(TestsslRunner.attributions(:reverse), "FS_KEMs")
     end
 
     test "both targets serve locally minted certificates, so both share the fixture set" do
@@ -248,6 +282,27 @@ defmodule ReactiveProxy.Conformance.TestsslRunnerTest do
     test "extra options override the environment" do
       assert {:ok, opts} = TestsslRunner.opts_from_env(:ingress, proxy_port: 9999)
       assert opts[:proxy_port] == 9999
+    end
+  end
+
+  describe "self_signed?/1" do
+    test "tells a self-signed leaf from a CA-issued one" do
+      ca_key = X509.PrivateKey.new_ec(:secp256r1)
+      ca = X509.Certificate.self_signed(ca_key, "/CN=Test Root", template: :root_ca)
+      assert TestsslRunner.self_signed?(X509.Certificate.to_pem(ca))
+
+      leaf_key = X509.PrivateKey.new_ec(:secp256r1)
+
+      leaf =
+        X509.Certificate.new(X509.PublicKey.derive(leaf_key), "/CN=leaf", ca, ca_key,
+          template: :server
+        )
+
+      refute TestsslRunner.self_signed?(X509.Certificate.to_pem(leaf))
+    end
+
+    test "garbage is not self-signed" do
+      refute TestsslRunner.self_signed?("not a pem")
     end
   end
 end

@@ -51,6 +51,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   alias ReactiveProxy.Proxy.SecureIngress.TlsInTls
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner
   alias ReactiveProxy.SSL.ProxyClientCertStore
+  alias ReactiveProxy.SSL.TLSConfig
   alias ReactiveProxy.SSL.UpstreamClientCertificateValidation
   alias ReactiveProxy.SSL.X509
   alias ReactiveProxy.Testing.TestMatcher
@@ -411,6 +412,8 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     ssl_opts = [
       certfile: String.to_charlist(paths.certfile),
       keyfile: String.to_charlist(paths.keyfile),
+      # OTP defaults minus static ECDH — see TLSConfig.server_cipher_suites/0.
+      ciphers: TLSConfig.server_cipher_suites(),
       verify: :verify_peer,
       fail_if_no_peer_cert: false,
       cacerts: [],

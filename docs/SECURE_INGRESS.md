@@ -123,7 +123,67 @@ iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.se
 
 Rotating the generated identity: `ReactiveProxy.SSL.EndpointCertificateProvisioner.regenerate/1`
 (remote console) — mints and activates a new certificate; pinned clients
-must re-download. No UI/MCP surface yet.
+must re-download. No UI/MCP surface yet. `:ssl` caches PEM files and refreshes
+them on its own schedule (about two minutes), so the listener can keep
+presenting the previous certificate for that long after `regenerate/1`
+returns; `:ssl.clear_pem_cache/0` on the node makes it immediate. (Observed
+2026-08-24 — the new row was active and the files rewritten while
+`openssl s_client` still showed the old certificate.) Both `regenerate/1` and
+a `SECURE_INGRESS_*` boot only mint/skip: a restart never replaces an
+existing active row by itself.
+
+### Sharing the front's certificate (Caddy / Let's Encrypt)
+
+When a reverse proxy in front of the dashboard already holds a real
+certificate for the installation's hostname, the secure ingress can serve
+the same one — clients then need no pinning at all, and Caddy's renewals
+flow through: the ingress re-validates the pair whenever the files' inode,
+size or mtime changes, and `:ssl` re-reads them within its PEM-cache
+refresh. Caddy rewrites the files in place on renewal, which that check
+sees.
+
+The docker-compose setup is wired for it. In `.env`:
+
+```bash
+SECURE_INGRESS_CERT_DIR=/var/lib/caddy/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory/<host>
+SECURE_INGRESS_CERTFILE=/run/secrets/endpoint-tls/<host>.crt
+SECURE_INGRESS_KEYFILE=/run/secrets/endpoint-tls/<host>.key
+```
+
+`docker-compose.yml` bind-mounts `SECURE_INGRESS_CERT_DIR` read-only at
+`/run/secrets/endpoint-tls`; when it is unset the mount falls back to the
+committed empty `priv/endpoint_tls_placeholder/` and does nothing. Never point
+the fallback at a gitignored path — Docker creates a missing bind source as
+`root`, which is how a default of `./priv/ssl/endpoint` locked the uid-1000 app
+out of writing its own certificates. Caddy keeps that directory `0700 caddy:caddy`
+and the key `0600`, so the container user (uid 1000, `deploy`) must be
+granted read access — a POSIX ACL, with a default entry so renewed files
+inherit it:
+
+```bash
+D=/var/lib/caddy/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory/<host>
+sudo setfacl -m u:deploy:rx "$D"
+sudo setfacl -d -m u:deploy:r "$D"
+sudo setfacl -m u:deploy:r "$D"/<host>.crt "$D"/<host>.key
+```
+
+Then recreate the container (`docker compose up -d reactive_proxy_app` — a
+plain restart does not apply a new mount). Boot logs
+`TLS enabled on the proxy port (operator-provided endpoint certificate …)`;
+`echo | openssl s_client -connect <host>:8888 -servername <host>` should show
+the Let's Encrypt chain. The in-app generated row stays in the database,
+unused, for as long as the env vars are set — they always win.
+
+For the `testssl-ingress` conformance suite, set `TESTSSL_SCAN_HOSTNAME`
+to the certificate's hostname (`.env`), otherwise its name checks grade the
+runner's default `localhost`. With a CA-issued certificate the suite judges
+the chain against public roots and expects revocation URIs — both green
+with Let's Encrypt.
+
+Caveats: this hands the front's private key to the app's user; Caddy's
+`.crt` is a full chain (leaf + intermediates) and the key is EC, both of
+which the ingress accepts; and `SECURE_INGRESS_HOSTNAMES` is irrelevant on
+this path (it only shapes the *generated* certificate).
 
 > **Rotation is per-node.** `regenerate/1` activates the new row in the shared
 > database and writes the PEM files on **the node it ran on**. Other nodes keep

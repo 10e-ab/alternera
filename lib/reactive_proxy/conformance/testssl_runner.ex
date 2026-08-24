@@ -88,11 +88,22 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
   @docker_image "ghcr.io/testssl/testssl.sh:3.2"
   @docker_hostname "host.docker.internal"
 
-  # The name the scan uses in SNI and in certificate name checks. Both
-  # endpoints' certificates cover `localhost`; the ADDRESS is supplied
-  # separately with `--ip`, which is why a docker run can reach the host
-  # gateway without turning every certificate-name check red.
-  @scan_hostname "localhost"
+  # The name the scan uses in SNI and in certificate name checks, unless
+  # `TESTSSL_SCAN_HOSTNAME` says otherwise. Both endpoints' generated
+  # certificates cover `localhost`; the ADDRESS is supplied separately with
+  # `--ip`, which is why a docker run can reach the host gateway without
+  # turning every certificate-name check red. An ingress serving an
+  # operator-provided certificate (SECURE_INGRESS_CERTFILE — e.g. the
+  # front's Let's Encrypt cert) needs the scan to say THAT name, or
+  # `cert_trust` is red for the runner's choice, not the listener's.
+  @default_scan_hostname "localhost"
+
+  # The one waiver whose precondition the runner can observe: N8 is about
+  # the endpoint's SELF-SIGNED leaf being the trust anchor. When the
+  # ingress serves a CA-issued certificate no anchor is passed at all, the
+  # chain verifies (or not) against testssl's own bundles, and the case is
+  # real again — so the waiver is not applied. See `ingress_fixtures/4`.
+  @anchor_waiver "serverDefaults/cert_chain_of_trust"
 
   # A default scan of one endpoint took 93 s and 264 handshakes when this
   # was built. 20 minutes is generous room for a slower box or a wider
@@ -135,28 +146,25 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
   # `:fixture` — true of the run's own throwaway certificate and always
   # will be: a locally minted certificate carries no CRL or OCSP URI.
   #
-  # `:scanner` — testssl is wrong. `FS_KEMs` "No KEMs offered" is
-  # contradicted TWICE, once by testssl itself: its own client
-  # simulations in the same run negotiate `X25519MLKEM768` (Chromium 137,
-  # Firefox 137, Edge 133, OpenSSL 3.5), and a direct OTP handshake
-  # restricted to `supported_groups: [:x25519mlkem768]` completes, while
-  # the same handshake restricted to an unsupported group is refused with
-  # `insufficient_security`. So the hybrid PQ KEM IS offered and testssl
-  # 3.2.4's probe does not see it. Re-check this when the pinned image
-  # moves — a scanner artifact that gets fixed upstream should show up as
-  # a case turning green, not go unnoticed.
+  # `:scanner` — testssl is wrong. The table has no member today.
+  # `FS_KEMs` was one until 2026-08-24, on evidence that turned out to
+  # have been gathered on the WRONG RUNTIME: the host BEAM links OpenSSL
+  # 3.5.6 and offers `x25519mlkem768`, the container the proxy actually
+  # runs in links OpenSSL 3.0.20, whose `crypto:supports()` reports no
+  # KEMs at all — so `ssl:groups(:default)` there has no ML-KEM entry and
+  # testssl was right. See CONFORMANCE_FINDINGS.md F28. The lesson is
+  # worth more than the label: verify a "the scanner is wrong" claim
+  # against the same process the scanner is scanning.
   @attributions %{
     ingress: %{
       "cert_revocation" => :fixture,
       "cert_crlDistributionPoints" => :fixture,
-      "cert_ocspURL" => :fixture,
-      "FS_KEMs" => :scanner
+      "cert_ocspURL" => :fixture
     },
     reverse: %{
       "cert_revocation" => :fixture,
       "cert_crlDistributionPoints" => :fixture,
       "cert_ocspURL" => :fixture,
-      "FS_KEMs" => :scanner,
       # Both are the run's own upstream talking, not the listener:
       # OkUpstream sends no HSTS header and Bandit compresses its
       # responses. They say nothing about the proxy's TLS configuration.
@@ -244,6 +252,7 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
              cases: env_patterns("CONFORMANCE_CASES"),
              exclude_cases: env_patterns("CONFORMANCE_EXCLUDE_CASES"),
              testssl: System.get_env("TESTSSL"),
+             scan_hostname: env("TESTSSL_SCAN_HOSTNAME", @default_scan_hostname),
              docker_image: System.get_env("TESTSSL_IMAGE"),
              timeout_ms: env_integer("TESTSSL_TIMEOUT_MS", @default_timeout_ms)
            ],
@@ -332,7 +341,7 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
       "suite" => suite,
       "started_at" => DateTime.to_iso8601(started_at),
       "selection" => selection(opts),
-      "target" => %{"host" => @scan_hostname, "port" => port(opts)},
+      "target" => %{"host" => scan_hostname(opts), "port" => port(opts)},
       "artifacts" => %{"testssl_json" => paths.raw, "log" => paths.log}
     }
 
@@ -567,10 +576,32 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
   end
 
   defp ingress_fixtures(opts, runner, paths, log) do
-    with {:ok, anchor_pem} <- fetch_endpoint_certificate(Keyword.fetch!(opts, :proxy_port)) do
-      log.("[testssl-ingress] read the endpoint certificate to use as the scan's trust anchor")
-      File.write!(paths.anchor, anchor_pem)
-      execute(opts, runner, paths, log)
+    with {:ok, anchor_pem} <-
+           fetch_endpoint_certificate(Keyword.fetch!(opts, :proxy_port), scan_hostname(opts)) do
+      if self_signed?(anchor_pem) do
+        log.("[testssl-ingress] read the endpoint certificate to use as the scan's trust anchor")
+        File.write!(paths.anchor, anchor_pem)
+        execute(Keyword.put(opts, :trust_anchor, :written), runner, paths, log)
+      else
+        # An operator-provided, CA-issued certificate: let testssl judge the
+        # chain against its own root bundles like any public server, and do
+        # not waive the outcome (N8 is about the self-signed anchor).
+        log.(
+          "[testssl-ingress] the endpoint certificate is CA-issued — no trust anchor passed, " <>
+            "the chain check runs against testssl's bundles and #{@anchor_waiver} is NOT waived"
+        )
+
+        execute(Keyword.put(opts, :trust_anchor, :none), runner, paths, log)
+      end
+    end
+  end
+
+  @doc "Whether a PEM certificate is self-signed (issuer == subject, self-verifying)."
+  @spec self_signed?(String.t()) :: boolean()
+  def self_signed?(pem) do
+    case :public_key.pem_decode(pem) do
+      [{:Certificate, der, :not_encrypted} | _] -> :public_key.pkix_is_self_signed(der)
+      _ -> false
     end
   end
 
@@ -629,7 +660,7 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
 
   # Both hostnames, as h2spec does: `localhost` for a native runner and
   # `host.docker.internal` so a containerized scan matches too.
-  defp hostnames, do: [@scan_hostname, @docker_hostname]
+  defp hostnames, do: [@default_scan_hostname, @docker_hostname]
 
   # ── Execution ────────────────────────────────────────────────────────
 
@@ -729,14 +760,22 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
       "--connect-timeout",
       to_string(@connect_timeout_s),
       "--openssl-timeout",
-      to_string(@connect_timeout_s),
-      "--add-ca",
-      in_runner(runner, paths, :anchor),
-      "--jsonfile-pretty",
-      in_runner(runner, paths, :raw)
+      to_string(@connect_timeout_s)
     ] ++
+      anchor_args(opts, runner, paths) ++
+      ["--jsonfile-pretty", in_runner(runner, paths, :raw)] ++
       section_flags ++
       ["--ip", ip, scan_uri(opts)]
+  end
+
+  # `:trust_anchor` is `:written` unless the ingress fixture found a
+  # CA-issued certificate (`:none`); the reverse suite always writes its
+  # run-minted root.
+  defp anchor_args(opts, runner, paths) do
+    case Keyword.get(opts, :trust_anchor, :written) do
+      :written -> ["--add-ca", in_runner(runner, paths, :anchor)]
+      :none -> []
+    end
   end
 
   # Where a work-dir file is visible to the runner: under the bind mount
@@ -746,7 +785,11 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
   defp in_runner({:binary, _path}, paths, key), do: Path.expand(Map.fetch!(paths, key))
 
   @doc false
-  def scan_uri(opts), do: "#{@scan_hostname}:#{port(opts)}"
+  def scan_uri(opts), do: "#{scan_hostname(opts)}:#{port(opts)}"
+
+  @doc "The hostname the scan names (SNI + certificate name checks)."
+  @spec scan_hostname(keyword()) :: String.t()
+  def scan_hostname(opts), do: Keyword.get(opts, :scan_hostname) || @default_scan_hostname
 
   defp timeout_ms(opts), do: Keyword.get(opts, :timeout_ms) || @default_timeout_ms
 
@@ -786,7 +829,7 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
         true ->
           # After `validity_problems/1`: a waiver must never be able to hide a
           # run that cannot be believed.
-          cases = waive(cases, suite, log)
+          cases = waive(cases, suite, opts, log)
           summary = TestsslReport.summary(cases)
 
           log.(
@@ -806,8 +849,12 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
   # long-form reasons, and the deliberate reds that are pointedly NOT waived.
   # Same shape as the h2spec and probe runners: the case stays in the run
   # and in the totals, as a `skip` carrying its reason.
-  defp waive(cases, suite, log) do
-    waivers = Waivers.for_suite(suite)
+  defp waive(cases, suite, opts, log) do
+    waivers =
+      case Keyword.get(opts, :trust_anchor, :written) do
+        :written -> Waivers.for_suite(suite)
+        :none -> Map.delete(Waivers.for_suite(suite), @anchor_waiver)
+      end
 
     if waivers == %{} do
       cases

@@ -140,7 +140,11 @@ defmodule ReactiveProxy.Conformance.Waivers do
   would also change every legacy-protocol probe in the matrix) or minting the \
   endpoint leaf as a CA, which would be wrong. Waived on the INGRESS suite only: \
   `testssl-reverse` trusts a real `CA:TRUE` root and its chain check is the \
-  meaningful one — it proves the listener served the intermediate it was given.\
+  meaningful one — it proves the listener served the intermediate it was given. \
+  PRECONDITION: the runner applies this only when the served certificate IS \
+  self-signed; an ingress serving a CA-issued certificate \
+  (SECURE_INGRESS_CERTFILE) gets no anchor and no waiver — the chain is then \
+  judged against testssl's bundles like any public server's.\
   """
 
   @zero_byte_continuation """

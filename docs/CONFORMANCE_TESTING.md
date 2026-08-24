@@ -309,6 +309,13 @@ Each suite hands testssl a trust anchor with `--add-ca`:
   algorithm, lifetime, SAN match, revocation URIs) live. Two of those
   fail today.
 
+  **This applies only while the endpoint certificate is self-signed.** With
+  an operator-provided, CA-issued certificate (`SECURE_INGRESS_CERTFILE`)
+  the runner passes no anchor at all: the chain is judged against
+  testssl's root bundles like any public server's, the N8 waiver below is
+  not applied, and `TESTSSL_SCAN_HOSTNAME` must name the certificate's
+  hostname.
+
   **Since 2026-08-24 the tautology no longer even buys the green.**
   testssl verifies with its *bundled* OpenSSL 1.0.2, which refuses a
   certificate with `CA:FALSE` as a trust anchor (`error 20 at 0 depth:
@@ -354,7 +361,12 @@ listener's configuration is labelled in its detail and listed under
 - `[fixture]` — the run's own certificate or upstream is what it is and
   always will be (a locally minted certificate has no CRL or OCSP URI;
   the run's upstream sends no HSTS and compresses its responses).
-- `[scanner]` — testssl is wrong. See `FS_KEMs` in the baseline below.
+- `[scanner]` — testssl is wrong. **No finding carries this label
+  today.** `FS_KEMs` did until 2026-08-24, wrongly
+  ([F28](CONFORMANCE_FINDINGS.md#f28)) — the disproof had been measured on
+  the host BEAM instead of the container's. Before labelling anything
+  `[scanner]`, reproduce the claim inside the process the scanner is
+  actually scanning.
 
 Labelled findings still **fail**. Reclassifying them as passes would hide
 the day one of them changes, which is the only interesting thing they can
@@ -687,6 +699,7 @@ Environment (same contract as the system-test runner):
 | `TESTSSL` | — | explicit `testssl.sh` path (else PATH, else docker) |
 | `TESTSSL_IMAGE` | pinned `ghcr.io/testssl/testssl.sh:3.2` | override when the pinned tag is withdrawn |
 | `TESTSSL_TIMEOUT_MS` | 20 min | hard cap; the container is killed, and the partial report is still read |
+| `TESTSSL_SCAN_HOSTNAME` | `localhost` | the name the scan uses for SNI and certificate name checks (the address always comes from `--ip`). Set it to the certificate's name when the ingress serves an operator-provided certificate, or `cert_trust` is red for the runner's choice |
 | `HTTP_GARDEN_RELAY_PORT` | `18888` | `http-garden-forward`: port the driver container reaches the relay on |
 | `HTTP_GARDEN_RELAY_BIND` | `127.0.0.1` (macOS) / `0.0.0.0` (Linux) | relay bind address; Linux containers arrive on the docker bridge |
 | `HTTP_GARDEN_SOURCE_IP` | `127.0.0.3` | address the relay dials the proxy from — must be IP-bound to a proxy user in `TEST_TENANT_ID` |
@@ -768,7 +781,7 @@ Today, four:
 | `h2spec-forward` only | `http2/3.5/2` | Over plain h2c the preface IS the protocol detection, so an invalid one is indistinguishable from a malformed HTTP/1.1 request and gets the `400` that [F10](CONFORMANCE_FINDINGS.md#f10) asked for ([N7](CONFORMANCE_FINDINGS.md#n7)). The reverse listener has ALPN and genuinely passes, so it is **not** waived there. |
 
 **Most deliberate reds are NOT waived, on purpose** — N1, N6, the testssl
-`FS_KEMs` and `cert_revocation` stay
+`FS_KEMs` ([F28](CONFORMANCE_FINDINGS.md#f28)) and `cert_revocation` stay
 failing, because each is a behaviour we might still change and a red line is
 the cheapest reminder. The module's moduledoc carries the bar a waiver has to
 clear and lists those exclusions, so that file is the whole picture rather than
@@ -1093,7 +1106,7 @@ anchors" above.)
 | `serverDefaults/cert_extlifeSpan` — "3650 days" | HIGH | **real** — `@default_validity_days` 3650 → **365** on 2026-08-24; applies to newly minted endpoint certificates, so the case stays red on an instance until its persisted certificate is rotated |
 | `serverDefaults/cert_chain_of_trust` — "chain incomplete" (since 2026-08-24) | CRITICAL | **waived**, N8 |
 | `serverDefaults/cert_revocation` — "Neither CRL nor OCSP URI provided" | HIGH | `[fixture]` |
-| `fs/FS_KEMs` — "No KEMs offered" | LOW | `[scanner]` |
+| `fs/FS_KEMs` — "No KEMs offered" | LOW | **real** — [F28](CONFORMANCE_FINDINGS.md#f28), was mislabelled `[scanner]` until 2026-08-24 |
 
 - **`cert_extlifeSpan` is a real finding.**
   `SSL.EndpointCertificateProvisioner` minted the endpoint certificate
@@ -1104,18 +1117,17 @@ anchors" above.)
   2026-08-24.** The default only reaches newly minted certificates: an
   instance keeps its persisted endpoint certificate until the operator
   rotates it, and the case stays red there until then.
-- **`FS_KEMs` is a scanner artifact, not a proxy finding**, and this is
-  worth spelling out because it is the sort of red that would otherwise
-  be filed as a real one. testssl reports "No KEMs offered" while its
-  **own client simulations in the same run** negotiate `X25519MLKEM768`
-  (Chromium 137, Firefox 137, Edge 133, OpenSSL 3.5). Confirmed
-  independently: an OTP handshake pinned to
-  `supported_groups: [:x25519mlkem768]` completes, while the same
-  handshake pinned to a group the server does not offer (`ffdhe8192`) is
-  refused with `insufficient_security`. The hybrid PQ KEM is offered;
-  testssl 3.2.4's probe does not see it. **Re-check when the pinned image
-  moves** — if upstream fixes the probe this case turns green, and the
-  `[scanner]` label becomes a lie.
+- **`FS_KEMs` was labelled a scanner artifact until 2026-08-24. It is
+  not: testssl is right, and the label was drawn from a probe run against
+  the wrong process** ([F28](CONFORMANCE_FINDINGS.md#f28)). The proxy
+  container's BEAM links OpenSSL **3.0.20**, whose `crypto:supports()`
+  lists **no KEMs**, so `ssl:groups(:default)` there carries no
+  `x25519mlkem768` and neither listener can offer a post-quantum key
+  exchange. The original evidence — "an OTP handshake pinned to
+  `supported_groups: [:x25519mlkem768]` completes" — was gathered on the
+  **host**, which links OpenSSL 3.5.6 and does support it. Same OTP 29,
+  same `ssl` 11.7.3, different `libcrypto`. The fix is the base image, not
+  the code.
 
 Everything else is green, and rather more of it than expected: OTP 29's
 default cipher suites are all AEAD (no CBC, no RSA key exchange, no 3DES,
@@ -1148,7 +1160,7 @@ Worth reading rather than counting (`observations.highlights`):
 | `serverDefaults/cert_revocation` | HIGH | `[fixture]` |
 | `headerResponse/HSTS` — "not offered" | LOW | `[fixture]` — **green since 2026-08-24**, `OkUpstream` sends the header |
 | `vulnerabilities/BREACH` — "gzip deflate HTTP compression detected" | MEDIUM | `[fixture]` — **green since 2026-08-24**, `OkUpstream` no longer compresses |
-| `fs/FS_KEMs` | LOW | `[scanner]` |
+| `fs/FS_KEMs` | LOW | **real** — [F28](CONFORMANCE_FINDINGS.md#f28) |
 
 - **`FS_TLS12_sig_algs` is a real finding, and a difference between the
   two listeners.** The reverse listener advertises `RSA+SHA1` among its
@@ -1167,6 +1179,11 @@ Worth reading rather than counting (`observations.highlights`):
   - *"Pin `signature_algs` at `handshake_continue`."* Applied to
     `ReverseProxy.Listener.continue_handshake/4`, hot-reloaded, and
     measured with a `--cases fs` run: the list still ends in `RSA+SHA1`.
+    **The pin has since been REVERTED and must not be reapplied**: the
+    TLS 1.2 default list contains no TLS 1.3 signature scheme, so pinning
+    it makes the listener refuse every ECDSA/Ed25519 site certificate over
+    TLS 1.3 with `insufficient_security` — a regression with no benefit,
+    since the pin never moved the finding.
   A standalone OTP server does not reproduce testssl's probe walk either
   (it stops after two algorithms where the real listener yields six or
   seven), so the next step is a probe against the real listener with a

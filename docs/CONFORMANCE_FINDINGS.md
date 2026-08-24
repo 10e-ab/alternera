@@ -132,6 +132,8 @@ which is the actual evidence. Reading guide and full baseline:
 | [N9](#n9) | Autobahn `6.1.2` is red because the Bandit echo fixture behind the relay closes 1008 on a zero-byte continuation frame — the relay forwarded every byte — **WAIVED 2026-08-24** (server suite only) | 1 | Not a bug |
 | [F24](#f24) | **Forward door:** error responses claim `Connection: keep-alive` and then close the socket; the reverse door says `close` | 0 — no suite measures it | Low |
 | [F25](#f25) | **Both doors:** a trailer section that is not the RFC grammar (a bare LF after the last chunk) is buffered forever instead of refused — the client times out — **FIXED 2026-08-24** | 1 (+1 already green) | was Medium |
+| [F28](#f28) | **Both TLS listeners:** no post-quantum key exchange is offered — the container's BEAM links OpenSSL 3.0, which has no ML-KEM, so `ssl:groups(:default)` has no `x25519mlkem768`. Carried a WRONG `[scanner]` label until 2026-08-24 | 1 (`FS_KEMs`, both suites) | Low — open |
+| [F27](#f27) | **Both TLS listeners:** OTP's default suite list includes four static-ECDH suites, which do key agreement with the certificate's own key — no forward secrecy, and contrary to `keyUsage: digitalSignature` on any public-CA EC certificate; invisible while the listeners served RSA certificates — **FIXED 2026-08-24** | 1 (`cert_keyUsage`, only with an EC certificate) | was Medium |
 | [F26](#f26) | **Both doors:** the 4 KiB chunk-size-line cap was enforced only while the line was still arriving, so a line that arrived WITH its CRLF skipped it — an 80 KB extension was forwarded — **FIXED 2026-08-24** | 1 (flapping) | was Low–Medium |
 
 ### Fix candidates, ranked
@@ -171,8 +173,9 @@ of the counts in the rest of the table.
 | ~~24~~ | ~~Refuse a trailer section that cannot become valid, instead of buffering it~~ **DONE 2026-08-24** — `scan_trailer_section/1`; closed the last non-deliberate red the H1 probes had | F25 | 1 probe × 2 doors | small |
 
 Not candidates: N1–N5, the testssl `cert_extlifeSpan` / `HSTS` / `BREACH`
-/ `FS_KEMs` / `cert_revocation` findings (decision, fixture, fixture,
-scanner artifact, fixture) and Autobahn `6.1.2` (fixture — waived, [N9](#n9)).
+/ `cert_revocation` findings (decision, fixture, fixture, fixture) —
+`FS_KEMs` WAS on this list as a "scanner artifact" and has been removed:
+it is real, see [F28](#f28) and Autobahn `6.1.2` (fixture — waived, [N9](#n9)).
 
 **On severity.** None of these is an exploit on its own. Each is a *desync
 primitive*: it only matters when the next hop reads the same bytes
@@ -2010,6 +2013,100 @@ in `h1_chunked_decoder_test.exs`, which asserts BOTH split shapes.
 
 ---
 
+## F28 — No post-quantum key exchange, and the label that hid it {#f28}
+
+**Case:** `fs/FS_KEMs` — `LOW: No KEMs offered`. Red on **both** testssl
+suites since the first baseline (2026-08-22), and labelled `[scanner]`
+there — "testssl is wrong". **The label was wrong; testssl is right.**
+
+**Measured 2026-08-24, on the same box:**
+
+| | host BEAM | container BEAM (the proxy) |
+|---|---|---|
+| `erlang:system_info(otp_release)` | 29 | 29 |
+| `ssl` application | 11.7.3 | 11.7.3 |
+| `crypto:info_lib()` | OpenSSL **3.5.6** | OpenSSL **3.0.20** |
+| `proplists:get_value(kems, crypto:supports())` | `[mlkem512, mlkem768, mlkem1024]` | `[]` |
+| `ssl:groups(:default)` | starts `x25519mlkem768` | **no ML-KEM entry** |
+
+A live handshake against `:8888` pinned to
+`supported_groups: [:x25519mlkem768]` is refused with
+`insufficient_security`; the same handshake against a standalone OTP
+server on the host succeeds. So the deployed proxy offers no hybrid PQ
+key exchange, on either listener, and testssl's probe reports exactly
+that.
+
+**How the wrong label happened, because the mechanism matters more than
+the case.** The original disproof was an OTP handshake pinned to
+`x25519mlkem768` that "completes" — run from a host shell, against a host
+BEAM. Every version string a developer would think to compare (OTP
+release, `ssl` vsn, even the OpenSSL *date*, `7 Apr 2026` in both) matches
+between host and container; the only thing that differs is the linked
+`libcrypto` major, and `ssl:groups(:default)` is computed from what
+`crypto` reports at runtime. The second "confirmation" — testssl's own
+client simulations negotiating `X25519MLKEM768` — was misread: those lines
+name protocol and cipher suite (`TLSv1.3 TLS_AES_128_GCM_SHA256`), never a
+group, so they could not have said what they were quoted as saying.
+
+**Fix (verified, not applied):** the base image. `Dockerfile.dev:4` and
+`Dockerfile`'s `DEBIAN_VERSION` are both
+`…-debian-bookworm-20260623-slim`, whose OpenSSL is 3.0.20. The trixie
+image of the same Elixir/OTP pair —
+`hexpm/elixir:1.20.2-erlang-29.0.3-debian-trixie-20260623-slim` — reports
+OpenSSL 3.5.6, `kems=[mlkem512, mlkem768, mlkem1024]` and
+`x25519mlkem768` first in `ssl:groups(:default)` (pulled and checked
+2026-08-24). No application code is involved: neither listener passes
+`supported_groups`, so both inherit whatever the runtime supports. Base
+images are an operational decision (the dev image also pins a
+bookworm-keyed docker-ce-cli apt source), so this is left open rather than
+changed here.
+
+**Severity: low, and worth stating why.** Nothing is broken or weakened —
+X25519 and the P-curves are unaffected, and no current client requires a
+PQ KEM. What it costs is store-now-decrypt-later resistance, which is the
+whole point of shipping hybrid ML-KEM. Left visible as a red case.
+
+## F27 — Static ECDH suites offered against the certificate's `keyUsage` — FIXED {#f27}
+
+**Case:** `serverDefaults/cert_keyUsage` — `HIGH: Certificate incorrectly
+used for key agreement: 'Digital Signature'`. Appeared on `testssl-ingress`
+the moment the secure ingress started serving the front's Let's Encrypt
+certificate (2026-08-24, run `190415`); never seen with the generated
+RSA certificate.
+
+**What happened:** OTP 29's default cipher-suite list for a server contains
+`TLS_ECDH_ECDSA_WITH_AES_{128,256}_GCM_SHA{256,384}` and the `ECDH_RSA`
+pair — RFC 4492 **static** ECDH, where the certificate's key is the
+key-agreement key. Two things follow. There is no forward secrecy. And the
+certificate must permit it: RFC 5280 `keyUsage: keyAgreement`. A public-CA
+EC leaf carries `digitalSignature` only (Let's Encrypt's does, verified with
+`openssl x509 -ext keyUsage`), so a negotiated `ECDH_ECDSA` suite uses the
+certificate contrary to its own critical extension. testssl offers those
+suites, the listener accepted one, and the grade followed.
+
+**Why it was invisible:** static `ECDH_ECDSA`/`ECDH_RSA` need an EC
+certificate key. Every certificate either listener had served until then
+was RSA-2048 (generated endpoint cert, tenant CAs, the reverse fixture's
+leaf), so the suites were advertised but never negotiable. Both listeners
+inherit the same OTP default, so the reverse listener has the same latent
+behaviour with an EC site certificate.
+
+**Fix:** `SSL.TLSConfig.server_cipher_suites/0` — OTP's default list minus
+the static-ECDH key exchanges, in OTP's order — passed as `ciphers:` by the
+secure ingress and by `ReverseProxy.Listener.continue_handshake/4`. Nothing
+else in the list changes (all AEAD, all ECDHE/DHE). The MITM inner legs
+keep OTP's defaults: they serve RSA leaves minted from the tenant CA, so
+the suites are unreachable there. Test:
+`test/unit/ssl/tls_config_server_cipher_suites_test.exs`.
+
+**Sibling finding, same run, not a defect:** `serverDefaults/cert_trust —
+certificate does not match supplied URI`. The runner scanned `localhost`
+while the certificate says `devbox.10e.se`. `TESTSSL_SCAN_HOSTNAME` now
+names the scan target (SNI and every name check; the address still comes
+from `--ip`), and with a CA-issued endpoint certificate the runner passes
+no `--add-ca` and does not apply [N8](#n8) — the chain is then judged
+against testssl's own bundles, as it should be.
+
 ## N7 — `http2/3.5/2` cannot be green at the forward door — WAIVED {#n7}
 
 **Case:** `http2/3.5/2` "Sends invalid connection preface". Red on
@@ -2107,7 +2204,12 @@ on the ingress (same red, less information); minting the endpoint leaf with
 `CA:TRUE` (wrong on its face).
 
 **Waived** on `testssl-ingress` only, under bar 1: the case cannot be green
-without a different scanner. `testssl-reverse` trusts a real two-level CA
+without a different scanner — **and only while the served certificate is
+self-signed.** The runner checks that: with a CA-issued endpoint
+certificate (`SECURE_INGRESS_CERTFILE`, e.g. the front's Let's Encrypt
+cert) it passes no `--add-ca` and does not apply this waiver, so the chain
+check is live against testssl's bundles (see [F27](#f27) for the run that
+first exercised this). `testssl-reverse` trusts a real two-level CA
 and its chain check is the meaningful one — it proves the listener serves the
 intermediate it was given — so it is deliberately not waived there. If the
 ingress case ever turns green on its own, the pinned image moved; re-check

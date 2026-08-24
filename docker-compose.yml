@@ -100,6 +100,17 @@ services:
       - ${GIT_SSH_KEY_FILE}:/run/secrets/git_deploy_key:ro
       # SSH known_hosts for GitHub (container path uses /etc to avoid coupling to username)
       - ${SSH_KNOWN_HOSTS:-~/.ssh/known_hosts}:/etc/ssh/ssh_known_hosts:ro
+      # Operator-provided endpoint certificate for the secure ingress (:8888),
+      # e.g. the directory Caddy keeps the front's Let's Encrypt cert in. Point
+      # SECURE_INGRESS_CERT_DIR at it in .env and set SECURE_INGRESS_CERTFILE/
+      # KEYFILE to the file names under /run/secrets/endpoint-tls (see
+      # docs/SECURE_INGRESS.md, "Sharing the front's certificate"). The default
+      # is a committed EMPTY directory and a no-op — do NOT point it at
+      # ./priv/ssl/endpoint: that path is gitignored and created at first boot,
+      # so on a fresh checkout dockerd would create it (and priv/ssl) as root
+      # and the uid-1000 app could no longer write its endpoint cert or its
+      # root MITM CA. See priv/endpoint_tls_placeholder/README.md.
+      - ${SECURE_INGRESS_CERT_DIR:-./priv/endpoint_tls_placeholder}:/run/secrets/endpoint-tls:ro
     command: /app/scripts/docker-entrypoint.sh
     stdin_open: true
     tty: true

@@ -53,6 +53,30 @@ defmodule ReactiveProxy.SSL.TLSConfig do
     "AES128-SHA"
   ]
 
+  # RFC 4492 static-ECDH: the certificate's key IS the key-agreement key.
+  @static_ecdh_key_exchanges [:ecdh_ecdsa, :ecdh_rsa]
+
+  @doc """
+  The cipher suites our TLS listeners (secure ingress, reverse listener)
+  offer: OTP's defaults for TLS 1.3 + 1.2, minus the four **static ECDH**
+  suites (`TLS_ECDH_ECDSA_*`, `TLS_ECDH_RSA_*`).
+
+  Static ECDH does key agreement with the certificate's own key, which (a)
+  has no forward secrecy and (b) requires `keyUsage: keyAgreement` on the
+  certificate. Public-CA EC certificates (Let's Encrypt, for one) carry
+  `keyUsage: digitalSignature` only, so negotiating one of those suites
+  uses the certificate contrary to its own extension — testssl grades that
+  `cert_keyUsage: HIGH` (CONFORMANCE_FINDINGS.md F27). An RSA certificate
+  never reached those suites, which is why this was invisible until an EC
+  certificate was served. Everything else in the default list (all AEAD,
+  all ECDHE/DHE) stays exactly as OTP orders it.
+  """
+  @spec server_cipher_suites() :: [:ssl.erl_cipher_suite()]
+  def server_cipher_suites do
+    :ssl.cipher_suites(:default, :"tlsv1.3")
+    |> Enum.reject(&(&1.key_exchange in @static_ecdh_key_exchanges))
+  end
+
   @doc """
   Get SSL options for server-side TLS (accepting client connections)
   """
