@@ -1,9 +1,15 @@
 # Open proxy findings from conformance testing
 
-Date: 2026-08-23. **Fixed so far: F1–F5, F7–F13, F15–F23, F25, F26. Open: F6
-(`Connection` forwarded to the upstream), F14 (h2c prior knowledge on a
-cleartext upstream) and F24 (`Connection: keep-alive` on a closing error
-response).** These are defects and decisions the conformance suites surfaced,
+Date: 2026-08-23, last updated 2026-08-25. **Fixed so far: F1–F5, F7–F13,
+F15–F23, F25–F28. Open, in the proxy: F6 (`Connection` forwarded to the
+upstream), F14 (h2c prior knowledge on a cleartext upstream) and F24
+(`Connection: keep-alive` on a closing error response). Open, in the
+CONFORMANCE HARNESS: F30 (the forward garden needs host port 80) and F31
+(the testssl-reverse fixture ignores the scanned hostname); F29, F32 and
+F33 were FIXED 2026-08-25, the day the first unattended sweep of all ten
+suites found all five — see [2026-08-25](#sweep-2026-08-25). Harness
+findings gate the others' value: they are what stops a suite from
+producing a result anyone can trust.** These are defects and decisions the conformance suites surfaced,
 written down so they can be worked on independently of the suites that found
 them.
 
@@ -43,13 +49,61 @@ made (so they are not silently revisited), and the traps. The ranked table
 below is the work queue.
 
 **2026-08-24 — re-measured after the H1 pass (`23640c7d`), from the dev
-container.** `h2spec-reverse` **110 / 36 / 1** and `h2spec-forward`
+container. SUPERSEDED the same evening by the F19–F23 fixes (`35a79d51`) —
+both H2 suites are 0-failed now, see the 2026-08-25 sweep below.**
+`h2spec-reverse` **110 / 36 / 1** and `h2spec-forward`
 **106 / 40 / 1** — both unchanged, so the H1 work moved neither, as
 predicted. The 36 reverse reds map one-to-one onto F19 (5) + F20 (4) + F21
 (3) + F22 (9) + F23 (14) + N5 (1); the forward door's four extra are F15's.
 The sequenced work plan for that last cluster, with code anchors
 re-verified on this date, is
 [H2_CODEC_CONFORMANCE_PLAN.md](H2_CODEC_CONFORMANCE_PLAN.md).
+
+## 2026-08-25 — the first scheduled sweep of all ten suites {#sweep-2026-08-25}
+
+The Observatory scheduler ran every suite back to back at 05:02–05:26 UTC.
+It is the first time the whole set ran unattended, on the deployed
+container rather than from a developer's shell, and that is exactly what it
+measured: **the five suites that produced a clean result are at their
+best-ever numbers, and all four that failed outright failed on a HARNESS
+defect, not a proxy defect** ([F29](#f29)–[F32](#f32)). A fifth harness
+defect ([F33](#f33)) is a stale baseline the sweep made visible. The tenth
+suite, `testssl-ingress`, has one red — `FS_KEMs`, [F28](#f28) — which is
+being worked separately and is not re-triaged here.
+
+**Three of the five were fixed the same day** — [F29](#f29) (both halves,
+and the re-run at 08:03 UTC came back **51 / 2** with no canary failures,
+the baseline exactly), [F32](#f32) and [F33](#f33). [F30](#f30) is an environment constraint
+(this host serves port 80) and [F31](#f31) is left for the session already
+editing `testssl_runner.ex`.
+
+| suite | run | result | reading |
+|---|---|---|---|
+| `h2spec-reverse` | 05:02:01 | **145 / 0 / 2** | clean — skips are [N5](#n5) and h2spec's own `http2/6.9.2/2` |
+| `h2spec-forward` | 05:02:08 | **144 / 0 / 3** | clean — the same two plus [N7](#n7) |
+| `autobahn-server` | 05:02:15 | **516 / 0 / 1** | clean — the skip is [N9](#n9) |
+| `autobahn-client` | 05:15:47 | **ERROR** | [F32](#f32) — a 12-hour-old fuzzingserver container still owns port 9001 |
+| `testssl-ingress` | 05:15:48 | 148 / 1 | `FS_KEMs` only — [F28](#f28), being handled separately |
+| `testssl-reverse` | 05:17:30 | **ERROR** | [F31](#f31) — the fixture's site does not carry the scanned hostname |
+| `http11probe-reverse` | 05:17:39 | **159 / 0 / 54** | clean, matches the baseline exactly |
+| `http11probe-forward` | 05:18:54 | **158 / 0 / 55** | clean — the 55th skip is [N4](#n4), waived |
+| `http-garden-reverse` | 05:20:04 | 38 / 15 — **INVALID** | [F29](#f29) — all three references were answering 5xx |
+| `http-garden-forward` | 05:25:49 | **ERROR** | [F30](#f30) — the echo cannot take host port 80 here |
+
+**The H2 numbers are the headline.** `h2spec-reverse` **145 / 0 / 2** and
+`h2spec-forward` **144 / 0 / 3** reproduce, unattended and on the deployed
+build, what `35a79d51` measured by hand on 2026-08-24 evening — F19–F23
+and F15 are closed at both doors, and the last two H2 cases either side are
+waived, not failing. Both HTTP/1.1 probe suites reproduce their baselines
+case for case. **No suite that ran produced a new proxy finding.**
+
+**Do not read the garden's 38 / 15 as a regression.** It is not a
+comparison with anything: the three reference proxies had no working
+backend for the whole run, so 53 of 53 cases canary-failed and the 15
+"failures" are just the cases where we answered normally and all three
+references returned 502/503/nothing. See [F29](#f29), which is also why
+that run was recorded as a matrix instead of an error.
+
 
 ## How to reproduce any of this
 
@@ -129,12 +183,18 @@ which is the actual evidence. Reading guide and full baseline:
 | [N6](#n6) | We refuse a trailing space in a chunk-size line where all three references forward it — alone in the strictest SAFE option | 1 | Not a bug |
 | [N7](#n7) | `http2/3.5/2` is red at the forward door because two CORRECT behaviours meet — **WAIVED 2026-08-24** (skip-with-reason, forward suite only) | 1 | Not a bug |
 | [N8](#n8) | `testssl-ingress` `cert_chain_of_trust` is red because the scanner's bundled OpenSSL 1.0.2 refuses the endpoint's own `CA:FALSE` leaf as a trust anchor — **WAIVED 2026-08-24** (ingress suite only) | 1 | Not a bug |
+| [N10](#n10) | `testssl` `fs/FS_KEMs` cannot see our hybrid ML-KEM: the probe only sends an ML-KEM key share when that group is FIRST in `supported_groups`, and we answer a classical key share instead of forcing a HelloRetryRequest — **WAIVED 2026-08-24** (both testssl suites) | 1 × 2 suites | Not a bug |
 | [N9](#n9) | Autobahn `6.1.2` is red because the Bandit echo fixture behind the relay closes 1008 on a zero-byte continuation frame — the relay forwarded every byte — **WAIVED 2026-08-24** (server suite only) | 1 | Not a bug |
 | [F24](#f24) | **Forward door:** error responses claim `Connection: keep-alive` and then close the socket; the reverse door says `close` | 0 — no suite measures it | Low |
 | [F25](#f25) | **Both doors:** a trailer section that is not the RFC grammar (a bare LF after the last chunk) is buffered forever instead of refused — the client times out — **FIXED 2026-08-24** | 1 (+1 already green) | was Medium |
-| [F28](#f28) | **Both TLS listeners:** no post-quantum key exchange is offered — the container's BEAM links OpenSSL 3.0, which has no ML-KEM, so `ssl:groups(:default)` has no `x25519mlkem768`. Carried a WRONG `[scanner]` label until 2026-08-24 | 1 (`FS_KEMs`, both suites) | Low — open |
+| [F28](#f28) | **Both TLS listeners:** no post-quantum key exchange is offered — the container's BEAM links OpenSSL 3.0, which has no ML-KEM, so `ssl:groups(:default)` has no `x25519mlkem768`. Carried a WRONG `[scanner]` label until 2026-08-24 — **FIXED 2026-08-24** (base image bookworm → trixie; red until each instance rebuilds) | 1 (`FS_KEMs`, both suites) | was Low |
 | [F27](#f27) | **Both TLS listeners:** OTP's default suite list includes four static-ECDH suites, which do key agreement with the certificate's own key — no forward secrecy, and contrary to `keyUsage: digitalSignature` on any public-CA EC certificate; invisible while the listeners served RSA certificates — **FIXED 2026-08-24** | 1 (`cert_keyUsage`, only with an EC certificate) | was Medium |
 | [F26](#f26) | **Both doors:** the 4 KiB chunk-size-line cap was enforced only while the line was still arriving, so a line that arrived WITH its CRLF skipped it — an 80 KB extension was forwarded — **FIXED 2026-08-24** | 1 (flapping) | was Low–Medium |
+| [F29](#f29) | **Harness, `http-garden-*`:** run from the app container, the compose bind `./tools` resolves against the HOST filesystem, so each reference transducer's forked echo is missing and every reference answers 5xx — and the run is still recorded as a matrix — **FIXED 2026-08-25** (both halves: the compose project directory is translated, and a run whose reference canaries all failed is now an error) | 15 (all bogus) | **High** (harness) |
+| [F30](#f30) | **Harness, `http-garden-forward`:** the echo must publish host port 80 (the corpus says `Host: a`), which the host's own web server owns — the suite cannot start here | whole suite | Medium (harness) |
+| [F31](#f31) | **Harness, `testssl-reverse`:** the site fixture is hardcoded to `localhost` / `host.docker.internal`, so a scan named by an operator hostname hits unknown SNI, the listener cancels the handshake, and testssl reports "not a TLS server" | whole suite | Medium (harness) |
+| [F32](#f32) | **Harness, `autobahn-client`:** a fuzzingserver container from an earlier run is never reaped and keeps port 9001, so every later run refuses to start — **FIXED 2026-08-25** (a leftover from another run is reaped, then the port is re-checked) | whole suite | Medium (harness) |
+| [F33](#f33) | **Harness, `h2spec-forward`:** the reverse baseline is ranked by filename, and the pre-rename `conformance_h2spec_*` name always sorts above `conformance_h2spec-reverse_*` — the forward suite diffs against a stale pre-fix report forever — **FIXED 2026-08-25** (rank on the stamp the filename carries, not the filename) | 46 phantom `differing` | Low–Medium (harness) |
 
 ### Fix candidates, ranked
 
@@ -2013,7 +2073,7 @@ in `h1_chunked_decoder_test.exs`, which asserts BOTH split shapes.
 
 ---
 
-## F28 — No post-quantum key exchange, and the label that hid it {#f28}
+## F28 — No post-quantum key exchange, and the label that hid it — FIXED {#f28}
 
 **Case:** `fs/FS_KEMs` — `LOW: No KEMs offered`. Red on **both** testssl
 suites since the first baseline (2026-08-22), and labelled `[scanner]`
@@ -2048,18 +2108,92 @@ client simulations negotiating `X25519MLKEM768` — was misread: those lines
 name protocol and cipher suite (`TLSv1.3 TLS_AES_128_GCM_SHA256`), never a
 group, so they could not have said what they were quoted as saying.
 
-**Fix (verified, not applied):** the base image. `Dockerfile.dev:4` and
-`Dockerfile`'s `DEBIAN_VERSION` are both
-`…-debian-bookworm-20260623-slim`, whose OpenSSL is 3.0.20. The trixie
-image of the same Elixir/OTP pair —
-`hexpm/elixir:1.20.2-erlang-29.0.3-debian-trixie-20260623-slim` — reports
-OpenSSL 3.5.6, `kems=[mlkem512, mlkem768, mlkem1024]` and
-`x25519mlkem768` first in `ssl:groups(:default)` (pulled and checked
-2026-08-24). No application code is involved: neither listener passes
-`supported_groups`, so both inherit whatever the runtime supports. Base
-images are an operational decision (the dev image also pins a
-bookworm-keyed docker-ce-cli apt source), so this is left open rather than
-changed here.
+**Fix: the base image, bookworm → trixie.** No application code is
+involved — neither listener passes `supported_groups`, so both inherit
+whatever the runtime supports. All three images move together
+(`Dockerfile` `DEBIAN_VERSION`, `Dockerfile.dev`, `Dockerfile.ci`);
+builder and runner must match, because the release links the *runner*
+image's libcrypto at run time. Two packages do not exist on trixie and
+were dealt with:
+
+* `libncurses5` → `libncurses6` in the release runner stage (trixie ships
+  ncurses 6 only).
+* `watchman`, in the dev image, is **dropped**. Nothing needed it —
+  Phoenix's `file_system` watches through `inotify-tools` on Linux, which
+  is installed.
+
+Verified by building `Dockerfile.dev` on trixie (2026-08-24): OpenSSL
+3.5.6, `kems=[mlkem512, mlkem768, mlkem1024]`, `x25519mlkem768` first in
+`ssl:groups(:default)`, and the rest of the toolchain intact —
+docker-ce-cli 29.7.2 and compose v5.5.0 from Docker's trixie suite,
+Elixir 1.20.2/OTP 29, `inotifywait`, `python3`, `ping`, `git`, `psql`.
+
+**The case stays red on any instance until that instance rebuilds its
+image**, which is the honest reading: the running proxy offers what its
+own libcrypto supports, and a Dockerfile edit changes nothing until it is
+built and restarted.
+
+**Rebuilt and verified 2026-08-24 on this box — and the case is still
+red, for the opposite reason.** The proxy now offers hybrid ML-KEM and
+*prefers* it:
+
+* inside the container, `:ssl.connect/4` pinned to
+  `supported_groups: [:x25519mlkem768]` completes against `:8888` (the
+  same probe was refused with `insufficient_security` before the rebuild);
+* from the host, `openssl s_client -connect …:8888` reports
+  `Negotiated TLS1.3 group: X25519MLKEM768` **without** `-groups` — it is
+  what the listener picks by default.
+
+testssl 3.2.4 nonetheless reports `No KEMs offered` — **waived as
+[N10](#n10)**, which carries the full mechanism. In short: a blind
+spot in the probe's design, not an old scanner binary — an earlier
+version of this entry blamed testssl's bundled OpenSSL 1.0.2 and was
+wrong: the tool ships a genuine `X25519MLKEM768` key share
+(`etc/tls_data.txt`, `TLS13_PUBLIC_KEY_SHARES[4588]`, alongside 512–514,
+4587, 4589 and 25497), and it does not use that binary for TLS 1.3 work
+anyway — it has its own socket implementation, which is how the same scan
+detects X448 and the `brainpoolP*tls13` curves that 1.0.2 cannot do.
+
+The actual chain, all of it read from the 3.2.4 source or measured
+against our listener:
+
+1. `X25519MLKEM768` (`11,ec`) **is** in the `curves_hex` list the FS
+   section offers, so the group is advertised in `supported_groups`.
+2. But the ClientHello only carries a key share for a group numbered
+   `> 256` when that group is **first** in `supported_groups` — testssl
+   skips the big shares otherwise, to keep the hello small:
+   `[[ $i -gt 12 ]] && [[ $group -gt 256 ]] && continue`.
+3. The curve loop offers **every not-yet-detected curve at once**, in the
+   fixed order of `curves_hex`, which begins with legacy `sect163k1`,
+   `sect163r1`, … Our listener supports none of those, so they are never
+   marked found and never leave the list — an ML-KEM group is therefore
+   **never first**, and an ML-KEM key share is never sent.
+4. Offered only a classical key share, our server picks a group it has a
+   share for rather than demanding a better one with a
+   HelloRetryRequest. Measured with `openssl s_client -msg`:
+   `-groups X25519:X25519MLKEM768` → exactly **one** ClientHello (no HRR)
+   and a **122-byte** ServerHello (a 32-byte X25519 share);
+   `-groups X25519MLKEM768:X25519` → a **1210-byte** ServerHello (the
+   1088-byte ML-KEM ciphertext). Same server, same groups offered — only
+   the key share differs.
+5. So `Server Temp Key` never names an ML-KEM group, `supported_curve[]`
+   for that entry is never set, `kems_offered` stays empty, and the
+   finding is emitted.
+
+The probe would work against a server that answers with HRR to get the
+group it prefers. Avoiding HRR is the better behaviour — it saves a round
+trip, and the client that sent no ML-KEM share asked for what it got — so
+this is testssl's blind spot to fix, not ours. `FS_KEMs` is labelled
+`[scanner]`.
+
+**Read that sequence before touching the label.** The same case wore the
+same `[scanner]` label from 2026-08-22 while the gap was real, because the
+disproof had been measured on the wrong runtime. The label is not wrong
+because a label is a bad idea; it was wrong because the evidence was.
+What makes it right today is that both proofs were taken against the
+process the scanner is scanning. Re-check when the pinned image moves —
+if testssl gains a modern openssl, this case turns green and the label
+becomes a lie again, in the other direction.
 
 **Severity: low, and worth stating why.** Nothing is broken or weakened —
 X25519 and the P-curves are unaffected, and no current client requires a
@@ -2216,6 +2350,63 @@ ingress case ever turns green on its own, the pinned image moved; re-check
 `FS_KEMs` in the same run.
 
 
+## N10 — `FS_KEMs` cannot see the ML-KEM we offer — WAIVED {#n10}
+
+**Case:** `fs/FS_KEMs` — `LOW: No KEMs offered`, on both testssl suites.
+Red since the first baseline. It was a **real** finding until 2026-08-24
+([F28](#f28)): the container's OpenSSL 3.0 had no ML-KEM at all. Since the
+images moved to trixie, both listeners offer `X25519MLKEM768` and pick it
+by default — and the case is still red, now for a reason that is entirely
+the probe's.
+
+**Not "the scanner is too old".** That was this entry's first explanation
+and it was wrong. testssl 3.2.4 ships a genuine X25519MLKEM768 key share
+(`etc/tls_data.txt`, `TLS13_PUBLIC_KEY_SHARES[4588]`, alongside 512–514,
+4587, 4589, 25497), and it does not use its bundled OpenSSL 1.0.2 for
+TLS 1.3 at all — it has its own socket implementation, which is how the
+same scan detects X448 and the `brainpoolP*tls13` curves that 1.0.2
+cannot do.
+
+**What actually happens**, read from the 3.2.4 source and measured
+against the listener:
+
+1. `X25519MLKEM768` (`11,ec`) **is** offered in `supported_groups` — it is
+   in the FS section's `curves_hex` list.
+2. A key share for a group numbered `> 256` goes into the ClientHello only
+   when that group is **first** in `supported_groups` — the big shares are
+   skipped otherwise, to keep the hello small:
+   `[[ $i -gt 12 ]] && [[ $group -gt 256 ]] && continue`.
+3. The curve loop offers **every not-yet-detected curve at once**, in the
+   fixed order of `curves_hex`, which begins with legacy `sect163k1`,
+   `sect163r1`, … We support none of those, so they are never marked found
+   and never leave the list. An ML-KEM group is therefore never first, and
+   its key share is never sent.
+4. Given only a classical key share, we select a group we have a share for
+   rather than demanding a better one with a HelloRetryRequest. Measured
+   with `openssl s_client -msg` against `:8888`:
+
+   | `-groups` | ClientHellos | ServerHello | group used |
+   |---|---|---|---|
+   | `X25519:X25519MLKEM768` | 1 (no HRR) | 122 B (32-byte X25519 share) | X25519 |
+   | `X25519MLKEM768:X25519` | 1 | 1210 B (1088-byte ML-KEM ciphertext) | X25519MLKEM768 |
+
+   Same server, same groups advertised — only the key share differs.
+5. So `Server Temp Key` never names an ML-KEM group, `kems_offered` stays
+   empty, and the finding is emitted.
+
+**Why waived rather than left red (bar 1).** The only way to make this
+case green is to answer a classical key share with a HelloRetryRequest
+demanding ML-KEM: an extra round trip on every handshake from every client
+that did not offer one, paid to satisfy one probe's blind spot. Avoiding
+HRR is the better behaviour, and the client that sent no ML-KEM share got
+the group it asked for. Waived on **both** testssl suites — unlike
+[N8](#n8), which is ingress-only — because both listeners inherit the same
+runtime group list and neither is visible to this probe.
+
+**REVISIT** if testssl learns to send the ML-KEM share when the group is
+not first. The case would then go green on its own and the waiver would
+become a lie; that is also the signal that the tool caught up.
+
 ## N9 — Autobahn `6.1.2` is the echo fixture closing, not the relay — WAIVED {#n9}
 
 **Case:** `6.1.2` — *"Send fragmented text message, 3 fragments each of
@@ -2298,6 +2489,244 @@ right. Keep the refusal; keep the case red.
 
 ---
 
+## F29 — The garden's references run with an empty `/tools`, and the invalid run is still recorded — FIXED {#f29}
+
+**Measured 2026-08-25** by the scheduled `http-garden-reverse` run
+(`conformance_http-garden-reverse_20260825_052004.json`, 38 / 15). **Both
+halves are defects: the run was invalid, and nothing said so.**
+
+**The references had no backend.** Every garden transducer image forks its
+own echo before exec'ing the proxy — `images/haproxy/start.sh` is
+`python3 /tools/echo_server.py 127.0.0.1 "$((0xdafe))" &` — and `/tools`
+is the compose bind `./tools:/tools`. In this run that echo never started,
+so all three references proxied to a dead backend for five minutes:
+nginx answered `502 Bad Gateway` to every payload, pound `503 Service
+Unavailable`, haproxy nothing at all. The report says the same thing three
+ways: `canary_failures` holds **all 53 cases**, each naming
+`haproxy,nginx_proxy,pound`; `reference_disagreements` is **0**; and
+`quirks_degraded` shows all five quirk probes degraded for all three
+references with `Unexpected number of responses from haproxy: 0`.
+
+**Why the bind is empty.** The suite runs inside the app container, where
+the checkout is `/app/conformance/vendor/http-garden`. `with_compose/4`
+hands that container-side path straight to
+`docker compose --project-directory` and `-f`, but the daemon is the
+HOST's, so it resolves the relative `./tools` against the host filesystem.
+There is no project at `/app` on the host, so docker created the missing
+bind source as an empty directory and mounted that. It is still there:
+
+```
+$ ls -la /app
+drwxr-xr-x 3 root root 4096 Aug 24 06:16 conformance
+$ ls /app/conformance/vendor/http-garden/tools   # empty — mtime 05:20, the run
+```
+
+The standalone echo container is unaffected because `with_echo/4` builds
+its `-v` through `Conformance.docker_mount_path/1`, which rewrites `/app/…`
+via `HOST_PROJECT_DIR` (`/home/deploy/reactive_proxy` in this container).
+The compose path is simply missing the same translation — which is also
+why OUR side of the run looked healthy: we reached the echo container, the
+references could not reach theirs.
+
+**Confirmed by exclusion, 2026-08-25:** the same three services started
+from the HOST checkout answer `200` immediately (`haproxy` 172.19.0.2,
+`nginx_proxy`, `pound`), with the bind resolving to
+`/home/deploy/reactive_proxy/conformance/vendor/http-garden/tools`. The
+images and the configuration are fine; the project directory is the only
+difference between a valid run and this one.
+
+**The second half: no validity gate.** 53 of 53 canary failures on every
+reference, and zero reference disagreements, is not a measurement — it is a
+broken fixture. `testssl` has `TestsslReport.validity_problems/1` for
+exactly this and reports an ERROR rather than a matrix; the garden has no
+equivalent, so this run was stored as `completed` and will diff against the
+real 51 / 2 baseline as though thirteen cases regressed overnight. A run
+where every case canary-failed on every reference should be an error.
+
+**Fixed 2026-08-25, both halves.**
+
+*The paths.* `compose/2` now passes `Conformance.docker_mount_path(garden_dir)`
+to `--project-directory` while `-f` keeps the container-side path. They are
+read by different machines and must not be the same string: the CLI reads
+the compose FILE in its own filesystem, and the project directory is the
+base every relative bind is resolved against before being sent to the
+daemon. Verified on this host — `docker compose --project-directory
+/definitely/not/here -f docker-compose.yml config haproxy` resolves the
+bind to `/definitely/not/here/tools` without the directory existing
+locally, which is exactly the property the fix relies on. On a native
+checkout `docker_mount_path/1` is the identity (no `HOST_PROJECT_DIR`), so
+dev runs are unchanged.
+
+*The gate.* `HttpGardenReport.validity_problems/2` names every reference
+whose canary failed on EVERY case it was asked about, and the runner turns
+a non-empty list into an error instead of a matrix. The rule is
+deliberately narrow: one poisoned case is a finding about that payload and
+stays in the matrix, and OUR canary failing is the `fail [poisoned]`
+verdict, which is a result. Replayed against the stored documents, it
+rejects the 05:20 run naming all three references and passes the healthy
+2026-08-24 17:25 one.
+
+**Verified live the same day.** `http-garden-reverse` re-run from the
+Observatory at 08:03 UTC, on the same host and the same tenant that
+produced the invalid 05:20 run: **51 / 2, zero canary failures**, and the
+two reds are the two deliberate ones — [N6](#n6)
+(`ours/trailing-space-chunk-size`) and [N1](#n1)
+(`trophy/16-bare-lf-head`). `reference_disagreements` is back to 30 and the
+references report real quirks again (haproxy
+`allows-missing-host-header: true`, `removed-headers: ["connection"]`)
+where four hours earlier every probe had been degraded. **This is the
+first valid garden matrix this host has produced**, and it lands on the
+documented baseline exactly — the 38 / 15 was the broken fixture, not a
+regression, as the triage said. One quirk probe (`pound` `added-headers`)
+is still degraded; that is per-probe noise, not the wholesale collapse.
+
+---
+
+## F30 — The forward garden's echo needs host port 80, which the host's web server owns {#f30}
+
+**Measured 2026-08-25**, `http-garden-forward`, run 05:25:49Z — an error,
+not a matrix:
+
+```
+could not start the garden echo container on 127.0.0.1:80: …
+failed to bind host port 127.0.0.1:80/tcp: address already in use
+```
+
+The leftover `conformance-garden-echo` container is still on disk in
+`Created` state with `{"56062/tcp":[{"HostIp":"127.0.0.1","HostPort":"80"}]}`.
+
+Port 80 on this host belongs to **caddy** (pid 897, running since
+2026-03-01) — the front that also terminates `devbox.10e.se` and supplies
+the ingress its certificate, so it is not going away. It binds `*:80`, i.e.
+the wildcard address, so publishing the echo on another loopback alias
+(127.0.0.5, the address the forward door resolves `a` to) does not dodge
+it either.
+
+**Port 80 is not a knob, by design.** The forward corpus is upstream's
+trophy list and says `Host: a` with no port, so the proxy dials `a:80`
+(`@forward_echo_host_port 80`, and the comment at
+`http_garden_runner.ex:97` saying exactly this). Giving `a` a port would
+change the bytes the door is being measured on, which is the one thing
+this suite must not do.
+
+So **`http-garden-forward` cannot run on a host that serves port 80**, and
+this host does. It is recorded here rather than fixed because the choice is
+an operator one: move the suite to a host with a free port 80, give the
+runner a way to reach an echo it did not publish itself, or accept that
+this door is measured only from a dev machine. Note that the earlier
+`http-garden-forward` errors on 2026-08-24 were a different cause (no
+checkout — `http_garden_prepare.sh` had not been run), so this suite has
+never yet produced a matrix on this host.
+
+---
+
+## F31 — `testssl-reverse`'s site fixture ignores the scanned hostname {#f31}
+
+**Measured 2026-08-25**, `testssl-reverse`, run 05:17:30Z — error after
+eight seconds, `testssl wrote a report with no findings (exit 245)`, and
+the log says:
+
+```
+Start 2026-08-25 05:17:35  -->> 172.17.0.1:8443 (devbox.10e.se) <<--
+172.17.0.1:8443 doesn't seem to be a TLS/SSL enabled server
+```
+
+The listener was up the whole time (`ss` shows `beam.smp` on
+`0.0.0.0:8443`). What changed is the NAME: this is the first reverse scan
+to be pointed at an operator hostname. Every earlier run scanned
+`localhost:8443` and completed (155 / 5 on 2026-08-24); the scheduled run
+scans `devbox.10e.se`, taken from `TESTSSL_SCAN_HOSTNAME`
+(`testssl_runner.ex:269`).
+
+The fixture did not follow. `reverse_fixtures/4` creates its site and its
+CA-signed certificate for `hostnames/0`, which is hardcoded to
+`["localhost", "host.docker.internal"]` (`testssl_runner.ex:677`). SNI
+`devbox.10e.se` therefore matches no reverse site, and the reverse listener
+answers unknown SNI with `handshake_cancel` and serves no certificate — the
+026 wire contract, working as specified. On the wire that is
+indistinguishable from a plaintext port, so testssl concludes there is no
+TLS server and writes an empty report.
+
+**Fix shape:** `hostnames/0` should include `scan_hostname(opts)` so the
+site that gets created is the site the scan names, and the minted
+certificate should cover it. Left unfixed here on purpose —
+`testssl_runner.ex` has uncommitted work in another session.
+
+---
+
+## F32 — A leftover Autobahn fuzzingserver keeps port 9001 and blocks every later run — FIXED {#f32}
+
+**Measured 2026-08-25**, `autobahn-client`, run 05:15:47Z — refused in
+0.3 s, with the runner's own diagnosis:
+
+```
+127.0.0.1:9001 is already in use — a leftover fuzzingserver container?
+(docker ps), or set CONFORMANCE_FUZZINGSERVER_PORT
+```
+
+The guess is right. `docker ps` shows
+`rp-autobahn-fuzzingserver-11-20260824_175547-14402`
+(`crossbario/autobahn-testsuite:25.10.1`) **up for twelve hours**, still
+publishing `127.0.0.1:9001`, left behind by the 2026-08-24 17:55 run.
+
+So the port precondition is doing its job; what is missing is the reaping.
+A run that is killed rather than finished leaves its container behind — the
+same class of leak as the `testssl-reverse` error at 2026-08-24 17:57
+("reverse-site create failed (a leaked `["localhost", "host.docker.internal"]`
+site…)"), and restarts are the usual cause. The container name carries the
+run's own timestamp and pid, so a pre-run sweep of
+`rp-autobahn-fuzzingserver-*` that does not belong to the current run is
+enough to make the suite self-healing.
+
+Until it was fixed, one WebSocket direction was simply unmeasured — the
+client half is the only suite that covers what the relay does when WE are
+the client.
+
+**Fixed 2026-08-25.** `claim_port/3` reaps the leftovers and re-checks the
+port instead of handing the operator a docker command: on a port-in-use it
+lists `rp-autobahn-fuzzingserver-*` containers, drops any whose name
+carries THIS run's stamp, removes the rest and waits for the port. The
+stamp is the guard rather than an age precisely because it can only ever
+match a different run's containers. The blocking container itself was
+removed by hand the same day, so the next scheduled run starts clean.
+
+---
+
+## F33 — `h2spec-forward` diffs against a stale baseline, forever — FIXED {#f33}
+
+**Made visible 2026-08-25.** The forward run's `observations.reverse_baseline`
+names `conformance_h2spec_20260824_065622.json`, started
+`2026-08-24T06:56` — the **pre-fix** 101 / 45 / 1 report — and lists **46
+differing cases**, while the reverse run from the same sweep (145 / 0 / 2,
+started 05:02:01, sitting in the same directory) is ignored. Every one of
+those 46 is a phantom: both doors are 0-failed today.
+
+`reverse_baseline/1` ranks candidates by
+`{declared full run, cases executed, basename}` and takes the max. The
+third element is meant to be "newest", implemented as a string comparison
+of the filename — but the suite was renamed from `h2spec` to
+`h2spec-reverse` on 2026-08-23, and the legacy reports were deliberately
+kept as valid baselines. `conformance_h2spec_2…` and
+`conformance_h2spec-reverse_2…` share the prefix `conformance_h2spec`, then
+differ on `_` (0x5F) against `-` (0x2D): **the legacy name sorts above
+every current-name report, whatever its date.** So as long as one
+147-case legacy report exists on disk, it wins, and the forward suite's
+per-case `differs-from-reverse` annotations are all measured against
+2026-08-24 morning.
+
+`http11probe-forward` gets this right in the same sweep — its baseline is
+the reverse run from 17 minutes earlier — because its two suite ids share
+no such prefix collision.
+
+**Fixed 2026-08-25.** `baseline_rank/1` ranks on the `YYYYMMDD_HHMMSS`
+stamp parsed out of the filename, not on the filename. Legacy-named
+reports remain valid baselines — they are just no longer privileged — and
+both properties are pinned by tests: a newer current-name report now beats
+an older legacy-name one, and a legacy-name report still wins when it
+genuinely is the newest.
+
+---
+
 ## Still open from the other suites
 
 Not from the garden, not triaged here, listed so this file is the one place
@@ -2311,10 +2740,12 @@ to start. Details in [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) and
   `4d0d550f` closed the five SETTINGS ones). What the earlier note
   called "17 §8.1.x hangs" turned out to be eight wrong error codes
   ([F16](#f16)) and nine validation gaps ([F22](#f22)) — the codec answers
-  the first group in under a millisecond. **F16 and F17 are fixed and the
-  baseline is re-measured: 147 / 110 / 36 / 1** (run `75f642e0`, 9 fixed,
-  0 new failures). The 36 that remain are F19–F23 and N5
-  (5 + 4 + 3 + 9 + 14 + 1 = 36).
+  the first group in under a millisecond. **All of them are now fixed**
+  (`35a79d51` closed F15 and F19–F23): `h2spec-reverse` is **145 / 0 / 2**
+  and `h2spec-forward` **144 / 0 / 3**, reproduced unattended by the
+  [2026-08-25 sweep](#sweep-2026-08-25). The only cases either door does
+  not pass are waived — [N5](#n5), [N7](#n7), and h2spec's own
+  `http2/6.9.2/2` skip.
 * **Two testssl decisions, not defects:** the endpoint certificate was minted
   for 3650 days (default now 365), and the reverse listener advertises `RSA+SHA1` among its
   TLS 1.2 signature algorithms while the secure ingress does not. A third

@@ -59,8 +59,12 @@ defmodule ReactiveProxy.Conformance.WaiversTest do
              )
 
       # The reverse suite trusts a real CA and its chain check is the one that
-      # proves the listener serves its intermediate — never blind it.
-      assert Waivers.for_suite("testssl-reverse") == %{}
+      # proves the listener serves its intermediate — never blind it. (It has
+      # its own waiver, N10, for a different case entirely.)
+      refute Map.has_key?(
+               Waivers.for_suite("testssl-reverse"),
+               "serverDefaults/cert_chain_of_trust"
+             )
     end
 
     test "waived ids carry the category prefix the probe report uses" do
@@ -121,6 +125,35 @@ defmodule ReactiveProxy.Conformance.WaiversTest do
     test "returns nil for a case that is not waived" do
       refute Waivers.reason("h2spec-reverse", "http2/6.9/1")
       refute Waivers.reason("autobahn-client", "6.1.2")
+    end
+  end
+
+  describe "the testssl KEM waiver" do
+    test "FS_KEMs is waived on BOTH testssl suites" do
+      # Unlike N8 (ingress-only, because the reverse suite's chain check is
+      # real), this one is about the runtime's group list, which both
+      # listeners share — and neither is visible to the probe.
+      assert Map.has_key?(Waivers.for_suite("testssl-ingress"), "fs/FS_KEMs")
+      assert Map.has_key?(Waivers.for_suite("testssl-reverse"), "fs/FS_KEMs")
+    end
+
+    test "the reason carries the measurement, not just the claim" do
+      reason = Waivers.reason("testssl-ingress", "fs/FS_KEMs")
+
+      assert reason =~ "N10"
+      assert reason =~ "X25519MLKEM768"
+      assert reason =~ "HelloRetryRequest"
+      assert reason =~ "1210-byte", "the ServerHello sizes ARE the evidence"
+      assert reason =~ "REVISIT"
+    end
+
+    test "the waived id carries the section prefix testssl report ids use" do
+      # testssl case ids are `<section>/<id>`; a bare `FS_KEMs` would match
+      # nothing and the case would stay red with the waiver looking applied.
+      for suite <- ["testssl-ingress", "testssl-reverse"],
+          {case_id, _} <- Waivers.for_suite(suite) do
+        assert case_id =~ ~r{^[a-zA-Z]+/}, "#{suite} #{case_id}: needs the section prefix"
+      end
     end
   end
 end

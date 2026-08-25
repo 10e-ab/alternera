@@ -252,12 +252,13 @@ defmodule ReactiveProxy.Conformance.TestsslRunnerTest do
       assert TestsslRunner.attributions(:ingress)["cert_revocation"] == :fixture
     end
 
-    test "FS_KEMs is NOT attributed — it is a real finding (F28)" do
-      # It carried a `[scanner]` label until 2026-08-24, on evidence
-      # gathered against the host BEAM (OpenSSL 3.5, ML-KEM present)
-      # rather than the container the proxy runs in (OpenSSL 3.0, no KEMs
-      # at all). Attributing a real finding is the expensive mistake this
-      # table can make, so it is pinned.
+    test "FS_KEMs is NOT attributed — it is waived instead (N10)" do
+      # It was labelled `[scanner]` twice: wrongly from 2026-08-22 (the
+      # disproof had been measured on the host BEAM, not the container's
+      # — F28), then rightly after the fix, and it is now a waiver, which
+      # is what a red that can never go away calls for. An attribution
+      # entry would be dead config: the waiver replaces the detail, so the
+      # `[scanner]` prefix would never be seen.
       refute Map.has_key?(TestsslRunner.attributions(:ingress), "FS_KEMs")
       refute Map.has_key?(TestsslRunner.attributions(:reverse), "FS_KEMs")
     end

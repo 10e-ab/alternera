@@ -146,15 +146,18 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
   # `:fixture` — true of the run's own throwaway certificate and always
   # will be: a locally minted certificate carries no CRL or OCSP URI.
   #
-  # `:scanner` — testssl is wrong. The table has no member today.
-  # `FS_KEMs` was one until 2026-08-24, on evidence that turned out to
-  # have been gathered on the WRONG RUNTIME: the host BEAM links OpenSSL
-  # 3.5.6 and offers `x25519mlkem768`, the container the proxy actually
-  # runs in links OpenSSL 3.0.20, whose `crypto:supports()` reports no
-  # KEMs at all — so `ssl:groups(:default)` there has no ML-KEM entry and
-  # testssl was right. See CONFORMANCE_FINDINGS.md F28. The lesson is
-  # worth more than the label: verify a "the scanner is wrong" claim
-  # against the same process the scanner is scanning.
+  # `:scanner` — testssl is wrong. **No finding carries this label today**,
+  # and the reason is worth keeping: `FS_KEMs` did, twice, and was wrong
+  # the first time. From 2026-08-22 it was labelled `[scanner]` on
+  # evidence gathered against the HOST BEAM (OpenSSL 3.5, ML-KEM present)
+  # while the proxy ran in a container with OpenSSL 3.0 and no KEMs at
+  # all — a real gap wearing a "the tool is wrong" label for two days
+  # (F28). The gap is fixed, the label became true, and the case then
+  # graduated to a WAIVER (N10) because it can never be green without
+  # making the proxy worse — see `Conformance.Waivers`, which carries the
+  # measurements. A label explains a red; a waiver is for a red that
+  # cannot go away. Before adding anything here, reproduce the claim
+  # inside the process the scanner is scanning.
   @attributions %{
     ingress: %{
       "cert_revocation" => :fixture,

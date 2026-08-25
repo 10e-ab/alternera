@@ -361,12 +361,15 @@ listener's configuration is labelled in its detail and listed under
 - `[fixture]` — the run's own certificate or upstream is what it is and
   always will be (a locally minted certificate has no CRL or OCSP URI;
   the run's upstream sends no HSTS and compresses its responses).
-- `[scanner]` — testssl is wrong. **No finding carries this label
-  today.** `FS_KEMs` did until 2026-08-24, wrongly
-  ([F28](CONFORMANCE_FINDINGS.md#f28)) — the disproof had been measured on
-  the host BEAM instead of the container's. Before labelling anything
-  `[scanner]`, reproduce the claim inside the process the scanner is
-  actually scanning.
+- `[scanner]` — testssl is wrong. **No finding carries this label today**,
+  and `FS_KEMs`'s history is why the bar is high: it wore the label from
+  2026-08-22 while the finding was **real**, because the disproof had been
+  measured on the host BEAM instead of the container's
+  ([F28](CONFORMANCE_FINDINGS.md#f28)). Once that was fixed the label
+  became true, and the case then became a **waiver**
+  ([N10](CONFORMANCE_FINDINGS.md#n10)) — which is what a red that can never
+  go away calls for. Before labelling anything `[scanner]`, reproduce the
+  claim inside the process the scanner is actually scanning.
 
 Labelled findings still **fail**. Reclassifying them as passes would hide
 the day one of them changes, which is the only interesting thing they can
@@ -772,16 +775,17 @@ totals stay comparable with the other door's and with every baseline below —
 a waived case shows up in the `skipped` column, which is why `h2spec-forward`
 reads `144 / 1 / 2` where the reverse door reads `145 / 1 / 1`.
 
-Today, four:
+Today, six:
 
 | suite | case | in short |
 |---|---|---|
+| `testssl-ingress`, `testssl-reverse` | `fs/FS_KEMs` | We offer and prefer `X25519MLKEM768`, but testssl only sends an ML-KEM key share when that group is first in `supported_groups`, and we answer a classical key share instead of forcing a HelloRetryRequest ([N10](CONFORMANCE_FINDINGS.md#n10)). Green would cost a round trip on every handshake. |
 | `testssl-ingress` only | `serverDefaults/cert_chain_of_trust` | The anchor is the endpoint's own `CA:FALSE` leaf, and testssl's bundled OpenSSL 1.0.2 refuses a non-CA anchor; OpenSSL 3 accepts the same files ([N8](CONFORMANCE_FINDINGS.md#n8)). The reverse suite trusts a real root and is **not** waived. |
 | `h2spec-reverse`, `h2spec-forward` | `http2/5.1.2/1` | We advertise `SETTINGS_MAX_CONCURRENT_STREAMS` and limit concurrency with the per-tenant `StreamBudget` instead of enforcing it per connection ([N5](CONFORMANCE_FINDINGS.md#n5)). **A decision, expected to be revisited** — the module says what stays open and what would reopen it. |
 | `h2spec-forward` only | `http2/3.5/2` | Over plain h2c the preface IS the protocol detection, so an invalid one is indistinguishable from a malformed HTTP/1.1 request and gets the `400` that [F10](CONFORMANCE_FINDINGS.md#f10) asked for ([N7](CONFORMANCE_FINDINGS.md#n7)). The reverse listener has ALPN and genuinely passes, so it is **not** waived there. |
 
-**Most deliberate reds are NOT waived, on purpose** — N1, N6, the testssl
-`FS_KEMs` ([F28](CONFORMANCE_FINDINGS.md#f28)) and `cert_revocation` stay
+**Most deliberate reds are NOT waived, on purpose** — N1, N6 and the
+testssl `cert_extlifeSpan` / `cert_revocation` stay
 failing, because each is a behaviour we might still change and a red line is
 the cheapest reminder. The module's moduledoc carries the bar a waiver has to
 clear and lists those exclusions, so that file is the whole picture rather than
@@ -1106,7 +1110,7 @@ anchors" above.)
 | `serverDefaults/cert_extlifeSpan` — "3650 days" | HIGH | **real** — `@default_validity_days` 3650 → **365** on 2026-08-24; applies to newly minted endpoint certificates, so the case stays red on an instance until its persisted certificate is rotated |
 | `serverDefaults/cert_chain_of_trust` — "chain incomplete" (since 2026-08-24) | CRITICAL | **waived**, N8 |
 | `serverDefaults/cert_revocation` — "Neither CRL nor OCSP URI provided" | HIGH | `[fixture]` |
-| `fs/FS_KEMs` — "No KEMs offered" | LOW | **real** — [F28](CONFORMANCE_FINDINGS.md#f28), was mislabelled `[scanner]` until 2026-08-24 |
+| `fs/FS_KEMs` — "No KEMs offered" | LOW | **waived**, [N10](CONFORMANCE_FINDINGS.md#n10) — the listener prefers `X25519MLKEM768`, but the probe never sends an ML-KEM key share. Was **real** (and mislabelled `[scanner]`) until the F28 rebuild |
 
 - **`cert_extlifeSpan` is a real finding.**
   `SSL.EndpointCertificateProvisioner` minted the endpoint certificate
@@ -1126,8 +1130,22 @@ anchors" above.)
   exchange. The original evidence — "an OTP handshake pinned to
   `supported_groups: [:x25519mlkem768]` completes" — was gathered on the
   **host**, which links OpenSSL 3.5.6 and does support it. Same OTP 29,
-  same `ssl` 11.7.3, different `libcrypto`. The fix is the base image, not
-  the code.
+  same `ssl` 11.7.3, different `libcrypto`. **Fixed 2026-08-24** by moving
+  all three images from bookworm to trixie (OpenSSL 3.5); the case stays
+  red on any instance until that instance rebuilds and restarts, because
+  the running BEAM offers what its own libcrypto supports. **After the
+  rebuild the case is still red — now genuinely as a `[scanner]`
+  artifact.** The listener negotiates `X25519MLKEM768` by default
+  (`openssl s_client` from a host with OpenSSL 3.5 says so, and an
+  in-container OTP client pinned to that group connects). testssl misses
+  it for a reason worth knowing: it offers the group but only sends a
+  key share for a group numbered `> 256` when that group is **first** in
+  `supported_groups`, and its curve loop always has undetected legacy
+  curves ahead of the ML-KEM entries — so the share never goes out, and
+  our server answers with a group it has a share for instead of a
+  HelloRetryRequest. Same case, same label, opposite truth on either side
+  of the rebuild: read [F28](CONFORMANCE_FINDINGS.md#f28) before changing
+  it.
 
 Everything else is green, and rather more of it than expected: OTP 29's
 default cipher suites are all AEAD (no CBC, no RSA key exchange, no 3DES,
@@ -1160,7 +1178,7 @@ Worth reading rather than counting (`observations.highlights`):
 | `serverDefaults/cert_revocation` | HIGH | `[fixture]` |
 | `headerResponse/HSTS` — "not offered" | LOW | `[fixture]` — **green since 2026-08-24**, `OkUpstream` sends the header |
 | `vulnerabilities/BREACH` — "gzip deflate HTTP compression detected" | MEDIUM | `[fixture]` — **green since 2026-08-24**, `OkUpstream` no longer compresses |
-| `fs/FS_KEMs` | LOW | **real** — [F28](CONFORMANCE_FINDINGS.md#f28) |
+| `fs/FS_KEMs` | LOW | **waived**, [N10](CONFORMANCE_FINDINGS.md#n10) |
 
 - **`FS_TLS12_sig_algs` is a real finding, and a difference between the
   two listeners.** The reverse listener advertises `RSA+SHA1` among its

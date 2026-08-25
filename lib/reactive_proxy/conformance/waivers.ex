@@ -56,6 +56,8 @@ defmodule ReactiveProxy.Conformance.Waivers do
   Listed so this file is the whole picture rather than half of it. Each is a
   behaviour we might still change, so each stays visible as a failing case:
 
+    * The testssl `cert_extlifeSpan` / `cert_revocation` findings — a decision
+      and a fixture, both left visible.
     * `ours/trailing-space-chunk-size` (`http-garden-*`) — N6. We refuse a
       trailing space in a chunk-size line where all three reference proxies
       forward it. Alone in the strictest *safe* option, and the normative suite
@@ -166,12 +168,44 @@ defmodule ReactiveProxy.Conformance.Waivers do
   then this case measures the relay again and the waiver must go.\
   """
 
+  @no_mlkem_key_share """
+  Waived (N10). testssl reports "No KEMs offered" while BOTH TLS listeners \
+  offer — and by default select — the hybrid post-quantum group \
+  `X25519MLKEM768` (F28 moved the images to trixie/OpenSSL 3.5 to get it). \
+  The tool is not too old: it ships a real X25519MLKEM768 key share \
+  (`etc/tls_data.txt`, `TLS13_PUBLIC_KEY_SHARES[4588]`) and does its TLS 1.3 \
+  work over its own sockets, not the bundled OpenSSL 1.0.2. What it does is \
+  send a key share for a group numbered > 256 ONLY when that group is FIRST \
+  in supported_groups (`[[ $i -gt 12 ]] && [[ $group -gt 256 ]] && continue`, \
+  to keep the hello small), and its curve loop offers every not-yet-detected \
+  curve at once in a fixed order beginning with legacy sect*/secp* curves we \
+  do not support — which are therefore never removed, so an ML-KEM group is \
+  never first and its key share never goes out. Offered only a classical key \
+  share, we answer with a group we HAVE a share for. Measured 2026-08-24 with \
+  `openssl s_client -msg`: `-groups X25519:X25519MLKEM768` gives ONE \
+  ClientHello (no HelloRetryRequest) and a 122-byte ServerHello (32-byte \
+  X25519 share); `-groups X25519MLKEM768:X25519` gives a 1210-byte ServerHello \
+  (1088-byte ML-KEM ciphertext). The ONLY way to turn this case green is to \
+  answer a classical key share with a HelloRetryRequest demanding ML-KEM — an \
+  extra round trip on every handshake from every client that did not offer \
+  one, to satisfy one probe's blind spot. That is bar 1: not green without \
+  making the proxy worse. Waived on BOTH testssl suites, because both \
+  listeners share the runtime's group list and neither can be seen by this \
+  probe. REVISIT if testssl learns to put the ML-KEM share in a hello where \
+  the group is not first: this case would then go green on its own, and the \
+  waiver becomes a lie.\
+  """
+
   @waivers %{
     "autobahn-server" => %{
       "6.1.2" => @zero_byte_continuation
     },
     "testssl-ingress" => %{
-      "serverDefaults/cert_chain_of_trust" => @endpoint_anchor_is_not_a_ca
+      "serverDefaults/cert_chain_of_trust" => @endpoint_anchor_is_not_a_ca,
+      "fs/FS_KEMs" => @no_mlkem_key_share
+    },
+    "testssl-reverse" => %{
+      "fs/FS_KEMs" => @no_mlkem_key_share
     },
     "h2spec-reverse" => %{
       "http2/5.1.2/1" => @max_concurrent_streams
