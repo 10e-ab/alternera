@@ -2874,7 +2874,8 @@
                     placeholder="$.timestamp&#10;$.requestId&#10;$.*.updatedAt"
                   >{@form_data["ignored_diff_body_fields"]}</textarea>
                   <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                    One JSON path per line. Supports * wildcard for nested fields.
+                    One JSON path per line. Supports * wildcard for nested fields. Quote a key
+                    that contains a dot: <code class="font-mono">$.["@odata.etag"]</code>.
                   </p>
                 </div>
 
@@ -2940,6 +2941,7 @@
                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                   One JSON path per line. Use <code class="font-mono">[*]</code>
                   to match every element of an array, e.g. <code class="font-mono">$.items[*].id</code>.
+                  Quote a key that contains a dot, e.g. <code class="font-mono">$.["@odata.etag"]</code>.
                   Compiled tests bake these paths at compile time, so REMOVING one takes effect
                   only after a recompile.
                 </p>

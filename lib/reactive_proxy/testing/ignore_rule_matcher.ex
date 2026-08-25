@@ -49,6 +49,8 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
 
   """
 
+  alias ReactiveProxy.Testing.Assertions.IgnoreFields
+
   require Logger
 
   @doc """
@@ -1101,8 +1103,11 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
   # `ignored_field_patterns` list.
   defp normalize_json_path(path) when is_binary(path) do
     path
-    |> String.trim_leading("$.")
-    |> String.trim_leading("$")
+    # Resolves `$.` / `$`, and any quoted segment: `$.["@odata.etag"]` is ONE
+    # key whose own dot belongs to the name. Paths are compared as flat strings
+    # here, so the bare key is exactly the right shape — and both ignore boxes
+    # end up accepting the same syntax.
+    |> IgnoreFields.flatten_path()
     |> strip_array_subscripts()
   end
 

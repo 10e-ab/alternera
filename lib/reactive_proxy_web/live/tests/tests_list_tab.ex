@@ -609,6 +609,64 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # Tenant scope writes the SAME rule shape to the tenant's
+  # `ignored_diff_patterns`, exactly as the headers section's
+  # "Ignore for all tests" does — the diff engine reads both.
+  defp add_body_ignore_rule("tenant", socket, _test, rule, path) do
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    if tenant_admin?(current_user, tenant_id) do
+      tenant = Ash.get!(Tenant, tenant_id, actor: current_user)
+      updated_rules = IgnoreRuleMatcher.add_ignore_rule(tenant, "body", rule)
+
+      case Tenant.update(tenant, %{ignored_diff_patterns: updated_rules}, actor: current_user) do
+        {:ok, updated_tenant} ->
+          send(
+            self(),
+            {:tests_list_tab_notify, :success,
+             "Path '#{path}' will be ignored for all tests in this tenant"}
+          )
+
+          {:noreply, after_tenant_rule_change(socket, updated_tenant)}
+
+        {:error, error} ->
+          Logger.error("Failed to add tenant-level body ignore path: #{inspect(error)}")
+
+          send(
+            self(),
+            {:tests_list_tab_notify, :error, "Failed to add tenant-level ignore rule"}
+          )
+
+          {:noreply, socket}
+      end
+    else
+      send(
+        self(),
+        {:tests_list_tab_notify, :error, "Only tenant admins can add tenant-level ignore rules"}
+      )
+
+      {:noreply, socket}
+    end
+  end
+
+  defp add_body_ignore_rule(_scope, socket, test, rule, path) do
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+    updated_rules = IgnoreRuleMatcher.add_ignore_rule(test, "body", rule)
+
+    apply_body_rule_update(
+      socket,
+      test,
+      updated_rules,
+      socket.assigns.current_user,
+      socket.assigns.tenant_id,
+      path
+    )
+  end
+
   defp validate_body_rule(%{"text_regex" => regex}) when is_binary(regex) do
     case Regex.compile(regex) do
       {:ok, _} ->
@@ -2520,7 +2578,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
-  def handle_event("add_body_ignore_path", %{"test-id" => test_id, "path" => path}, socket) do
+  # One form, two submit buttons: the tenant-wide one carries `scope=tenant`
+  # (the form submitter's name/value), so "Ignore Path" and "Ignore Path for
+  # all tests" share the single input the operator typed the path into.
+  def handle_event(
+        "add_body_ignore_path",
+        %{"test-id" => test_id, "path" => path} = params,
+        socket
+      ) do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
     path = String.trim(path)
@@ -2530,8 +2595,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       {:noreply, socket}
     else
       try do
-        alias ReactiveProxy.Testing.IgnoreRuleMatcher
-
         test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
         # Route to the right bucket based on the test's response content type so
         # the same input box can be used for JSON paths, XML element paths,
@@ -2540,8 +2603,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
         case validate_body_rule(rule) do
           :ok ->
-            updated_rules = IgnoreRuleMatcher.add_ignore_rule(test, "body", rule)
-            apply_body_rule_update(socket, test, updated_rules, current_user, tenant_id, path)
+            add_body_ignore_rule(params["scope"], socket, test, rule, path)
 
           {:error, message} ->
             send(self(), {:tests_list_tab_notify, :error, message})

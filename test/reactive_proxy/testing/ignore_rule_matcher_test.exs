@@ -1420,4 +1420,35 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcherTest do
       refute IgnoreRuleMatcher.body_path_ignored?(@drift_path, %{})
     end
   end
+
+  describe "dotted keys in body ignore paths" do
+    # The staleness box and the assertion box sit next to each other and both
+    # say "JSON path", so they share one parse. A quoted segment names ONE key
+    # whose own dot belongs to the name.
+    defp path_rules(path), do: %{"body" => %{"ignored_field_patterns" => [%{"path" => path}]}}
+
+    test "every quoted form covers the dotted field" do
+      for path <- [
+            ~s($.["@odata.etag"]),
+            ~s($.['@odata.etag']),
+            "$.'@odata.etag'",
+            "$.@odata.etag",
+            "@odata.etag"
+          ] do
+        assert IgnoreRuleMatcher.body_path_ignored?("@odata.etag", path_rules(path)),
+               "#{path} should cover @odata.etag"
+      end
+    end
+
+    test "an unrelated field is still reported" do
+      refute IgnoreRuleMatcher.body_path_ignored?("PartNo", path_rules(~s($.["@odata.etag"])))
+    end
+
+    test "the shapes that already worked are unchanged" do
+      assert IgnoreRuleMatcher.body_path_ignored?("data.languages.language", path_rules("$.data"))
+      assert IgnoreRuleMatcher.body_path_ignored?("a.timestamp", path_rules("$.*.timestamp"))
+      assert IgnoreRuleMatcher.body_path_ignored?("items.price", path_rules("$.items[0].price"))
+      assert IgnoreRuleMatcher.body_path_ignored?("id", path_rules("$[*].id"))
+    end
+  end
 end

@@ -1813,6 +1813,142 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
     {test_record, candidate}
   end
 
+  describe "body ignore paths in the diff modal" do
+    # The path input has two submit buttons: per-test and tenant-wide. The
+    # tenant one carries `scope=tenant` as the form submitter so both share the
+    # single input the operator typed into.
+    defp create_test_with_body_candidate(tenant) do
+      test_record =
+        create_test_record(tenant, %{
+          update_available: true,
+          response_text_body: ~s({"name":"a","DtOk":"2026-08-25T18:42:10Z"}),
+          response_content_type: "application/json"
+        })
+
+      candidate =
+        TestUpdateCandidate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            test_id: test_record.id,
+            exchange_id: Uniq.UUID.uuid7(),
+            similarity_score: 0.95,
+            diff_summary: %{"body" => "changed"},
+            response_diff: """
+            - "DtOk": "2026-08-25T18:42:10Z"
+            + "DtOk": "2026-08-25T18:38:22Z"
+            """,
+            headers_diff: %{},
+            status_code_changed: false,
+            detected_at: DateTime.utc_now()
+          },
+          authorize?: false
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      {test_record, candidate}
+    end
+
+    defp open_body_diff(view, test_record, candidate) do
+      expand_test_row(view, test_record.id)
+
+      view
+      |> element(
+        ~s(button[phx-click="view_diff"][phx-value-test-id="#{test_record.id}"][phx-value-candidate-id="#{candidate.id}"])
+      )
+      |> render_click()
+    end
+
+    test "Ignore Path writes the rule to the test only", %{conn: conn, tenant: tenant} do
+      {test_record, candidate} = create_test_with_body_candidate(tenant)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+      open_body_diff(view, test_record, candidate)
+
+      view
+      |> form(~s(form[phx-submit="add_body_ignore_path"]), %{"path" => "$.DtOk"})
+      |> render_submit()
+
+      reloaded = Ash.get!(Test, test_record.id, authorize?: false, tenant: tenant.id)
+      reloaded_tenant = Ash.get!(Tenant, tenant.id, authorize?: false)
+
+      assert [%{"path" => "$.DtOk"}] =
+               get_in(reloaded.ignored_diff_patterns, ["body", "ignored_field_patterns"])
+
+      assert get_in(reloaded_tenant.ignored_diff_patterns || %{}, [
+               "body",
+               "ignored_field_patterns"
+             ]) in [nil, []]
+    end
+
+    test "Ignore Path for all tests writes the rule to the tenant", %{conn: conn, tenant: tenant} do
+      {test_record, candidate} = create_test_with_body_candidate(tenant)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+      open_body_diff(view, test_record, candidate)
+
+      assert has_element?(view, ~s(button[name="scope"][value="tenant"])),
+             "the tenant-wide button must be offered to a tenant admin"
+
+      view
+      |> form(~s(form[phx-submit="add_body_ignore_path"]), %{"path" => "$.DtOk"})
+      |> render_submit(%{"scope" => "tenant"})
+
+      reloaded_tenant = Ash.get!(Tenant, tenant.id, authorize?: false)
+      reloaded = Ash.get!(Test, test_record.id, authorize?: false, tenant: tenant.id)
+
+      assert [%{"path" => "$.DtOk"}] =
+               get_in(reloaded_tenant.ignored_diff_patterns, ["body", "ignored_field_patterns"])
+
+      # Tenant scope must not also pin the rule onto this one mock.
+      assert get_in(reloaded.ignored_diff_patterns || %{}, ["body", "ignored_field_patterns"]) in [
+               nil,
+               []
+             ]
+    end
+
+    test "a tenant-wide path is shown in the modal, tagged and not removable here",
+         %{conn: conn, tenant: tenant} do
+      {test_record, candidate} = create_test_with_body_candidate(tenant)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+      open_body_diff(view, test_record, candidate)
+
+      html =
+        view
+        |> form(~s(form[phx-submit="add_body_ignore_path"]), %{"path" => "$.DtOk"})
+        |> render_submit(%{"scope" => "tenant"})
+
+      assert html =~ "all tests",
+             "a tenant-wide path must be visible here, or the click looks like a no-op"
+
+      # It is the tenant's rule, not this mock's: no per-test remove button for it.
+      refute has_element?(
+               view,
+               ~s(button[phx-click="remove_body_ignore_path"][phx-value-path="$.DtOk"])
+             )
+    end
+
+    test "an empty path is refused for both scopes", %{conn: conn, tenant: tenant} do
+      {test_record, candidate} = create_test_with_body_candidate(tenant)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+      open_body_diff(view, test_record, candidate)
+
+      view
+      |> form(~s(form[phx-submit="add_body_ignore_path"]), %{"path" => "   "})
+      |> render_submit(%{"scope" => "tenant"})
+
+      reloaded_tenant = Ash.get!(Tenant, tenant.id, authorize?: false)
+
+      assert get_in(reloaded_tenant.ignored_diff_patterns || %{}, [
+               "body",
+               "ignored_field_patterns"
+             ]) in [nil, []]
+    end
+  end
+
   describe "skip/unskip header in diff modal" do
     test "skipping a header hides Ignore buttons and shows Include", %{
       conn: conn,

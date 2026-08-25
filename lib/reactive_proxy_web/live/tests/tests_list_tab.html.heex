@@ -2304,6 +2304,27 @@
                     <% end %>
                   </div>
                 <% end %>
+                <%!-- Tenant-wide paths, shown read-only: they are not this
+                      mock's to remove (the headers section says the same thing
+                      with its "ignored (all tests)" tag). Without them, adding
+                      one here looks like nothing happened. --%>
+                <% tenant_body_rules =
+                  get_in(@diff_tenant && @diff_tenant.ignored_diff_patterns, ["body"]) || %{} %>
+                <% tenant_paths =
+                  Map.get(tenant_body_rules, "ignored_field_patterns", []) ++
+                    Map.get(tenant_body_rules, "ignored_xml_element_patterns", []) %>
+                <%= if tenant_paths != [] do %>
+                  <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                    <%= for pattern <- tenant_paths do %>
+                      <span class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono rounded-full border border-orange-300 dark:border-orange-600 text-orange-700 dark:text-orange-300 bg-orange-50 dark:bg-orange-900/30">
+                        {pattern["path"]}
+                        <span class="not-italic text-[10px] uppercase tracking-wide opacity-70">
+                          all tests
+                        </span>
+                      </span>
+                    <% end %>
+                  </div>
+                <% end %>
                 <%!-- Add Path Input --%>
                 <form
                   phx-submit="add_body_ignore_path"
@@ -2314,15 +2335,30 @@
                   <input
                     type="text"
                     name="path"
-                    placeholder="$.timestamp (JSON/XML) or line:5 / ^Disallow: (text)"
+                    placeholder="$.timestamp or $.'@odata.etag' (JSON/XML) - line:5 / ^Disallow: (text)"
                     class="flex-1 px-2.5 py-1 text-xs font-mono bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:ring-1 focus:ring-purple-500 focus:border-purple-500"
                   />
                   <button
                     type="submit"
                     class="px-2.5 py-1 text-xs font-medium bg-purple-600 text-white rounded hover:bg-purple-700"
+                    title="Always ignore this path for this test"
                   >
                     Ignore Path
                   </button>
+                  <%= if @is_tenant_admin do %>
+                    <%!-- Same scope, and the same orange, as the headers
+                          section's "Ignore for all tests": a tenant-level rule
+                          rather than one on this mock. --%>
+                    <button
+                      type="submit"
+                      name="scope"
+                      value="tenant"
+                      class="px-2.5 py-1 text-xs font-medium rounded border border-orange-300 dark:border-orange-700 text-orange-700 dark:text-orange-300 bg-orange-50 dark:bg-orange-900/30 hover:bg-orange-100 dark:hover:bg-orange-900/50"
+                      title="Ignore this path for all tests in this tenant"
+                    >
+                      Ignore Path for all tests
+                    </button>
+                  <% end %>
                 </form>
               </div>
               <div class="mt-3 pt-3 border-t border-purple-200 dark:border-purple-800">

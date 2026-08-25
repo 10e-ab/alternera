@@ -256,4 +256,72 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFieldsTest do
       assert ignore_fields_by_id(result)["c"] == "$.own"
     end
   end
+
+  describe "keys that contain a dot" do
+    # `@odata.etag` and friends: without a quoted form the dot reads as
+    # nesting, so the path parsed to `@odata` -> `etag`, matched nothing, and
+    # removed nothing — silently. The review modal made it worse by SUGGESTING
+    # `$.@odata.etag`, a path its own remover could not apply.
+    @body %{"@odata.etag" => "W/\"aaa\"", "PartNo" => "300011133"}
+
+    test "every quoted form addresses the key itself" do
+      for path <- [
+            ~s($.["@odata.etag"]),
+            ~s($.['@odata.etag']),
+            "$.'@odata.etag'",
+            ~s($."@odata.etag"),
+            ~s(["@odata.etag"])
+          ] do
+        assert IgnoreFields.strip(@body, path) == %{"PartNo" => "300011133"},
+               "#{path} should have removed the dotted key"
+
+        assert IgnoreFields.removable?(path)
+      end
+    end
+
+    test "the unquoted form still means nesting" do
+      # Unchanged on purpose: `$.a.b` must keep addressing a nested key.
+      assert IgnoreFields.strip(@body, "$.@odata.etag") == @body
+      assert IgnoreFields.strip(%{"a" => %{"b" => 1}}, "$.a.b") == %{"a" => %{}}
+    end
+
+    test "suggest/2 emits a form the remover can apply" do
+      changed = %{@body | "@odata.etag" => "W/\"bbb\""}
+
+      assert [suggested] = IgnoreFields.suggest(@body, changed)
+      assert suggested == ~s($.["@odata.etag"])
+
+      assert IgnoreFields.strip(@body, suggested) == %{"PartNo" => "300011133"}
+    end
+
+    test "nested and array positions quote too" do
+      assert IgnoreFields.suggest(%{"a" => %{"b.c" => 1}}, %{"a" => %{"b.c" => 2}}) ==
+               [~s($.a.["b.c"])]
+
+      assert IgnoreFields.suggest(%{"v" => [%{"x.y" => 1}]}, %{"v" => [%{"x.y" => 2}]}) ==
+               [~s($.v[*].["x.y"])]
+
+      # And they round-trip through the remover.
+      assert IgnoreFields.strip(%{"a" => %{"b.c" => 1, "d" => 2}}, ~s($.a.["b.c"])) ==
+               %{"a" => %{"d" => 2}}
+    end
+
+    test "a plain key is never quoted" do
+      assert IgnoreFields.suggest(%{"a" => %{"b" => 1}}, %{"a" => %{"b" => 2}}) == ["$.a.b"]
+    end
+
+    test "a comma inside a quoted key survives the list split" do
+      assert IgnoreFields.parse(~s($.["a,b"], $.c)) == [~s($.["a,b"]), "$.c"]
+    end
+
+    test "a key carrying both quote styles is not offered" do
+      refute IgnoreFields.removable?(~s($.["it's \"odd\""]))
+    end
+
+    test "flatten_path/1 resolves quotes for string comparers" do
+      assert IgnoreFields.flatten_path(~s($.["@odata.etag"])) == "@odata.etag"
+      assert IgnoreFields.flatten_path("$.items[*].id") == "items[*].id"
+      assert IgnoreFields.flatten_path("$.a.b") == "a.b"
+    end
+  end
 end

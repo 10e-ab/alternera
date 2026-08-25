@@ -18,6 +18,17 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFields do
       $.metadata.updated_at
       $.items[*].id
 
+  A key that itself contains a dot — `@odata.etag`, common in OData payloads —
+  is written QUOTED, otherwise the dot reads as nesting and the path silently
+  removes nothing:
+
+      $.["@odata.etag"]
+      $.'@odata.etag'
+      $.value[*].["@odata.etag"]
+
+  Single or double quotes, with or without the surrounding brackets, all parse
+  the same. `suggest/2` emits the bracket form for such keys.
+
   Note this is NOT `Testing.BodyPaths` syntax (which collapses arrays to `[]`
   for the staleness drift finding). The two vocabularies serve different
   removers, so `suggest/2` emits `[*]` deliberately.
@@ -57,7 +68,7 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFields do
 
   def parse(value) when is_binary(value) do
     value
-    |> String.split(",")
+    |> split_outside_quotes(",")
     |> Enum.map(&String.trim/1)
     |> Enum.reject(&(&1 == ""))
   end
@@ -137,6 +148,29 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFields do
   defp merge_into(other, _global), do: other
 
   @doc """
+  A path as a flat dotted string, with quoted segments resolved to bare keys.
+
+  For consumers that compare paths as STRINGS rather than walking segments —
+  `Testing.IgnoreRuleMatcher`, where a key's own dots are indistinguishable
+  from nesting anyway. Sharing this parse is what keeps the staleness ignore
+  box and the assertion ignore box accepting the same syntax.
+
+      flatten_path(~s($.["@odata.etag"]))  #=> "@odata.etag"
+      flatten_path("$.items[*].id")        #=> "items[*].id"
+  """
+  @spec flatten_path(binary()) :: binary()
+  def flatten_path(path) when is_binary(path) do
+    path
+    |> parse_path()
+    |> Enum.map_join(".", fn
+      {:array_wildcard, name} -> name <> "[*]"
+      key -> key
+    end)
+  end
+
+  def flatten_path(path), do: path
+
+  @doc """
   Deletes every ignored path from a decoded JSON term.
 
   This is THE remover both body assertions strip with, so the syntax
@@ -190,7 +224,12 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFields do
   defp segment_present?({:array_wildcard, name}), do: name != ""
   defp segment_present?(key) when is_binary(key), do: key != ""
 
-  defp plain_key?(key) when is_binary(key), do: key != ""
+  # A key carrying BOTH quote styles cannot be written back as a path, so it is
+  # not offered as a suggestion — `render_key/1` would emit something that does
+  # not parse back to this key.
+  defp plain_key?(key) when is_binary(key),
+    do: key != "" and not (String.contains?(key, "\"") and String.contains?(key, "'"))
+
   defp plain_key?(_), do: false
 
   defp wildcard_name({:array_wildcard, name}), do: name
@@ -198,23 +237,93 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFields do
   defp render_path(segments) do
     "$." <>
       Enum.map_join(segments, ".", fn
-        {:array_wildcard, name} -> name <> "[*]"
-        key -> key
+        {:array_wildcard, name} -> render_key(name) <> "[*]"
+        key -> render_key(key)
       end)
   end
 
-  # Parse a JSONPath like "$.user.email" or "$.items[*].id" into segments.
+  @doc false
+  # A key is emitted quoted when it carries a character the path grammar would
+  # otherwise read as syntax — a dot above all. Without this, `suggest/2`
+  # offered `$.@odata.etag`, which the remover read as `@odata` -> `etag` and
+  # silently deleted nothing.
+  def render_key(key) when is_binary(key) do
+    cond do
+      not String.contains?(key, [".", "[", "]", "'", "\""]) -> key
+      not String.contains?(key, "\"") -> ~s([") <> key <> ~s("])
+      not String.contains?(key, "'") -> "['" <> key <> "']"
+      # Both quote styles inside one key: not expressible, and `removable?/1`
+      # says so rather than emitting a path that would not round-trip.
+      true -> key
+    end
+  end
+
+  # Parse a JSONPath like "$.user.email", "$.items[*].id" or
+  # `$.["@odata.etag"]` into segments.
   defp parse_path(path) do
     path
     |> String.trim_leading("$.")
     |> String.trim_leading("$")
-    |> String.split(".")
-    |> Enum.map(fn segment ->
-      case Regex.run(~r/^(.+)\[\*\]$/, segment) do
-        [_, array_name] -> {:array_wildcard, array_name}
-        nil -> segment
-      end
-    end)
+    |> split_outside_quotes(".")
+    |> Enum.map(&parse_segment/1)
+  end
+
+  # A segment is an optional `[*]` suffix on a key, and the key may be quoted
+  # (bracketed or not) so that a dot inside it is part of the NAME rather than
+  # a level of nesting.
+  defp parse_segment(raw) do
+    case Regex.run(~r/^(.*)\[\*\]$/, raw) do
+      [_, base] -> {:array_wildcard, unquote_key(base)}
+      nil -> unquote_key(raw)
+    end
+  end
+
+  defp unquote_key(raw) do
+    raw
+    |> String.trim()
+    |> strip_brackets()
+    |> strip_quotes()
+  end
+
+  defp strip_brackets(<<"[", rest::binary>> = raw) do
+    if String.ends_with?(raw, "]") do
+      rest |> binary_part(0, byte_size(rest) - 1) |> String.trim()
+    else
+      raw
+    end
+  end
+
+  defp strip_brackets(raw), do: raw
+
+  defp strip_quotes(<<quote::utf8, rest::binary>> = raw) when quote in [?", ?'] do
+    if byte_size(rest) >= 1 and String.ends_with?(rest, <<quote::utf8>>) do
+      binary_part(rest, 0, byte_size(rest) - 1)
+    else
+      raw
+    end
+  end
+
+  defp strip_quotes(raw), do: raw
+
+  # Split on `delimiter`, but not inside quotes or brackets — the whole point
+  # of the quoted form is that the delimiter can appear in a key.
+  defp split_outside_quotes(value, delimiter) do
+    {parts, current, _quote, _depth} =
+      value
+      |> String.graphemes()
+      |> Enum.reduce({[], "", nil, 0}, fn char, {parts, current, quote, depth} ->
+        cond do
+          quote && char == quote -> {parts, current <> char, nil, depth}
+          quote -> {parts, current <> char, quote, depth}
+          char in ["\"", "'"] -> {parts, current <> char, char, depth}
+          char == "[" -> {parts, current <> char, quote, depth + 1}
+          char == "]" -> {parts, current <> char, quote, max(depth - 1, 0)}
+          char == delimiter and depth == 0 -> {[current | parts], "", quote, depth}
+          true -> {parts, current <> char, quote, depth}
+        end
+      end)
+
+    Enum.reverse([current | parts])
   end
 
   defp remove_path(json, []) when is_map(json), do: json
@@ -285,7 +394,7 @@ defmodule ReactiveProxy.Testing.Assertions.IgnoreFields do
     |> Enum.concat(Map.keys(actual))
     |> Enum.uniq()
     |> Enum.flat_map(fn key ->
-      child = path <> "." <> to_string(key)
+      child = path <> "." <> render_key(to_string(key))
 
       case {Map.fetch(expected, key), Map.fetch(actual, key)} do
         {{:ok, expected_value}, {:ok, actual_value}} ->
