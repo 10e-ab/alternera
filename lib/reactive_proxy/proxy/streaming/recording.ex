@@ -991,6 +991,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # `test_executions` row). Mirrors the spy path's `spy_test_info`.
       |> maybe_put(:executed_test_id, Map.get(ctx, :executed_test_id))
       |> maybe_put(:test_execution_id, Map.get(ctx, :test_execution_id))
+      # A mock whose request assertions failed still SERVES; the flag rides
+      # along so the row (and the monitor badge) can say "mocked, assertions
+      # failed" instead of looking like a clean mock hit.
+      |> maybe_put(:test_assertion_failed, Map.get(ctx, :test_assertion_failed))
 
     response_struct =
       build_response_struct(

@@ -1277,6 +1277,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # `test_executed: false`.
       executed_test_id: Map.get(parsed, :executed_test_id),
       test_execution_id: Map.get(parsed, :mock_test_execution_id),
+      # The mock answered, but its request assertions may have failed — the
+      # exchange says so instead of reporting a clean mock hit.
+      test_assertion_failed: Map.get(parsed, :mock_test_assertion_failed, false),
       record_exchange: record_exchange?(state)
     }
 
@@ -1305,6 +1308,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     parsed
     |> Map.put(:executed_test_id, Map.get(meta, :test_id))
     |> Map.put(:mock_test_execution_id, Map.get(meta, :test_execution_id))
+    |> Map.put(:mock_test_assertion_failed, Map.get(meta, :assertion_failed, false))
   end
 
   ## ── T102: RoutingRuleEngine integration (Phase G) ─────────────────────

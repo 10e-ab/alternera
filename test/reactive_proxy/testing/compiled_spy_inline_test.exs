@@ -87,7 +87,8 @@ defmodule ReactiveProxy.Testing.CompiledSpyInlineTest do
       assert TestMatcher.servable_from_compiled_data?(%{
                type: :mock,
                status_code: 200,
-               response_storage_type: :inline_text
+               response_storage_type: :inline_text,
+               assertions: %{}
              })
 
       refute TestMatcher.servable_from_compiled_data?(%{type: :mock})
@@ -97,6 +98,17 @@ defmodule ReactiveProxy.Testing.CompiledSpyInlineTest do
       # These modules bake only the inline body, so a file-backed mock would
       # be served as an empty 200. Missing KEY ⇒ take the slow path.
       refute TestMatcher.servable_from_compiled_data?(%{type: :mock, status_code: 200})
+    end
+
+    test "a mock from a module compiled BEFORE assertions were baked still fetches" do
+      # Those modules carry no request assertions, so serving them inline
+      # evaluated none — no failure recorded, and the tenant's global ignore
+      # paths had nothing to apply to. Missing KEY ⇒ take the slow path.
+      refute TestMatcher.servable_from_compiled_data?(%{
+               type: :mock,
+               status_code: 200,
+               response_storage_type: :inline_text
+             })
     end
 
     test "an unknown type is never served inline" do

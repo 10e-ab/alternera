@@ -970,14 +970,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
   # Update assertion value helpers
 
-  defp parse_actual_value(value) when is_binary(value) do
-    case Jason.decode(value) do
-      {:ok, parsed} -> parsed
-      {:error, _} -> value
-    end
-  end
-
-  defp parse_actual_value(value), do: value
+  defp parse_actual_value(value), do: AssertionHelpers.accepted_assertion_value(value)
 
   defp update_assertion_value(assertions, assertion_id, new_value),
     do: AssertionHelpers.update_assertion_value(assertions, assertion_id, new_value)

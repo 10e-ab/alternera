@@ -49,6 +49,8 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   require Logger
 
   alias ReactiveProxy.Settings.TenantFlags
+  alias ReactiveProxy.SettingsCache
+  alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.ConditionEvaluator
   alias ReactiveProxy.Testing.TestsStorage
 
@@ -573,9 +575,17 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
     tenant = tenant_id_string(tenant_id)
 
+    # The tenant's global assertion ignore paths are baked in as a COMPILE-TIME
+    # snapshot, so a compiled module is a complete description of what it
+    # compares. The evaluator also folds in whatever the tenant has configured
+    # NOW (`TestExecutor.evaluate_mock_request_assertions/4`), and the merge is
+    # a union: adding a path takes effect immediately, while REMOVING one keeps
+    # applying to already-compiled modules until they are recompiled.
+    global_ignore_paths = compile_time_global_ignore_paths(tenant)
+
     entries =
       filtered_tests
-      |> Enum.map(&build_entry(&1, tenant, test_type, runtime_toggling))
+      |> Enum.map(&build_entry(&1, tenant, test_type, runtime_toggling, global_ignore_paths))
       |> Enum.reject(&(&1 == :never_matches))
       |> Enum.with_index()
 
@@ -637,7 +647,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   # conditions that must be (re-)evaluated in the body via ConditionEvaluator.
   # Returns :never_matches for tests the interpreted matcher can never match
   # by conditions (no conditions at all).
-  defp build_entry(test, tenant, test_type, runtime_toggling) do
+  defp build_entry(test, tenant, test_type, runtime_toggling, global_ignore_paths) do
     raw_conditions = get_in_map(test, ["conditions"]) || get_in_map(test, [:conditions]) || %{}
 
     if raw_conditions == %{} or raw_conditions == [] do
@@ -674,7 +684,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
         runtime_toggling: runtime_toggling,
         var_scope: var_scope,
         host_scope: host_scope(head),
-        data: build_inline_test_data(test, test_type)
+        data: build_inline_test_data(test, test_type, global_ignore_paths)
       }
     end
   end
@@ -1483,7 +1493,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   # missing field there means a mock serves the wrong body rather than
   # failing to compile.
   @doc false
-  def build_inline_test_data(test, test_type) do
+  def build_inline_test_data(test, test_type, global_ignore_paths \\ []) do
     base_data = %{
       id: get_field(test, "id"),
       name: get_field(test, "name"),
@@ -1495,11 +1505,66 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       sort_key: {get_priority(test), get_inserted_at_us(test)}
     }
 
-    type_specific_data = build_type_specific_data(test, test_type)
+    type_specific_data = build_type_specific_data(test, test_type, global_ignore_paths)
     Map.merge(base_data, type_specific_data)
   end
 
-  defp build_type_specific_data(test, :mock) do
+  # The tenant's global ignore paths are folded into the baked assertions
+  # rather than baked as a separate list: the evaluators only know about an
+  # assertion's own `ignore_fields`, and folding keeps the compiled module a
+  # complete description of what it compares.
+  #
+  # Returns `:too_large` for an assertion set that would bloat the generated
+  # source — see `put_baked_assertions/3` for what the caller does with it.
+  defp baked_assertions(test, global_ignore_paths) do
+    assertions =
+      IgnoreFields.apply_global(get_field(test, "assertions") || %{}, global_ignore_paths)
+
+    if assertions_too_large?(assertions) do
+      :too_large
+    else
+      assertions
+    end
+  end
+
+  # An auto-created mock's `request_body` `equals` assertion carries the ENTIRE
+  # recorded request body as its value, and the whole map is emitted into the
+  # generated module source as a literal. A tenant with a few hundred mocks
+  # recorded from large JSON payloads would otherwise generate megabytes of
+  # source per compile — the same buildup that compiled rule versions were bitten
+  # by. Response bodies already spill to disk above this size
+  # (`Test.@inline_threshold`); this is the request-side equivalent.
+  @max_baked_assertions_bytes 64 * 1024
+
+  defp assertions_too_large?(assertions) do
+    :erlang.external_size(assertions) > @max_baked_assertions_bytes
+  end
+
+  # The compile-time snapshot of the tenant's global assertion ignore paths.
+  #
+  # Read from the DB rather than `SettingsCache`, whose miss is an empty map:
+  # a cold cache would silently bake NO ignore paths into a module that then
+  # keeps that omission until the next recompile. The cache is the fallback,
+  # not the source.
+  defp compile_time_global_ignore_paths(tenant_id) do
+    case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, authorize?: false) do
+      {:ok, tenant} ->
+        IgnoreFields.paths(tenant.assertion_ignored_field_patterns || [])
+
+      {:error, reason} ->
+        Logger.warning(
+          "[TestsCompiler] could not read tenant #{tenant_id} for global assertion ignore " <>
+            "paths (#{inspect(reason)}); falling back to the settings cache"
+        )
+
+        tenant_id
+        |> SettingsCache.get_settings()
+        |> Map.get(:assertion_ignored_field_patterns, [])
+        |> IgnoreFields.paths()
+    end
+  end
+
+  defp build_type_specific_data(test, :mock, global_ignore_paths) do
     %{
       status_code: get_field(test, "status_code") || 200,
       response_headers: get_field(test, "response_headers") || %{},
@@ -1524,11 +1589,11 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       response_body_file_path: get_field(test, "response_body_file_path"),
       response_body_size: get_field(test, "response_body_size")
     }
+    |> put_baked_assertions(test, global_ignore_paths)
   end
 
-  defp build_type_specific_data(test, :spy) do
+  defp build_type_specific_data(test, :spy, global_ignore_paths) do
     %{
-      assertions: get_field(test, "assertions") || %{},
       # The spy path needs exactly id/name/assertions/environment_id (see
       # Streaming.SpyInjection, which rebuilds that map from spy_info). Baking
       # environment_id — the only one that was missing — lets a compiled spy
@@ -1537,6 +1602,30 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       # presence to tell new modules from ones compiled before this existed.
       environment_id: get_field(test, "environment_id")
     }
+    |> put_baked_assertions(test, global_ignore_paths)
+  end
+
+  # A mock's REQUEST assertions were not baked at all, so a compiled mock served
+  # inline evaluated none of them: no failure recorded, no badge, and the
+  # tenant's global ignore paths had nothing to apply to.
+  #
+  # The KEY is the version marker `servable_from_compiled_data?/1` reads, and
+  # OMITTING it is a real signal, not a failure: an assertion set too big to
+  # bake sends the match down the Ash-record path, where the full assertions
+  # live, rather than serving inline with none.
+  defp put_baked_assertions(data, test, global_ignore_paths) do
+    case baked_assertions(test, global_ignore_paths) do
+      :too_large ->
+        Logger.info(
+          "[TestsCompiler] assertions for test #{get_field(test, "id")} exceed " <>
+            "#{@max_baked_assertions_bytes} bytes — not baked; matches will load the record"
+        )
+
+        data
+
+      assertions ->
+        Map.put(data, :assertions, assertions)
+    end
   end
 
   # Get field value checking both string and atom keys

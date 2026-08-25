@@ -1194,7 +1194,7 @@
                                     else: "text-red-600 dark:text-red-400"
                                   )
                                 }>
-                                  {item["reason"] || item[:reason]}
+                                  {AssertionHelpers.reason_text(item["reason"] || item[:reason])}
                                 </span>
                               </div>
                             <% end %>

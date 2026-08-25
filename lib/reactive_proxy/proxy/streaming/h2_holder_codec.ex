@@ -5397,6 +5397,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           |> Map.put(:outbound_connection_id, nil)
           |> Map.put(:executed_test_id, Map.get(mock_meta, :test_id))
           |> Map.put(:test_execution_id, Map.get(mock_meta, :test_execution_id))
+          |> Map.put(:test_assertion_failed, Map.get(mock_meta, :assertion_failed, false))
 
         Map.get(stream, :bridge_translator) ->
           Map.put(base, :upstream_protocol, "HTTP/1.1")
@@ -5469,6 +5470,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     %{
       test_id: Map.get(meta, :test_id),
       test_execution_id: Map.get(meta, :test_execution_id),
+      # A failed request assertion never withholds the mock (see
+      # `TestExecutor.evaluate_mock_request_assertions/3`); it only colours
+      # the recorded exchange.
+      assertion_failed: Map.get(meta, :assertion_failed, false),
       # Stamped by `run_test_executor/4` — must become the recording record_id
       # so the execution row's `http_exchange_id` points at a real exchange.
       exchange_record_id: Map.get(mock_response, :exchange_record_id)

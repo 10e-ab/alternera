@@ -4,6 +4,47 @@ defmodule ReactiveProxyWeb.Tests.AssertionHelpers do
   alias ReactiveProxy.Testing.Assertions.IgnoreFields
 
   @doc """
+  The value to store when accepting an execution's ACTUAL value into an
+  assertion.
+
+  A JSON document stays a STRING. It used to be stored decoded, which broke the
+  assertion it was meant to fix: the body evaluators compare (and, for
+  `normalize_json`, decode) the stored value, and a map handed to
+  `Jason.decode/1` raises `ArgumentError` instead of returning an error tuple —
+  the whole evaluation blew up from then on.
+
+  Scalars are still decoded: `json_path_equals` compares against a real number
+  or boolean, so keeping `"42"` a string there would make an accepted value
+  fail immediately.
+  """
+  def accepted_assertion_value(value) when is_binary(value) do
+    case Jason.decode(value) do
+      {:ok, decoded} when is_map(decoded) or is_list(decoded) -> value
+      {:ok, decoded} -> decoded
+      {:error, _} -> value
+    end
+  end
+
+  def accepted_assertion_value(value), do: value
+
+  @doc """
+  The human-readable text of an assertion failure reason.
+
+  Evaluators may report a reason as a string or as a MAP
+  (`%{reason:, expected:, actual:}` for a JSON body diff, and stored that way in
+  older `test_executions` rows). Rendering a map in HEEx raises, so every render
+  site goes through this.
+  """
+  def reason_text(reason) when is_binary(reason), do: reason
+
+  def reason_text(reason) when is_map(reason) do
+    Map.get(reason, "reason") || Map.get(reason, :reason) || inspect(reason)
+  end
+
+  def reason_text(nil), do: nil
+  def reason_text(other), do: inspect(other)
+
+  @doc """
   Every assertion in an execution's `assertion_results`, including the ones
   nested inside groups.
 

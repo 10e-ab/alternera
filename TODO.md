@@ -1,7 +1,20 @@
 # TODO List
-- [ ] Search page should first list the 20 hits in the table then go on with the stats/graphs. And lets add a excution/search time info
-- [ ] Rename SEQ in test/policy to STEP
-- [ ] Change the order of Response Assertions and Request Assertion in Spies UI
+- [ ] Advanced search on Test Result =true|false does not work
+- [x] "Ignored Assertion Body Fields (JSON Paths)" does not work
+  - DONE 2026-08-25 — the paths never reached a MOCK's request
+    assertions: those are evaluated by `TestExecutor.evaluate_request_assertions/3`,
+    not `Assertions.Evaluator`, which is what folds `:global_ignore_fields` in
+    (spies and probes always got them). Applied at evaluation now, and baked
+    into compiled modules at compile time — compiled mocks baked no assertions
+    at all before, so they evaluated none.
+- [x] "Ignored Assertion Body Fields (JSON Paths)" is not visible in view mode
+  - DONE 2026-08-25 — view-mode row added to Testing & Auto-Mock,
+    next to the other ignore lists.
+- [x] Search page should first list the 20 hits in the table then go on with the stats/graphs. And lets add a excution/search time info
+- [x] Rename SEQ in test/policy to STEP
+  - No, would conflict with STEP in test scenarios
+- [x] Change the order of Response Assertions and Request Assertion in Spies UI
+- [ ] Validate switching a certificate on a live system — swap the active cert (tenant MITM CA, reverse-proxy server certificate, secure-ingress endpoint cert, upstream client identity) on a running server and confirm new connections pick it up without a restart: cache/ETS refresh actually fires, on-disk cert/key files are rewritten, in-flight connections keep the old cert cleanly, and no handshake failures appear during the swap window.
 - [x] Decide the fate of the rule evaluation-mode cache TTL (`@eval_mode_cache_ttl_ms`, `RoutingRules.RuleEvaluator`)
   - DONE 2026-08-23 (uncommitted) — **option (b)**, stale-while-revalidate. The
     deployment shape is multi-instance (`deploy/ha-example`), so dropping the TTL

@@ -1788,8 +1788,18 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   @doc """
   Renders a badge indicating if a test/mock was executed for this exchange.
-  For assertion tests, shows color-coded result (green=success, red=failure, yellow=error).
-  For mock tests, shows purple badge (or red if request assertions failed).
+
+  Colour carries the outcome:
+
+    * green  — spy assertions passed
+    * red    — spy assertions failed (the request went upstream and the result
+      was wrong)
+    * purple — mock served, nothing to complain about
+    * orange — mock SERVED but its request assertions failed. The response the
+      client got is still the mock's; the request just didn't look like the one
+      the mock was recorded from. Distinct from red on purpose: nothing failed
+      to happen, so it must not read like a spy failure.
+    * yellow — the execution itself errored
   """
   attr :test_executed, :boolean, required: true
   attr :test_id, :string, default: nil
@@ -1832,27 +1842,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               navigate={execution_link}
               class={[
                 "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
-                case @test_execution.execution_result do
-                  :success ->
-                    "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 hover:bg-green-200 dark:hover:bg-green-800"
-
-                  :failure ->
-                    "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 hover:bg-red-200 dark:hover:bg-red-800"
-
-                  :error ->
-                    "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 hover:bg-yellow-200 dark:hover:bg-yellow-800"
-                end
+                test_result_badge_classes(@test.type, @test_execution.execution_result)
               ]}
-              title={"#{String.capitalize(to_string(@test.type))} #{@test_execution.execution_result} - View execution details"}
+              title={test_result_badge_title(@test.type, @test_execution.execution_result)}
             >
               <.icon
-                name={
-                  case @test_execution.execution_result do
-                    :success -> "hero-check-circle"
-                    :failure -> "hero-x-circle"
-                    :error -> "hero-exclamation-circle"
-                  end
-                }
+                name={test_result_badge_icon(@test.type, @test_execution.execution_result)}
                 class="w-3 h-3 mr-1"
               />
               {String.capitalize(to_string(@test.type))}
@@ -1864,10 +1859,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <div class="flex flex-col gap-0.5 text-xs">
               <.link
                 navigate={execution_link}
-                class="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 hover:bg-red-200 dark:hover:bg-red-800 transition-colors"
-                title={"#{String.capitalize(to_string(@test.type))} assertions failed - View details"}
+                class={[
+                  "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
+                  test_result_badge_classes(@test.type, :failure)
+                ]}
+                title={test_result_badge_title(@test.type, :failure)}
               >
-                <.icon name="hero-x-circle" class="w-3 h-3 mr-1" />
+                <.icon name={test_result_badge_icon(@test.type, :failure)} class="w-3 h-3 mr-1" />
                 {String.capitalize(to_string(@test.type))}
               </.link>
             </div>
@@ -1886,17 +1884,29 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <% end %>
         <% end %>
       <% else %>
-        <%!-- Search view - simple indicator without loading details --%>
+        <%!-- Search view - simple indicator without loading details.
+             This branch deliberately does not load the test, so it cannot know
+             whether the exchange was SERVED by a mock (assertions are advisory
+             there) or scored by a spy (assertions are the result). Orange says
+             "assertions failed" without claiming which — red here would report
+             a mock that answered correctly as a failure. --%>
         <div class="flex flex-col gap-0.5 text-xs">
-          <span class={[
-            "inline-flex items-center px-2 py-0.5 rounded-full font-medium",
-            if(@test_assertion_failed,
-              do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
-              else: "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
-            )
-          ]}>
+          <span
+            class={[
+              "inline-flex items-center px-2 py-0.5 rounded-full font-medium",
+              if(@test_assertion_failed,
+                do: "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200",
+                else: "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+              )
+            ]}
+            title={
+              if @test_assertion_failed,
+                do: "Test executed - assertions failed. Open it in the monitor for details.",
+                else: "Test executed"
+            }
+          >
             <.icon
-              name={if @test_assertion_failed, do: "hero-x-circle", else: "hero-beaker"}
+              name={if @test_assertion_failed, do: "hero-exclamation-circle", else: "hero-beaker"}
               class="w-3 h-3 mr-1"
             /> Test
           </span>
@@ -1904,6 +1914,67 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       <% end %>
     <% end %>
     """
+  end
+
+  # Rows written before the executor flattened map-shaped failure reasons still
+  # carry `%{reason:, expected:, actual:}` in their jsonb — rendering that map
+  # in HEEx raises. Reduce it to its message here so old executions stay
+  # readable.
+  defp assertion_reason_text(reason) when is_binary(reason), do: reason
+
+  defp assertion_reason_text(reason) when is_map(reason) do
+    Map.get(reason, "reason") || Map.get(reason, :reason) || inspect(reason)
+  end
+
+  defp assertion_reason_text(nil), do: nil
+  defp assertion_reason_text(other), do: inspect(other)
+
+  # A mock that SERVED with failing request assertions is not a failure — the
+  # client got the mock's response. Orange says "answered, but the request
+  # didn't look like the recorded one"; red stays reserved for a spy whose
+  # assertions failed on real upstream traffic.
+  defp mock_assertions_failed?(:mock, :failure), do: true
+  defp mock_assertions_failed?(_type, _result), do: false
+
+  defp test_result_badge_classes(type, result) do
+    cond do
+      mock_assertions_failed?(type, result) ->
+        "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200 " <>
+          "hover:bg-orange-200 dark:hover:bg-orange-800"
+
+      result == :success ->
+        "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 " <>
+          "hover:bg-green-200 dark:hover:bg-green-800"
+
+      result == :failure ->
+        "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 " <>
+          "hover:bg-red-200 dark:hover:bg-red-800"
+
+      true ->
+        "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 " <>
+          "hover:bg-yellow-200 dark:hover:bg-yellow-800"
+    end
+  end
+
+  # The beaker is kept for the mock-with-failed-assertions case: the mock DID
+  # answer, so an x-circle would misreport it.
+  defp test_result_badge_icon(type, result) do
+    cond do
+      mock_assertions_failed?(type, result) -> "hero-beaker"
+      result == :success -> "hero-check-circle"
+      result == :failure -> "hero-x-circle"
+      true -> "hero-exclamation-circle"
+    end
+  end
+
+  defp test_result_badge_title(type, result) do
+    label = String.capitalize(to_string(type))
+
+    if mock_assertions_failed?(type, result) do
+      "#{label} served, but its request assertions failed - View execution details"
+    else
+      "#{label} #{result} - View execution details"
+    end
   end
 
   @doc """
@@ -2039,7 +2110,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                           <%= if not result["passed"] && result["reason"] do %>
                             <div class="ml-4 mt-1 p-1.5 bg-red-100 dark:bg-red-900/40 rounded">
                               <span class="text-red-800 dark:text-red-200 font-mono text-xs">
-                                {result["reason"]}
+                                {assertion_reason_text(result["reason"])}
                               </span>
                             </div>
                           <% end %>

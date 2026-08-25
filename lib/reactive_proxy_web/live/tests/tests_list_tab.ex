@@ -1364,11 +1364,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       send(self(), {:tests_list_tab_notify, :error, "Could not load test"})
       {:noreply, socket}
     else
-      parsed_actual =
-        case Jason.decode(actual) do
-          {:ok, parsed} -> parsed
-          {:error, _} -> actual
-        end
+      parsed_actual = AssertionHelpers.accepted_assertion_value(actual)
 
       updated_assertions = update_assertion_value(test.assertions, assertion_id, parsed_actual)
 

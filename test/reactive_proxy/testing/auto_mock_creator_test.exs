@@ -783,6 +783,126 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
     end
   end
 
+  describe "create_test/4 - spy selection by sequence step" do
+    # The Mule policy stamps REACTIVE-PROXY-TEST-SEQ on every backend call the
+    # entry request fans out to; the entry request itself carries none.
+    defp seq_exchange(tenant, seq, attrs \\ %{}) do
+      headers =
+        %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-ID" => "test-session-1"}
+        |> then(fn h ->
+          if seq, do: Map.put(h, "REACTIVE-PROXY-TEST-SEQ", seq), else: h
+        end)
+
+      create_exchange(tenant, Map.put(attrs, :request_headers, headers))
+    end
+
+    test "entry request with no seq matches the null token", %{tenant: tenant} do
+      exchange = seq_exchange(tenant, nil)
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+          types: [:mock, :spy],
+          spy_seq: "null"
+        )
+
+      assert test.type == :spy
+    end
+
+    test "a downstream call carrying a seq does not match the null token", %{tenant: tenant} do
+      exchange = seq_exchange(tenant, "1")
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+          types: [:mock, :spy],
+          spy_seq: "null"
+        )
+
+      assert test.type == :mock
+    end
+
+    test "spy_url and spy_seq narrow each other (same host, downstream call)", %{tenant: tenant} do
+      # SPY-URL alone would make this a spy; the seq filter excludes it because
+      # the call is not the entry request.
+      exchange = seq_exchange(tenant, "1", %{url: "https://api.example.com/api/orders"})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+          types: [:mock, :spy],
+          spy_url: "api.example.com",
+          spy_seq: "null"
+        )
+
+      assert test.type == :mock
+    end
+
+    test "spy_url and spy_seq both matching creates a spy", %{tenant: tenant} do
+      exchange = seq_exchange(tenant, nil, %{url: "https://api.example.com/api/orders"})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+          types: [:mock, :spy],
+          spy_url: "api.example.com",
+          spy_seq: "null"
+        )
+
+      assert test.type == :spy
+    end
+
+    test "a token list matches each of its members", %{tenant: tenant} do
+      for seq <- ["1", "22.1"] do
+        exchange = seq_exchange(tenant, seq, %{url: "https://api.example.com/step/#{seq}"})
+
+        {:ok, test} =
+          AutoMockCreator.create_test(exchange.id, "session-#{seq}", tenant.id,
+            types: [:mock, :spy],
+            spy_seq: "1, 22.1"
+          )
+
+        assert test.type == :spy, "seq #{seq} should have matched the token list"
+      end
+    end
+
+    test "seq matching is exact — no prefix or numeric widening", %{tenant: tenant} do
+      for seq <- ["2", "22"] do
+        exchange = seq_exchange(tenant, seq, %{url: "https://api.example.com/step/#{seq}"})
+
+        {:ok, test} =
+          AutoMockCreator.create_test(exchange.id, "session-#{seq}", tenant.id,
+            types: [:mock, :spy],
+            spy_seq: "1,22.1"
+          )
+
+        assert test.type == :mock, "seq #{seq} should not have matched the token list"
+      end
+    end
+
+    test "mock_url wins even when the spy conditions match", %{tenant: tenant} do
+      exchange = seq_exchange(tenant, nil, %{url: "https://api.example.com/api/static"})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+          types: [:mock, :spy],
+          mock_url: "/api/static",
+          spy_url: "api.example.com",
+          spy_seq: "null"
+        )
+
+      assert test.type == :mock
+    end
+
+    test "spy_url alone is unchanged by the new filter", %{tenant: tenant} do
+      exchange = seq_exchange(tenant, "1", %{url: "https://api.example.com/api/spy-this"})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+          types: [:mock, :spy],
+          spy_url: "spy-this"
+        )
+
+      assert test.type == :spy
+    end
+  end
+
   describe "create_test/4 - idempotency" do
     test "skips creation when matching test already exists", %{tenant: tenant} do
       exchange = create_exchange(tenant)

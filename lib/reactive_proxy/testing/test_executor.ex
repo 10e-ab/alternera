@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   alias ReactiveProxy.Testing.Assertions.{
     Evaluator,
+    IgnoreFields,
     RequestBodyAssertion,
     RequestHeaderAssertion,
     RequestMethodAssertion,
@@ -324,29 +325,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     request_assertions_structure = Map.get(assertions_map, "request", %{})
 
     {assertion_failed, assertion_status, assertion_results} =
-      case evaluate_request_assertions(test, request, request_assertions_structure) do
-        {:ok, results} ->
-          # All request assertions passed
-          Logger.debug(
-            "[TestExecutor] Mock request assertions passed for test: #{test.name || test.id} (#{length(results)} assertions)"
-          )
-
-          {false, :success, results}
-
-        {:error, failed_assertions} ->
-          # Request assertions failed - log but continue
-          Logger.warning(
-            "[TestExecutor] Mock request assertions failed for test: #{test.name || test.id}"
-          )
-
-          Enum.each(failed_assertions, fn {:failed, details} ->
-            Logger.warning(
-              "[TestExecutor] Failed assertion - type: #{details.type}, operator: #{details.operator}, reason: #{details.reason}"
-            )
-          end)
-
-          {true, :failed, failed_assertions}
-      end
+      evaluate_mock_request_assertions(test, request, request_assertions_structure, tenant_id)
 
     # Always return mock response, but include assertion failure metadata
     {:ok, response} = execute_mock_response(test)
@@ -371,22 +350,24 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         {:ok, response}
       )
 
-    # Recorded only when there are assertions; the common 0-assertion mock is
-    # recorded by do_execute_with_timing/2 instead.
+    # Recorded only when the assertions had something to say; the common
+    # 0-assertion mock is recorded by do_execute_with_timing/2 instead.
+    # `:error` counts: a crashed evaluation still flags the exchange, and
+    # without a row behind it the badge would link to nothing and the operator
+    # would have only `logs/error.log` to go on.
     test_execution_id =
-      if assertion_status == :failed or assertion_results != [] do
-        create_mock_test_execution(
-          test,
-          request,
-          tenant_id,
-          assertion_results,
-          assertion_status,
-          match_context,
-          execution_duration_us
-        )
-      end
+      record_mock_execution(
+        assertion_status,
+        assertion_results,
+        test,
+        request,
+        tenant_id,
+        match_context,
+        execution_duration_us
+      )
 
-    formatted_assertion_results = format_assertion_results(assertion_results)
+    formatted_assertion_results =
+      safely(fn -> format_assertion_results(assertion_results) end, %{})
 
     # Extract request headers for response correlation
     seq_value = get_request_header_case_insensitive(request, "reactive-proxy-test-seq")
@@ -537,6 +518,122 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   defp annotate_match_context(result, _context), do: result
+
+  # The response is BUILT by the time these run, so nothing they do may cost the
+  # client the mock: the streaming codecs turn any exception out of
+  # `execute_mock/4` into `{:no_mock, ...}` and forward the request to the real
+  # upstream (`H1PoolForwarder.maybe_serve_url_header_mock/2`). Recording an
+  # execution row is a DB write and snapshot build — worth doing, never worth
+  # silently sending live traffic upstream for.
+  defp record_mock_execution(
+         assertion_status,
+         assertion_results,
+         test,
+         request,
+         tenant_id,
+         match_context,
+         execution_duration_us
+       ) do
+    if assertion_status in [:failed, :error] or assertion_results != [] do
+      safely(
+        fn ->
+          create_mock_test_execution(
+            test,
+            request,
+            tenant_id,
+            assertion_results,
+            assertion_status,
+            match_context,
+            execution_duration_us
+          )
+        end,
+        nil
+      )
+    end
+  end
+
+  # Run post-response bookkeeping without ever letting it take the mock down.
+  defp safely(fun, fallback) do
+    fun.()
+  rescue
+    e ->
+      Logger.error(
+        "[TestExecutor] mock bookkeeping failed — serving the mock anyway: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      fallback
+  end
+
+  # Request assertions on a mock are DIAGNOSTIC: they are evaluated, recorded
+  # and surfaced in the UI, but they never withhold the mock response — the
+  # request matched the mock's conditions, so the mock answers.
+  #
+  # The whole evaluation is wrapped because a raise here used to take the mock
+  # down with it: the caller's `rescue` in the streaming codec turned the
+  # exception into `{:no_mock, ...}` and the request went to the REAL upstream,
+  # silently, for every request whose body drifted from the recorded one.
+  defp evaluate_mock_request_assertions(test, request, request_assertions_structure, tenant_id) do
+    # The tenant-wide ignore paths are folded in HERE because a mock's request
+    # assertions never reach `Assertions.Evaluator` — this function is their
+    # whole evaluator. Spies and probes get the same paths through
+    # `Evaluator.evaluate/4`'s `:global_ignore_fields`; without this line the
+    # setting silently did nothing for mocks, which is where auto-created
+    # request-body assertions (and their volatile timestamps) actually live.
+    #
+    # Compiled modules bake the paths that were current when they compiled
+    # (`TestsCompiler.compile_time_global_ignore_paths/1`); this fold is a
+    # union with them, so a newly added path applies without a recompile.
+    structure =
+      IgnoreFields.apply_global(
+        request_assertions_structure,
+        tenant_assertion_ignore_patterns(tenant_id)
+      )
+
+    case evaluate_request_assertions(test, request, structure) do
+      {:ok, results} ->
+        Logger.debug(
+          "[TestExecutor] Mock request assertions passed for test: #{test.name || test.id} (#{length(results)} assertions)"
+        )
+
+        {false, :success, results}
+
+      {:error, failed_assertions} ->
+        Logger.warning(
+          "[TestExecutor] Mock request assertions failed for test: #{test.name || test.id} — serving the mock anyway"
+        )
+
+        Enum.each(failed_assertions, &log_failed_assertion/1)
+
+        {true, :failed, failed_assertions}
+    end
+  rescue
+    e ->
+      Logger.error(
+        "[TestExecutor] Mock request assertion evaluation crashed for test " <>
+          "#{test.name || test.id} — serving the mock anyway: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      {true, :error, []}
+  end
+
+  # `reason` is whatever the assertion evaluator returned: a string for simple
+  # comparisons, a MAP (reason/actual/expected) for JSON body diffs. Interpolating
+  # it directly raised `Protocol.UndefinedError` on the map shape, so every field
+  # goes through `inspect/1` and `Map.get/2` — a log line must never be the thing
+  # that breaks mock serving.
+  defp log_failed_assertion({:failed, details}) when is_map(details) do
+    Logger.warning(
+      "[TestExecutor] Failed assertion - type: #{inspect(Map.get(details, :type))}, " <>
+        "operator: #{inspect(Map.get(details, :operator))}, " <>
+        "reason: #{inspect(Map.get(details, :reason))}"
+    )
+  end
+
+  defp log_failed_assertion(other) do
+    Logger.warning("[TestExecutor] Failed assertion - #{inspect(other)}")
+  end
 
   # Execute the actual mock response (after assertions pass)
   defp execute_mock_response(test) do
@@ -1220,6 +1317,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
            }}
 
         {:failed, details} when is_map(details) ->
+          {reason, expected, actual} = failure_detail_fields(details)
+
           {:error,
            %{
              "type" => "assertion",
@@ -1231,9 +1330,9 @@ defmodule ReactiveProxy.Testing.TestExecutor do
              "assertion_id" =>
                Map.get(details, :assertion_id) || get_in(details, [:config, "id"]) ||
                  Uniq.UUID.uuid7(),
-             "expected" => Map.get(details, :expected),
-             "actual" => Map.get(details, :actual),
-             "reason" => Map.get(details, :reason)
+             "expected" => expected,
+             "actual" => actual,
+             "reason" => reason
            }}
 
         other ->
@@ -1269,6 +1368,33 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   defp format_assertion_results(_), do: %{}
+
+  # Assertion evaluators report a failure reason as either a string or a MAP
+  # (`RequestBodyAssertion` returns `%{reason:, expected:, actual:}` for a JSON
+  # diff). Flatten the map here so `"reason"` is always a string: it is rendered
+  # straight into HEEx in the exchange details and the Executions tab, and a map
+  # there raises `Protocol.UndefinedError` at render time.
+  defp failure_detail_fields(details) do
+    case Map.get(details, :reason) do
+      nested when is_map(nested) ->
+        # `Map.get/3`, not `||`: an assertion whose expected (or actual) value
+        # is literally `false` would fall through and render blank.
+        {nested_field(nested, :reason),
+         Map.get(details, :expected, nested_field(nested, :expected)),
+         Map.get(details, :actual, nested_field(nested, :actual))}
+
+      reason ->
+        {reason, Map.get(details, :expected), Map.get(details, :actual)}
+    end
+  end
+
+  # Same `false` trap as above: fetch, don't `||`.
+  defp nested_field(map, key) do
+    case Map.fetch(map, key) do
+      {:ok, value} -> value
+      :error -> Map.get(map, to_string(key))
+    end
+  end
 
   defp build_request_snapshot(request) do
     body = request[:body]

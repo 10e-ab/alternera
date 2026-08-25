@@ -392,6 +392,57 @@ defmodule ReactiveProxyWeb.TestsFailureReviewTest do
     end
   end
 
+  describe "a failure reason stored as a map" do
+    # `RequestBodyAssertion` reports a JSON diff as `%{reason:, expected:,
+    # actual:}`, and rows written before the executor flattened it still carry
+    # the MAP in `assertion_results`. Rendering a map in HEEx raises
+    # `Protocol.UndefinedError`, so opening the review on one of those
+    # executions used to 500 the whole Tests LiveView.
+    test "the review modal renders it instead of raising", %{conn: conn, tenant: tenant} do
+      spy = create_spy(tenant, "Map Reason Spy", "old-value")
+
+      TestExecution
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          test_id: spy.id,
+          execution_type: :spy,
+          execution_result: :failure,
+          match_type: :conditions,
+          assertion_results: %{
+            "passed_count" => 0,
+            "failed_count" => 1,
+            "assertions" => [
+              %{
+                "assertion_id" => "assert-1",
+                "assertion_type" => "response_body",
+                "operator" => "equals",
+                "passed" => false,
+                "expected" => "old-value",
+                "actual" => "new-value",
+                "reason" => %{
+                  "reason" => "Response body JSON does not match expected JSON",
+                  "expected" => "old-value",
+                  "actual" => "new-value"
+                }
+              }
+            ]
+          }
+        },
+        authorize?: false
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      {:ok, view, _html} = live(conn, "/tests")
+
+      html = view |> element("button[phx-click=review_failures]") |> render_click()
+
+      assert html =~ "Review Failure"
+      assert html =~ "Response body JSON does not match expected JSON"
+    end
+  end
+
   describe "accepting values from the failure review" do
     test "accept all writes the observed values back to the test", %{
       conn: conn,
@@ -592,7 +643,11 @@ defmodule ReactiveProxyWeb.TestsFailureReviewTest do
       reloaded =
         Ash.get!(Test, spy.id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
 
-      assert [%{"id" => "assert-grouped", "value" => %{"a" => 2}}] =
+      # The accepted body is stored as the STRING it arrived as. It used to be
+      # stored decoded, and a map in `value` made every later evaluation raise
+      # inside `Jason.decode/1` — the accept action broke the assertion it was
+      # meant to repair.
+      assert [%{"id" => "assert-grouped", "value" => ~s({"a":2})}] =
                reloaded.assertions["groups"] |> hd() |> Map.get("assertions")
     end
   end

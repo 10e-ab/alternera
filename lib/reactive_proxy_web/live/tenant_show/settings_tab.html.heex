@@ -2940,6 +2940,8 @@
                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                   One JSON path per line. Use <code class="font-mono">[*]</code>
                   to match every element of an array, e.g. <code class="font-mono">$.items[*].id</code>.
+                  Compiled tests bake these paths at compile time, so REMOVING one takes effect
+                  only after a recompile.
                 </p>
               </div>
             </div>
@@ -3118,6 +3120,22 @@
               </span>
             <% end %>
           </:item>
+          <:item label="Ignored Assertion Body Fields">
+            <% assertion_ignored_fields = @tenant.assertion_ignored_field_patterns || [] %>
+            <%= if assertion_ignored_fields != [] do %>
+              <div class="flex flex-wrap gap-1">
+                <%= for rule <- assertion_ignored_fields do %>
+                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-300 font-mono">
+                    {rule["path"]}
+                  </span>
+                <% end %>
+              </div>
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                None configured
+              </span>
+            <% end %>
+          </:item>
         </.reactive_detail_list>
       <% end %>
 
@@ -3204,6 +3222,19 @@
                   REACTIVE-PROXY-TEST-SPY-URL
                 </span>
                 <span class="ml-1">Regex: route matching URLs to mock or spy type.</span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">
+                  REACTIVE-PROXY-TEST-SPY-SEQ
+                </span>
+                <span class="ml-1">
+                  Comma-separated <code class="font-mono text-xs">REACTIVE-PROXY-TEST-SEQ</code>
+                  values whose calls become spies, e.g.
+                  <code class="font-mono text-xs">null,1,22.1</code>
+                  — <code class="font-mono text-xs">null</code>
+                  is the entry request, which carries no seq. Exact match, never a prefix. Combined
+                  with SPY-URL both must match.
+                </span>
               </div>
               <div>
                 <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">

@@ -39,6 +39,9 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   - `exclude_url` — regex; skip creation for URLs matching this (wins over include)
   - `spy_url` — regex; URLs matching this become spies (when types includes :spy)
   - `mock_url` — regex; URLs matching this become mocks (when types includes :mock)
+  - `spy_seq` — comma-separated `REACTIVE-PROXY-TEST-SEQ` values whose calls
+    become spies; the token `null` (or an empty token) matches the entry
+    request, which carries no seq header
   - `request_data` — original request map for duplicate detection via TestMatcher
   - `delay` — `:real` to mirror the exchange's upstream response time, or a
     non-negative integer (ms) for an explicit delay; defaults to `0`
@@ -48,6 +51,10 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   - URL matches `spy_url` → spy
   - URL matches neither → mock (default)
   - URL matches both → mock wins
+
+  `spy_seq` narrows the spy selection further: every spy filter that is present
+  must hold (AND), so `spy_url` + `spy_seq` selects only the calls that match
+  both. A `mock_url` match still wins over any spy match.
 
   Idempotent: skips creation if the request already matches an existing test.
   """
@@ -124,9 +131,12 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     types = Keyword.get(opts, :types, [:mock])
     spy_url = Keyword.get(opts, :spy_url)
     mock_url = Keyword.get(opts, :mock_url)
+    spy_seq = Keyword.get(opts, :spy_seq)
     delay = Keyword.get(opts, :delay)
 
-    test_type = determine_test_type(exchange.url, types, spy_url, mock_url)
+    call_seq = get_header_case_insensitive(exchange.request_headers, "reactive-proxy-test-seq")
+
+    test_type = determine_test_type(exchange.url, types, spy_url, mock_url, spy_seq, call_seq)
     assert_mode = assert_request_body_mode(opts, test_type)
 
     cond do
@@ -442,26 +452,70 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     end
   end
 
-  # Determines whether a URL should become a mock or spy based on URL filters and types.
+  # Determines whether a call should become a mock or spy based on the spy
+  # filters and types.
   #
-  # Priority: mock_url match wins over spy_url match.
-  # If neither filter matches, defaults to mock.
+  # An explicit `mock_url` match always wins. Otherwise every spy filter that is
+  # PRESENT must hold — `spy_url` on the URL and `spy_seq` on the call's
+  # `REACTIVE-PROXY-TEST-SEQ` value — so the two together narrow rather than
+  # widen (a same-host downstream call can be excluded from a `spy_url` match by
+  # a `spy_seq` that only names the entry request). With no spy filter present
+  # at all, the types default decides.
+  #
   # If types only contains one type, that type is always used (filters ignored).
-  defp determine_test_type(_url, [:mock], _spy_url, _mock_url), do: :mock
-  defp determine_test_type(_url, [:spy], _spy_url, _mock_url), do: :spy
+  defp determine_test_type(_url, [:mock], _spy_url, _mock_url, _spy_seq, _call_seq), do: :mock
+  defp determine_test_type(_url, [:spy], _spy_url, _mock_url, _spy_seq, _call_seq), do: :spy
 
-  defp determine_test_type(url, types, spy_url, mock_url) do
-    mock_match = mock_url != nil and url_matches_regex?(url, mock_url)
-    spy_match = spy_url != nil and url_matches_regex?(url, spy_url)
-
+  defp determine_test_type(url, types, spy_url, mock_url, spy_seq, call_seq) do
     cond do
-      mock_match -> :mock
-      spy_match -> :spy
+      mock_url != nil and url_matches_regex?(url, mock_url) -> :mock
+      spy_selected?(url, spy_url, spy_seq, call_seq) -> :spy
       :mock in types -> :mock
       :spy in types -> :spy
       true -> :mock
     end
   end
+
+  # No spy filter at all leaves the choice to the types default; otherwise every
+  # filter that IS present has to hold.
+  defp spy_selected?(_url, nil, nil, _call_seq), do: false
+
+  defp spy_selected?(url, spy_url, spy_seq, call_seq) do
+    (spy_url == nil or url_matches_regex?(url, spy_url)) and
+      (spy_seq == nil or spy_seq_match?(call_seq, spy_seq))
+  end
+
+  # Matches the call's own `REACTIVE-PROXY-TEST-SEQ` value against the
+  # comma-separated token list from `REACTIVE-PROXY-TEST-SPY-SEQ`.
+  #
+  # The seq is opaque: `22.1` matches only `22.1`, never `22`. The entry request
+  # carries no seq header at all and is addressed by the `null` token (or an
+  # empty one).
+  #
+  # TODO: optional prefix match for dotted seqs (e.g. `22` selecting `22.*`) —
+  # exact only for now.
+  defp spy_seq_match?(call_seq, spy_seq_header) when is_binary(spy_seq_header) do
+    tokens =
+      spy_seq_header
+      |> String.split(",")
+      |> Enum.map(&String.trim/1)
+
+    case normalize_call_seq(call_seq) do
+      nil -> Enum.any?(tokens, &(&1 == "" or String.downcase(&1) == "null"))
+      seq -> Enum.any?(tokens, &(&1 == seq))
+    end
+  end
+
+  defp spy_seq_match?(_call_seq, _spy_seq_header), do: false
+
+  defp normalize_call_seq(call_seq) when is_binary(call_seq) do
+    case String.trim(call_seq) do
+      "" -> nil
+      seq -> seq
+    end
+  end
+
+  defp normalize_call_seq(_call_seq), do: nil
 
   defp create_spy_from_exchange(exchange, test_id, tenant_id, actor, labels, delay, assert_mode) do
     assertions =

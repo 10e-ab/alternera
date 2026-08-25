@@ -695,4 +695,44 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertionTest do
                evaluate_body(config, ~s({"items":[{"id":"9","n":"a"},{"id":"8","n":"b"}]}))
     end
   end
+
+  describe "an assertion value stored as a decoded term" do
+    # The Executions tab's "Update assertion" action used to JSON-decode the
+    # accepted body and store the MAP. `Jason.decode/1` on a map raises
+    # ArgumentError — not a DecodeError, so no `with`/`case` clause caught it —
+    # and the crash took the whole mock evaluation down with it. Tests saved
+    # that way are still out there, so the evaluator has to cope.
+    test "a map value compares against the request body instead of crashing" do
+      config = %{
+        "operator" => "equals",
+        "normalize_json" => true,
+        "value" => %{"referencedObject" => [%{"source" => "3DSpace", "type" => "VPMReference"}]}
+      }
+
+      body = ~s({"referencedObject":[{"source":"3DSpace","type":"VPMReference"}]})
+
+      assert {:ok, _message} = RequestBodyAssertion.evaluate(config, %{body: body}, %{})
+    end
+
+    test "a map value that does not match reports a normal failure" do
+      config = %{
+        "operator" => "equals",
+        "normalize_json" => true,
+        "value" => %{"referencedObject" => [%{"type" => "VPMReference"}]}
+      }
+
+      body = ~s({"referencedObject":[{"type":"Drawing"}]})
+
+      assert {:error, %{reason: reason}} =
+               RequestBodyAssertion.evaluate(config, %{body: body}, %{})
+
+      assert reason =~ "does not match expected JSON"
+    end
+
+    test "a list value is handled the same way" do
+      config = %{"operator" => "equals", "normalize_json" => true, "value" => [1, 2, 3]}
+
+      assert {:ok, _} = RequestBodyAssertion.evaluate(config, %{body: "[1,2,3]"}, %{})
+    end
+  end
 end

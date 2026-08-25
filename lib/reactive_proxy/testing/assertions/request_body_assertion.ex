@@ -166,8 +166,8 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
   # assertion uses, so a path suggested in the review modal strips identically
   # on either side of the exchange.
   defp compare_json_bodies(actual, expected, ignore_fields, normalize_json) do
-    with {:ok, actual_decoded} <- Jason.decode(actual),
-         {:ok, expected_decoded} <- Jason.decode(expected),
+    with {:ok, actual_decoded} <- parse_json(actual),
+         {:ok, expected_decoded} <- parse_json(expected),
          actual_json = IgnoreFields.strip(actual_decoded, ignore_fields),
          expected_json = IgnoreFields.strip(expected_decoded, ignore_fields),
          {:ok, actual_normalized} <- Jason.encode(actual_json),
@@ -186,10 +186,30 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
       {:error, %Jason.DecodeError{}} ->
         unparseable_json(actual, expected, normalize_json)
 
+      {:error, :invalid_json} ->
+        unparseable_json(actual, expected, normalize_json)
+
       {:error, reason} ->
         {:error, "JSON comparison error: #{inspect(reason)}"}
     end
   end
+
+  # An assertion `value` is USUALLY the raw body string, but it can already be a
+  # decoded term: the Executions tab's "Update assertion" action used to store
+  # the accepted body as a map, and those tests are still out there. Handing a
+  # map to `Jason.decode/1` raises ArgumentError (not a DecodeError, so no
+  # `with` clause caught it) — which crashed the whole assertion evaluation.
+  # Mirrors `ResponseBodyAssertion.parse_json/1`.
+  defp parse_json(value) when is_binary(value) do
+    case Jason.decode(value) do
+      {:ok, decoded} -> {:ok, decoded}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp parse_json(value) when is_map(value) or is_list(value), do: {:ok, value}
+  defp parse_json(value) when is_number(value) or is_boolean(value), do: {:ok, value}
+  defp parse_json(_value), do: {:error, :invalid_json}
 
   # Mirrors `ResponseBodyAssertion`: `normalize_json: true` asks for JSON
   # semantics, so an unparseable body is a real failure. Without it the JSON
@@ -281,11 +301,14 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
         {:error, "value is required for 'json_path_equals' operator"}
 
       true ->
-        case Jason.decode(actual_body) do
+        case parse_json(actual_body) do
           {:ok, json_body} ->
             evaluate_json_path(json_body, path, expected_value)
 
           {:error, %Jason.DecodeError{}} ->
+            {:error, "Request body is not valid JSON"}
+
+          {:error, :invalid_json} ->
             {:error, "Request body is not valid JSON"}
 
           {:error, reason} ->
@@ -344,13 +367,16 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
 
   # Validate body against JSON Schema
   defp validate_against_schema(body, schema) do
-    case Jason.decode(body) do
+    case parse_json(body) do
       {:ok, json_body} ->
         cleaned_schema = clean_schema_for_jsonxema(schema)
         xema_schema = JsonXema.new(cleaned_schema)
         validate_with_xema(xema_schema, json_body)
 
       {:error, %Jason.DecodeError{}} ->
+        {:error, "Request body is not valid JSON"}
+
+      {:error, :invalid_json} ->
         {:error, "Request body is not valid JSON"}
 
       {:error, reason} ->

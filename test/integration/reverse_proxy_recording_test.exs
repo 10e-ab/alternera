@@ -281,6 +281,106 @@ defmodule ReactiveProxy.Integration.ReverseProxyRecordingTest do
     end
   end
 
+  describe "a mock whose request assertions fail" do
+    test "still serves the mock, never the upstream, and records the assertion failure", ctx do
+      # The regression this pins: `RequestBodyAssertion` reports a JSON diff as
+      # a MAP, the failure-logging line interpolated it into a string, the raise
+      # was rescued by the codec as "no mock", and the request went to the REAL
+      # upstream. Silently — every time the caller's payload drifted from the
+      # recorded one (a timestamp in the body is enough).
+      mock_body = ~s({"mocked":"despite-assertion"})
+
+      {:ok, mock} =
+        MockTest
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          name: "reverse mock with body assertion #{System.unique_integer([:positive])}",
+          type: :mock,
+          enabled: true,
+          priority: 100,
+          conditions: %{
+            "1" => %{
+              "type" => "host",
+              "value" => ctx.host,
+              "operator" => "equals",
+              "enabled" => true
+            },
+            "2" => %{
+              "type" => "path",
+              "pattern" => "/mocked-drifted",
+              "operator" => "equals",
+              "enabled" => true
+            }
+          },
+          status_code: 200,
+          response_text_body: mock_body,
+          response_headers: %{"content-type" => "application/json"},
+          assertions: %{
+            "request" => %{
+              "assertions" => [
+                %{
+                  "id" => "auto-request-body-presence",
+                  "type" => "request_body",
+                  "operator" => "equals",
+                  "normalize_json" => true,
+                  "enabled" => true,
+                  "value" => ~s({"created_date":"2026-08-25T11:50:50Z"})
+                }
+              ],
+              "combinator" => "and",
+              "enabled" => true,
+              "groups" => [],
+              "not" => false
+            }
+          }
+        })
+        |> Ash.create(authorize?: false, tenant: ctx.tenant.id)
+
+      :ok = TestMatcher.invalidate_test_list_cache(ctx.tenant.id)
+
+      hits_before = :counters.get(ctx.upstream.hits, 1)
+      body = ~s({"created_date":"2026-08-25T14:07:03Z"})
+
+      response =
+        plain_request(
+          ctx.http_port,
+          "POST /mocked-drifted HTTP/1.1\r\nHost: #{ctx.host}\r\n" <>
+            "Content-Type: application/json\r\nContent-Length: #{byte_size(body)}\r\n" <>
+            "Connection: close\r\n\r\n" <> body
+        )
+
+      assert response =~ "HTTP/1.1 200"
+
+      assert response =~ mock_body,
+             "a failed request assertion must not withhold the mock, got: #{inspect(response)}"
+
+      assert :counters.get(ctx.upstream.hits, 1) == hits_before,
+             "the upstream must NOT be contacted just because an assertion failed"
+
+      assert_eventually(
+        fn ->
+          rows =
+            exchange_rows(
+              ctx.tenant.id,
+              "/mocked-drifted",
+              "test_executed, executed_test_id, test_assertion_failed"
+            )
+
+          assert [[test_executed, executed_test_id, assertion_failed] | _] = rows,
+                 "expected the mock-served exchange to be recorded"
+
+          assert test_executed == true
+          assert Ecto.UUID.load!(executed_test_id) == mock.id
+
+          assert assertion_failed == true,
+                 "the row must say the mock answered with failing assertions — " <>
+                   "that is what colours the monitor badge"
+        end,
+        timeout: 10_000
+      )
+    end
+  end
+
   describe "recording rate limit (FR-020 / existing semantics)" do
     test "rate-limit exceeded: the request is still proxied but no exchange is recorded", ctx do
       # Manual pause drives the same recording gate the automatic threshold

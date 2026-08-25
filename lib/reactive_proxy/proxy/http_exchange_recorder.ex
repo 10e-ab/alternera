@@ -1832,9 +1832,17 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   defp get_test_assertion_failed(prepared_request) do
     case Map.get(prepared_request, :spy_test_info) do
-      %{assertion_status: :failure} -> true
-      %{assertion_status: _} -> false
-      _ -> false
+      %{assertion_status: :failure} ->
+        true
+
+      %{assertion_status: _} ->
+        false
+
+      _ ->
+        # Mocks carry no `spy_test_info`: the mock-serve path threads the flag
+        # directly, so a mock that answered with failing request assertions is
+        # still recorded as such.
+        Map.get(prepared_request, :test_assertion_failed, false) == true
     end
   end
 

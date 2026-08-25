@@ -29,6 +29,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   @test_create_exclude_url_header "REACTIVE-PROXY-TEST-CREATE-EXCLUDE-URL"
   @test_spy_url_header "REACTIVE-PROXY-TEST-SPY-URL"
   @test_mock_url_header "REACTIVE-PROXY-TEST-MOCK-URL"
+  @test_spy_seq_header "REACTIVE-PROXY-TEST-SPY-SEQ"
   @test_delay_header "REACTIVE-PROXY-TEST-DELAY"
   @test_assert_request_body_header "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY"
   @test_assert_request_body_skip_header "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP"
@@ -43,6 +44,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
                      "REACTIVE-PROXY-TEST-CREATE-EXCLUDE-URL",
                      "REACTIVE-PROXY-TEST-SPY-URL",
                      "REACTIVE-PROXY-TEST-MOCK-URL",
+                     "REACTIVE-PROXY-TEST-SPY-SEQ",
                      "REACTIVE-PROXY-TEST-LABELS",
                      "REACTIVE-PROXY-TEST-SEQ",
                      "REACTIVE-PROXY-TEST-DELAY",
@@ -274,6 +276,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   - `:exclude_url` — regex; skip creation for URLs matching this (wins over include)
   - `:spy_url` — regex; URLs matching this become spies (when types includes :spy)
   - `:mock_url` — regex; URLs matching this become mocks (when types includes :mock)
+  - `:spy_seq` — comma-separated list of `REACTIVE-PROXY-TEST-SEQ` values (or
+    `null` for the entry request, which carries no seq) whose calls become spies
   - `:delay` — either `:real` (use observed upstream response time) or a
     non-negative integer (explicit milliseconds) to set `response_delay_ms`
 
@@ -313,6 +317,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
           exclude_url = Map.get(normalized_headers, @test_create_exclude_url_header)
           spy_url = Map.get(normalized_headers, @test_spy_url_header)
           mock_url = Map.get(normalized_headers, @test_mock_url_header)
+          spy_seq = Map.get(normalized_headers, @test_spy_seq_header)
           labels = extract_labels(normalized_headers)
           delay = parse_delay(Map.get(normalized_headers, @test_delay_header))
 
@@ -322,6 +327,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
             |> maybe_put(:exclude_url, exclude_url)
             |> maybe_put(:spy_url, spy_url)
             |> maybe_put(:mock_url, mock_url)
+            |> maybe_put(:spy_seq, spy_seq)
             |> maybe_put(:delay, delay)
             |> put_assert_request_body(normalized_headers)
 
@@ -608,9 +614,11 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   # Whether a compiled module's baked data is enough to serve the match
   # without loading the Ash record.
   #
-  #   * mock — needs the inline response (status_code) AND the
+  #   * mock — needs the inline response (status_code), the
   #     `response_storage_type` KEY, which tells file-backed bodies from
-  #     inline ones (its value may legitimately be nil)
+  #     inline ones (its value may legitimately be nil), and the `assertions`
+  #     KEY: a mock's request assertions were not baked at all before, so
+  #     serving those modules inline evaluated NONE of them
   #   * spy  — needs assertions AND environment_id. The environment_id KEY
   #     must be present (its value may legitimately be nil): modules compiled
   #     before it was baked lack the key entirely, and serving those inline
@@ -628,7 +636,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         # (the compiled map has no file path, so the mock answers 200 with an
         # empty body). Missing key ⇒ fall back to the Ash record.
         Map.has_key?(test_data, :status_code) and
-          Map.has_key?(test_data, :response_storage_type)
+          Map.has_key?(test_data, :response_storage_type) and
+          Map.has_key?(test_data, :assertions)
 
       type when type in ["spy", :spy] ->
         Map.has_key?(test_data, :assertions) and Map.has_key?(test_data, :environment_id)
