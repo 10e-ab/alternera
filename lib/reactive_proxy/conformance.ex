@@ -350,8 +350,25 @@ defmodule ReactiveProxy.Conformance do
     expanded = Path.expand(path)
 
     case System.get_env("HOST_PROJECT_DIR") do
-      nil -> expanded
-      host_root -> String.replace_prefix(expanded, "/app", host_root)
+      nil ->
+        expanded
+
+      host_root ->
+        # Rewrite by PATH SEGMENT, not by string prefix. `/app` is a prefix of
+        # `/apparmor` and `/app_data` too, and a plain
+        # `String.replace_prefix/3` would happily turn those into
+        # `<host_root>armor` — a path that does not exist, handed to `docker
+        # -v` where it silently becomes an empty directory.
+        cond do
+          expanded == "/app" ->
+            host_root
+
+          String.starts_with?(expanded, "/app/") ->
+            host_root <> binary_part(expanded, 4, byte_size(expanded) - 4)
+
+          true ->
+            expanded
+        end
     end
   end
 

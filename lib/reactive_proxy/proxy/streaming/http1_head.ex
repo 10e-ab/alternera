@@ -17,6 +17,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1Head do
   the same reason rule matching shares `ConditionEvaluator`.
   """
 
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
+
   @doc """
   True when the first line is COMPLETE and can never begin a servable
   request, so waiting for more bytes is pointless.
@@ -69,7 +71,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1Head do
   def parse_header_lines(lines) do
     Enum.flat_map(lines, fn line ->
       case String.split(line, ":", parts: 2) do
-        [k, v] -> [{String.downcase(String.trim(k)), String.trim(v)}]
+        [k, v] -> [{String.downcase(H1Grammar.trim_ows(k)), H1Grammar.trim_ows(v)}]
         _ -> []
       end
     end)
@@ -94,6 +96,42 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1Head do
   @doc "See `max_header_count/0`."
   @spec max_head_bytes() :: pos_integer()
   def max_head_bytes, do: 64 * 1024
+
+  @doc """
+  Why a head blew `max_head_bytes/0`: the HEADER FIELDS (`431`) or the
+  REQUEST LINE (`400`/`414`).
+
+  `:erlang.decode_packet` hands the forward door string methods and the
+  reverse door atoms for the methods it knows, and the two doors had grown
+  their own copies of this classification that disagreed — a request line
+  longer than the cap read as "header fields too large" at one door and
+  "request line too large" at the other. One rule, one answer.
+  """
+  @spec head_too_large_kind(binary()) :: :header_fields | :request_line
+  def head_too_large_kind(buffer) do
+    case :binary.match(buffer, "\r\n") do
+      # The request line ended INSIDE the cap, so it is the fields that grew.
+      {pos, 2} -> if pos < max_head_bytes(), do: :header_fields, else: :request_line
+      :nomatch -> :request_line
+    end
+  end
+
+  @doc """
+  True when the request target is asterisk-form (`*`) with a method other
+  than `OPTIONS` (RFC 9112 §3.2.4).
+
+  Accepts the method as an atom or a binary, because the two doors' parsers
+  hand it over differently.
+  """
+  @spec asterisk_form_misuse?(term(), term()) :: boolean()
+  def asterisk_form_misuse?(method, "*"), do: not options_method?(method)
+  def asterisk_form_misuse?(_method, _target), do: false
+
+  @doc "True for `OPTIONS` as either an atom or a binary."
+  @spec options_method?(term()) :: boolean()
+  def options_method?(:OPTIONS), do: true
+  def options_method?("OPTIONS"), do: true
+  def options_method?(_), do: false
 
   defp security_config(key, default) do
     proxy = Application.get_env(:reactive_proxy, :proxy, [])

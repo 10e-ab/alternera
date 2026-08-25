@@ -126,6 +126,10 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
           log: (String.t() -> any())
         ]
 
+  # What `h2spec-reverse` was called before 2026-08-23. Reports written under
+  # the old id are still valid baselines — see `reverse_baseline/1`.
+  @legacy_reverse_suite_id "h2spec"
+
   @doc "Suite id for a listener, as registered in `ReactiveProxy.Conformance`."
   @spec suite_id(listener()) :: String.t()
   def suite_id(listener \\ :reverse), do: Map.fetch!(@suites, listener)
@@ -1036,11 +1040,19 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
   def reverse_baseline(reports_dir) do
     regex = Conformance.report_file_regex(suite_id(:reverse))
 
+    # The suite was renamed from the bare `h2spec` on 2026-08-23. The rename
+    # moved the DB rows but NOT the reports already on disk, so on any
+    # deployment whose reports predate it the current-name filter matched
+    # nothing and the forward suite's per-case annotations went blank with no
+    # error to explain it. Legacy-named reports are the same format — read them
+    # as baselines too.
+    legacy_regex = Conformance.report_file_regex(@legacy_reverse_suite_id)
+
     case File.ls(reports_dir) do
       {:ok, files} ->
         completed =
           files
-          |> Enum.filter(&Regex.match?(regex, &1))
+          |> Enum.filter(&(Regex.match?(regex, &1) or Regex.match?(legacy_regex, &1)))
           |> Enum.flat_map(fn name ->
             path = Path.join(reports_dir, name)
 

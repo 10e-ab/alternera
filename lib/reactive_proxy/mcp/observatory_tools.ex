@@ -145,14 +145,14 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
 
     action :run_conformance_tests, :map do
       description """
-      Run a protocol-conformance suite (default: h2spec) against the local
+      Run a protocol-conformance suite (default: h2spec-reverse) against the local
       target. Returns immediately; poll with get_test_run. Results are one
       row per suite case plus a diff against the previous run of the same
       suite — a failing case is a finding to triage, not a gate.
       """
 
       argument :suite, :string do
-        description "Suite id from list_conformance_suites (default: h2spec)"
+        description "Suite id from list_conformance_suites (default: h2spec-reverse)"
       end
 
       argument :sections, {:array, :string} do

@@ -71,7 +71,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Testing.{AutoMockDispatch, TestExecutor, TestMatcher}
 
   @recv_timeout_default 30_000
-  @max_request_head_size 64 * 1024
+  # One source for the cap — `Http1Head` exists so the peek and the serving
+  # path cannot enforce different numbers, and a second literal here is exactly
+  # the drift it was created to prevent. Resolved at compile time so it can be
+  # used in guards.
+  @max_request_head_size Http1Head.max_head_bytes()
 
   # Proxy-control request headers that MUST NOT be forwarded to the upstream
   # origin. The proxy is the sole consumer: `proxy-authorization` carries the
@@ -2187,9 +2191,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # `400` — the same split `ReverseProxy.Ingress` makes, and the reason
   # `MAL-LONG-METHOD` expects a 400 rather than a 431.
   defp head_too_large_reason(buffer) do
-    case :binary.match(buffer, "\r\n") do
-      {pos, 2} when pos < @max_request_head_size -> :request_head_too_large
-      _ -> :request_line_too_large
+    case Http1Head.head_too_large_kind(buffer) do
+      :header_fields -> :request_head_too_large
+      :request_line -> :request_line_too_large
     end
   end
 
@@ -2306,7 +2310,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       # RFC 9112 §3.2.4: asterisk-form is a request for the server itself and
       # OPTIONS is the only method it is defined for.
-      target == "*" and method != "OPTIONS" ->
+      Http1Head.asterisk_form_misuse?(method, target) ->
         {:error, :invalid_request_target}
 
       true ->
@@ -2638,7 +2642,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # (Surrounding OWS is legitimately stripped from a field value per RFC 9110
   # §5.5, so the trim stays.)
   defp clean_content_length?(v) do
-    case String.trim(v) do
+    # OWS only (SP/HTAB). `String.trim/1` strips Unicode whitespace, so a
+    # value like `5\u00A0` read as the clean number 5 here while the raw
+    # bytes went upstream verbatim — the two hops then disagree about where
+    # this body ends on a pooled keep-alive connection, which is exactly the
+    # framing split request smuggling is made of.
+    case H1Grammar.trim_ows(v) do
       "" -> false
       trimmed -> digits_only?(trimmed)
     end

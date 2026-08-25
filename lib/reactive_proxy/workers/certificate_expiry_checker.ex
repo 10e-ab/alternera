@@ -33,9 +33,12 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
 
   alias ReactiveProxy.Accounts.{Notification, Tenant}
 
+  alias ReactiveProxy.Proxy.SecureIngress
+
   alias ReactiveProxy.SSL.{
     CaNotifications,
     EndpointCertificate,
+    EndpointCertificateProvisioner,
     ProxyClientCertificate,
     ServerCertificate,
     TenantCertificate,
@@ -153,6 +156,14 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
              do: 1,
              else: 0
 
+        # A notification is the right answer for an OPERATOR-supplied
+        # certificate — only they can rotate it. The in-app self-provisioned
+        # one we can renew ourselves, and must: its only other renewal
+        # opportunity is a boot, so a node that stays up simply serves an
+        # expired certificate. Renewal rewrites the materialized files and the
+        # listener picks them up per connection, no restart involved.
+        if expiring?, do: maybe_renew_self_provisioned_endpoint_certificate()
+
         # Built from the same prefix the sweep filters on, so the two cannot
         # disagree about what an endpoint-certificate reference looks like.
         active_refs =
@@ -182,6 +193,40 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
         )
 
         {:ok, %{created: 0, resolved: 0}}
+    end
+  end
+
+  # Renew only when this installation actually provisions its own endpoint
+  # certificate — the same two gates the boot task uses. An operator who set
+  # SECURE_INGRESS_CERTFILE/KEYFILE owns rotation, and a test run must not have
+  # a background worker mint rows.
+  defp maybe_renew_self_provisioned_endpoint_certificate do
+    cfg = Application.get_env(:reactive_proxy, :secure_ingress, [])
+
+    if Keyword.get(cfg, :provision_endpoint_cert, true) and
+         SecureIngress.configured_cert_paths() == nil do
+      case EndpointCertificateProvisioner.ensure_provisioned() do
+        {:ok, :already_active} ->
+          :ok
+
+        {:ok, cert} ->
+          Logger.info(
+            "[CertificateExpiryChecker] renewed the endpoint certificate — now #{cert.id}, " <>
+              "valid until #{cert.valid_until}"
+          )
+
+          :ok
+
+        {:error, reason} ->
+          # ensure_provisioned/1 logs the detail; this says which caller hit it.
+          Logger.error(
+            "[CertificateExpiryChecker] endpoint certificate renewal failed: #{inspect(reason)}"
+          )
+
+          :ok
+      end
+    else
+      :ok
     end
   end
 

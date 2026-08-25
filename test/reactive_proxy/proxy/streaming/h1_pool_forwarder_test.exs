@@ -49,8 +49,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     # Read request bytes, respond. If sticky?, loop on keep-alive.
     case read_until_request_end(sock) do
       {:ok, _request} ->
-        :ok = :gen_tcp.send(sock, response_bytes)
-        if sticky?, do: serve_one(sock, response_bytes, sticky?), else: :gen_tcp.close(sock)
+        # NOT `:ok = ...`. A refusal test makes the proxy answer the client and
+        # drop this connection, so the send races the close and legitimately
+        # returns {:error, :closed} — as an unmatched `:ok =` inside this
+        # spawn_link'd process, that EXIT took the whole test down. A real
+        # upstream meeting a hung-up proxy just stops; so does this one.
+        case :gen_tcp.send(sock, response_bytes) do
+          :ok ->
+            if sticky?, do: serve_one(sock, response_bytes, sticky?), else: :gen_tcp.close(sock)
+
+          {:error, _closed} ->
+            :gen_tcp.close(sock)
+        end
 
       _ ->
         :gen_tcp.close(sock)

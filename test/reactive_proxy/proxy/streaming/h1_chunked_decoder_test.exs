@@ -367,4 +367,64 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
                H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "5\r\nhello\r\n0\r\n\r\n")
     end
   end
+
+  describe "trailer-section field-line grammar" do
+    # The scan used to check line endings and the first byte only, so these
+    # lines were ACCEPTED and replayed verbatim to the other hop while
+    # `parse_trailer_lines/1` dropped them — the proxy forwarding a field that
+    # nothing it records, matches or reports could ever see.
+    defp trailered(trailer_section) do
+      "0\r\n" <> trailer_section <> "\r\n"
+    end
+
+    test "refuses a colon-less trailer line" do
+      d = H1ChunkedDecoder.new()
+
+      assert {:error, :malformed_trailer} =
+               H1ChunkedDecoder.feed(d, trailered("X-Injected\r\nTrailer: v\r\n"))
+    end
+
+    test "refuses a space before the colon" do
+      d = H1ChunkedDecoder.new()
+
+      assert {:error, :malformed_trailer} =
+               H1ChunkedDecoder.feed(d, trailered("Trailer : v\r\n"))
+    end
+
+    test "refuses a NUL in a trailer value" do
+      d = H1ChunkedDecoder.new()
+
+      assert {:error, :malformed_trailer} =
+               H1ChunkedDecoder.feed(d, trailered("Trailer: a\0b\r\n"))
+    end
+
+    test "accepts an ordinary trailer section" do
+      d = H1ChunkedDecoder.new()
+
+      assert {:done, _consumed, <<>>, trailers} =
+               H1ChunkedDecoder.feed(d, trailered("Trailer: v\r\nX-Other: 1\r\n"))
+
+      assert trailers == [{"trailer", "v"}, {"x-other", "1"}]
+    end
+
+    test "obs-text in a trailer value is still allowed" do
+      d = H1ChunkedDecoder.new()
+
+      assert {:done, _consumed, <<>>, [{"trailer", value}]} =
+               H1ChunkedDecoder.feed(d, trailered("Trailer: caf\xC3\xA9\r\n"))
+
+      assert value == "caf\xC3\xA9"
+    end
+
+    test "the incremental scan reaches the same verdict byte by byte" do
+      # `trailer_scan_pos` resumes the scan at the last validated line
+      # boundary; a per-byte feed is what proves the resume point is right.
+      wire = trailered("Trailer: v\r\nX-Other: 1\r\n")
+
+      assert {:done, _consumed, <<>>} = feed_byte_by_byte(H1ChunkedDecoder.new(), wire)
+
+      bad = trailered("Trailer: v\r\nX-Injected\r\n")
+      assert {:error, :malformed_trailer} = feed_byte_by_byte(H1ChunkedDecoder.new(), bad)
+    end
+  end
 end

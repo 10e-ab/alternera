@@ -365,6 +365,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # `closed_sids_fifo` gives the bounded set its eviction order.
       closed_sids: %{},
       closed_sids_fifo: :queue.new(),
+      # The highest sid ever EVICTED from the bounded set above. A sid at or
+      # below it was opened once and has since fallen out of the record, which
+      # is a different thing from "never opened" — see
+      # `handle_headers_on_idle_stream/3`.
+      evicted_sid_watermark: 0,
       # sids whose REQUEST half the client has finished (END_STREAM seen on
       # HEADERS or DATA) while the stream is still open for the response —
       # RFC 9113's half-closed (remote). Kept beside `state.streams` rather
@@ -822,11 +827,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         Enum.reduce(frames, state, &handle_inbound_frame/2)
 
       {:error, reason} ->
-        Logger.warning("[H2HolderCodec] inbound parse error: #{inspect(reason)}")
-        send_inbound_goaway(state, @h2_protocol_error)
+        # RFC 9113 §4.2: a frame of an invalid LENGTH is FRAME_SIZE_ERROR, not
+        # PROTOCOL_ERROR. Collapsing every router error into one code made this
+        # door answer 0x1 where the forward door's pre-HEADERS peek answers 0x6
+        # for the very same bytes — and the peek's map exists precisely to keep
+        # the two in lockstep.
+        code = inbound_parse_error_code(reason)
+
+        Logger.warning(
+          "[H2HolderCodec] inbound parse error: #{inspect(reason)} — GOAWAY(#{h2_error_name(code)})"
+        )
+
+        send_inbound_goaway(state, code)
         close(state, {:inbound_parse_error, reason})
     end
   end
+
+  defp inbound_parse_error_code(:frame_size_error), do: @h2_frame_size_error
+  defp inbound_parse_error_code(_reason), do: @h2_protocol_error
 
   ## ── new-stream dispatch (T009) ─────────────────────────────────────────
   #
@@ -2564,13 +2582,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp handle_inbound_frame({:window_update, sid, 0}, state) when sid > 0 do
+  defp handle_inbound_frame({:window_update, sid, 0}, state)
+       when sid > 0 and is_map_key(state.streams, sid) do
     # RFC 9113 §6.9: "A receiver MUST treat the receipt of a WINDOW_UPDATE
     # frame with an increment of 0 as a stream error of type PROTOCOL_ERROR."
-    # In EVERY state — so this clause sits ahead of the untracked-stream ignore
-    # below, which used to swallow it once the stream was released, and ahead
-    # of the general clause, which mapped it to FLOW_CONTROL_ERROR. h2spec saw
-    # whichever of the two the timing gave it (`6.9/2`).
+    # This clause sits ahead of the general clause, which mapped it to
+    # FLOW_CONTROL_ERROR — h2spec saw whichever the timing gave it (`6.9/2`).
+    #
+    # It is limited to streams we actually hold. §6.9's stream error does not
+    # get to run before §5.1 does: on an IDLE stream the answer is a connection
+    # PROTOCOL_ERROR, and RST_STREAM on an idle stream is itself a violation
+    # the peer must treat as a connection error — the opposite of what the
+    # forward door's pre-HEADERS peek answers for the same bytes. Untracked
+    # sids therefore fall through to the clause below, which separates "idle,
+    # never opened" (GOAWAY) from "released while the peer was still crediting"
+    # (ignore). h2spec `6.9/2` uses an opened stream and still lands here.
     Logger.warning(
       "[H2HolderCodec] WINDOW_UPDATE with a zero increment on stream #{sid} — RST_STREAM(PROTOCOL_ERROR)"
     )
@@ -2897,14 +2923,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           # Closed by the client's END_STREAM: §5.1 makes this a CONNECTION
           # error, and h2spec `5.1/12` accepts nothing weaker — it rejects the
           # RST_STREAM that a plain "closed means stream error" reading emits.
-          :completed -> stream_closed_connection_error(state, sid, :headers)
+          :completed ->
+            stream_closed_connection_error(state, sid, :headers)
+
           # The client reset it: a STREAM error (h2spec `5.1/9`).
-          :peer_reset -> stream_closed_error(state, sid, :headers)
+          :peer_reset ->
+            stream_closed_error(state, sid, :headers)
+
           # A stream WE reset: §5.1 says ignore what was already in flight.
-          :we_reset -> state
+          :we_reset ->
+            state
+
           # Never opened — an even identifier, or one below the highest that
           # was skipped. §5.1.1 makes that a connection error.
-          nil -> idle_stream_goaway(state, sid, :headers)
+          #
+          # Unless the record simply aged out: `closed_sids` holds only
+          # @max_closed_sids entries, and past that the oldest is evicted. A
+          # sid at or below the eviction watermark WAS opened and closed, so
+          # answering the connection error here would tear down a healthy
+          # multiplexed connection — every other tenant's streams with it —
+          # over nothing but our own bookkeeping limit. Treat it as the closed
+          # stream it is. Streams above the watermark are unaffected, so a
+          # fresh connection (h2spec `5.1.1/2`, where nothing has been evicted)
+          # still gets the connection error.
+          nil ->
+            if sid <= state.evicted_sid_watermark do
+              stream_closed_error(state, sid, :headers)
+            else
+              idle_stream_goaway(state, sid, :headers)
+            end
         end
 
       {:error, reason} ->
@@ -2955,12 +3002,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     if Map.has_key?(state.closed_sids, sid) or sid == 0 do
       state
     else
+      # This sid is finished, so its inbound-half bookkeeping is spent. Dropping
+      # it HERE is what bounds `inbound_done_sids`: the mark is written before a
+      # stream is promoted, so a stream refused before promotion (a budget
+      # RST_STREAM(REFUSED_STREAM), say) never reaches `release_stream/3`'s
+      # delete and used to leave an entry behind for the life of the
+      # connection — an uncapped MapSet next to a 256-entry `closed_sids`.
+      # `mark_inbound_done/3` refuses to re-add a closed sid, so this holds.
+      state = %{state | inbound_done_sids: MapSet.delete(state.inbound_done_sids, sid)}
+
       closed = Map.put(state.closed_sids, sid, how)
       fifo = :queue.in(sid, state.closed_sids_fifo)
 
       if map_size(closed) > @max_closed_sids do
         {{:value, oldest}, fifo} = :queue.out(fifo)
-        %{state | closed_sids: Map.delete(closed, oldest), closed_sids_fifo: fifo}
+
+        %{
+          state
+          | closed_sids: Map.delete(closed, oldest),
+            closed_sids_fifo: fifo,
+            evicted_sid_watermark: max(state.evicted_sid_watermark, oldest)
+        }
       else
         %{state | closed_sids: closed, closed_sids_fifo: fifo}
       end
@@ -2998,8 +3060,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # True once the client has sent END_STREAM for this stream's request half.
   defp inbound_done?(state, sid), do: MapSet.member?(state.inbound_done_sids, sid)
 
-  defp mark_inbound_done(state, sid, true),
-    do: %{state | inbound_done_sids: MapSet.put(state.inbound_done_sids, sid)}
+  # Never re-arm a sid that is already closed. Frames the peer had in flight
+  # when we reset a stream keep arriving (§5.1 says to ignore them); marking
+  # those would put the entry back after `remember_closed_sid/3` dropped it,
+  # and would also make the `inbound_done?` checks answer STREAM_CLOSED where
+  # the `:we_reset` branches are supposed to stay silent.
+  defp mark_inbound_done(state, sid, true) do
+    if Map.has_key?(state.closed_sids, sid) do
+      state
+    else
+      %{state | inbound_done_sids: MapSet.put(state.inbound_done_sids, sid)}
+    end
+  end
 
   defp mark_inbound_done(state, _sid, false), do: state
 

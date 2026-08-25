@@ -1635,6 +1635,39 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   defp handle_frame({:origin, _payload}, state), do: state
   defp handle_frame({:priority_update, _sid, _payload}, state), do: state
 
+  # RFC 9113 §5.3.2 deprecates the priority SCHEME, so a well-formed PRIORITY
+  # frame from the upstream carries no signal we act on. It only reaches us at
+  # all because the router stopped `:skip`ping the frame (F20/F21) so its own
+  # §6.3 / §5.3.1 rules are enforced — mirroring H2HolderCodec's clause.
+  # Without this clause an upstream PRIORITY (legal at any time) raised a
+  # FunctionClauseError inside handle_info/2 and killed this holder, taking
+  # every multiplexed stream of every tenant on the connection with it.
+  defp handle_frame({:priority, _sid, _stream_dep}, state), do: state
+
+  # §6.3: a PRIORITY frame whose length is not 5 octets is a STREAM error of
+  # type FRAME_SIZE_ERROR — reset that one stream, leave the connection (and
+  # the other tenants' streams on it) alone.
+  defp handle_frame({:priority_error, sid, :frame_size}, state) do
+    Logger.warning(
+      "[H2ConnectionHolder] upstream PRIORITY frame with a bad length sid=#{sid} — RST_STREAM(FRAME_SIZE_ERROR)"
+    )
+
+    send_frame(state, encode_rst_stream(sid, frame_size_error_code()))
+    state = dispatch_to_caller(state, sid, {:rst_stream, frame_size_error_code()})
+    release_stream(state, sid, {:priority_frame_size, sid})
+  end
+
+  # A shared, multi-tenant upstream connection must not die because the router
+  # grew a frame shape this module has not been taught yet. Log loudly and
+  # ignore: an unknown frame is recoverable, a dead holder is not.
+  defp handle_frame(frame, state) do
+    Logger.warning(
+      "[H2ConnectionHolder] unhandled upstream frame #{inspect(elem(frame, 0))} — ignoring"
+    )
+
+    state
+  end
+
   defp apply_peer_settings(settings, state) do
     # Apply settings to our flow-control bookkeeping and HPACK tables.
     flow = H2FlowControl.apply_settings(state.flow, settings)
@@ -2413,6 +2446,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   defp compression_error_code, do: 0x9
 
   defp flow_control_error_code, do: 0x3
+
+  # RFC 9113 §6.3: PRIORITY with a length other than 5 octets.
+  defp frame_size_error_code, do: 0x6
 
   ## ── socket helpers ──────────────────────────────────────────────────────
 

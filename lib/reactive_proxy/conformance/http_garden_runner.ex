@@ -86,6 +86,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   alias ReactiveProxy.Conformance.HttpGardenCorpus
   alias ReactiveProxy.Conformance.HttpGardenReport
   alias ReactiveProxy.Conformance.LoopbackRelay
+  alias ReactiveProxy.Conformance.Waivers
 
   require Logger
 
@@ -338,6 +339,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
         case HttpGardenReport.parse(document) do
           {:ok, parsed_cases} ->
             {case_results, extra_observations} = annotate(opts, parsed_cases, reports_dir, log)
+            case_results = waive(case_results, suite, log)
             summary = HttpGardenReport.summary(case_results)
 
             {:ok,
@@ -387,6 +389,32 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   # The forward suite reads the newest reverse report and tags every case
   # that behaves differently at the two doors — the single most useful
   # output of having two suites, and the reason they share a corpus.
+  # The waiver register (`ReactiveProxy.Conformance.Waivers`) is the single
+  # source of truth for every suite, but this runner never consulted it — so a
+  # garden waiver would have been a silent no-op, which is worse than not
+  # supporting waivers at all. Applied AFTER annotation so a waived case is not
+  # counted as a difference from the reference proxies either, matching
+  # H2specRunner. There are no garden waivers today: N1 and N6 are deliberate
+  # reds and stay red (see the Waivers moduledoc).
+  defp waive(cases, suite, log) do
+    waivers = Waivers.for_suite(suite)
+
+    if waivers == %{} do
+      cases
+    else
+      Enum.map(cases, fn c ->
+        case Map.fetch(waivers, c.id) do
+          {:ok, reason} when c.status != :skip ->
+            log.("[#{suite}] #{c.id} waived: #{reason}")
+            %{c | status: :skip, detail: reason}
+
+          _ ->
+            c
+        end
+      end)
+    end
+  end
+
   defp annotate(opts, cases, reports_dir, log) do
     case Keyword.fetch!(opts, :listener) do
       :reverse ->

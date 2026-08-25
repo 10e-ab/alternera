@@ -1710,16 +1710,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     end)
   end
 
-  test "F23: a zero-increment WINDOW_UPDATE on an UNTRACKED stream is still PROTOCOL_ERROR" do
-    # §6.9 says "in every state"; the untracked-stream ignore used to swallow
-    # it, which is what made h2spec's result a race.
+  test "F23: a zero-increment WINDOW_UPDATE on an IDLE stream is a CONNECTION error" do
+    # §6.9's stream error does not get to run before §5.1 does. This stream was
+    # never opened, and on an idle stream §5.1 mandates a connection
+    # PROTOCOL_ERROR — RST_STREAM would itself be a violation the peer must
+    # treat as a connection error, and it is the opposite of what the forward
+    # door's pre-HEADERS peek answers for the same bytes
+    # (`Http2Handler.goaway_error_code(:window_update_zero_increment)` = 0x1).
+    #
+    # This asserted RST_STREAM until 2026-08-24. h2spec `6.9/2` is unaffected:
+    # it sends the zero increment on an OPENED stream, which is the test above.
     tenant_id = "f23-wu0-#{System.unique_integer([:positive])}"
     {test_sock, ps} = start_codec(:http, tenant_id)
 
     :ok = :gen_tcp.send(test_sock, encode_frame(0x8, 0x0, 1, <<0::1, 0::31>>))
     {frame, _ps} = recv_content_frame(test_sock, ps)
 
-    assert {:rst_stream, 1, 1} = frame, "got: #{inspect(frame)}"
+    assert {:goaway, _last, 1, _debug} = frame, "got: #{inspect(frame)}"
     :gen_tcp.close(test_sock)
   end
 

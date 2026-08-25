@@ -70,6 +70,15 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
   # certificates get this — an already-persisted one keeps its own validity
   # until it is rotated.
   @default_validity_days 365
+
+  # How long before expiry a self-provisioned endpoint certificate is renewed.
+  # Nothing else renews it: the validity above is a year, `activate/1` is only
+  # reached from provisioning, and the expiry checker and the boot log merely
+  # WARN — and the boot warning tells the operator to rotate
+  # SECURE_INGRESS_CERTFILE/KEYFILE, which is not how this certificate is
+  # supplied. Without a renewal window every installation would serve an
+  # expired endpoint certificate one year in.
+  @renewal_window_days 30
   @default_key_size 2048
   @organization "ReactiveProxy"
   @cert_filename "endpoint.pem"
@@ -82,6 +91,13 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
   ## ── Provisioning ──────────────────────────────────────────────────────
 
   @doc """
+  How many days before expiry a self-provisioned endpoint certificate is
+  renewed. Exposed so operator-facing messages quote the real number.
+  """
+  @spec renewal_window_days() :: pos_integer()
+  def renewal_window_days, do: @renewal_window_days
+
+  @doc """
   Ensures an active endpoint certificate exists, generating and activating
   one if not. Returns `{:ok, cert}`, `{:ok, :already_active}`, or
   `{:error, reason}` (logged). Safe to call repeatedly (idempotent) and
@@ -90,7 +106,7 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
   @spec ensure_provisioned(keyword()) ::
           {:ok, struct()} | {:ok, :already_active} | {:error, term()}
   def ensure_provisioned(opts \\ []) do
-    if has_active_certificate?() do
+    if active_certificate_current?() do
       {:ok, :already_active}
     else
       with {:ok, cert} <- generate_and_persist(opts),
@@ -430,10 +446,27 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
   defp not_found?(%Ash.Error.Invalid{errors: errors}), do: Enum.any?(errors, &not_found?/1)
   defp not_found?(_), do: false
 
-  defp has_active_certificate? do
+  # True when an active certificate exists AND is not about to lapse. A
+  # certificate inside `@renewal_window_days` (or already expired) reads as
+  # "not current", so `ensure_provisioned/1` mints and activates a replacement
+  # — `activate/1` deactivates the old row and rewrites the materialized files,
+  # which the listener's per-connection inode/size/mtime check picks up without
+  # a restart.
+  defp active_certificate_current? do
     case get_active() do
-      {:ok, %EndpointCertificate{}} ->
-        true
+      {:ok, %EndpointCertificate{} = cert} ->
+        days_left = DateTime.diff(cert.valid_until, DateTime.utc_now(), :day)
+
+        if days_left <= @renewal_window_days do
+          Logger.info(
+            "[EndpointCertificateProvisioner] active endpoint certificate #{cert.id} expires in " <>
+              "#{days_left} day(s) (#{cert.valid_until}) — renewing"
+          )
+
+          false
+        else
+          true
+        end
 
       :no_active_certificate ->
         false

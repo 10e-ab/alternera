@@ -33,6 +33,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
   alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
   alias ReactiveProxy.Proxy.TlsInfoExtractor
   alias ReactiveProxy.SSL.CertificateVerifier
@@ -1332,7 +1333,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     |> String.split("\r\n", trim: true)
     |> Enum.flat_map(fn line ->
       case String.split(line, ":", parts: 2) do
-        [k, v] -> [{String.downcase(String.trim(k)), String.trim(v)}]
+        # OWS only, not `String.trim/1`'s Unicode set — a response
+        # `Content-Length: 5\u00A0` would otherwise frame as 5 bytes here
+        # while the client receives the raw field and reads it differently.
+        [k, v] -> [{String.downcase(H1Grammar.trim_ows(k)), H1Grammar.trim_ows(v)}]
         _ -> []
       end
     end)

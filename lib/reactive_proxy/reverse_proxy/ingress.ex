@@ -46,11 +46,14 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
   alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.Streaming.Forwarder
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
+  alias ReactiveProxy.Proxy.Streaming.Http1Head
   alias ReactiveProxy.Proxy.Streaming.Http1RequestParser
   alias ReactiveProxy.Proxy.Streaming.PathSelector
   alias ReactiveProxy.ReverseProxy.SiteCache
 
-  @max_head_bytes 64 * 1024
+  # One source for the cap, shared with the forward door — see
+  # `Http1Head.max_head_bytes/0`.
+  @max_head_bytes Http1Head.max_head_bytes()
   @head_timeout_ms 15_000
   # Overall wall-clock budget for receiving the complete request head / H2
   # preface, across the whole recursive read loop. The per-recv timeout alone
@@ -283,12 +286,10 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
   # only method it is defined for is OPTIONS. `GET *` is a target we route on
   # and the next hop reads as a path — refuse it rather than pass the
   # disagreement along.
-  defp asterisk_form_misuse?(%{path: "*", method: method}), do: not options_method?(method)
-  defp asterisk_form_misuse?(_), do: false
+  defp asterisk_form_misuse?(%{path: path, method: method}),
+    do: Http1Head.asterisk_form_misuse?(method, path)
 
-  defp options_method?(:OPTIONS), do: true
-  defp options_method?("OPTIONS"), do: true
-  defp options_method?(_), do: false
+  defp asterisk_form_misuse?(_), do: false
 
   # RFC 9112 §3.1: the request-target is US-ASCII. Anything outside visible
   # ASCII — a raw UTF-8 byte, a control character, a space — makes the target
@@ -551,14 +552,23 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
         buffer = buffer <> data
 
         case Http1RequestParser.feed(parser, data) do
-          {:complete, parsed, _rest} ->
+          {:complete, parsed, rest} ->
             # F12. The cap below used to be checked ONLY on the `:incomplete`
             # branch, so it measured a head that was still arriving and never
             # one that had arrived — a head that completed inside a single
             # `recv` skipped it entirely. Same defect on the forward door,
             # same fix: measure the assembled head.
-            if byte_size(buffer) > @max_head_bytes do
-              {:error, head_too_large_reason(buffer)}
+            #
+            # Measure the HEAD, not the buffer. `buffer` also holds whatever
+            # body bytes arrived in the same recv, and counting those answered
+            # `431 Request Header Fields Too Large` to ordinary uploads whose
+            # header fields were a few hundred bytes. `rest` is exactly the
+            # post-head remainder, so the head is the buffer minus it — the
+            # forward door measures the same way (`pos + 4`).
+            head_size = byte_size(buffer) - byte_size(rest)
+
+            if head_size > @max_head_bytes do
+              {:error, head_too_large_reason(binary_part(buffer, 0, head_size))}
             else
               {:ok, parsed, buffer}
             end
@@ -584,10 +594,9 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
   # anywhere in the buffer — there are no header fields yet and the
   # method/target is simply malformed, which RFC 9112 §3 answers with `400`.
   defp head_too_large_reason(buffer) do
-    if String.contains?(buffer, "\r\n") do
-      :head_too_large
-    else
-      {:malformed, :request_line_too_large}
+    case Http1Head.head_too_large_kind(buffer) do
+      :header_fields -> :head_too_large
+      :request_line -> {:malformed, :request_line_too_large}
     end
   end
 

@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   """
 
   alias ReactiveProxy.Proxy.HeaderUtils
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
 
   defstruct state: :awaiting_request_line,
             buffer: <<>>,
@@ -228,11 +229,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   defp parse_content_length(nil), do: nil
 
   defp parse_content_length(value) do
-    case Integer.parse(String.trim(value)) do
-      {n, ""} when n >= 0 -> n
-      _ -> nil
+    # RFC 9112 §6.2: `Content-Length = 1*DIGIT`, surrounded only by OWS.
+    # `String.trim/1` would strip Unicode whitespace and `Integer.parse/1`
+    # accepts a leading sign, so `5\u00A0` and `+5` both used to read as a
+    # clean length here while the raw field went on unchanged — a framing
+    # disagreement between us and the next hop. Digits and nothing else.
+    case H1Grammar.trim_ows(value) do
+      "" -> nil
+      trimmed -> if digits_only?(trimmed), do: String.to_integer(trimmed), else: nil
     end
   end
+
+  defp digits_only?(<<>>), do: true
+  defp digits_only?(<<c, rest::binary>>) when c in ?0..?9, do: digits_only?(rest)
+  defp digits_only?(_), do: false
 
   defp parse_transfer_encoding(nil), do: :identity
 

@@ -1906,9 +1906,21 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       days_left = DateTime.diff(valid_until, DateTime.utc_now(), :day)
 
       if days_left <= @expiry_warning_days do
+        # The remedy depends on where the certificate came from. Telling the
+        # operator to rotate SECURE_INGRESS_CERTFILE/KEYFILE is wrong for the
+        # in-app generated one — those variables are unset in that case, which
+        # is precisely how it came to be generated.
+        remedy =
+          if configured_cert_paths(),
+            do: "rotate SECURE_INGRESS_CERTFILE/KEYFILE",
+            else:
+              "the in-app certificate renews itself within " <>
+                "#{EndpointCertificateProvisioner.renewal_window_days()} day(s) of expiry " <>
+                "(CertificateExpiryChecker); no action needed unless this warning persists"
+
         Logger.warning(
           "[SecureIngress] endpoint certificate expires in #{days_left} day(s) " <>
-            "(#{valid_until}) — rotate SECURE_INGRESS_CERTFILE/KEYFILE"
+            "(#{valid_until}) — #{remedy}"
         )
       end
 

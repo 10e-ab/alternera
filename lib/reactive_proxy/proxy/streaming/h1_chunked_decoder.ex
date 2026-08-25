@@ -16,11 +16,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
   #     no chunked transfer encoding.
 
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
+  alias ReactiveProxy.Proxy.Streaming.Http1Head
 
   defstruct phase: :size_line,
             size_buf: <<>>,
             remaining: 0,
             trailer_buf: <<>>,
+            # How much of `trailer_buf` has already been validated, in bytes.
+            # Always a line boundary, so each feed re-scans only the bytes it
+            # actually added instead of the whole section from offset 0 (the
+            # section can reach @max_trailer_bytes, and rescanning it per feed
+            # is quadratic in the number of feeds).
+            trailer_scan_pos: 0,
             crlf_seen: 0,
             unwrap?: false
 
@@ -140,10 +147,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
 
   defp do_feed(%__MODULE__{phase: :trailers} = d, bytes, consumed) do
     full = d.trailer_buf <> bytes
+    scanned = d.trailer_scan_pos
+    tail = binary_part(full, scanned, byte_size(full) - scanned)
 
-    case scan_trailer_section(full) do
-      :error -> {:error, :malformed_trailer}
-      :ok -> trailers_after_scan(d, bytes, consumed, full)
+    case scan_trailer_section(tail) do
+      :error ->
+        {:error, :malformed_trailer}
+
+      {:ok, advanced} ->
+        d = %{d | trailer_scan_pos: scanned + advanced}
+        trailers_after_scan(d, bytes, consumed, full)
     end
   end
 
@@ -154,11 +167,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
         finish_trailers(d, bytes, consumed, full, 2, [])
 
       # Need more bytes to decide / find \r\n\r\n.
-      :binary.match(full, "\r\n\r\n") == :nomatch ->
+      terminator_pos(d, full) == :nomatch ->
         need_more_trailers(d, bytes, consumed, full)
 
       true ->
-        {pos, 4} = :binary.match(full, "\r\n\r\n")
+        {pos, 4} = terminator_pos(d, full)
         # `pos` indexes the start of \r\n\r\n. Header lines occupy [0, pos+2)
         # so the trailing `\r\n` of the last header is included; the empty
         # `\r\n` at the end is the section terminator.
@@ -166,6 +179,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
         trailers = parse_trailer_lines(trailer_section)
         finish_trailers(d, bytes, consumed, full, pos + 4, trailers)
     end
+  end
+
+  # The section terminator, searched from just behind the validated boundary
+  # rather than from offset 0. `trailer_scan_pos` sits at the start of the
+  # empty line when the section is complete, so the `\r\n\r\n` begins at most
+  # three bytes earlier; anything before that was already searched on an
+  # earlier feed.
+  defp terminator_pos(d, full) do
+    from = max(0, d.trailer_scan_pos - 3)
+    :binary.match(full, "\r\n\r\n", scope: {from, byte_size(full) - from})
   end
 
   # Emit `{:done, consumed, leftover, trailers}` once the trailer section
@@ -237,7 +260,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
 
     case parse_chunk_size(full_line) do
       {:ok, 0} ->
-        new_d = %{d | phase: :trailers, size_buf: <<>>, trailer_buf: <<>>}
+        new_d = %{d | phase: :trailers, size_buf: <<>>, trailer_buf: <<>>, trailer_scan_pos: 0}
         do_feed(new_d, rest, next_consumed)
 
       {:ok, n} ->
@@ -339,18 +362,63 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
   #
   # Returns `:ok` for "valid so far, possibly incomplete" — a partial line, or
   # a trailing `\r` whose `\n` has not arrived, is not yet an error.
-  defp scan_trailer_section(<<>>), do: :ok
-  defp scan_trailer_section(<<"\r\n", _rest::binary>>), do: :ok
-  defp scan_trailer_section(<<"\r">>), do: :ok
+  # Returns `{:ok, validated}` — how many bytes from the START of `bin` are
+  # fully validated and end on a line boundary — or `:error`. The caller keeps
+  # that offset so the next feed resumes there.
+  defp scan_trailer_section(<<>>), do: {:ok, 0}
+  defp scan_trailer_section(<<"\r\n", _rest::binary>>), do: {:ok, 0}
+  defp scan_trailer_section(<<"\r">>), do: {:ok, 0}
 
   defp scan_trailer_section(<<c, _rest::binary>> = bin) do
     if H1Grammar.tchar?(c), do: scan_trailer_line(bin), else: :error
   end
 
-  defp scan_trailer_line(<<>>), do: :ok
-  defp scan_trailer_line(<<"\r\n", rest::binary>>), do: scan_trailer_section(rest)
-  defp scan_trailer_line(<<"\r">>), do: :ok
-  defp scan_trailer_line(<<"\r", _rest::binary>>), do: :error
-  defp scan_trailer_line(<<"\n", _rest::binary>>), do: :error
-  defp scan_trailer_line(<<_c, rest::binary>>), do: scan_trailer_line(rest)
+  # A COMPLETE trailer field line must also parse as a field line, by the same
+  # grammar `Http1Head.invalid_field_line?/1` applies to the header section:
+  # a colon is required, the name must be a token (so no space before the
+  # colon) and the value may hold no C0 control but HTAB, nor DEL.
+  #
+  # Line-ending shape alone was not enough. `parse_trailer_lines/1` DROPS a
+  # colon-less line and the H1 -> H1 path replays the raw chunked stream —
+  # trailers included — to the other hop, so an accepted-but-unparsed line was
+  # forwarded while recording, rules and mocks never saw it, and a NUL in a
+  # trailer value reached the recorder as a byte it cannot store. That is the
+  # F7 representation gap at the trailer: refuse what we cannot faithfully
+  # represent. (Only the H1 -> H2 bridge was covered, by TrailerTranslator.)
+  defp scan_trailer_line(bin) do
+    case :binary.match(bin, "\r\n") do
+      :nomatch ->
+        # The line has not arrived in full yet, so nothing here is validated:
+        # a trailing lone `\r` may still become the terminator, any other bare
+        # CR or LF never can.
+        if bare_cr_or_lf?(trim_pending_cr(bin)), do: :error, else: {:ok, 0}
+
+      {pos, 2} ->
+        line = binary_part(bin, 0, pos)
+        rest = binary_part(bin, pos + 2, byte_size(bin) - pos - 2)
+
+        if bare_cr_or_lf?(line) or Http1Head.invalid_field_line?(line) do
+          :error
+        else
+          case scan_trailer_section(rest) do
+            :error -> :error
+            {:ok, validated} -> {:ok, pos + 2 + validated}
+          end
+        end
+    end
+  end
+
+  defp trim_pending_cr(bin) do
+    size = byte_size(bin)
+
+    if size > 0 and :binary.at(bin, size - 1) == ?\r do
+      binary_part(bin, 0, size - 1)
+    else
+      bin
+    end
+  end
+
+  defp bare_cr_or_lf?(bin) do
+    :binary.match(bin, ["\r", "\n"]) != :nomatch
+  end
 end

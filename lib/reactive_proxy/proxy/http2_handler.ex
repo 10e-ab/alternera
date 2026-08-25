@@ -473,9 +473,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # listener while the forward door said 0x0D (candidate #21).
   #
   # `:header_block_too_large` maps to PROTOCOL_ERROR rather than
-  # ENHANCE_YOUR_CALM deliberately: `H2HolderCodec.feed_inbound/2` funnels
-  # EVERY router error through one GOAWAY(@h2_protocol_error), so that is what
-  # the reverse door already answers, and lockstep is the point of this map.
+  # ENHANCE_YOUR_CALM deliberately: that is what `H2HolderCodec.feed_inbound/2`
+  # answers for it, and lockstep is the point of this map. (`feed_inbound/2`
+  # used to answer PROTOCOL_ERROR for EVERY router error, including
+  # `:frame_size_error`; it now splits that one out to 0x06 to match the line
+  # below, per RFC 9113 §4.2.)
   defp goaway_error_code({:frame_parse, :frame_size_error}), do: 0x06
   defp goaway_error_code({:frame_parse, _reason}), do: 0x01
   defp goaway_error_code({:hpack_decode, _reason}), do: 0x09

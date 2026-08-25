@@ -62,4 +62,53 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1HeadTest do
       refute Http1Head.http_versioned_request_line?("GET")
     end
   end
+
+  describe "field-value trimming is OWS, not Unicode" do
+    test "a non-breaking space is NOT stripped from a field value" do
+      # `String.trim/1` strips U+00A0. That made `Content-Length: 5\u00A0`
+      # frame as the clean number 5 here while the raw bytes went to the next
+      # hop untouched — the two then disagree about where the body ends on a
+      # pooled keep-alive connection, which is request smuggling.
+      assert Http1Head.parse_headers("Content-Length: 5\xC2\xA0") ==
+               [{"content-length", "5\xC2\xA0"}]
+    end
+
+    test "SP and HTAB around a value are still stripped" do
+      assert Http1Head.parse_headers("Host: \t x.example \t") == [{"host", "x.example"}]
+    end
+  end
+
+  describe "head_too_large_kind/1" do
+    test "a request line that ended inside the cap means the FIELDS grew" do
+      assert Http1Head.head_too_large_kind("GET / HTTP/1.1\r\nA: b\r\n") == :header_fields
+    end
+
+    test "no line ending at all is an over-long request line" do
+      assert Http1Head.head_too_large_kind(String.duplicate("a", 100)) == :request_line
+    end
+
+    test "a request line longer than the cap is an over-long request line" do
+      # Both doors used to classify this differently: one looked for a CRLF
+      # anywhere (431), the other required it inside the cap (400).
+      oversized = String.duplicate("a", Http1Head.max_head_bytes() + 10) <> "\r\n"
+      assert Http1Head.head_too_large_kind(oversized) == :request_line
+    end
+  end
+
+  describe "asterisk_form_misuse?/2" do
+    test "asterisk-form is only defined for OPTIONS" do
+      refute Http1Head.asterisk_form_misuse?("OPTIONS", "*")
+      # `:erlang.decode_packet` hands the reverse door an atom for methods it
+      # knows — both doors share this predicate precisely so that difference
+      # cannot become a behaviour difference.
+      refute Http1Head.asterisk_form_misuse?(:OPTIONS, "*")
+      assert Http1Head.asterisk_form_misuse?("GET", "*")
+      assert Http1Head.asterisk_form_misuse?(:GET, "*")
+    end
+
+    test "an ordinary target is never asterisk-form misuse" do
+      refute Http1Head.asterisk_form_misuse?("GET", "/x")
+      refute Http1Head.asterisk_form_misuse?(:GET, "/x")
+    end
+  end
 end
