@@ -1010,7 +1010,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       response_text_body: exchange.response_text_body,
       response_binary_body: exchange.response_binary_body,
       response_body_file_path: exchange.response_body_file_path,
-      response_content_type: exchange.response_content_type,
+      response_content_type: Test.cap_metadata(exchange.response_content_type),
       response_body_size: exchange.response_body_size,
       response_storage_type: exchange.response_storage_type,
       response_is_truncated: exchange.response_is_truncated,
@@ -1169,7 +1169,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       request_text_body: exchange.request_text_body,
       request_binary_body: exchange.request_binary_body,
       request_body_file_path: exchange.request_body_file_path,
-      request_content_type: exchange.request_content_type,
+      request_content_type: Test.cap_metadata(exchange.request_content_type),
       request_body_size: exchange.request_body_size,
       request_storage_type: exchange.request_storage_type,
       request_is_truncated: exchange.request_is_truncated,
@@ -1178,7 +1178,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       response_text_body: exchange.response_text_body,
       response_binary_body: exchange.response_binary_body,
       response_body_file_path: exchange.response_body_file_path,
-      response_content_type: exchange.response_content_type,
+      response_content_type: Test.cap_metadata(exchange.response_content_type),
       response_body_size: exchange.response_body_size,
       response_storage_type: exchange.response_storage_type,
       response_is_truncated: exchange.response_is_truncated,
@@ -1186,7 +1186,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       response_delay_ms: resolve_response_delay_ms(delay, exchange),
       assertions: assertions,
       client_ip: exchange.client_ip,
-      user_agent: exchange.user_agent,
+      user_agent: Test.cap_metadata(exchange.user_agent),
       created_from_request_id: exchange.id
     }
 

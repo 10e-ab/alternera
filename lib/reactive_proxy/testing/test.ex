@@ -445,7 +445,7 @@ defmodule ReactiveProxy.Testing.Test do
                 )
                 |> Ash.Changeset.change_attribute(
                   :request_content_type,
-                  exchange.request_content_type
+                  cap_metadata(exchange.request_content_type)
                 )
                 |> Ash.Changeset.change_attribute(:request_body_size, exchange.request_body_size)
                 |> Ash.Changeset.change_attribute(
@@ -472,7 +472,7 @@ defmodule ReactiveProxy.Testing.Test do
                 )
                 |> Ash.Changeset.change_attribute(
                   :response_content_type,
-                  exchange.response_content_type
+                  cap_metadata(exchange.response_content_type)
                 )
                 |> Ash.Changeset.change_attribute(
                   :response_body_size,
@@ -489,7 +489,7 @@ defmodule ReactiveProxy.Testing.Test do
                 |> Ash.Changeset.change_attribute(:response_time_us, exchange.response_time_us)
                 |> Ash.Changeset.change_attribute(:response_delay_ms, 0)
                 |> Ash.Changeset.change_attribute(:client_ip, exchange.client_ip)
-                |> Ash.Changeset.change_attribute(:user_agent, exchange.user_agent)
+                |> Ash.Changeset.change_attribute(:user_agent, cap_metadata(exchange.user_agent))
                 |> Ash.Changeset.change_attribute(:created_from_request_id, exchange.id)
                 |> Ash.Changeset.change_attribute(
                   :source_exchange_snapshot,
@@ -660,6 +660,22 @@ defmodule ReactiveProxy.Testing.Test do
     "proxy-authenticate",
     "proxy-authorization"
   ]
+
+  @doc false
+  # `tests.user_agent`, `request_content_type` and `response_content_type` are
+  # varchar(255) (the 2025-09-21 create-table migration used `add :_, :string`;
+  # the resource snapshot says `text`, so codegen never notices the drift), while
+  # the values are copied verbatim from an exchange, where the same columns are
+  # `text`. Anything longer failed the whole insert with 22001 and the test was
+  # silently never created.
+  #
+  # The meaning of all three is in the PREFIX — a user-agent product token, or
+  # `application/json;odata.metadata=minimal` — so a tail cut is the right shape
+  # here. `name` is NOT capped: it is the mock's identity and its column is text.
+  @varchar_limit 255
+
+  def cap_metadata(value) when is_binary(value), do: String.slice(value, 0, @varchar_limit)
+  def cap_metadata(value), do: value
 
   defp filter_illegal_headers(headers) when is_map(headers) do
     headers
