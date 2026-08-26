@@ -934,5 +934,15 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       define_attribute? false
       attribute_type :uuid
     end
+
+    # Reverse side of `test_executions.http_exchange_id`. Mocks stamp
+    # `test_execution_id` on the exchange row up front, but spy executions are
+    # created AFTER the exchange is inserted and only point back via
+    # `http_exchange_id` — so anything that must see both kinds of execution
+    # (advanced search's Test Result filter) has to go through this side.
+    has_many :test_executions, ReactiveProxy.Testing.TestExecution do
+      destination_attribute :http_exchange_id
+      description "All test executions (mock or spy) recorded against this exchange"
+    end
   end
 end

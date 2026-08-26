@@ -550,28 +550,24 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   defp apply_test_result_field(query, _operator, _value, _negate), do: query
 
+  # Filter through `test_executions` (keyed by `test_executions.http_exchange_id`)
+  # rather than the exchange's own `test_execution_id`: mocks set the latter, but
+  # spy executions are recorded after the exchange row and never back-fill it,
+  # so filtering on `test_execution` silently excluded every spy result.
   defp apply_test_result_eq(query, result_atom, false) do
-    query
-    |> Ash.Query.load(:test_execution)
-    |> filter(test_execution.execution_result == ^result_atom)
+    filter(query, exists(test_executions, execution_result == ^result_atom))
   end
 
   defp apply_test_result_eq(query, result_atom, true) do
-    query
-    |> Ash.Query.load(:test_execution)
-    |> filter(test_execution.execution_result != ^result_atom)
+    filter(query, exists(test_executions, execution_result != ^result_atom))
   end
 
   defp apply_test_result_list(query, result_atoms, false) do
-    query
-    |> Ash.Query.load(:test_execution)
-    |> filter(test_execution.execution_result in ^result_atoms)
+    filter(query, exists(test_executions, execution_result in ^result_atoms))
   end
 
   defp apply_test_result_list(query, result_atoms, true) do
-    query
-    |> Ash.Query.load(:test_execution)
-    |> filter(test_execution.execution_result not in ^result_atoms)
+    filter(query, exists(test_executions, execution_result not in ^result_atoms))
   end
 
   defp log_unknown_test_result(query, value) do
