@@ -84,6 +84,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Every filter the search form knows about, with its empty/default value. This is the
   # single source of truth for both initial mount and "Clear" — adding a new filter field
   # here is what makes the Clear button reset it.
+  @time_range_keys ~w[time_range date_from date_to]
+
   @default_filters %{
     "id" => "",
     "methods" => [],
@@ -256,7 +258,17 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_params(params, _uri, socket) do
     # Deep links from exchange details use `?exchange_id=`; the filter itself
     # is keyed "id". Normalize so those links populate the field + auto-search.
+    derived_range? = deep_link_without_time_range?(params)
     params = normalize_exchange_id_param(params, socket.assigns.timezone)
+
+    # Remember a range derived from the deep link so Clear resets it along
+    # with the id filter (a user-chosen range is still preserved by Clear).
+    socket =
+      if derived_range? do
+        assign(socket, :deep_link_time_range, Map.take(params, @time_range_keys))
+      else
+        socket
+      end
 
     # Check for tenant change from URL param (per-tab tenant support)
     socket = maybe_handle_tenant_change(socket, params)
@@ -536,15 +548,23 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("clear_filters", _params, socket) do
-    # Preserve current time range settings when clearing filters
+    # Preserve current time range settings when clearing filters — unless the
+    # range is still the one derived from an `?exchange_id=` deep link, which
+    # only makes sense together with the id filter being cleared.
     current_filters = socket.assigns.filters
+    current_range = Map.take(current_filters, @time_range_keys)
+    derived_range = socket.assigns[:deep_link_time_range]
 
     initial_filters =
-      Map.merge(@default_filters, %{
-        "time_range" => current_filters["time_range"] || "5",
-        "date_from" => current_filters["date_from"] || "",
-        "date_to" => current_filters["date_to"] || ""
-      })
+      if derived_range && current_range == derived_range do
+        @default_filters
+      else
+        Map.merge(@default_filters, %{
+          "time_range" => current_filters["time_range"] || "5",
+          "date_from" => current_filters["date_from"] || "",
+          "date_to" => current_filters["date_to"] || ""
+        })
+      end
 
     # Preserve non-search params like tab when clearing filters
     # Ensure search_tab uses current search_mode (not potentially stale url_params)
@@ -563,6 +583,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     socket =
       socket
+      |> assign(:deep_link_time_range, nil)
       |> assign(:url_params, new_url_params)
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
@@ -4150,9 +4171,25 @@ defmodule ReactiveProxyWeb.SearchLive do
   # a string. Treated as a filter for both purposes below.
   @deep_link_keys ["advanced_query", "methods" | @filter_keys]
 
+  defp deep_link_without_time_range?(%{"exchange_id" => exchange_id} = params)
+       when is_binary(exchange_id) and exchange_id != "" do
+    params["time_range"] in [nil, ""]
+  end
+
+  defp deep_link_without_time_range?(_params), do: false
+
   defp normalize_exchange_id_param(%{"exchange_id" => exchange_id} = params, timezone)
        when is_binary(exchange_id) and exchange_id != "" do
-    params = Map.put_new(params, "id", exchange_id)
+    # Consume the alias: once folded into `id` it must not survive in
+    # url_params, or every later URL rewrite (Clear, emptying the field) would
+    # carry it along and this clause would silently re-apply the filter.
+    params =
+      params
+      |> Map.delete("exchange_id")
+      |> Map.update("id", exchange_id, fn
+        "" -> exchange_id
+        id -> id
+      end)
 
     # Deep links carry no time filter, and the session's relative time range
     # (e.g. "Last 1 hour") would hide older exchanges. Exchange ids are UUIDv7,

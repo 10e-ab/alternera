@@ -67,6 +67,57 @@ defmodule ReactiveProxyWeb.SearchExchangeDeepLinkTest do
     assert input_value(view, "filters[date_from]") == nil
   end
 
+  test "Clear drops the exchange_id alias so the filter cannot resurrect", %{
+    conn: conn,
+    user: user
+  } do
+    exchange_id = uuid_v7_for(~U[2026-08-08 10:52:07Z])
+
+    conn = log_in_user(conn, user)
+    {:ok, view, _html} = live(conn, "/search?exchange_id=#{exchange_id}")
+    assert input_value(view, "filters[id]") == exchange_id
+
+    render_click(view, "clear_filters")
+    path = assert_patch(view)
+
+    refute path =~ "exchange_id="
+    refute path =~ exchange_id
+    assert input_value(view, "filters[id]") in [nil, ""]
+    # The ±1h window only made sense together with the id — it goes too.
+    assert selected_time_range(view) == "60"
+    assert input_value(view, "filters[date_from]") == nil
+
+    # A later URL rewrite (e.g. toggling the timeline) must not bring it back.
+    render_click(view, "toggle_timeline")
+    path = assert_patch(view)
+    refute path =~ exchange_id
+    assert input_value(view, "filters[id]") in [nil, ""]
+  end
+
+  test "Clear preserves a time range the user chose after the deep link", %{
+    conn: conn,
+    user: user
+  } do
+    exchange_id = uuid_v7_for(~U[2026-08-08 10:52:07Z])
+
+    conn = log_in_user(conn, user)
+    {:ok, view, _html} = live(conn, "/search?exchange_id=#{exchange_id}&time_range=1440")
+
+    render_click(view, "clear_filters")
+    assert_patch(view)
+    assert selected_time_range(view) == "1440"
+  end
+
+  test "a blank id param does not swallow the exchange_id alias", %{conn: conn, user: user} do
+    exchange_id = uuid_v7_for(~U[2026-08-08 10:52:07Z])
+
+    conn = log_in_user(conn, user)
+    {:ok, view, _html} = live(conn, "/search?exchange_id=#{exchange_id}&id=")
+
+    assert input_value(view, "filters[id]") == exchange_id
+    assert selected_time_range(view) == "custom"
+  end
+
   describe "deep links execute the search, not just populate the filters" do
     # The filters rendering correctly is not the same as the search running.
     # `should_reload` compares the incoming filters with the ones mount/3
