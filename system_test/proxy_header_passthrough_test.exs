@@ -570,7 +570,7 @@ defmodule ReactiveProxy.SystemTest.ProxyHeaderPassthroughTest do
       assert response.status == 200
       assert find_header(response.headers, "reactive-proxy-test-executed") == "true"
       assert find_header(response.headers, "reactive-proxy-test-seq") == "7"
-      assert find_header(response.headers, "reactive-proxy-test-definition-id") == mock.id
+      assert find_header(response.headers, "reactive-proxy-test-id") == mock.id
 
       delete_test(tenant.id, mock.id, api_key)
     end
@@ -609,7 +609,7 @@ defmodule ReactiveProxy.SystemTest.ProxyHeaderPassthroughTest do
       assert response.status == 200
       assert find_header(response.headers, "reactive-proxy-test-executed") == "true"
       assert find_header(response.headers, "reactive-proxy-test-seq") == "3"
-      assert find_header(response.headers, "reactive-proxy-test-definition-id") == spy.id
+      assert find_header(response.headers, "reactive-proxy-test-id") == spy.id
       assert find_header(response.headers, "reactive-proxy-test-result") != nil
 
       delete_test(tenant.id, spy.id, api_key)
@@ -642,7 +642,7 @@ defmodule ReactiveProxy.SystemTest.ProxyHeaderPassthroughTest do
       assert response.status == 200
       assert find_header(response.headers, "reactive-proxy-test-executed") == "true"
       assert find_header(response.headers, "reactive-proxy-test-seq") == nil
-      assert find_header(response.headers, "reactive-proxy-test-definition-id") == mock.id
+      assert find_header(response.headers, "reactive-proxy-test-id") == mock.id
 
       delete_test(tenant.id, mock.id, api_key)
     end

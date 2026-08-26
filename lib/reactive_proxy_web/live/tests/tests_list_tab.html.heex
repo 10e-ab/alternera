@@ -1743,7 +1743,7 @@
                     <span class="select-none text-gray-500">+ </span>{path}
                   </span>
                   <span class="shrink-0 text-xs text-gray-600 dark:text-gray-400">
-                    in {count} of {sampled} responses
+                    in {count} of {drift_observed(summary, path, sampled)}
                   </span>
                   <button
                     type="button"
@@ -1765,7 +1765,7 @@
                     <span class="select-none text-gray-500">- </span>{path}
                   </span>
                   <span class="shrink-0 text-xs text-gray-600 dark:text-gray-400">
-                    missing in {count} of {sampled} responses
+                    missing in {count} of {drift_observed(summary, path, sampled)}
                   </span>
                   <button
                     type="button"

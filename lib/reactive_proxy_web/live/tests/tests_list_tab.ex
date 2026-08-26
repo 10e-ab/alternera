@@ -2028,15 +2028,21 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             update_test_update_available_flag(test_id, current_user, tenant_id)
             send(self(), {:tests_list_tab_notify, :success, "Update dismissed"})
 
-            # Stay on the dismissed candidate so its banner is visible — the
-            # queue only moves when the user presses Next or Previous. The
-            # candidate does give up its queue slot, so the remaining count
-            # drops right away.
-            {:noreply,
-             socket
-             |> drop_from_updates_scope(test_id)
-             |> prune_from_queue(candidate_id)
-             |> assign(:diff_candidate, dismissed_candidate)}
+            # Dismiss is a "not this one" verdict, so in a queued review it
+            # moves straight on to the next pending item (and to the end
+            # panel when nothing is left). Outside a queued review the modal
+            # stays on the dismissed state, banner visible.
+            socket =
+              socket
+              |> drop_from_updates_scope(test_id)
+              |> prune_from_queue(candidate_id)
+              |> assign(:diff_candidate, dismissed_candidate)
+
+            if socket.assigns.review_started_count > 1 do
+              {:noreply, advance_after_dismiss(socket)}
+            else
+              {:noreply, socket}
+            end
 
           {:error, error} ->
             Logger.error("Failed to dismiss update: #{inspect(error)}")
@@ -5172,6 +5178,27 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # The dismiss is committed by the time this runs, so a failure while
+  # opening the NEXT candidate must not fall through to the handler's rescue
+  # — that returns the pre-dismiss socket and leaves the modal showing a
+  # pending candidate the DB no longer has. Keep the pruned socket instead.
+  defp advance_after_dismiss(socket) do
+    advance_review(socket)
+  rescue
+    e ->
+      Logger.error(
+        "Failed to open the next review candidate after a dismiss: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      send(
+        self(),
+        {:tests_list_tab_notify, :error, "Update dismissed, but the next one could not be opened"}
+      )
+
+      socket
+  end
+
   defp rewind_review(socket) do
     current = socket.assigns.diff_candidate
     current_test = socket.assigns.diff_test
@@ -6081,6 +6108,21 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   def drift_paths(summary, key) when key in ["paths_added", "paths_removed"] do
     (Map.get(summary || %{}, key) || %{})
     |> Enum.sort_by(fn {_path, count} -> count end, :desc)
+  end
+
+  @doc false
+  # "n of N": N is the number of sampled responses that actually carried the
+  # path's parent container (an empty collection says nothing about its
+  # elements). Findings stored before `paths_observed` existed fall back to
+  # the whole window.
+  def drift_observed(summary, path, sampled) do
+    case get_in(summary || %{}, ["paths_observed", path]) do
+      observed when is_integer(observed) and observed != sampled ->
+        "#{observed} responses carrying its parent"
+
+      _ ->
+        "#{sampled} responses"
+    end
   end
 
   @doc false

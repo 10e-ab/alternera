@@ -812,6 +812,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         "window_hours" => settings.window_hours,
         "paths_added" => added,
         "paths_removed" => removed,
+        "paths_observed" => Map.take(drifted.observed, Map.keys(added) ++ Map.keys(removed)),
         "map_guarded" => drifted.map_guarded
       }
 

@@ -66,7 +66,7 @@ defmodule ReactiveProxyWeb.DriftSampleReviewTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp create_finding(tenant, test, exchange) do
+  defp create_finding(tenant, test, exchange, summary_overrides \\ %{}) do
     TestUpdateCandidate
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: tenant.id,
@@ -77,24 +77,26 @@ defmodule ReactiveProxyWeb.DriftSampleReviewTest do
       headers_diff: %{},
       response_diff: nil,
       detected_at: DateTime.utc_now(),
-      diff_summary: %{
-        "comparison" => "body_drift",
-        "representative_reason" => "template_only",
-        "sampled" => 3,
-        "window_hours" => 24,
-        "recorded_paths" => 1,
-        "paths_added" => %{"$.vat_id" => 3},
-        "paths_removed" => %{},
-        "map_guarded" => []
-      }
+      diff_summary:
+        %{
+          "comparison" => "body_drift",
+          "representative_reason" => "template_only",
+          "sampled" => 3,
+          "window_hours" => 24,
+          "recorded_paths" => 1,
+          "paths_added" => %{"$.vat_id" => 3},
+          "paths_removed" => %{},
+          "map_guarded" => []
+        }
+        |> Map.merge(summary_overrides)
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp open_review(conn, tenant) do
+  defp open_review(conn, tenant, summary_overrides \\ %{}) do
     mock = create_mock(tenant)
     exchange = create_exchange(tenant)
-    finding = create_finding(tenant, mock, exchange)
+    finding = create_finding(tenant, mock, exchange, summary_overrides)
 
     {:ok, view, _html} = live(conn, "/tests")
 
@@ -118,6 +120,27 @@ defmodule ReactiveProxyWeb.DriftSampleReviewTest do
     # A real diff of the bodies, not just the path list.
     assert html =~ "vat_id"
     assert html =~ "Update mock from this response"
+  end
+
+  test "path counts are shown against the whole window when every sample carried the parent",
+       %{conn: conn, tenant: tenant} do
+    {_view, html, _mock, _exchange, _finding} = open_review(conn, tenant)
+
+    assert html =~ "in 3 of 3 responses"
+    refute html =~ "carrying its parent"
+  end
+
+  test "path counts name the narrower denominator when some samples carried no parent",
+       %{conn: conn, tenant: tenant} do
+    {_view, html, _mock, _exchange, _finding} =
+      open_review(conn, tenant, %{
+        "sampled" => 9,
+        "paths_removed" => %{"$.value[].legacy" => 5},
+        "paths_observed" => %{"$.value[].legacy" => 5, "$.vat_id" => 9}
+      })
+
+    assert html =~ "missing in 5 of 5 responses carrying its parent"
+    assert html =~ "in 3 of 9 responses"
   end
 
   test "the override writes the sampled response into the mock",

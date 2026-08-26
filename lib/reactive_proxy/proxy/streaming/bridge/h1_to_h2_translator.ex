@@ -1317,18 +1317,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     {spy_status, assertion_results} =
       SpyInjection.evaluate(spy_info, headers_for_eval(decoded_h2_headers, status), 0, <<>>)
 
-    spy_lines =
-      SpyInjection.build_header_lines(
-        spy_info,
-        spy_status,
-        assertion_results,
-        state.request_seq
-      )
-
     emit_evaluated_telemetry(state, spy_info)
 
-    {h1_headers_out ++ spy_lines,
-     stash_spy_result(state, spy_info, spy_status, assertion_results)}
+    {SpyInjection.finalize_response_headers(
+       h1_headers_out,
+       spy_info,
+       spy_status,
+       assertion_results,
+       state.request_seq
+     ), stash_spy_result(state, spy_info, spy_status, assertion_results)}
   end
 
   # True when the spy needs the response body buffered before evaluation:
@@ -1450,13 +1447,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         <<>>
       )
 
-    spy_lines =
-      SpyInjection.build_header_lines(state.spy_info, spy_status, results, state.request_seq)
-
     emit_evaluated_telemetry(state, state.spy_info)
 
     head =
-      build_buffered_response_head(sb.status, sb.h1_headers, spy_lines)
+      build_buffered_response_head(
+        sb.status,
+        SpyInjection.finalize_response_headers(
+          sb.h1_headers,
+          state.spy_info,
+          spy_status,
+          results,
+          state.request_seq
+        )
+      )
 
     buffered = sb.buf |> Enum.reverse() |> IO.iodata_to_binary()
 
@@ -1518,13 +1521,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         body
       )
 
-    spy_lines =
-      SpyInjection.build_header_lines(state.spy_info, spy_status, results, state.request_seq)
-
     emit_evaluated_telemetry(state, state.spy_info)
 
     head =
-      build_buffered_response_head(sb.status, sb.h1_headers, spy_lines)
+      build_buffered_response_head(
+        sb.status,
+        SpyInjection.finalize_response_headers(
+          sb.h1_headers,
+          state.spy_info,
+          spy_status,
+          results,
+          state.request_seq
+        )
+      )
 
     payload =
       [head] ++
@@ -1565,7 +1574,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # result headers appended. Mirrors
   # `H1PoolForwarder.build_buffered_response_head/4`. Strips upstream
   # framing/connection/pseudo headers — we own the framing now.
-  defp build_buffered_response_head(status, h1_headers, spy_lines) do
+  # `h1_headers` already carries the spy lines (`SpyInjection.finalize_response_headers/5`).
+  defp build_buffered_response_head(status, h1_headers) do
     # We re-own framing (chunked, below), so drop the upstream's framing +
     # hop-by-hop headers. `compute_hop_set/1` is the single source of truth for
     # the hop-by-hop set (transfer-encoding, connection, the Connection
@@ -1588,7 +1598,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       " ",
       reason_phrase(status),
       "\r\nTransfer-Encoding: chunked\r\n",
-      HeaderTranslator.serialize(filtered ++ spy_lines),
+      HeaderTranslator.serialize(filtered),
       "\r\n"
     ])
   end

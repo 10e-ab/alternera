@@ -159,7 +159,6 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
     * `reactive-proxy-test-executed: true`
     * `reactive-proxy-test-type: spy`
     * `reactive-proxy-test-id: <id>`
-    * `reactive-proxy-test-definition-id: <id>` (matches H1→H1 today)
     * `reactive-proxy-test-result: success | failure`
     * `reactive-proxy-test-seq: <seq>` (when the request carried a seq)
     * `reactive-proxy-test-failure-reason: <"; "-joined reasons>` (failures only)
@@ -174,7 +173,6 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
       {"reactive-proxy-test-executed", "true"},
       {"reactive-proxy-test-type", "spy"},
       {"reactive-proxy-test-id", to_string(test_id)},
-      {"reactive-proxy-test-definition-id", to_string(test_id)},
       {"reactive-proxy-test-result", status_str}
     ]
 
@@ -201,6 +199,176 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
       {k, v |> to_string() |> String.replace(["\r", "\n"], " ")}
     end)
   end
+
+  @report_header "reactive-proxy-test-report"
+  @entry_call_key "0"
+
+  @doc """
+  THE entry point for putting a spy verdict on a response: folds the entry
+  verdict into an upstream `Reactive-Proxy-Test-Report` (see
+  `fold_entry_into_report/2`) and appends the `reactive-proxy-test-*` lines
+  (`build_header_lines/4`). Every codec goes through here (or
+  `finalize_raw_head/5` for raw H1 bytes) so a spy-visible change is made
+  once, never per call site.
+  """
+  @spec finalize_response_headers(
+          [{String.t(), String.t()}],
+          map(),
+          :success | :failure,
+          map(),
+          binary() | nil
+        ) :: [{String.t(), String.t()}]
+  def finalize_response_headers(headers, spy_info, status, assertion_results, seq \\ nil) do
+    fold_entry_into_report(headers, status) ++
+      build_header_lines(spy_info, status, assertion_results, seq)
+  end
+
+  @doc """
+  `finalize_response_headers/5` for the raw HTTP/1.1 head bytes of the H1→H1
+  splice path, which must stay byte-verbatim apart from the two edits.
+  """
+  @spec finalize_raw_head(binary(), map(), :success | :failure, map(), binary() | nil) ::
+          binary()
+  def finalize_raw_head(raw, spy_info, status, assertion_results, seq) do
+    raw
+    |> fold_entry_into_raw(status)
+    |> splice_into_raw(build_header_lines(spy_info, status, assertion_results, seq))
+  end
+
+  @doc """
+  Fold the entry spy's verdict into an aggregated `Reactive-Proxy-Test-Report`
+  the upstream already put on its response.
+
+  The report is written by the app under test (the Mule policy) from the
+  results of ITS outbound calls, before the proxy has evaluated the spy on
+  the entry request itself — so that verdict can only ever be added here, on
+  the way back to the client. The entry becomes `calls["0"] = "spy:<result>"`
+  and `summary.count/matched/success|failure` count it, so a client that
+  asserts on the report alone sees an entry-spy failure.
+
+  The header is replaced under its existing key (original casing kept). A
+  response without the header, or with one that is not a JSON object, comes
+  back unchanged — the latter is logged, since a malformed report means the
+  policy and the proxy disagree about the contract.
+  """
+  @spec fold_entry_into_report([{String.t(), String.t()}], :success | :failure) ::
+          [{String.t(), String.t()}]
+  def fold_entry_into_report(headers, status) do
+    # Only the FIRST occurrence is folded: a duplicated header (policy plus a
+    # gateway echo) must not count the entry once per copy.
+    {folded, _} =
+      Enum.map_reduce(headers, false, fn
+        {name, value} = header, false ->
+          if String.downcase(to_string(name)) == @report_header do
+            case fold_report_value(value, status) do
+              {:ok, folded} -> {{name, folded}, true}
+              :error -> {header, true}
+            end
+          else
+            {header, false}
+          end
+
+        header, done ->
+          {header, done}
+      end)
+
+    folded
+  end
+
+  @doc """
+  `fold_entry_into_report/2` for the raw HTTP/1.1 head bytes of the H1→H1
+  splice path: rewrites the `Reactive-Proxy-Test-Report:` line in place.
+  """
+  @spec fold_entry_into_raw(binary(), :success | :failure) :: binary()
+  # Cheap pre-scan: most spy-matched responses come from uninstrumented
+  # upstreams and carry no report, so the split/rebuild below must not run
+  # for them.
+  @report_line_re ~r/^reactive-proxy-test-report[ \t]*:/im
+
+  def fold_entry_into_raw(raw, status) do
+    with {pos, 4} <- :binary.match(raw, "\r\n\r\n"),
+         head = binary_part(raw, 0, pos),
+         true <- Regex.match?(@report_line_re, head) do
+      rest = binary_part(raw, pos, byte_size(raw) - pos)
+
+      {lines, _} =
+        head
+        |> String.split("\r\n")
+        |> Enum.map_reduce(false, fn
+          line, false -> fold_raw_line(line, status)
+          line, true -> {line, true}
+        end)
+
+      Enum.join(lines, "\r\n") <> rest
+    else
+      _ -> raw
+    end
+  end
+
+  # `{rewritten_line, done?}` — done? is true once the report line was seen,
+  # so a duplicated header is folded only on its first occurrence. The name
+  # is compared trimmed, as `H1Connection.parse_headers/1` does, so the raw
+  # and the tuple path fold the same bytes.
+  defp fold_raw_line(line, status) do
+    with [name, value] <- String.split(line, ":", parts: 2),
+         true <- name |> String.trim() |> String.downcase() == @report_header do
+      case fold_report_value(String.trim_leading(value), status) do
+        {:ok, folded} -> {name <> ": " <> folded, true}
+        :error -> {line, true}
+      end
+    else
+      _ -> {line, false}
+    end
+  end
+
+  defp fold_report_value(value, status) do
+    result = if status == :success, do: "success", else: "failure"
+
+    case Jason.decode(to_string(value)) do
+      {:ok, %{"calls" => calls}} when not is_map(calls) ->
+        warn_unfoldable("its \"calls\" is not an object", value)
+        :error
+
+      {:ok, %{} = report} ->
+        summary =
+          report
+          |> Map.get("summary", %{})
+          |> bump("count")
+          |> bump("matched")
+          |> bump(result)
+
+        calls = report |> Map.get("calls", %{}) |> Map.put(@entry_call_key, "spy:" <> result)
+
+        {:ok, Jason.encode!(Map.merge(report, %{"summary" => summary, "calls" => calls}))}
+
+      other ->
+        warn_unfoldable("not a JSON object (#{describe_report_shape(other)})", value)
+        :error
+    end
+  end
+
+  # Never log the value itself: a policy emitting a large report would cost
+  # kilobytes of warning per spy-matched response.
+  defp warn_unfoldable(what, value) do
+    Logger.warning(
+      "[SpyInjection] #{@report_header} on the upstream response is #{what} " <>
+        "(#{byte_size(to_string(value))} bytes); entry spy verdict not folded in"
+    )
+  end
+
+  defp describe_report_shape({:ok, list}) when is_list(list), do: "JSON array"
+  defp describe_report_shape({:ok, _scalar}), do: "JSON scalar"
+  defp describe_report_shape({:error, %{position: pos}}), do: "invalid JSON at byte #{pos}"
+  defp describe_report_shape({:error, _}), do: "invalid JSON"
+
+  defp bump(%{} = summary, key) do
+    Map.update(summary, key, 1, fn
+      n when is_integer(n) -> n + 1
+      other -> other
+    end)
+  end
+
+  defp bump(summary, _key), do: summary
 
   @doc """
   Splice the spy header key-value pairs into the raw HTTP/1.1 head bytes

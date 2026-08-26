@@ -944,10 +944,10 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert html =~ "Review 2 updates"
     end
 
-    # Deliberate behavior change: resolving a candidate used to auto-advance
-    # the queue. It no longer does — the resolved candidate stays on screen
-    # and the queue only moves on the user's own Next click.
-    test "dismissing stays on the dismissed candidate until the user presses Next", %{
+    # Dismiss is the one verdict that auto-advances: it means "not this one",
+    # so a queued review moves straight on. Other resolutions (apply, rule)
+    # still stay on the resolved candidate until the user presses Next.
+    test "dismissing in a queued review advances to the next candidate", %{
       conn: conn,
       tenant: tenant
     } do
@@ -964,38 +964,17 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert html =~ "1 of 2"
       assert html =~ "Review Changes"
 
-      # Dismissing keeps the modal on this candidate, now showing its
-      # dismissed state — and the candidate leaves the queue, so the label
-      # switches to the remaining count right away.
+      # Dismissing lands on the second candidate — now the only one left.
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
-
-      html = render(view)
-      assert html =~ "1 remaining"
-      refute html =~ "1 of 2"
-      assert html =~ "this update was dismissed"
-      assert html =~ "User dismissed"
-
-      # Only the user's own Next moves to the second candidate — which is now
-      # the only one left. The nav header stays for the whole session even
-      # though the queue shrank below two.
-      view |> element(~s(button[phx-click="review_next"])) |> render_click()
 
       html = render(view)
       assert html =~ "1 of 1"
       assert html =~ second.name
+      refute html =~ "this update was dismissed"
       assert has_element?(view, ~s(button[phx-click="review_previous"][disabled]))
 
-      # Resolving the last remaining candidate: "0 remaining", no panel yet.
+      # Dismissing the last one ends the review.
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
-
-      html = render(view)
-      assert html =~ "0 remaining"
-      assert html =~ "this update was dismissed"
-      refute html =~ "All updates handled"
-
-      # The end panel is reached only by the user's own Next.
-      refute has_element?(view, ~s(button[phx-click="review_next"][disabled]))
-      view |> element(~s(button[phx-click="review_next"])) |> render_click()
       assert render(view) =~ "All updates handled"
     end
 
@@ -1055,8 +1034,9 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert render(view) =~ "2 of 2"
       assert has_element?(view, ~s(button[phx-click="review_next"][disabled]))
 
-      # Resolving it stays on it. The first candidate is still pending
-      # (behind us), so Next must NOT lead to the "all handled" panel.
+      # Dismissing tries to advance, finds nothing ahead and stays on the
+      # dismissed state. The first candidate is still pending (behind us),
+      # so Next must NOT lead to the "all handled" panel.
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
 
       html = render(view)
@@ -1081,16 +1061,9 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert html =~ "1 of 1"
       assert html =~ a.name
 
-      # Resolving the last remaining candidate re-enables Next, which now
-      # ends the review — by the user's click, never automatically.
+      # Dismissing the last remaining candidate leaves nothing anywhere, so
+      # the review ends right there.
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
-
-      html = render(view)
-      assert html =~ "0 remaining"
-      refute html =~ "All updates handled"
-      refute has_element?(view, ~s(button[phx-click="review_next"][disabled]))
-
-      view |> element(~s(button[phx-click="review_next"])) |> render_click()
       assert render(view) =~ "All updates handled"
     end
 
@@ -1128,15 +1101,8 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert html =~ "1 of 1"
       assert html =~ a.name
 
-      # Resolving it leaves nothing anywhere; the end panel appears only via
-      # the user's own Next.
+      # Dismissing it leaves nothing anywhere, so the review ends.
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
-
-      html = render(view)
-      assert html =~ "0 remaining"
-      refute html =~ "All updates handled"
-
-      view |> element(~s(button[phx-click="review_next"])) |> render_click()
       assert render(view) =~ "All updates handled"
     end
 
@@ -1233,9 +1199,8 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
       view |> element(~s(button[phx-click="review_updates"])) |> render_click()
-      # Resolve #1 (which stays put), then move to #2 by hand.
+      # Dismissing #1 moves straight on to #2.
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
-      view |> element(~s(button[phx-click="review_next"])) |> render_click()
       assert render(view) =~ "1 of 1"
 
       # #1 left the queue when it resolved, so there is nothing behind.
@@ -1310,12 +1275,9 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       # Something else destroys the queued candidate while the review is open.
       Ash.destroy!(gone, authorize?: false, tenant: tenant.id)
 
+      # Dismissing advances, prunes the vanished entry on the way past and
+      # lands on the last real one.
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
-      assert render(view) =~ "2 remaining"
-
-      # Next prunes the vanished entry on the way past and lands on the last
-      # real one.
-      view |> element(~s(button[phx-click="review_next"])) |> render_click()
 
       html = render(view)
       assert html =~ "1 of 1"
@@ -1336,9 +1298,8 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
       view |> element(~s(button[phx-click="review_updates"])) |> render_click()
 
-      # Resolve the first, step to the second, then abandon the queue.
+      # Dismiss the first (which lands on the second), then abandon the queue.
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
-      view |> element(~s(button[phx-click="review_next"])) |> render_click()
       assert render(view) =~ "1 of 1"
 
       view |> element(~s(button[phx-click="close_diff_modal"])) |> render_click()

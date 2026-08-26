@@ -3,6 +3,8 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjectionTest do
 
   alias ReactiveProxy.Proxy.Streaming.SpyInjection
 
+  require Logger
+
   describe "build_header_lines/4 — CRLF sanitization (response-splitting guard)" do
     test "strips CR/LF from a failure reason so it cannot inject header lines" do
       # A failed body assertion can embed raw upstream response bytes in its
@@ -35,6 +37,136 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjectionTest do
       assert {"reactive-proxy-test-result", "success"} in lines
       assert {"reactive-proxy-test-seq", "7"} in lines
       assert {"reactive-proxy-test-executed", "true"} in lines
+    end
+  end
+
+  describe "fold_entry_into_report/2 — the entry spy joins the policy's aggregated report" do
+    @report ~s({"summary": {"count": 1,"matched": 1,"success": 1,"failure": 0,"excluded": 0},"calls": {"1": "mock:success"},"subtrees": {}})
+
+    test "a failing entry spy is added as call 0 and the summary counts it" do
+      headers = [{"content-type", "application/json"}, {"Reactive-Proxy-Test-Report", @report}]
+
+      assert [{"content-type", _}, {"Reactive-Proxy-Test-Report", json}] =
+               SpyInjection.fold_entry_into_report(headers, :failure)
+
+      assert %{
+               "summary" => %{
+                 "count" => 2,
+                 "matched" => 2,
+                 "success" => 1,
+                 "failure" => 1,
+                 "excluded" => 0
+               },
+               "calls" => %{"0" => "spy:failure", "1" => "mock:success"},
+               "subtrees" => %{}
+             } = Jason.decode!(json)
+    end
+
+    test "a passing entry spy bumps success" do
+      [{_, json}] =
+        SpyInjection.fold_entry_into_report([{"reactive-proxy-test-report", @report}], :success)
+
+      assert %{
+               "summary" => %{"count" => 2, "success" => 2, "failure" => 0},
+               "calls" => %{"0" => "spy:success"}
+             } = Jason.decode!(json)
+    end
+
+    test "a response without a report is left untouched" do
+      headers = [{"content-type", "application/json"}]
+      assert SpyInjection.fold_entry_into_report(headers, :failure) == headers
+    end
+
+    test "an unparseable report is left untouched" do
+      headers = [{"reactive-proxy-test-report", "not json"}]
+      assert SpyInjection.fold_entry_into_report(headers, :failure) == headers
+    end
+
+    test "only the first of duplicated report headers is folded" do
+      headers = [{"reactive-proxy-test-report", @report}, {"Reactive-Proxy-Test-Report", @report}]
+
+      assert [{_, first}, {_, second}] = SpyInjection.fold_entry_into_report(headers, :failure)
+      assert %{"calls" => %{"0" => "spy:failure"}} = Jason.decode!(first)
+      assert second == @report
+    end
+
+    test "a JSON-array report is passed through and logged by shape, not by value" do
+      big = Jason.encode!(Enum.map(1..2000, &"call-#{&1}"))
+      headers = [{"reactive-proxy-test-report", big}]
+
+      previous = Logger.level()
+      Logger.configure(level: :warning)
+      on_exit(fn -> Logger.configure(level: previous) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert SpyInjection.fold_entry_into_report(headers, :failure) == headers
+        end)
+
+      assert log =~ "not a JSON object (JSON array"
+      refute log =~ "call-1999"
+    end
+
+    test "a report whose calls is not an object is passed through, logged by shape" do
+      previous = Logger.level()
+      Logger.configure(level: :warning)
+      on_exit(fn -> Logger.configure(level: previous) end)
+
+      headers = [{"reactive-proxy-test-report", ~s({"summary":{"count":1},"calls":[]})}]
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert SpyInjection.fold_entry_into_report(headers, :failure) == headers
+        end)
+
+      assert log =~ ~s(its "calls" is not an object)
+    end
+
+    test "finalize_response_headers/5 folds the report and appends the spy lines" do
+      headers = [{"content-type", "application/json"}, {"reactive-proxy-test-report", @report}]
+
+      out = SpyInjection.finalize_response_headers(headers, %{test_id: "t1"}, :failure, %{}, "3")
+
+      assert [{"content-type", _}, {"reactive-proxy-test-report", json} | spy_lines] = out
+      assert %{"calls" => %{"0" => "spy:failure"}} = Jason.decode!(json)
+      assert {"reactive-proxy-test-result", "failure"} in spy_lines
+      assert {"reactive-proxy-test-seq", "3"} in spy_lines
+      assert {"reactive-proxy-test-id", "t1"} in spy_lines
+    end
+
+    test "the raw twin matches a padded header name like the tuple path does" do
+      raw = "HTTP/1.1 200 OK\r\nReactive-Proxy-Test-Report : #{@report}\r\n\r\n"
+
+      assert "HTTP/1.1 200 OK\r\nReactive-Proxy-Test-Report : " <> tail =
+               SpyInjection.fold_entry_into_raw(raw, :failure)
+
+      assert %{"calls" => %{"0" => "spy:failure"}} =
+               tail |> String.trim_trailing("\r\n\r\n") |> Jason.decode!()
+    end
+
+    test "the raw H1 head twin rewrites the line in place" do
+      raw =
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nReactive-Proxy-Test-Report: #{@report}\r\nDate: x\r\n\r\n"
+
+      rewritten = SpyInjection.fold_entry_into_raw(raw, :failure)
+
+      assert [
+               "HTTP/1.1 200 OK",
+               "Content-Type: application/json",
+               "Reactive-Proxy-Test-Report: " <> json,
+               "Date: x"
+             ] =
+               rewritten |> String.trim_trailing("\r\n\r\n") |> String.split("\r\n")
+
+      assert %{"calls" => %{"0" => "spy:failure"}, "summary" => %{"failure" => 1}} =
+               Jason.decode!(json)
+
+      assert String.ends_with?(rewritten, "\r\n\r\n")
+    end
+
+    test "the raw twin leaves a head without a report untouched" do
+      raw = "HTTP/1.1 200 OK\r\nDate: x\r\n\r\n"
+      assert SpyInjection.fold_entry_into_raw(raw, :failure) == raw
     end
   end
 

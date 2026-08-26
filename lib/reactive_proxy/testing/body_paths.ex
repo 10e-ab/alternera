@@ -16,6 +16,12 @@ defmodule ReactiveProxy.Testing.BodyPaths do
     * **added**: present in ≥ #{3} samples AND ≥ 20 % of the sampled window;
     * **removed**: present in the mock, absent from ALL samples, ≥ 5 samples —
       absent-from-some is optionality, never reported;
+    * **evidence denominator**: a sample only testifies about a path when it
+      *witnessed the path's parent* — `$.a` for `$.a.b`, `$.value[]` for
+      `$.value[].x`. Only `null` and an empty array are absence of evidence;
+      any other value (an object, a non-empty array, or a scalar where the
+      mock had a container — a type change) is a witness, so both rules
+      count against the witnessing samples only;
     * **map guard** (per Akita): an object with > 100 keys, > 50 keys optional
       across samples, or > 9 digit-leading keys is reported as a single
       guarded path and excluded from per-key analysis.
@@ -34,7 +40,7 @@ defmodule ReactiveProxy.Testing.BodyPaths do
   """
   @spec extract_paths(term()) :: MapSet.t(String.t())
   def extract_paths(json) do
-    json |> collect_paths("$") |> MapSet.new()
+    json |> collect_paths("$") |> MapSet.new(fn {path, _parent} -> path end)
   end
 
   @doc """
@@ -52,49 +58,74 @@ defmodule ReactiveProxy.Testing.BodyPaths do
   The drift verdict for a mock's recorded body against sampled live bodies.
 
   Returns `%{added: %{path => count}, removed: %{path => count},
-  map_guarded: [path], recorded_paths: n}` with the thresholds documented on
-  the module applied — `recorded_paths` is the mock's own path count after the
-  map guard. Paths under a guarded object are excluded from per-key analysis
+  observed: %{path => count}, map_guarded: [path], recorded_paths: n}` with
+  the thresholds documented on the module applied — `recorded_paths` is the
+  mock's own path count after the map guard, and `observed` is, for every
+  added/removed/mock path, how many samples observed its parent container
+  (the denominator both rules were judged against; a removed path's count
+  equals it). Paths under a guarded object are excluded from per-key analysis
   entirely.
   """
   @spec drifted_paths(term(), [term()]) :: %{
           added: %{String.t() => pos_integer()},
           removed: %{String.t() => pos_integer()},
+          observed: %{String.t() => non_neg_integer()},
           map_guarded: [String.t()],
           recorded_paths: non_neg_integer()
         }
   def drifted_paths(mock_json, samples) do
     guarded = guarded_object_paths(mock_json, samples)
-    mock_paths = mock_json |> extract_paths() |> reject_guarded(guarded)
+    mock_presence = presence(mock_json)
+    mock_paths = mock_presence.paths |> reject_guarded(guarded)
+
+    sample_presence = Enum.map(samples, &presence/1)
 
     frequencies =
-      samples
-      |> Enum.map(fn sample -> sample |> extract_paths() |> reject_guarded(guarded) end)
+      sample_presence
+      |> Enum.map(fn %{paths: paths} -> reject_guarded(paths, guarded) end)
       |> merge_path_sets()
 
-    sampled = length(samples)
+    container_counts =
+      sample_presence
+      |> Enum.map(fn %{containers: containers} -> containers end)
+      |> merge_path_sets()
+
+    # A path's parent is normally unambiguous, but a dotted key (`"a.b"`) and
+    # a nested key (`a: {b:}`) collide on the same path string with different
+    # parents. Pick deterministically — the mock's parent, else the parent
+    # most samples used (ties by name) — so the verdict never depends on
+    # sample order.
+    parents = Map.merge(majority_parents(sample_presence), mock_presence.parents)
+
+    observed_for = fn path ->
+      Map.get(container_counts, Map.fetch!(parents, path), 0)
+    end
 
     added =
       for {path, count} <- frequencies,
           not MapSet.member?(mock_paths, path),
           count >= @min_added_samples,
-          count / sampled >= @min_added_share,
+          count / observed_for.(path) >= @min_added_share,
           into: %{},
           do: {path, count}
 
     removed =
-      if sampled >= @min_removed_samples do
-        for path <- mock_paths,
-            not Map.has_key?(frequencies, path),
-            into: %{},
-            do: {path, sampled}
-      else
-        %{}
-      end
+      for path <- mock_paths,
+          not Map.has_key?(frequencies, path),
+          observed = observed_for.(path),
+          observed >= @min_removed_samples,
+          into: %{},
+          do: {path, observed}
+
+    observed =
+      mock_paths
+      |> MapSet.union(MapSet.new(Map.keys(added)))
+      |> Map.new(fn path -> {path, observed_for.(path)} end)
 
     %{
       added: added,
       removed: removed,
+      observed: observed,
       map_guarded: Enum.sort(guarded),
       recorded_paths: MapSet.size(mock_paths)
     }
@@ -127,10 +158,14 @@ defmodule ReactiveProxy.Testing.BodyPaths do
 
   # -- Path collection --------------------------------------------------------
 
+  # Every path is emitted with the container it was found in, so the parent
+  # relation never has to be recovered from the path string (keys may contain
+  # dots). A container is an object at `P` or the elements of a non-empty
+  # array at `P[]`; an empty array observes nothing below itself.
   defp collect_paths(map, prefix) when is_map(map) do
     Enum.flat_map(map, fn {key, value} ->
       path = prefix <> "." <> to_string(key)
-      [path | collect_paths(value, path)]
+      [{path, prefix} | collect_paths(value, path)]
     end)
   end
 
@@ -139,6 +174,53 @@ defmodule ReactiveProxy.Testing.BodyPaths do
   end
 
   defp collect_paths(_scalar, _prefix), do: []
+
+  # The parents a value WITNESSES. Only `nil` and `[]` witness nothing — they
+  # are absence of evidence. Everything else witnesses both `P` (object
+  # children) and `P[]` (array-element children): an object at `P` proves
+  # `$.value[].x` gone if the mock had an array there, and a scalar proves an
+  # object's keys gone — a type change is a shape change, not optionality.
+  defp collect_containers(nil, _prefix), do: []
+  defp collect_containers([], _prefix), do: []
+
+  defp collect_containers(map, prefix) when is_map(map) do
+    [
+      prefix,
+      prefix <> "[]"
+      | Enum.flat_map(map, fn {key, value} ->
+          collect_containers(value, prefix <> "." <> to_string(key))
+        end)
+    ]
+  end
+
+  defp collect_containers(list, prefix) when is_list(list) do
+    [prefix, prefix <> "[]" | Enum.flat_map(list, &collect_containers(&1, prefix <> "[]"))]
+  end
+
+  defp collect_containers(_scalar, prefix), do: [prefix, prefix <> "[]"]
+
+  defp presence(json) do
+    entries = collect_paths(json, "$")
+
+    %{
+      paths: MapSet.new(entries, fn {path, _parent} -> path end),
+      parents: Map.new(entries),
+      containers: MapSet.new(collect_containers(json, "$"))
+    }
+  end
+
+  defp majority_parents(sample_presence) do
+    sample_presence
+    |> Enum.reduce(%{}, fn %{parents: parents}, votes ->
+      Enum.reduce(parents, votes, fn {path, parent}, votes ->
+        Map.update(votes, path, %{parent => 1}, &Map.update(&1, parent, 1, fn n -> n + 1 end))
+      end)
+    end)
+    |> Map.new(fn {path, by_parent} ->
+      {parent, _count} = Enum.min_by(by_parent, fn {parent, count} -> {-count, parent} end)
+      {path, parent}
+    end)
+  end
 
   defp merge_path_sets(path_sets) do
     Enum.reduce(path_sets, %{}, fn paths, acc ->

@@ -145,6 +145,123 @@ defmodule ReactiveProxy.Testing.BodyPathsTest do
     end
   end
 
+  describe "drifted_paths/2 — evidence denominator is the observed parent container" do
+    test "an empty collection says nothing about its element shape" do
+      mock = %{"value" => [%{"id" => "1", "name" => "x"}]}
+      samples = Enum.map(1..7, fn _ -> %{"value" => []} end)
+
+      %{removed: removed, observed: observed} = BodyPaths.drifted_paths(mock, samples)
+      assert removed == %{}
+      assert observed["$.value"] == 7
+      assert observed["$.value[].id"] == 0
+    end
+
+    test "only samples with a non-empty collection count against element paths" do
+      mock = %{"value" => [%{"id" => "1", "legacy" => "L"}]}
+
+      samples =
+        Enum.map(1..5, fn i -> %{"value" => [%{"id" => "#{i}"}]} end) ++
+          Enum.map(1..2, fn _ -> %{"value" => []} end)
+
+      %{removed: removed, observed: observed} = BodyPaths.drifted_paths(mock, samples)
+      assert removed == %{"$.value[].legacy" => 5}
+      assert observed["$.value[].legacy"] == 5
+    end
+
+    test "four non-empty collections are not enough evidence of removal" do
+      mock = %{"value" => [%{"id" => "1", "legacy" => "L"}]}
+
+      samples =
+        Enum.map(1..4, fn i -> %{"value" => [%{"id" => "#{i}"}]} end) ++
+          Enum.map(1..6, fn _ -> %{"value" => []} end)
+
+      %{removed: removed} = BodyPaths.drifted_paths(mock, samples)
+      assert removed == %{}
+    end
+
+    test "a null object says nothing about its keys" do
+      mock = %{"address" => %{"city" => "Malmö"}}
+      samples = Enum.map(1..6, fn _ -> %{"address" => nil} end)
+
+      %{removed: removed} = BodyPaths.drifted_paths(mock, samples)
+      assert removed == %{}
+    end
+
+    test "a container that itself disappears is reported once, not per child" do
+      mock = %{"value" => [%{"id" => "1"}], "name" => "x"}
+      samples = Enum.map(1..6, fn _ -> %{"name" => "x"} end)
+
+      %{removed: removed} = BodyPaths.drifted_paths(mock, samples)
+      assert removed == %{"$.value" => 6}
+    end
+
+    test "added share is measured against samples that carried the parent" do
+      mock = %{"value" => [%{"id" => "1"}]}
+
+      samples =
+        Enum.map(1..3, fn i -> %{"value" => [%{"id" => "#{i}", "extra" => true}]} end) ++
+          Enum.map(1..17, fn _ -> %{"value" => []} end)
+
+      %{added: added, observed: observed} = BodyPaths.drifted_paths(mock, samples)
+      assert added == %{"$.value[].extra" => 3}
+      assert observed["$.value[].extra"] == 3
+    end
+
+    test "a parent that changed type is a witness, not missing evidence" do
+      mock = %{"address" => %{"city" => "Malmö"}}
+      samples = Enum.map(1..6, fn _ -> %{"address" => "Malmö, SE"} end)
+
+      %{removed: removed} = BodyPaths.drifted_paths(mock, samples)
+      assert removed == %{"$.address.city" => 6}
+    end
+
+    test "an object where the mock had an array witnesses the element paths" do
+      mock = %{"value" => [%{"id" => "1"}]}
+      samples = Enum.map(1..5, fn _ -> %{"value" => %{"total" => 0}} end)
+
+      %{removed: removed, added: added} = BodyPaths.drifted_paths(mock, samples)
+      assert removed == %{"$.value[].id" => 5}
+      assert added == %{"$.value.total" => 5}
+    end
+
+    test "a dotted key colliding with a nested key gives the same verdict in any order" do
+      mock = %{}
+
+      nested = [%{"a" => %{"b" => 1}}]
+      dotted = List.duplicate(%{"a.b" => 1}, 2)
+      empty = List.duplicate(%{"a" => %{}}, 13)
+
+      forwards = BodyPaths.drifted_paths(mock, nested ++ dotted ++ empty)
+      backwards = BodyPaths.drifted_paths(mock, empty ++ dotted ++ nested)
+
+      assert forwards == backwards
+      # Majority parent is `$` (2 dotted vs 1 nested) → 3 of 16 → below 20 %.
+      refute Map.has_key?(forwards.added, "$.a.b")
+      assert forwards.added == %{"$.a" => 14}
+    end
+
+    test "the mock's own parent wins a collision" do
+      mock = %{"a" => %{"b" => 1}}
+      samples = List.duplicate(%{"a.b" => 1}, 5) ++ List.duplicate(%{"a" => %{}}, 5)
+
+      %{removed: removed, observed: observed} = BodyPaths.drifted_paths(mock, samples)
+      # Parent `$.a` is witnessed by the 5 `{"a": {}}` samples only, and none
+      # of those carry the nested key — but 5 dotted samples DO carry the
+      # path string, so it is present, not removed.
+      assert observed["$.a.b"] == 5
+      assert removed == %{}
+    end
+
+    test "top-level paths are observed in every object sample" do
+      mock = %{"name" => "x", "legacy_ref" => "L"}
+      samples = Enum.map(1..5, fn _ -> %{"name" => "x"} end)
+
+      %{observed: observed} = BodyPaths.drifted_paths(mock, samples)
+      assert observed["$.legacy_ref"] == 5
+      assert observed["$.name"] == 5
+    end
+  end
+
   describe "drifted_paths/2 — map guard" do
     test "an object with more than 100 keys is reported as a single guarded path" do
       big = Map.new(1..101, fn i -> {"key#{i}", i} end)

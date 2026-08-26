@@ -796,17 +796,115 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
       :failure ->
         Logger.warning(
-          "[TestExecutor] Assertion test FAILED: #{test.name || test.id} (#{evaluation_duration}µs)"
+          "[TestExecutor] Assertion test FAILED: #{test.name || test.id} " <>
+            "(#{evaluation_duration}µs) - #{summarize_assertion_failures(assertion_results)}"
         )
 
-        Logger.warning(
-          "[TestExecutor] Assertion failures: #{inspect(assertion_results, pretty: true)}"
-        )
+        # The full tree, bodies and all, stays available where it is free: the
+        # `test_executions` row the UI renders, and :debug for a local session.
+        Logger.debug(fn ->
+          "[TestExecutor] Assertion results: #{inspect(assertion_results, pretty: true)}"
+        end)
     end
 
     # Return the results - caller should record asynchronously
     {status, assertion_results, evaluation_duration, test, request, response, tenant_id}
   end
+
+  # A failing assertion used to log `inspect(assertion_results, pretty: true)`:
+  # the whole result tree, including every `expected` body verbatim. On a mock
+  # recorded from a large JSON response that is kilobytes of log per failing
+  # request, at warning level, forever — the log line cost more than the request
+  # did. Log what identifies the failure; the values live in the execution row.
+  @max_logged_assertion_value 120
+
+  @doc false
+  def summarize_assertion_failures(results) do
+    case failed_assertions(results) do
+      [] ->
+        "no failing assertion reported"
+
+      failures ->
+        "#{length(failures)} failed: " <> Enum.map_join(failures, "; ", &format_failure/1)
+    end
+  end
+
+  # Walks groups as well as the top level, and tolerates both key styles: the
+  # Evaluator returns atom keys, `format_assertion_results/1` string ones.
+  # A group that failed with no failing leaf beneath it (a negated group
+  # whose inner assertions all passed) is reported as the failure itself —
+  # otherwise the line would claim "no failing assertion reported".
+  defp failed_assertions(node) when is_map(node) do
+    own =
+      node
+      |> assertion_field(:assertions)
+      |> Enum.filter(&failed_assertion?/1)
+
+    nested =
+      node
+      |> assertion_field(:groups)
+      |> Enum.flat_map(&failed_assertions/1)
+
+    case own ++ nested do
+      [] when is_map(node) ->
+        if failed_assertion?(node), do: [group_failure(node)], else: []
+
+      failures ->
+        failures
+    end
+  end
+
+  defp failed_assertions(_results), do: []
+
+  defp group_failure(node) do
+    negated? = assertion_value(node, :not) == true
+    combinator = assertion_value(node, :combinator) || "and"
+
+    %{
+      assertion_type: "group",
+      operator: if(negated?, do: "not #{combinator}", else: combinator),
+      reason:
+        if(negated?,
+          do: "negated group failed: every inner assertion passed",
+          else: "group failed with no failing inner assertion"
+        )
+    }
+  end
+
+  defp assertion_field(node, key) do
+    case Map.get(node, key) || Map.get(node, to_string(key)) do
+      list when is_list(list) -> list
+      _ -> []
+    end
+  end
+
+  defp failed_assertion?(assertion) when is_map(assertion),
+    do: Map.get(assertion, :passed, Map.get(assertion, "passed", true)) == false
+
+  defp failed_assertion?(_assertion), do: false
+
+  defp format_failure(assertion) do
+    type = assertion_value(assertion, :assertion_type) || assertion_value(assertion, :type)
+    operator = assertion_value(assertion, :operator)
+    reason = assertion_value(assertion, :reason) || assertion_value(assertion, :details)
+
+    [type, operator, reason]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.map_join(" ", &truncate_logged_value/1)
+  end
+
+  defp assertion_value(assertion, key),
+    do: Map.get(assertion, key) || Map.get(assertion, to_string(key))
+
+  defp truncate_logged_value(value) when is_binary(value) do
+    if String.length(value) > @max_logged_assertion_value do
+      String.slice(value, 0, @max_logged_assertion_value) <> "…"
+    else
+      value
+    end
+  end
+
+  defp truncate_logged_value(value), do: value |> inspect() |> truncate_logged_value()
 
   # Tenant-wide assertion ignore paths, read from the settings ETS cache so the
   # assertion hot path never costs a tenant load. An unloaded cache or a tenant
@@ -1543,12 +1641,10 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       |> normalize_headers_from_db()
       |> Kernel.||(%{})
 
-    # Add test metadata headers
-    # test-id is the test definition UUID; definition-id is kept as an alias
+    # Add test metadata headers (test-id is the test definition UUID)
     metadata_headers = %{
       "Reactive-Proxy-Test-Executed" => "true",
       "Reactive-Proxy-Test-Id" => to_string(test_response.metadata.test_id),
-      "Reactive-Proxy-Test-Definition-Id" => to_string(test_response.metadata.test_id),
       "Reactive-Proxy-Test-Type" => to_string(test_response.metadata.test_type),
       "Reactive-Proxy-Test-Executed-At" => to_string(test_response.metadata.mocked_at)
     }

@@ -657,6 +657,55 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
       assert finding.diff_summary["paths_removed"]["$.legacy_ref"] == 5
     end
 
+    test "sibling lookups that come back as empty collections are not removal evidence",
+         %{tenant: tenant} do
+      mock =
+        create_mock_test(tenant, %{
+          response_text_body: ~s({"value":[{"id":"1","name":"Alice"}]})
+        })
+
+      for _ <- 1..7 do
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          response_text_body: ~s({"value":[]}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, %{candidates_created: 0}} = run_check(tenant, mock)
+      assert drift_findings(tenant, mock) == []
+    end
+
+    test "removed element paths report the number of samples that carried elements",
+         %{tenant: tenant} do
+      mock =
+        create_mock_test(tenant, %{
+          response_text_body: ~s({"value":[{"id":"1","legacy":"L"}]})
+        })
+
+      for i <- 1..5 do
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          response_text_body: ~s({"value":[{"id":"#{i}"}]}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      for _ <- 1..2 do
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/456",
+          response_text_body: ~s({"value":[]}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      assert {:ok, %{candidates_created: 1}} = run_check(tenant, mock)
+      assert [finding] = drift_findings(tenant, mock)
+      assert finding.diff_summary["sampled"] == 7
+      assert finding.diff_summary["paths_removed"] == %{"$.value[].legacy" => 5}
+      assert finding.diff_summary["paths_observed"] == %{"$.value[].legacy" => 5}
+    end
+
     test "a candidate whose every differing path is volatile is not created", %{tenant: tenant} do
       mock =
         create_mock_test(tenant, %{

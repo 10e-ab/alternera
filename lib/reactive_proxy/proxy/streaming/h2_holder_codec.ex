@@ -1483,7 +1483,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           SpyInjection.evaluate(spy_info, decoded, response_time_us, body_bin)
 
         state = stash_spy_result(state, sid, status, assertion_results, response_time_us)
-        decoded = inject_spy_result_headers(decoded, spy_info, status, assertion_results)
+
+        decoded =
+          SpyInjection.finalize_response_headers(decoded, spy_info, status, assertion_results)
+
         {state, decoded}
 
       _ ->
@@ -1804,39 +1807,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp emit_spy_body_truncated(state, sid, buffered_size, cap_bytes) do
     SpyInjection.emit_body_truncated(state.tenant_id, sid, buffered_size, cap_bytes)
   end
-
-  defp inject_spy_result_headers(decoded, spy_info, status, assertion_results) do
-    test_id = Map.get(spy_info, :test_id)
-
-    status_str = if status == :success, do: "success", else: "failure"
-
-    base = [
-      {"reactive-proxy-test-executed", "true"},
-      {"reactive-proxy-test-type", "spy"},
-      {"reactive-proxy-test-id", to_string(test_id)},
-      {"reactive-proxy-test-definition-id", to_string(test_id)},
-      {"reactive-proxy-test-result", status_str}
-    ]
-
-    extras =
-      case extract_failure_reasons(assertion_results) do
-        "" -> base
-        reasons -> base ++ [{"reactive-proxy-test-failure-reason", reasons}]
-      end
-
-    decoded ++ extras
-  end
-
-  defp extract_failure_reasons(%{} = assertion_results) do
-    assertion_results
-    |> Map.get(:assertions, [])
-    |> Enum.filter(fn a -> not Map.get(a, :passed, true) end)
-    |> Enum.map(fn a -> Map.get(a, :reason) end)
-    |> Enum.reject(&is_nil/1)
-    |> Enum.join("; ")
-  end
-
-  defp extract_failure_reasons(_), do: ""
 
   defp build_rule_meta(tracked, applied_rules) do
     %{

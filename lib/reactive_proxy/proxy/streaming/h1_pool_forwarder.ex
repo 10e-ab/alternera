@@ -1821,15 +1821,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         acc = stash_spy_result(acc, spy_info, spy_status, assertion_results)
 
-        spy_lines =
-          SpyInjection.build_header_lines(
+        raw_with_spy =
+          SpyInjection.finalize_raw_head(
+            raw_resp_head,
             spy_info,
             spy_status,
             assertion_results,
             request_test_seq(parsed)
           )
-
-        raw_with_spy = SpyInjection.splice_into_raw(raw_resp_head, spy_lines)
 
         _ = emit_spy_eval_telemetry(state, parsed)
         # The acc only gains the stashed `spy_result` — spy headers are
@@ -4815,10 +4814,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         rec = stash_spy_result(fold.rec, spy_info, spy_status, results)
 
-        spy_lines =
-          SpyInjection.build_header_lines(spy_info, spy_status, results, request_test_seq(parsed))
+        head =
+          build_buffered_response_head(
+            status,
+            SpyInjection.finalize_response_headers(
+              resp_headers,
+              spy_info,
+              spy_status,
+              results,
+              request_test_seq(parsed)
+            ),
+            parsed.keep_alive?
+          )
 
-        head = build_buffered_response_head(status, resp_headers, spy_lines, parsed.keep_alive?)
         buffered = fold.buf |> Enum.reverse() |> IO.iodata_to_binary()
 
         case send_inbound(state, head) do
@@ -4877,10 +4885,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       acc = stash_spy_result(acc, spy_info, spy_status, results)
 
-      spy_lines =
-        SpyInjection.build_header_lines(spy_info, spy_status, results, request_test_seq(parsed))
-
-      head = build_buffered_response_head(status, resp_headers, spy_lines, parsed.keep_alive?)
+      head =
+        build_buffered_response_head(
+          status,
+          SpyInjection.finalize_response_headers(
+            resp_headers,
+            spy_info,
+            spy_status,
+            results,
+            request_test_seq(parsed)
+          ),
+          parsed.keep_alive?
+        )
 
       payload =
         [head] ++
@@ -4902,7 +4918,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Rebuild an HTTP/1.1 response head with chunked framing + spy headers.
   # Strips the upstream framing/connection headers (we own them now) and
   # any pseudo-headers, preserves the rest in order (FR-020).
-  defp build_buffered_response_head(status, resp_headers, spy_lines, keep_alive?) do
+  # `resp_headers` already carries the spy lines (`SpyInjection.finalize_response_headers/5`).
+  defp build_buffered_response_head(status, resp_headers, keep_alive?) do
     filtered =
       Enum.reject(resp_headers, fn {k, _} ->
         dk = String.downcase(to_string(k))
@@ -4920,7 +4937,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       if keep_alive? and response_keep_alive?(resp_headers), do: "keep-alive", else: "close"
 
     block =
-      Enum.map_join(reject_forbidden_octets(filtered ++ spy_lines), "", fn {k, v} ->
+      Enum.map_join(reject_forbidden_octets(filtered), "", fn {k, v} ->
         "#{k}: #{v}\r\n"
       end)
 
