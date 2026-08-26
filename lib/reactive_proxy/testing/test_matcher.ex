@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   @test_spy_url_header "REACTIVE-PROXY-TEST-SPY-URL"
   @test_mock_url_header "REACTIVE-PROXY-TEST-MOCK-URL"
   @test_spy_seq_header "REACTIVE-PROXY-TEST-SPY-SEQ"
+  @test_create_max_depth_header "REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH"
   @test_delay_header "REACTIVE-PROXY-TEST-DELAY"
   @test_assert_request_body_header "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY"
   @test_assert_request_body_skip_header "REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP"
@@ -45,6 +46,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
                      "REACTIVE-PROXY-TEST-SPY-URL",
                      "REACTIVE-PROXY-TEST-MOCK-URL",
                      "REACTIVE-PROXY-TEST-SPY-SEQ",
+                     "REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH",
                      "REACTIVE-PROXY-TEST-LABELS",
                      "REACTIVE-PROXY-TEST-SEQ",
                      "REACTIVE-PROXY-TEST-DELAY",
@@ -278,6 +280,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   - `:mock_url` — regex; URLs matching this become mocks (when types includes :mock)
   - `:spy_seq` — comma-separated list of `REACTIVE-PROXY-TEST-SEQ` values (or
     `null` for the entry request, which carries no seq) whose calls become spies
+  - `:create_max_depth` — the raw header value; skip creation for calls nested
+    deeper than this. Depth is the number of dot-separated components in
+    `REACTIVE-PROXY-TEST-SEQ`: a request with no seq is 0, `22` is 1, `22.1`
+    is 2. Absent = no limit. Validated in `AutoMockCreator`, not here.
   - `:delay` — either `:real` (use observed upstream response time) or a
     non-negative integer (explicit milliseconds) to set `response_delay_ms`
 
@@ -318,6 +324,11 @@ defmodule ReactiveProxy.Testing.TestMatcher do
           spy_url = Map.get(normalized_headers, @test_spy_url_header)
           mock_url = Map.get(normalized_headers, @test_mock_url_header)
           spy_seq = Map.get(normalized_headers, @test_spy_seq_header)
+          # Carried RAW: this function runs on the hot path (twice per request on
+          # the H1 leg — `auto_mock_mutation?/1` and then the post-emit
+          # dispatch), so a malformed value must not cost a parse or a log line
+          # here. `AutoMockCreator` validates it once, on the CREATE it governs.
+          max_depth = Map.get(normalized_headers, @test_create_max_depth_header)
           labels = extract_labels(normalized_headers)
           delay = parse_delay(Map.get(normalized_headers, @test_delay_header))
 
@@ -328,6 +339,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
             |> maybe_put(:spy_url, spy_url)
             |> maybe_put(:mock_url, mock_url)
             |> maybe_put(:spy_seq, spy_seq)
+            |> maybe_put(:create_max_depth, max_depth)
             |> maybe_put(:delay, delay)
             |> put_assert_request_body(normalized_headers)
 

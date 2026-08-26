@@ -42,6 +42,8 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   - `spy_seq` — comma-separated `REACTIVE-PROXY-TEST-SEQ` values whose calls
     become spies; the token `null` (or an empty token) matches the entry
     request, which carries no seq header
+  - `create_max_depth` — non-negative integer; skip creation for calls nested
+    deeper than this (see `call_depth/1`)
   - `request_data` — original request map for duplicate detection via TestMatcher
   - `delay` — `:real` to mirror the exchange's upstream response time, or a
     non-negative integer (ms) for an explicit delay; defaults to `0`
@@ -132,6 +134,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     spy_url = Keyword.get(opts, :spy_url)
     mock_url = Keyword.get(opts, :mock_url)
     spy_seq = Keyword.get(opts, :spy_seq)
+    create_max_depth = Keyword.get(opts, :create_max_depth)
     delay = Keyword.get(opts, :delay)
 
     call_seq = get_header_case_insensitive(exchange.request_headers, "reactive-proxy-test-seq")
@@ -139,30 +142,21 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     test_type = determine_test_type(exchange.url, types, spy_url, mock_url, spy_seq, call_seq)
     assert_mode = assert_request_body_mode(opts, test_type)
 
-    cond do
-      exclude_url != nil and url_matches_regex?(exchange.url, exclude_url) ->
-        Logger.debug(
-          "[AutoMockCreator] Skipping - URL #{exchange.url} matches exclude pattern #{exclude_url}"
-        )
+    gate = %{
+      call_seq: call_seq,
+      create_max_depth: create_max_depth,
+      exclude_url: exclude_url,
+      include_url: include_url,
+      request_data: request_data,
+      tenant_id: tenant_id,
+      test_type: test_type
+    }
 
-        {:skipped, :excluded}
+    case creation_skip_reason(exchange, gate) do
+      {:skipped, _reason} = skip ->
+        skip
 
-      include_url != nil and not url_matches_regex?(exchange.url, include_url) ->
-        Logger.debug(
-          "[AutoMockCreator] Skipping - URL #{exchange.url} does not match include pattern #{include_url}"
-        )
-
-        {:skipped, :not_included}
-
-      request_data != nil and
-          test_of_type_already_exists?(request_data, tenant_id, test_type) ->
-        Logger.info(
-          "[AutoMockCreator] Skipping - #{test_type} already exists for #{exchange.method} #{exchange.url}"
-        )
-
-        {:skipped, :already_exists}
-
-      true ->
+      nil ->
         Logger.info(
           "[AutoMockCreator] Creating #{test_type} from exchange #{exchange_id} with test_id=#{test_id}"
         )
@@ -190,6 +184,64 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
               assert_mode
             )
         end
+    end
+  end
+
+  # Every reason NOT to record this call, in the order the operator would expect
+  # to be told about them: how deep they asked to go, then which URLs they asked
+  # for, then whether the test is already there. Extracted from `do_create_test/6`
+  # so the create path stays one decision plus one action.
+  defp creation_skip_reason(exchange, gate) do
+    case depth_verdict(gate.call_seq, gate.create_max_depth) do
+      {:skipped, :invalid_max_depth} = skip ->
+        Logger.warning(
+          "[AutoMockCreator] Skipping - REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH " <>
+            "#{inspect(gate.create_max_depth)} is not a non-negative integer; refusing to " <>
+            "record #{exchange.url} rather than ignoring the limit"
+        )
+
+        skip
+
+      {:skipped, :too_deep} = skip ->
+        Logger.debug(
+          "[AutoMockCreator] Skipping - #{exchange.url} is at depth " <>
+            "#{call_depth(gate.call_seq)}, past the requested max of #{gate.create_max_depth}"
+        )
+
+        skip
+
+      :ok ->
+        url_skip_reason(exchange, gate)
+    end
+  end
+
+  defp url_skip_reason(exchange, gate) do
+    cond do
+      gate.exclude_url != nil and url_matches_regex?(exchange.url, gate.exclude_url) ->
+        Logger.debug(
+          "[AutoMockCreator] Skipping - URL #{exchange.url} matches exclude pattern #{gate.exclude_url}"
+        )
+
+        {:skipped, :excluded}
+
+      gate.include_url != nil and not url_matches_regex?(exchange.url, gate.include_url) ->
+        Logger.debug(
+          "[AutoMockCreator] Skipping - URL #{exchange.url} does not match include pattern #{gate.include_url}"
+        )
+
+        {:skipped, :not_included}
+
+      gate.request_data != nil and
+          test_of_type_already_exists?(gate.request_data, gate.tenant_id, gate.test_type) ->
+        Logger.info(
+          "[AutoMockCreator] Skipping - #{gate.test_type} already exists for " <>
+            "#{exchange.method} #{exchange.url}"
+        )
+
+        {:skipped, :already_exists}
+
+      true ->
+        nil
     end
   end
 
@@ -451,6 +503,72 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         end)
     end
   end
+
+  @doc """
+  How deep in the call tree a request sits, from its `REACTIVE-PROXY-TEST-SEQ`.
+
+  The instrumenting policy stamps a plain integer on a call the entry request
+  made, and extends it with `.N` for each further hop, so the depth is the
+  COMPONENT count — not the dot count, which is one lower:
+
+      nil / ""  -> 0   a request carrying no seq (the entry request)
+      "22"      -> 1   a call the entry made
+      "22.1"    -> 2   a call that call made
+
+  ⚠️ A seq is only a depth if the caller EXTENDS it per hop. `TEST-SEQ` is also
+  used as a plain step number on the entry request itself (see
+  `docs/AUTO_MOCK_HEADERS.md`), and such a request reports depth 1 rather than
+  0 — a flow that numbers its own entry calls needs `MAX-DEPTH` one higher.
+  Nothing in the proxy stamps or validates the nesting.
+
+  Empty components are dropped, so a seq built by string-joining that ends in a
+  separator (`"22."`) is not read as one level deeper than it is.
+
+  Public because the depth is a wire-visible concept operators reason about
+  when they set `REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH`.
+  """
+  @spec call_depth(String.t() | nil) :: non_neg_integer()
+  def call_depth(call_seq) when is_binary(call_seq) do
+    call_seq
+    |> String.split(".", trim: true)
+    |> Enum.reject(&(String.trim(&1) == ""))
+    |> length()
+  end
+
+  def call_depth(_call_seq), do: 0
+
+  # Without a cap the whole call tree is recorded: mocking one API also mints
+  # mocks for every backend that API talks to, because the CREATE header travels
+  # with the request. The cap is the operator saying how far down they meant.
+  #
+  # The header arrives raw (`TestMatcher.check_test_header/1` runs per request
+  # and must not pay for parsing it). Failure is CLOSED: a cap nobody can read
+  # is not "no cap" — treating it as unlimited would produce exactly the runaway
+  # the operator was reaching for, silently. Skipping is loud by comparison, and
+  # the request itself is proxied either way.
+  @spec depth_verdict(String.t() | nil, term()) :: :ok | {:skipped, atom()}
+  defp depth_verdict(_call_seq, nil), do: :ok
+
+  defp depth_verdict(call_seq, max_depth) do
+    case parse_max_depth(max_depth) do
+      {:ok, depth} ->
+        if call_depth(call_seq) > depth, do: {:skipped, :too_deep}, else: :ok
+
+      :error ->
+        {:skipped, :invalid_max_depth}
+    end
+  end
+
+  defp parse_max_depth(value) when is_integer(value) and value >= 0, do: {:ok, value}
+
+  defp parse_max_depth(value) when is_binary(value) do
+    case Integer.parse(String.trim(value)) do
+      {depth, ""} when depth >= 0 -> {:ok, depth}
+      _ -> :error
+    end
+  end
+
+  defp parse_max_depth(_value), do: :error
 
   # Determines whether a call should become a mock or spy based on the spy
   # filters and types.

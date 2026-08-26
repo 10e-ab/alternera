@@ -903,6 +903,111 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
     end
   end
 
+  describe "create_test/4 - creation depth" do
+    # The CREATE header travels with the request, so mocking one API also minted
+    # mocks for every backend THAT api called, and so on to the leaves. The seq
+    # header's dots are the nesting, so they are the depth.
+    defp depth_exchange(tenant, seq, attrs) do
+      headers =
+        %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-ID" => "depth"}
+        |> then(fn h -> if seq, do: Map.put(h, "REACTIVE-PROXY-TEST-SEQ", seq), else: h end)
+
+      create_exchange(tenant, Map.merge(%{request_headers: headers}, attrs))
+    end
+
+    test "call_depth/1 counts the seq's nesting" do
+      assert AutoMockCreator.call_depth(nil) == 0
+      assert AutoMockCreator.call_depth("") == 0
+      assert AutoMockCreator.call_depth("22") == 1
+      assert AutoMockCreator.call_depth("22.1") == 2
+      assert AutoMockCreator.call_depth("22.1.3") == 3
+    end
+
+    test "a call within the limit is created", %{tenant: tenant} do
+      exchange = depth_exchange(tenant, "22", %{url: "https://api.example.com/lvl1"})
+
+      assert {:ok, test} =
+               AutoMockCreator.create_test(exchange.id, "depth", tenant.id, create_max_depth: 1)
+
+      assert test.type == :mock
+    end
+
+    test "a call past the limit is skipped", %{tenant: tenant} do
+      exchange = depth_exchange(tenant, "22.1", %{url: "https://api.example.com/lvl2"})
+
+      assert {:skipped, :too_deep} =
+               AutoMockCreator.create_test(exchange.id, "depth", tenant.id, create_max_depth: 1)
+    end
+
+    test "the entry request is depth 0 and survives a limit of 0", %{tenant: tenant} do
+      entry = depth_exchange(tenant, nil, %{url: "https://api.example.com/entry"})
+      nested = depth_exchange(tenant, "1", %{url: "https://api.example.com/called"})
+
+      assert {:ok, _} =
+               AutoMockCreator.create_test(entry.id, "depth", tenant.id, create_max_depth: 0)
+
+      assert {:skipped, :too_deep} =
+               AutoMockCreator.create_test(nested.id, "depth", tenant.id, create_max_depth: 0)
+    end
+
+    test "no limit means every depth is created, as before", %{tenant: tenant} do
+      exchange = depth_exchange(tenant, "22.1.3.4", %{url: "https://api.example.com/deep"})
+
+      assert {:ok, _} = AutoMockCreator.create_test(exchange.id, "depth", tenant.id)
+    end
+
+    test "a string depth from the header is accepted", %{tenant: tenant} do
+      # The header is carried raw off the hot path, so the creator is where
+      # "1" becomes 1.
+      exchange = depth_exchange(tenant, "22.1", %{url: "https://api.example.com/lvl2"})
+
+      assert {:skipped, :too_deep} =
+               AutoMockCreator.create_test(exchange.id, "depth", tenant.id, create_max_depth: "1")
+
+      shallow = depth_exchange(tenant, "22", %{url: "https://api.example.com/lvl1"})
+
+      assert {:ok, _} =
+               AutoMockCreator.create_test(shallow.id, "depth", tenant.id,
+                 create_max_depth: " 1 "
+               )
+    end
+
+    test "an unreadable limit refuses to record rather than recording everything",
+         %{tenant: tenant} do
+      # Failing OPEN here would produce exactly the runaway the header exists to
+      # prevent, and silently — the client never sees the proxy's log.
+      exchange = depth_exchange(tenant, "22.1.3", %{url: "https://api.example.com/deep"})
+
+      for bad <- ["two", "-1", "2.5", ""] do
+        assert {:skipped, :invalid_max_depth} =
+                 AutoMockCreator.create_test(exchange.id, "depth", tenant.id,
+                   create_max_depth: bad
+                 ),
+               "#{inspect(bad)} must not be read as 'no limit'"
+      end
+    end
+
+    test "empty seq components do not inflate the depth" do
+      # A seq built by string-joining can end in a separator; reading "22." as
+      # depth 3 would skip a level the operator asked to keep.
+      assert AutoMockCreator.call_depth("22.") == 1
+      assert AutoMockCreator.call_depth("22..1") == 2
+      assert AutoMockCreator.call_depth(".") == 0
+    end
+
+    test "the depth gate wins over the URL filters", %{tenant: tenant} do
+      # Ordering matters: a too-deep call must be skipped as too_deep, not
+      # reported as an include-miss, or the debug log points at the wrong knob.
+      exchange = depth_exchange(tenant, "22.1", %{url: "https://api.example.com/deep"})
+
+      assert {:skipped, :too_deep} =
+               AutoMockCreator.create_test(exchange.id, "depth", tenant.id,
+                 create_max_depth: 1,
+                 include_url: "api.example.com"
+               )
+    end
+  end
+
   describe "create_test/4 - idempotency" do
     test "skips creation when matching test already exists", %{tenant: tenant} do
       exchange = create_exchange(tenant)

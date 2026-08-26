@@ -3227,6 +3227,18 @@
               </div>
               <div>
                 <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">
+                  REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH
+                </span>
+                <span class="ml-1">
+                  How deep to record. Depth is the number of dot-separated components in <code class="font-mono text-xs">REACTIVE-PROXY-TEST-SEQ</code>: no seq is 0,
+                  <code class="font-mono text-xs">22</code>
+                  is 1, <code class="font-mono text-xs">22.1</code>
+                  is 2 — so the caller must extend the seq per hop. Absent means no limit; an
+                  unreadable value refuses creation rather than lifting the limit.
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">
                   REACTIVE-PROXY-TEST-SPY-SEQ
                 </span>
                 <span class="ml-1">

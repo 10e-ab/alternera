@@ -39,4 +39,47 @@ defmodule ReactiveProxy.Testing.TestMatcherSpySeqHeaderTest do
       refute Map.has_key?(opts.labels, "test-spy-seq")
     end
   end
+
+  describe "check_test_header/1 - REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH" do
+    defp create_headers(extra) do
+      Map.merge(
+        %{
+          "REACTIVE-PROXY-TEST-ID" => "session-1",
+          "REACTIVE-PROXY-TEST-CREATE" => "mock,spy"
+        },
+        extra
+      )
+    end
+
+    test "the value is carried RAW to the create opts" do
+      # This function runs per request (twice on the H1 leg), so it does no
+      # parsing and emits no log line; `AutoMockCreator` validates the value
+      # once, on the CREATE it governs.
+      for sent <- ["0", "1", " 3 ", "not-a-number"] do
+        headers = create_headers(%{"REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH" => sent})
+
+        assert {:auto_create, _id, opts} = TestMatcher.check_test_header(headers)
+        assert opts.create_max_depth == sent
+      end
+    end
+
+    test "the key is absent when the header is not sent" do
+      assert {:auto_create, _id, opts} = TestMatcher.check_test_header(create_headers(%{}))
+      refute Map.has_key?(opts, :create_max_depth)
+    end
+
+    test "a malformed value still yields an :auto_create for the creator to judge" do
+      headers = create_headers(%{"REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH" => "two"})
+
+      assert {:auto_create, "session-1", _opts} = TestMatcher.check_test_header(headers)
+    end
+
+    test "the header is a control action, not a label" do
+      assert "REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH" in TestMatcher.control_headers()
+
+      headers = create_headers(%{"REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH" => "1"})
+      assert {:auto_create, _id, opts} = TestMatcher.check_test_header(headers)
+      refute Map.has_key?(opts.labels, "test-create-max-depth")
+    end
+  end
 end

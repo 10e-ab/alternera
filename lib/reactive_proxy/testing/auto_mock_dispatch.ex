@@ -88,6 +88,7 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
       |> put_opt(:spy_url, opts[:spy_url])
       |> put_opt(:mock_url, opts[:mock_url])
       |> put_opt(:spy_seq, opts[:spy_seq])
+      |> put_opt(:create_max_depth, opts[:create_max_depth])
       |> put_opt(:labels, opts[:labels])
       |> put_opt(:delay, opts[:delay])
       |> put_opt(:assert_request_body, opts[:assert_request_body])
