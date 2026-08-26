@@ -85,8 +85,17 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertionTest do
 
       response = %{response_text_body: "not valid json"}
 
-      assert {:error, reason} = ResponseBodyAssertion.evaluate(config, %{}, response)
-      assert reason =~ "Failed to parse JSON"
+      assert {:error, %{reason: reason, actual: "not valid json"}} =
+               ResponseBodyAssertion.evaluate(config, %{}, response)
+
+      assert reason == "Failed to parse JSON: the actual response body is not valid JSON"
+    end
+
+    test "a stored scalar expected value is valid JSON" do
+      config = %{"operator" => "equals", "value" => 42, "normalize_json" => true}
+
+      assert {:ok, %{passed: true}} =
+               ResponseBodyAssertion.evaluate(config, %{}, %{response_text_body: "42"})
     end
 
     test "fails when expected value is not valid JSON" do
@@ -98,8 +107,10 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertionTest do
 
       response = %{response_text_body: ~s({"valid":"json"})}
 
-      assert {:error, reason} = ResponseBodyAssertion.evaluate(config, %{}, response)
-      assert reason =~ "Failed to parse JSON"
+      assert {:error, %{reason: reason, expected: "not valid json"}} =
+               ResponseBodyAssertion.evaluate(config, %{}, response)
+
+      assert reason == "Failed to parse JSON: the expected value is not valid JSON"
     end
   end
 

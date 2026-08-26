@@ -102,8 +102,8 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertionTest do
 
       request = %{body: "also not json"}
 
-      assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
-      assert reason =~ "Invalid JSON"
+      assert {:error, %{reason: reason}} = RequestBodyAssertion.evaluate(config, request, %{})
+      assert reason =~ "Failed to parse JSON"
     end
   end
 
@@ -639,6 +639,22 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertionTest do
 
     @expected ~s({"engineering_revision":"1","created_date":"2026-08-20T10:46:26Z"})
     @actual ~s({"engineering_revision":"1","created_date":"2026-08-20T10:46:51Z"})
+
+    test "normalize_json names the side that is not JSON" do
+      config = %{"operator" => "equals", "value" => @expected, "normalize_json" => true}
+
+      assert {:error, %{reason: reason, actual: "not json", expected: @expected}} =
+               evaluate_body(config, "not json")
+
+      assert reason == "Failed to parse JSON: the request body is not valid JSON"
+
+      config = %{"operator" => "equals", "value" => "not json", "normalize_json" => true}
+
+      assert {:error, %{reason: reason, actual: @actual, expected: "not json"}} =
+               evaluate_body(config, @actual)
+
+      assert reason == "Failed to parse JSON: the expected value is not valid JSON"
+    end
 
     test "the drifting field fails without ignore_fields" do
       config = %{"type" => "request_body", "operator" => "equals", "value" => @expected}

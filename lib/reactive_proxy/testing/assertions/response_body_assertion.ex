@@ -176,8 +176,8 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
   end
 
   defp evaluate_equals_with_json_comparison(actual_body, expected, ignore_fields, normalize_json) do
-    with {:ok, actual_parsed} <- parse_json(actual_body),
-         {:ok, expected_parsed} <- parse_json(expected) do
+    with {:ok, actual_parsed} <- tag_parse(:actual, actual_body),
+         {:ok, expected_parsed} <- tag_parse(:expected, expected) do
       # Remove ignored fields from both parsed JSON objects. `IgnoreFields` is
       # the shared remover — the review modal's suggestions are generated
       # against the same path syntax, so what is offered is what gets stripped.
@@ -225,8 +225,15 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
          }}
       end
     else
-      {:error, :invalid_json} ->
-        unparseable_json(actual_body, expected, normalize_json)
+      {:error, :invalid_json, side} ->
+        unparseable_json(actual_body, expected, normalize_json, side)
+    end
+  end
+
+  defp tag_parse(side, body) do
+    case parse_json(body) do
+      {:ok, parsed} -> {:ok, parsed}
+      {:error, :invalid_json} -> {:error, :invalid_json, side}
     end
   end
 
@@ -238,10 +245,18 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
   # the literal comparison keeps a plain-text `equals` assertion behaving the
   # way it does with no ignore rules configured; ignoring a JSON path in a body
   # that has no JSON in it is a no-op, not an error.
-  defp unparseable_json(_actual_body, _expected, true),
-    do: {:error, "Failed to parse JSON (actual or expected is not valid JSON)"}
+  defp unparseable_json(actual_body, expected, true, side) do
+    which = if side == :actual, do: "the actual response body", else: "the expected value"
 
-  defp unparseable_json(actual_body, expected, _normalize_json) do
+    {:error,
+     %{
+       reason: "Failed to parse JSON: #{which} is not valid JSON",
+       expected: expected,
+       actual: actual_body
+     }}
+  end
+
+  defp unparseable_json(actual_body, expected, _normalize_json, _side) do
     if actual_body == expected do
       {:ok, %{actual: actual_body, expected: expected, passed: true, normalized: false}}
     else
@@ -455,6 +470,7 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
   end
 
   defp parse_json(data) when is_map(data) or is_list(data), do: {:ok, data}
+  defp parse_json(data) when is_number(data) or is_boolean(data), do: {:ok, data}
 
   defp parse_json(_), do: {:error, :invalid_json}
 
