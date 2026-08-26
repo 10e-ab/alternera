@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Testing.Test do
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.TestMatcher
+  alias ReactiveProxy.Testing.TestsRuntime
 
   # Threshold for storing bodies on disk vs inline (64KB)
   # Bodies larger than this are stored on disk to enable streaming
@@ -159,10 +160,15 @@ defmodule ReactiveProxy.Testing.Test do
       # Invalidate test matcher caches after deletion (after_transaction to avoid
       # race where a concurrent reader repopulates the cache before the commit)
       change after_transaction(fn
-               _changeset, {:ok, record}, _context ->
-                 TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
-                 TestMatcher.invalidate_test_list_cache(record.tenant_id)
-                 refresh_tenant_flags(record.tenant_id)
+               changeset, {:ok, record}, _context ->
+                 # A compiled module's clauses still contain this id, and the
+                 # enabled overlay only ever held rows for EXISTING tests — so
+                 # without this a compiled tenant keeps serving a deleted mock
+                 # inline, with no DB read that could fail closed.
+                 _ =
+                   TestsRuntime.set_test_enabled(hook_tenant(changeset, record), record.id, false)
+
+                 refresh_matcher_after_write(changeset, record)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -207,10 +213,8 @@ defmodule ReactiveProxy.Testing.Test do
       # Invalidate test matcher caches after creation (after_transaction to avoid
       # race where a concurrent reader repopulates the cache before the commit)
       change after_transaction(fn
-               _changeset, {:ok, record}, _context ->
-                 TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
-                 TestMatcher.invalidate_test_list_cache(record.tenant_id)
-                 refresh_tenant_flags(record.tenant_id)
+               changeset, {:ok, record}, _context ->
+                 refresh_matcher_after_write(changeset, record)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -264,10 +268,9 @@ defmodule ReactiveProxy.Testing.Test do
       # Invalidate test matcher caches after update (after_transaction to avoid
       # race where a concurrent reader repopulates the cache before the commit)
       change after_transaction(fn
-               _changeset, {:ok, record}, _context ->
-                 TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
-                 TestMatcher.invalidate_test_list_cache(record.tenant_id)
-                 refresh_tenant_flags(record.tenant_id)
+               changeset, {:ok, record}, _context ->
+                 push_enabled_overlay(changeset, record)
+                 refresh_matcher_after_write(changeset, record)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -523,10 +526,8 @@ defmodule ReactiveProxy.Testing.Test do
       # Invalidate test matcher caches after creation (after_transaction to avoid
       # race where a concurrent reader repopulates the cache before the commit)
       change after_transaction(fn
-               _changeset, {:ok, record}, _context ->
-                 TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
-                 TestMatcher.invalidate_test_list_cache(record.tenant_id)
-                 refresh_tenant_flags(record.tenant_id)
+               changeset, {:ok, record}, _context ->
+                 refresh_matcher_after_write(changeset, record)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -571,10 +572,8 @@ defmodule ReactiveProxy.Testing.Test do
       # Invalidate test matcher caches after update (after_transaction to avoid
       # race where a concurrent reader repopulates the cache before the commit)
       change after_transaction(fn
-               _changeset, {:ok, record}, _context ->
-                 TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
-                 TestMatcher.invalidate_test_list_cache(record.tenant_id)
-                 refresh_tenant_flags(record.tenant_id)
+               changeset, {:ok, record}, _context ->
+                 refresh_matcher_after_write(changeset, record)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -692,6 +691,56 @@ defmodule ReactiveProxy.Testing.Test do
   # resource change, so PathSelector routes the next request correctly.
   # Without this, adding/removing a body matcher wouldn't flip the
   # streaming inspection decision until the next explicit test compile.
+  # Every write hook derives the tenant from the CHANGESET, never from
+  # `record.tenant_id`: the record is whatever the caller selected, and a list
+  # view's narrow select leaves `tenant_id` as `%Ash.NotLoaded{}` — which is
+  # exactly how the tree view's bulk enable/disable/delete came to invalidate
+  # nothing while the proxy kept serving a stale test list. Ash guarantees the
+  # tenant on the changeset for this attribute-multitenant resource, on single
+  # and bulk paths alike. The record is only a fallback.
+  defp hook_tenant(changeset, record) do
+    cond do
+      is_binary(changeset.to_tenant) -> changeset.to_tenant
+      is_binary(changeset.tenant) -> changeset.tenant
+      is_binary(record.tenant_id) -> record.tenant_id
+      true -> nil
+    end
+  end
+
+  # The one place a Test write refreshes the proxy's view of the tenant's tests.
+  #
+  # A bulk caller that will refresh ONCE after the whole batch passes
+  # `context: %{matcher_refresh: :deferred}`; per-record refreshes there would
+  # cost a full-tenant read (with bodies) plus a tenant UPDATE per row. The
+  # enabled overlay push in `:update`/`:destroy` is NOT deferred — it is per
+  # test by nature and cheap.
+  defp refresh_matcher_after_write(changeset, record) do
+    if changeset.context[:matcher_refresh] == :deferred do
+      :ok
+    else
+      tenant = hook_tenant(changeset, record)
+      TestMatcher.invalidate_for_tenant(tenant)
+      refresh_tenant_flags(tenant)
+    end
+  end
+
+  # Compiled modules read enabled state from the runtime's ETS overlay, not the
+  # DB, so any writer that changes `enabled` — MCP, JSON:API, the importer, a
+  # scenario step, the editor — must push it there or a compiled tenant keeps
+  # the old value until the next module load. Reading the NEW value off the
+  # changeset means this works whatever the caller selected.
+  defp push_enabled_overlay(changeset, record) do
+    if Ash.Changeset.changing_attribute?(changeset, :enabled) do
+      enabled = Ash.Changeset.get_attribute(changeset, :enabled)
+
+      if is_boolean(enabled) do
+        _ = TestsRuntime.set_test_enabled(hook_tenant(changeset, record), record.id, enabled)
+      end
+    end
+
+    :ok
+  end
+
   defp refresh_tenant_flags(tenant_id) when is_binary(tenant_id) do
     case TenantFlags.refresh_for_tenant(tenant_id) do
       {:ok, _} ->
@@ -709,7 +758,13 @@ defmodule ReactiveProxy.Testing.Test do
   # tenant_id may be nil or `%Ash.NotLoaded{}` — e.g. a destroy whose record
   # didn't load the attribute (AutoMockCreator.delete_mocks). Nothing to
   # refresh; skip gracefully instead of crashing the action's after_transaction.
-  defp refresh_tenant_flags(_), do: :ok
+  defp refresh_tenant_flags(other) do
+    Logger.warning(
+      "[TenantFlags] NOT refreshed after test change: expected a tenant id, got #{inspect(other)}"
+    )
+
+    :ok
+  end
 
   # Two independent normalizations of a mock's response body:
   #
@@ -922,7 +977,7 @@ defmodule ReactiveProxy.Testing.Test do
     new_path = record.response_body_file_path
 
     if is_binary(old_path) and old_path != new_path do
-      release_owned_body_file(old_path, record.tenant_id, record.id)
+      release_owned_body_file(old_path, hook_tenant(changeset, record), record.id)
     end
 
     {:ok, record}
@@ -930,9 +985,16 @@ defmodule ReactiveProxy.Testing.Test do
 
   defp release_superseded_body_file(_changeset, {:error, error}), do: {:error, error}
 
-  defp release_destroyed_body_file(_changeset, {:ok, record}) do
+  defp release_destroyed_body_file(changeset, {:ok, record}) do
+    # Tenant from the changeset, not the record: under a list view's narrow
+    # select `record.tenant_id` is NotLoaded and the owner check below would
+    # silently skip the reclaim — a leaked file per file-backed mock deleted.
     if is_binary(record.response_body_file_path) do
-      release_owned_body_file(record.response_body_file_path, record.tenant_id, record.id)
+      release_owned_body_file(
+        record.response_body_file_path,
+        hook_tenant(changeset, record),
+        record.id
+      )
     end
 
     {:ok, record}

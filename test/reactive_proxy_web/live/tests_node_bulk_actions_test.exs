@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.TestsNodeBulkActionsTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Testing.Test, as: TestRecord
+  alias ReactiveProxy.Testing.{TestMatcher, TestsCompiler, TestsRuntime, TestsStorage}
 
   @notify_timeout 5_000
   @component_id "tests-list-tab-mocks_spies"
@@ -115,6 +116,209 @@ defmodule ReactiveProxyWeb.TestsNodeBulkActionsTest do
 
     assert {:error, _} = reload_test(ctx.enabled_test.id, ctx.tenant.id)
     assert {:error, _} = reload_test(ctx.disabled_test.id, ctx.tenant.id)
+  end
+
+  # What the proxy would do with the next request for this group's mocks.
+  # `conditions` above are method + path; the matcher normalizes the URL, so a
+  # full request map is needed rather than just the path.
+  defp matcher_request(tenant) do
+    %{
+      method: "GET",
+      url: "https://bulk.example.com/api/bulk",
+      headers: %{},
+      host: "bulk.example.com",
+      path: "/api/bulk",
+      query_string: nil,
+      query_params: %{},
+      scheme: "https",
+      port: 443,
+      client_ip: "127.0.0.1",
+      tenant_id: tenant.id,
+      body: ""
+    }
+  end
+
+  defp proxy_would_match?(tenant) do
+    match?({:ok, _, _}, TestMatcher.find_matching_test(matcher_request(tenant), tenant.id))
+  end
+
+  describe "the proxy's matcher follows the bulk action" do
+    # Before this, the bulk buttons updated the DB but the matcher kept serving
+    # its ETS snapshot: pausing a group left its mocks answering, and resuming
+    # one left them invisible — for the whole session, or until any unrelated
+    # write happened to flush the cache. Every assertion here is against the
+    # matcher, not the DB, because the DB was never the part that was wrong.
+    test "disable-all stops the proxy serving the group's mocks", %{conn: conn} = ctx do
+      # Warm the cache the way a proxied request would, with the mock enabled.
+      assert proxy_would_match?(ctx.tenant)
+
+      {:ok, view, _html} = live(conn, "/tests")
+      click_node_action(view, "node_disable_tests")
+      assert_push_event(view, "notification", %{type: "success"}, @notify_timeout)
+
+      refute proxy_would_match?(ctx.tenant),
+             "the proxy kept serving a mock the operator just disabled"
+    end
+
+    test "enable-all makes the proxy see the group's mocks again", %{conn: conn} = ctx do
+      # Start from every mock disabled and the matcher having cached that.
+      for t <- [ctx.enabled_test, ctx.disabled_test] do
+        t
+        |> Ash.Changeset.for_update(:update, %{enabled: false}, authorize?: false)
+        |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+      end
+
+      refute proxy_would_match?(ctx.tenant)
+
+      {:ok, view, _html} = live(conn, "/tests")
+      click_node_action(view, "node_enable_tests")
+      assert_push_event(view, "notification", %{type: "success"}, @notify_timeout)
+
+      assert proxy_would_match?(ctx.tenant),
+             "the proxy could not see mocks the operator just enabled"
+    end
+
+    test "delete-all stops the proxy serving the deleted mocks", %{conn: conn} = ctx do
+      assert proxy_would_match?(ctx.tenant)
+
+      {:ok, view, _html} = live(conn, "/tests")
+      click_node_action(view, "node_delete_tests")
+      assert_push_event(view, "notification", %{type: "success"}, @notify_timeout)
+
+      refute proxy_would_match?(ctx.tenant),
+             "the proxy kept serving a mock that no longer exists"
+    end
+  end
+
+  describe "a bulk that fails to write" do
+    # The node buttons are not policy-gated, but Test's update policy allows
+    # only tenant_admin/test_admin. A log_viewer's "Disable all" therefore
+    # writes nothing — and the compiled runtime's enabled overlay used to be
+    # flipped for every record REGARDLESS, so compiled mocks vanished from the
+    # proxy while the DB (and the toast) said nothing had changed.
+    test "leaves the enabled overlay alone for rows that did not write",
+         %{tenant: tenant} = ctx do
+      viewer =
+        create_user(%{
+          email: "viewer#{System.unique_integer([:positive])}@example.com",
+          password: "Password123!",
+          password_confirmation: "Password123!"
+        })
+
+      create_membership(viewer, tenant, "log_viewer")
+
+      Ash.update!(viewer, %{current_tenant_id: tenant.id},
+        action: :set_current_tenant,
+        authorize?: false
+      )
+
+      # Overlay says enabled, as a fresh module load would leave it.
+      TestsRuntime.set_test_enabled(tenant.id, ctx.enabled_test.id, true)
+
+      conn = log_in_user(Phoenix.ConnTest.build_conn(), viewer)
+      {:ok, view, _html} = live(conn, "/tests")
+      click_node_action(view, "node_disable_tests")
+
+      assert_push_event(view, "notification", %{type: "error", message: msg}, @notify_timeout)
+      assert msg =~ "failed to disable"
+
+      assert {:ok, %{enabled: true}} = reload_test(ctx.enabled_test.id, tenant.id)
+
+      assert TestsRuntime.test_enabled?(tenant.id, ctx.enabled_test.id, true),
+             "a failed write must not flip the compiled runtime's overlay"
+    end
+  end
+
+  describe "side effects of the bulk action the matcher cannot see" do
+    test "delete-all reclaims a file-backed mock's body file", %{conn: conn} = ctx do
+      # Bodies over the inline threshold spill to disk on create; the destroy
+      # hook reclaims the file only if the path was selected onto the record.
+      # The tree view's select did not include it, so bulk delete leaked every
+      # file-backed mock's body — silently, nothing else ever sweeps that dir.
+      big =
+        create_mock(ctx.tenant, %{
+          name: "Bulk File Mock",
+          response_text_body: String.duplicate("x", 70_000)
+        })
+
+      assert is_binary(big.response_body_file_path), "fixture must be file-backed"
+      assert File.exists?(big.response_body_file_path)
+
+      {:ok, view, _html} = live(conn, "/tests")
+      click_node_action(view, "node_delete_tests")
+      assert_push_event(view, "notification", %{type: "success"}, @notify_timeout)
+
+      refute File.exists?(big.response_body_file_path),
+             "the destroy hook must see :response_body_file_path to reclaim it"
+    end
+  end
+
+  describe "the compiled runtime follows the bulk action" do
+    # Compiled modules consult a per-node enabled overlay and never re-read the
+    # DB for a match, so a bulk that only wrote rows left them serving disabled
+    # (and DELETED) mocks inline. Every test tenant above matches via the
+    # interpreted fallback, which is why these needed a compiled tenant.
+    defp compile_and_activate!(tenant_id, tests) do
+      test_maps =
+        Enum.map(tests, fn t ->
+          %{
+            "id" => t.id,
+            "name" => t.name,
+            "type" => "mock",
+            "enabled" => true,
+            "priority" => t.priority,
+            "conditions" => t.conditions,
+            "status_code" => t.status_code,
+            "response_text_body" => t.response_text_body
+          }
+        end)
+
+      {:ok, result} =
+        TestsCompiler.compile_tests(tenant_id, test_maps, version: 1, test_type: :mock)
+
+      :ok =
+        TestsStorage.store_bytecode(
+          tenant_id,
+          1,
+          result.module_name,
+          result.bytecode,
+          nil,
+          result.metadata
+        )
+
+      {:ok, _} = TestsStorage.set_active_version_by_type(tenant_id, :mock, 1)
+      :ok
+    end
+
+    defp compiled_match?(tenant) do
+      match?({:ok, _, _}, TestsRuntime.execute_mock_match(tenant.id, matcher_request(tenant)))
+    end
+
+    test "disable-all stops the compiled module serving the group", %{conn: conn} = ctx do
+      compile_and_activate!(ctx.tenant.id, [ctx.enabled_test, ctx.disabled_test])
+      TestsRuntime.set_test_enabled(ctx.tenant.id, ctx.disabled_test.id, false)
+      assert compiled_match?(ctx.tenant), "fixture: the compiled module must match first"
+
+      {:ok, view, _html} = live(conn, "/tests")
+      click_node_action(view, "node_disable_tests")
+      assert_push_event(view, "notification", %{type: "success"}, @notify_timeout)
+
+      refute TestsRuntime.test_enabled?(ctx.tenant.id, ctx.enabled_test.id, true)
+      refute compiled_match?(ctx.tenant), "the compiled runtime kept serving a disabled mock"
+    end
+
+    test "delete-all stops the compiled module serving the deleted mocks", %{conn: conn} = ctx do
+      compile_and_activate!(ctx.tenant.id, [ctx.enabled_test, ctx.disabled_test])
+      TestsRuntime.set_test_enabled(ctx.tenant.id, ctx.disabled_test.id, false)
+      assert compiled_match?(ctx.tenant)
+
+      {:ok, view, _html} = live(conn, "/tests")
+      click_node_action(view, "node_delete_tests")
+      assert_push_event(view, "notification", %{type: "success"}, @notify_timeout)
+
+      # The module's clauses still contain the ids; only the overlay can say no.
+      refute compiled_match?(ctx.tenant), "the compiled runtime kept serving a DELETED mock"
+    end
   end
 
   test "partial failure is reported with the failed/total counts", %{conn: conn} do

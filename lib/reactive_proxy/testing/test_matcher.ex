@@ -94,22 +94,93 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   @doc """
-  Invalidates the host no-match cache for a tenant.
-  Should be called when tests are created, updated, or deleted.
+  Invalidates every matcher cache for a tenant, in the only safe order.
+
+  Three things live in ETS per tenant and all three must move together:
+
+    * a **generation counter** — bumped FIRST, so a loader whose DB read began
+      before this call (and would otherwise re-insert the pre-commit list a
+      moment later) sees a changed generation and declines to cache;
+    * the cached **enabled test list** — the source;
+    * the **host no-match cache** — DERIVED from the list, so it is deleted
+      after the list, never before: deleting it first opens a gap in which a
+      request re-derives a stale no-match entry from the still-cached list,
+      and that entry survives the list delete.
+
+  `invalidate_test_list_cache/1` and `invalidate_host_no_match_cache/1` both
+  route here, so no call site can get the order wrong.
+
+  Tolerates a non-binary tenant id — a destroy hook must not crash because
+  `tenant_id` was not selected back onto the record — but LOUDLY: silently
+  doing nothing here is how the proxy came to serve disabled mocks for a whole
+  working session.
   """
-  def invalidate_host_no_match_cache(tenant_id) do
+  def invalidate_for_tenant(tenant_id) when is_binary(tenant_id) do
+    ensure_test_list_cache()
+    _ = bump_generation(tenant_id)
+    _ = TenantFlags.invalidate(tenant_id)
+
+    :ets.delete(@test_list_cache, tenant_id)
+
     case :ets.info(@no_match_cache) do
       :undefined ->
         :ok
 
       _ ->
-        # Delete all entries for this tenant (cache key is {tenant_id, host, version})
-        match_spec = [
+        # Every entry for this tenant (cache key is {tenant_id, host, version})
+        :ets.select_delete(@no_match_cache, [
           {{{:"$1", :_, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
-        ]
+        ])
 
-        :ets.select_delete(@no_match_cache, match_spec)
         :ok
+    end
+  end
+
+  def invalidate_for_tenant(other) do
+    Logger.warning(
+      "[TestMatcher] caches NOT invalidated: expected a tenant id, got #{inspect(other)} — " <>
+        "the write hook could not determine the tenant; the matcher may serve stale tests"
+    )
+
+    :ok
+  end
+
+  @doc "See `invalidate_for_tenant/1`; kept for its many call sites."
+  def invalidate_host_no_match_cache(tenant_id), do: invalidate_for_tenant(tenant_id)
+
+  @doc "See `invalidate_for_tenant/1`; kept for its many call sites."
+  def invalidate_test_list_cache(tenant_id), do: invalidate_for_tenant(tenant_id)
+
+  # The generation counter shares the test-list table under a tuple key so it
+  # exists exactly when the cache does. A missing row reads as 0.
+  @doc false
+  def current_generation(tenant_id) do
+    case :ets.info(@test_list_cache) do
+      :undefined ->
+        0
+
+      _ ->
+        case :ets.lookup(@test_list_cache, {:gen, tenant_id}) do
+          [{_, gen}] -> gen
+          [] -> 0
+        end
+    end
+  end
+
+  defp bump_generation(tenant_id) do
+    :ets.update_counter(@test_list_cache, {:gen, tenant_id}, 1, {{:gen, tenant_id}, 0})
+  end
+
+  # Store only if nothing invalidated the tenant since `gen` was read. The
+  # caller still gets its freshly-read list either way — it is correct for the
+  # request in hand; it just must not become the cache when it may be stale.
+  @doc false
+  def store_test_list_if_current(tenant_id, gen, tests) do
+    if current_generation(tenant_id) == gen do
+      :ets.insert(@test_list_cache, {tenant_id, tests})
+      :ok
+    else
+      :stale
     end
   end
 
@@ -133,54 +204,24 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   defp check_host_no_match_cache(_tenant_id, _host, _effective_version), do: :not_cached
 
-  # Cache that a host has no matching tests
-  defp cache_host_no_match(tenant_id, host, effective_version) when is_binary(host) do
+  # Cache that a host has no matching tests — unless the tenant was
+  # invalidated while this request was deriving the verdict, in which case
+  # the verdict may describe a list that no longer exists.
+  defp cache_host_no_match(tenant_id, host, effective_version, gen) when is_binary(host) do
     case :ets.info(@no_match_cache) do
       :undefined ->
         :ok
 
       _ ->
-        cache_key = {tenant_id, host, effective_version}
-        :ets.insert(@no_match_cache, {cache_key, true})
+        if current_generation(tenant_id) == gen do
+          :ets.insert(@no_match_cache, {{tenant_id, host, effective_version}, true})
+        end
+
         :ok
     end
   end
 
-  defp cache_host_no_match(_tenant_id, _host, _effective_version), do: :ok
-
-  @doc """
-  Invalidates the test list cache for a tenant.
-  Should be called when tests are created, updated, or deleted.
-
-  Also invalidates `ReactiveProxy.Settings.TenantFlags` for the same
-  tenant — the `body_inspection_required` flag is derived from the
-  test list (plus rules), so a test mutation that doesn't drop the
-  flag cache leaves the streaming path's body-inspection decision
-  stale long after the tests change.
-
-  Tolerates a non-binary `tenant_id` (e.g. `%Ash.NotLoaded{}` returned
-  by destroy hooks when the attribute wasn't selected back onto the
-  record). The legacy `ets:delete` path silently no-ops on weird
-  keys, but `TenantFlags.invalidate/1` raises on non-binary input;
-  without this guard, a Test destroy crashes inside
-  `Test.change_after_transaction` and the cache stays stale, which
-  in turn pins the streaming dispatcher to legacy until the next
-  successful mutation.
-  """
-  def invalidate_test_list_cache(tenant_id) do
-    if is_binary(tenant_id) do
-      _ = TenantFlags.invalidate(tenant_id)
-    end
-
-    case :ets.info(@test_list_cache) do
-      :undefined ->
-        :ok
-
-      _ ->
-        :ets.delete(@test_list_cache, tenant_id)
-        :ok
-    end
-  end
+  defp cache_host_no_match(_tenant_id, _host, _effective_version, _gen), do: :ok
 
   # Ensure the test list cache ETS table exists (lazy creation for hot-reload)
   defp ensure_test_list_cache do
@@ -211,7 +252,11 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         loading_key = {:loading, tenant_id}
 
         if :ets.insert_new(@test_list_cache, {loading_key, true}) do
-          # We won the race - fetch from DB
+          # We won the race - fetch from DB. The generation is read BEFORE the
+          # read: if a write invalidates the tenant while the query runs, this
+          # list predates the commit and must not become the cache.
+          gen = current_generation(tenant_id)
+
           try do
             tests =
               ReactiveProxy.Testing.Test
@@ -219,7 +264,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
               |> Ash.read!(tenant: tenant_id)
               |> Enum.reject(fn test -> test.type == :probe end)
 
-            :ets.insert(@test_list_cache, {tenant_id, tests})
+            _ = store_test_list_if_current(tenant_id, gen, tests)
             tests
           after
             :ets.delete(@test_list_cache, loading_key)
@@ -533,6 +578,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   defp do_find_matching_test(request, tenant_id, host, version_overrides, effective_mock_version) do
     Logger.debug("[TestMatcher] Finding matching test for request")
 
+    # Read before any lookup: a no-match verdict derived from this point on is
+    # only cacheable if no write invalidates the tenant while deriving it.
+    gen = current_generation(tenant_id)
+
     # Try compiled tests first if enabled
     case TestsRuntime.execute_match(tenant_id, request, version_overrides) do
       {:ok, test_data, match_info} when is_map(test_data) ->
@@ -550,7 +599,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       {:error, :no_host_tests} ->
         # Compiled module confirmed: this host has no tests at all. Safe to cache.
         Logger.debug("[TestMatcher] No compiled tests for host #{host}")
-        cache_host_no_match(tenant_id, host, effective_mock_version)
+        cache_host_no_match(tenant_id, host, effective_mock_version, gen)
         {:error, :no_match}
 
       {:error, :no_match} ->
@@ -567,10 +616,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         case result do
           {:error, :no_host_tests} ->
             Logger.debug("[TestMatcher] No interpreted tests for host #{host}")
-            cache_host_no_match(tenant_id, host, effective_mock_version)
+            cache_host_no_match(tenant_id, host, effective_mock_version, gen)
 
           {:error, :no_tests} ->
-            cache_host_no_match(tenant_id, host, effective_mock_version)
+            cache_host_no_match(tenant_id, host, effective_mock_version, gen)
 
           _ ->
             :ok

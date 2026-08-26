@@ -10,12 +10,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.Assertions.Evaluator
   alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Scenario
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Testing.TestsRuntime
   alias ReactiveProxy.Testing.TestsStorage
   alias ReactiveProxy.Workers.TestStalenessChecker
@@ -3512,7 +3514,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         :update_available,
         :labels,
         :status_code,
-        :conditions
+        :conditions,
+        # These records feed the node bulk DELETE, whose destroy hook reclaims
+        # a file-backed body only if the path was selected — otherwise it
+        # silently leaks the file.
+        :response_body_file_path
       ])
 
     tests =
@@ -3756,31 +3762,17 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   # Runs inside a Task: performs the bulk action and reports completion back
   # to the LiveView so the component can clear its busy state.
+  #
+  # The completion message is sent from `after`, unconditionally: it is the
+  # ONLY thing that clears the node's busy flag, so an exit or raise anywhere
+  # in here used to leave the node's buttons disabled until remount.
   defp run_node_bulk_action(tests, path, action, opts) do
     total = length(tests)
+    outcome = %{total: total, errors: total, warnings: []}
 
-    {done_total, error_count} =
+    outcome =
       try do
-        result =
-          case action do
-            :delete ->
-              Ash.bulk_destroy(tests, :destroy, %{},
-                actor: opts.current_user,
-                tenant: opts.tenant_id,
-                strategy: :stream,
-                return_errors?: true
-              )
-
-            _ ->
-              Ash.bulk_update(tests, :update, %{enabled: action == :enable},
-                actor: opts.current_user,
-                tenant: opts.tenant_id,
-                strategy: :stream,
-                return_records?: false,
-                return_errors?: true
-              )
-          end
-
+        result = run_node_bulk(tests, action, opts)
         error_count = result.error_count
 
         if error_count > 0 do
@@ -3789,21 +3781,93 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           )
         end
 
-        {total, error_count}
+        warnings = refresh_matcher_after_bulk(tests, action, opts.tenant_id)
+        %{total: total, errors: error_count, warnings: warnings}
       rescue
         e ->
           Logger.error(
             "[TestsListTab] Node bulk #{action} crashed (path=#{path}): #{Exception.message(e)}"
           )
 
-          {total, total}
+          outcome
+      catch
+        :exit, reason ->
+          Logger.error(
+            "[TestsListTab] Node bulk #{action} exited (path=#{path}): #{inspect(reason)}"
+          )
+
+          outcome
       end
 
     send(
       opts.liveview_pid,
-      {:tests_list_node_bulk_complete, opts.component_id, path, action,
-       %{total: done_total, errors: error_count}}
+      {:tests_list_node_bulk_complete, opts.component_id, path, action, outcome}
     )
+  end
+
+  # `matcher_refresh: :deferred` tells each record's after_transaction hook
+  # NOT to refresh the matcher — that would cost a full-tenant read (with
+  # bodies) plus a tenant UPDATE per row. The hooks still push each record's
+  # enabled state into the compiled runtime's overlay, and only for rows that
+  # actually wrote: a failed row (policy, validation, stale record) runs no
+  # hook, so the overlay cannot drift from the DB.
+  defp run_node_bulk(tests, :delete, opts) do
+    Ash.bulk_destroy(tests, :destroy, %{},
+      actor: opts.current_user,
+      tenant: opts.tenant_id,
+      context: %{matcher_refresh: :deferred},
+      strategy: :stream,
+      return_errors?: true
+    )
+  end
+
+  defp run_node_bulk(tests, action, opts) do
+    Ash.bulk_update(tests, :update, %{enabled: action == :enable},
+      actor: opts.current_user,
+      tenant: opts.tenant_id,
+      context: %{matcher_refresh: :deferred},
+      strategy: :stream,
+      return_records?: false,
+      return_errors?: true
+    )
+  end
+
+  # The single, fenced refresh the per-record hooks deferred to — from the
+  # tenant id this LiveView KNOWS, never from a record's `tenant_id`, which the
+  # tree view's select does not load. Returns the operator-facing warnings the
+  # single-row toggle would have shown: a STATIC compiled version ignores
+  # runtime toggles entirely, so "Disabled N tests" would otherwise be a green
+  # toast over a module still serving all N.
+  defp refresh_matcher_after_bulk(tests, action, tenant_id) do
+    TestMatcher.invalidate_for_tenant(tenant_id)
+
+    case TenantFlags.refresh_for_tenant(tenant_id) do
+      {:ok, _} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "[TestsListTab] TenantFlags refresh failed after bulk #{action} for #{tenant_id}: " <>
+            inspect(reason)
+        )
+    end
+
+    if action in [:enable, :disable] do
+      tests
+      |> Enum.map(& &1.type)
+      |> Enum.uniq()
+      |> Enum.flat_map(fn type ->
+        case TestsStorage.active_version_static(tenant_id, type) do
+          {:static, version} ->
+            [ReactiveProxyWeb.TestsLive.static_version_toggle_warning(type, version)]
+
+          :runtime_toggled ->
+            []
+        end
+      end)
+    else
+      []
+    end
   end
 
   defp load_test_executions(socket, test_id) do

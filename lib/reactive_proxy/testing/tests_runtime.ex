@@ -333,6 +333,18 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   @spec set_test_enabled(binary(), binary(), boolean()) :: :ok
   def set_test_enabled(tenant_id, test_id, enabled) do
     GenServer.call(__MODULE__, {:set_test_enabled, tenant_id, test_id, enabled})
+  catch
+    # Same shape as `ensure_active_module/3`: this is called from write hooks
+    # and a LiveView Task, and a bare exit (runtime restarting, 5 s timeout
+    # behind a module load) would escape their `rescue` and kill the caller
+    # AFTER the row committed.
+    :exit, reason ->
+      Logger.warning(
+        "[TestsRuntime] set_test_enabled(#{test_id}=#{enabled}) failed: #{inspect(reason)} — " <>
+          "the compiled runtime may serve stale enabled state until the next module load"
+      )
+
+      {:error, reason}
   end
 
   @doc """

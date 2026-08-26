@@ -358,7 +358,9 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
 
     query =
       Test
-      |> Ash.Query.select([:id, :type, :conditions])
+      # `:response_body_file_path` so the destroy hook can reclaim a
+      # file-backed body — without it the hook silently leaks the file.
+      |> Ash.Query.select([:id, :type, :conditions, :response_body_file_path])
       |> Ash.Query.filter(
         fragment(
           "EXISTS (SELECT 1 FROM jsonb_each(?) c WHERE c.value->>'type' = 'header' AND upper(c.value->>'field') = 'REACTIVE-PROXY-TEST-ID' AND c.value->>'value' = ?)",

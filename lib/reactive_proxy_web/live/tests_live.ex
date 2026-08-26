@@ -2219,13 +2219,20 @@ defmodule ReactiveProxyWeb.TestsLive do
   # Node-level bulk enable/disable/delete finished.
   def handle_info(
         {:tests_list_node_bulk_complete, component_id, path, action,
-         %{total: total, errors: errors}},
+         %{total: total, errors: errors} = outcome},
         socket
       ) do
     send_update(TestsListTab,
       id: component_id,
       node_bulk_complete: %{path: path, action: action, total: total, errors: errors}
     )
+
+    # A static compiled version ignores the toggle the operator just made; the
+    # single-row toggle warns about this and the bulk path must too.
+    socket =
+      outcome
+      |> Map.get(:warnings, [])
+      |> Enum.reduce(socket, &notify_warning(&2, &1))
 
     socket =
       if errors > 0 do
