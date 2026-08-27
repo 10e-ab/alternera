@@ -47,6 +47,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
                      "REACTIVE-PROXY-TEST-MOCK-URL",
                      "REACTIVE-PROXY-TEST-SPY-SEQ",
                      "REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH",
+                     # Consumed by the instrumenting policy (count scoping), which
+                     # forwards every reactive-proxy-test-* header to in-scope
+                     # backend calls — so the proxy sees it too. Never a label.
+                     "REACTIVE-PROXY-TEST-COUNT-EXCLUDE-PATH",
                      "REACTIVE-PROXY-TEST-LABELS",
                      "REACTIVE-PROXY-TEST-SEQ",
                      "REACTIVE-PROXY-TEST-DELAY",

@@ -3239,6 +3239,23 @@
               </div>
               <div>
                 <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">
+                  REACTIVE-PROXY-TEST-COUNT-EXCLUDE-PATH
+                </span>
+                <span class="ml-1">
+                  Regex evaluated by the instrumenting policy, not the proxy: backend calls whose
+                  outgoing <em>path</em>
+                  (host and base path stripped) matches are counted in the
+                  report's <code class="font-mono text-xs">summary.excluded</code>, get no
+                  <code class="font-mono text-xs">REACTIVE-PROXY-TEST-SEQ</code>
+                  and carry no test headers at all — plain passthrough, never mocked/spied. Keeps
+                  conditional calls (e.g. an OAuth2 token fetch) from making
+                  <code class="font-mono text-xs">summary.count</code>
+                  flap; assert on <code class="font-mono text-xs">count − excluded</code>. Case-sensitive;
+                  use <code class="font-mono text-xs">(?i)</code>.
+                </span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">
                   REACTIVE-PROXY-TEST-SPY-SEQ
                 </span>
                 <span class="ml-1">
