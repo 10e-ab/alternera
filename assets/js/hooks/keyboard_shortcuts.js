@@ -6,7 +6,7 @@
  *   G R  → /routing-rules
  *   G T  → /tests
  *   G O  → /observatory
- *   G A  → /admin
+ *   G A  → Admin (/admin, or /tenants/:id for tenant admins)
  *   G ,  → /settings
  *   G /  → open command palette in Navigation mode
  *   G ?  → open command palette in Filter mode ("?")
@@ -105,12 +105,19 @@ export function initKeyboardShortcuts() {
       }
 
       // G + page key → navigate by clicking the matching nav link in the header.
+      // Prefer the link that advertises this shortcut (data-shortcut="G A"): the
+      // layout picks the destination per user (e.g. Admin is /admin for super
+      // admins but /tenants/:id for tenant admins in Free mode), so the hardcoded
+      // path is only a fallback when no such link is rendered.
       if (PAGE_SHORTCUTS[key]) {
         e.preventDefault();
         const path = PAGE_SHORTCUTS[key];
-        const link = document.querySelector(
-          `header a[href="${path}"], header a[href^="${path}?"]`
-        );
+        const hint = `G ${key.toUpperCase()}`;
+        const link =
+          document.querySelector(`header a[data-shortcut="${hint}"]`) ||
+          document.querySelector(
+            `header a[href="${path}"], header a[href^="${path}?"]`
+          );
         if (link) {
           link.click();
         } else {
