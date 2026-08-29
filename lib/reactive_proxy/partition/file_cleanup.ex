@@ -131,27 +131,40 @@ defmodule ReactiveProxy.Partition.FileCleanup do
     end
   end
 
-  # Period tree: a single directory named after the period.
+  # Period tree: a single directory for the WHOLE period, so there is no
+  # per-day granularity to hold today back with — the only safe move is to
+  # leave a period that has not ended alone. StreamingBodyCollector (still
+  # live for CONNECT and legacy H1) writes into the current period's
+  # directory and may have a file open in it right now, and truncate is
+  # offered for exactly that period. Nothing leaks by waiting: retention and
+  # manual drop only ever act on elapsed periods, and an elapsed directory
+  # can no longer gain a writer.
   defp delete_period_tree_files(table_type, tenant_id, %Period{} = period) do
-    case Naming.storage_path(table_type, tenant_id, period) do
-      nil ->
-        :ok
+    with true <- elapsed?(period),
+         relative_path when not is_nil(relative_path) <-
+           Naming.storage_path(table_type, tenant_id, period) do
+      full_path = Path.join(get_storage_dir(), relative_path)
 
-      relative_path ->
-        full_path = Path.join(get_storage_dir(), relative_path)
+      case remove_dir(full_path, get_storage_dir()) do
+        :deleted ->
+          Logger.info("Deleted #{table_type} period files: #{full_path}")
+          :ok
 
-        case remove_dir(full_path, get_storage_dir()) do
-          :deleted ->
-            Logger.info("Deleted #{table_type} period files: #{full_path}")
-            :ok
+        :absent ->
+          :ok
 
-          :absent ->
-            :ok
-
-          {:error, reason} ->
-            {:error, reason}
-        end
+        {:error, reason} ->
+          {:error, reason}
+      end
+    else
+      # Not elapsed, or a table type without file storage.
+      _ -> :ok
     end
+  end
+
+  # end_date is exclusive, so the period has ended once today has reached it.
+  defp elapsed?(%Period{end_date: end_date}) do
+    Date.compare(end_date, Date.utc_today()) != :gt
   end
 
   # Days the period covers, up to but NOT including today.

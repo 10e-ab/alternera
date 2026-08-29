@@ -142,7 +142,8 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
 
   describe "file cleanup" do
     test "delete_week_files/3 removes entire directory", %{tenant: tenant} do
-      {year, week} = current_week()
+      # An elapsed week: the period directory can no longer gain a writer.
+      {year, week} = Period.to_year_week(elapsed_period())
 
       # Create files for a week
       week_dir = create_week_files(tenant.id, year, week)
@@ -154,6 +155,19 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
 
       # Directory should be gone
       refute File.exists?(week_dir)
+    end
+
+    # The legacy tree is ONE directory for the whole period, so today cannot be
+    # held back within it the way the date tree does. StreamingBodyCollector
+    # (CONNECT and legacy H1) writes there for the current period and may hold
+    # a file open — and truncate is offered for exactly that period.
+    test "leaves the current period's directory alone", %{tenant: tenant} do
+      {year, week} = current_week()
+      week_dir = create_week_files(tenant.id, year, week)
+
+      assert :ok = FileCleanup.delete_week_files(tenant.id, year, week)
+
+      assert File.exists?(week_dir)
     end
 
     test "delete_week_files/3 is idempotent", %{tenant: tenant} do
