@@ -28,6 +28,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestIdHeader
   alias ReactiveProxy.Testing.TestMatcher
 
   @doc """
@@ -1268,10 +1269,13 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         conditions
       end
 
+    # The client spells the header however it likes, so write back under the key
+    # already there — a plain `Map.put/3` of the canonical name leaves the stored
+    # request carrying the same header under two spellings.
     request_headers =
       (exchange.request_headers || %{})
       |> strip_sensitive_headers()
-      |> Map.put("REACTIVE-PROXY-TEST-ID", test_id)
+      |> TestIdHeader.put(test_id)
 
     filtered_response_headers = mock_response_headers(exchange)
 

@@ -8,9 +8,9 @@ defmodule ReactiveProxyWeb.SearchLive do
   require Logger
   require Ash.Query
   alias ReactiveProxy.Partition.UUIDv7
-  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch, Timeline}
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
@@ -2925,35 +2925,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     format_timeline_buckets("requests", buckets)
   end
 
-  # List of illegal/reserved headers that should never be set in tests
-  @illegal_headers [
-    "content-length",
-    "transfer-encoding",
-    "date",
-    "connection",
-    "keep-alive",
-    "host",
-    "upgrade",
-    "te",
-    "trailer",
-    "proxy-connection",
-    "proxy-authenticate",
-    "proxy-authorization"
-  ]
-
-  # Filter out illegal headers from flat header map
-  defp filter_illegal_headers(headers) when is_map(headers) do
-    headers
-    |> Enum.reject(fn {name, _value} ->
-      downcased = String.downcase(name)
-      # Filter out illegal headers and any reactive-proxy-* headers
-      downcased in @illegal_headers || String.starts_with?(downcased, "reactive-proxy-")
-    end)
-    |> Map.new()
-  end
-
-  defp filter_illegal_headers(_), do: %{}
-
   # Private helper to create test from exchange
   defp handle_create_test_from_exchange(request_id, test_type, socket)
        when test_type in [:mock, :spy, :probe] do
@@ -2978,22 +2949,15 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   defp do_create_test_from_exchange(exchange, test_type, tenant_id, current_user, socket) do
-    test_params = build_search_test_params(exchange, test_type, tenant_id)
+    params = TestFromExchange.params(exchange, test_type, tenant_id)
 
-    case Ash.create(ReactiveProxy.Testing.Test, test_params,
+    case Ash.create(ReactiveProxy.Testing.Test, params,
            actor: current_user,
            tenant: tenant_id,
            authorize?: true
          ) do
       {:ok, created_test} ->
-        update_search_test_conditions(
-          created_test,
-          exchange,
-          test_type,
-          tenant_id,
-          current_user,
-          socket
-        )
+        notify_search_test_created(created_test, test_type, socket)
 
       {:error, error} ->
         test_type_name = test_type_lowercase(test_type)
@@ -3002,154 +2966,22 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  defp build_search_test_params(exchange, test_type, tenant_id) do
-    url_string = exchange.url || "/"
-    url_without_query = strip_url_query_params(url_string)
-    test_name = "#{test_type_titlecase(test_type)} #{exchange.method} #{url_without_query}"
+  defp notify_search_test_created(created_test, test_type, socket) do
+    test_type_name = test_type_titlecase(test_type)
+    message = "#{test_type_name} created successfully"
 
-    %{
-      tenant_id: tenant_id,
-      name: test_name,
-      description: "",
-      enabled: true,
-      type: test_type,
-      priority: 100,
-      conditions: %{},
-      request_headers: exchange.request_headers,
-      query_params: exchange.query_params,
-      request_text_body: exchange.request_text_body,
-      request_binary_body: exchange.request_binary_body,
-      request_body_file_path: exchange.request_body_file_path,
-      request_content_type: exchange.request_content_type,
-      request_body_size: exchange.request_body_size,
-      request_storage_type: exchange.request_storage_type,
-      request_is_truncated: exchange.request_is_truncated,
-      status_code: exchange.status_code,
-      response_headers: filter_illegal_headers(exchange.response_headers),
-      response_text_body: exchange.response_text_body,
-      response_binary_body: exchange.response_binary_body,
-      response_body_file_path: exchange.response_body_file_path,
-      response_content_type: exchange.response_content_type,
-      response_body_size: exchange.response_body_size,
-      response_storage_type: exchange.response_storage_type,
-      response_is_truncated: exchange.response_is_truncated,
-      response_time_us: exchange.response_time_us,
-      response_delay_ms: 0,
-      assertions: %{},
-      client_ip: exchange.client_ip,
-      user_agent: exchange.user_agent,
-      created_from_request_id: exchange.id
-    }
-  end
-
-  defp strip_url_query_params(url_string) do
-    uri = URI.parse(url_string)
-    if uri.query, do: String.replace(url_string, "?#{uri.query}", ""), else: url_string
-  end
-
-  defp update_search_test_conditions(
-         created_test,
-         exchange,
-         test_type,
-         tenant_id,
-         current_user,
-         socket
-       ) do
-    mock_id = if test_type == :mock, do: Ash.UUID.generate(), else: nil
-    conditions = build_search_test_conditions(exchange, test_type, mock_id)
-
-    updates =
-      if mock_id do
-        test_seq =
-          HeaderUtils.get_header_case_insensitive(
-            exchange.request_headers || %{},
-            "REACTIVE-PROXY-TEST-SEQ"
-          )
-
-        request_headers =
-          (created_test.request_headers || %{})
-          |> Map.put("REACTIVE-PROXY-TEST-ID", mock_id)
-          |> then(fn h ->
-            if test_seq, do: Map.put(h, "REACTIVE-PROXY-TEST-SEQ", test_seq), else: h
-          end)
-
-        %{"conditions" => conditions, "request_headers" => request_headers}
-      else
-        %{"conditions" => conditions}
-      end
-
-    case Ash.update(created_test, updates,
-           actor: current_user,
-           tenant: tenant_id,
-           authorize?: true
-         ) do
-      {:ok, updated_test} ->
-        test_type_name = test_type_titlecase(test_type)
-        message = "#{test_type_name} created successfully"
-        edit_url = "/tests/#{updated_test.id}/edit"
-
-        socket =
-          socket
-          |> put_flash(:info, message)
-          |> push_event("notification", %{
-            type: "success",
-            message: message,
-            link: edit_url,
-            link_text: "Edit #{String.downcase(test_type_name)}",
-            duration: 10_000
-          })
-
-        {:noreply, socket}
-
-      {:error, update_error} ->
-        Logger.error("[SearchLive] Failed to update test conditions: #{inspect(update_error)}")
-        test_type_name = test_type_titlecase(test_type)
-
-        {:noreply,
-         notify_warning(socket, "#{test_type_name} created (without REACTIVE_MOCK_ID condition)")}
-    end
-  end
-
-  defp build_search_test_conditions(exchange, test_type, mock_id) do
-    base = %{
-      "0" => %{"type" => "method", "operator" => "equals", "value" => exchange.method || "GET"},
-      "1" => %{
-        "type" => "url",
-        "operator" => "equals_without_query",
-        "pattern" => exchange.url || "/"
-      }
-    }
-
-    base =
-      if test_type == :mock && mock_id do
-        Map.put(base, "2", %{
-          "type" => "header",
-          "field" => "REACTIVE-PROXY-TEST-ID",
-          "operator" => "equals",
-          "value" => mock_id
-        })
-      else
-        base
-      end
-
-    test_seq =
-      HeaderUtils.get_header_case_insensitive(
-        exchange.request_headers || %{},
-        "REACTIVE-PROXY-TEST-SEQ"
-      )
-
-    if test_seq do
-      next_index = Integer.to_string(map_size(base))
-
-      Map.put(base, next_index, %{
-        "type" => "header",
-        "field" => "REACTIVE-PROXY-TEST-SEQ",
-        "operator" => "equals",
-        "value" => test_seq
+    socket =
+      socket
+      |> put_flash(:info, message)
+      |> push_event("notification", %{
+        type: "success",
+        message: message,
+        link: "/tests/#{created_test.id}/edit",
+        link_text: "Edit #{String.downcase(test_type_name)}",
+        duration: 10_000
       })
-    else
-      base
-    end
+
+    {:noreply, socket}
   end
 
   defp test_type_titlecase(:mock), do: "Mock"

@@ -17,7 +17,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Partition.UUIDv7
-  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.RecordCache
@@ -26,6 +25,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestFromExchange
+  alias ReactiveProxy.Testing.TestIdHeader
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
@@ -2422,9 +2423,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     with {:ok, exchange} <-
            Ash.get(HttpExchange, request_id, actor: current_user, tenant: tenant_id),
          :ok <- validate_exchange_has_response(exchange, test_type),
-         test_params <- build_test_params_from_exchange(exchange, test_type, tenant_id),
-         {:ok, created_test} <- create_test_record(test_params, current_user, tenant_id) do
-      finalize_test_creation(created_test, exchange, test_type, current_user, tenant_id, socket)
+         params <- TestFromExchange.params(exchange, test_type, tenant_id),
+         {:ok, created_test} <-
+           Ash.create(Test, params, actor: current_user, tenant: tenant_id, authorize?: true) do
+      notify_test_created_success(socket, created_test, test_type)
     else
       {:error, reason} ->
         {:noreply, notify_create_test_error(socket, reason, test_type)}
@@ -2470,161 +2472,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     if exchange.status_code, do: :ok, else: {:error, :no_response}
   end
 
-  defp build_test_params_from_exchange(exchange, test_type, tenant_id) do
-    url_string = exchange.url || "/"
-    uri = URI.parse(url_string)
-
-    url_without_query =
-      if uri.query, do: String.replace(url_string, "?#{uri.query}", ""), else: url_string
-
-    test_name = build_test_name(test_type, exchange.method, url_without_query)
-
-    base_params = %{
-      tenant_id: tenant_id,
-      name: test_name,
-      description: "",
-      enabled: true,
-      type: test_type,
-      priority: 100,
-      conditions: %{},
-      request_headers: exchange.request_headers,
-      query_params: exchange.query_params,
-      request_text_body: exchange.request_text_body,
-      request_binary_body: exchange.request_binary_body,
-      request_body_file_path: exchange.request_body_file_path,
-      request_content_type: exchange.request_content_type,
-      request_body_size: exchange.request_body_size,
-      request_storage_type: exchange.request_storage_type,
-      request_is_truncated: exchange.request_is_truncated,
-      status_code: exchange.status_code,
-      response_headers: convert_headers_to_structured_list(exchange.response_headers),
-      response_text_body: exchange.response_text_body,
-      response_binary_body: exchange.response_binary_body,
-      response_body_file_path: exchange.response_body_file_path,
-      response_content_type: exchange.response_content_type,
-      response_body_size: exchange.response_body_size,
-      response_storage_type: exchange.response_storage_type,
-      response_is_truncated: exchange.response_is_truncated,
-      response_time_us: exchange.response_time_us,
-      response_delay_ms: 0,
-      assertions: %{},
-      client_ip: exchange.client_ip,
-      user_agent: exchange.user_agent,
-      created_from_request_id: exchange.id
-    }
-
-    if test_type == :probe do
-      Map.merge(base_params, %{target_url: url_string, target_method: exchange.method || "GET"})
-    else
-      base_params
-    end
-  end
-
-  defp build_test_name(_type, method, url), do: "#{method} #{url}"
-
-  defp create_test_record(test_params, current_user, tenant_id) do
-    Ash.create(Test, test_params, actor: current_user, tenant: tenant_id, authorize?: true)
-  end
-
-  defp finalize_test_creation(created_test, exchange, test_type, current_user, tenant_id, socket) do
-    mock_id = if test_type == :mock, do: Ash.UUID.generate(), else: nil
-    conditions = build_test_conditions(exchange, test_type, mock_id)
-
-    updates =
-      if mock_id do
-        test_seq =
-          HeaderUtils.get_header_case_insensitive(
-            exchange.request_headers || %{},
-            "REACTIVE-PROXY-TEST-SEQ"
-          )
-
-        request_headers =
-          (created_test.request_headers || %{})
-          |> Map.put("REACTIVE-PROXY-TEST-ID", mock_id)
-          |> then(fn h ->
-            if test_seq, do: Map.put(h, "REACTIVE-PROXY-TEST-SEQ", test_seq), else: h
-          end)
-
-        %{"conditions" => conditions, "request_headers" => request_headers}
-      else
-        %{"conditions" => conditions}
-      end
-
-    case Ash.update(created_test, updates,
-           actor: current_user,
-           tenant: tenant_id,
-           authorize?: true
-         ) do
-      {:ok, updated_test} ->
-        notify_test_created_success(socket, updated_test, test_type, conditions)
-
-      {:error, update_error} ->
-        Logger.error("[HttpTab] Failed to update test conditions: #{inspect(update_error)}")
-
-        test_type_name = test_type_display_name(test_type)
-        socket = notify_success(socket, "#{test_type_name} created (without conditions)")
-        {:noreply, socket}
-    end
-  end
-
-  defp build_test_conditions(exchange, test_type, mock_id) do
-    mock_id = if test_type == :mock, do: mock_id || Ash.UUID.generate(), else: nil
-
-    base_conditions = %{
-      "0" => %{"type" => "method", "operator" => "equals", "value" => exchange.method || "GET"},
-      "1" => %{
-        "type" => "url",
-        "operator" => "equals_without_query",
-        "pattern" => exchange.url || "/"
-      }
-    }
-
-    base_conditions = maybe_add_mock_header_condition(base_conditions, test_type, mock_id)
-
-    reactive_headers =
-      build_reactive_header_conditions(exchange.request_headers || %{}, test_type)
-
-    Map.merge(base_conditions, reactive_headers)
-  end
-
-  defp maybe_add_mock_header_condition(conditions, :mock, mock_id) do
-    Map.put(conditions, "2", %{
-      "type" => "header",
-      "field" => "REACTIVE-PROXY-TEST-ID",
-      "operator" => "equals",
-      "value" => mock_id
-    })
-  end
-
-  defp maybe_add_mock_header_condition(conditions, _, _mock_id), do: conditions
-
-  defp build_reactive_header_conditions(request_headers, test_type) do
-    starting_index = if test_type == :mock, do: 3, else: 2
-
-    request_headers
-    |> Enum.filter(fn {key, _value} ->
-      String.downcase(key) |> String.starts_with?("reactive-proxy-")
-    end)
-    |> Enum.with_index(starting_index)
-    |> Enum.map(fn {{key, value}, index} ->
-      {Integer.to_string(index),
-       %{"type" => "header", "field" => key, "operator" => "equals", "value" => value}}
-    end)
-    |> Map.new()
-  end
-
-  defp notify_test_created_success(socket, updated_test, test_type, conditions) do
-    # Count reactive headers (total conditions - base conditions)
-    base_count = if test_type == :mock, do: 3, else: 2
-    header_count = max(0, map_size(conditions) - base_count)
-
-    condition_desc =
-      if header_count > 0, do: "URL + #{header_count} header condition(s)", else: "URL condition"
-
+  defp notify_test_created_success(socket, created_test, test_type) do
     test_type_name = test_type_display_name(test_type)
-    message = "#{test_type_name} created with #{condition_desc}"
+    message = "#{test_type_name} created#{condition_summary(created_test.conditions)}"
     return_to = socket.assigns[:return_to] || "/monitor"
-    edit_url = "/tests/#{updated_test.id}/edit?return_to=#{URI.encode_www_form(return_to)}"
+    edit_url = "/tests/#{created_test.id}/edit?return_to=#{URI.encode_www_form(return_to)}"
 
     socket =
       socket
@@ -2640,6 +2492,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     {:noreply, socket}
   end
 
+  # Probes match no traffic and so have no conditions; the test id gets its own
+  # condition on every mock and spy, so only the rest are worth counting.
+  defp condition_summary(conditions) when conditions in [nil, %{}], do: ""
+
+  defp condition_summary(conditions) do
+    header_count =
+      conditions
+      |> Map.values()
+      |> Enum.count(fn condition ->
+        condition["type"] == "header" and
+          not TestIdHeader.test_id_header?(condition["field"] || "")
+      end)
+
+    if header_count > 0,
+      do: " with URL + #{header_count} header condition(s)",
+      else: " with URL condition"
+  end
+
   defp test_type_display_name(test_type, case_type \\ :titlecase)
 
   defp test_type_display_name(:mock, :titlecase), do: "Mock"
@@ -2648,44 +2518,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp test_type_display_name(:mock, :lowercase), do: "mock"
   defp test_type_display_name(:spy, :lowercase), do: "spy"
   defp test_type_display_name(:probe, :lowercase), do: "probe"
-
-  # Convert headers map to structured list with auto_managed flags
-  # Auto-managed/illegal headers are included but disabled and cannot be enabled
-  defp convert_headers_to_structured_list(headers) when is_map(headers) do
-    # List of headers that should not be manually managed
-    illegal_headers = [
-      "content-length",
-      "transfer-encoding",
-      "date",
-      "connection",
-      "keep-alive",
-      "host",
-      "upgrade",
-      "te",
-      "trailer",
-      "proxy-connection",
-      "proxy-authenticate",
-      "proxy-authorization"
-    ]
-
-    headers
-    |> Enum.with_index()
-    |> Enum.map(fn {{name, value}, idx} ->
-      is_illegal = String.downcase(name) in illegal_headers
-
-      {Integer.to_string(idx),
-       %{
-         "name" => name,
-         "value" => value,
-         # Illegal headers are disabled by default
-         "enabled" => !is_illegal,
-         "auto_managed" => is_illegal
-       }}
-    end)
-    |> Map.new()
-  end
-
-  defp convert_headers_to_structured_list(_headers), do: %{}
 
   # SSL verification helper functions
 

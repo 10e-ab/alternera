@@ -1,0 +1,88 @@
+defmodule ReactiveProxy.Testing.TestIdHeader do
+  @moduledoc """
+  Shared handling of the `REACTIVE-PROXY-TEST-ID` header for mocks and spies
+  created from a recorded exchange.
+
+  Both types are addressed by a test id: the identifying routing condition is a
+  header equality on `REACTIVE-PROXY-TEST-ID`, and the same header is stored on
+  the test's request so the editor shows the request that triggers it.
+
+  When the recorded request already carried the header — under any casing, since
+  clients spell it however they like — its value is adopted, so the created test
+  matches the traffic it was built from instead of a freshly minted id nobody
+  sends. Otherwise an id is generated as a suggestion.
+  """
+
+  alias ReactiveProxy.Proxy.HeaderUtils
+
+  @header "REACTIVE-PROXY-TEST-ID"
+
+  @doc "The canonical header name."
+  @spec header_name() :: String.t()
+  def header_name, do: @header
+
+  @doc "True when `name` is the test-id header, regardless of casing."
+  @spec test_id_header?(String.t() | atom()) :: boolean()
+  def test_id_header?(name), do: String.downcase(to_string(name)) == String.downcase(@header)
+
+  @doc """
+  Returns the test id to use for a test built from `request_headers`.
+
+  Adopts the request's own `REACTIVE-PROXY-TEST-ID` (case-insensitive) and
+  generates a UUID when the request carries none or carries a blank one.
+
+  The adopted value is taken verbatim, whitespace and all: it becomes both the
+  test's condition value and the header on its stored request, and
+  `ConditionEvaluator` compares header values byte-for-byte — trimming one side
+  would leave the test unable to match its own recorded request.
+  """
+  @spec resolve(map() | list() | nil) :: String.t()
+  def resolve(request_headers) do
+    case HeaderUtils.get_header_case_insensitive(request_headers, @header) do
+      value when is_binary(value) ->
+        if String.trim(value) == "", do: Ash.UUID.generate(), else: value
+
+      _ ->
+        Ash.UUID.generate()
+    end
+  end
+
+  @doc """
+  The test id for a test of `type` built from `request_headers`, or `nil` for a
+  type that carries none.
+
+  Mocks and spies are addressed by a test id; probes make their own request and
+  match nothing, so they get none.
+  """
+  @spec resolve_for(map() | list() | nil, atom()) :: String.t() | nil
+  def resolve_for(request_headers, type) when type in [:mock, :spy],
+    do: resolve(request_headers)
+
+  def resolve_for(_request_headers, _type), do: nil
+
+  @doc "The routing condition that binds a test to `test_id`."
+  @spec condition(String.t()) :: map()
+  def condition(test_id) do
+    %{"type" => "header", "field" => @header, "operator" => "equals", "value" => test_id}
+  end
+
+  @doc """
+  Writes `test_id` into `headers` unless the header already carries it.
+
+  When the id was adopted, the recorded header already holds it and is left
+  byte-for-byte alone — these headers are the request the test was built from, so
+  rewriting them (even just to recase) would edit the recording. Only a missing,
+  blank or disagreeing header is written, and then under the casing the map
+  already uses.
+  """
+  @spec put(map() | nil, String.t()) :: map()
+  def put(headers, test_id) do
+    headers = headers || %{}
+
+    if HeaderUtils.get_header_case_insensitive(headers, @header) == test_id do
+      headers
+    else
+      HeaderUtils.put_header_case_insensitive(headers, @header, test_id)
+    end
+  end
+end

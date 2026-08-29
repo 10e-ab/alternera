@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
   alias ReactiveProxy.Testing.ScenarioExecutor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxy.Testing.TestsCompiler
   alias ReactiveProxy.Testing.TestsRuntime
   alias ReactiveProxy.Testing.TestsStorage
@@ -509,95 +510,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                 throw({:error, "Exchange has no response yet"})
               end
 
-              # Generate test name if not provided
-              url_string = exchange.url || "/"
-              uri = URI.parse(url_string)
-
-              url_without_query =
-                if uri.query do
-                  String.replace(url_string, "?#{uri.query}", "")
-                else
-                  url_string
-                end
-
-              test_name =
-                input.arguments[:name] ||
-                  "#{exchange.method} #{url_without_query}"
-
-              # Filter out illegal response headers
-              filtered_response_headers = filter_response_headers(exchange.response_headers)
-
-              # Build conditions based on exchange (method + URL matching)
-              mock_id = if type_atom == :mock, do: Ash.UUID.generate(), else: nil
-
-              conditions = %{
-                "0" => %{
-                  "type" => "method",
-                  "operator" => "equals",
-                  "value" => exchange.method || "GET"
-                },
-                "1" => %{
-                  "type" => "url",
-                  "operator" => "equals_without_query",
-                  "pattern" => exchange.url || "/"
-                }
-              }
-
-              conditions =
-                if mock_id do
-                  Map.put(conditions, "2", %{
-                    "type" => "header",
-                    "field" => "REACTIVE-PROXY-TEST-ID",
-                    "operator" => "equals",
-                    "value" => mock_id
-                  })
-                else
-                  conditions
-                end
-
-              # Add mock header to request_headers for scenario replay
-              request_headers =
-                if mock_id do
-                  (exchange.request_headers || %{})
-                  |> Map.put("REACTIVE-PROXY-TEST-ID", mock_id)
-                else
-                  exchange.request_headers
-                end
-
-              # Build test params from exchange
-              test_params = %{
-                tenant_id: tenant_id,
-                name: test_name,
-                description: "Created from exchange #{exchange.id}",
-                enabled: input.arguments[:enabled],
-                type: type_atom,
-                priority: input.arguments[:priority],
-                conditions: conditions,
-                request_headers: request_headers,
-                query_params: exchange.query_params,
-                request_text_body: exchange.request_text_body,
-                request_binary_body: exchange.request_binary_body,
-                request_body_file_path: exchange.request_body_file_path,
-                request_content_type: exchange.request_content_type,
-                request_body_size: exchange.request_body_size,
-                request_storage_type: exchange.request_storage_type,
-                request_is_truncated: exchange.request_is_truncated,
-                status_code: exchange.status_code,
-                response_headers: filtered_response_headers,
-                response_text_body: exchange.response_text_body,
-                response_binary_body: exchange.response_binary_body,
-                response_body_file_path: exchange.response_body_file_path,
-                response_content_type: exchange.response_content_type,
-                response_body_size: exchange.response_body_size,
-                response_storage_type: exchange.response_storage_type,
-                response_is_truncated: exchange.response_is_truncated,
-                response_time_us: exchange.response_time_us,
-                response_delay_ms: 0,
-                assertions: %{},
-                client_ip: exchange.client_ip,
-                user_agent: exchange.user_agent,
-                created_from_request_id: exchange.id
-              }
+              test_params =
+                TestFromExchange.params(exchange, type_atom, tenant_id,
+                  name: input.arguments[:name],
+                  enabled: input.arguments[:enabled],
+                  priority: input.arguments[:priority]
+                )
 
               create_opts = [actor: actor, tenant: tenant_id]
 
@@ -1443,21 +1361,6 @@ defmodule ReactiveProxy.Mcp.TestingTools do
     end
   end
 
-  # List of illegal/reserved headers that should never be set in tests
-  @illegal_headers [
-    "content-length",
-    "transfer-encoding",
-    "date",
-    "connection",
-    "keep-alive",
-    "host",
-    "te",
-    "trailer",
-    "upgrade",
-    "proxy-authenticate",
-    "proxy-authorization"
-  ]
-
   policies do
     bypass actor_attribute_equals(:system, true) do
       authorize_if always()
@@ -1653,19 +1556,6 @@ defmodule ReactiveProxy.Mcp.TestingTools do
         raise "Invalid test type: #{other}"
     end
   end
-
-  # Filter out illegal headers from flat header map
-  defp filter_response_headers(headers) when is_map(headers) do
-    headers
-    |> Enum.reject(fn {name, _value} ->
-      downcased = String.downcase(to_string(name))
-      # Filter out illegal headers and any reactive-proxy-* headers
-      downcased in @illegal_headers || String.starts_with?(downcased, "reactive-proxy-")
-    end)
-    |> Map.new()
-  end
-
-  defp filter_response_headers(_), do: %{}
 
   # Format test with additional exchange info for create_test_from_exchange
   defp format_test_with_exchange_info(test, exchange) do

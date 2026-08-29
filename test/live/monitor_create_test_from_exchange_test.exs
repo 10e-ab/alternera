@@ -1,0 +1,255 @@
+defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
+  @moduledoc """
+  Covers creating mocks and spies from an exchange in the monitor's HTTP tab.
+
+  The handlers are `phx-target={@myself}` on the HttpTab LiveComponent, so they
+  are driven at the component — pushing them at the parent view would not reach
+  them at all.
+  """
+
+  use ReactiveProxyWeb.ConnCase, async: true
+
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Proxy.HeaderUtils
+  alias ReactiveProxy.Testing.Test
+  alias ReactiveProxyWeb.ProxyMonitor.HttpTab
+
+  @header "REACTIVE-PROXY-TEST-ID"
+
+  setup do
+    tenant = create_tenant()
+
+    user =
+      create_user(%{
+        name: "Monitor Create Test User",
+        current_tenant_id: tenant.id,
+        timezone: "UTC",
+        auto_pause_on_expand: false
+      })
+
+    %{tenant: tenant, user: user}
+  end
+
+  defp component_socket(tenant, user) do
+    socket = %Phoenix.LiveView.Socket{}
+    # :flash is reserved, so it cannot go through assign/3 — but the success and
+    # error paths both put a flash, so the socket needs one to write into.
+    socket = %{socket | assigns: Map.put(socket.assigns, :flash, %{})}
+
+    socket
+    |> Phoenix.Component.assign(:current_user, user)
+    |> Phoenix.Component.assign(:tenant_id, tenant.id)
+  end
+
+  defp create_exchange(tenant, attrs \\ %{}) do
+    defaults = %{
+      tenant_id: tenant.id,
+      method: "GET",
+      url: "https://api.example.com/users/123",
+      status_code: 200,
+      request_headers: %{"host" => "api.example.com"},
+      response_headers: %{"content-type" => "application/json"},
+      response_text_body: ~s({"ok": true}),
+      response_content_type: "application/json",
+      response_time_us: 50_000,
+      client_ip: "127.0.0.1",
+      requested_at: DateTime.utc_now()
+    }
+
+    ReactiveProxy.Proxy.HttpExchange
+    |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs))
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp created_test(tenant) do
+    {:ok, tests} = Test.read(authorize?: false, tenant: tenant.id)
+    List.first(tests)
+  end
+
+  defp test_id_conditions(test_record) do
+    test_record.conditions
+    |> Map.values()
+    |> Enum.filter(fn c ->
+      c["type"] == "header" and String.downcase(c["field"] || "") == "reactive-proxy-test-id"
+    end)
+  end
+
+  test "a spy is bound to a suggested test id, like a mock", %{tenant: tenant, user: user} do
+    exchange = create_exchange(tenant)
+
+    assert {:noreply, _socket} =
+             HttpTab.handle_event(
+               "create_assertion",
+               %{"request_id" => exchange.id},
+               component_socket(tenant, user)
+             )
+
+    spy = created_test(tenant)
+    assert spy.type == :spy
+
+    assert [%{"value" => id, "operator" => "equals"}] = test_id_conditions(spy)
+    assert {:ok, _} = Ecto.UUID.cast(id)
+    assert spy.request_headers[@header] == id
+  end
+
+  test "the id the request sent is adopted, case-insensitively", %{tenant: tenant, user: user} do
+    exchange =
+      create_exchange(tenant, %{
+        request_headers: %{"host" => "api.example.com", "reactive-proxy-test-id" => "order-9"}
+      })
+
+    assert {:noreply, _socket} =
+             HttpTab.handle_event(
+               "create_mock",
+               %{"request_id" => exchange.id},
+               component_socket(tenant, user)
+             )
+
+    mock = created_test(tenant)
+
+    # One condition, not two: the exchange's own reactive-proxy-* header must not
+    # be restated with a freshly generated id — that pair can never both match.
+    assert [%{"value" => "order-9"}] = test_id_conditions(mock)
+    assert HeaderUtils.get_header_case_insensitive(mock.request_headers, @header) == "order-9"
+    refute Map.has_key?(mock.request_headers, @header)
+  end
+
+  test "other reactive-proxy headers still become conditions", %{tenant: tenant, user: user} do
+    exchange =
+      create_exchange(tenant, %{
+        request_headers: %{
+          "host" => "api.example.com",
+          "REACTIVE-PROXY-TEST-SEQ" => "4"
+        }
+      })
+
+    assert {:noreply, _socket} =
+             HttpTab.handle_event(
+               "create_assertion",
+               %{"request_id" => exchange.id},
+               component_socket(tenant, user)
+             )
+
+    spy = created_test(tenant)
+
+    conditions = Map.values(spy.conditions)
+
+    assert Enum.any?(conditions, fn c ->
+             c["field"] == "REACTIVE-PROXY-TEST-SEQ" and c["value"] == "4"
+           end)
+
+    # Sequentially indexed, so nothing overwrites anything.
+    assert Enum.sort(Map.keys(spy.conditions)) == ["0", "1", "2", "3"]
+  end
+
+  test "conditions on identity headers, never on creation instructions", %{
+    tenant: tenant,
+    user: user
+  } do
+    # TEST-SEQ identifies which call this is, so it is part of the identity.
+    # TEST-CREATE and friends are instructions to the proxy — a mock requiring
+    # `TEST-CREATE: true` could only ever match another creation request.
+    exchange =
+      create_exchange(tenant, %{
+        request_headers: %{
+          "host" => "api.example.com",
+          "REACTIVE-PROXY-TEST-SEQ" => "4",
+          "reactive-proxy-test-flow" => "checkout",
+          "REACTIVE-PROXY-TEST-CREATE" => "true",
+          "REACTIVE-PROXY-TEST-LABELS" => "smoke",
+          "REACTIVE-PROXY-TEST-COUNT-EXCLUDE-PATH" => "/health"
+        }
+      })
+
+    assert {:noreply, _socket} =
+             HttpTab.handle_event(
+               "create_mock",
+               %{"request_id" => exchange.id},
+               component_socket(tenant, user)
+             )
+
+    fields =
+      created_test(tenant).conditions
+      |> Map.values()
+      |> Enum.filter(&(&1["type"] == "header"))
+      |> Enum.map(&String.downcase(&1["field"]))
+      |> Enum.sort()
+
+    assert fields == [
+             "reactive-proxy-test-flow",
+             "reactive-proxy-test-id",
+             "reactive-proxy-test-seq"
+           ]
+  end
+
+  test "a probe gets no test id", %{tenant: tenant, user: user} do
+    exchange = create_exchange(tenant)
+
+    assert {:noreply, _socket} =
+             HttpTab.handle_event(
+               "create_probe",
+               %{"request_id" => exchange.id},
+               component_socket(tenant, user)
+             )
+
+    probe = created_test(tenant)
+    assert probe.type == :probe
+    assert test_id_conditions(probe) == []
+    refute Map.has_key?(probe.request_headers || %{}, @header)
+  end
+
+  test "a probe gets no conditions at all, even from a request full of them", %{
+    tenant: tenant,
+    user: user
+  } do
+    # `TestMatcher` rejects probes outright, so conditions on one are dead data.
+    exchange =
+      create_exchange(tenant, %{
+        request_headers: %{
+          "host" => "api.example.com",
+          "REACTIVE-PROXY-TEST-ID" => "order-9",
+          "REACTIVE-PROXY-TEST-SEQ" => "2"
+        }
+      })
+
+    assert {:noreply, _socket} =
+             HttpTab.handle_event(
+               "create_probe",
+               %{"request_id" => exchange.id},
+               component_socket(tenant, user)
+             )
+
+    probe = created_test(tenant)
+
+    assert probe.conditions == %{}
+    # A probe runs by making its own request, so it needs a target and something
+    # to assert — both taken from the exchange.
+    assert probe.target_url == exchange.url
+    assert probe.target_method == "GET"
+
+    assert %{"0" => %{"type" => "status_code", "value" => 200}} = probe.assertions
+  end
+
+  test "an adopted id leaves the recorded request headers untouched", %{
+    tenant: tenant,
+    user: user
+  } do
+    # Padded on purpose: the condition value and the stored header must stay
+    # identical, so the test can still match the request it was built from.
+    recorded = %{"host" => "api.example.com", "Reactive-Proxy-Test-Id" => "  order-9  "}
+    exchange = create_exchange(tenant, %{request_headers: recorded})
+
+    assert {:noreply, _socket} =
+             HttpTab.handle_event(
+               "create_mock",
+               %{"request_id" => exchange.id},
+               component_socket(tenant, user)
+             )
+
+    mock = created_test(tenant)
+
+    assert [%{"value" => "  order-9  "}] = test_id_conditions(mock)
+    assert mock.request_headers == recorded
+  end
+end

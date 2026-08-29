@@ -79,6 +79,23 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
              end)
     end
 
+    test "stores the test-id header once, under the casing the client used", %{tenant: tenant} do
+      # A plain Map.put/3 of the canonical name would leave the stored request
+      # carrying the header twice, and replays would then send it twice.
+      exchange =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "host" => "api.example.com",
+            "reactive-proxy-test-id" => "session-1"
+          }
+        })
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "session-1", tenant.id)
+
+      assert test.request_headers["reactive-proxy-test-id"] == "session-1"
+      refute Map.has_key?(test.request_headers, "REACTIVE-PROXY-TEST-ID")
+    end
+
     test "adds SEQ condition when REACTIVE-PROXY-TEST-SEQ header present", %{tenant: tenant} do
       exchange =
         create_exchange(tenant, %{

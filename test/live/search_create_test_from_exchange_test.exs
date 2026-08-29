@@ -166,7 +166,28 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
   end
 
   describe "create_spy from exchange" do
-    test "creates a spy test and does not add SEQ to conditions (spy has no mock_id)", %{
+    test "creates a spy test", %{conn: conn, user: user, tenant: tenant} do
+      exchange =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "host" => "api.example.com",
+            "REACTIVE-PROXY-TEST-SEQ" => "9"
+          }
+        })
+
+      {:ok, view, _html} =
+        conn
+        |> log_in_user(user)
+        |> live(~p"/search")
+
+      view |> render_click("create_assertion", %{"request_id" => exchange.id})
+
+      test_record = find_created_test(tenant)
+      assert test_record != nil
+      assert test_record.type == :spy
+    end
+
+    test "indexes the test-id and SEQ conditions side by side", %{
       conn: conn,
       user: user,
       tenant: tenant
@@ -187,8 +208,119 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
       view |> render_click("create_assertion", %{"request_id" => exchange.id})
 
       test_record = find_created_test(tenant)
-      assert test_record != nil
-      assert test_record.type == :spy
+
+      # Sequentially indexed, so neither condition overwrites the other.
+      assert Enum.sort(Map.keys(test_record.conditions)) == ["0", "1", "2", "3"]
+      assert test_id_condition(test_record)
+
+      assert Enum.any?(Map.values(test_record.conditions), fn c ->
+               c["field"] == "REACTIVE-PROXY-TEST-SEQ" and c["value"] == "9"
+             end)
     end
+
+    test "suggests a REACTIVE-PROXY-TEST-ID, like a mock", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      exchange = create_exchange(tenant)
+
+      {:ok, view, _html} =
+        conn
+        |> log_in_user(user)
+        |> live(~p"/search")
+
+      view |> render_click("create_assertion", %{"request_id" => exchange.id})
+
+      test_record = find_created_test(tenant)
+
+      assert id = test_id_condition(test_record)
+      assert {:ok, _} = Ecto.UUID.cast(id)
+      assert test_record.request_headers["REACTIVE-PROXY-TEST-ID"] == id
+    end
+  end
+
+  describe "adopting the request's own REACTIVE-PROXY-TEST-ID" do
+    for {type, event} <- [mock: "create_mock", spy: "create_assertion"] do
+      test "a #{type} reuses the id the request sent, case-insensitively", %{
+        conn: conn,
+        user: user,
+        tenant: tenant
+      } do
+        exchange =
+          create_exchange(tenant, %{
+            request_headers: %{
+              "host" => "api.example.com",
+              "Reactive-Proxy-Test-Id" => "checkout-7"
+            }
+          })
+
+        {:ok, view, _html} =
+          conn
+          |> log_in_user(user)
+          |> live(~p"/search")
+
+        view |> render_click(unquote(event), %{"request_id" => exchange.id})
+
+        test_record = find_created_test(tenant)
+
+        assert test_id_condition(test_record) == "checkout-7"
+
+        # Written back under the casing the client used, so the stored request
+        # carries the header once rather than twice.
+        assert test_record.request_headers["Reactive-Proxy-Test-Id"] == "checkout-7"
+        refute Map.has_key?(test_record.request_headers, "REACTIVE-PROXY-TEST-ID")
+      end
+    end
+  end
+
+  describe "create_probe from exchange" do
+    test "creates a runnable probe", %{conn: conn, user: user, tenant: tenant} do
+      # Regression: Search never set target_url, which the resource requires for a
+      # probe, so this button created nothing and reported "Failed to create".
+      exchange = create_exchange(tenant)
+
+      {:ok, view, _html} =
+        conn
+        |> log_in_user(user)
+        |> live(~p"/search")
+
+      view |> render_click("create_probe", %{"request_id" => exchange.id})
+
+      probe = find_created_test(tenant)
+
+      assert probe != nil
+      assert probe.type == :probe
+      assert probe.target_url == exchange.url
+      assert probe.target_method == "GET"
+      assert %{"0" => %{"type" => "status_code", "value" => 200}} = probe.assertions
+    end
+  end
+
+  test "records the source snapshot every staleness check reads", %{
+    conn: conn,
+    user: user,
+    tenant: tenant
+  } do
+    exchange = create_exchange(tenant)
+
+    {:ok, view, _html} =
+      conn
+      |> log_in_user(user)
+      |> live(~p"/search")
+
+    view |> render_click("create_mock", %{"request_id" => exchange.id})
+
+    mock = find_created_test(tenant)
+
+    assert mock.source_exchange_snapshot
+    assert mock.source_exchange_snapshot_at
+  end
+
+  defp test_id_condition(test_record) do
+    Enum.find_value(Map.values(test_record.conditions || %{}), fn c ->
+      if c["type"] == "header" and String.downcase(c["field"] || "") == "reactive-proxy-test-id",
+        do: c["value"]
+    end)
   end
 end
