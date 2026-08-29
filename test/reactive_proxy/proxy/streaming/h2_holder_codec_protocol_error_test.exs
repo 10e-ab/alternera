@@ -34,12 +34,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecProtocolErrorTest do
   import Bitwise, only: [|||: 2]
   import ReactiveProxy.H2TestClient
 
+  alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.Streaming.{H2HolderRegistry, H2HpackCodecPair}
+
+  defp eventually(fun, tries \\ 100) do
+    cond do
+      fun.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(20) && eventually(fun, tries - 1)
+    end
+  end
 
   # RFC 9113 §7 error codes.
   @protocol_error 0x1
   @internal_error 0x2
   @compression_error 0x9
+  @frame_size_error 0x6
 
   setup do
     ReactiveProxy.TestHelpers.checkout_proxy_repos!()
@@ -171,6 +181,43 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecProtocolErrorTest do
       :ok = :gen_tcp.send(conn.sock, encode_frame(0x0, 0x1, 1, "overlong"))
 
       assert {{:rst_stream, 1, @protocol_error}, _conn} = recv_content_frame(conn)
+    end
+  end
+
+  describe "a PRIORITY error on a tracked stream releases it" do
+    test "a malformed PRIORITY on an open stream RSTs it AND drops the entry" do
+      # RST_STREAM alone left `state.streams[sid]` and its StreamBudget claim
+      # in place: the upstream kept streaming into a stream the client had
+      # discarded, and the claim leaked until the connection closed —
+      # repeatable per stream on a long-lived connection.
+      tenant_id = Ecto.UUID.generate()
+      port = start_bandit(HelloPlug)
+      conn = connect(tenant_id, upstream_scheme: :http)
+      authority = "127.0.0.1:#{port}"
+
+      {block, conn} =
+        encode_block(conn, [
+          {":method", "POST"},
+          {":scheme", "http"},
+          {":authority", authority},
+          {":path", "/slow"},
+          {"content-length", "8"}
+        ])
+
+      # No END_STREAM — the stream stays open (and claimed) while we send the
+      # malformed PRIORITY on it.
+      conn = send_raw_headers(conn, 1, block, 0x4)
+
+      assert eventually(fn -> elem(StreamBudget.get_budget(tenant_id), 0) >= 1 end),
+             "expected the open stream to hold a budget claim"
+
+      # PRIORITY with a 4-octet payload: §6.3 FRAME_SIZE_ERROR, a STREAM error.
+      :ok = :gen_tcp.send(conn.sock, encode_frame(0x2, 0x0, 1, <<0::32>>))
+
+      assert {{:rst_stream, 1, @frame_size_error}, _conn} = recv_content_frame(conn)
+
+      assert eventually(fn -> elem(StreamBudget.get_budget(tenant_id), 0) == 0 end),
+             "the reset stream's budget claim leaked"
     end
   end
 

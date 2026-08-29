@@ -983,10 +983,15 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
               # `Proxy-Authorization` (029 contract §8).
               proxy_auth = regular_header(headers, "proxy-authorization")
 
-              if authority do
-                {:halt, {:ok, authority, scheme, path, host_header, proxy_auth, codec_after}}
-              else
+              # `H2HpackCodecPair` normalizes an INDEXED empty value (HPACK
+              # static index 1 is an empty `:authority`) from `nil` to `""`,
+              # so a bare truthiness check would admit an empty authority and
+              # dispatch it as a dial to host "" — a malformed request blamed
+              # on the upstream. Absent and empty are both refused here.
+              if authority in [nil, ""] do
                 {:halt, {:error, :missing_authority}}
+              else
+                {:halt, {:ok, authority, scheme, path, host_header, proxy_auth, codec_after}}
               end
 
             {:error, reason} ->

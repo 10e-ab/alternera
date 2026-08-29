@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
+  alias ReactiveProxy.Proxy.Streaming.Http1Head
   alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
   alias ReactiveProxy.Proxy.TlsInfoExtractor
   alias ReactiveProxy.SSL.CertificateVerifier
@@ -1360,18 +1361,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
+  # OWS only, not `String.trim/1`'s Unicode set — a response
+  # `Content-Length: 5\u00A0` would otherwise frame as 5 bytes here while the
+  # client receives the raw field and reads it differently. `Http1Head` owns
+  # that rule for both doors and both directions.
   defp parse_headers(bin) do
     bin
     |> String.split("\r\n", trim: true)
-    |> Enum.flat_map(fn line ->
-      case String.split(line, ":", parts: 2) do
-        # OWS only, not `String.trim/1`'s Unicode set — a response
-        # `Content-Length: 5\u00A0` would otherwise frame as 5 bytes here
-        # while the client receives the raw field and reads it differently.
-        [k, v] -> [{String.downcase(H1Grammar.trim_ows(k)), H1Grammar.trim_ows(v)}]
-        _ -> []
-      end
-    end)
+    |> Http1Head.parse_header_lines()
   end
 
   defp determine_response_body(status, _headers)
@@ -1398,21 +1395,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   end
 
   defp response_te_body_mode([te]) do
-    case H1Grammar.transfer_codings(te) do
-      {:ok, codings} ->
-        cond do
-          List.last(codings) == "chunked" and Enum.count(codings, &(&1 == "chunked")) == 1 ->
-            {:chunked, 0}
+    case H1Grammar.chunked_coding(te) do
+      :final ->
+        {:chunked, 0}
 
-          "chunked" in codings ->
-            # Non-final or repeated chunked (RFC 9112 §6.1).
-            {:error, :invalid_transfer_encoding}
+      # Non-final or repeated chunked (RFC 9112 §6.1).
+      :non_final ->
+        {:error, :invalid_transfer_encoding}
 
-          true ->
-            # A response whose Transfer-Encoding does not end in chunked is
-            # delimited by connection close (RFC 9112 §6.3).
-            {:close_delimited, 0}
-        end
+      # A response whose Transfer-Encoding does not end in chunked is
+      # delimited by connection close (RFC 9112 §6.3).
+      :absent ->
+        {:close_delimited, 0}
 
       :error ->
         {:error, :invalid_transfer_encoding}
@@ -1424,27 +1418,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   defp response_cl_body_mode([cl]) do
     # OWS only (SP/HTAB) around the value is legitimate (RFC 9110 §5.5);
     # anything but digits inside it is not ours to guess about.
-    case H1Grammar.trim_ows(cl) do
-      "" ->
-        {:error, :invalid_content_length}
-
-      trimmed ->
-        if digits_only?(trimmed) do
-          case Integer.parse(trimmed) do
-            {0, ""} -> {:none, 0}
-            {n, ""} -> {:content_length, n}
-          end
-        else
-          {:error, :invalid_content_length}
-        end
+    case H1Grammar.content_length_value(cl) do
+      {:ok, 0} -> {:none, 0}
+      {:ok, n} -> {:content_length, n}
+      :error -> {:error, :invalid_content_length}
     end
   end
 
   defp response_cl_body_mode(_multiple), do: {:error, :invalid_content_length}
-
-  defp digits_only?(<<>>), do: true
-  defp digits_only?(<<c, rest::binary>>) when c in ?0..?9, do: digits_only?(rest)
-  defp digits_only?(_), do: false
 
   ## ── content-length recv loop ─────────────────────────────────────────
 

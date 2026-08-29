@@ -549,6 +549,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       end
     end
 
+    test "rejects a present-but-empty :authority" do
+      # HPACK static index 1 is an empty `:authority`, and the codec pair
+      # normalizes the decoded `nil` to `""` — so an empty string here means
+      # the peer really sent one, not that the field was absent.
+      decoded = [{":method", "GET"}, {":path", "/"}, {":authority", ""}]
+      assert HeaderTranslator.validate_request_pseudo(decoded) == {:error, :invalid_authority}
+    end
+
     test "rejects CR/LF/NUL in :authority (Host header injection)" do
       # :authority becomes the synthesized Host header. A CR/LF here would
       # inject extra header lines into the outbound H1 request head.
@@ -668,6 +676,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
                {:error, :invalid_te}
 
       assert HeaderTranslator.validate_request(valid_request([{"te", "trailers"}])) == :ok
+    end
+
+    test "te is matched case-insensitively (RFC 9110 §10.1.4)" do
+      # Transfer-coding names are case-insensitive, and the scrub this
+      # validator replaced downcased before comparing — a byte-exact match
+      # turned `te: Trailers` into a reset stream.
+      assert HeaderTranslator.validate_request(valid_request([{"te", "Trailers"}])) == :ok
+      assert HeaderTranslator.validate_request(valid_request([{"te", "TRAILERS"}])) == :ok
     end
 
     test "an injecting field NAME is reported as an injection, not as an uppercase letter" do

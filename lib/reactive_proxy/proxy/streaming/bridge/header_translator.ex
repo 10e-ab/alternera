@@ -187,9 +187,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   defp validate_connection_specific(regular) do
     Enum.reduce_while(regular, :ok, fn {k, v}, :ok ->
       cond do
-        k in @connection_specific_fields -> {:halt, {:error, :connection_specific_field}}
-        k == "te" and v != "trailers" -> {:halt, {:error, :invalid_te}}
-        true -> {:cont, :ok}
+        k in @connection_specific_fields ->
+          {:halt, {:error, :connection_specific_field}}
+
+        # Transfer-coding names are case-insensitive (RFC 9110 §10.1.4), so
+        # "Trailers" is the same value as "trailers" — compare downcased.
+        k == "te" and String.downcase(to_string(v)) != "trailers" ->
+          {:halt, {:error, :invalid_te}}
+
+        true ->
+          {:cont, :ok}
       end
     end)
   end
@@ -234,6 +241,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
 
   defp validate_authority(authority) do
     cond do
+      # A present-but-empty `:authority` is malformed. HPACK's static index 1
+      # encodes exactly that, and `H2HpackCodecPair` normalizes the decoded
+      # `nil` to `""` — so "" here means the peer really sent an empty
+      # authority, never that the field was absent (an absent one is `nil`).
+      authority == "" ->
+        {:error, :invalid_authority}
+
       is_binary(authority) and forbidden_octet?(authority) ->
         {:error, :invalid_authority}
 

@@ -193,6 +193,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
 
   # Emit `{:done, consumed, leftover, trailers}` once the trailer section
   # (`section_total` bytes of `full`) is complete.
+  #
+  # The cap is enforced HERE as well as in `need_more_trailers/4`: a section
+  # whose terminator arrives inside a single feed never passes through the
+  # "still arriving" branch, so checking only there made acceptance depend on
+  # where the socket happened to split the read — the same wrong-side-of-the-
+  # branch shape as the chunk-size line (F12).
+  defp finish_trailers(_d, _bytes, _consumed, _full, section_total, _trailers)
+       when section_total > @max_trailer_bytes do
+    {:error, :trailer_section_too_long}
+  end
+
   defp finish_trailers(d, bytes, consumed, full, section_total, trailers) do
     bytes_from_input = max(0, section_total - byte_size(d.trailer_buf))
     leftover = binary_part(full, section_total, byte_size(full) - section_total)

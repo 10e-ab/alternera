@@ -627,14 +627,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         state = %{state | recv_buffer: prefix_raw <> state.recv_buffer}
         dispatch_url_header_mock(state, Map.put(parsed, :skip_body_inspection, true))
 
-      {:error, reason} ->
+      {:error, reason, state, partial_body} ->
         # Couldn't read the full request body off inbound (client closed /
         # timed out mid-body), or a chunked body exceeded the inspection cap.
         # No upstream was contacted; record the failed exchange and close.
         # `:body_too_large` → 413; everything else → 400.
         status = if reason == :body_too_large, do: 413, else: 400
         _ = InspectionBuffer.release(buf)
-        acc = drain_recording_for_failed_body(state, parsed)
+        acc = recording_for_failed_body(state, parsed, partial_body)
         emit_failure_recording(state, parsed, acc, status)
         send_error_safe(state, status)
         incr_counter(state, @ctr_requests, 1)
@@ -656,8 +656,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {_tag, buf} = InspectionBuffer.feed(buf, raw)
         {:ok, state, raw, buf}
 
-      {:error, _} = err ->
-        err
+      {:error, reason, state, partial_raw} ->
+        # Content-length bodies carry no framing, so the partial raw bytes ARE
+        # the partial entity body.
+        {:error, reason, state, partial_raw}
     end
   end
 
@@ -679,8 +681,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:over_cap, state, prefix_raw} ->
         {:over_cap, state, prefix_raw}
 
-      {:error, _} = err ->
-        err
+      {:error, reason, state, partial_raw} ->
+        # `unwrap_chunked_body/1` decodes a truncated stream too (`{:more, ...}`),
+        # so a body cut off mid-upload still records what did arrive.
+        {:error, reason, state, unwrap_chunked_body(partial_raw)}
     end
   end
 
@@ -698,8 +702,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp read_n_raw(state, remaining, acc) do
     case do_recv_inbound(state, min(remaining, 64 * 1024), state.read_timeout_ms) do
-      {:ok, bytes} -> read_n_raw(state, remaining - byte_size(bytes), [acc | bytes])
-      {:error, reason} -> {:error, reason}
+      {:ok, bytes} ->
+        read_n_raw(state, remaining - byte_size(bytes), [acc | bytes])
+
+      {:error, reason} ->
+        # Hand the bytes already off the socket back with the error. They are
+        # gone from the connection either way, so a caller that re-read the
+        # body for recording would both wait again and stitch a gap into the
+        # captured bytes.
+        {:error, reason, state, IO.iodata_to_binary(acc)}
     end
   end
 
@@ -726,12 +737,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
               read_chunked_raw(state, new_decoder, more, [acc | consumed], new_size, cap)
 
             {:error, reason} ->
-              {:error, reason}
+              {:error, reason, state, IO.iodata_to_binary([acc | consumed])}
           end
         end
 
       {:error, reason} ->
-        {:error, reason}
+        {:error, reason, state, IO.iodata_to_binary(acc)}
     end
   end
 
@@ -809,11 +820,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Build a recording accumulator capturing whatever request body bytes we
   # managed to read before the inbound read failed, so a partial-upload
   # failure still records a non-zero `request_body_size`.
-  defp drain_recording_for_failed_body(state, parsed) do
-    {_outcome, acc, _state} =
-      drain_request_body_to_acc(state, parsed, start_recording(state, parsed))
+  #
+  # The bytes come from the failed read itself. Re-draining the body from the
+  # socket instead would make the client wait out a second read budget before
+  # its 400/413, and — because the failed read already consumed and discarded
+  # bytes — would splice the pre- and post-loss halves together as if they
+  # were contiguous.
+  defp recording_for_failed_body(state, parsed, partial_body) do
+    acc = start_recording(state, parsed)
 
-    acc
+    if byte_size(partial_body) > 0,
+      do: Recording.capture_request_data(acc, partial_body),
+      else: acc
   end
 
   ## ── T101: URL/header-only mock dispatch (Phase G) ─────────────────────
@@ -1017,7 +1035,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         emit_body_inspection_skipped(state, parsed, byte_size(prefix_raw), :over_cap)
         {%{state | recv_buffer: prefix_raw <> state.recv_buffer}, parsed, rule_request, :none}
 
-      {:error, reason} ->
+      {:error, reason, state, partial_body} ->
         # Body bytes have already been consumed and discarded by the failed
         # read — proceeding would restart the forward pump mid-body (bogus
         # 400s blamed on the wrong bytes, a desynced body upstream, or a hang
@@ -1031,7 +1049,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         )
 
         status = if reason == :body_too_large, do: 413, else: 400
-        acc = drain_recording_for_failed_body(state, parsed)
+        acc = recording_for_failed_body(state, parsed, partial_body)
         emit_failure_recording(state, parsed, acc, status)
         send_error_safe(state, status)
         {:refused, state}
@@ -2636,7 +2654,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # RFC 9112 §6.1: `chunked` MUST be the final transfer-coding of a request
   # body whose length is otherwise undetermined, and MUST NOT be applied more
   # than once. We accept a request body only when the whole coding list parses
-  # and ends in exactly one `chunked`.
+  # and ends in exactly one `chunked` — `H1Grammar.chunked_final?/1`, the same
+  # classification the response side and the reverse door use. The caller
+  # turns `false` into 400 + close.
   #
   # F2: this used to take only the LAST comma-separated element and `trim` it,
   # which read `,chunked` — whose first coding is the empty string — as plain
@@ -2645,17 +2665,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # unframed body (haproxy answers 400, nginx 501). `String.trim/1` was the
   # second leak: it strips CR, form feed and vertical tab, so `chunked\v`
   # framed as chunked here and as an unknown coding one hop later.
-  # `H1Grammar.transfer_codings/1` refuses an empty element and requires every
-  # coding name to be a token; the caller turns `false` into 400 + close.
-  defp chunked_final_te?(te) do
-    case H1Grammar.transfer_codings(te) do
-      {:ok, codings} ->
-        List.last(codings) == "chunked" and Enum.count(codings, &(&1 == "chunked")) == 1
-
-      :error ->
-        false
-    end
-  end
+  defp chunked_final_te?(te), do: H1Grammar.chunked_final?(te)
 
   defp parse_content_length(nil), do: 0
 
@@ -2688,28 +2698,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # RFC 9112 §6.2: `Content-Length = 1*DIGIT`. Digits and nothing else —
-  # `Integer.parse/1` accepts a leading sign, so `+5` and `-0` used to read as
-  # clean values here and then be forwarded verbatim, which is the same
-  # accept-leniently-then-forward shape as the chunk-size grammar: a hop that
-  # refuses the sign and a hop that ignores it disagree about the body length.
-  # (Surrounding OWS is legitimately stripped from a field value per RFC 9110
-  # §5.5, so the trim stays.)
-  defp clean_content_length?(v) do
-    # OWS only (SP/HTAB). `String.trim/1` strips Unicode whitespace, so a
-    # value like `5\u00A0` read as the clean number 5 here while the raw
-    # bytes went upstream verbatim — the two hops then disagree about where
-    # this body ends on a pooled keep-alive connection, which is exactly the
-    # framing split request smuggling is made of.
-    case H1Grammar.trim_ows(v) do
-      "" -> false
-      trimmed -> digits_only?(trimmed)
-    end
-  end
-
-  defp digits_only?(<<>>), do: true
-  defp digits_only?(<<c, rest::binary>>) when c in ?0..?9, do: digits_only?(rest)
-  defp digits_only?(_), do: false
+  # RFC 9112 §6.2: `Content-Length = 1*DIGIT`, OWS around it and nothing else.
+  # `H1Grammar.content_length_value/1` owns the rule — `Integer.parse/1`
+  # accepts a leading sign and `String.trim/1` strips Unicode whitespace, so
+  # `+5` and `5\u00A0` used to read as clean values here and then be forwarded
+  # verbatim: a hop that refuses them and a hop that ignores them disagree
+  # about where this body ends on a pooled keep-alive connection, which is
+  # exactly the framing split request smuggling is made of.
+  defp clean_content_length?(v), do: H1Grammar.content_length_value(v) != :error
 
   defp keep_alive_from("HTTP/1.0", "keep-alive"), do: true
 
@@ -4449,16 +4445,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
               {:ok, more} ->
                 do_drain_chunked(%{state | recv_buffer: more}, new_decoder, acc, deadline)
 
-              {:error, _} ->
+              {:error, reason} ->
+                Logger.debug(
+                  "[H1PoolForwarder] stopped draining a chunked request body for recording: " <>
+                    "#{inspect(reason)}"
+                )
+
                 {:incomplete, acc, %{state | recv_buffer: <<>>}}
             end
         end
 
-      {:error, _} ->
+      {:error, reason} ->
         # Malformed chunked framing — a refusal, not a mere partial drain:
         # the forward path answers 400 for these same bytes, and the mock
         # path must not serve a 200 over them (F10 status parity between
-        # the mocked and unmocked doors).
+        # the mocked and unmocked doors). The caller answers 400 and closes,
+        # so this log line is the only record of WHICH framing rule the
+        # client broke.
+        Logger.warning(
+          "[H1PoolForwarder] malformed chunked request body while draining for a " <>
+            "mocked response: #{inspect(reason)} — refusing with 400"
+        )
+
         {:refused, acc, state}
     end
   end

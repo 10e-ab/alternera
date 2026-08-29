@@ -85,22 +85,120 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Grammar do
   """
   @spec transfer_codings(term) :: {:ok, [binary]} | :error
   def transfer_codings(value) when is_binary(value) do
-    value
-    |> String.downcase()
-    |> :binary.split(",", [:global])
-    |> Enum.reduce_while([], fn element, acc ->
-      case coding_name(element) do
-        name when is_binary(name) -> {:cont, [name | acc]}
-        :error -> {:halt, :error}
-      end
-    end)
-    |> case do
-      :error -> :error
-      names -> {:ok, Enum.reverse(names)}
+    case split_list_elements(String.downcase(value)) do
+      :error ->
+        :error
+
+      elements ->
+        elements
+        |> Enum.reduce_while([], fn element, acc ->
+          case coding_name(element) do
+            name when is_binary(name) -> {:cont, [name | acc]}
+            :error -> {:halt, :error}
+          end
+        end)
+        |> case do
+          :error -> :error
+          names -> {:ok, Enum.reverse(names)}
+        end
     end
   end
 
   def transfer_codings(_), do: :error
+
+  # Split a `#`-list on top-level commas only. A transfer-parameter value may
+  # be a quoted-string (RFC 9112 §7) and qdtext includes `,`, so a plain
+  # `:binary.split/3` tears `gzip;x="a,b", chunked` into elements that are not
+  # codings and refuses a value the ABNF permits. An unterminated quoted
+  # string is a parse error.
+  defp split_list_elements(value), do: split_list_elements(value, <<>>, [], false)
+
+  defp split_list_elements(<<>>, _current, _acc, true), do: :error
+
+  defp split_list_elements(<<>>, current, acc, false),
+    do: Enum.reverse([current | acc])
+
+  defp split_list_elements(<<?\\, c, rest::binary>>, current, acc, true),
+    do: split_list_elements(rest, <<current::binary, ?\\, c>>, acc, true)
+
+  defp split_list_elements(<<?", rest::binary>>, current, acc, in_quotes?),
+    do: split_list_elements(rest, <<current::binary, ?">>, acc, not in_quotes?)
+
+  defp split_list_elements(<<?,, rest::binary>>, current, acc, false),
+    do: split_list_elements(rest, <<>>, [current | acc], false)
+
+  defp split_list_elements(<<c, rest::binary>>, current, acc, in_quotes?),
+    do: split_list_elements(rest, <<current::binary, c>>, acc, in_quotes?)
+
+  @doc """
+  Where `chunked` sits in a `Transfer-Encoding` field value.
+
+  `:final` — the list parses and ends in exactly one `chunked` (the only
+  shape that frames a body as chunked); `:non_final` — `chunked` is present
+  but repeated or not last, which RFC 9112 §6.1 forbids; `:absent` — the list
+  parses and names no `chunked`; `:error` — the list is not a valid
+  `#transfer-coding`.
+
+  This lives here, not in each door, because request and response sides and
+  both front doors must classify the same bytes the same way — a hop that
+  reads `,chunked` or `chunked, chunked` differently than we do is what
+  request smuggling is made of.
+  """
+  @spec chunked_coding(term) :: :final | :non_final | :absent | :error
+  def chunked_coding(value) do
+    case transfer_codings(value) do
+      {:ok, codings} ->
+        cond do
+          List.last(codings) == "chunked" and Enum.count(codings, &(&1 == "chunked")) == 1 ->
+            :final
+
+          "chunked" in codings ->
+            :non_final
+
+          true ->
+            :absent
+        end
+
+      :error ->
+        :error
+    end
+  end
+
+  @doc """
+  True when `value` is a `Transfer-Encoding` naming `chunked` exactly once,
+  last. Shorthand for `chunked_coding/1 == :final`.
+  """
+  @spec chunked_final?(term) :: boolean
+  def chunked_final?(value), do: chunked_coding(value) == :final
+
+  @doc """
+  Parses a `Content-Length` field value.
+
+  `Content-Length = 1*DIGIT` (RFC 9112 §6.2), surrounded only by OWS (RFC
+  9110 §5.5). Everything else is `:error` — `Integer.parse/1` accepts a
+  leading sign and trailing junk (`+5`, `5xyz`, the comma list `5, 10` all
+  read as 5), and `String.trim/1` strips Unicode whitespace, so `5\u00A0`
+  would frame as 5 here while the raw field went to the next hop verbatim.
+  Either way the two hops disagree about where the body ends on a pooled
+  keep-alive connection.
+
+      content_length_value("5")      #=> {:ok, 5}
+      content_length_value(" 5\t")   #=> {:ok, 5}
+      content_length_value("+5")     #=> :error
+  """
+  @spec content_length_value(term) :: {:ok, non_neg_integer} | :error
+  def content_length_value(value) when is_binary(value) do
+    case trim_ows(value) do
+      "" -> :error
+      trimmed -> if digits_only?(trimmed), do: {:ok, String.to_integer(trimmed)}, else: :error
+    end
+  end
+
+  def content_length_value(_), do: :error
+
+  defp digits_only?(<<>>), do: true
+  defp digits_only?(<<c, rest::binary>>) when c in ?0..?9, do: digits_only?(rest)
+  defp digits_only?(_), do: false
 
   defp coding_name(element) do
     name = element |> :binary.split(";") |> hd() |> trim_ows()

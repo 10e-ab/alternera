@@ -69,6 +69,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1GrammarTest do
       assert H1Grammar.transfer_codings("") == :error
     end
 
+    test "a comma inside a quoted transfer-parameter does not split the list" do
+      # RFC 9112 §7 allows a transfer-parameter value to be a quoted-string,
+      # and qdtext includes `,`. Splitting on every comma tore `x="a,b"` into
+      # elements that are not codings and refused a list the ABNF permits
+      # (400 request-side, 502 response-side).
+      assert H1Grammar.transfer_codings(~s(gzip;x="a,b", chunked)) ==
+               {:ok, ["gzip", "chunked"]}
+
+      assert H1Grammar.transfer_codings(~s(chunked;x="a\\"b,c")) == {:ok, ["chunked"]}
+    end
+
+    test "an unterminated quoted string is a parse error" do
+      assert H1Grammar.transfer_codings(~s(gzip;x="a, chunked)) == :error
+    end
+
     test "a coding name that is not a token is a parse error" do
       assert H1Grammar.transfer_codings("chunked\v") == :error
       assert H1Grammar.transfer_codings("chunked\f") == :error
@@ -76,6 +91,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H1GrammarTest do
       assert H1Grammar.transfer_codings("chunked chunked") == :error
       assert H1Grammar.transfer_codings("chunked/1") == :error
       assert H1Grammar.transfer_codings(nil) == :error
+    end
+  end
+
+  describe "chunked_coding/1 and chunked_final?/1" do
+    test "classifies where chunked sits in the list" do
+      assert H1Grammar.chunked_coding("chunked") == :final
+      assert H1Grammar.chunked_coding("gzip, chunked") == :final
+      assert H1Grammar.chunked_coding("chunked, gzip") == :non_final
+      assert H1Grammar.chunked_coding("chunked, chunked") == :non_final
+      assert H1Grammar.chunked_coding("gzip") == :absent
+      assert H1Grammar.chunked_coding(",chunked") == :error
+
+      assert H1Grammar.chunked_final?("gzip, chunked")
+      refute H1Grammar.chunked_final?("chunked, gzip")
+      refute H1Grammar.chunked_final?(",chunked")
+    end
+  end
+
+  describe "content_length_value/1" do
+    test "accepts 1*DIGIT surrounded by OWS and nothing else" do
+      assert H1Grammar.content_length_value("0") == {:ok, 0}
+      assert H1Grammar.content_length_value("5") == {:ok, 5}
+      assert H1Grammar.content_length_value(" 5\t") == {:ok, 5}
+    end
+
+    test "refuses what a lenient hop would read as a length anyway" do
+      # `Integer.parse/1` reads every one of these as 5, and `String.trim/1`
+      # strips the NBSP — the two hops then disagree about where the body ends.
+      for v <- ["+5", "-5", "5xyz", "5, 10", "5\u00A0", "", " ", nil] do
+        assert H1Grammar.content_length_value(v) == :error,
+               "expected #{inspect(v)} to be refused"
+      end
     end
   end
 

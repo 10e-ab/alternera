@@ -362,6 +362,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
       assert {:done, _, <<>>, [{"x-a", "b"}]} = H1ChunkedDecoder.feed(d, "\n\r\n")
     end
 
+    test "caps the trailer section however the reads happen to split" do
+      # The cap used to be checked only on the "still arriving" branch, so a
+      # section whose terminator landed in the SAME feed was never measured:
+      # the identical bytes were accepted or refused depending on where TCP
+      # split the read — the wrong-side-of-the-branch shape F12 fixed for the
+      # chunk-size line.
+      line = "x-pad: " <> String.duplicate("a", 100) <> "\r\n"
+      oversized = "0\r\n" <> String.duplicate(line, 200) <> "\r\n"
+
+      assert byte_size(oversized) > 16 * 1024
+
+      assert {:error, :trailer_section_too_long} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), oversized)
+
+      # Split across two feeds: the same answer.
+      half = div(byte_size(oversized), 2)
+      {first, second} = String.split_at(oversized, half)
+
+      assert {:error, :trailer_section_too_long} =
+               (case H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), first) do
+                  {:more, _, d} -> H1ChunkedDecoder.feed(d, second)
+                  other -> other
+                end)
+    end
+
     test "accepts a message with no trailers at all" do
       assert {:done, _, <<>>, []} =
                H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "5\r\nhello\r\n0\r\n\r\n")

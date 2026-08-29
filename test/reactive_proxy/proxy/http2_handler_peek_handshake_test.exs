@@ -260,6 +260,24 @@ defmodule ReactiveProxy.Proxy.Http2HandlerPeekHandshakeTest do
     end
   end
 
+  describe "an empty :authority in the peek" do
+    test "is refused as a missing authority, not dialed as host \"\"" do
+      # HPACK static index 1 is `:authority` with an EMPTY value, and
+      # `H2HpackCodecPair` normalizes the decoded `nil` to `""` — so the
+      # peek's `if authority` presence check saw a truthy empty string and
+      # dispatched a dial to host "", turning a malformed request into an
+      # upstream error blamed on the backend.
+      {client, server} = loopback_pair()
+      Process.flag(:trap_exit, true)
+
+      headers = encode_frame(0x1, 0x5, 1, <<0x81>>)
+      _pid = start_dispatcher(server, headers)
+
+      assert_receive {:dispatcher_done, {:error, :missing_authority}}, 5_000
+      :gen_tcp.close(client)
+    end
+  end
+
   describe "the peek answers the connection-level errors it used to ignore (F15)" do
     # Passing these through was not harmless deferral. The codec that would
     # catch them only starts once a HEADERS has named an `:authority`, and none

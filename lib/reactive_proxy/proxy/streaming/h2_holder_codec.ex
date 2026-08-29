@@ -1877,11 +1877,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   # Rebuild the H2 decoded-headers list from a (possibly mutated) rule_request.
-  # Pseudo-headers come from the mutated method/scheme/authority/path; regular
-  # headers from the mutated headers map. The `original_decoded` list is used
-  # to preserve the order of any header that survived the mutation unchanged
-  # (best-effort — rule mutations are not byte-faithful by design).
-  defp rule_request_to_h2_headers(req, original_decoded) do
+  @doc """
+  Rebuild an H2 header list from a rule-mutated request map. Public for testing.
+
+  Pseudo-headers come from the mutated method/scheme/authority/path; regular
+  headers from the mutated headers map. The `original_decoded` list is used
+  to preserve the order of any header that survived the mutation unchanged
+  (best-effort — rule mutations are not byte-faithful by design).
+  """
+  @spec rule_request_to_h2_headers(map(), [{String.t(), String.t()}]) ::
+          [{String.t(), String.t()}]
+  def rule_request_to_h2_headers(req, original_decoded) do
     pseudo = [
       {":method", req.method},
       {":scheme", to_string(req.scheme)},
@@ -1914,7 +1920,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   # Emit mutated headers in the original request order where possible; append
   # any keys the rules added at the end.
+  #
+  # Rule-authored names arrive with whatever casing the rule author typed
+  # ("X-Trace-Id"). RFC 9113 §8.2.1 requires field names on the wire to be
+  # lowercase, and `HeaderTranslator.validate_request/1` runs on this
+  # post-transform list — so a mixed-case rule header would reset every
+  # matching H2 request (both the direct H2→H2 path and the H2→H1 bridge)
+  # while working fine over HTTP/1.1. Downcase here, not in the validator.
   defp order_rule_headers(original_regular_order, mutated_headers) do
+    mutated_headers =
+      Map.new(mutated_headers, fn {k, v} -> {String.downcase(to_string(k)), v} end)
+
     {ordered_known, seen} =
       Enum.reduce(original_regular_order, {[], MapSet.new()}, fn key, {acc, seen} ->
         if MapSet.member?(seen, key) do
@@ -2753,7 +2769,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         "[H2HolderCodec] inbound PRIORITY frame with #{label} sid=#{sid} — RST_STREAM"
       )
 
-      send_inbound_rst(state, sid, code)
+      state = send_inbound_rst(state, sid, code)
+      abort_and_release_if_tracked(state, sid)
     end
   end
 
@@ -2771,7 +2788,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           "[H2HolderCodec] inbound HEADERS with a self-dependent priority field sid=#{sid} — RST_STREAM(PROTOCOL_ERROR)"
         )
 
-        send_inbound_rst(state, sid, @h2_protocol_error)
+        state = send_inbound_rst(state, sid, @h2_protocol_error)
+        abort_and_release_if_tracked(state, sid)
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
@@ -3101,6 +3119,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     send_inbound_goaway(state, @h2_stream_closed)
     close(state, {:protocol_error, {:stream_closed, frame_kind}})
+  end
+
+  # After an inbound RST_STREAM on a sid we may still be holding: tear the
+  # upstream half down and drop the entry. Without this the upstream keeps
+  # streaming into a stream the client has discarded, and both the `streams`
+  # entry and its StreamBudget claim leak until the connection closes.
+  defp abort_and_release_if_tracked(state, sid) do
+    if Map.has_key?(state.streams, sid) do
+      state = abort_upstream_side(state, sid, h2_cancel())
+      release_stream(state, sid, failure?: true)
+    else
+      state
+    end
   end
 
   # A stream error on a stream that has ended: RST_STREAM(STREAM_CLOSED) and,
