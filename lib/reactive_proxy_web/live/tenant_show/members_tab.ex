@@ -1,6 +1,6 @@
-defmodule ReactiveProxyWeb.TenantShow.UsersTab do
+defmodule ReactiveProxyWeb.TenantShow.MembersTab do
   @moduledoc """
-  LiveComponent for managing organization users/members in tenant settings.
+  LiveComponent for managing tenant members in the tenant page.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -91,7 +91,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
           if member_exists?(tenant.id, user.id, current_user) do
             socket =
               socket
-              |> assign(:add_member_error, "User is already a member of this organization")
+              |> assign(:add_member_error, "User is already a member of this tenant")
               |> assign(:show_add_member_modal, true)
 
             {:noreply, socket}
@@ -185,7 +185,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
       {:ok, membership} ->
         # Don't allow deleting yourself
         if membership.user_id == current_user.id do
-          notify_parent({:error, "You cannot remove yourself from the organization"})
+          notify_parent({:error, "You cannot remove yourself from the tenant"})
           {:noreply, socket}
         else
           case UserTenantMembership.destroy(membership, actor: current_user) do
@@ -267,7 +267,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   end
 
   defp notify_parent(msg) do
-    send(self(), {:users_tab_notify, msg})
+    send(self(), {:members_tab_notify, msg})
   end
 
   defp load_members(socket) do
@@ -457,7 +457,7 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   defp format_membership_error(error) do
     cond do
       String.contains?(inspect(error), "user_tenant_memberships_user_id_tenant_id_index") ->
-        "User is already a member of this organization"
+        "User is already a member of this tenant"
 
       String.contains?(inspect(error), "unique_constraint") ->
         "This user is already a member"

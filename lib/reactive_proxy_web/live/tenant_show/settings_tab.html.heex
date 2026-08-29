@@ -61,7 +61,7 @@
           <div class="space-y-4">
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Organization Name
+                Tenant Name
               </label>
               <input
                 type="text"
@@ -97,7 +97,7 @@
         </.reactive_inline_form>
       <% else %>
         <.reactive_detail_list>
-          <:item label="Organization Name">
+          <:item label="Tenant Name">
             {@tenant.name}
           </:item>
           <:item label="Tenant ID">
@@ -597,7 +597,7 @@
             Proxy Settings
           </h3>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            Configure proxy behavior for this organization
+            Configure proxy behavior for this tenant
           </p>
         </div>
         <%= if @editing_section != "proxy" do %>

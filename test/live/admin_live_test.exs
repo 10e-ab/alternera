@@ -303,7 +303,7 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
       html = render(view)
       # Modal should be open with form fields
       assert html =~ "Create Tenant"
-      assert html =~ "Organization Name"
+      assert html =~ "Tenant Name"
       # Check for form element and input by name attribute
       assert html =~ "create-tenant-form"
       assert html =~ ~s(name="tenant[name]")

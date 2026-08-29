@@ -135,8 +135,8 @@
       />
       <:tab
         :if={ReactiveProxy.Licensing.feature_enabled?(:multi_tenant)}
-        id="users"
-        label="Organization Users"
+        id="members"
+        label="Tenant Members"
       />
       <:tab id="proxy" label="Proxy Users" />
       <:tab id="certificates" label="Certificates" />
@@ -189,11 +189,11 @@
           timezone={@timezone}
         />
       <% end %>
-    <% "users" -> %>
+    <% "members" -> %>
       <%= if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
         <.live_component
-          module={UsersTab}
-          id="users-tab"
+          module={MembersTab}
+          id="members-tab"
           tenant={@tenant}
           current_user={@current_user}
           timezone={@timezone}

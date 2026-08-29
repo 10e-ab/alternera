@@ -1,7 +1,7 @@
-<div data-palette-section="Organization Members">
+<div data-palette-section="Tenant Members">
   <div class="flex items-center justify-between mb-4">
     <h3 class="text-lg font-medium text-gray-900 dark:text-white">
-      Organization Members
+      Tenant Members
     </h3>
     <.reactive_button
       type="button"
@@ -16,7 +16,7 @@
   <.reactive_simple_table
     id="members-table"
     rows={@members}
-    empty_message="No members in this organization."
+    empty_message="No members in this tenant."
     timezone={@timezone}
     resizable={false}
   >
@@ -181,7 +181,7 @@
 
           <div class="rounded-md bg-blue-50 dark:bg-blue-900/20 p-3 mb-4">
             <p class="text-sm text-blue-800 dark:text-blue-200">
-              If the user doesn't exist, they will receive an invitation email to join the organization.
+              If the user doesn't exist, they will receive an invitation email to join the tenant.
             </p>
           </div>
 

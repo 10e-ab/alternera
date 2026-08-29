@@ -64,7 +64,7 @@ defmodule ReactiveProxyWeb.TenantSettingsAssertionIgnoreVisibilityTest do
 
   test "the row sits in the Testing & Auto-Mock section, next to the other ignore lists", ctx do
     # Asserting only that the label appears SOMEWHERE let a first draft of this
-    # row land in the Organization section at the top of the page, where nobody
+    # row land in the Basic Information section at the top of the page, where nobody
     # looking for an assertion setting would ever find it.
     html = settings_html(ctx)
 

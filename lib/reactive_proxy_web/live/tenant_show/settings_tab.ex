@@ -1,6 +1,6 @@
 defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   @moduledoc """
-  LiveComponent for managing organization settings in tenant page.
+  LiveComponent for managing tenant settings in the tenant page.
   Handles basic info, data masking, redaction, proxy settings, file storage, and rate limits.
   """
 
