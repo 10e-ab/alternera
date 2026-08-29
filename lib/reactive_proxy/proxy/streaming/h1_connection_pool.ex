@@ -19,6 +19,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   separate coordinator GenServer needed.
   """
 
+  require Logger
+
   alias ReactiveProxy.Proxy.Streaming.{
     H1Connection,
     H1NimbleWorker,
@@ -58,9 +60,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
     client_identity_fp = Keyword.get(opts, :client_identity_fp)
     key = {tenant_id, host, port, scheme, reverse_trusted?, client_identity_fp}
 
+    # The registry drops a dead pool's entry asynchronously (its monitor
+    # fires after the exit), so a lookup right after `stop_tenant/1` — the
+    # `:noproc` re-acquire in `transaction/4` is exactly that moment — can
+    # still hand back the dead pid. Treat it as a miss; `spawn_pool/5`
+    # resolves the race with the registry via `:already_started`.
     case Registry.lookup(H1PoolRegistry, key) do
-      [{pid, _}] -> {:ok, pid}
-      [] -> spawn_pool(key, host, port, scheme, opts)
+      [{pid, _}] ->
+        if Process.alive?(pid), do: {:ok, pid}, else: spawn_pool(key, host, port, scheme, opts)
+
+      [] ->
+        spawn_pool(key, host, port, scheme, opts)
     end
   end
 
@@ -130,13 +140,61 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
       `ByteFaithfulForward`'s `:retry_with_fresh_upstream`).
     * `{:error, reason}` — drop the conn; the pool returns `{:error, reason}`.
 
-  On checkout timeout: `{:error, :pool_full}`. On no pool: `{:error, :noproc}`.
+  On checkout timeout: `{:error, :pool_full}`. When the pool is gone —
+  stopped before the call, or torn down while the checkout was queued (e.g.
+  `stop_tenant/1` on a settings save) — `{:error, :noproc}`.
+
+  `:noproc` is ALWAYS a pre-`fun` failure: `NimblePool.checkout!/4` only
+  exits on a dead pool before it hands over a worker, and it demonitors the
+  pool before invoking `fun` (check-in is a plain `send`). So nothing has
+  been sent upstream and the caller may re-`acquire/5` and retry for any
+  method, idempotent or not. An `exit` raised inside `fun` itself surfaces
+  as `{:error, reason}` with the raw exit reason and is never confused with
+  either pool condition. A pool lost on the checkout that follows a
+  `{:retry, _}` — i.e. AFTER `fun` already ran once — is reported as
+  `{:error, {:retry_exhausted, {:pool_gone, reason}}}`, never as `:noproc`.
+
+  ## Options
+
+    * `:reacquire` — a zero-arity fun returning `{:ok, pool_pid} | {:error, _}`.
+      When given, a `:noproc` on the first checkout is handled here: the fun
+      is called once (it should re-run the caller's `acquire/5` with FRESH
+      options — a settings save is what usually stops a pool, and it may have
+      changed the pool size or identity) and the transaction runs on the pool
+      it returns, exactly once. Without it `{:error, :noproc}` is returned.
   """
-  @spec transaction(pid(), (H1Connection.t() -> fun_result()), pos_integer()) ::
+  @spec transaction(pid(), (H1Connection.t() -> fun_result()), pos_integer(), keyword()) ::
           {:ok, term()} | {:error, :pool_full | :noproc | term()}
-  def transaction(pool_pid, fun, checkout_timeout_ms \\ @default_checkout_timeout_ms)
+  def transaction(pool_pid, fun, checkout_timeout_ms \\ @default_checkout_timeout_ms, opts \\ [])
       when is_function(fun, 1) do
-    do_transaction(pool_pid, fun, checkout_timeout_ms, _retries_left = 1)
+    case do_transaction(pool_pid, fun, checkout_timeout_ms, _retries_left = 1) do
+      {:error, :noproc} = error ->
+        case Keyword.get(opts, :reacquire) do
+          nil ->
+            error
+
+          reacquire when is_function(reacquire, 0) ->
+            reacquire_and_run(reacquire, fun, checkout_timeout_ms)
+        end
+
+      other ->
+        other
+    end
+  end
+
+  defp reacquire_and_run(reacquire, fun, checkout_timeout_ms) do
+    case reacquire.() do
+      {:ok, fresh_pool} ->
+        Logger.warning(
+          "[H1ConnectionPool] pool gone before checkout; re-acquired #{inspect(fresh_pool)} " <>
+            "and running the exchange once"
+        )
+
+        do_transaction(fresh_pool, fun, checkout_timeout_ms, _retries_left = 1)
+
+      {:error, _} = error ->
+        error
+    end
   end
 
   defp do_transaction(pool_pid, fun, checkout_timeout_ms, retries_left) do
@@ -148,49 +206,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
         NimblePool.checkout!(
           pool_pid,
           :checkout,
-          fn _from, %H1Connection{} = conn ->
-            fun_result = fun.(conn)
-
-            # Before handing back to the pool, transfer socket
-            # ownership to the pool process. Required for the next
-            # checkout to be able to use the socket — passive recv
-            # from a non-owner returns :einval.
-            #
-            # Only matters when keeping the conn (`:ok` shape). For
-            # `:close`/`:retry`/`:error`, the worker is dropped and
-            # the socket gets closed by NimblePool's terminate.
-            case fun_result do
-              {:ok, result, %H1Connection{} = updated_conn} ->
-                _ = H1Connection.transfer_to(updated_conn, pool_pid)
-                {{:ok, result}, {:ok, updated_conn}}
-
-              {:close, result} ->
-                {{:ok, result}, :close}
-
-              {:retry, reason} ->
-                {{:retry, reason}, :close}
-
-              {:error, reason} ->
-                {{:error, reason}, :close}
-
-              other ->
-                {{:error, {:unexpected_fun_result, other}}, :close}
-            end
-          end,
+          fn _from, %H1Connection{} = conn -> run_checked_out(fun, conn, pool_pid) end,
           checkout_timeout_ms
         )
 
       H1PoolSweeper.mark_activity(pool_pid)
 
       case result do
-        {:retry, _reason} when retries_left > 0 ->
+        {:retry, reason} when retries_left > 0 ->
           # Worker we just used was already removed (we returned :close
           # to NimblePool). A fresh checkout will spawn or pick a
           # different (warm or fresh-connect) worker. The recursive
           # call's mark_busy/idle balances on its own; the OUTER after
           # block still decrements once, balancing this scope's
           # mark_busy from above.
-          do_transaction(pool_pid, fun, checkout_timeout_ms, retries_left - 1)
+          case do_transaction(pool_pid, fun, checkout_timeout_ms, retries_left - 1) do
+            # `fun` already ran once (the request may have reached the
+            # upstream), so a pool lost on the retry checkout must NOT
+            # surface as `:noproc` — that shape promises nothing was sent.
+            {:error, :noproc} -> {:error, {:retry_exhausted, {:pool_gone, reason}}}
+            other -> other
+          end
 
         {:retry, reason} ->
           {:error, {:retry_exhausted, reason}}
@@ -199,11 +235,70 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
           other
       end
     catch
-      :exit, {:timeout, _} -> {:error, :pool_full}
-      :exit, {:noproc, _} -> {:error, :noproc}
-      :exit, reason -> {:error, reason}
+      # Every exit reaching here comes from `NimblePool.checkout!/4` itself
+      # (exits inside `fun` are converted above), i.e. from BEFORE `fun` ran:
+      # `:timeout` = queued past the deadline; anything else (`:noproc`,
+      # `:shutdown`, `:killed`, a crash reason from the pool's `:DOWN`) = the
+      # pool is gone. Collapse the latter to `:noproc` so callers have ONE
+      # shape that means "nothing was sent — re-acquire and retry".
+      :exit, {:timeout, {NimblePool, :checkout, _}} ->
+        {:error, :pool_full}
+
+      :exit, {pool_gone, {NimblePool, :checkout, _}} ->
+        # The reason is the only record of WHY the pool went away (a
+        # `:shutdown` from stop_tenant/1 is routine; a crash reason is not).
+        Logger.warning(
+          "[H1ConnectionPool] pool #{inspect(pool_pid)} gone before checkout: #{inspect(pool_gone)}"
+        )
+
+        {:error, :noproc}
+
+      :exit, reason ->
+        {:error, reason}
     after
       H1PoolSweeper.mark_idle(pool_pid)
+    end
+  end
+
+  # The NimblePool checkout callback: runs `fun` on the checked-out conn and
+  # maps its result to NimblePool's `{result, worker_instruction}` shape.
+  defp run_checked_out(fun, conn, pool_pid) do
+    # An exit from inside `fun` (a dead GenServer it called, a
+    # `GenServer.call` timeout, …) is turned into the error shape
+    # HERE so it can never be mistaken for a pool-level exit in
+    # `do_transaction/4`: its `catch` maps `:timeout` to `:pool_full` and a
+    # dead pool to `:noproc`, and both must mean exactly that.
+    fun_result =
+      try do
+        fun.(conn)
+      catch
+        :exit, reason -> {:error, reason}
+      end
+
+    # Before handing back to the pool, transfer socket
+    # ownership to the pool process. Required for the next
+    # checkout to be able to use the socket — passive recv
+    # from a non-owner returns :einval.
+    #
+    # Only matters when keeping the conn (`:ok` shape). For
+    # `:close`/`:retry`/`:error`, the worker is dropped and
+    # the socket gets closed by NimblePool's terminate.
+    case fun_result do
+      {:ok, result, %H1Connection{} = updated_conn} ->
+        _ = H1Connection.transfer_to(updated_conn, pool_pid)
+        {{:ok, result}, {:ok, updated_conn}}
+
+      {:close, result} ->
+        {{:ok, result}, :close}
+
+      {:retry, reason} ->
+        {{:retry, reason}, :close}
+
+      {:error, reason} ->
+        {{:error, reason}, :close}
+
+      other ->
+        {{:error, {:unexpected_fun_result, other}}, :close}
     end
   end
 

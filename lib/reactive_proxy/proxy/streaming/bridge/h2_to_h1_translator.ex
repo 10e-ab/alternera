@@ -163,12 +163,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   ## ── translator loop ────────────────────────────────────────────────────
 
   # Run the exchange transaction. The pool can be stopped (e.g. a tenant
-  # settings save calls `stop_tenant/1`) mid-flight, surfacing as `:noproc`.
-  # That can mean checkout exited BEFORE invoking `fun` (no effect, safe to
-  # retry) or the pool died AFTER `fun` began sending to the upstream (a retry
-  # would re-send). The two are indistinguishable, so we retry only for
-  # idempotent methods; non-idempotent requests fail the exchange instead.
-  defp run_transaction(pool_pid, scheme, opts, idempotent?, fun) do
+  # settings save calls `stop_tenant/1`) between `acquire` and checkout;
+  # `H1ConnectionPool.transaction/4` re-acquires once through `:reacquire`
+  # (safe for every method — see its docs) with FRESH acquire opts, since the
+  # save that stopped the pool may have changed the pool size.
+  defp run_transaction(pool_pid, scheme, opts, fun) do
     tenant_id = Keyword.get(opts, :tenant_id)
 
     # Honor the tenant's `http1_pool_timeout_ms` for the bridge pool checkout,
@@ -177,7 +176,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     # a tenant that tuned the checkout wait (the H1→H1 path already threads it).
     checkout_timeout = checkout_timeout_from(opts)
 
-    case H1ConnectionPool.transaction(pool_pid, fun, checkout_timeout) do
+    reacquire = fn ->
+      H1ConnectionPool.acquire(
+        tenant_id,
+        Keyword.fetch!(opts, :host),
+        Keyword.fetch!(opts, :port),
+        scheme,
+        acquire_opts_from(opts)
+      )
+    end
+
+    case H1ConnectionPool.transaction(pool_pid, fun, checkout_timeout, reacquire: reacquire) do
       {:error, :pool_full} = err ->
         # Checkout timed out — the H1 pool is fully saturated. Use the GENTLE
         # lever (`report_outbound_pressure` → −20%), NOT the aggressive halving:
@@ -200,36 +209,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         # harmless).
         StreamBudget.report_outbound_pressure(tenant_id)
         err
-
-      {:error, :noproc} when idempotent? ->
-        # `:noproc` can mean the pool was stopped (e.g. tenant settings save →
-        # stop_tenant/1) BEFORE checkout invoked `fun` (safe to retry) OR AFTER
-        # `fun` started sending to the upstream (a retry would re-send). The two
-        # are indistinguishable, so we only retry for idempotent methods, where
-        # a duplicate send is by definition harmless.
-        Logger.warning("[H2ToH1Translator] pool gone before checkout; re-acquiring once")
-
-        case H1ConnectionPool.acquire(
-               Keyword.get(opts, :tenant_id),
-               Keyword.fetch!(opts, :host),
-               Keyword.fetch!(opts, :port),
-               scheme,
-               acquire_opts_from(opts)
-             ) do
-          {:ok, fresh_pool} -> H1ConnectionPool.transaction(fresh_pool, fun, checkout_timeout)
-          {:error, _} = err -> err
-        end
-
-      {:error, :noproc} ->
-        # Non-idempotent request (POST/PATCH/…): the exchange may have already
-        # hit the upstream, so retrying risks a duplicate side-effect. Fail the
-        # exchange instead — the H2 client decides whether to retry.
-        Logger.warning(
-          "[H2ToH1Translator] pool gone for non-idempotent request; not retrying " <>
-            "(exchange state unknown)"
-        )
-
-        {:error, {:noproc, :exchange_state_unknown}}
 
       other ->
         other
@@ -295,21 +274,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     end
   end
 
-  # RFC 7231 §4.2.2: GET/HEAD/PUT/DELETE/OPTIONS/TRACE are idempotent and safe to
-  # re-send. POST/PATCH/CONNECT — and an unknown/missing method — are treated as
-  # non-idempotent (fail-safe: don't retry on `:noproc`).
-  @idempotent_methods ~w(GET HEAD PUT DELETE OPTIONS TRACE)
-
-  defp idempotent_request?(decoded_request_headers) do
-    method =
-      Enum.find_value(decoded_request_headers, fn
-        {":method", v} -> v
-        _ -> nil
-      end)
-
-    is_binary(method) and String.upcase(method) in @idempotent_methods
-  end
-
   defp run(owner_pid, ref, pool_pid, decoded_request_headers, scheme, opts) do
     end_stream? = Keyword.get(opts, :request_end_stream?, false)
     recv_timeout = Keyword.get(opts, :recv_timeout_ms, 30_000)
@@ -342,7 +306,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
               pool_pid,
               scheme,
               opts,
-              idempotent_request?(decoded_request_headers),
               fn
                 conn ->
                   exchange(

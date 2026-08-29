@@ -194,6 +194,144 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPoolTest do
       assert {:error, :something} =
                H1ConnectionPool.transaction(pool, fn _conn -> {:error, :something} end)
     end
+
+    test "returns {:error, :noproc} without running the fun when the pool was stopped" do
+      {port, _, _} = accept_only_upstream()
+      {:ok, pool} = H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1)
+
+      # `stop_tenant/1` on a settings save is the real-world path (a
+      # `DynamicSupervisor.terminate_child`, i.e. a `:shutdown` exit). Other
+      # tests leave nil-tenant pools behind, so only the lower bound is ours.
+      assert H1ConnectionPool.stop_tenant(nil) >= 1
+      refute Process.alive?(pool)
+
+      test_pid = self()
+
+      assert {:error, :noproc} =
+               H1ConnectionPool.transaction(pool, fn conn ->
+                 send(test_pid, :fun_ran)
+                 {:ok, :ran, conn}
+               end)
+
+      # The contract callers rely on for their re-acquire: nothing ran, so
+      # nothing was sent upstream and a retry cannot duplicate a request.
+      refute_received :fun_ran
+
+      # Re-acquiring finds a fresh pool and the retry goes through.
+      {:ok, fresh} = H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1)
+      assert fresh != pool
+      assert {:ok, :ran} = H1ConnectionPool.transaction(fresh, fn conn -> {:ok, :ran, conn} end)
+    end
+
+    test "returns {:error, :noproc} when the pool dies while the checkout is queued" do
+      {port, _, _} = accept_only_upstream()
+      {:ok, pool} = H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1)
+
+      barrier = self()
+
+      holder =
+        Task.async(fn ->
+          H1ConnectionPool.transaction(pool, fn conn ->
+            send(barrier, :held)
+
+            receive do
+              :release -> :ok
+            after
+              5_000 -> :ok
+            end
+
+            {:ok, :ok, conn}
+          end)
+        end)
+
+      assert_receive :held, 1_000
+
+      waiter =
+        Task.async(fn ->
+          H1ConnectionPool.transaction(pool, fn conn -> {:ok, :queued_ran, conn} end, 5_000)
+        end)
+
+      # Let the waiter reach the pool's queue, then tear the pool down under it.
+      Process.sleep(50)
+      Process.exit(pool, :kill)
+
+      assert {:error, :noproc} = Task.await(waiter, 5_000)
+
+      send(holder.pid, :release)
+      Task.await(holder, 5_000)
+    end
+
+    test ":reacquire runs the fun exactly once on the pool it returns after a :noproc" do
+      {port, _, _} = accept_only_upstream()
+      {:ok, pool} = H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1)
+      Process.exit(pool, :kill)
+      refute Process.alive?(pool)
+
+      test_pid = self()
+
+      reacquire = fn ->
+        send(test_pid, :reacquired)
+        H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1)
+      end
+
+      assert {:ok, :ran} =
+               H1ConnectionPool.transaction(
+                 pool,
+                 fn conn ->
+                   send(test_pid, :fun_ran)
+                   {:ok, :ran, conn}
+                 end,
+                 5_000,
+                 reacquire: reacquire
+               )
+
+      assert_received :reacquired
+      assert_received :fun_ran
+      refute_received :fun_ran
+    end
+
+    test "a pool lost on the checkout after {:retry, _} is NOT reported as :noproc" do
+      {port, _, _} = accept_only_upstream()
+      {:ok, pool} = H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1)
+
+      # The fun ran once (the request may have reached the upstream) and asked
+      # for a retry; the pool dies before the retry checkout. `:noproc` promises
+      # nothing was sent, so this must surface as retry exhaustion instead —
+      # and a `:reacquire` must NOT fire (that would re-send).
+      result =
+        H1ConnectionPool.transaction(
+          pool,
+          fn _conn ->
+            Process.exit(pool, :kill)
+            {:retry, :stale}
+          end,
+          5_000,
+          reacquire: fn -> flunk("reacquire must not run after the fun already ran") end
+        )
+
+      assert {:error, {:retry_exhausted, {:pool_gone, :stale}}} = result
+    end
+
+    test "an exit raised inside the fun surfaces as {:error, reason}, never as :pool_full/:noproc" do
+      {port, _, _} = accept_only_upstream()
+      {:ok, pool} = H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1)
+
+      # A dead GenServer called from inside the exchange fun exits with the
+      # same `:noproc` atom the pool uses; a call timeout exits with `:timeout`.
+      # Neither may be reported as a pool condition.
+      assert {:error, {:noproc, {GenServer, :call, _}}} =
+               H1ConnectionPool.transaction(pool, fn _conn ->
+                 GenServer.call(:no_such_process_for_pool_test, :ping)
+               end)
+
+      assert {:error, {:timeout, {GenServer, :call, _}}} =
+               H1ConnectionPool.transaction(pool, fn _conn ->
+                 GenServer.call(spawn(fn -> Process.sleep(:infinity) end), :ping, 10)
+               end)
+
+      # The pool itself is intact after both.
+      assert {:ok, :ran} = H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ran, conn} end)
+    end
   end
 
   describe "worker telemetry" do

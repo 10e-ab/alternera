@@ -4025,29 +4025,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # (H1Connection re-derives and VERIFIES the fingerprint), so
     # connections under different identities can never be interchanged
     # (FR-010). Poisoned identity ⇒ fail closed like any dial failure.
-    acquire_result =
-      case select_client_identity(state, parsed, pool_key_scheme) do
-        {:ok, pool_opts} ->
-          H1ConnectionPool.acquire(
-            state.tenant_id,
-            parsed.host,
-            parsed.port,
-            pool_key_scheme,
-            pool_opts
-          )
-
-        {:error, _reason} = error ->
-          error
-      end
-
-    case acquire_result do
+    case acquire_pool(state, parsed, pool_key_scheme) do
       {:ok, pool} ->
         # Pool-checkout latency for the Live Monitor Metrics tab. The
         # legacy `[:reactive_proxy, :pool, :checkout]` event is emitted
         # nowhere else anymore, so without this the "HTTP/1.1 Pool
         # Checkout" tile is dark. `acquire/5` is the checkout span.
         emit_pool_checkout(state, parsed, System.monotonic_time(:microsecond) - started_us)
-        run_transaction(state, pool, parsed, started_us)
+        run_transaction(state, pool, parsed, started_us, pool_key_scheme)
 
       {:error, reason} ->
         Logger.warning(
@@ -4206,16 +4191,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp run_transaction(state, pool, parsed, started_us) do
+  # Selects the upstream client identity and acquires the pool keyed on it.
+  # Re-run in full on a `:noproc` re-acquire: the settings save that stopped
+  # the pool may have changed the pool size or identity, and a re-acquire with
+  # the pre-save options would spawn the replacement pool with stale settings.
+  defp acquire_pool(state, parsed, pool_key_scheme) do
+    with {:ok, pool_opts} <- select_client_identity(state, parsed, pool_key_scheme) do
+      H1ConnectionPool.acquire(
+        state.tenant_id,
+        parsed.host,
+        parsed.port,
+        pool_key_scheme,
+        pool_opts
+      )
+    end
+  end
+
+  defp run_transaction(state, pool, parsed, started_us, pool_key_scheme) do
     result =
       H1ConnectionPool.transaction(
         pool,
-        fn %H1Connection{} = conn ->
-          do_proxy_exchange(state, conn, parsed)
-        end,
+        fn %H1Connection{} = conn -> do_proxy_exchange(state, conn, parsed) end,
         # Honor the tenant's `http1_pool_timeout_ms` for the worker checkout
         # (was always the 5s default).
-        tenant_pool_checkout_timeout_ms(state.tenant_id)
+        tenant_pool_checkout_timeout_ms(state.tenant_id),
+        # The pool can be torn down between `acquire/5` and the checkout
+        # (`stop_tenant/1` on a settings save); the pool re-acquires once
+        # through this and runs the exchange exactly once.
+        reacquire: fn -> acquire_pool(state, parsed, pool_key_scheme) end
       )
 
     case result do
