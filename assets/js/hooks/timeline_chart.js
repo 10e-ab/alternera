@@ -420,8 +420,14 @@ const TimelineChart = {
           columnWidth: "80%"
         }
       },
+      // Straight, not smooth. A spline over bucketed measurements invents
+      // values between the minutes that were actually measured — and worse,
+      // ApexCharts cannot draw one over a sparse series at all: with five real
+      // points among sixty nulls it emitted `M 0 y L 0 y` and no markers, so a
+      // latency graph on a quiet tenant rendered as nothing. Straight segments
+      // draw the same data correctly and only claim what was measured.
       stroke: chartType === "line" ? {
-        curve: 'smooth',
+        curve: 'straight',
         width: 2,
         dashArray: this.dashArrayFor(graphType)
       } : {},
@@ -1069,6 +1075,13 @@ const TimelineChart = {
         y: dataMap.has(t) ? dataMap.get(t) : defaultValue
       });
     }
+
+    // A window whose every bucket is null measured nothing at all, which is
+    // the same statement as having no buckets — so say so the same way. Left
+    // as points it draws no line and no marker, but it is still a non-empty
+    // series, so the chart skips its "No data" state and autoscales the axis
+    // to a range it invented: an empty latency graph labelled 0μs to 1.00s.
+    if (filled.every(p => p.y === null)) return [];
 
     return filled;
   },
