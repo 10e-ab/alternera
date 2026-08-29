@@ -343,15 +343,15 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       end
 
     case ReactiveProxy.BodyStorage.cleanup_tenant_files(tenant_id) do
-      {:ok, file_count} ->
-        Logger.info("Successfully cleaned up #{file_count} files for tenant #{tenant_id}")
+      :ok ->
+        Logger.info("Successfully cleaned up stored files for tenant #{tenant_id}")
 
         socket =
           socket
           |> assign(:show_cleanup_confirmation, false)
           |> load_storage_stats()
 
-        notify_parent({:success, "Cleaned up #{file_count} files successfully"})
+        notify_parent({:success, "Stored body files cleaned up successfully"})
         {:noreply, socket}
 
       {:error, reason} ->

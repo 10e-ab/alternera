@@ -285,7 +285,7 @@ defmodule ReactiveProxy.Accounts.TenantDeletion do
   def purge_files(tenant_id) do
     safely("body storage", fn ->
       case BodyStorage.cleanup_tenant_files(tenant_id) do
-        {:ok, _count} ->
+        :ok ->
           :ok
 
         {:error, reason} ->

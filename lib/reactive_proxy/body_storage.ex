@@ -389,7 +389,6 @@ defmodule ReactiveProxy.BodyStorage do
 
   @doc """
   Cleanup all recorded-traffic body files for a specific tenant.
-  Returns the number of files deleted.
 
   Covers both layouts: the date tree (`tenants/<id>/`) and the period tree
   written by `StreamingBodyCollector` (`<id>/http/`, `<id>/websocket/`).
@@ -399,59 +398,30 @@ defmodule ReactiveProxy.BodyStorage do
   `Testing.Test`, not recorded traffic. Deleting the whole `<id>` directory
   is reserved for tenant deletion.
   """
-  @spec cleanup_tenant_files(String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  @spec cleanup_tenant_files(String.t()) :: :ok | {:error, term()}
   def cleanup_tenant_files(tenant_id) when is_binary(tenant_id) do
-    [
-      Path.join([storage_dir(), "tenants", tenant_id]),
-      Path.join([storage_dir(), tenant_id, "http"]),
-      Path.join([storage_dir(), tenant_id, "websocket"])
-    ]
-    |> Enum.reduce({:ok, 0}, fn path, acc -> rm_rf_counting(path, acc) end)
-    |> case do
-      {:ok, file_count} ->
-        Logger.info("Cleaned up #{file_count} files for tenant #{tenant_id}")
-        {:ok, file_count}
-
-      {:error, reason} ->
-        Logger.error("Failed to cleanup tenant files: #{inspect(reason)}")
-        {:error, reason}
-    end
-  end
-
-  defp rm_rf_counting(_path, {:error, _} = error), do: error
-
-  defp rm_rf_counting(path, {:ok, count}) do
-    # Counted before the delete: `File.rm_rf/1` reports directories alongside
-    # files, and the paths it returns no longer exist to be told apart.
-    files = count_files(path)
-
-    case File.rm_rf(path) do
-      {:ok, _removed} -> {:ok, count + files}
-      {:error, reason, _file} -> {:error, reason}
-    end
-  end
-
-  defp count_files(path) do
-    cond do
-      File.regular?(path) ->
-        1
-
-      File.dir?(path) ->
-        case File.ls(path) do
-          {:ok, entries} ->
-            Enum.sum(Enum.map(entries, &count_files(Path.join(path, &1))))
-
-          {:error, reason} ->
-            Logger.warning(
-              "[BodyStorage] could not list #{path} while counting files: #{inspect(reason)} " <>
-                "— the reported count will be low"
-            )
-
-            0
+    # Every root is attempted: one that fails must not strand the others,
+    # and reporting a flat failure while part of the tree is already gone
+    # tells the operator less than nothing.
+    error =
+      [
+        Path.join([storage_dir(), "tenants", tenant_id]),
+        Path.join([storage_dir(), tenant_id, "http"]),
+        Path.join([storage_dir(), tenant_id, "websocket"])
+      ]
+      |> Enum.reduce(nil, fn path, error ->
+        case File.rm_rf(path) do
+          {:ok, _removed} -> error
+          {:error, reason, _file} -> error || reason
         end
+      end)
 
-      true ->
-        0
+    if error do
+      Logger.error("Failed to cleanup files for tenant #{tenant_id}: #{inspect(error)}")
+      {:error, error}
+    else
+      Logger.info("Cleaned up stored body files for tenant #{tenant_id}")
+      :ok
     end
   end
 
