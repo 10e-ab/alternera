@@ -92,6 +92,12 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc "Get default cleanup interval in hours"
   def cleanup_interval_hours, do: get(:cleanup_interval_hours) || 1
 
+  @doc """
+  Default number of compiled rule/mock/spy versions kept per tenant and kind
+  by `ReactiveProxy.CompiledVersionPruner` (0 = keep every version).
+  """
+  def compiled_versions_to_keep, do: get(:compiled_versions_to_keep) || 200
+
   # Partition-based retention (days/weeks/months)
   # Configured via environment variables in config/runtime.exs:
   #   RETENTION_MIN_WEEKS, RETENTION_MAX_WEEKS, RETENTION_DEFAULT_WEEKS

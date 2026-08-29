@@ -102,38 +102,6 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
       require_atomic? false
     end
 
-    # Cleanup old versions, keeping only the latest N versions
-    action :cleanup_old_versions do
-      argument :tenant_id, :uuid, allow_nil?: false
-      argument :keep_count, :integer, default: 10
-
-      run fn input, _context ->
-        tenant_id = input.arguments.tenant_id
-        keep_count = input.arguments.keep_count
-
-        case __MODULE__.by_tenant(tenant_id, actor: ReactiveProxy.SystemActor.new()) do
-          {:ok, modules} ->
-            modules_to_delete = modules |> Enum.drop(keep_count)
-
-            results =
-              Enum.map(modules_to_delete, fn module ->
-                __MODULE__.destroy(module, actor: ReactiveProxy.SystemActor.new())
-              end)
-
-            errors = Enum.filter(results, &match?({:error, _}, &1))
-
-            if Enum.empty?(errors) do
-              {:ok, %{deleted_count: length(modules_to_delete)}}
-            else
-              {:error, "Failed to delete some modules: #{inspect(errors)}"}
-            end
-
-          error ->
-            error
-        end
-      end
-    end
-
     # Load and execute a compiled module
     action :load_module do
       argument :tenant_id, :uuid, allow_nil?: false
@@ -195,7 +163,7 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
     end
 
     # Only tenant admins can manage modules
-    policy action([:cleanup_old_versions, :load_module]) do
+    policy action([:load_module]) do
       authorize_if expr(
                      exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
                    )

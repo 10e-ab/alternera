@@ -123,7 +123,8 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "storage" => %{
         "max_http_exchanges_storage_mb" => tenant.max_http_exchanges_storage_mb,
         "max_websocket_messages_storage_mb" => tenant.max_websocket_messages_storage_mb,
-        "cleanup_interval_hours" => tenant.cleanup_interval_hours
+        "cleanup_interval_hours" => tenant.cleanup_interval_hours,
+        "compiled_versions_to_keep" => tenant.compiled_versions_to_keep
       },
       "connection_quota" => %{
         "max_concurrent_connections" => tenant.max_concurrent_connections

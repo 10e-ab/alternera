@@ -41,6 +41,7 @@ defmodule ReactiveProxy.Monitoring.CleanupStats do
         :test_executions_deleted,
         :notifications_deleted,
         :files_deleted,
+        :compiled_versions_deleted,
         :storage_freed_mb,
         :duration_seconds,
         :status,
@@ -156,6 +157,12 @@ defmodule ReactiveProxy.Monitoring.CleanupStats do
       public? true
       constraints min: 0
       description "Number of acknowledged notification records deleted"
+    end
+
+    attribute :compiled_versions_deleted, :integer do
+      description "Compiled rule/mock/spy module versions pruned (CompiledVersionPruner)"
+      default 0
+      public? true
     end
 
     attribute :files_deleted, :integer do

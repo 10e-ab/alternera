@@ -811,28 +811,45 @@ defmodule ReactiveProxy.Testing.TestsStorage do
 
   defp update_available_versions_by_type(tenant_id, test_type) do
     case list_versions_by_type(tenant_id, test_type) do
-      {:ok, versions} ->
-        # Read fresh state for the read-modify-write of the per-type version map
+      {:ok, versions} -> put_available_versions_by_type(tenant_id, test_type, versions)
+      _ -> :ok
+    end
+  end
+
+  @doc """
+  Writes `available_versions_by_type[test_type] = versions` on the compilation
+  status (read-modify-write on a fresh row, cache invalidated before and
+  after). Used after a version is deleted — single delete or
+  `ReactiveProxy.CompiledVersionPruner` — so the version pickers stop listing
+  dead versions. Logs and returns `{:error, _}` on failure.
+  """
+  @spec put_available_versions_by_type(binary(), atom(), [integer()]) ::
+          {:ok, term()} | {:error, term()} | :ok
+  def put_available_versions_by_type(tenant_id, test_type, versions) do
+    # Read fresh state for the read-modify-write of the per-type version map
+    invalidate_cache(tenant_id)
+
+    case get_compilation_status(tenant_id) do
+      {:ok, status} ->
+        type_key = to_string(test_type)
+        current_versions_by_type = status.available_versions_by_type || %{}
+        new_versions_by_type = Map.put(current_versions_by_type, type_key, versions)
+
+        result =
+          status
+          |> Ash.Changeset.for_update(:update, %{
+            available_versions_by_type: new_versions_by_type
+          })
+          |> Ash.update(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+
         invalidate_cache(tenant_id)
 
-        case get_compilation_status(tenant_id) do
-          {:ok, status} ->
-            type_key = to_string(test_type)
-            current_versions_by_type = status.available_versions_by_type || %{}
-            new_versions_by_type = Map.put(current_versions_by_type, type_key, versions)
+        with {:error, error} <- result do
+          Logger.error(
+            "Failed to update available #{test_type} versions for tenant #{tenant_id}: #{inspect(error)}"
+          )
 
-            result =
-              status
-              |> Ash.Changeset.for_update(:update, %{
-                available_versions_by_type: new_versions_by_type
-              })
-              |> Ash.update(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
-
-            invalidate_cache(tenant_id)
-            result
-
-          _ ->
-            :ok
+          result
         end
 
       _ ->

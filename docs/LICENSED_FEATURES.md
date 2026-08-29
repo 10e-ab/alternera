@@ -495,6 +495,11 @@ is fixed at weekly and the cleanup cadence at 1h. The Storage tab shows a single
 **Pro:** per-table retention overrides, non-week partition intervals
 (day/month), and a tunable `cleanup_interval_hours`.
 
+`compiled_versions_to_keep` (compiled rule/mock/spy versions kept per kind by
+`DataCleanupWorker` → `CompiledVersionPruner`; the active and any
+proxy-user-pinned versions are always kept; 0 = keep all) is a storage cap like
+`max_*_storage_mb` and is **not** gated.
+
 Uniformity is enforced by the **worker**, not by forcing all columns equal: when
 `:advanced_retention` is off, `PartitionCleanupWorker.get_retention/3` reads
 `http_exchanges_retention` for every table and ignores the per-table columns —

@@ -5,6 +5,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
   require Logger
 
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Format}
   alias ReactiveProxy.RoutingRules.RoutingRule
   alias ReactiveProxy.Testing.Test, as: TestResource
@@ -547,10 +548,23 @@ defmodule ReactiveProxy.ExportImport.Importer do
         tenant = try_update_settings(tenant, :update_rate_limits, settings["rate_limits"], actor)
         tenant = try_update_settings(tenant, :update_pool_settings, settings["pool"], actor)
         tenant = try_update_settings(tenant, :update_masking, settings["masking"], actor)
-        tenant = try_update_settings(tenant, :update_retention, settings["retention"], actor)
+        # The export's "storage" section mixes the storage CAPS
+        # (max_*_storage_mb, cleanup_interval_hours, compiled_versions_to_keep —
+        # accepted only by :update_retention) with the body-buffer tuning that
+        # :update_storage_settings accepts. Sent as one block, Ash rejects the
+        # whole thing with NoSuchInput and every storage setting is lost on
+        # import; split it by the action that owns each key.
+        {storage_caps, storage_tuning} = split_storage_settings(settings["storage"])
 
         tenant =
-          try_update_settings(tenant, :update_storage_settings, settings["storage"], actor)
+          try_update_settings(
+            tenant,
+            :update_retention,
+            merge_settings(settings["retention"], storage_caps),
+            actor
+          )
+
+        tenant = try_update_settings(tenant, :update_storage_settings, storage_tuning, actor)
 
         _tenant =
           try_update_settings(
@@ -602,6 +616,16 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp try_update_settings(tenant, _action, _params, _actor), do: tenant
+
+  defp split_storage_settings(storage) when is_map(storage) do
+    retention_keys = Enum.map(Tenant.retention_fields(), &Atom.to_string/1)
+    Map.split(storage, retention_keys)
+  end
+
+  defp split_storage_settings(_storage), do: {%{}, nil}
+
+  defp merge_settings(nil, extra) when map_size(extra) == 0, do: nil
+  defp merge_settings(base, extra), do: Map.merge(base || %{}, extra)
 
   # Resource creation from import data
 

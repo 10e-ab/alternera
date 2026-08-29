@@ -262,6 +262,24 @@
                 </div>
               <% end %>
 
+              <%!-- Not gated by :advanced_retention — a storage cap like max_*_storage_mb. --%>
+              <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <.reactive_input
+                  label="Compiled versions to keep"
+                  type="number"
+                  name="compiled_versions_to_keep"
+                  min="0"
+                  help="Compiled rule/mock/spy versions kept per kind; older ones are pruned by data cleanup. The active and any proxy-user-pinned versions are always kept. 0 keeps every version. This is also how many versions the version dropdowns offer — on the Rules and Tests pages and on each proxy user — so nothing kept is hidden; with 0 they list every version, which on a busy tenant can be thousands of options per dropdown."
+                  value={
+                    Map.get(
+                      @form_data,
+                      "compiled_versions_to_keep",
+                      @tenant.compiled_versions_to_keep
+                    )
+                  }
+                />
+              </div>
+
               <div class="flex items-center gap-3 pt-4">
                 <button
                   type="submit"
@@ -348,6 +366,22 @@
                 </div>
               </dl>
             <% end %>
+
+            <%!-- Not gated by :advanced_retention — a storage cap like max_*_storage_mb. --%>
+            <dl class="mt-4 grid grid-cols-1 gap-4 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
+              <div>
+                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                  Compiled Versions to Keep
+                </dt>
+                <dd class="text-sm text-gray-900 dark:text-white">
+                  <%= if @tenant.compiled_versions_to_keep == 0 do %>
+                    Keep every version
+                  <% else %>
+                    Newest {@tenant.compiled_versions_to_keep} per kind (rules, mocks, spies)
+                  <% end %>
+                </dd>
+              </div>
+            </dl>
           <% end %>
         </div>
       </div>

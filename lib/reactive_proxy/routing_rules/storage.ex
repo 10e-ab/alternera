@@ -303,34 +303,6 @@ defmodule ReactiveProxy.RoutingRules.Storage do
     end
   end
 
-  @doc """
-  Cleans up old versions, keeping only the latest N versions.
-
-  ## Parameters
-  - `tenant_id` - UUID of the tenant
-  - `keep_count` - Number of versions to keep (default: 10)
-
-  ## Returns
-  - `{:ok, deleted_count}` - Number of versions deleted
-  - `{:error, reason}` - Cleanup failed
-  """
-  @spec cleanup_old_versions(binary(), integer()) :: {:ok, integer()} | {:error, term()}
-  def cleanup_old_versions(tenant_id, keep_count \\ 10) do
-    case ReactiveProxy.RoutingRules.cleanup_old_modules(
-           %{tenant_id: tenant_id, keep_count: keep_count},
-           actor: ReactiveProxy.SystemActor.new(),
-           tenant: tenant_id
-         ) do
-      {:ok, %{deleted_count: count}} ->
-        Logger.info("Cleaned up #{count} old versions for tenant #{tenant_id}")
-        {:ok, count}
-
-      {:error, error} ->
-        Logger.error("Failed to cleanup old versions for tenant #{tenant_id}: #{inspect(error)}")
-        {:error, error}
-    end
-  end
-
   # Compilation Status Management
 
   @doc """

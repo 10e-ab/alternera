@@ -14,6 +14,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   alias ReactiveProxy.RoutingRules.Runtime, as: RoutingRulesRuntime
   alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.Testing.{TestsRuntime, TestsStorage}
+  alias ReactiveProxyWeb.Live.Shared.CompiledVersions
 
   @impl true
   def mount(socket) do
@@ -829,12 +830,19 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   end
 
   defp load_version_data(socket, tenant_id) do
+    # By id, not the `@tenant` struct assigned at mount: the setting can be
+    # lowered on the Storage tab of this same LiveView, and the struct would
+    # keep offering versions the pruner has since deleted.
+    limit = CompiledVersions.limit(tenant_id)
+
     {available_versions, active_versions} =
       case TestsStorage.get_compilation_status(tenant_id) do
         {:ok, status} ->
           available =
             (status.available_versions_by_type || %{})
-            |> Map.new(fn {type, versions} -> {type, recent_versions(versions)} end)
+            |> Map.new(fn {type, versions} ->
+              {type, CompiledVersions.recent(versions, nil, limit)}
+            end)
 
           active = status.active_versions || %{}
           {available, active}
@@ -858,32 +866,18 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     socket
     |> assign(:available_versions, available_versions)
     |> assign(:active_versions, active_versions)
-    |> assign(:rule_available_versions, recent_versions(rule_available_versions))
+    |> assign(
+      :rule_available_versions,
+      CompiledVersions.recent(rule_available_versions, nil, limit)
+    )
     |> assign(:rule_active_version, rule_active_version)
   end
 
   # Each proxy-user row renders a mock/spy/rule <select> with one <option> per
-  # available version, so an unbounded version list gets multiplied by the row
-  # count. Measured on the System Test tenant: 7,922 rule versions × 30 users =
-  # 237,660 options (~10 MB of HTML), rebuilt on every `stream(..., reset: true)`
-  # — which a delete triggers. That froze the browser renderer for about a
-  # minute (Chrome reported the tab unresponsive) while the server sat idle.
-  #
-  # Only recent versions are realistically picked from an inline row control, so
-  # the list is capped here, once, rather than per row. `version_options/2` adds
-  # the version a row is actually pinned to back in when it falls outside the
-  # window, so an existing selection is never silently dropped from its own
-  # dropdown.
-  @version_dropdown_limit 25
-
-  defp recent_versions(versions) when is_list(versions) do
-    versions
-    |> Enum.sort(:desc)
-    |> Enum.take(@version_dropdown_limit)
-  end
-
-  defp recent_versions(_), do: []
-
+  # available version, so the version list is multiplied by the row count here in
+  # a way it is not on the rules or tests pages. Retention bounds it (see
+  # `CompiledVersions`); a tenant that turns pruning off gets every version on
+  # every row, which is what turning it off asks for.
   # Options for one row's select: the capped list, plus this row's pinned
   # version when it is older than the window. `nil` (tenant default) and `0`
   # (interpreted) have their own static options in the template.

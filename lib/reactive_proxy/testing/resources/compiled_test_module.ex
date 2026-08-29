@@ -47,8 +47,6 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
     define :versions_by_tenant, args: [:tenant_id]
     define :versions_by_tenant_and_type, args: [:tenant_id, :test_type]
     define :destroy
-    define :cleanup_old_versions, args: [:tenant_id, :keep_count]
-    define :cleanup_old_versions_by_type, args: [:tenant_id, :test_type, :keep_count]
     define :load_module, args: [:tenant_id, :version]
   end
 
@@ -145,83 +143,6 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
       require_atomic? false
     end
 
-    # Cleanup old versions, keeping only the latest N versions
-    action :cleanup_old_versions do
-      argument :tenant_id, :uuid, allow_nil?: false
-      argument :keep_count, :integer, default: 3
-
-      run fn input, _context ->
-        tenant_id = input.arguments.tenant_id
-        keep_count = input.arguments.keep_count
-
-        case __MODULE__
-             |> Ash.Query.for_read(:by_tenant, %{tenant_id: tenant_id})
-             |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
-          {:ok, modules} ->
-            modules_to_delete = modules |> Enum.drop(keep_count)
-
-            results =
-              Enum.map(modules_to_delete, fn module ->
-                module
-                |> Ash.Changeset.for_destroy(:destroy)
-                |> Ash.destroy(actor: ReactiveProxy.SystemActor.new())
-              end)
-
-            errors = Enum.filter(results, &match?({:error, _}, &1))
-
-            if Enum.empty?(errors) do
-              {:ok, %{deleted_count: length(modules_to_delete)}}
-            else
-              {:error, "Failed to delete some modules: #{inspect(errors)}"}
-            end
-
-          error ->
-            error
-        end
-      end
-    end
-
-    # Cleanup old versions by type, keeping only the latest N versions per type
-    action :cleanup_old_versions_by_type do
-      argument :tenant_id, :uuid, allow_nil?: false
-      argument :test_type, :atom, allow_nil?: false
-      argument :keep_count, :integer, default: 3
-
-      run fn input, _context ->
-        tenant_id = input.arguments.tenant_id
-        test_type = input.arguments.test_type
-        keep_count = input.arguments.keep_count
-
-        case __MODULE__
-             |> Ash.Query.for_read(:versions_by_tenant_and_type, %{
-               tenant_id: tenant_id,
-               test_type: test_type
-             })
-             |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
-          {:ok, modules} ->
-            modules_to_delete = modules |> Enum.drop(keep_count)
-
-            results =
-              Enum.map(modules_to_delete, fn module ->
-                module
-                |> Ash.Changeset.for_destroy(:destroy)
-                |> Ash.destroy(actor: ReactiveProxy.SystemActor.new())
-              end)
-
-            errors = Enum.filter(results, &match?({:error, _}, &1))
-
-            if Enum.empty?(errors) do
-              {:ok, %{deleted_count: length(modules_to_delete)}}
-            else
-              {:error, "Failed to delete some modules: #{inspect(errors)}"}
-            end
-
-          error ->
-            error
-        end
-      end
-    end
-
     # Load and execute a compiled module
     action :load_module do
       argument :tenant_id, :uuid, allow_nil?: false
@@ -299,7 +220,7 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
     end
 
     # Tenant admins and test admins can manage modules
-    policy action([:cleanup_old_versions, :cleanup_old_versions_by_type, :load_module]) do
+    policy action([:load_module]) do
       authorize_if expr(
                      exists(
                        tenant.memberships,

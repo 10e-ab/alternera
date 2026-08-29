@@ -67,40 +67,62 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.VersionDropdownTest do
     refute has_element?(view, "#version-select option", "Version 1 -")
   end
 
-  describe "the dropdown is capped" do
-    # Compiled versions are never pruned — the System Test tenant carries
-    # 8,040 — and an uncapped list froze the browser on the DOM alone.
+  describe "the dropdown follows compiled-version retention" do
+    # The dropdown used to carry its own hard cap of 100 because nothing pruned
+    # compiled versions. Pruning keeps `compiled_versions_to_keep` per kind, so
+    # a cap below that would hide versions the tenant deliberately keeps.
 
-    test "only the newest 100 versions are offered", %{conn: conn, tenant: tenant} do
-      for version <- 1..120 do
+    defp set_keep(tenant, keep) do
+      tenant
+      |> Ash.Changeset.for_update(:update, %{compiled_versions_to_keep: keep})
+      |> Ash.update!(authorize?: false)
+    end
+
+    defp record_versions(tenant, range) do
+      for version <- range do
         {:ok, _status} = Storage.record_successful_compilation(tenant.id, version, 1_000)
       end
+    end
+
+    test "offers exactly as many versions as the tenant keeps", %{conn: conn, tenant: tenant} do
+      set_keep(tenant, 10)
+      record_versions(tenant, 1..120)
 
       {:ok, view, _html} = live(conn, "/routing-rules")
 
       assert has_element?(view, "#version-select option", "Version 120")
-      assert has_element?(view, "#version-select option", "Version 21")
-      refute has_element?(view, "#version-select option", "Version 20")
-      refute has_element?(view, "#version-select option", "Version 1 ")
+      assert has_element?(view, "#version-select option", "Version 111")
+      refute has_element?(view, "#version-select option", "Version 110")
 
-      # 100 versions + the static "None (Use Interpreted)" entry
-      assert view |> element("#version-select") |> render() |> count_options() == 101
+      # 10 versions + the static "None (Use Interpreted)" entry
+      assert view |> element("#version-select") |> render() |> count_options() == 11
     end
 
-    test "an active version older than the cap is kept in the list", %{
+    test "keeps every version when retention is 0", %{conn: conn, tenant: tenant} do
+      # 0 disables pruning, so every version is kept — and offered.
+      set_keep(tenant, 0)
+      record_versions(tenant, 1..120)
+
+      {:ok, view, _html} = live(conn, "/routing-rules")
+
+      # A mid-range number no other version label contains as a substring.
+      assert has_element?(view, "#version-select option", "Version 55")
+      assert view |> element("#version-select") |> render() |> count_options() == 121
+    end
+
+    test "an active version older than the window is kept in the list", %{
       conn: conn,
       tenant: tenant
     } do
-      for version <- 1..120 do
-        {:ok, _status} = Storage.record_successful_compilation(tenant.id, version, 1_000)
-      end
+      set_keep(tenant, 10)
+      record_versions(tenant, 1..120)
 
       {:ok, _status} = Storage.set_active_version(tenant.id, 5)
 
       {:ok, view, _html} = live(conn, "/routing-rules")
 
       assert has_element?(view, "#version-select option", "Version 5 ✓")
-      refute has_element?(view, "#version-select option", "Version 20")
+      refute has_element?(view, "#version-select option", "Version 110")
     end
 
     defp count_options(html) do

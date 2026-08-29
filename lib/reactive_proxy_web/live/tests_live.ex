@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxy.Testing.{TestsCompiler, TestsRuntime, TestsStorage}
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
+  alias ReactiveProxyWeb.Live.Shared.CompiledVersions
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Tests.ExecutionsTab
@@ -2633,20 +2634,29 @@ defmodule ReactiveProxyWeb.TestsLive do
         available_by_type = status.available_versions_by_type || %{}
         active_by_type = status.active_versions || %{}
 
-        available = %{
-          mock: Map.get(available_by_type, "mock", []),
-          spy: Map.get(available_by_type, "spy", [])
-        }
-
         active = %{
           mock: Map.get(active_by_type, "mock"),
           spy: Map.get(active_by_type, "spy")
         }
 
-        selected =
-          if Keyword.get(opts, :preserve_selections, false) do
-            current = socket.assigns.selected_versions
+        # Bounded by the tenant's compiled-version retention, so the dropdown
+        # offers exactly what is kept — see `CompiledVersions`.
+        limit = CompiledVersions.limit(tenant_id)
 
+        preserve? = Keyword.get(opts, :preserve_selections, false)
+        current = if preserve?, do: socket.assigns.selected_versions, else: active
+
+        # The window adds the active version back when it is older than the
+        # window; a pending selection the user is preserving gets the same
+        # treatment, or the <select> would silently snap to its first option.
+        available = %{
+          mock:
+            windowed(Map.get(available_by_type, "mock", []), [active.mock, current.mock], limit),
+          spy: windowed(Map.get(available_by_type, "spy", []), [active.spy, current.spy], limit)
+        }
+
+        selected =
+          if preserve? do
             %{
               mock: reconcile_selection(current.mock, active.mock, available.mock),
               spy: reconcile_selection(current.spy, active.spy, available.spy)
@@ -2677,6 +2687,14 @@ defmodule ReactiveProxyWeb.TestsLive do
   # nil (None/Interpreted) is always a valid pending choice; a pending version
   # survives only while it still exists, so a selection pointing at a
   # just-deleted version falls back to the active one.
+  defp windowed(versions, pinned, limit) do
+    Enum.reduce(pinned, CompiledVersions.recent(versions, nil, limit), fn pin, acc ->
+      if is_integer(pin) and pin in versions and pin not in acc,
+        do: Enum.sort([pin | acc], :desc),
+        else: acc
+    end)
+  end
+
   defp reconcile_selection(nil, _active, _available), do: nil
 
   defp reconcile_selection(selected, active, available) do

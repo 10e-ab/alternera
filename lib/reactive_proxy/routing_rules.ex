@@ -63,7 +63,6 @@ defmodule ReactiveProxy.RoutingRules do
       define :get_latest_module, action: :latest_by_tenant, args: [:tenant_id]
       define :list_module_versions, action: :versions_by_tenant, args: [:tenant_id]
       define :delete_compiled_module, action: :destroy
-      define :cleanup_old_modules, action: :cleanup_old_versions
       define :load_compiled_module, action: :load_module
     end
   end

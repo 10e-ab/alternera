@@ -6,8 +6,10 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   Uses batched deletion to handle large datasets efficiently.
 
   NOTE: http_exchanges cleanup is now handled by PartitionCleanupWorker
-  which drops entire partitions instantly. This worker handles other
-  data types (websocket sessions, rule executions, etc.).
+  which drops entire partitions instantly. This worker handles the
+  non-partitioned leftovers: acknowledged notifications and old compiled
+  rule/mock/spy module versions (`ReactiveProxy.CompiledVersionPruner`,
+  bounded by the tenant's `compiled_versions_to_keep`).
 
   ## Safety Features
   - Idempotent operations (safe to retry)
@@ -30,6 +32,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   import Ash.Expr
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.CompiledVersionPruner
   alias ReactiveProxy.Monitoring.CleanupStats
   alias ReactiveProxy.Settings.Defaults
 
@@ -163,7 +166,8 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     # is handled by PartitionCleanupWorker which drops entire partitions instantly.
     #
     # DataCleanupWorker only handles non-partitioned cleanup tasks.
-    with {:ok, stats} <- cleanup_old_notifications(tenant, stats) do
+    with {:ok, stats} <- cleanup_old_notifications(tenant, stats),
+         {:ok, stats} <- prune_compiled_versions(tenant, stats) do
       enforce_storage_limits(tenant, stats)
     end
   end
@@ -234,6 +238,14 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     {:ok, Map.put(stats, :notifications_deleted, total_deleted)}
   end
 
+  # Old compiled rule/mock/spy module versions, bounded by the tenant's
+  # `compiled_versions_to_keep`. The pruner never raises and never deletes the
+  # active or a proxy-user-pinned version; see CompiledVersionPruner.
+  defp prune_compiled_versions(tenant, stats) do
+    {:ok, %{rules: rules, mock: mocks, spy: spies}} = CompiledVersionPruner.prune_tenant(tenant)
+    {:ok, Map.put(stats, :compiled_versions_deleted, rules + mocks + spies)}
+  end
+
   defp enforce_storage_limits(_tenant, stats) do
     # Size-based cleanup not yet implemented - see TODO.md "Maybe/Future Ideas"
     {:ok, stats}
@@ -256,6 +268,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
         test_executions_deleted: 0,
         notifications_deleted: Map.get(stats, :notifications_deleted, 0),
         files_deleted: Map.get(stats, :files_deleted, 0),
+        compiled_versions_deleted: Map.get(stats, :compiled_versions_deleted, 0),
         storage_freed_mb: Map.get(stats, :storage_freed_mb, 0.0),
         duration_seconds: duration,
         status: status,

@@ -83,7 +83,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :outbound_connections_retention,
     :max_http_exchanges_storage_mb,
     :max_websocket_messages_storage_mb,
-    :cleanup_interval_hours
+    :cleanup_interval_hours,
+    :compiled_versions_to_keep
   ]
 
   # Fields gated behind the `:advanced_retention` feature. On the free tier only
@@ -959,6 +960,17 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints min: 1, max: 168
     end
 
+    # Compiled rule/mock/spy module versions kept per kind by
+    # ReactiveProxy.CompiledVersionPruner (DataCleanupWorker). The active
+    # version and any version pinned on a proxy user are always kept on top.
+    attribute :compiled_versions_to_keep, :integer do
+      description "Compiled rule/mock/spy versions to keep per kind; older ones are pruned by data cleanup (0 = keep every version)"
+      allow_nil? false
+      default &Defaults.compiled_versions_to_keep/0
+      public? true
+      constraints min: 0
+    end
+
     # Rate limiting attributes
     attribute :rate_limit_enabled, :boolean do
       description "Enable rate limiting for this tenant"
@@ -1675,6 +1687,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
   """
   @spec advanced_retention_fields() :: [atom()]
   def advanced_retention_fields, do: @advanced_retention_fields
+
+  @doc "Every field the `:update_retention` action accepts (retention + storage caps)."
+  @spec retention_fields() :: [atom()]
+  def retention_fields, do: @retention_fields
 
   @doc """
   The partition interval actually in force for a tenant.

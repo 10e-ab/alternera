@@ -368,6 +368,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       Map.put(acc, field, parse_integer_field(params["#{key}_retention"]))
     end)
     |> Map.put(:cleanup_interval_hours, parse_integer_field(params["cleanup_interval_hours"]))
+    |> put_compiled_versions_to_keep(params)
     |> maybe_put_partition_interval(params)
   end
 
@@ -377,6 +378,16 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   # both are the licensed :advanced_retention feature.
   defp build_retention_update_params(params, false = _advanced) do
     %{http_exchanges_retention: parse_integer_field(params["http_exchanges_retention"])}
+    |> put_compiled_versions_to_keep(params)
+  end
+
+  # Not part of :advanced_retention — a storage cap like max_*_storage_mb.
+  # An empty input means "leave unchanged" (the attribute is not nullable).
+  defp put_compiled_versions_to_keep(update_params, params) do
+    case parse_integer_field(params["compiled_versions_to_keep"]) do
+      nil -> update_params
+      n -> Map.put(update_params, :compiled_versions_to_keep, n)
+    end
   end
 
   defp maybe_put_partition_interval(update_params, params) do
@@ -507,7 +518,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     retention_fields =
       retention_table_configs()
       |> Enum.map(fn {key, _label} -> :"#{key}_retention" end)
-      |> Kernel.++([:cleanup_interval_hours])
+      |> Kernel.++([:cleanup_interval_hours, :compiled_versions_to_keep])
 
     Map.new(retention_fields, fn field ->
       {to_string(field), to_string(Map.get(tenant, field) || "")}

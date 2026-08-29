@@ -51,7 +51,8 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
     :outbound_connections_retention,
     :max_http_exchanges_storage_mb,
     :max_websocket_messages_storage_mb,
-    :cleanup_interval_hours
+    :cleanup_interval_hours,
+    :compiled_versions_to_keep
   ]
   @rate_limit_fields [
     :rate_limit_enabled,
@@ -295,7 +296,9 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       rule_executions_retention, test_executions_retention, passthrough_stats_retention,
       certificate_errors_retention, performance_metrics_retention,
       inbound_connections_retention, outbound_connections_retention,
-      max_http_exchanges_storage_mb, max_websocket_messages_storage_mb, cleanup_interval_hours.
+      max_http_exchanges_storage_mb, max_websocket_messages_storage_mb, cleanup_interval_hours,
+      compiled_versions_to_keep (compiled rule/mock/spy versions kept per kind by data
+      cleanup; the active and proxy-user-pinned versions are always kept; 0 = keep all).
       """
 
       argument :http_exchanges_retention, :integer do
@@ -344,6 +347,10 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       argument :cleanup_interval_hours, :integer do
         description "Cleanup interval in hours (1-168)"
+      end
+
+      argument :compiled_versions_to_keep, :integer do
+        description "Compiled rule/mock/spy versions to keep per kind (0 = keep every version)"
       end
 
       run fn input, context ->

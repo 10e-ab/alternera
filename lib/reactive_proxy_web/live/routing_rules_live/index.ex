@@ -38,6 +38,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
+  alias ReactiveProxyWeb.Live.Shared.CompiledVersions
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.TreePaths
@@ -2849,7 +2850,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         |> assign(:compilation_status, status)
         |> assign(
           :available_versions,
-          recent_versions(status.available_versions, status.active_version)
+          CompiledVersions.recent(
+            status.available_versions,
+            status.active_version,
+            CompiledVersions.limit(tenant_id)
+          )
         )
         |> assign(:version_names, load_version_names(tenant_id))
         |> assign(:active_version, status.active_version)
@@ -2893,31 +2898,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         %{}
     end
   end
-
-  # Compiled versions are never pruned, so a busy tenant accumulates thousands
-  # (the System Test tenant compiles on every suite run), and rendering an
-  # <option> for each one froze the browser on the DOM alone.
-  #
-  # Only recent versions are realistically picked here, so the list is capped.
-  # The active version is added back when it is older than the window, so a
-  # tenant pinned to an old version never loses it from its own dropdown.
-  @version_dropdown_limit 100
-
-  defp recent_versions(versions, active_version) when is_list(versions) do
-    recent =
-      versions
-      |> Enum.sort(:desc)
-      |> Enum.take(@version_dropdown_limit)
-
-    if is_integer(active_version) and active_version in versions and
-         active_version not in recent do
-      Enum.sort([active_version | recent], :desc)
-    else
-      recent
-    end
-  end
-
-  defp recent_versions(_versions, _active_version), do: []
 
   defp has_compile_permission?(user, tenant_id) do
     # Compilation requires the compiled_rules feature (PRO by default)
