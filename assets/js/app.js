@@ -30,6 +30,7 @@ import { commandPaletteData, CommandPaletteHook } from "./hooks/command_palette"
 import { tenantSwitcherData } from "./hooks/tenant_switcher";
 import AdvancedSearchTab from "./hooks/advanced_search_tab";
 import TreeRecursiveToggle from "./hooks/tree_recursive_toggle";
+import CollapseLabel from "./hooks/collapse_label";
 import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
 import { initLiveLinkUrls } from "./hooks/live_link_urls";
 
@@ -2059,6 +2060,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     PageVisibility: PageVisibility,
     ResizableTable: ResizableTable,
     TreeRecursiveToggle: TreeRecursiveToggle,
+    CollapseLabel: CollapseLabel,
     ConnectionTimer: ConnectionTimer,
     PendingTimer: PendingTimer,
     ObservatoryChart: ObservatoryChart,

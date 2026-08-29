@@ -137,11 +137,24 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           <button
             type="button"
             phx-click={
-              section_toggle_js(@toggle_event, @toggle_to || "#{@id}-content", "#{@id}-chevron")
+              section_toggle_js(
+                @toggle_event,
+                @toggle_to || "#{@id}-content",
+                "#{@id}-chevron",
+                @group,
+                @title
+              )
             }
             phx-target={@toggle_target}
             phx-value-group={@group}
+            phx-hook={@toggle_event && "CollapseLabel"}
+            id={@toggle_event && "#{@id}-toggle"}
             aria-expanded={section_aria_expanded(@toggle_event)}
+            aria-label={section_static_label(@toggle_event, @title)}
+            title={section_static_label(@toggle_event, @title)}
+            data-details-group-toggle={@toggle_event && @group}
+            data-collapse-label={"Collapse #{@title}"}
+            data-expand-label={"Expand #{@title}"}
             class="inline-flex items-center gap-1.5 cursor-pointer rounded p-1 -m-1 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
             data-no-expand="true"
           >
@@ -166,21 +179,50 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     """
   end
 
-  # Server mode: emit the event; client mode: JS-toggle the content + chevron
-  # and flip aria-expanded on the clicked button (the default JS target).
-  defp section_toggle_js(nil, content_id, chevron_id) do
+  # Client mode: JS-toggle the content + chevron and flip aria-expanded plus the
+  # Collapse/Expand naming on the clicked button (the default JS target).
+  defp section_toggle_js(nil, content_id, chevron_id, _group, label) do
     JS.toggle(to: "##{content_id}")
     |> JS.toggle_class("-rotate-90", to: "##{chevron_id}")
     |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+    |> toggle_collapse_naming(label, nil)
   end
 
-  defp section_toggle_js(event, _content_id, _chevron_id), do: event
+  # Server mode: emit the event (the collapsed set lives in the LiveView), and
+  # flip the naming on EVERY toggle for the group — one group's buttons repeat
+  # across expanded rows and all of them change state together. Buttons that
+  # mount later are named by the CollapseLabel hook instead.
+  defp section_toggle_js(event, _content_id, _chevron_id, nil = _group, label) do
+    JS.push(event) |> toggle_collapse_naming(label, nil)
+  end
+
+  defp section_toggle_js(event, _content_id, _chevron_id, group, label) do
+    JS.push(event, value: %{group: group})
+    |> toggle_collapse_naming(label, "[data-details-group-toggle='#{group}']")
+  end
+
+  # aria-label feeds the command palette, title feeds the tooltip; both read
+  # "Collapse X" while expanded and "Expand X" while collapsed.
+  defp toggle_collapse_naming(js, label, to) do
+    collapse = "Collapse #{label}"
+    expand = "Expand #{label}"
+    opts = if to, do: [to: to], else: []
+
+    js
+    |> JS.toggle_attribute({"aria-label", collapse, expand}, opts)
+    |> JS.toggle_attribute({"title", collapse, expand}, opts)
+  end
 
   # Server mode omits aria-expanded entirely: the button sits inside a LiveView
   # stream row that never re-renders on assign changes, so any rendered value
   # would go stale on the first toggle. Client mode starts expanded.
   defp section_aria_expanded(nil = _toggle_event), do: "true"
   defp section_aria_expanded(_event), do: nil
+
+  # Same reason for the naming: server mode leaves it to the CollapseLabel hook,
+  # which reads the live collapsed set off the [data-collapsed-groups] ancestor.
+  defp section_static_label(nil = _toggle_event, label), do: "Collapse #{label}"
+  defp section_static_label(_event, _label), do: nil
 
   @doc """
   Renders a collapsible field group inside a details_section: a sub-heading
@@ -194,6 +236,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   """
   attr :title, :string, required: true
   attr :id, :string, required: true
+
   attr :toggle_event, :string, default: nil
   attr :toggle_target, :any, default: nil
   attr :group, :string, default: nil, doc: "Group key sent as phx-value-group."
@@ -206,10 +249,25 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       <h5 class="font-semibold text-gray-900 dark:text-white">
         <button
           type="button"
-          phx-click={section_toggle_js(@toggle_event, "#{@id}-content", "#{@id}-chevron")}
+          id={@toggle_event && "#{@id}-toggle"}
+          phx-click={
+            section_toggle_js(
+              @toggle_event,
+              "#{@id}-content",
+              "#{@id}-chevron",
+              @group,
+              @title
+            )
+          }
           phx-target={@toggle_target}
           phx-value-group={@group}
+          phx-hook={@toggle_event && "CollapseLabel"}
           aria-expanded={section_aria_expanded(@toggle_event)}
+          aria-label={section_static_label(@toggle_event, @title)}
+          title={section_static_label(@toggle_event, @title)}
+          data-details-group-toggle={@toggle_event && @group}
+          data-collapse-label={"Collapse #{@title}"}
+          data-expand-label={"Expand #{@title}"}
           class="inline-flex items-center gap-1.5 cursor-pointer rounded p-1 -m-1 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
           data-no-expand="true"
         >

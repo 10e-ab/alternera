@@ -538,7 +538,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         <%!-- Request Details --%>
         <.details_section title="Request" id={"req-section-#{@full_exchange.id}"}>
           <.details_subsection
-            title="Summary"
+            title="Request Summary"
             id={"req-summary-#{@full_exchange.id}"}
             toggle_event={@group_toggle_event}
             toggle_target={@group_toggle_target}
@@ -856,7 +856,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <% end %>
 
           <.details_subsection
-            title="Content"
+            title="Request Content"
             id={"req-content-#{@full_exchange.id}"}
             toggle_event={@group_toggle_event}
             toggle_target={@group_toggle_target}
@@ -957,7 +957,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </:actions>
           <div :if={@response} class="space-y-3">
             <.details_subsection
-              title="Summary"
+              title="Response Summary"
               id={"resp-summary-#{@full_exchange.id}"}
               toggle_event={@group_toggle_event}
               toggle_target={@group_toggle_target}
@@ -1034,7 +1034,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             </.details_subsection>
 
             <.details_subsection
-              title="Content"
+              title="Response Content"
               id={"resp-content-#{@response.id || @request.id}"}
               toggle_event={@group_toggle_event}
               toggle_target={@group_toggle_target}
