@@ -3,6 +3,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
 
   alias Ash.Resource.Info
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.InstanceIdentity
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.UpstreamFailure
 
@@ -491,7 +492,8 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
             server_certificate_chain: [],
             occurred_at: now,
             inserted_at: now,
-            updated_at: now
+            updated_at: now,
+            instance_id: InstanceIdentity.id()
           }
         ])
 
