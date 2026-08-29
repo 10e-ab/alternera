@@ -141,11 +141,22 @@ defmodule ReactiveProxy.Conformance.HttpGardenReport do
   recorded (38 / 53, every case canary-failed, zero reference
   disagreements) before this gate existed — CONFORMANCE_FINDINGS.md F29.
 
-  The rule is deliberately narrow: a reference is only called broken when
-  its canary failed on EVERY case it was asked about. One poisoned case is
-  a finding about that payload and belongs in the matrix; all of them is a
-  fixture that was never up. Our own canary is not checked here — a payload
-  that poisons US is the `fail [poisoned]` verdict, which is a result.
+  The rule is deliberately narrow: a server is only called broken when its
+  canary failed on EVERY case it was asked about. One poisoned case is a
+  finding about that payload and belongs in the matrix; all of them is a
+  fixture that was never up.
+
+  That narrowness is what lets the same rule cover US as well as the
+  references. A payload that poisons us is a result — the `fail [poisoned]`
+  verdict — but our canary failing on every single case is not a statement
+  about any payload, it is the same "no working backend" fixture failure,
+  and it is strictly worse than a broken reference: every case becomes a
+  red attributed to us. The 2026-08-29 scheduled sweep recorded exactly
+  that (0 / 53 passed, 51 `[poisoned]` failures, our canary failed from
+  case 1) while the per-case answers underneath AGREED with all three
+  references — `trophy/01-cl-0x10` had us and haproxy and nginx and pound
+  all refusing, which is a pass. Reporting that run as 51 findings rather
+  than as one invalid run is what this half of the gate prevents.
 
   `@min_canary_sample` is what keeps those two apart when the run is short.
   `execute/4` deliberately KEEPS partial results when the driver times out,
@@ -158,16 +169,17 @@ defmodule ReactiveProxy.Conformance.HttpGardenReport do
   cannot be invalidated by this gate; a full run has ~53 cases.
   """
   @spec validity_problems(map(), [String.t()]) :: [String.t()]
-  def validity_problems(%{"cases" => [_ | _] = cases}, refs) do
-    Enum.flat_map(refs, fn ref ->
-      asked = Enum.count(cases, &Map.has_key?(Map.get(&1, "canary", %{}), ref))
-      failed = Enum.count(cases, &(Map.get(&1, "canary", %{})[ref] == false))
+  def validity_problems(%{"cases" => [_ | _] = cases} = doc, refs) do
+    us = Map.get(doc, "us", "reactive_proxy")
+
+    [us | refs]
+    |> Enum.uniq()
+    |> Enum.flat_map(fn server ->
+      asked = Enum.count(cases, &Map.has_key?(Map.get(&1, "canary", %{}), server))
+      failed = Enum.count(cases, &(Map.get(&1, "canary", %{})[server] == false))
 
       if asked >= @min_canary_sample and failed == asked do
-        [
-          "#{ref}'s canary failed on all #{asked} case(s) — it had no working backend for " <>
-            "the whole run, so every case it took part in compared us against nothing"
-        ]
+        [broken_backend_problem(server, us, asked)]
       else
         []
       end
@@ -175,6 +187,17 @@ defmodule ReactiveProxy.Conformance.HttpGardenReport do
   end
 
   def validity_problems(_doc, _refs), do: []
+
+  defp broken_backend_problem(server, us, asked) when server == us do
+    "OUR canary failed on all #{asked} case(s) — the proxy had no working backend for the " <>
+      "whole run, so every case scored `[poisoned]` against a fixture that was never up " <>
+      "rather than against the references' answers"
+  end
+
+  defp broken_backend_problem(server, _us, asked) do
+    "#{server}'s canary failed on all #{asked} case(s) — it had no working backend for " <>
+      "the whole run, so every case it took part in compared us against nothing"
+  end
 
   @doc """
   Suite-specific observations.

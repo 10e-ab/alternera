@@ -676,10 +676,44 @@ defmodule ReactiveProxy.Conformance.HttpGardenReportTest do
       assert Report.validity_problems(doc, @refs) == []
     end
 
-    # Our own canary failing is the `fail [poisoned]` verdict — a result
-    # about that payload, which the matrix is entitled to carry.
-    test "a run that poisons US every time is still a run" do
+    # Our own canary failing on ONE case is the `fail [poisoned]` verdict — a
+    # result about that payload, which the matrix is entitled to carry. Failing
+    # on EVERY case is not about any payload: it is our own fixture never
+    # having been up, and it is worse than a broken reference because every
+    # case then reads as our regression. Measured 2026-08-29: 0 / 53 passed,
+    # 51 `[poisoned]`, while the answers underneath agreed with all three
+    # references.
+    test "a run that poisons US on every case invalidates the run too" do
       doc = cases_with_canaries(List.duplicate(%{@us => false, "haproxy" => true}, 3))
+
+      assert [problem] = Report.validity_problems(doc, @refs)
+      assert problem =~ "OUR canary failed on all 3 case(s)"
+    end
+
+    test "one case that poisons US is still a finding, not an invalid run" do
+      doc =
+        cases_with_canaries([
+          %{@us => false, "haproxy" => true},
+          %{@us => true, "haproxy" => true},
+          %{@us => true, "haproxy" => true}
+        ])
+
+      assert Report.validity_problems(doc, @refs) == []
+    end
+
+    # The document names the transducer under test; the gate must follow it
+    # rather than assume the default name.
+    test "our identity is read from the document, not assumed" do
+      doc =
+        %{"us" => "rp_under_test"}
+        |> Map.merge(cases_with_canaries(List.duplicate(%{"rp_under_test" => false}, 3)))
+
+      assert [problem] = Report.validity_problems(doc, @refs)
+      assert problem =~ "OUR canary failed on all 3 case(s)"
+    end
+
+    test "a short run that poisons US stays diffable" do
+      doc = cases_with_canaries(List.duplicate(%{@us => false, "haproxy" => true}, 2))
 
       assert Report.validity_problems(doc, @refs) == []
     end

@@ -378,9 +378,12 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
 
               problems ->
                 {:error,
-                 "the run cannot be believed: #{Enum.join(problems, "; ")}. A reference with " <>
-                   "no backend makes every case it is in read as OUR regression, so this run " <>
-                   "is reported as an error rather than diffed. Re-run it."}
+                 "the run cannot be believed: #{Enum.join(problems, "; ")}. A server whose " <>
+                   "canary never round-tripped had no backend at all, and every case it took " <>
+                   "part in then reads as OUR regression — whether the broken server is a " <>
+                   "reference (we are compared against nothing) or the proxy itself (every " <>
+                   "case is scored `[poisoned]`). Reported as an error rather than diffed. " <>
+                   "Re-run it."}
             end
 
           {:error, reason} ->
@@ -722,6 +725,8 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
     # concurrent run of this suite fails right there — whereas the echo
     # container has a fixed name that a starting run force-removes, which
     # would have torn the echo out from under a run already in flight.
+    Fixtures.warn_interfering_state(api, log)
+
     Fixtures.with_reverse_proxy_enabled(api, log, fn ->
       Fixtures.with_protocols(api, log, [:http1], [:http1], fn ->
         with_site(api, opts, garden_dir, paths, log)
@@ -731,7 +736,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
 
   defp forward_run(api, opts, garden_dir, paths, log) do
     with :ok <- forward_preflight(opts, log) do
-      warn_enabled_rules(api, log)
+      Fixtures.warn_interfering_state(api, log)
       with_compose(opts, garden_dir, log, fn -> execute(opts, garden_dir, paths, log) end)
     end
   end
@@ -1046,37 +1051,6 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
     case :gen_tcp.recv(socket, 0, quiet_ms) do
       {:ok, data} -> recv_until_quiet(socket, acc <> data, quiet_ms)
       {:error, _closed_or_timeout} -> acc
-    end
-  end
-
-  # A rule that matches a corpus request would make the forwarder rebuild
-  # the head from its parsed view (see the moduledoc), so every red that
-  # depends on verbatim forwarding would quietly turn green. A warning,
-  # not a refusal: the operator may know the rules cannot match `a`.
-  defp warn_enabled_rules(api, log) do
-    path = "/tenants/#{api.tenant_id}/routing-rules?filter[enabled]=true&page[limit]=100"
-
-    case Fixtures.json_api(api, :get, path) do
-      {:ok, 200, %{"data" => rules}} when is_list(rules) and rules != [] ->
-        names = Enum.map_join(rules, ", ", &get_in(&1, ["attributes", "name"]))
-
-        log.(
-          "[#{api.tag}] WARNING: #{length(rules)} enabled routing rule(s) in tenant " <>
-            "#{api.tenant_id} (#{names}) — a rule that matches a corpus request " <>
-            "re-serialises its head, which hides the lenient-parse findings"
-        )
-
-      {:ok, 200, _} ->
-        :ok
-
-      {:ok, status, body} ->
-        Logger.warning(
-          "[Conformance.#{api.tag}] could not list routing rules (#{status}): " <>
-            Fixtures.brief(body)
-        )
-
-      {:error, message} ->
-        Logger.warning("[Conformance.#{api.tag}] could not list routing rules: #{message}")
     end
   end
 

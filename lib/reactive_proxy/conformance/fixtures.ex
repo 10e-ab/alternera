@@ -97,6 +97,168 @@ defmodule ReactiveProxy.Conformance.Fixtures do
   end
 
   @doc """
+  Warns about tenant state that silently changes what a suite measures.
+
+  Conformance suites compare BYTES. Two kinds of tenant state quietly
+  invalidate that comparison without failing anything:
+
+    * an enabled **mock or spy** whose conditions can match a corpus
+      request answers it from the tenant instead of the upstream, so the
+      suite scores our test fixtures rather than our parser;
+    * an enabled **routing rule** that matches makes the forwarder rebuild
+      the head from its parsed view, which erases exactly the
+      lenient-parse findings the differential suites exist to measure.
+
+  `:probe` tests are deliberately NOT reported: `Testing.TestMatcher`
+  rejects them before matching (they are executed on demand, never against
+  traffic), so a tenant full of leftover probes cannot affect a run. This
+  is worth stating because they LOOK dangerous — a probe with empty
+  conditions reads like a catch-all mock — and a 2026-08-29 triage lost
+  time to exactly that misreading.
+
+  A warning, not a refusal, and read-only: the operator may know the mocks
+  and rules cannot match this corpus, and suites must not disable state
+  the operator turned on. Restoring a snapshot after a crashed run is the
+  worse failure mode — it ratchets settings back to whatever was true when
+  the snapshot was taken.
+  """
+  @spec warn_interfering_state(api(), (String.t() -> term())) :: :ok
+  def warn_interfering_state(api, log) do
+    warn_enabled_rules(api, log)
+    warn_enabled_mocks(api, log)
+    warn_upstream_protocol_steering(api, log)
+    :ok
+  end
+
+  # The one that actually bit us, 2026-08-29. `outbound_protocol_preference:
+  # :http2` auto-engages the H1→H2 bridge for EVERY H1 request (condition 2 in
+  # `H1PoolForwarder`'s dispatch), so the door speaks h2c prior-knowledge to
+  # the suite's HTTP/1.1-only echo. There is no ALPN to fall back from: the
+  # echo sees a SETTINGS frame where a request line should be, and every
+  # well-formed case dies while the malformed ones still get their 400 from
+  # the ingress parser BEFORE dispatch. The run then looks plausible and
+  # measures nothing — 0 / 53, every case `[poisoned]`.
+  #
+  # A leftover, not an operator choice, in every case seen so far: the
+  # resource default is `:http1` and the H1→H2 bridge system tests set it,
+  # so a run killed mid-file leaves it flipped.
+  defp warn_upstream_protocol_steering(api, log) do
+    case tenant_attributes(api, [:outbound_protocol_preference, :allowed_outbound_protocols]) do
+      {:ok, attributes} ->
+        steer_warnings(attributes)
+        |> Enum.each(fn warning ->
+          log.("[#{api.tag}] WARNING: #{warning} — the suite's echo speaks HTTP/1.1 only")
+        end)
+
+      {:error, message} ->
+        Logger.warning("[Conformance.#{api.tag}] could not read tenant protocols: #{message}")
+    end
+  end
+
+  @doc """
+  Tenant protocol settings that make an H1 door dial something other than
+  HTTP/1.1. Returns operator-readable sentences, empty when the tenant is
+  in the shape every conformance suite assumes.
+  """
+  @spec steer_warnings(map()) :: [String.t()]
+  def steer_warnings(attributes) do
+    preference = Map.get(attributes, "outbound_protocol_preference")
+    allowed = Map.get(attributes, "allowed_outbound_protocols")
+
+    preference_warning(preference) ++ allowed_warning(allowed)
+  end
+
+  defp preference_warning(preference) when preference in ["http2", "h2", "h2c"] do
+    ["outbound_protocol_preference is #{preference}, so every H1 request bridges to h2c"]
+  end
+
+  defp preference_warning(_), do: []
+
+  defp allowed_warning(allowed) when is_list(allowed) do
+    if Enum.any?(["http1", "https1"], &(&1 in allowed)) do
+      []
+    else
+      [
+        "allowed_outbound_protocols is #{inspect(allowed)} — with no H1 variant the bridge " <>
+          "is the only serving path, so every request goes out as H2"
+      ]
+    end
+  end
+
+  defp allowed_warning(_), do: []
+
+  defp warn_enabled_rules(api, log) do
+    path = "/tenants/#{api.tenant_id}/routing-rules?filter[enabled]=true&page[limit]=100"
+
+    case json_api(api, :get, path) do
+      {:ok, 200, %{"data" => [_ | _] = rules}} ->
+        log.(
+          "[#{api.tag}] WARNING: #{length(rules)} enabled routing rule(s) in tenant " <>
+            "#{api.tenant_id} (#{names(rules)}) — a rule that matches a corpus request " <>
+            "re-serialises its head, which hides the lenient-parse findings"
+        )
+
+      {:ok, 200, _} ->
+        :ok
+
+      other ->
+        log_unreadable(api, "routing rules", other)
+    end
+  end
+
+  defp warn_enabled_mocks(api, log) do
+    path = "/tenants/#{api.tenant_id}/tests?filter[enabled]=true&page[limit]=100"
+
+    case json_api(api, :get, path) do
+      {:ok, 200, %{"data" => tests}} when is_list(tests) ->
+        case interfering_tests(tests) do
+          [] ->
+            :ok
+
+          matching ->
+            log.(
+              "[#{api.tag}] WARNING: #{length(matching)} enabled mock/spy test(s) in tenant " <>
+                "#{api.tenant_id} (#{names(matching)}) — one whose conditions match a corpus " <>
+                "request answers it from the tenant, so the suite scores the mock, not the proxy"
+            )
+        end
+
+      {:ok, 200, _} ->
+        :ok
+
+      other ->
+        log_unreadable(api, "tests", other)
+    end
+  end
+
+  @doc """
+  The enabled tests that can actually answer a corpus request.
+
+  Only `:mock` and `:spy` tests are matched against traffic —
+  `Testing.TestMatcher` rejects `:probe` before matching, twice, because a
+  probe is executed on demand against its own target URL. So a leftover
+  probe cannot intercept anything no matter what its conditions say, and a
+  probe with empty conditions (which reads exactly like a catch-all mock)
+  is not evidence of anything.
+  """
+  @spec interfering_tests([map()]) :: [map()]
+  def interfering_tests(tests) when is_list(tests) do
+    Enum.reject(tests, &(get_in(&1, ["attributes", "type"]) in ["probe", :probe]))
+  end
+
+  defp names(records) do
+    Enum.map_join(records, ", ", &(get_in(&1, ["attributes", "name"]) || "unnamed"))
+  end
+
+  defp log_unreadable(api, what, {:ok, status, body}) do
+    Logger.warning("[Conformance.#{api.tag}] could not list #{what} (#{status}): #{brief(body)}")
+  end
+
+  defp log_unreadable(api, what, {:error, message}) do
+    Logger.warning("[Conformance.#{api.tag}] could not list #{what}: #{message}")
+  end
+
+  @doc """
   Runs `fun` with the tenant's `reverse_proxy_enabled` on, restoring the
   previous value afterwards. Flipping it on is also the license probe.
   """

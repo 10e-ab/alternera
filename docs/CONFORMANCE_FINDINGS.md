@@ -2968,6 +2968,71 @@ client that still sends one ahead of its first request).
 
 ---
 
+## F36 — Our own dead backend is reported as 51 garden findings — FIXED {#f36}
+
+**Found 2026-08-29,** same sweep. `http-garden-reverse` recorded **0 / 53
+passed, 51 failed (+51 new)** — and every one of the 51 is `[poisoned]`,
+the driver having logged `CANARY FAILED: reactive_proxy` from case 1
+onward. Our canary never round-tripped once in seven minutes: we had no
+working backend for the whole run.
+
+The answers underneath were **correct**. `trophy/01-cl-0x10` has us
+refusing with a 400 and haproxy, nginx and pound all refusing too — a pass.
+The malformed cases never needed a backend at all, because
+`ReverseProxy.Ingress` refuses them before dispatch; only the canary
+exercises the full path, so the run looked plausible while measuring
+nothing.
+
+This is [F29](#f29) from the other side. That gate invalidates a run when a
+**reference's** canary fails on every case, and its moduledoc explicitly
+declined to check ours, on the reasoning that a payload poisoning us is the
+`fail [poisoned]` verdict — a result. True for one case; false for all of
+them, where it is not a statement about any payload but the same "fixture
+was never up" failure, and worse than the reference version because every
+case is then attributed to us as a regression.
+
+**Fixed 2026-08-29.** `validity_problems/2` applies the identical rule to
+`us` as to the references, subject to the same `@min_canary_sample` floor,
+so this run is reported as an error telling the operator to re-run rather
+than diffed into 51 phantom findings.
+
+**Root cause, found the same day by the gate's own second red.** The rerun
+failed identically, and the driver's quirk-probe output named it: the echo
+reported that we "left some extra data on the end of the request stream",
+and the data was `\x00\x00\x06\x04…` — an HTTP/2 SETTINGS frame followed
+by an HPACK HEADERS block. We were speaking **h2c prior-knowledge at an
+HTTP/1.1-only echo**.
+
+Not a proxy defect: the shared tenant carried
+`outbound_protocol_preference: :http2`, whose resource default is
+`:http1`. That is condition 2 of the H1→H2 bridge auto-engage in
+`H1PoolForwarder`, so every well-formed request through the reverse door
+bridged to h2c and died at an origin with no ALPN to fall back from —
+while the malformed cases still got their `400` from `ReverseProxy.Ingress`
+BEFORE dispatch, which is exactly why the run looked plausible. The H1→H2
+bridge system tests set that flag, and the scheduled system run killed by a
+server restart at 12:25 never restored it; the first poisoned garden run
+was at 13:04.
+
+The suite's existing guard could not have caught it. `with_protocols/5`
+only ever WIDENS a protocol list, so its `[:http1]` argument is a no-op on
+a tenant that already allows http1 — and the preference is not a list at
+all. `Fixtures.steer_warnings/1` now warns when the tenant's outbound
+preference is an H2 variant or the allowed list has no H1 variant.
+`http-garden-reverse` returned to **51 / 0 / 2** with the preference reset
+to `:http1`.
+
+As a related guard, `Fixtures.warn_interfering_state/2` now warns before
+every garden run — both doors, where only the forward one warned before —
+about enabled routing rules **and** enabled mocks/spies, either of which
+silently changes what the suite measures. `:probe` tests are deliberately
+excluded and `Fixtures.interfering_tests/1` pins that: `TestMatcher` rejects
+probes before matching, so a leftover probe cannot intercept anything —
+though one with empty conditions reads exactly like a catch-all mock, and
+the triage of this very run lost time to that misreading.
+
+---
+
 ## Still open from the other suites
 
 Not from the garden, not triaged here, listed so this file is the one place
