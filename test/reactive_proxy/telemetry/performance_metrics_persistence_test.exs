@@ -108,4 +108,30 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsPersistenceTest do
 
     assert aggregated.total_requests >= 1
   end
+
+  @h2_acquire [:reactive_proxy, :streaming, :h2_holder, :acquire]
+
+  test "h2 holder acquire telemetry feeds the HTTP/2 Connection Acquire tile (successes only)",
+       %{tenant: tenant} do
+    # `merge_aggregated_metrics/2` reports an all-zero map for a tenant with no
+    # `total_request` samples; every real H2 exchange emits one, so do the same.
+    emit_total_request(tenant.id, :http2)
+
+    meta = %{tenant_id: tenant.id, host: "h2.example", port: 443, scheme: :https}
+    :telemetry.execute(@h2_acquire, %{duration: 4_000}, Map.put(meta, :result, :ok))
+    :telemetry.execute(@h2_acquire, %{duration: 9_000_000}, Map.put(meta, :result, :error))
+    PerformanceMetrics.get_metrics()
+
+    aggregated =
+      PerformanceMetrics.get_metrics_for_tenant(
+        tenant.id,
+        range() ++ [include_current: true]
+      )
+
+    # The failed acquire (a full connect-timeout wait) must not pollute the
+    # latency figures, exactly like the H1 pool-checkout tile.
+    assert aggregated.h2_acquire_latency_samples == 1
+    assert aggregated.h2_acquire_latency_max == 4_000
+    assert aggregated.h2_acquire_latency_avg == 4_000
+  end
 end

@@ -69,6 +69,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   @hot_path_events [
     # Existing pool/SSL events
     [:reactive_proxy, :pool, :checkout],
+    # HTTP/2 holder acquire (H2ConnectionHolder.acquire/5 span)
+    [:reactive_proxy, :streaming, :h2_holder, :acquire],
     [:reactive_proxy, :pool, :connect],
     [:reactive_proxy, :pool, :request],
     [:reactive_proxy, :pool, :idle_timeout],
@@ -530,6 +532,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         "total_request_h2" => summarize_timing(metrics.total_request_h2),
         "connect_http1" => summarize_timing(metrics.connect_http1),
         "connect_http2" => summarize_timing(metrics.connect_http2),
+        "h2_acquire" => summarize_timing(Map.get(metrics, :h2_acquire, [])),
         "request_http1" => summarize_timing(metrics.request_http1),
         "request_http2" => summarize_timing(metrics.request_http2),
         "authentication" => summarize_timing(metrics.authentication),
@@ -1047,6 +1050,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       connect_http1: [],
       request_http1: [],
       # HTTP/2 outbound
+      h2_acquire: [],
       connect_http2: [],
       request_http2: [],
       # Inbound
@@ -1283,6 +1287,29 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp record_metric(metrics, [:reactive_proxy, :pool, :checkout], %{duration: d}, meta) do
     tenant_id = meta[:tenant_id]
     update_in(metrics, [:checkout_http1], &[{tenant_id, d} | &1])
+  end
+
+  # HTTP/2 holder acquire — the H2 counterpart of the pool checkout above.
+  # Only successful acquires are sampled (parity with the H1 tile, which
+  # times `acquire/5` on its `:ok` branch); a failed acquire that sat out
+  # the whole connect timeout would otherwise dominate the max.
+  #
+  # `Map.update/4`, not `update_in`: a hot code reload (`r/1` on a dev server)
+  # keeps the GenServer's pre-reload state map, which lacks this key, and
+  # `update_in` would build the improper list `[sample | nil]` that crashes
+  # the next aggregation. Every reader tolerates the missing key the same way.
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :streaming, :h2_holder, :acquire],
+         %{duration: d},
+         %{result: :ok} = meta
+       ) do
+    sample = {meta[:tenant_id], d}
+    Map.update(metrics, :h2_acquire, [sample], &[sample | &1])
+  end
+
+  defp record_metric(metrics, [:reactive_proxy, :streaming, :h2_holder, :acquire], _m, _meta) do
+    metrics
   end
 
   # Outbound connection - split by protocol
@@ -2928,6 +2955,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       {"Outbound HTTP/1.1: Pool Checkout", metrics.checkout_http1},
       {"Outbound HTTP/1.1: New Connection (TCP+TLS)", metrics.connect_http1},
       {"Outbound HTTP/1.1: Request/Response", metrics.request_http1},
+      {"Outbound HTTP/2: Holder Acquire", Map.get(metrics, :h2_acquire, [])},
       {"Outbound HTTP/2: New Connection (TCP+TLS)", metrics.connect_http2},
       {"Outbound HTTP/2: Request/Response", metrics.request_http2},
       {"Total Request Time", metrics.total_request},
@@ -4490,6 +4518,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       request_http1: filter_samples(metrics.request_http1, tenant_id),
       request_http2: filter_samples(metrics.request_http2, tenant_id),
       checkout_http1: filter_samples(metrics.checkout_http1, tenant_id),
+      h2_acquire: filter_samples(Map.get(metrics, :h2_acquire, []), tenant_id),
       connect_http1: filter_samples(metrics.connect_http1, tenant_id),
       connect_http2: filter_samples(metrics.connect_http2, tenant_id),
       client_handshake: filter_samples(metrics.client_handshake, tenant_id),
@@ -4592,6 +4621,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       checkout_latency_p95: max_value(snapshots, :checkout_latency_p95),
       checkout_latency_max: max_value(snapshots, :checkout_latency_max),
       checkout_latency_samples: Enum.sum(Enum.map(snapshots, & &1.checkout_latency_samples)),
+      # HTTP/2 holder acquire latency
+      h2_acquire_latency_avg:
+        weighted_avg(snapshots, :h2_acquire_latency_avg, :h2_acquire_latency_samples),
+      h2_acquire_latency_p95: max_value(snapshots, :h2_acquire_latency_p95),
+      h2_acquire_latency_max: max_value(snapshots, :h2_acquire_latency_max),
+      h2_acquire_latency_samples: Enum.sum(Enum.map(snapshots, & &1.h2_acquire_latency_samples)),
       # SSL handshake
       ssl_handshake_avg: weighted_avg(snapshots, :ssl_handshake_avg, :ssl_handshake_samples),
       ssl_handshake_p95: max_value(snapshots, :ssl_handshake_p95),
@@ -4676,10 +4711,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Extract values from tenant-filtered metrics
     total_request = extract_values(metrics.total_request)
     checkout_http1 = extract_values(metrics.checkout_http1)
+    h2_acquire = extract_values(Map.get(metrics, :h2_acquire, []))
     client_handshake = extract_values(metrics.client_handshake)
 
     latency_stats = calculate_stats(total_request)
     checkout_stats = calculate_stats(checkout_http1)
+    h2_acquire_stats = calculate_stats(h2_acquire)
     ssl_stats = calculate_stats(client_handshake)
 
     # Overhead
@@ -4740,6 +4777,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       checkout_latency_p95: checkout_stats.p95,
       checkout_latency_max: checkout_stats.max,
       checkout_latency_samples: checkout_stats.count,
+      h2_acquire_latency_avg: h2_acquire_stats.avg,
+      h2_acquire_latency_p95: h2_acquire_stats.p95,
+      h2_acquire_latency_max: h2_acquire_stats.max,
+      h2_acquire_latency_samples: h2_acquire_stats.count,
       ssl_handshake_avg: ssl_stats.avg,
       ssl_handshake_p95: ssl_stats.p95,
       ssl_handshake_max: ssl_stats.max,
@@ -4833,6 +4874,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       request_http1: metrics.request_http1,
       request_http2: metrics.request_http2,
       checkout_http1: metrics.checkout_http1,
+      h2_acquire: Map.get(metrics, :h2_acquire, []),
       client_handshake: metrics.client_handshake,
       authentication: metrics.authentication,
       routing_rules: metrics.routing_rules,
@@ -4904,6 +4946,20 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           max(db_metrics.checkout_latency_max, current_metrics.checkout_latency_max),
         checkout_latency_samples:
           db_metrics.checkout_latency_samples + current_metrics.checkout_latency_samples,
+        # HTTP/2 holder acquire
+        h2_acquire_latency_avg:
+          weighted_merge_avg(
+            db_metrics.h2_acquire_latency_avg,
+            db_metrics.h2_acquire_latency_samples,
+            current_metrics.h2_acquire_latency_avg,
+            current_metrics.h2_acquire_latency_samples
+          ),
+        h2_acquire_latency_p95:
+          max(db_metrics.h2_acquire_latency_p95, current_metrics.h2_acquire_latency_p95),
+        h2_acquire_latency_max:
+          max(db_metrics.h2_acquire_latency_max, current_metrics.h2_acquire_latency_max),
+        h2_acquire_latency_samples:
+          db_metrics.h2_acquire_latency_samples + current_metrics.h2_acquire_latency_samples,
         # SSL
         ssl_handshake_avg:
           weighted_merge_avg(
@@ -5106,6 +5162,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       checkout_latency_p95: 0.0,
       checkout_latency_max: 0.0,
       checkout_latency_samples: 0,
+      h2_acquire_latency_avg: 0.0,
+      h2_acquire_latency_p95: 0.0,
+      h2_acquire_latency_max: 0.0,
+      h2_acquire_latency_samples: 0,
       ssl_handshake_avg: 0.0,
       ssl_handshake_p95: 0.0,
       ssl_handshake_max: 0.0,
@@ -5543,17 +5603,22 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # Check if we have any meaningful sample data to display
   defp has_meaningful_samples?(metrics) do
     # Check the main timing lists - if any have samples, we have data to show
-    (metrics.total_request || []) != [] or
-      (metrics.checkout_http1 || []) != [] or
-      (metrics.client_handshake || []) != [] or
-      (metrics.request_http1 || []) != [] or
-      (metrics.request_http2 || []) != []
+    [
+      metrics.total_request,
+      metrics.checkout_http1,
+      Map.get(metrics, :h2_acquire),
+      metrics.client_handshake,
+      metrics.request_http1,
+      metrics.request_http2
+    ]
+    |> Enum.any?(&((&1 || []) != []))
   end
 
   defp create_tenant_snapshot(tenant_id, metrics, snapshot_at, interval_seconds) do
     # Extract values for this tenant
     total_request = extract_values_for_tenant(metrics.total_request, tenant_id)
     checkout_http1 = extract_values_for_tenant(metrics.checkout_http1, tenant_id)
+    h2_acquire = extract_values_for_tenant(Map.get(metrics, :h2_acquire, []), tenant_id)
     client_handshake = extract_values_for_tenant(metrics.client_handshake, tenant_id)
 
     # Overhead metrics
@@ -5569,6 +5634,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Calculate latency stats
     latency_stats = calculate_stats(total_request)
     checkout_stats = calculate_stats(checkout_http1)
+    h2_acquire_stats = calculate_stats(h2_acquire)
     ssl_stats = calculate_stats(client_handshake)
 
     # Calculate overhead stats
@@ -5647,6 +5713,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       checkout_latency_p95: checkout_stats.p95,
       checkout_latency_max: checkout_stats.max,
       checkout_latency_samples: checkout_stats.count,
+      # HTTP/2 holder acquire
+      h2_acquire_latency_avg: h2_acquire_stats.avg,
+      h2_acquire_latency_p95: h2_acquire_stats.p95,
+      h2_acquire_latency_max: h2_acquire_stats.max,
+      h2_acquire_latency_samples: h2_acquire_stats.count,
       # SSL
       ssl_handshake_avg: ssl_stats.avg,
       ssl_handshake_p95: ssl_stats.p95,

@@ -685,6 +685,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       # Latency stats (in microseconds)
       latency: empty_stats,
       checkout_latency: empty_stats,
+      h2_acquire_latency: empty_stats,
       ssl_handshake: empty_stats,
       # Connection health
       idle_timeouts: 0,
@@ -791,6 +792,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
           p99: 0,
           max: round(aggregated.checkout_latency_max),
           count: aggregated.checkout_latency_samples
+        },
+        h2_acquire_latency: %{
+          avg: round(aggregated.h2_acquire_latency_avg),
+          p50: 0,
+          p95: round(aggregated.h2_acquire_latency_p95),
+          p99: 0,
+          max: round(aggregated.h2_acquire_latency_max),
+          count: aggregated.h2_acquire_latency_samples
         },
         ssl_handshake: %{
           avg: round(aggregated.ssl_handshake_avg),

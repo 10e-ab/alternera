@@ -50,6 +50,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
   end
 
   describe "metrics data display" do
+    test "renders the HTTP/2 Connection Acquire tile beside HTTP/1.1 Pool Checkout", %{
+      conn: conn
+    } do
+      {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=metrics")
+
+      html = render(view)
+      assert html =~ "HTTP/1.1 Pool Checkout"
+      assert html =~ "HTTP/2 Connection Acquire"
+    end
+
     test "displays pool statistics overview", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=metrics")
 

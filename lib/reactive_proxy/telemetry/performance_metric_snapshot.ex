@@ -58,6 +58,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
         :checkout_latency_p95,
         :checkout_latency_max,
         :checkout_latency_samples,
+        # HTTP/2 holder acquire latency
+        :h2_acquire_latency_avg,
+        :h2_acquire_latency_p95,
+        :h2_acquire_latency_max,
+        :h2_acquire_latency_samples,
         # SSL handshake
         :ssl_handshake_avg,
         :ssl_handshake_p95,
@@ -236,6 +241,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
     attribute :checkout_latency_p95, :float, default: 0.0, public?: true
     attribute :checkout_latency_max, :float, default: 0.0, public?: true
     attribute :checkout_latency_samples, :integer, default: 0, public?: true
+
+    # HTTP/2 holder acquire latency (microseconds) — the H2 counterpart of the
+    # H1 pool checkout above: `H2ConnectionHolder.acquire/5`, registry fast
+    # path or coordinator wait + dial.
+    attribute :h2_acquire_latency_avg, :float, default: 0.0, public?: true
+    attribute :h2_acquire_latency_p95, :float, default: 0.0, public?: true
+    attribute :h2_acquire_latency_max, :float, default: 0.0, public?: true
+    attribute :h2_acquire_latency_samples, :integer, default: 0, public?: true
 
     # SSL handshake
     attribute :ssl_handshake_avg, :float, default: 0.0, public?: true

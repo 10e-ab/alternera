@@ -268,6 +268,39 @@
           </div>
         </div>
 
+        <%!-- HTTP/2 Holder Acquire Latency --%>
+        <div>
+          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+            HTTP/2 Connection Acquire
+          </h4>
+          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Average</span>
+              <span class="font-mono text-gray-900 dark:text-white">
+                {__MODULE__.format_microseconds(@perf_metrics.h2_acquire_latency.avg)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">P95</span>
+              <span class="font-mono text-yellow-600 dark:text-yellow-400">
+                {__MODULE__.format_microseconds(@perf_metrics.h2_acquire_latency.p95)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500 dark:text-gray-400">Max</span>
+              <span class="font-mono text-red-600 dark:text-red-400">
+                {__MODULE__.format_microseconds(@perf_metrics.h2_acquire_latency.max)}
+              </span>
+            </div>
+            <div class="flex justify-between text-sm pt-2 border-t border-gray-200 dark:border-gray-600">
+              <span class="text-gray-500 dark:text-gray-400">Samples</span>
+              <span class="font-mono text-gray-600 dark:text-gray-300">
+                {__MODULE__.format_number(@perf_metrics.h2_acquire_latency.count)}
+              </span>
+            </div>
+          </div>
+        </div>
+
         <%!-- SSL Handshake --%>
         <div>
           <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">

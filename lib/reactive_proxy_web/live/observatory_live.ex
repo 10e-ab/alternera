@@ -4764,6 +4764,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     "total_request_h2" => "Total Request (HTTP/2)",
     "connect_http1" => "Connect (HTTP/1.1)",
     "connect_http2" => "Connect (HTTP/2)",
+    "h2_acquire" => "H2: Connection Acquire",
     "request_http1" => "Request (HTTP/1.1)",
     "request_http2" => "Request (HTTP/2)",
     "authentication" => "Authentication",
@@ -4778,7 +4779,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   @timing_key_order ~w(
     total_request total_request_h1 total_request_h2
-    connect_http1 connect_http2 request_http1 request_http2
+    connect_http1 connect_http2 h2_acquire request_http1 request_http2
     authentication cert_lookup_ets
     h2_hpax_decode h2_hpax_encode h2_upstream_call h2_task_schedule
     h2_writer_completion h2_message_queue_delay

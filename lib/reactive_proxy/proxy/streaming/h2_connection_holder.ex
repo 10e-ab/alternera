@@ -143,6 +143,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           {:ok, pid()} | {:error, term()}
   def acquire(tenant_id, host, port, scheme, opts \\ [])
       when scheme in [:http, :https] and is_integer(port) do
+    started_us = System.monotonic_time(:microsecond)
+    result = pick_or_coordinate(tenant_id, host, port, scheme, opts)
+
+    # Holder-acquire latency for the Live Monitor Metrics tab ("HTTP/2
+    # Connection Acquire", the H2 counterpart of the H1 pool-checkout tile).
+    # The span covers the registry fast path AND the coordinator wait — a
+    # cold-start acquire pays the whole TCP+TLS+SETTINGS dial here, so a
+    # rising p95 is the earliest sign of holder churn or dial stalls.
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :h2_holder, :acquire],
+      %{duration: System.monotonic_time(:microsecond) - started_us},
+      %{
+        tenant_id: tenant_id,
+        host: host,
+        port: port,
+        scheme: scheme,
+        result: if(match?({:ok, _}, result), do: :ok, else: :error)
+      }
+    )
+
+    result
+  end
+
+  # Registry fast path, else the per-key coordinator (which serializes into
+  # `do_acquire/5` below).
+  defp pick_or_coordinate(tenant_id, host, port, scheme, opts) do
     # Resolve the per-tenant upstream connect timeout once and thread it as
     # `:connect_timeout_ms` so both the acquire coordinator's wait window and
     # the connector's TCP/TLS/H2 handshake honor it. `put_new_lazy` lets an

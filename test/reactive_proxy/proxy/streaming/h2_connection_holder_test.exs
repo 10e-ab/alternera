@@ -168,6 +168,39 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
     end
   end
 
+  describe "acquire/5 — latency telemetry" do
+    test "emits [:streaming, :h2_holder, :acquire] with the span and result" do
+      key =
+        {"acq-tel-tenant-#{System.unique_integer([:positive])}", "upstream.example", 443, :https,
+         false, nil}
+
+      {healthy, _peer} = loopback_pair_with_holder(registry_key: key)
+      {tenant, host, port, scheme, _, _} = key
+
+      handler_id = {__MODULE__, :acquire_telemetry, make_ref()}
+      test_pid = self()
+
+      :ok =
+        :telemetry.attach(
+          handler_id,
+          [:reactive_proxy, :streaming, :h2_holder, :acquire],
+          fn _event, measurements, meta, _ ->
+            send(test_pid, {:acquire_event, measurements, meta})
+          end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      assert {:ok, ^healthy} =
+               H2ConnectionHolder.acquire(tenant, host, port, scheme, connect_timeout_ms: 200)
+
+      assert_receive {:acquire_event, %{duration: duration}, meta}, 1_000
+      assert is_integer(duration) and duration >= 0
+      assert %{tenant_id: ^tenant, host: ^host, port: ^port, scheme: ^scheme, result: :ok} = meta
+    end
+  end
+
   describe "lifecycle" do
     test "start_link establishes holder with default capacity" do
       {holder, _peer} = loopback_pair_with_holder()
