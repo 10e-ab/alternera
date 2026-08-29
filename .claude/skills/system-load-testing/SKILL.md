@@ -143,8 +143,10 @@ disagree is the interesting part (`docs/CONFORMANCE_FINDINGS.md` N3).
 run once per machine (it builds three reference proxies from source — tens of minutes,
 several GB, never inside a run). `http-garden-forward` additionally needs, on the proxy
 host: `HTTP_GARDEN_SOURCE_IP` (default `127.0.0.3`) bound to a proxy user in
-`TEST_TENANT_ID`, `127.0.0.1 a` in `/etc/hosts`, `a` on the SSRF allowlist, and port 80
-free. ⚠️ The garden's `a` is NOT renameable — `Host: a` is authored into the
+`TEST_TENANT_ID`, `172.31.244.10 a` in `/etc/hosts` (the echo runs on its own bridge at
+that address, so the HOST's port 80 is free to belong to something else — but a
+containerised proxy copies `/etc/hosts` at creation, so recreate it after an edit), and
+`a` on the SSRF allowlist. ⚠️ The garden's `a` is NOT renameable — `Host: a` is authored into the
 corpus bytes and seven payloads carry a `Content-Length` counting a body that
 contains it. Comment the /etc/hosts line rather than "improving" the name. Its preflight sends one real request and names whichever is missing, so a
 misconfigured box costs one `407`, not a rate-limit lockout.

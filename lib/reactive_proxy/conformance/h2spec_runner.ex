@@ -1065,7 +1065,7 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
             end
           end)
 
-        case Enum.max_by(completed, &baseline_rank/1, fn -> nil end) do
+        case pick_baseline(completed) do
           nil -> :none
           {path, report} -> {:ok, path, report}
         end
@@ -1075,9 +1075,42 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
     end
   end
 
-  defp baseline_rank({path, report}) do
-    full = if declared_full_run?(report), do: 1, else: 0
-    {full, length(Map.get(report, "cases", [])), Path.basename(path)}
+  # A DECLARED-full report is picked on recency alone — the same rule
+  # `HttpGardenRunner.reverse_baseline/1` uses, and the one F33 is about. Case
+  # count must NOT outrank the stamp here: a full run that legitimately reports
+  # one case fewer than an older full run (h2spec's own case list moves between
+  # versions) would otherwise keep the stale report as the baseline and
+  # re-introduce exactly the phantom-diff storm F33 records.
+  #
+  # Only when nothing declares itself full does the count get a say: a report
+  # written before `selection` existed claims nothing about what it ran, so its
+  # case count is the sole evidence of fullness (see `declared_full_run?/1`).
+  defp pick_baseline(completed) do
+    case Enum.filter(completed, fn {_path, report} -> declared_full_run?(report) end) do
+      [] -> Enum.max_by(completed, &undeclared_rank/1, fn -> nil end)
+      declared -> Enum.max_by(declared, &stamp_of/1)
+    end
+  end
+
+  defp undeclared_rank({path, report}) do
+    {length(Map.get(report, "cases", [])), report_stamp(Path.basename(path))}
+  end
+
+  defp stamp_of({path, _report}), do: report_stamp(Path.basename(path))
+
+  # "Newest" is the STAMP the filename carries, not the filename. Ranking on
+  # the basename looks equivalent and is not: the legacy id `h2spec` and the
+  # current `h2spec-reverse` share the prefix `conformance_h2spec` and then
+  # differ on `_` (0x5F) against `-` (0x2D), so EVERY legacy-named report
+  # sorts above EVERY current-named one, whatever its date. Measured
+  # 2026-08-25, when the forward suite diffed a 144/0/3 run against the
+  # pre-fix 101/45/1 baseline from the previous morning and reported 46
+  # phantom differing cases — CONFORMANCE_FINDINGS.md F33.
+  defp report_stamp(basename) do
+    case Regex.run(~r/_(\d{8}_\d{6})\.json$/, basename) do
+      [_, stamp] -> stamp
+      _ -> ""
+    end
   end
 
   # A report written before `selection` existed claims nothing about what

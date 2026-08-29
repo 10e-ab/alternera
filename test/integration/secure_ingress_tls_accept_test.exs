@@ -17,6 +17,7 @@ defmodule ReactiveProxy.Integration.SecureIngressTlsAcceptTest do
   import ReactiveProxy.SecureIngressTestHelpers
 
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.RawTlsHello
   alias ReactiveProxy.Test.MtlsFixtures
   alias ReactiveProxy.TestHelpers
 
@@ -266,6 +267,50 @@ defmodule ReactiveProxy.Integration.SecureIngressTlsAcceptTest do
           {:error, _reason} -> {:closed, acc}
         end
       end
+    end
+  end
+
+  describe "TLS 1.2 handshake signatures (F34)" do
+    @insufficient_security 71
+    @sha1_schemes [:rsa_pkcs1_sha1, :ecdsa_sha1, :rsa_pkcs1_md5]
+
+    # The endpoint fixture's own certificate is SHA-1 signed (pkix_test_data's
+    # default digest), and RFC 5246 §7.4.2 applies the client's offer to the
+    # served chain as well — so an offer here has to carry `RSA+SHA1` to get
+    # past the chain check at all. What is under test is the signature the
+    # server then produces for the key exchange.
+    @rsa_sha1 {2, 1}
+
+    setup do
+      configure_endpoint_cert!()
+      put_boot_feature(:secure_ingress, true)
+      start_forward_proxy!()
+    end
+
+    test "SHA-1 is never the handshake signature", ctx do
+      # Baseline: with SHA-2 also on offer the door answers, and picks SHA-2.
+      assert {:signed_with, scheme} =
+               RawTlsHello.signature_scheme(ctx.port, "localhost", [{6, 1}, {4, 1}, @rsa_sha1])
+
+      refute scheme in @sha1_schemes
+
+      # A client whose only usable scheme is SHA-1 is refused outright.
+      assert {:alert, 2, @insufficient_security} =
+               RawTlsHello.signature_scheme(ctx.port, "localhost", [@rsa_sha1])
+
+      # And the offer testssl is left with at the end of its walk — the one
+      # that used to be answered with RSA+SHA1. This door does NOT refuse it,
+      # the way the reverse listener does: `signature_algs_cert` is set here so
+      # SHA-1-signed CLIENT certificates keep authenticating, and OTP picks the
+      # handshake signature out of that list too. SHA-224 is what is left, and
+      # it is asserted rather than tolerated — a permissive `case` here hid
+      # this exact value until 2026-08-27. See TLSConfig.server_signature_algs_cert/0.
+      assert {:signed_with, :rsa_pkcs1_sha224} =
+               RawTlsHello.signature_scheme(
+                 ctx.port,
+                 "localhost",
+                 RawTlsHello.legacy_only_offer()
+               )
     end
   end
 

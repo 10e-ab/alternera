@@ -414,6 +414,16 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       keyfile: String.to_charlist(paths.keyfile),
       # OTP defaults minus static ECDH — see TLSConfig.server_cipher_suites/0.
       ciphers: TLSConfig.server_cipher_suites(),
+      # No SHA-1 handshake signature, on either TLS version — F34.
+      signature_algs: TLSConfig.server_signature_algs(),
+      # …while client certificates keep being judged by OTP's full list: a
+      # SHA-1-signed client certificate is not what F34 is about, and this
+      # door authenticates them. The cost is known and accepted: OTP also
+      # picks the handshake signature out of this list, so a client that
+      # narrows its offer far enough can still be answered with SHA-224 or
+      # SHA-1 here. The reverse listener, which requests no client
+      # certificate, leaves the option unset and has no such residue.
+      signature_algs_cert: TLSConfig.server_signature_algs_cert(),
       verify: :verify_peer,
       fail_if_no_peer_cert: false,
       cacerts: [],

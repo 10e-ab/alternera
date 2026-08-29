@@ -472,6 +472,78 @@ defmodule ReactiveProxy.Conformance.H2specRunnerTest do
       assert {:ok, ^full, _} = Runner.reverse_baseline(dir)
     end
 
+    # F33, measured 2026-08-25: ranking on the basename made every
+    # legacy-named report beat every current-named one whatever its date —
+    # `conformance_h2spec_2…` and `conformance_h2spec-reverse_2…` share a
+    # prefix and then differ on `_` (0x5F) against `-` (0x2D). The forward
+    # suite diffed a green run against a pre-fix baseline from the previous
+    # morning and reported 46 phantom differing cases.
+    test "a newer current-name report beats an older legacy-name one", %{dir: dir} do
+      File.write!(
+        Path.join(dir, "conformance_h2spec_20260824_065622.json"),
+        Jason.encode!(%{
+          "status" => "completed",
+          "selection" => %{"cases" => [], "exclude" => []},
+          "cases" => Enum.map(1..147, &%{"id" => "http2/6.5/#{&1}"})
+        })
+      )
+
+      newer =
+        write_report(
+          dir,
+          "20260825_050201",
+          %{"selection" => %{"cases" => [], "exclude" => []}},
+          147
+        )
+
+      assert {:ok, ^newer, _} = Runner.reverse_baseline(dir)
+    end
+
+    test "an older legacy-name report is still a baseline when it is the newest", %{dir: dir} do
+      legacy = Path.join(dir, "conformance_h2spec_20260824_065622.json")
+
+      File.write!(
+        legacy,
+        Jason.encode!(%{
+          "status" => "completed",
+          "selection" => %{"cases" => [], "exclude" => []},
+          "cases" => Enum.map(1..147, &%{"id" => "http2/6.5/#{&1}"})
+        })
+      )
+
+      write_report(
+        dir,
+        "20260823_090000",
+        %{"selection" => %{"cases" => [], "exclude" => []}},
+        147
+      )
+
+      assert {:ok, ^legacy, _} = Runner.reverse_baseline(dir)
+    end
+
+    # The F33 comment says the newest full run is the baseline, and case
+    # count must not quietly override that: h2spec's own case list moves
+    # between versions, so a full run reporting one case fewer than an older
+    # full run would otherwise pin the stale report forever.
+    test "among declared full runs the newest wins, whatever its case count", %{dir: dir} do
+      write_report(
+        dir,
+        "20260823_090000",
+        %{"selection" => %{"cases" => [], "exclude" => []}},
+        147
+      )
+
+      newer =
+        write_report(
+          dir,
+          "20260825_050201",
+          %{"selection" => %{"cases" => [], "exclude" => []}},
+          146
+        )
+
+      assert {:ok, ^newer, _} = Runner.reverse_baseline(dir)
+    end
+
     test "a declared full run beats a bigger undeclared one", %{dir: dir} do
       write_report(dir, "20260822_121402", %{}, 147)
 

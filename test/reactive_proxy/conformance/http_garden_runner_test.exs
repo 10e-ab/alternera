@@ -336,12 +336,13 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunnerTest do
       refute Runner.external_services_yaml(opts) =~ "8888"
     end
 
-    test "the echo is published on port 80 for the forward door, because Host: a names no port" do
+    test "the forward echo answers on port 80 at its own address, because Host: a names no port" do
       {:ok, forward} = Runner.opts_from_env(:forward)
-      assert Runner.echo_host_port(forward) == 80
+      assert {ip, 80} = Runner.echo_endpoint(forward)
+      refute ip == "127.0.0.1", "the forward echo must not depend on a host port"
 
       {:ok, reverse} = Runner.opts_from_env(echo_port: 56_062)
-      assert Runner.echo_host_port(reverse) == 56_062
+      assert Runner.echo_endpoint(reverse) == {"127.0.0.1", 56_062}
     end
 
     test "the driver invocation is identical for both listeners" do

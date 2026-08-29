@@ -62,8 +62,8 @@
 #   http-garden-forward   The same corpus through the FORWARD proxy port
 #                     (PROXY_HOST:PROXY_PORT), each case annotated with what
 #                     the reverse listener did. Needs the garden prerequisites
-#                     above PLUS, on the proxy host: `127.0.0.1 a` in
-#                     /etc/hosts, `a` on the SSRF allowlist, port 80 free, and
+#                     above PLUS, on the proxy host: `172.31.244.10 a` in
+#                     /etc/hosts, `a` on the SSRF allowlist, and
 #                     HTTP_GARDEN_SOURCE_IP (default 127.0.0.3) bound to a
 #                     proxy user in TEST_TENANT_ID. The preflight names
 #                     whichever is missing.
@@ -473,7 +473,7 @@ doctor_forward() {
   local probe_origin="${HTTP11PROBE_ORIGIN_IP:-127.0.0.5}"
   local resolved
 
-  for pair in "$probe_name=$probe_origin" "a=127.0.0.1"; do
+  for pair in "$probe_name=$probe_origin" "a=${HTTP_GARDEN_ECHO_IP:-172.31.244.10}"; do
     local name="${pair%%=*}" expected="${pair#*=}"
     resolved="$(resolve_host "$name")"
     if [ -z "$resolved" ]; then
@@ -481,7 +481,7 @@ doctor_forward() {
       fix "sudo sh -c 'echo \"$expected $name\" >> /etc/hosts'"
     elif [ "$resolved" != "$expected" ]; then
       bad "'$name' resolves to $resolved, needs $expected"
-      fix "fix /etc/hosts — pointing it at the relay makes the proxy dial itself"
+      fix "fix /etc/hosts — pointing it at the relay makes the proxy dial itself (a containerised proxy copies that file at creation: recreate it after the edit)"
     else
       ok "'$name' -> $resolved"
     fi
@@ -530,8 +530,12 @@ run_doctor() {
   return 0
 }
 
+# `locality` is "local" (the origin listens on an address of THIS machine,
+# so it must be bindable here) or "remote" (it listens in a namespace of
+# its own — the garden echo owns port 80 on its own bridge, and that
+# address is routable here but never bindable here).
 require_host() {
-  local name=$1 expected=$2 resolved
+  local name=$1 expected=$2 locality=${3:-local} resolved
   resolved="$(resolve_host "$name")"
 
   if [ -z "$resolved" ]; then
@@ -549,21 +553,23 @@ require_host() {
     finish 2
   fi
 
-  check_address "$resolved"
-  case $? in
-    1)
-      echo "ERROR: $resolved ($name) cannot be bound on this machine, so the origin has"
-      echo "       nowhere to listen. On macOS the alias has to be brought up after every"
-      echo "       reboot:  sudo ifconfig lo0 alias $resolved up"
-      finish 2
-      ;;
-    2)
-      # Advisory only: refusing a run because we cannot check would be a
-      # worse answer than letting the suite try and report what it meets.
-      echo "WARNING: could not verify that $resolved ($name) is bindable here"
-      address_uncheckable_note
-      ;;
-  esac
+  if [ "$locality" = "local" ]; then
+    check_address "$resolved"
+    case $? in
+      1)
+        echo "ERROR: $resolved ($name) cannot be bound on this machine, so the origin has"
+        echo "       nowhere to listen. On macOS the alias has to be brought up after every"
+        echo "       reboot:  sudo ifconfig lo0 alias $resolved up"
+        finish 2
+        ;;
+      2)
+        # Advisory only: refusing a run because we cannot check would be a
+        # worse answer than letting the suite try and report what it meets.
+        echo "WARNING: could not verify that $resolved ($name) is bindable here"
+        address_uncheckable_note
+        ;;
+    esac
+  fi
 
   echo "Host: $name -> $resolved"
 }
@@ -617,9 +623,12 @@ case "$SUITE" in
     ;;
   http-garden-forward)
     # `a` is the corpus host and is NOT renameable — `Host: a` is authored
-    # into the payload bytes (see HttpGardenCorpus). The echo is published
-    # on 127.0.0.1:80, which is what the name must reach.
-    REQUIRE_HOSTS="a=127.0.0.1"
+    # into the payload bytes (see HttpGardenCorpus). `Host: a` also names no
+    # port, so the echo must answer on 80 — it owns 80 on a bridge of its
+    # own (@forward_echo_ip in http_garden_runner.ex, which this must
+    # agree with) rather than on the host, whose 80 may belong to a real
+    # web server. Hence `remote`: routable here, never bindable here.
+    REQUIRE_HOSTS="a=${HTTP_GARDEN_ECHO_IP:-172.31.244.10}=remote"
     REQUIRE_ADDRS="${HTTP_GARDEN_SOURCE_IP:-127.0.0.3}"
     echo "Proxy: ${PROXY_HOST}:${PROXY_PORT} (relayed from ${HTTP_GARDEN_SOURCE_IP:-127.0.0.3})  Dashboard: ${PHOENIX_HOST}:${PHOENIX_PORT}"
     ;;
@@ -671,7 +680,9 @@ if [ "$NEED_DASHBOARD" = "1" ] && ! check_port "$PHOENIX_HOST" "$PHOENIX_PORT"; 
 fi
 
 for pair in $REQUIRE_HOSTS; do
-  require_host "${pair%%=*}" "${pair#*=}"
+  # name=expected[=locality]
+  rest="${pair#*=}"
+  require_host "${pair%%=*}" "${rest%%=*}" "$(case "$rest" in *=*) echo "${rest#*=}" ;; *) echo local ;; esac)"
 done
 
 for addr in $REQUIRE_ADDRS; do

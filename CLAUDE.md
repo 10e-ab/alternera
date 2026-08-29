@@ -627,7 +627,15 @@ docker-only; the gardens
 need a one-time `./conformance/http_garden_prepare.sh` and the probes
 `./conformance/http11probe_prepare.sh`; both forward variants need host
 prerequisites their preflights name (h2spec-forward shares the probe's
-`/etc/hosts` line on port 18081). ⚠️ h2spec-forward NARROWS the tenant's
+`/etc/hosts` line on port 18081). ⚠️ The garden's forward echo does NOT use
+a host port — `Host: a` pins the port to 80, so the echo owns 80 on a
+bridge of its own (`conformance-garden-echo-net`, `172.31.244.10`, created
+by the runner) and `/etc/hosts` maps `a` there; `@forward_echo_ip` and that
+line must agree (F30 — the host's 80 belongs to caddy). A host-network
+proxy container COPIES `/etc/hosts` at creation, so recreate it after an
+edit, and never "fix" that with `extra_hosts:` — that key switches docker
+from copying to generating and silently drops the machine's own hostname.
+⚠️ h2spec-forward NARROWS the tenant's
 `allowed_outbound_protocols` to `[http1]` for the run and restores it —
 without that a forward `http://` dial takes h2c prior knowledge and 502s
 against an H1-only origin (finding F14). ⚠️ The probe's origin
@@ -643,8 +651,12 @@ of 2026-08-24 both normative suites are **0 failed**:
 `http11probe-reverse` **159/0/54**, `http11probe-forward` **158/0/55**
 (N4 CONNECT is the 55th skip — WAIVED via `Conformance.Waivers`, forward-only,
 because CONNECT is that port's purpose),
-`http-garden-reverse` 51/2, `http-garden-forward` 51/2 — the garden's two
-are deliberate (N1 bare-LF head, N6 trailing-space chunk-size). The last two
+`http-garden-reverse` **51/0/2**, `http-garden-forward` **51/0/2** — the
+garden's two are deliberate and, since 2026-08-27, WAIVED at both doors
+(N6 trailing-space chunk-size under bar 1 — green there means failing the
+normative suite; N1 bare-LF head under bar 2 — a decision whose REVISIT
+trigger is a real client that works through nginx and breaks against us).
+All four suites therefore read 0 failed; a red in any of them is new. The last two
 H1 changes reversed F1's "chunk-ext grammar not parsed in full" decision
 (`H1Grammar.chunk_ext?/1`) and closed F25, a malformed trailer section that
 was buffered forever instead of refused.

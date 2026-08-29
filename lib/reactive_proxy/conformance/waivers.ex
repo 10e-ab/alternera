@@ -56,14 +56,12 @@ defmodule ReactiveProxy.Conformance.Waivers do
   Listed so this file is the whole picture rather than half of it. Each is a
   behaviour we might still change, so each stays visible as a failing case:
 
-    * The testssl `cert_extlifeSpan` / `cert_revocation` findings — a decision
-      and a fixture, both left visible.
-    * `ours/trailing-space-chunk-size` (`http-garden-*`) — N6. We refuse a
-      trailing space in a chunk-size line where all three reference proxies
-      forward it. Alone in the strictest *safe* option, and the normative suite
-      agrees with us.
-    * The bare-LF request head (`http-garden-*`) — N1. Every reference accepts
-      it; we refuse.
+    * The testssl `cert_extlifeSpan` finding — a decision, left visible.
+      `cert_revocation` was on this list until 2026-08-25 and is now waived on
+      the reverse suite only (N11): the certificate it grades is the suite's
+      own, minted per run, and no listener change can give it revocation URIs.
+      It stays scored on `testssl-ingress`, where the certificate is the
+      operator's and the case still measures something.
   If any of those is ever settled as permanent, it belongs here — with the same
   evidence standard. `COMP-METHOD-CONNECT` was on that list until 2026-08-24
   and moved into the register under bar 1; see `@connect_is_the_point`.
@@ -196,6 +194,61 @@ defmodule ReactiveProxy.Conformance.Waivers do
   waiver becomes a lie.\
   """
 
+  @minted_cert_has_no_revocation """
+  Waived (N11). testssl reports "Neither CRL nor OCSP URI provided" for the \
+  reverse listener's certificate, and it is right — but the certificate is the \
+  RUN'S OWN, minted seconds earlier by `Fixtures.generate_ca_signed_cert/1` \
+  from a two-level CA that exists only for the duration of the scan. A locally \
+  minted leaf carries no `crlDistributionPoints` and no `authorityInfoAccess` \
+  because there is no CRL to point at and no responder to ask: publishing \
+  either would mean standing up revocation infrastructure for a CA that is \
+  discarded when the suite tears its fixtures down. Nothing the listener does \
+  can change it — the listener serves whatever certificate the site was given, \
+  and this one is the suite's. It is a permanent fact of the fixture, not a \
+  decision: any real deployment serves a CA-issued certificate whose revocation \
+  URIs come from that CA. Waived on the REVERSE suite only, because it is the \
+  only endpoint that serves a fixture certificate — `testssl-ingress` scans the \
+  operator's own endpoint certificate, where the same case carries real \
+  information and stays scored. WHAT WOULD REOPEN IT: the reverse suite \
+  learning to scan an operator-supplied certificate, at which point the case \
+  measures that certificate and must count again.\
+  """
+
+  @chunk_size_trailing_ows """
+  Waived (N6). The garden sends a chunk-size line with a trailing space \
+  (`5 \\r\\n`) and we answer `400 Bad request - invalid chunked message \
+  framing`; haproxy normalises the space away, nginx re-frames chunked to \
+  Content-Length, and pound forwards the bytes verbatim. We are `[alone-strict]` \
+  — alone, but in the strictest of the SAFE options: three of those four \
+  behaviours are safe and pound's verbatim forward is the one that hands the \
+  disagreement to the backend. Green here is only reachable by accepting what \
+  RFC 9112 §7.1 excludes (`chunk-size = 1*HEXDIG`, no room for OWS), which is \
+  the same byte the NORMATIVE suite scores as our pass \
+  (`SMUG-CHUNK-SIZE-TRAILING-OWS`, in `http11probe-reverse`'s fixed set). So \
+  satisfying the differential suite means failing the normative one — bar 1, and \
+  a permanent fact rather than a decision to revisit. If this case ever flips to \
+  a pass, the chunked decoder got looser and the report should say so loudly.\
+  """
+
+  @bare_lf_request_head """
+  Waived (N1), and this one is a DECISION, not a permanent fact. \
+  `GET / HTTP/1.1\\nHost: a\\nConnection: close\\n\\n` gets a `400` from us; \
+  haproxy, nginx and pound all accept it and normalise the head to CRLF. RFC 9112 \
+  §2.2 only PERMITS a recipient to accept bare LF, and the normative suite scores \
+  it `Warn` — either answer is allowed — so conformance does not decide this one, \
+  interop does. We refuse for a structural reason rather than a stylistic one: \
+  the whole stack splits heads on CRLFCRLF \
+  (`Http1Head.malformed_first_line?/1`), so an LF-only head would never complete \
+  and the client would wait out the full head deadline for the same `400` it can \
+  have immediately. Refusing fast beats refusing slowly. WHAT STAYS OPEN: clients \
+  that three other proxies serve get a `400` from us. REVISIT if a real client is \
+  reported working through nginx and breaking against us — that turns this from a \
+  difference into a compatibility bug. The fix then is NOT leniency alone: \
+  normalise LF to CRLF before the head-splitting boundary and re-emit \
+  canonically (haproxy/nginx behaviour), never forward the odd bytes on. Shared \
+  H1 grammar, so it lands at BOTH front doors at once.\
+  """
+
   @waivers %{
     "autobahn-server" => %{
       "6.1.2" => @zero_byte_continuation
@@ -205,7 +258,8 @@ defmodule ReactiveProxy.Conformance.Waivers do
       "fs/FS_KEMs" => @no_mlkem_key_share
     },
     "testssl-reverse" => %{
-      "fs/FS_KEMs" => @no_mlkem_key_share
+      "fs/FS_KEMs" => @no_mlkem_key_share,
+      "serverDefaults/cert_revocation" => @minted_cert_has_no_revocation
     },
     "h2spec-reverse" => %{
       "http2/5.1.2/1" => @max_concurrent_streams
@@ -216,6 +270,16 @@ defmodule ReactiveProxy.Conformance.Waivers do
     },
     "http11probe-forward" => %{
       "compliance/COMP-METHOD-CONNECT" => @connect_is_the_point
+    },
+    # Both doors, because both refuse the same bytes for the same reason and
+    # the suites' totals are meant to be compared with each other.
+    "http-garden-reverse" => %{
+      "ours/trailing-space-chunk-size" => @chunk_size_trailing_ows,
+      "trophy/16-bare-lf-head" => @bare_lf_request_head
+    },
+    "http-garden-forward" => %{
+      "ours/trailing-space-chunk-size" => @chunk_size_trailing_ows,
+      "trophy/16-bare-lf-head" => @bare_lf_request_head
     }
   }
 

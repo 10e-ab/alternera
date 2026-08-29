@@ -16,6 +16,8 @@ defmodule ReactiveProxy.Integration.ReverseProxyTlsTest do
 
   import ReactiveProxy.ReverseProxyTestHelpers
 
+  alias ReactiveProxy.RawTlsHello
+
   @moduletag :integration
   @moduletag :reverse_proxy
 
@@ -134,6 +136,51 @@ defmodule ReactiveProxy.Integration.ReverseProxyTlsTest do
       assert request_line == "GET /tls-hello HTTP/1.1"
       assert header_value(headers, "x-forwarded-proto") == "https"
       assert header_value(headers, "x-forwarded-host") == ctx.host
+    end
+  end
+
+  describe "TLS 1.2 handshake signatures (F34)" do
+    @insufficient_security 71
+
+    setup ctx do
+      # An RSA leaf, like the conformance fixture testssl scans: the SHA-1
+      # fallback is what OTP reaches for when no better RSA scheme is on
+      # offer. (With an EC leaf the same offer still carries usable ECDSA
+      # schemes, so it proves nothing.)
+      host = unique_hostname("tls-rsa")
+      cert_fixture = generate_self_signed_cert(host, key_type: :rsa)
+      {certificate, ^cert_fixture} = create_server_certificate!(ctx.tenant, cert: cert_fixture)
+
+      create_reverse_site!(ctx.tenant,
+        hostname: host,
+        upstream_port: ctx.upstream.port,
+        server_certificate_id: certificate.id
+      )
+
+      %{rsa_host: host}
+    end
+
+    test "SHA-1 is never the handshake signature", ctx do
+      # Baseline first: the same hand-rolled hello with a modern offer is
+      # signed, so the refusal below cannot be a dead listener or a
+      # malformed ClientHello.
+      assert {:signed_with, scheme} =
+               RawTlsHello.signature_scheme(
+                 ctx.tls_port,
+                 ctx.rsa_host,
+                 RawTlsHello.modern_offer()
+               )
+
+      refute scheme in [:rsa_pkcs1_sha1, :ecdsa_sha1, :rsa_pkcs1_md5]
+
+      # The offer testssl.sh is left with at the end of its signature
+      # algorithm walk used to be answered with RSA+SHA1.
+      assert {:alert, 2, @insufficient_security} =
+               RawTlsHello.signature_scheme(
+                 ctx.tls_port,
+                 ctx.rsa_host,
+                 RawTlsHello.legacy_only_offer()
+               )
     end
   end
 end

@@ -54,6 +54,12 @@ services:
     # Host networking so the app sees real client IPs (127.0.0.3, 127.0.0.4, etc.)
     # Required for IP-based tenant identification in load tests and system tests
     network_mode: host
+    # NOTE: no `extra_hosts:` here on purpose. A host-network container copies
+    # the HOST's /etc/hosts — but only while that key is unset; setting it makes
+    # docker generate the file instead, which silently drops this machine's own
+    # hostname and every conformance origin (`a`, `http11probe`) with it. The
+    # suites' names therefore live in the host's /etc/hosts, and the container
+    # picks them up when it is recreated. See docs/CONFORMANCE_TESTING.md.
     ulimits:
       nofile:
         soft: 65536

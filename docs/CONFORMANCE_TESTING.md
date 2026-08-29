@@ -473,7 +473,7 @@ one thing a conformance corpus must never do. Give the `/etc/hosts` line
 a comment instead:
 
 ```
-127.0.0.1 a   # HTTP Garden conformance corpus — authored into the payload bytes, do not rename
+172.31.244.10 a   # HTTP Garden conformance corpus — authored into the payload bytes, do not rename
 ```
 
 (`http11probe` has the opposite property and is freely renameable: it
@@ -483,13 +483,31 @@ The forward suite needs, on the proxy host, in addition to the garden images:
 the relay's source address bound to a proxy user in `TEST_TENANT_ID`
 (`mix run system_test/setup_tenants.exs` binds `127.0.0.3` to the System
 Test tenant; macOS also needs `sudo ifconfig lo0 alias 127.0.0.3 up`),
-`127.0.0.1 a` in `/etc/hosts`, `a` on the SSRF allowlist
+`172.31.244.10 a` in `/etc/hosts`, and `a` on the SSRF allowlist
 (`ssrf_connect_allowlist` in `config/dev.exs`, or `SSRF_CONNECT_ALLOWLIST`
-when starting the server), and port 80 free (the garden echo is published
-there, because the corpus says `Host: a` with no port). The suite sends one
+when starting the server). The suite sends one
 real request through the relay before starting any reference container and
 names whichever prerequisite is missing — a `407` here costs one
 `AuthRateLimiter` failure, not fifty-three.
+
+**The host's port 80 is NOT a prerequisite** — and that is deliberate.
+The corpus says `Host: a` with no port, so the proxy dials `a:80` and the
+port cannot move; what moves is the address in front of it. The echo runs
+on a bridge of its own (`conformance-garden-echo-net`, created by the
+runner on first use) at `172.31.244.10`, owning port 80 in its own
+namespace, and publishes nothing. A host that serves port 80 — this one
+runs caddy — therefore runs the suite fine. `@forward_echo_ip` in
+`http_garden_runner.ex` and the `/etc/hosts` line must agree; changing one
+means changing the other.
+
+⚠️ **A containerised proxy copies the host's `/etc/hosts` at container
+creation**, so editing the host file is not enough — recreate the app
+container (`docker compose up -d --force-recreate app`) and confirm with
+`docker exec reactive_proxy_app getent hosts a`. Do not reach for
+`extra_hosts:` in `docker-compose.yml` to avoid the recreate: setting that
+key makes docker generate the container's hosts file instead of copying
+the host's, which drops the machine's own hostname and every other
+conformance origin along with it.
 
 ```bash
 TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden-forward
@@ -1174,38 +1192,34 @@ Worth reading rather than counting (`observations.highlights`):
 
 | Finding | Severity | Attribution |
 |---|---|---|
-| `fs/FS_TLS12_sig_algs` — list includes `RSA+SHA1` | LOW | **real** |
+| `fs/FS_TLS12_sig_algs` — list includes `RSA+SHA1` | LOW | **real** — **FIXED 2026-08-27**, [F34](CONFORMANCE_FINDINGS.md#f34) |
 | `serverDefaults/cert_revocation` | HIGH | `[fixture]` |
 | `headerResponse/HSTS` — "not offered" | LOW | `[fixture]` — **green since 2026-08-24**, `OkUpstream` sends the header |
 | `vulnerabilities/BREACH` — "gzip deflate HTTP compression detected" | MEDIUM | `[fixture]` — **green since 2026-08-24**, `OkUpstream` no longer compresses |
 | `fs/FS_KEMs` | LOW | **waived**, [N10](CONFORMANCE_FINDINGS.md#n10) |
 
-- **`FS_TLS12_sig_algs` is a real finding, and a difference between the
-  two listeners.** The reverse listener advertises `RSA+SHA1` among its
-  TLS 1.2 signature algorithms; the secure ingress, with an RSA
-  certificate of the same kind, does not. The observation is direct and
-  stable (four runs on 2026-08-24, always the last entry in the list).
-  **The mechanism is unknown, and two theories are ruled out** (2026-08-24):
-  - *"The listener inherits legacy algorithms because it passes no
-    `versions:`."* Falsified. On OTP 29.0.3 a bare `:ssl.listen` with
-    `versions:`, a `gen_tcp` + `handshake: :hello` + `handshake_continue`
-    server (the listener's exact shape) and the same with an explicit
-    `signature_algs:` all refuse a SHA1-only TLS 1.2 client with
-    `insufficient_security`, with both a self-signed RSA leaf and an RSA
-    leaf under an ECDSA intermediate (the fixture's shape).
-    `:ssl.signature_algs(:default, :"tlsv1.2")` contains no SHA1.
-  - *"Pin `signature_algs` at `handshake_continue`."* Applied to
-    `ReverseProxy.Listener.continue_handshake/4`, hot-reloaded, and
-    measured with a `--cases fs` run: the list still ends in `RSA+SHA1`.
-    **The pin has since been REVERTED and must not be reapplied**: the
-    TLS 1.2 default list contains no TLS 1.3 signature scheme, so pinning
-    it makes the listener refuse every ECDSA/Ed25519 site certificate over
-    TLS 1.3 with `insufficient_security` — a regression with no benefit,
-    since the pin never moved the finding.
-  A standalone OTP server does not reproduce testssl's probe walk either
-  (it stops after two algorithms where the real listener yields six or
-  seven), so the next step is a probe against the real listener with a
-  site in place, not another standalone experiment.
+- **`FS_TLS12_sig_algs` was a real finding — fixed on 2026-08-27**, see
+  [F34](CONFORMANCE_FINDINGS.md#f34) for the measurement and the fix. In
+  short: OTP's supported list, with TLS 1.3 enabled, keeps RFC 8446's SHA-1
+  *legacy* schemes and uses them for the TLS 1.2 handshake signature too, so
+  a client whose offer held nothing better got an `RSA+SHA1`
+  ServerKeyExchange. Both front doors now pin `signature_algs` (TLS 1.3
+  defaults minus the two SHA-1 schemes) and `signature_algs_cert` (OTP's
+  full list, so peer certificates are judged as before).
+  Two notes carried over from the 2026-08-24 triage, because they still
+  matter:
+  - The reverse door showed it and the ingress did not **because of the
+    certificates**, not the listeners: testssl's RSA walk only reaches its
+    last round when the served chain's own signatures stay covered by the
+    narrowing offer (RFC 5246 §7.4.2), which an EC-CA-issued RSA leaf does
+    and an RSA-CA-issued one does not.
+  - ⚠️ Pin the TLS **1.3** default list, never the TLS 1.2 one: the latter
+    has no TLS 1.3 scheme, so it makes either door refuse every
+    ECDSA/Ed25519 certificate over TLS 1.3 with `insufficient_security`.
+  What the fix does not reach: a TLS 1.2 client that omits
+  `signature_algorithms` altogether still gets SHA-1, by RFC 5246
+  §7.4.1.4.1's mandated default, below OTP's option layer. testssl always
+  sends the extension, so the suite is green either way.
 - `HSTS` and `BREACH` were the run's own upstream talking, not the
   listener: the in-process `OkUpstream` sent no HSTS header and Bandit
   compressed its responses by default. They said nothing about the
@@ -1648,7 +1662,10 @@ The `Connection` header below is the worked example.
 > itself — `Fixtures.with_protocols/5` only widens — so pin the tenant's
 > outbound list to `[http1]` before the run.
 
-53 cases, **51 passed / 2 failed / 0 skipped** (run `8d35c0b7`). It was
+53 cases, **51 passed / 0 failed / 2 waived** (the two were counted as
+failures until they were waived on 2026-08-27 — same behaviour, same case
+count, see [N1](CONFORMANCE_FINDINGS.md#n1) and
+[N6](CONFORMANCE_FINDINGS.md#n6)) (run `8d35c0b7`). It was
 42/11 on 2026-08-22, stable across three full runs with an identical failing
 set. Three steps since, all with zero new failures beyond the one below:
 [F1](CONFORMANCE_FINDINGS.md#f1)'s chunk-size grammar fixed **all five**
@@ -1786,7 +1803,9 @@ Everything above applies. Two additions:
 
 ## http-garden-forward baseline (2026-08-23, after F1–F5/F7/F9–F12)
 
-53 cases, **51 passed / 2 failed / 0 skipped**, ~8 min, zero canary failures
+53 cases, **51 passed / 0 failed / 2 waived** (failures until the
+2026-08-27 waivers; the same two cases as the reverse door, waived with the
+same reasons), ~8 min, zero canary failures
 (run `55bc08a3`, confirmed identical by a second run). It was 38/15 on
 2026-08-22 and 44/9 mid-day. Same garden pin and references as the reverse
 baseline. Run from this tree against the dev server on `:8888`, attributed to

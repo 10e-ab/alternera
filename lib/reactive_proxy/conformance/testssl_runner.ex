@@ -608,9 +608,34 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
     end
   end
 
+  # An IP literal cannot be scanned at the reverse door, and failing here is
+  # the whole point: OpenSSL sends NO SNI for an IP target, so `SiteCache`
+  # matches nothing and `ReverseProxy.Listener` cancels the handshake by
+  # design (FR-004 — no certificate is ever served for unknown SNI). Naming
+  # the address in the certificate does not help; a dNSName SAN is not what
+  # the listener matches on, and there is no SNI to match at all. Without
+  # this guard the run reproduces F31's symptom exactly — eight seconds and
+  # "doesn't seem to be a TLS/SSL enabled server" — with nothing to say why.
   defp reverse_fixtures(opts, runner, paths, log) do
     suite = suite_id(:reverse)
 
+    if ip_literal?(scan_hostname(opts)) do
+      {:error,
+       "TESTSSL_SCAN_HOSTNAME is the IP literal `#{scan_hostname(opts)}` — the reverse " <>
+         "listener serves a certificate only for a matched SNI, and a scan of an IP " <>
+         "sends none, so every handshake is cancelled and the port reads as plaintext. " <>
+         "Set TESTSSL_SCAN_HOSTNAME to a DNS name that resolves to this host (add it to " <>
+         "/etc/hosts if need be), or scan the ingress target instead."}
+    else
+      do_reverse_fixtures(opts, runner, paths, log, suite)
+    end
+  end
+
+  defp ip_literal?(host) do
+    match?({:ok, _}, host |> to_charlist() |> :inet.parse_address())
+  end
+
+  defp do_reverse_fixtures(opts, runner, paths, log, suite) do
     api =
       Fixtures.new(
         api_base_url: Keyword.fetch!(opts, :api_base_url),
@@ -625,13 +650,17 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
           log.("[#{suite}] OK upstream listening on 127.0.0.1:#{upstream_port}")
 
           try do
-            Fixtures.with_ca_signed_certificate(api, log, hostnames(), fn {cert_id, ca_pem} ->
+            # One list, used for both the certificate and the site: a name in
+            # one but not the other is F31 all over again.
+            names = fixture_hostnames(opts)
+
+            Fixtures.with_ca_signed_certificate(api, log, names, fn {cert_id, ca_pem} ->
               File.write!(paths.anchor, ca_pem)
 
               Fixtures.with_site(
                 api,
                 log,
-                hostnames(),
+                names,
                 %{
                   upstream_scheme: "http",
                   upstream_host: "127.0.0.1",
@@ -661,9 +690,22 @@ defmodule ReactiveProxy.Conformance.TestsslRunner do
     end)
   end
 
-  # Both hostnames, as h2spec does: `localhost` for a native runner and
-  # `host.docker.internal` so a containerized scan matches too.
-  defp hostnames, do: [@default_scan_hostname, @docker_hostname]
+  @doc false
+  # The name the scan will actually put in SNI, first — then `localhost` for
+  # a native runner and `host.docker.internal` so a containerized scan
+  # matches too. First place wins twice: it is the leaf's CN (the rest are
+  # SANs), so the certificate is named for the endpoint being scanned.
+  #
+  # Leaving the scanned name out is what made both 2026-08-25 scheduled
+  # runs die in eight seconds with "172.17.0.1:8443 doesn't seem to be a
+  # TLS/SSL enabled server" (CONFORMANCE_FINDINGS.md F31). The site existed
+  # under two names the scan never sent, the listener matched no SNI and
+  # cancelled every handshake — which is indistinguishable, on the wire,
+  # from a plaintext port. Same failure as a site with no certificate (see
+  # `server_certificate_id` above), reached one step earlier.
+  def fixture_hostnames(opts) do
+    Enum.uniq([scan_hostname(opts), @default_scan_hostname, @docker_hostname])
+  end
 
   # ── Execution ────────────────────────────────────────────────────────
 

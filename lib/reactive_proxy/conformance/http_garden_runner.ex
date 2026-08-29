@@ -27,6 +27,9 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
       forward:
         └─► host.docker.internal:18888 ─ LoopbackRelay ─► :8888 from 127.0.0.3
                                                             └─► a:80 = the echo
+                                                                (172.31.244.10,
+                                                                 its own bridge —
+                                                                 no host port)
 
   ## The three pieces, and why they are split that way
 
@@ -60,9 +63,14 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   attributed without creating any auth fixture.
 
   The corpus says `Host: a` and the forward path dials what `Host` says,
-  so `a` must resolve to loopback on the proxy host (`/etc/hosts`), the
-  echo is published on port 80, and `a` must be on the proxy's SSRF
-  allowlist. NOT a `rewrite_host` rule: a transforming rule makes the
+  so `a` must resolve to the echo's bridge address in the PROXY's
+  `/etc/hosts` (the app container copies the host's file at creation, so
+  the line goes there and the container is recreated to pick it up), and
+  `a` must be on the proxy's SSRF allowlist. The echo owns port 80 in its
+  own namespace rather than on the host's, so the suite still runs on a
+  host whose port 80 is taken.
+
+  NOT a `rewrite_host` rule: a transforming rule makes the
   forwarder REBUILD the header block from its parsed view, which erases
   exactly the lenient-parse findings this door exists to measure. The
   preflight sends one real request through the relay before any
@@ -94,8 +102,27 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   @listeners Map.keys(@suites)
 
   # Forward suite: the corpus says `Host: a` with no port, so the proxy
-  # dials `a:80` — the echo's host-side port is not a knob.
-  @forward_echo_host_port 80
+  # dials `a:80` — port 80 is not a knob. The ADDRESS in front of it is,
+  # and that is the whole trick: the echo gets a network namespace of its
+  # own on a dedicated bridge, so it owns port 80 there no matter who
+  # holds port 80 on the host (F30 — caddy did, and no loopback alias
+  # dodges a wildcard `*:80` bind). Nothing is published; the proxy, which
+  # runs in the host namespace, routes to the bridge like any container.
+  #
+  # `a` must resolve to the echo address in the PROXY's `/etc/hosts`. The
+  # app container copies the host's file (and only copies it while
+  # `extra_hosts:` is unset — setting that key makes docker generate the
+  # file and drops the machine's own hostname), so the line goes in the
+  # HOST's /etc/hosts and the container has to be recreated to see it.
+  # `HTTP_GARDEN_ECHO_IP` moves the echo off the default address for a host
+  # where 172.31.244.0/24 already belongs to something else. The preflight in
+  # `conformance/run_conformance.sh` reads the same variable to decide which
+  # address it expects `a` to carry in /etc/hosts, so the two MUST agree —
+  # honouring it there and hard-coding it here made the preflight validate an
+  # address the run would never use, and the failure surfaced much later.
+  @default_forward_echo_ip "172.31.244.10"
+  @forward_echo_port 80
+  @echo_network "conformance-garden-echo-net"
   @default_relay_port 18_888
   @default_source_ip "127.0.0.3"
 
@@ -155,12 +182,19 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   @doc "The listeners this runner knows."
   def listeners, do: @listeners
 
-  @doc "Host-side port the echo is published on for `opts`' listener."
-  @spec echo_host_port(opts()) :: pos_integer()
-  def echo_host_port(opts) do
+  @doc """
+  Where the PROXY dials the echo for `opts`' listener.
+
+  Reverse publishes it on a host port (the site's fixed upstream is
+  `127.0.0.1:<echo_port>`); forward gives it a bridge address of its own
+  and never touches a host port, because `Host: a` pins the port to 80 and
+  the host's 80 may well belong to something else.
+  """
+  @spec echo_endpoint(opts()) :: {String.t(), pos_integer()}
+  def echo_endpoint(opts) do
     case Keyword.fetch!(opts, :listener) do
-      :reverse -> Keyword.fetch!(opts, :echo_port)
-      :forward -> @forward_echo_host_port
+      :reverse -> {"127.0.0.1", Keyword.fetch!(opts, :echo_port)}
+      :forward -> {forward_echo_ip(), @forward_echo_port}
     end
   end
 
@@ -338,29 +372,16 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
 
         case HttpGardenReport.parse(document) do
           {:ok, parsed_cases} ->
-            {case_results, extra_observations} = annotate(opts, parsed_cases, reports_dir, log)
-            case_results = waive(case_results, suite, log)
-            summary = HttpGardenReport.summary(case_results)
+            case HttpGardenReport.validity_problems(document, Keyword.fetch!(opts, :refs)) do
+              [] ->
+                complete(opts, document, parsed_cases, base, reports_dir, suite, log)
 
-            {:ok,
-             Map.merge(base, %{
-               "status" => "completed",
-               "error" => nil,
-               "runner" =>
-                 "docker #{Keyword.fetch!(opts, :driver_image)} @ #{String.slice(@garden_sha, 0, 8)} " <>
-                   "refs=#{Enum.join(Keyword.fetch!(opts, :refs), ",")}",
-               "target" => target(opts),
-               "finished_at" => DateTime.to_iso8601(DateTime.utc_now()),
-               "total" => summary.total,
-               "passed" => summary.passed,
-               "failed" => summary.failed,
-               "skipped" => summary.skipped,
-               "observations" =>
-                 document
-                 |> HttpGardenReport.observations(case_results)
-                 |> Map.merge(extra_observations),
-               "cases" => Enum.map(case_results, &case_to_json/1)
-             })}
+              problems ->
+                {:error,
+                 "the run cannot be believed: #{Enum.join(problems, "; ")}. A reference with " <>
+                   "no backend makes every case it is in read as OUR regression, so this run " <>
+                   "is reported as an error rather than diffed. Re-run it."}
+            end
 
           {:error, reason} ->
             {:error, reason}
@@ -368,6 +389,32 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
       end
 
     finish(result, base, paths, log)
+  end
+
+  defp complete(opts, document, parsed_cases, base, reports_dir, suite, log) do
+    waived = waive(parsed_cases, suite, log)
+    {case_results, extra_observations} = annotate(opts, waived, reports_dir, log)
+    summary = HttpGardenReport.summary(case_results)
+
+    {:ok,
+     Map.merge(base, %{
+       "status" => "completed",
+       "error" => nil,
+       "runner" =>
+         "docker #{Keyword.fetch!(opts, :driver_image)} @ #{String.slice(@garden_sha, 0, 8)} " <>
+           "refs=#{Enum.join(Keyword.fetch!(opts, :refs), ",")}",
+       "target" => target(opts),
+       "finished_at" => DateTime.to_iso8601(DateTime.utc_now()),
+       "total" => summary.total,
+       "passed" => summary.passed,
+       "failed" => summary.failed,
+       "skipped" => summary.skipped,
+       "observations" =>
+         document
+         |> HttpGardenReport.observations(case_results)
+         |> Map.merge(extra_observations),
+       "cases" => Enum.map(case_results, &case_to_json/1)
+     })}
   end
 
   defp target(opts) do
@@ -392,10 +439,13 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   # The waiver register (`ReactiveProxy.Conformance.Waivers`) is the single
   # source of truth for every suite, but this runner never consulted it — so a
   # garden waiver would have been a silent no-op, which is worse than not
-  # supporting waivers at all. Applied AFTER annotation so a waived case is not
-  # counted as a difference from the reference proxies either, matching
-  # H2specRunner. There are no garden waivers today: N1 and N6 are deliberate
-  # reds and stay red (see the Waivers moduledoc).
+  # supporting waivers at all. Applied BEFORE annotation, like H2specRunner:
+  # the stored reverse baseline was itself written after waiving, so a case
+  # still carrying its raw :fail when `annotate/4` compares would read as a
+  # difference from a baseline that says "skip" — two phantom
+  # `differs-from-reverse` entries on every forward run. Both doors waive the
+  # same two cases (N1, N6) — see the Waivers moduledoc for why each clears
+  # the bar and, for N1, what reopens it.
   defp waive(cases, suite, log) do
     waivers = Waivers.for_suite(suite)
 
@@ -723,50 +773,135 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
     }
   end
 
-  # The container always listens on `echo_port`; the HOST side is the port
-  # the proxy will dial — `echo_port` for the reverse site's fixed
-  # upstream, 80 for the forward door (`Host: a` names no port).
+  # Reverse publishes the echo on a host port and the container listens on
+  # `echo_port`. Forward instead puts it on its own bridge at
+  # `forward_echo_ip/0`, where it listens on 80 directly — see the constants'
+  # comment for why the port cannot move and the address must.
   defp with_echo(opts, garden_dir, log, fun) do
-    port = Keyword.fetch!(opts, :echo_port)
-    host_port = echo_host_port(opts)
+    {host, port} = echo_endpoint(opts)
     image = Keyword.fetch!(opts, :driver_image)
-    _ = docker(["rm", "-f", @echo_container])
 
-    args =
-      [
-        "run",
-        "-d",
-        "--name",
-        @echo_container,
-        "-p",
-        "127.0.0.1:#{host_port}:#{port}",
-        "-v",
-        "#{ReactiveProxy.Conformance.docker_mount_path(Path.join(garden_dir, "tools"))}:/garden/tools:ro",
-        image,
-        "python3",
-        "/garden/tools/echo_server.py",
-        "0.0.0.0",
-        to_string(port)
-      ]
+    with {:ok, placement} <- echo_placement(opts, host, port) do
+      _ = docker(["rm", "-f", @echo_container])
 
-    case docker(args) do
-      {_out, 0} ->
-        log.("#{tag(opts)} garden echo on 127.0.0.1:#{host_port} (container #{@echo_container})")
+      args =
+        ["run", "-d", "--name", @echo_container] ++
+          placement ++
+          [
+            "-v",
+            "#{ReactiveProxy.Conformance.docker_mount_path(Path.join(garden_dir, "tools"))}:/garden/tools:ro",
+            image,
+            "python3",
+            "/garden/tools/echo_server.py",
+            "0.0.0.0",
+            to_string(echo_listen_port(opts, port))
+          ]
 
-        try do
-          if await_echo(host_port, 10_000) do
-            fun.()
-          else
-            {:error, "the garden echo did not answer on 127.0.0.1:#{host_port} within 10s"}
+      case docker(args) do
+        {_out, 0} ->
+          log.("#{tag(opts)} garden echo on #{host}:#{port} (container #{@echo_container})")
+
+          try do
+            if await_echo(host, port, 10_000) do
+              fun.()
+            else
+              {:error, "the garden echo did not answer on #{host}:#{port} within 10s"}
+            end
+          after
+            docker(["rm", "-f", @echo_container])
+            log.("#{tag(opts)} echo container removed")
           end
-        after
-          docker(["rm", "-f", @echo_container])
-          log.("#{tag(opts)} echo container removed")
+
+        {out, _status} ->
+          {:error, "could not start the garden echo container on #{host}:#{port}: #{brief(out)}"}
+      end
+    end
+  end
+
+  # The container's own listening port: the published port for reverse,
+  # 80 for forward (nothing translates it there).
+  defp echo_listen_port(opts, port) do
+    case Keyword.fetch!(opts, :listener) do
+      :reverse -> Keyword.fetch!(opts, :echo_port)
+      :forward -> port
+    end
+  end
+
+  # The address the forward echo takes on its own bridge. `HTTP_GARDEN_ECHO_IP`
+  # overrides it for a host where the default subnet collides; anything that
+  # is not a dotted-quad is ignored rather than fed to docker, which would
+  # fail deep inside `docker network create` with a far less useful message.
+  @spec forward_echo_ip() :: String.t()
+  def forward_echo_ip do
+    case System.get_env("HTTP_GARDEN_ECHO_IP") do
+      nil -> @default_forward_echo_ip
+      "" -> @default_forward_echo_ip
+      ip -> if ipv4_literal?(ip), do: ip, else: @default_forward_echo_ip
+    end
+  end
+
+  defp ipv4_literal?(ip) do
+    match?({:ok, {_, _, _, _}}, ip |> to_charlist() |> :inet.parse_ipv4_address())
+  end
+
+  # Derived from the address rather than declared beside it: an override that
+  # the bridge's subnet does not contain is not an override, it is a
+  # `--ip is not in any subnet` failure at `docker run`.
+  defp echo_network_subnet do
+    [a, b, c, _d] = String.split(forward_echo_ip(), ".")
+    "#{a}.#{b}.#{c}.0/24"
+  end
+
+  defp echo_placement(opts, host, port) do
+    case Keyword.fetch!(opts, :listener) do
+      :reverse ->
+        {:ok, ["-p", "#{host}:#{port}:#{Keyword.fetch!(opts, :echo_port)}"]}
+
+      :forward ->
+        with :ok <- ensure_echo_network() do
+          {:ok, ["--network", @echo_network, "--ip", host]}
         end
+    end
+  end
+
+  # Created rather than assumed, and never removed: it costs one bridge and
+  # it is what makes the suite independent of whatever owns the host's
+  # port 80. Not the garden's compose network — that one does not exist
+  # yet when the echo starts (compose comes up INSIDE `with_echo`), and
+  # pre-creating it would collide with compose's own labels.
+  defp ensure_echo_network do
+    case docker([
+           "network",
+           "inspect",
+           "--format",
+           "{{range .IPAM.Config}}{{.Subnet}}{{end}}",
+           @echo_network
+         ]) do
+      {out, 0} ->
+        # The bridge outlives any single run, so an existing one may carry the
+        # subnet of a PREVIOUS `HTTP_GARDEN_ECHO_IP`. Reusing it would fail at
+        # `docker run` with `--ip is not in any subnet`; recreate instead.
+        if String.trim(out) == echo_network_subnet() do
+          :ok
+        else
+          _ = docker(["network", "rm", @echo_network])
+          create_echo_network()
+        end
+
+      {_out, _status} ->
+        create_echo_network()
+    end
+  end
+
+  defp create_echo_network do
+    case docker(["network", "create", "--subnet", echo_network_subnet(), @echo_network]) do
+      {_out, 0} ->
+        :ok
 
       {out, _status} ->
         {:error,
-         "could not start the garden echo container on 127.0.0.1:#{host_port}: #{brief(out)}"}
+         "could not create the echo network #{@echo_network} (#{echo_network_subnet()}): " <>
+           brief(out)}
     end
   end
 
@@ -831,7 +966,8 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
           :ok ->
             log.(
               "#{tag(opts)} preflight ok: #{Keyword.fetch!(opts, :source_ip)} is authenticated, " <>
-                "`#{HttpGardenCorpus.host()}` reaches the echo on port #{@forward_echo_host_port}"
+                "`#{HttpGardenCorpus.host()}` reaches the echo at " <>
+                "#{forward_echo_ip()}:#{@forward_echo_port}"
             )
 
             :ok
@@ -874,8 +1010,10 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
 
       String.starts_with?(status_line, "HTTP/") ->
         {:error,
-         "#{status_line}: the proxy could not reach `#{HttpGardenCorpus.host()}:#{@forward_echo_host_port}` " <>
-           "— check `127.0.0.1 #{HttpGardenCorpus.host()}` in /etc/hosts and " <>
+         "#{status_line}: the proxy could not reach `#{HttpGardenCorpus.host()}:#{@forward_echo_port}` " <>
+           "— check `#{forward_echo_ip()} #{HttpGardenCorpus.host()}` in the PROXY's /etc/hosts " <>
+           "(a containerised proxy copies the host's file at creation — recreate it after " <>
+           "an edit) and " <>
            "`#{HttpGardenCorpus.host()}` in the SSRF allowlist " <>
            "(config ssrf_connect_allowlist / SSRF_CONNECT_ALLOWLIST, then restart the proxy)"}
 
@@ -958,23 +1096,53 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
       services ->
         log.("#{tag(opts)} starting #{Enum.join(services, ", ")}")
 
-        case compose(garden_dir, ["up", "-d"] ++ services) do
-          {_out, 0} ->
-            # The transducers fork an echo and exec their proxy; give both
-            # a moment before the first payload.
-            Process.sleep(1_500)
-
-            try do
-              fun.()
-            after
-              log.("#{tag(opts)} stopping #{Enum.join(services, ", ")}")
-              compose(garden_dir, ["stop"] ++ services)
-              compose(garden_dir, ["rm", "-f"] ++ services)
-            end
-
-          {out, _status} ->
-            {:error, "docker compose up failed for #{Enum.join(services, ", ")}: #{brief(out)}"}
+        with :ok <- check_reference_images(services) do
+          start_compose(opts, garden_dir, services, log, fun)
         end
+    end
+  end
+
+  # `--project-directory` names a HOST path (see `compose/2`), and the docker
+  # CLI — which runs in THIS filesystem, not the daemon's — also resolves any
+  # `build:` context against it. So a service whose image is missing does not
+  # merely rebuild slowly: the CLI reports "no such file or directory" for a
+  # path that plainly exists on the host, which is about as misleading as an
+  # error gets. Refuse first, and name the step that builds them. `--no-build`
+  # on the `up` then keeps a stale-image rebuild from taking the same route.
+  defp check_reference_images(services) do
+    missing =
+      Enum.reject(services, fn ref ->
+        match?({_out, 0}, docker(["image", "inspect", "#{@compose_project}-#{ref}"]))
+      end)
+
+    if missing == [] do
+      :ok
+    else
+      {:error,
+       "reference transducer image(s) missing: " <>
+         Enum.map_join(missing, ", ", &"#{@compose_project}-#{&1}") <>
+         " — run `./conformance/http_garden_prepare.sh` (it builds each reference from " <>
+         "source and takes tens of minutes), or drop the reference from CONFORMANCE_GARDEN_REFS"}
+    end
+  end
+
+  defp start_compose(opts, garden_dir, services, log, fun) do
+    case compose(garden_dir, ["up", "-d", "--no-build"] ++ services) do
+      {_out, 0} ->
+        # The transducers fork an echo and exec their proxy; give both
+        # a moment before the first payload.
+        Process.sleep(1_500)
+
+        try do
+          fun.()
+        after
+          log.("#{tag(opts)} stopping #{Enum.join(services, ", ")}")
+          compose(garden_dir, ["stop"] ++ services)
+          compose(garden_dir, ["rm", "-f"] ++ services)
+        end
+
+      {out, _status} ->
+        {:error, "docker compose up failed for #{Enum.join(services, ", ")}: #{brief(out)}"}
     end
   end
 
@@ -985,9 +1153,25 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
     end
   end
 
+  # The two paths here are read by DIFFERENT machines and must not be the
+  # same string when the suite runs inside a container.
+  #
+  #   `-f`                  read by the docker CLI, in THIS filesystem
+  #   `--project-directory` the base every relative bind in that file is
+  #                         resolved against, and those resolved paths are
+  #                         sent to the daemon — so they must name the HOST
+  #
+  # Passing the container path for both is what invalidated the 2026-08-25
+  # scheduled run (CONFORMANCE_FINDINGS.md F29): every reference transducer
+  # forks its echo from the compose bind `./tools:/tools`, the daemon
+  # resolved that against a host `/app/...` that does not exist, docker
+  # created it empty and mounted it, `/tools/echo_server.py` was gone, and
+  # all three references proxied to a dead backend for the whole run while
+  # answering 502/503 to every payload.
   defp compose(garden_dir, args) do
     docker(
-      ["compose", "--project-name", @compose_project, "--project-directory", garden_dir] ++
+      ["compose", "--project-name", @compose_project] ++
+        ["--project-directory", Conformance.docker_mount_path(garden_dir)] ++
         ["-f", Path.join(garden_dir, "docker-compose.yml")] ++ args
     )
   end
@@ -1155,15 +1339,15 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   # listens (measured 2026-08-22: the proxy's first dial in that window is
   # reset and comes back as a 502), so "the port accepts" proves nothing.
   # A canary answered with a 200 does.
-  defp await_echo(port, timeout_ms) do
+  defp await_echo(host, port, timeout_ms) do
     deadline = System.monotonic_time(:millisecond) + timeout_ms
     [canary] = HttpGardenCorpus.canary()
-    do_await_echo(port, canary, deadline)
+    do_await_echo(host, port, canary, deadline)
   end
 
-  defp do_await_echo(port, canary, deadline) do
+  defp do_await_echo(host, port, canary, deadline) do
     answered? =
-      case :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false], 500) do
+      case :gen_tcp.connect(to_charlist(host), port, [:binary, active: false], 500) do
         {:ok, socket} ->
           response =
             case :gen_tcp.send(socket, canary) do
@@ -1187,7 +1371,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
 
       true ->
         Process.sleep(200)
-        do_await_echo(port, canary, deadline)
+        do_await_echo(host, port, canary, deadline)
     end
   end
 

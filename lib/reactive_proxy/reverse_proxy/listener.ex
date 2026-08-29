@@ -355,18 +355,25 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
   defp continue_handshake(hello_socket, entry, sni, token, started_us) do
     case site_cert_options(entry) do
       {:ok, cert_opts} ->
-        # NOTE: do NOT pin `signature_algs` here. This listener also negotiates
-        # TLS 1.3, and `:ssl.signature_algs(:default, :"tlsv1.2")` carries none
-        # of the TLS 1.3 schemes — pinning it made every ECDSA/Ed25519 site
-        # certificate fail the handshake with `insufficient_security` while
-        # doing nothing for the `RSA+SHA1` testssl finding it was added for
-        # (measured live 2026-08-24, CONFORMANCE_FINDINGS.md candidate #13).
         continue_opts =
           cert_opts ++
             [
               alpn_preferred_protocols: ["h2", "http/1.1"],
               # OTP defaults minus static ECDH — see TLSConfig.server_cipher_suites/0.
-              ciphers: TLSConfig.server_cipher_suites()
+              ciphers: TLSConfig.server_cipher_suites(),
+              # OTP's TLS 1.3 defaults minus the SHA-1 legacy schemes, so a
+              # TLS 1.2 client offering nothing better is refused rather than
+              # answered with an `RSA+SHA1` ServerKeyExchange (F34). Pinning
+              # the TLS *1.2* default list here instead is the trap: it has no
+              # TLS 1.3 scheme, so ECDSA/Ed25519 site certificates then fail.
+              signature_algs: TLSConfig.server_signature_algs()
+              # NOTE: no `signature_algs_cert` here. OTP consults that list
+              # when it picks the HANDSHAKE signature too, so setting it to
+              # the full list puts `RSA+SHA224` and `RSA+SHA1` back on the
+              # table (measured live 2026-08-27, F34). This door never
+              # requests a client certificate, so it has nothing to keep the
+              # list permissive for — and a SHA-1-signed SITE certificate is
+              # still served either way (also measured).
             ]
 
         case :ssl.handshake_continue(hello_socket, continue_opts, @handshake_timeout_ms) do

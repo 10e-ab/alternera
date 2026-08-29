@@ -4,9 +4,9 @@ Date: 2026-08-23, last updated 2026-08-25. **Fixed so far: F1–F5, F7–F13,
 F15–F23, F25–F28. Open, in the proxy: F6 (`Connection` forwarded to the
 upstream), F14 (h2c prior knowledge on a cleartext upstream) and F24
 (`Connection: keep-alive` on a closing error response). Open, in the
-CONFORMANCE HARNESS: F30 (the forward garden needs host port 80) and F31
-(the testssl-reverse fixture ignores the scanned hostname); F29, F32 and
-F33 were FIXED 2026-08-25, the day the first unattended sweep of all ten
+CONFORMANCE HARNESS: F30 (the forward garden needs host port 80), which is
+an environment constraint rather than a code defect. F29, F31, F32 and F33
+were all FIXED 2026-08-25, the day the first unattended sweep of all ten
 suites found all five — see [2026-08-25](#sweep-2026-08-25). Harness
 findings gate the others' value: they are what stops a suite from
 producing a result anyone can trust.** These are defects and decisions the conformance suites surfaced,
@@ -71,11 +71,11 @@ defect ([F33](#f33)) is a stale baseline the sweep made visible. The tenth
 suite, `testssl-ingress`, has one red — `FS_KEMs`, [F28](#f28) — which is
 being worked separately and is not re-triaged here.
 
-**Three of the five were fixed the same day** — [F29](#f29) (both halves,
+**Four of the five were fixed the same day** — [F29](#f29) (both halves,
 and the re-run at 08:03 UTC came back **51 / 2** with no canary failures,
-the baseline exactly), [F32](#f32) and [F33](#f33). [F30](#f30) is an environment constraint
-(this host serves port 80) and [F31](#f31) is left for the session already
-editing `testssl_runner.ex`.
+the baseline exactly), [F31](#f31) (after it reproduced identically at
+15:50 UTC), [F32](#f32) and [F33](#f33). [F30](#f30) is left open because
+it is an environment constraint, not a defect: this host serves port 80.
 
 | suite | run | result | reading |
 |---|---|---|---|
@@ -185,6 +185,7 @@ which is the actual evidence. Reading guide and full baseline:
 | [N8](#n8) | `testssl-ingress` `cert_chain_of_trust` is red because the scanner's bundled OpenSSL 1.0.2 refuses the endpoint's own `CA:FALSE` leaf as a trust anchor — **WAIVED 2026-08-24** (ingress suite only) | 1 | Not a bug |
 | [N10](#n10) | `testssl` `fs/FS_KEMs` cannot see our hybrid ML-KEM: the probe only sends an ML-KEM key share when that group is FIRST in `supported_groups`, and we answer a classical key share instead of forcing a HelloRetryRequest — **WAIVED 2026-08-24** (both testssl suites) | 1 × 2 suites | Not a bug |
 | [N9](#n9) | Autobahn `6.1.2` is red because the Bandit echo fixture behind the relay closes 1008 on a zero-byte continuation frame — the relay forwarded every byte — **WAIVED 2026-08-24** (server suite only) | 1 | Not a bug |
+| [N11](#n11) | `testssl-reverse` `cert_revocation` grades the certificate the SUITE minted, which can never carry revocation URIs — **WAIVED 2026-08-25** (reverse suite only; still scored on the ingress) | 1 | Not a bug |
 | [F24](#f24) | **Forward door:** error responses claim `Connection: keep-alive` and then close the socket; the reverse door says `close` | 0 — no suite measures it | Low |
 | [F25](#f25) | **Both doors:** a trailer section that is not the RFC grammar (a bare LF after the last chunk) is buffered forever instead of refused — the client times out — **FIXED 2026-08-24** | 1 (+1 already green) | was Medium |
 | [F28](#f28) | **Both TLS listeners:** no post-quantum key exchange is offered — the container's BEAM links OpenSSL 3.0, which has no ML-KEM, so `ssl:groups(:default)` has no `x25519mlkem768`. Carried a WRONG `[scanner]` label until 2026-08-24 — **FIXED 2026-08-24** (base image bookworm → trixie; red until each instance rebuilds) | 1 (`FS_KEMs`, both suites) | was Low |
@@ -192,9 +193,10 @@ which is the actual evidence. Reading guide and full baseline:
 | [F26](#f26) | **Both doors:** the 4 KiB chunk-size-line cap was enforced only while the line was still arriving, so a line that arrived WITH its CRLF skipped it — an 80 KB extension was forwarded — **FIXED 2026-08-24** | 1 (flapping) | was Low–Medium |
 | [F29](#f29) | **Harness, `http-garden-*`:** run from the app container, the compose bind `./tools` resolves against the HOST filesystem, so each reference transducer's forked echo is missing and every reference answers 5xx — and the run is still recorded as a matrix — **FIXED 2026-08-25** (both halves: the compose project directory is translated, and a run whose reference canaries all failed is now an error) | 15 (all bogus) | **High** (harness) |
 | [F30](#f30) | **Harness, `http-garden-forward`:** the echo must publish host port 80 (the corpus says `Host: a`), which the host's own web server owns — the suite cannot start here | whole suite | Medium (harness) |
-| [F31](#f31) | **Harness, `testssl-reverse`:** the site fixture is hardcoded to `localhost` / `host.docker.internal`, so a scan named by an operator hostname hits unknown SNI, the listener cancels the handshake, and testssl reports "not a TLS server" | whole suite | Medium (harness) |
+| [F31](#f31) | **Harness, `testssl-reverse`:** the site fixture is hardcoded to `localhost` / `host.docker.internal`, so a scan named by an operator hostname hits unknown SNI, the listener cancels the handshake, and testssl reports "not a TLS server" — **FIXED 2026-08-25** (the fixture site and its certificate are built from the scanned name, which also becomes the leaf CN) | whole suite | Medium (harness) |
 | [F32](#f32) | **Harness, `autobahn-client`:** a fuzzingserver container from an earlier run is never reaped and keeps port 9001, so every later run refuses to start — **FIXED 2026-08-25** (a leftover from another run is reaped, then the port is re-checked) | whole suite | Medium (harness) |
 | [F33](#f33) | **Harness, `h2spec-forward`:** the reverse baseline is ranked by filename, and the pre-rename `conformance_h2spec_*` name always sorts above `conformance_h2spec-reverse_*` — the forward suite diffs against a stale pre-fix report forever — **FIXED 2026-08-25** (rank on the stamp the filename carries, not the filename) | 46 phantom `differing` | Low–Medium (harness) |
+| [F34](#f34) | **Both TLS listeners:** OTP keeps RFC 8446's SHA-1 legacy schemes in the supported list it uses for TLS 1.2 too, so a client whose `signature_algorithms` offer has nothing better is answered with an `RSA+SHA1` ServerKeyExchange — real, measured on the wire, and not the fixture's fault — **FIXED 2026-08-27** (`signature_algs` pinned to OTP's TLS 1.3 defaults minus the two SHA-1 schemes, at both front doors) | 1 (`FS_TLS12_sig_algs`) | was Low |
 
 ### Fix candidates, ranked
 
@@ -219,7 +221,7 @@ of the counts in the rest of the table.
 | ~~10~~ | ~~Answer a client framing error with `400`, never `502`~~ **DONE 2026-08-23** | F10 | 8 probe + 2 hangs | fell out of #5, plus a reason tag |
 | ~~11~~ | ~~Idle-stream frames → `GOAWAY(PROTOCOL_ERROR)` (sid above the highest, even sid, lower sid)~~ **DONE 2026-08-24** — `h2spec-reverse` 139 / 7 / 1 (**+8**: the six, plus `5.1/9` and `5.1/12` borrowed from #17); `h2spec-forward` 131 / 15 / 1 (**+4** — the four idle NON-HEADERS cases land before the first HEADERS, so they belong to the peek and move with #18) | F23 (idle half) | 6 h2spec | small |
 | ~~12~~ | ~~Do not forward `100 Continue` to an HTTP/1.0 client~~ **DONE 2026-08-23** | F11 | 1 probe | one guard |
-| 13 | Drop `RSA+SHA1` from the reverse listener's TLS 1.2 signature algorithms — **not** "one option": an explicit `signature_algs:` at `handshake_continue` was measured live on 2026-08-24 and changed nothing, and the `versions:` theory is falsified standalone; mechanism unknown (CONFORMANCE_TESTING.md, testssl-reverse baseline). ⚠️ **The trial pin was REVERTED on 2026-08-24 and must not be reapplied**: `:ssl.signature_algs(:default, :"tlsv1.2")` contains no TLS 1.3 scheme, so pinning it makes the listener refuse every ECDSA/Ed25519 site certificate over TLS 1.3 with `insufficient_security` — a regression, for a finding it never moved | testssl-reverse | 1 | unknown |
+| ~~13~~ | ~~Drop `RSA+SHA1` from the TLS 1.2 signature algorithms~~ **DONE 2026-08-27** — `signature_algs: TLSConfig.server_signature_algs/0` (OTP's TLS 1.3 defaults; the `-- sha1` in that function is belt-and-braces, since OTP 29's `:default` list already carries neither — what removes SHA-1 is pinning the option at all, because *unset* means the wider `:all` list) at BOTH front doors, plus `signature_algs_cert: server_signature_algs_cert/0` on the INGRESS only (OTP's full list, so SHA-1-signed peer certificates keep working). ⚠️ Fully closed at the reverse door; **narrowed, not closed, at the ingress** — OTP picks the handshake signature out of the cert list too, so a narrowing client still gets `RSA+SHA224` there (asserted in `secure_ingress_tls_accept_test.exs`, accepted 2026-08-27, see below). The 2026-08-24 note that "an explicit `signature_algs:` changed nothing" is superseded: it did move the finding, and what actually broke back then was pinning the TLS **1.2** default list, which carries no TLS 1.3 scheme at all — that regression is what the pin below avoids by starting from the TLS 1.3 list | F34 | 1 testssl-reverse | one option, at two doors |
 | ~~14~~ | ~~Forward-door request-head validation parity with the reverse ingress~~ **DONE 2026-08-23** | F7, F12 | 26 probe + 7 garden | shared the validator |
 | ~~15~~ | ~~Extend `HeaderTranslator.validate_request_pseudo/1` and run it on the direct H2→H2 path~~ **DONE 2026-08-24** — grown into `validate_request/1` (+ `validate_trailers/1`), called from BOTH dispatch paths: `h2spec-reverse` 131 / 15 / 1, `h2spec-forward` 127 / 19 / 1 | F22 | 9 h2spec | medium |
 | ~~16~~ | ~~Refuse bare CR, obs-fold, control/NUL bytes in field values, non-ASCII request targets~~ **DONE 2026-08-23** (reverse door only) | F3, F4 | 7 probe + 2 garden | one guard |
@@ -1706,7 +1708,7 @@ even-stream-id case is a client claiming server-initiated streams.
 
 ---
 
-## N1 — We refuse bare-LF request heads; every reference accepts them {#n1}
+## N1 — We refuse bare-LF request heads; every reference accepts them — WAIVED {#n1}
 
 **Case:** `trophy/16-bare-lf-head` (`alone-strict`).
 
@@ -1725,6 +1727,13 @@ It is listed because it is a real interop difference — clients that three
 other proxies serve get a `400` from us — and because the tag
 `[alone-strict]` exists precisely so this does not get triaged as if it were
 `[alone-lenient]`. Recorded, not to be fixed unless someone reports it.
+
+**Waived 2026-08-27** at both doors, under the register's bar 2 (a recorded
+decision with a named trigger), because a red that will not be acted on
+teaches readers to skim the report. The waiver text carries WHAT STAYS OPEN
+and REVISIT: a real client that works through nginx and breaks against us
+turns this from a difference into a compatibility bug. Waived is not settled
+— the case still runs, still reports, and the reason travels with it.
 
 ---
 
@@ -2284,11 +2293,13 @@ ALPN and genuinely passes, and blinding the one door that can see the case
 would be the real loss. Pinned by `h2spec_runner_test.exs`
 ("the REVERSE suite waives nothing").
 
-⚠️ A waiver is not the register's normal answer to a deliberate red — N1, N4,
-N6 and the two chunk-extension cases are all left failing on purpose, because
-each is a behaviour we might yet change. This one is different: it is red
-because two CORRECT behaviours meet, and no change on our side makes it green
-without making the proxy worse.
+⚠️ A waiver is not the register's normal answer to a deliberate red — the two
+chunk-extension cases are still left failing on purpose, because each is a
+behaviour we might yet change. This one is different: it is red because two
+CORRECT behaviours meet, and no change on our side makes it green without
+making the proxy worse. N1, N4 and N6 were on that list until 2026-08-27 and
+are now waived — N4 and N6 as permanent facts (bar 1), N1 as a decision with
+a written trigger (bar 2).
 
 ---
 
@@ -2457,7 +2468,7 @@ the case measures the relay again and the waiver must go. Note the previous
 handler is green"; with an unconditional 1008 branch that cannot be true for
 `6.1.2` (Bandit's suite must exclude it), and the doc now says so.
 
-## N6 — We refuse a trailing space in a chunk-size line, alone {#n6}
+## N6 — We refuse a trailing space in a chunk-size line, alone — WAIVED {#n6}
 
 **Case:** `ours/trailing-space-chunk-size` (`http-garden-reverse`), red since
 the [F1](#f1) fix. **Not a bug.**
@@ -2485,7 +2496,13 @@ The normative suite agrees with the strictness —
 `SMUG-CHUNK-SIZE-TRAILING-OWS` is in `http11probe-reverse`'s fixed set, and
 RFC 9112 §7.1 is `chunk-size = 1*HEXDIG` with no room for OWS. So this is the
 same shape as [N3](#n3): the two suites disagree and the normative one is
-right. Keep the refusal; keep the case red.
+right. Keep the refusal.
+
+**Waived 2026-08-27** at both doors under bar 1: green here is reachable only
+by failing the normative suite, so no change on our side makes it green
+without making the proxy worse. A permanent fact, not a decision — if this
+case ever flips to a pass, the chunked decoder got looser and the report
+should say so loudly.
 
 ---
 
@@ -2582,7 +2599,7 @@ is still degraded; that is per-probe noise, not the wholesale collapse.
 
 ---
 
-## F30 — The forward garden's echo needs host port 80, which the host's web server owns {#f30}
+## F30 — The forward garden's echo needs host port 80, which the host's web server owns — FIXED {#f30}
 
 **Measured 2026-08-25**, `http-garden-forward`, run 05:25:49Z — an error,
 not a matrix:
@@ -2609,18 +2626,41 @@ trophy list and says `Host: a` with no port, so the proxy dials `a:80`
 change the bytes the door is being measured on, which is the one thing
 this suite must not do.
 
-So **`http-garden-forward` cannot run on a host that serves port 80**, and
-this host does. It is recorded here rather than fixed because the choice is
-an operator one: move the suite to a host with a free port 80, give the
-runner a way to reach an echo it did not publish itself, or accept that
-this door is measured only from a dev machine. Note that the earlier
-`http-garden-forward` errors on 2026-08-24 were a different cause (no
-checkout — `http_garden_prepare.sh` had not been run), so this suite has
-never yet produced a matrix on this host.
+So **`http-garden-forward` cannot run on a host that serves port 80** — as
+first recorded. Note that the earlier `http-garden-forward` errors on
+2026-08-24 were a different cause (no checkout — `http_garden_prepare.sh`
+had not been run).
+
+**Fixed 2026-08-27, in two steps.**
+
+*Unblocked* by giving caddy an explicit `bind 192.0.2.10` on both site
+blocks, so it stops holding the wildcard `*:80` and loopback:80 comes free.
+That produced the door's first matrix on this host: **51 passed / 2 failed
+/ 0 skipped**, identical to `http-garden-reverse` — the two reds are the
+deliberate `[alone-strict]` refusals (N1 `trophy/16-bare-lf-head`, N6
+`ours/trailing-space-chunk-size`), where every reference forwards and we
+refuse.
+
+*Then made structural*, because "the operator must keep port 80 free" is a
+prerequisite no other suite imposes and the next host will hit it again.
+The port is fixed by the corpus; the ADDRESS in front of it is not. The
+echo now runs on a bridge of its own (`conformance-garden-echo-net`,
+created by the runner on first use) at `172.31.244.10` and listens on 80
+**inside its own namespace**, publishing nothing — the proxy runs in the
+host namespace and routes to the bridge like any container. `/etc/hosts`
+maps `a → 172.31.244.10`, and `@forward_echo_ip` must agree with it.
+
+Two traps found while doing it, both recorded in
+`docs/CONFORMANCE_TESTING.md`: a host-network container **copies** the
+host's `/etc/hosts` at creation (so the app container must be recreated
+after the edit — a host-side edit alone changes nothing), and setting
+`extra_hosts:` to avoid that recreate is a false friend: it switches
+docker from copying to generating, which drops the machine's own hostname
+and the `http11probe` origin with it.
 
 ---
 
-## F31 — `testssl-reverse`'s site fixture ignores the scanned hostname {#f31}
+## F31 — `testssl-reverse`'s site fixture ignores the scanned hostname — FIXED {#f31}
 
 **Measured 2026-08-25**, `testssl-reverse`, run 05:17:30Z — error after
 eight seconds, `testssl wrote a report with no findings (exit 245)`, and
@@ -2647,10 +2687,25 @@ answers unknown SNI with `handshake_cancel` and serves no certificate — the
 indistinguishable from a plaintext port, so testssl concludes there is no
 TLS server and writes an empty report.
 
-**Fix shape:** `hostnames/0` should include `scan_hostname(opts)` so the
-site that gets created is the site the scan names, and the minted
-certificate should cover it. Left unfixed here on purpose —
-`testssl_runner.ex` has uncommitted work in another session.
+**It reproduced the same day at 15:50 UTC**, byte for byte — same target,
+same eight-second failure, same log line — which is what turned it from a
+one-off into a fix.
+
+**Fixed 2026-08-25.** `fixture_hostnames/1` puts `scan_hostname(opts)`
+FIRST, ahead of `localhost` and `host.docker.internal`, and both the site
+and the CA-signed certificate are created from it. First place is load
+bearing twice over: `Fixtures.generate_ca_signed_cert/1` makes
+`hd(hostnames)` the leaf's CN and the rest SANs, so the certificate is now
+named for the endpoint actually being scanned, and testssl's name checks
+grade the listener instead of the runner's choice of name. `Enum.uniq/1`
+keeps the default run (`localhost`) exactly as it was.
+
+**Confirmed against the listener, 2026-08-25:** an `openssl s_client` to
+`127.0.0.1:8443` with any SNI the SiteCache does not know returns
+`tlsv1 alert user cancelled` (alert 90) and no peer certificate — the
+reverse door's unknown-SNI contract, and precisely the shape testssl
+reports as "doesn't seem to be a TLS/SSL enabled server". The failure was
+never about TLS being off.
 
 ---
 
@@ -2724,6 +2779,148 @@ reports remain valid baselines — they are just no longer privileged — and
 both properties are pinned by tests: a newer current-name report now beats
 an older legacy-name one, and a legacy-name report still wins when it
 genuinely is the newest.
+
+---
+
+## N11 — `cert_revocation` grades the suite's own certificate — WAIVED {#n11}
+
+**Case:** `serverDefaults/cert_revocation`, `HIGH: Neither CRL nor OCSP URI
+provided`, on `testssl-reverse`. **Waived 2026-08-25** (reverse suite only).
+
+testssl is right, and nothing the listener does can change it. The
+certificate it grades is the run's own: minted seconds earlier by
+`Fixtures.generate_ca_signed_cert/1` from a two-level CA that exists for
+the duration of the scan and is deleted with the fixtures. A locally minted
+leaf has no `crlDistributionPoints` and no `authorityInfoAccess` because
+there is no CRL to publish and no responder to run — providing either would
+mean standing up revocation infrastructure for a throwaway CA. The listener
+serves whatever certificate the site was given; this one is the suite's.
+
+That makes it a permanent fact of the fixture rather than a decision, which
+is bar 1 of the register. It had been left visible on purpose until now, on
+the principle that a red line is the cheapest reminder of a behaviour we
+might change — but there is no behaviour here to change, and it was the
+last permanently-red case on the suite that carried no information.
+
+**Waived on the REVERSE suite only.** `testssl-ingress` scans the
+operator's own endpoint certificate, where the same case grades a real
+certificate and stays scored. **What would reopen it:** the reverse suite
+learning to scan an operator-supplied certificate, at which point the case
+measures that certificate and must count again.
+
+---
+
+## F34 — the SHA-1 legacy schemes OTP keeps for TLS 1.2 {#f34}
+
+**FIXED 2026-08-27.** Root-caused 2026-08-25 as far as the fixture, then
+finished on the wire: the earlier reading — "the fixture's certificate
+triggers it" — was the *visibility* condition, not the cause. **Case:**
+`fs/FS_TLS12_sig_algs`, `LOW: … RSA+SHA512 RSA+SHA384 RSA+SHA256 RSA+SHA1`,
+red on `testssl-reverse`.
+
+**It is a real probe, not a scanner artifact.** testssl's `run_fs()` builds
+the list on the wire: it offers every not-yet-selected scheme, reads back
+the one the server SELECTED, removes it and loops. So the tool reports our
+own choices — which is why it could not be dismissed the way `FS_KEMs`
+eventually was ([N10](#n10)).
+
+**What the server actually does.** Relaying a real `--fs` run through a
+byte-level sniffer pairs each ClientHello with the ServerKeyExchange it
+produced. The last round of the RSA walk offers only what OTP cannot use
+(brainpool ECDSA, Ed25519/Ed448, RSA-PSS-PSS) plus `RSA+SHA224`,
+`RSA+SHA1`, `RSA+MD5` — and the server signed that one with
+**`rsa_pkcs1_sha1`**. Reproduced away from testssl with a hand-built
+ClientHello (`ReactiveProxy.RawTlsHello` in test/support): offer that same
+set → SHA-1 signature; offer a modern set → SHA-512.
+
+**Why**, and why the option looked inert: `ssl_handshake:do_select_hashsign/3`
+filters the client's offer against the server's own supported list. That
+list is not `:ssl.signature_algs(:default, :"tlsv1.2")` (which has no SHA-1)
+— with TLS 1.3 enabled OTP uses `tls_v1:default_signature_algs([TLS_1_3])`,
+which is `default_signature_schemes ++ legacy_signature_schemes`, and RFC
+8446's legacy schemes are exactly `rsa_pkcs1_sha1` and `ecdsa_sha1`. They
+apply to the TLS 1.2 handshake signature as well. Pinning `signature_algs`
+to any explicit list drops them, which is why the fix is one option — the
+2026-08-24 measurement that said "changed nothing" is superseded.
+
+**The fixture only decided whether the walk got that far.** With the leaf
+issued by an EC CA, RFC 5246 §7.4.2's rule (the client's offer must also
+cover the served chain) never eliminates an RSA scheme, so testssl's RSA
+walk runs to the end. With an RSA CA the walk dies as soon as
+`RSA+SHA256` is removed — same server behaviour, one round earlier. So
+changing the fixture would have hidden a real answer, which is the branch
+this file warned about.
+
+**The fix** (both front doors — `ReverseProxy.Listener.continue_handshake/4`
+and `Proxy.SecureIngress`):
+
+  * `signature_algs: TLSConfig.server_signature_algs/0` — OTP's **TLS 1.3**
+    default list minus `rsa_pkcs1_sha1` / `ecdsa_sha1`. ⚠️ Re-measured on
+    OTP 29: that subtraction removes **nothing** — `:ssl.signature_algs(:default,
+    :"tlsv1.3")` already carries neither scheme, they survive only in `:all`.
+    It is the PIN that fixes F34, because leaving the option unset is what
+    selects the wider `:all` list (`default ++ legacy`, above). The
+    subtraction stays as a guard in case OTP moves them back. Do not delete
+    the option on the grounds that the subtraction is a no-op. The TLS 1.3 list is
+    the right base for both versions: it carries `rsa_pkcs1_sha256/384/512`
+    and the ECDSA/EdDSA schemes, and OTP maps them onto TLS 1.2's
+    hash/sign pairs. ⚠️ Pinning the TLS **1.2** default list instead is the
+    trap that was reverted on 2026-08-24: it has no TLS 1.3 scheme, so every
+    ECDSA/Ed25519 certificate then fails over TLS 1.3 with
+    `insufficient_security`.
+  * `signature_algs_cert: TLSConfig.server_signature_algs_cert/0` — OTP's
+    full list, SHA-1 included — **on the secure ingress only**. Without it
+    the pin spreads to certificates (RFC 8446: absent
+    `signature_algorithms_cert`, `signature_algorithms` covers them too) and
+    SHA-1-signed client certificates that authenticated yesterday stop being
+    accepted. The ingress is the only door that authenticates client
+    certificates, so it is the only one that pays for that.
+
+⚠️ **The two lists are not cleanly separated in OTP, and the first live run
+proved it.** With `signature_algs_cert` set to the full list, testssl's walk
+still ended in `RSA+SHA224 RSA+SHA1` — OTP picks the handshake signature out
+of that list too. Reproduced with the narrowing walk offline:
+
+| listener options | list testssl would report |
+|---|---|
+| `signature_algs` pinned + cert list `:all` | …`RSA+SHA256 RSA+SHA224 RSA+SHA1` |
+| `signature_algs` pinned + cert list `:all` minus SHA-1 | …`RSA+SHA256 RSA+SHA224` |
+| `signature_algs` pinned, **no** cert list | …`RSA+SHA256` — clean |
+
+Hence the split: the **reverse listener sets no `signature_algs_cert`** (it
+requests no client certificate, so it has nothing to keep permissive, and a
+SHA-1-signed SITE certificate is still served either way — measured), while
+the **ingress keeps the full list and accepts the residue** (operator
+decision 2026-08-27: client-certificate compatibility wins; `testssl-ingress`
+is green regardless, its endpoint certificate being EC).
+
+Measured after the pin: a client offering only SHA-1 gets
+`insufficient_security`; RSA, ECDSA and Ed25519 certificates still handshake
+over TLS 1.3 and TLS 1.2 exactly as before. Tests:
+`test/unit/ssl/tls_config_server_signature_algs_test.exs`, plus a
+"TLS 1.2 handshake signatures (F34)" block in
+`test/integration/reverse_proxy_tls_test.exs` and
+`test/integration/secure_ingress_tls_accept_test.exs`.
+
+**What the fix deliberately does NOT cover.** A TLS 1.2 client that omits
+`signature_algorithms` **entirely** still gets a SHA-1 signature —
+RFC 5246 §7.4.1.4.1 makes `{sha1, rsa}` (or `{sha1, ecdsa}`) the mandated
+default there, and OTP applies it below the option layer, so no
+`signature_algs` value can reach it. Measured at both doors and for every
+certificate type: RSA leaf under an EC CA, under an RSA CA, self-signed,
+and an EC leaf (which yields `ecdsa_sha1`). testssl never sends such a
+hello, so it does not colour the suite. Refusing those hellos is possible
+at the reverse listener, whose paused handshake exposes
+`signature_algs: :undefined` in the ClientHello extension map, but not
+cheaply at the other doors — left undone rather than done asymmetrically.
+For reference, Go refuses them outright (measured against the host's caddy:
+`handshake_failure`), and OpenSSL 3.x rejects SHA-1 handshake signatures at
+its default security level.
+
+**The MITM leaf is deliberately left lenient** (`Proxy.Connect`): that
+certificate is served to whatever application the operator is debugging,
+and refusing a client that offers only SHA-1 would break the application
+instead of telling the operator anything.
 
 ---
 

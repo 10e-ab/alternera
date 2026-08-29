@@ -11,7 +11,7 @@ defmodule ReactiveProxy.Conformance.WaiversTest do
 
   describe "for_suite/1" do
     test "a suite with no waivers gets an empty map" do
-      for suite <- ["autobahn-client", "http11probe-reverse", "http-garden-forward"] do
+      for suite <- ["autobahn-client", "http11probe-reverse"] do
         assert Waivers.for_suite(suite) == %{}, "#{suite} must not waive anything"
       end
     end
@@ -44,6 +44,29 @@ defmodule ReactiveProxy.Conformance.WaiversTest do
       assert Waivers.for_suite("http11probe-reverse") == %{}
     end
 
+    test "the two garden reds are waived at BOTH doors, with the same reason" do
+      # Both doors run the same corpus through the same shared H1 grammar, so
+      # the refusal is the same code and the totals are meant to be compared
+      # with each other. Waiving one door only would report one decision two
+      # different ways — the mistake the h2spec pair exists to avoid.
+      for case_id <- ["ours/trailing-space-chunk-size", "trophy/16-bare-lf-head"] do
+        reverse = Waivers.reason("http-garden-reverse", case_id)
+        forward = Waivers.reason("http-garden-forward", case_id)
+
+        assert is_binary(reverse), "http-garden-reverse must waive #{case_id}"
+        assert reverse == forward, "#{case_id} must read identically at both doors"
+      end
+    end
+
+    test "the bare-LF waiver says what would reopen it" do
+      # N1 is a DECISION, not a permanent fact: it is waived under bar 2, and
+      # bar 2 is only met while the trigger for revisiting is written down.
+      reason = Waivers.reason("http-garden-reverse", "trophy/16-bare-lf-head")
+
+      assert reason =~ "REVISIT"
+      assert reason =~ "WHAT STAYS OPEN"
+    end
+
     test "Autobahn 6.1.2 is waived on the SERVER suite ONLY" do
       # The 1008 comes from the Bandit echo fixture behind the relay. The
       # client suite talks to Autobahn's own server — no Bandit in that path,
@@ -65,6 +88,15 @@ defmodule ReactiveProxy.Conformance.WaiversTest do
                Waivers.for_suite("testssl-reverse"),
                "serverDefaults/cert_chain_of_trust"
              )
+    end
+
+    test "cert_revocation is waived on the testssl REVERSE suite ONLY" do
+      # N11: the reverse suite grades a certificate it minted itself, which can
+      # never carry revocation URIs. The ingress grades the operator's own
+      # endpoint certificate, where the same case still measures something.
+      assert Map.has_key?(Waivers.for_suite("testssl-reverse"), "serverDefaults/cert_revocation")
+
+      refute Map.has_key?(Waivers.for_suite("testssl-ingress"), "serverDefaults/cert_revocation")
     end
 
     test "waived ids carry the category prefix the probe report uses" do
