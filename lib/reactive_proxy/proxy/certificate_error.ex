@@ -313,6 +313,11 @@ defmodule ReactiveProxy.Proxy.CertificateError do
       allow_nil? false
     end
 
+    attribute :instance_id, :string do
+      description "Stable identity of the proxy instance that recorded this error (InstanceIdentity.id/0). Pure attribution — unlike the connection resources this is never used for sweep scoping. Needed because `inbound_connection_id` is nil on the paths that fail before a connection row exists (e.g. a client-certificate refusal at the TLS endpoint), so the instance is not otherwise derivable. Nil for rows written before this was stamped."
+      default &ReactiveProxy.InstanceIdentity.id/0
+    end
+
     create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at, public?: true
   end

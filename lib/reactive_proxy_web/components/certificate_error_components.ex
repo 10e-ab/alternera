@@ -179,6 +179,13 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
               monospace
               copy
             />
+
+            <.details_field
+              :if={Map.get(error, :instance_id)}
+              label="Instance"
+              value={error.instance_id}
+              monospace
+            />
           </.details_section>
 
           <%!-- Right Column: Certificate Information --%>
