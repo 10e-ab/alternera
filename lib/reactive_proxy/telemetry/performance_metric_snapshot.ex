@@ -118,7 +118,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
         :reverse_handshakes,
         :reverse_handshake_avg,
         :reverse_handshake_p95,
-        :tenant_quota_rejections
+        :tenant_quota_rejections,
+        :upstream_handshake_avg,
+        :upstream_handshake_p95,
+        :upstream_handshake_samples
       ]
     end
 
@@ -363,6 +366,25 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
     # `max_concurrent_connections` quota. The other two admission counters are
     # installation caps and stay on `SystemMetricSnapshot`.
     attribute :tenant_quota_rejections, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    # Outbound TLS negotiation with an upstream, TCP connect excluded. The
+    # inbound twin is `ssl_handshake_*`, which times the CONNECT interception
+    # handshake with the client. Plaintext upstreams contribute no sample —
+    # a zero would drag the average toward a handshake that never happened.
+    attribute :upstream_handshake_avg, :float,
+      default: 0.0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :upstream_handshake_p95, :float,
+      default: 0.0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :upstream_handshake_samples, :integer,
       default: 0,
       public?: true,
       constraints: [min: 0]

@@ -73,7 +73,11 @@ defmodule ReactiveProxy.Telemetry.SubscribedEventsTest do
     [:reactive_proxy, :reverse_proxy, :refused],
     # AMENDMENT 4: emitted since before this feature, newly consumed as a
     # tenant counter — a tenant hitting max_concurrent_connections was invisible.
-    [:reactive_proxy, :connection_admission, :tenant_quota_exceeded]
+    [:reactive_proxy, :connection_admission, :tenant_quota_exceeded],
+    # AMENDMENT 5: outbound TLS negotiation with upstreams. The duration was
+    # already measured at both dial sites and written to the connection row,
+    # but never emitted — so there was no aggregate for it anywhere.
+    [:reactive_proxy, :ssl, :upstream_handshake]
   ]
 
   @contract_events @group_a ++ @group_b ++ @group_c

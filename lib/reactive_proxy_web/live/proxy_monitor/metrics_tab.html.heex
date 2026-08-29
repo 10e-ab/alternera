@@ -251,7 +251,7 @@
             percentiles={[:p95]}
           />
           <.latency_card
-            title="TLS Handshake"
+            title="Client TLS Handshake"
             metrics={@perf_metrics}
             prefix={:ssl_handshake}
             percentiles={[:p95]}
@@ -259,6 +259,14 @@
           <%!-- Only installations serving reverse traffic have these, so the
                card appears when there is something to show rather than
                standing permanently at zero. --%>
+          <%!-- Only installations dialling TLS upstreams have these. --%>
+          <.latency_card
+            :if={(Map.get(@perf_metrics, :upstream_handshake_samples) || 0) > 0}
+            title="Upstream TLS Handshake"
+            metrics={@perf_metrics}
+            prefix={:upstream_handshake}
+            percentiles={[:p95]}
+          />
           <.latency_card
             :if={(Map.get(@perf_metrics, :reverse_handshakes) || 0) > 0}
             title="Reverse Proxy Handshake"

@@ -98,7 +98,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         "refused at the front door before forwarding.",
     "websocket_throughput" => "Relayed WebSocket traffic per second, both directions combined.",
     "ssl_handshake" =>
-      "Time for the proxy to complete an outbound TLS handshake with an upstream.",
+      "TLS negotiation time on both legs: inbound is the interception " <>
+        "handshake the proxy performs with the client inside a CONNECT " <>
+        "tunnel, upstream is the proxy dialling an origin. TCP connect time " <>
+        "is excluded from both, so they are directly comparable.",
     "recording_depth" =>
       "Rows captured but not yet written to the database, one line per " <>
         "recording buffer — the deepest each queue got in the bucket. Flat and " <>
@@ -805,7 +808,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         section_state(
           num(perf, :latency_samples) + num(perf, :checkout_samples) +
             num(perf, :h2_acquire_samples) + num(perf, :ssl_handshake_samples) +
-            num(perf, :reverse_handshakes) > 0,
+            num(perf, :reverse_handshakes) + num(perf, :upstream_handshake_samples) > 0,
           perf_count
         ),
       front_doors:
@@ -1346,7 +1349,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       %{
         t: bucket_time(snapshot),
         avg: num(snapshot, :ssl_handshake_avg),
-        p95: num(snapshot, :ssl_handshake_p95)
+        p95: num(snapshot, :ssl_handshake_p95),
+        upstream_avg: num(snapshot, :upstream_handshake_avg),
+        upstream_p95: num(snapshot, :upstream_handshake_p95)
       }
     end)
   end

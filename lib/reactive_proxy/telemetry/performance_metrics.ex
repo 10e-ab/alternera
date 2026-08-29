@@ -130,7 +130,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :reverse_proxy, :handshake],
     [:reactive_proxy, :reverse_proxy, :handshake_refused],
     [:reactive_proxy, :reverse_proxy, :refused],
-    [:reactive_proxy, :connection_admission, :tenant_quota_exceeded]
+    [:reactive_proxy, :connection_admission, :tenant_quota_exceeded],
+    [:reactive_proxy, :ssl, :upstream_handshake]
   ]
 
   @subscribed_events @group_a_events ++ @group_b_events ++ @group_c_events
@@ -519,6 +520,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         "checkout" => summarize_timing(merged.checkout),
         "h2_acquire" => summarize_timing(merged.h2_acquire),
         "ssl_handshake" => summarize_timing(merged.ssl_handshake),
+        "upstream_handshake" => summarize_timing(merged.upstream_handshake),
         "authentication" => summarize_timing(merged.overhead_auth),
         "routing_rules" => summarize_timing(merged.overhead_routing),
         "test_matching" => summarize_timing(merged.overhead_test_matching),
@@ -1080,7 +1082,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       reverse_handshakes: 0,
       reverse_handshake: [],
       # Connections refused because this tenant was at max_concurrent_connections.
-      tenant_quota_rejections: 0
+      tenant_quota_rejections: 0,
+      # Outbound TLS negotiation with upstreams (the inbound twin is
+      # `ssl_handshake`, which is the CONNECT interception handshake).
+      upstream_handshake: []
     }
   end
 
@@ -1176,8 +1181,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     if meta[:result] == :ok, do: {:tenant, &prepend(&1, :h2_acquire, d)}, else: :ignore
   end
 
+  # Inbound: the CONNECT interception handshake the proxy performs WITH THE
+  # CLIENT (connect.ex wraps `:ssl.handshake/3` on the client socket). The
+  # event name means "handshake with the client", not "as a client".
   defp classify([:reactive_proxy, :ssl, :client_handshake], %{duration: d}, _meta),
     do: {:tenant, &prepend(&1, :ssl_handshake, d)}
+
+  # Outbound: TLS negotiation with an upstream, TCP connect already subtracted.
+  defp classify([:reactive_proxy, :ssl, :upstream_handshake], %{duration_us: d}, _meta),
+    do: {:tenant, &prepend(&1, :upstream_handshake, d)}
 
   defp classify([:reactive_proxy, :hot_path, :authentication], %{duration: d}, _meta),
     do: {:tenant, &prepend(&1, :overhead_auth, d)}
@@ -1482,6 +1494,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     matching = calculate_stats(window.overhead_test_matching)
     ws_upgrade = calculate_stats(window.ws_upgrade)
     reverse = calculate_stats(window.reverse_handshake)
+    upstream = calculate_stats(window.upstream_handshake)
 
     %{
       snapshot_at: snapshot_at,
@@ -1543,7 +1556,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       reverse_handshakes: reverse.count,
       reverse_handshake_avg: reverse.avg,
       reverse_handshake_p95: reverse.p95,
-      tenant_quota_rejections: window.tenant_quota_rejections
+      tenant_quota_rejections: window.tenant_quota_rejections,
+      upstream_handshake_avg: upstream.avg,
+      upstream_handshake_p95: upstream.p95,
+      upstream_handshake_samples: upstream.count
     }
   end
 
@@ -1665,7 +1681,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Reverse-proxy TLS. The count field IS the sample count, so it is a
     # latency group rather than a plain counter.
     {:reverse_handshake, :reverse_handshake_avg, :reverse_handshakes, [:reverse_handshake_p95],
-     nil}
+     nil},
+    # Outbound TLS to upstreams. Its inbound twin is `ssl_handshake`.
+    {:upstream_handshake, :upstream_handshake_avg, :upstream_handshake_samples,
+     [:upstream_handshake_p95], nil}
   ]
 
   @counter_fields [
@@ -2367,7 +2386,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     report_timing_line("Request latency", w.latency)
     report_timing_line("H1 pool checkout", w.checkout)
     report_timing_line("H2 acquire", w.h2_acquire)
-    report_timing_line("TLS handshake (MITM)", w.ssl_handshake)
+    report_timing_line("TLS handshake (MITM, inbound)", w.ssl_handshake)
+    report_timing_line("TLS handshake (upstream)", w.upstream_handshake)
     report_timing_line("Authentication", w.overhead_auth)
     report_timing_line("Routing rules", w.overhead_routing)
     report_timing_line("Test matching", w.overhead_test_matching)

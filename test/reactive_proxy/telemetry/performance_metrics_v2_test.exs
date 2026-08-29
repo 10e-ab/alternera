@@ -60,6 +60,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
   @reverse_handshake [:reactive_proxy, :reverse_proxy, :handshake]
   @reverse_handshake_refused [:reactive_proxy, :reverse_proxy, :handshake_refused]
   @tenant_quota [:reactive_proxy, :connection_admission, :tenant_quota_exceeded]
+  @upstream_handshake [:reactive_proxy, :ssl, :upstream_handshake]
 
   setup do
     PerformanceMetrics.enable()
@@ -342,6 +343,56 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
       flush!()
 
       assert only_tenant_row(tenant.id).tenant_quota_rejections == 2
+    end
+  end
+
+  # ── (c3) TLS handshakes, both legs (contract AMENDMENT 5) ─────────────
+
+  describe "(c3) inbound and outbound TLS handshakes are separate metrics" do
+    test "the two legs land in different columns and do not mix", %{tenant: tenant} do
+      # Inbound: the CONNECT interception handshake with the client.
+      :telemetry.execute(@ssl_handshake, %{duration: 2_000}, %{tenant_id: tenant.id})
+
+      # Outbound: the proxy dialling an upstream.
+      :telemetry.execute(@upstream_handshake, %{duration_us: 10_000}, %{
+        tenant_id: tenant.id,
+        host: "up.example.com",
+        port: 443,
+        protocol: :http1
+      })
+
+      :telemetry.execute(@upstream_handshake, %{duration_us: 20_000}, %{
+        tenant_id: tenant.id,
+        host: "up.example.com",
+        port: 443,
+        protocol: :http2
+      })
+
+      flush!()
+
+      row = only_tenant_row(tenant.id)
+
+      assert row.ssl_handshake_samples == 1
+      assert row.ssl_handshake_avg == 2_000.0
+
+      assert row.upstream_handshake_samples == 2
+      assert row.upstream_handshake_avg == 15_000.0
+      assert row.upstream_handshake_p95 > 0.0
+    end
+
+    test "a range aggregate exposes the outbound leg with its worst minute",
+         %{tenant: tenant} do
+      :telemetry.execute(@upstream_handshake, %{duration_us: 8_000}, %{tenant_id: tenant.id})
+      flush!()
+
+      metrics =
+        PerformanceMetrics.get_metrics_for_tenant(tenant.id,
+          from: DateTime.add(DateTime.utc_now(), -3600, :second)
+        )
+
+      assert metrics.upstream_handshake_samples == 1
+      assert metrics.upstream_handshake_avg == 8_000.0
+      assert Map.has_key?(metrics, :upstream_handshake_p95_worst)
     end
   end
 

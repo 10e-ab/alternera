@@ -28,7 +28,8 @@ const TimelineChart = {
     requests_per_sec: ["#3B82F6", "#EF4444"],  // Blue (avg), Red (peak)
     status_codes: ["#10B981", "#3B82F6", "#F59E0B", "#EF4444"],  // Green, Blue, Yellow, Red (2xx, 3xx, 4xx, 5xx)
     response_time: ["#10B981", "#F59E0B", "#EF4444"],  // Green (avg), Amber (p95), Red (max)
-    ssl_handshake: ["#10B981", "#F59E0B"],  // Green (avg), Amber (p95)
+    // Inbound (client) then upstream, avg before p95 in each pair.
+    ssl_handshake: ["#10B981", "#F59E0B", "#3B82F6", "#8B5CF6"],  // Green/Amber (client avg,p95), Blue/Violet (upstream avg,p95)
     errors_refusals: ["#EF4444", "#F59E0B"],  // Red (5xx), Amber (refusals)
     websocket_throughput: ["#3B82F6", "#8B5CF6"],  // Blue (messages/sec), Violet (bytes/sec)
     // One line per recording buffer, in @recording_buffers order.
@@ -122,8 +123,10 @@ const TimelineChart = {
         ];
       case "ssl_handshake":
         return [
-          { name: "Average", data: [] },
-          { name: "P95", data: [] }
+          { name: "Client avg", data: [] },
+          { name: "Client P95", data: [] },
+          { name: "Upstream avg", data: [] },
+          { name: "Upstream P95", data: [] }
         ];
       case "errors_refusals":
         return [
@@ -207,6 +210,22 @@ const TimelineChart = {
     return (us / 1000000).toFixed(2) + 's';
   },
 
+  // Counts are whole numbers. On a small range Apex picks half-step ticks, and
+  // rounding those produced DUPLICATE labels — a 0..2 axis read "0 1 1 2 2".
+  // Blank the fractional ticks instead: the gridline stays, the label doesn't
+  // claim a value the series can never hold.
+  integerAxisLabel(val) {
+    if (val == null || isNaN(val)) return '';
+    return Number.isInteger(val) ? String(val) : '';
+  },
+
+  // Rates genuinely take fractional values, so a 0.5 tick is real and gets one
+  // decimal rather than being rounded into a duplicate of its neighbour.
+  rateAxisLabel(val) {
+    if (val == null || isNaN(val)) return '';
+    return Number.isInteger(val) ? String(val) : val.toFixed(1);
+  },
+
   getYAxisFormatter(graphType) {
     switch (graphType) {
       case "body_size":
@@ -214,8 +233,10 @@ const TimelineChart = {
       case "response_time":
       case "ssl_handshake":
         return (val) => this.formatMicroseconds(val);
+      case "requests_per_sec":
+        return (val) => this.rateAxisLabel(val);
       default:
-        return (val) => (val == null || isNaN(val) ? '' : Math.round(val));
+        return (val) => this.integerAxisLabel(val);
     }
   },
 
@@ -233,7 +254,7 @@ const TimelineChart = {
           labels: {
             show: true,
             style: labelStyle,
-            formatter: (val) => (val == null || isNaN(val) ? '' : Math.round(val))
+            formatter: (val) => this.rateAxisLabel(val)
           }
         },
         {
@@ -539,7 +560,7 @@ const TimelineChart = {
       case "response_time":
         return [b.avg || 0, b.p95 || 0, b.max || 0];
       case "ssl_handshake":
-        return [b.avg || 0, b.p95 || 0];
+        return [b.avg || 0, b.p95 || 0, b.upstream_avg || 0, b.upstream_p95 || 0];
       case "errors_refusals":
         return [b.errors_5xx || 0, b.refusals || 0];
       case "websocket_throughput":
@@ -591,7 +612,13 @@ const TimelineChart = {
       case "response_time":
         return this.transformResponseTimeData(buckets, mode);
       case "ssl_handshake":
-        return this.transformPairData(buckets, mode, ["avg", "p95"], ["Average", "P95"], graphType);
+        return this.transformSeriesData(
+          buckets,
+          mode,
+          ["avg", "p95", "upstream_avg", "upstream_p95"],
+          ["Client avg", "Client P95", "Upstream avg", "Upstream P95"],
+          graphType
+        );
       case "errors_refusals":
         return this.transformPairData(
           buckets,
@@ -729,26 +756,37 @@ const TimelineChart = {
   // Two-series metrics series (metrics_tab only): TLS handshake, errors vs
   // refusals, and WebSocket throughput all share this shape.
   transformPairData(buckets, mode, fields, names, graphType) {
-    const s0 = [], s1 = [];
+    return this.transformSeriesData(buckets, mode, fields, names, graphType);
+  },
+
+  // Any number of series, one bucket field each.
+  transformSeriesData(buckets, mode, fields, names, graphType) {
+    const points = fields.map(() => []);
+
     buckets.forEach(b => {
       const t = new Date(b.t).getTime();
-      s0.push({ x: t, y: b[fields[0]] || 0 });
-      s1.push({ x: t, y: b[fields[1]] || 0 });
+      fields.forEach((field, i) => points[i].push({ x: t, y: b[field] || 0 }));
     });
 
+    const slots = fields.map((_f, i) => `s${i}`);
+
     if (mode === "replace") {
-      this.rawData = { s0: this.mergePoints([], s0), s1: this.mergePoints([], s1) };
+      this.rawData = {};
+      slots.forEach((slot, i) => {
+        this.rawData[slot] = this.mergePoints([], points[i]);
+      });
     } else {
-      this.rawData.s0 = this.mergePoints(this.rawData.s0, s0);
-      this.rawData.s1 = this.mergePoints(this.rawData.s1, s1);
+      slots.forEach((slot, i) => {
+        this.rawData[slot] = this.mergePoints(this.rawData[slot], points[i]);
+      });
     }
 
     const gap = this.gapValueFor(graphType);
 
-    return [
-      { name: names[0], data: this.fillEmptyBuckets(this.rawData.s0, gap) },
-      { name: names[1], data: this.fillEmptyBuckets(this.rawData.s1, gap) }
-    ];
+    return names.map((name, i) => ({
+      name,
+      data: this.fillEmptyBuckets(this.rawData[slots[i]], gap)
+    }));
   },
 
   // Used by metrics_tab; not wired to search graph types.
@@ -762,31 +800,7 @@ const TimelineChart = {
       "WebSocket sessions",
       "Test executions"
     ];
-    const slots = ["s0", "s1", "s2", "s3"];
-    const points = fields.map(() => []);
-
-    buckets.forEach(b => {
-      const t = new Date(b.t).getTime();
-      fields.forEach((field, i) => points[i].push({ x: t, y: b[field] || 0 }));
-    });
-
-    if (mode === "replace") {
-      this.rawData = {};
-      slots.forEach((slot, i) => {
-        this.rawData[slot] = this.mergePoints([], points[i]);
-      });
-    } else {
-      slots.forEach((slot, i) => {
-        this.rawData[slot] = this.mergePoints(this.rawData[slot], points[i]);
-      });
-    }
-
-    const gap = this.gapValueFor("recording_depth");
-
-    return names.map((name, i) => ({
-      name,
-      data: this.fillEmptyBuckets(this.rawData[slots[i]], gap)
-    }));
+    return this.transformSeriesData(buckets, mode, fields, names, "recording_depth");
   },
 
   transformBodySizeData(buckets, mode) {

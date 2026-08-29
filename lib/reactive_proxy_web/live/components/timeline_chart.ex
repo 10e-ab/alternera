@@ -214,8 +214,20 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               <.legend_button series="1" color="bg-amber-500" label="P95" chart_id={@id} />
               <.legend_button series="2" color="bg-red-500" label="Max" chart_id={@id} />
             <% "ssl_handshake" -> %>
-              <.legend_button series="0" color="bg-emerald-500" label="Average" chart_id={@id} />
-              <.legend_button series="1" color="bg-amber-500" label="P95" chart_id={@id} />
+              <.legend_button series="0" color="bg-emerald-500" label="Client avg" chart_id={@id} />
+              <.legend_button series="1" color="bg-amber-500" label="Client P95" chart_id={@id} />
+              <.legend_button
+                series="2"
+                color="bg-blue-500"
+                label="Upstream avg"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="3"
+                color="bg-violet-500"
+                label="Upstream P95"
+                chart_id={@id}
+              />
             <% "errors_refusals" -> %>
               <.legend_button series="0" color="bg-red-500" label="5xx Responses" chart_id={@id} />
               <.legend_button

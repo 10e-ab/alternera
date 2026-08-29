@@ -159,9 +159,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     stream_recv_window =
       Keyword.get_lazy(opts, :stream_recv_window, &initial_stream_recv_window/0)
 
+    dial_started_us = System.monotonic_time(:microsecond)
+
     with :ok <- self_loop_result,
          :ok <- ssrf_result,
          {:ok, socket, tcp_connect_us} <- connect(host, port, scheme, opts, connect_timeout) do
+      emit_upstream_handshake(
+        scheme,
+        System.monotonic_time(:microsecond) - dial_started_us - tcp_connect_us,
+        host,
+        port,
+        opts
+      )
+
       case finish_h2_handshake(socket, scheme, stream_recv_window, handshake_timeout) do
         {:ok, peer_settings, extra_conn_send, trailing_frames, leftover_bytes} ->
           {:ok, socket, peer_settings, extra_conn_send, trailing_frames, leftover_bytes,
@@ -243,6 +253,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
         {:error, {:alpn_check_failed, reason}}
     end
   end
+
+  ## ── outbound TLS handshake metric ───────────────────────────────────────
+
+  # Twin of the H1 emit (see h1_connection.ex): the TCP connect is measured
+  # separately, so what remains of the dial is the TLS negotiation, which is
+  # the quantity the inbound `ssl.client_handshake` event reports.
+  defp emit_upstream_handshake(:https, tls_us, host, port, opts) do
+    :telemetry.execute(
+      [:reactive_proxy, :ssl, :upstream_handshake],
+      %{duration_us: max(tls_us, 0)},
+      %{
+        tenant_id: Keyword.get(opts, :tenant_id),
+        host: host,
+        port: port,
+        protocol: :http2
+      }
+    )
+
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp emit_upstream_handshake(_scheme, _tls_us, _host, _port, _opts), do: :ok
 
   ## ── connect ─────────────────────────────────────────────────────────────
 
