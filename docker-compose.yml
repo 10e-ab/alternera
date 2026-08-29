@@ -14,6 +14,15 @@ services:
     ports:
       - "5432:5432"
     volumes:
+      # postgres_18_root binds the path the IMAGE declares as a VOLUME
+      # (/var/lib/postgresql). Without it nothing is bound there — the data
+      # volume below sits on a SUBpath — so Docker mints a fresh anonymous
+      # volume for it. `up -d` recreates reuse that one, but every
+      # `compose down` orphans it and the next `up` makes another (measured
+      # 2026-08-28: 0 leaked per recreate, 1 per down/up cycle). Same defect
+      # class that filled this disk from CI, where it cost ~85 MB a time; here
+      # PGDATA is overridden below so the stray volume is only ~8 KB.
+      - postgres_18_root:/var/lib/postgresql
       - postgres_18_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
@@ -89,6 +98,9 @@ services:
 volumes:
   postgres_18_data:
     external: true
+  # Not external: compose creates it. Holds nothing but the image's own
+  # /var/lib/postgresql skeleton; the cluster lives in postgres_18_data.
+  postgres_18_root:
   deps:
   build:
   proxy_data:
