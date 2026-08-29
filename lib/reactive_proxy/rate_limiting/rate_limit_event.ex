@@ -105,6 +105,14 @@ defmodule ReactiveProxy.RateLimiting.RateLimitEvent do
       default &DateTime.utc_now/0
     end
 
+    attribute :instance_id, :string do
+      allow_nil? true
+      public? true
+
+      description "Stable identity of the proxy instance that logged this event (InstanceIdentity.id/0). Rate limits are counted per instance, so in a multi-instance deployment this says which one tripped; the row has no connection link to derive it from. Deliberately absent from the create action's `accept` list — the default stamps it so a caller can never claim another instance's identity. Nil for rows written before this was stamped."
+      default &ReactiveProxy.InstanceIdentity.id/0
+    end
+
     create_timestamp :inserted_at
   end
 

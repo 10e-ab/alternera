@@ -82,6 +82,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorRecorder do
     |> Map.put_new(:server_certificate_chain, [])
     |> Map.put_new(:http_exchange_id, nil)
     |> Map.put_new(:inbound_connection_id, nil)
+    |> Map.put(:instance_id, ReactiveProxy.InstanceIdentity.id())
   end
 
   # Convert attrs map to a database-ready record for TrafficRepo.insert_all
@@ -95,6 +96,10 @@ defmodule ReactiveProxy.Proxy.CertificateErrorRecorder do
     |> Map.update(:inbound_connection_id, nil, &dump_uuid/1)
     |> Map.update(:error_direction, nil, &atom_to_string/1)
     |> Map.update(:error_type, nil, &atom_to_string/1)
+    # insert_all bypasses Ash, so the resource's `default` never runs — stamp
+    # here instead. Unconditional, not put_new: the writing node is the only
+    # authority on its own identity, so a caller-supplied value is always wrong.
+    |> Map.put(:instance_id, ReactiveProxy.InstanceIdentity.id())
     |> ensure_defaults()
   end
 
