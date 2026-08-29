@@ -1,8 +1,10 @@
 defmodule ReactiveProxy.Proxy.CertificateErrorTest do
   use ReactiveProxy.DataCase, async: true
 
+  alias Ash.Resource.Info
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.CertificateError
+  alias ReactiveProxy.Proxy.UpstreamFailure
 
   describe "classify_ssl_error/1" do
     test "classifies TLS alert for unknown CA" do
@@ -331,5 +333,161 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
         refute error.can_skip_verification
       end
     end
+  end
+
+  # The recorders write `certificate_errors` rows through raw
+  # `TrafficRepo.insert_all` (CertificateErrorRecorder), which bypasses Ash
+  # validation entirely. Nothing at write time notices an error_type that the
+  # resource never declared, so the constraint list silently drifts away from
+  # the vocabulary the proxy actually produces. These tests are the missing
+  # write-side check: every value the codebase can write must be declared.
+  describe "error_type vocabulary" do
+    test "every error_type literal written in lib/ is inside the one_of constraint" do
+      allowed = allowed_error_types()
+
+      written =
+        "lib/**/*.ex"
+        |> Path.wildcard()
+        |> Enum.flat_map(fn path ->
+          ~r/error_type:\s*:([a-z_0-9]+)/
+          |> Regex.scan(File.read!(path), capture: :all_but_first)
+          |> Enum.map(fn [name] -> {path, String.to_atom(name)} end)
+        end)
+
+      # Guard against the scan silently matching nothing (e.g. a refactor that
+      # renames the key) and passing vacuously.
+      assert written != []
+
+      undeclared = Enum.reject(written, fn {_path, type} -> type in allowed end)
+
+      assert undeclared == [],
+             "these error_type values are written in lib/ but are not in the " <>
+               "CertificateError one_of constraint: #{inspect(undeclared)}"
+    end
+
+    test "every classify_ssl_error/1 outcome is inside the one_of constraint" do
+      allowed = allowed_error_types()
+
+      reasons = [
+        {:tls_alert, {:unknown_ca, "details"}},
+        {:tls_alert, {:bad_certificate, "details"}},
+        {:tls_alert, {:certificate_expired, "details"}},
+        {:tls_alert, {:protocol_version, "details"}},
+        {:tls_alert, {:handshake_failure, "details"}},
+        {:tls_alert, {:insufficient_security, "details"}},
+        {:tls_alert, {:some_future_alert, "details"}},
+        :timeout,
+        {:timeout, "details"},
+        :protocol_version,
+        {:protocol_version, "details"},
+        :closed,
+        {:error, :closed},
+        :econnreset,
+        :econnrefused,
+        :some_unclassified_reason
+      ]
+
+      for reason <- reasons do
+        {type, _message} = CertificateError.classify_ssl_error(reason)
+
+        assert type in allowed,
+               "classify_ssl_error(#{inspect(reason)}) returned #{inspect(type)}, " <>
+                 "which is not in the error_type one_of constraint"
+      end
+    end
+
+    test "every classify_tls_error/1 outcome is inside the one_of constraint" do
+      allowed = allowed_error_types()
+
+      reasons = [
+        {:tls_alert, {:unknown_ca, "details"}},
+        {:tls_alert, {:bad_certificate, "hostname_check_failed"}},
+        {:tls_alert, {:bad_certificate, "selfsigned_peer"}},
+        {:tls_alert, {:bad_certificate, "unknown_ca"}},
+        {:tls_alert, {:bad_certificate, "something else"}},
+        {:tls_alert, {:certificate_expired, "details"}},
+        {:tls_alert, {:handshake_failure, "selfsigned_peer"}},
+        {:tls_alert, {:handshake_failure, "unknown_ca"}},
+        {:tls_alert, {:handshake_failure, "something else"}},
+        {:tls_alert, {:some_future_alert, "details"}},
+        :econnrefused,
+        :some_unclassified_reason
+      ]
+
+      for reason <- reasons do
+        {type, _message} = UpstreamFailure.classify_tls_error(reason)
+
+        assert type in allowed,
+               "classify_tls_error(#{inspect(reason)}) returned #{inspect(type)}, " <>
+                 "which is not in the error_type one_of constraint"
+      end
+    end
+  end
+
+  # SecureIngress records a refused client certificate with
+  # `error_type: :proxy_client_cert_rejected`. The write goes in raw, so the
+  # only thing that proves the value is usable is reading it back the way the
+  # monitor UI and JSON:API do.
+  describe "proxy_client_cert_rejected round trip" do
+    setup do
+      {:ok, tenant} =
+        Tenant.create(
+          %{name: "Test Tenant for Cert Refusals #{System.unique_integer([:positive])}"},
+          authorize?: false
+        )
+
+      {:ok, tenant: tenant}
+    end
+
+    test "a raw recorder-shaped insert reads back through Ash", %{tenant: tenant} do
+      id = Uniq.UUID.uuid7()
+      now = DateTime.utc_now()
+
+      # Mirrors CertificateErrorRecorder.attrs_to_db_record/3: atoms dumped to
+      # strings, straight into the table with no Ash validation in the way.
+      {1, _} =
+        Repo.insert_all("certificate_errors", [
+          %{
+            id: Ecto.UUID.dump!(id),
+            tenant_id: Ecto.UUID.dump!(tenant.id),
+            host: "203.0.113.7",
+            port: 443,
+            error_direction: "client_handshake",
+            error_type: "proxy_client_cert_rejected",
+            error_message: "client certificate AA:BB refused at the proxy TLS endpoint: inactive",
+            server_certificate_pem: nil,
+            server_certificate_chain: [],
+            occurred_at: now,
+            inserted_at: now,
+            updated_at: now
+          }
+        ])
+
+      assert {:ok, error} =
+               Ash.get(CertificateError, id, authorize?: false, tenant: tenant.id)
+
+      assert error.error_type == :proxy_client_cert_rejected
+      assert error.error_direction == :client_handshake
+
+      # The read actions the monitor and JSON:API use must return it too.
+      assert [^id] =
+               tenant.id
+               |> CertificateError.for_tenant!(authorize?: false, tenant: tenant.id)
+               |> Enum.map(& &1.id)
+
+      error = Ash.load!(error, [:remediation_suggestion, :can_skip_verification])
+
+      # Not the "Review error details for ..." catch-all.
+      assert error.remediation_suggestion =~ "refused the client certificate"
+      assert error.remediation_suggestion =~ "203.0.113.7"
+      refute error.can_skip_verification
+    end
+  end
+
+  defp allowed_error_types do
+    CertificateError
+    |> Info.attribute(:error_type)
+    |> Map.fetch!(:constraints)
+    |> Keyword.fetch!(:one_of)
   end
 end

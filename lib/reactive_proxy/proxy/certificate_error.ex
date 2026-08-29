@@ -286,6 +286,11 @@ defmodule ReactiveProxy.Proxy.CertificateError do
                     :alert_unknown_ca,
                     :alert_bad_certificate,
                     :alert_certificate_expired,
+                    # Client certificate refused BY the proxy at the secure
+                    # ingress TLS endpoint (feature 029). Unlike the `alert_*`
+                    # values — which are the client rejecting us — this is our
+                    # own refusal of an unknown/inactive/expired registration.
+                    :proxy_client_cert_rejected,
                     # Generic
                     :unknown
                   ]
@@ -386,6 +391,9 @@ defmodule ReactiveProxy.Proxy.CertificateError do
 
             {:client_handshake, :cipher_mismatch} ->
               "Update client cipher suite support or adjust proxy SSL cipher configuration for #{record.host}"
+
+            {:client_handshake, :proxy_client_cert_rejected} ->
+              "The proxy refused the client certificate presented from #{record.host}. Register the certificate for this tenant and check that it is active, assigned to an active proxy user with client_cert enabled, and within its validity window - the specific reason is in the error message."
 
             {_, :unknown} ->
               "Review error details and contact support if issue persists"
