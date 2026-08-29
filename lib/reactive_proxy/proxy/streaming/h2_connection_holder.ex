@@ -1657,6 +1657,46 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     release_stream(state, sid, {:priority_frame_size, sid})
   end
 
+  # §5.3.1: a PRIORITY frame whose stream depends on itself is a STREAM error
+  # of type PROTOCOL_ERROR — same per-stream treatment as the §6.3 length
+  # rule above; one bad frame must not tear down the shared multi-tenant
+  # connection.
+  defp handle_frame({:priority_error, sid, :self_dependency}, state) do
+    Logger.warning(
+      "[H2ConnectionHolder] upstream PRIORITY frame with a self-dependency sid=#{sid} — RST_STREAM(PROTOCOL_ERROR)"
+    )
+
+    send_frame(state, encode_rst_stream(sid, protocol_error_code()))
+    state = dispatch_to_caller(state, sid, {:rst_stream, protocol_error_code()})
+    release_stream(state, sid, {:priority_self_dependency, sid})
+  end
+
+  # §5.3.1 again, in a HEADERS priority field: a STREAM error of type
+  # PROTOCOL_ERROR. Decode the block first so the shared HPACK decoder stays
+  # in step with the upstream's encoder, then reset just this stream.
+  defp handle_frame({:headers_priority_error, sid, header_block}, state) do
+    case H2HpackCodecPair.decode(state.codec, header_block) do
+      {:ok, _decoded, new_codec} ->
+        state = %{state | codec: new_codec}
+
+        Logger.warning(
+          "[H2ConnectionHolder] upstream HEADERS with a self-dependent priority field sid=#{sid} — RST_STREAM(PROTOCOL_ERROR)"
+        )
+
+        send_frame(state, encode_rst_stream(sid, protocol_error_code()))
+        state = dispatch_to_caller(state, sid, {:rst_stream, protocol_error_code()})
+        release_stream(state, sid, {:headers_priority_self_dependency, sid})
+
+      {:error, reason} ->
+        Logger.warning("[H2ConnectionHolder] HPACK decode error: #{inspect(reason)}")
+        send_frame(state, encode_goaway(0, compression_error_code()))
+
+        state
+        |> broadcast_close({:hpack_decode_error, reason})
+        |> Map.put(:closing?, true)
+    end
+  end
+
   # A shared, multi-tenant upstream connection must not die because the router
   # grew a frame shape this module has not been taught yet. Log loudly and
   # ignore: an unknown frame is recoverable, a dead holder is not.

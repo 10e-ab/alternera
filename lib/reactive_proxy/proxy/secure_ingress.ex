@@ -1924,9 +1924,11 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
           if configured_cert_paths(),
             do: "rotate SECURE_INGRESS_CERTFILE/KEYFILE",
             else:
-              "the in-app certificate renews itself within " <>
+              "the in-app certificate renews itself (same keypair) within " <>
                 "#{EndpointCertificateProvisioner.renewal_window_days()} day(s) of expiry " <>
-                "(CertificateExpiryChecker); no action needed unless this warning persists"
+                "(CertificateExpiryChecker); public-key pins keep working across the " <>
+                "renewal, but clients pinning the certificate file (curl --proxy-cacert) " <>
+                "must re-download the endpoint PEM once it renews"
 
         Logger.warning(
           "[SecureIngress] endpoint certificate expires in #{days_left} day(s) " <>
@@ -1953,9 +1955,10 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   ## ── generated-certificate SAN coverage ─────────────────────────────
 
   # Only ever called for the IN-APP GENERATED certificate. It is generated
-  # exactly once — `ensure_provisioned/1` no-ops while an active row exists —
-  # so a `SECURE_INGRESS_HOSTNAMES` set after that first boot never reaches
-  # the certificate. The symptom is a client-side hostname-verification
+  # once and thereafter only reissued near expiry — `ensure_provisioned/1`
+  # no-ops while a CURRENT active row exists — so a `SECURE_INGRESS_HOSTNAMES`
+  # set after that first boot does not reach the certificate until the next
+  # renewal (up to a year away). The symptom is a client-side hostname-verification
   # failure against a certificate the operator has correctly pinned, which is
   # a miserable way to learn that the SANs are stale. Say it here instead.
   #

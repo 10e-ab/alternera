@@ -87,7 +87,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
           | {:origin, binary()}
           | {:priority_update, pos_integer, binary()}
           | {:priority, pos_integer, non_neg_integer}
-          | {:priority_error, pos_integer, :frame_size}
+          | {:priority_error, pos_integer, :frame_size | :self_dependency}
+          | {:headers_priority_error, pos_integer, binary()}
 
   # RFC 9113 §6.5.2 value ranges + error codes for validate_settings/1.
   @max_window 2_147_483_647
@@ -350,6 +351,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
     with {:ok, depadded} <- strip_padding(flags, payload),
          {:ok, header_block} <- strip_priority(flags, depadded, stream_id) do
       {:ok, {:headers, stream_id, end_stream, end_headers, header_block}}
+    else
+      {:self_dependency, header_block} when end_headers ->
+        # §5.3.1: self-dependency in the HEADERS priority field is a STREAM
+        # error of type PROTOCOL_ERROR. The header block rides along so the
+        # consumer can keep its HPACK decoder in step before resetting just
+        # that stream.
+        {:ok, {:headers_priority_error, stream_id, header_block}}
+
+      {:self_dependency, _header_block} ->
+        # Without END_HEADERS the refused stream would need CONTINUATION
+        # reassembly we don't do for error shapes — the connection error is
+        # the conservative answer for this pathological combination.
+        {:error, :protocol_error}
+
+      {:error, _} = err ->
+        err
     end
   end
 
@@ -448,7 +465,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
 
   defp decode_frame(@priority, _flags, stream_id, <<_exclusive::1, stream_dep::31, _weight::8>>) do
     if stream_dep == stream_id do
-      {:error, :protocol_error}
+      # §5.3.1: a stream cannot depend on itself — a STREAM error of type
+      # PROTOCOL_ERROR, so it is emitted as a frame the codec answers with
+      # RST_STREAM, not an `{:error, _}` that would tear down the whole
+      # (multi-tenant, on the upstream side) connection.
+      {:ok, {:priority_error, stream_id, :self_dependency}}
     else
       {:ok, {:priority, stream_id, stream_dep}}
     end
@@ -526,9 +547,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
       case payload do
         <<_exclusive::1, stream_dep::31, _weight::8, header_block::binary>> ->
           # RFC 9113 §5.3.1: a stream cannot depend on itself — in a HEADERS
-          # priority field just as in a PRIORITY frame.
+          # priority field just as in a PRIORITY frame. A STREAM error, so it
+          # is reported with the block (see decode_frame/4) rather than as a
+          # connection-fatal `{:error, _}`.
           if stream_dep == stream_id do
-            {:error, :protocol_error}
+            {:self_dependency, header_block}
           else
             {:ok, header_block}
           end

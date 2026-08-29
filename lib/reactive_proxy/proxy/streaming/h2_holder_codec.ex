@@ -2438,7 +2438,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     if inbound_done?(state, sid) do
       stream_closed_error(state, sid, :data)
     else
-      state = mark_inbound_done(state, sid, end_stream?)
+      # Mark only sids we actually track: for an untracked sid the dispatch
+      # below either refuses the frame or ignores it, and the ignore branch
+      # (a sid evicted from the bounded `closed_sids`) never cleans the mark
+      # up — `inbound_done_sids` would grow one entry per old sid for the
+      # life of the connection, defeating the @max_closed_sids bound.
+      state =
+        if Map.has_key?(state.streams, sid),
+          do: mark_inbound_done(state, sid, end_stream?),
+          else: state
+
       dispatch_inbound_data(state, sid, end_stream?, payload)
     end
   end
@@ -2713,14 +2722,62 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp handle_inbound_frame({:priority, _sid, _stream_dep}, state), do: state
 
   # §6.3: a PRIORITY frame with a length other than 5 octets is a STREAM error
-  # of type FRAME_SIZE_ERROR — reset that one stream and leave the connection
-  # (and every other tenant stream multiplexed on it) alone.
-  defp handle_inbound_frame({:priority_error, sid, :frame_size}, state) do
-    Logger.warning(
-      "[H2HolderCodec] inbound PRIORITY frame with a bad length sid=#{sid} — RST_STREAM(FRAME_SIZE_ERROR)"
-    )
+  # of type FRAME_SIZE_ERROR, and §5.3.1 makes a stream that depends on itself
+  # a STREAM error of type PROTOCOL_ERROR — reset that one stream and leave
+  # the connection (and every other tenant stream multiplexed on it) alone.
+  #
+  # Unless the stream is IDLE: §6.4 forbids RST_STREAM on an idle stream (a
+  # conformant peer must treat one as a connection error against US), and
+  # `send_inbound_rst/3` would record the never-opened sid as `:we_reset`,
+  # which `mark_inbound_done/3` refuses to re-arm — a stream legitimately
+  # opened on that sid later would then run with half-closed(remote)
+  # enforcement silently disabled. Escalate the idle case to the connection
+  # error it has to be.
+  defp handle_inbound_frame({:priority_error, sid, reason}, state)
+       when reason in [:frame_size, :self_dependency] do
+    {code, label} =
+      case reason do
+        :frame_size -> {@h2_frame_size_error, "a bad length"}
+        :self_dependency -> {@h2_protocol_error, "a self-dependency"}
+      end
 
-    send_inbound_rst(state, sid, @h2_frame_size_error)
+    if idle_stream?(state, sid) do
+      Logger.warning(
+        "[H2HolderCodec] inbound PRIORITY frame with #{label} on idle stream #{sid} — GOAWAY"
+      )
+
+      send_inbound_goaway(state, code)
+      close(state, {:protocol_error, {:priority_error, reason, sid}})
+    else
+      Logger.warning(
+        "[H2HolderCodec] inbound PRIORITY frame with #{label} sid=#{sid} — RST_STREAM"
+      )
+
+      send_inbound_rst(state, sid, code)
+    end
+  end
+
+  # §5.3.1: a HEADERS frame whose priority field depends on itself is a
+  # STREAM error of type PROTOCOL_ERROR. The router carries the header block
+  # along so the shared HPACK decoder stays in step with the peer's encoder
+  # before the stream is refused; `highest_inbound_sid` is bumped so a replay
+  # of the sid answers as a closed stream instead of reopening.
+  defp handle_inbound_frame({:headers_priority_error, sid, header_block}, state) do
+    case H2HpackCodecPair.decode(state.hpack, header_block) do
+      {:ok, _decoded, hpack} ->
+        state = %{state | hpack: hpack, highest_inbound_sid: max(state.highest_inbound_sid, sid)}
+
+        Logger.warning(
+          "[H2HolderCodec] inbound HEADERS with a self-dependent priority field sid=#{sid} — RST_STREAM(PROTOCOL_ERROR)"
+        )
+
+        send_inbound_rst(state, sid, @h2_protocol_error)
+
+      {:error, reason} ->
+        Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
+        send_inbound_goaway(state, @h2_compression_error)
+        close(state, {:hpack_error, reason})
+    end
   end
 
   defp handle_inbound_frame({:continuation, _sid, _end_headers?, _block}, state) do
@@ -2841,6 +2898,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             )
 
             state = send_inbound_rst(state, sid, @h2_protocol_error)
+            state = abort_upstream_side(state, sid, h2_cancel())
             release_stream(state, sid, failure?: true)
 
           # RFC 9113 §8.3: pseudo-header fields are defined only for the
@@ -2851,6 +2909,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             )
 
             state = send_inbound_rst(state, sid, @h2_protocol_error)
+            state = abort_upstream_side(state, sid, h2_cancel())
             release_stream(state, sid, failure?: true)
 
           Map.get(entry, :deferred?, false) ->
@@ -2946,8 +3005,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           # stream it is. Streams above the watermark are unaffected, so a
           # fresh connection (h2spec `5.1.1/2`, where nothing has been evicted)
           # still gets the connection error.
+          # ODD sids only: an even id can never have been client-opened
+          # (§5.1.1), so it cannot have aged out of the record — HEADERS on
+          # it stays the mandated connection PROTOCOL_ERROR (and an RST on
+          # that idle stream would itself violate §6.4).
           nil ->
-            if sid <= state.evicted_sid_watermark do
+            if not even_stream_id?(sid) and sid <= state.evicted_sid_watermark do
               stream_closed_error(state, sid, :headers)
             else
               idle_stream_goaway(state, sid, :headers)

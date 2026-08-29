@@ -73,15 +73,25 @@ TLS is off until all three hold:
      installation-wide in the database with the private key encrypted at
      rest (the tenant/server-certificate Vault pattern), and materializes
      cert + key to 0600 files per node. Every node presents the same
-     identity, and it survives restarts — pinned clients keep working.
-     Download the public PEM for pinning from
-     `GET /api/certificates/endpoint/download` (authenticated). Boot logs
-     name which source is active.
+     identity, and it survives restarts. Download the public PEM for
+     pinning from `GET /api/certificates/endpoint/download`
+     (authenticated). Boot logs name which source is active.
+
+     The generated certificate is valid for one year and **auto-renews**
+     within 30 days of expiry (checked at boot and daily by
+     `CertificateExpiryChecker`). Renewal reuses the **same keypair**, so
+     public-key pins (`curl --pinnedpubkey`) keep working across renewals
+     — but a renewal reissues the certificate itself, so clients pinning
+     the certificate file (`curl --proxy-cacert`) must re-download the
+     PEM after it renews. The renewal is announced with a warning-level
+     log line naming exactly that.
 
      ⚠️ **Set `SECURE_INGRESS_HOSTNAMES` before the first boot.** The
-     certificate is generated exactly once — provisioning no-ops while an
-     active row exists — so setting the variable afterwards never reaches
-     it, and clients that correctly pin the certificate then fail *hostname*
+     certificate is generated once and then only reissued for expiry
+     renewal — provisioning no-ops while a current active row exists — so
+     setting the variable afterwards does not reach it until the next
+     renewal (up to a year away), and clients that correctly pin the
+     certificate meanwhile fail *hostname*
      verification against SANs that only say `localhost`. Boot warns when it
      sees this: either the configured hostnames are missing from the active
      certificate, or the certificate is loopback-only while the installation

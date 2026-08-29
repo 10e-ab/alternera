@@ -2137,17 +2137,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp parse_header_lines_with_limits(lines, max_count, max_size) do
-    # Filter out empty lines and count valid headers
-    header_lines = Enum.filter(lines, fn line -> String.contains?(line, ": ") end)
-
+    # F12 (CONNECT/MITM door): count and measure EVERY head line — colon-less
+    # junk included — matching `Http1Head.validate_head_limits/2` semantics at
+    # the forwarding doors. Filtering to parseable lines FIRST let a head-bomb
+    # of unparseable lines walk past both operator-configured limits on this
+    # door only.
     cond do
-      length(header_lines) > max_count ->
+      length(lines) > max_count ->
         {:error, :too_many_headers}
 
-      Enum.any?(header_lines, fn line -> byte_size(line) > max_size end) ->
+      Enum.any?(lines, fn line -> byte_size(line) > max_size end) ->
         {:error, :header_too_large}
 
       true ->
+        header_lines = Enum.filter(lines, fn line -> String.contains?(line, ": ") end)
+
         headers =
           Enum.reduce(header_lines, %{}, fn line, acc ->
             case String.split(line, ": ", parts: 2) do

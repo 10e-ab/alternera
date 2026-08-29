@@ -109,6 +109,15 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
     if active_certificate_current?() do
       {:ok, :already_active}
     else
+      # Renewal (an active-but-lapsing row exists) keeps the existing
+      # keypair: the operator docs point clients at pinning the endpoint
+      # identity, and silently minting a new key would break every
+      # pinned client fleet-wide at once. Public-key pins survive the
+      # reissue; clients pinning the certificate FILE still must
+      # re-download it (the validity window changes) — the renewal
+      # warning in `active_certificate_current?/0` says so.
+      opts = with_renewal_key(opts)
+
       with {:ok, cert} <- generate_and_persist(opts),
            {:ok, activated} <- activate(cert) do
         Logger.info(
@@ -144,7 +153,27 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
     key_size = Keyword.get(opts, :key_size, @default_key_size)
 
     [common_name | _] = hostnames
-    private_key = PrivateKey.new_rsa(key_size)
+
+    private_key =
+      case Keyword.get(opts, :private_key_pem) do
+        nil ->
+          PrivateKey.new_rsa(key_size)
+
+        pem ->
+          case PrivateKey.from_pem(pem) do
+            {:ok, key} ->
+              key
+
+            {:error, reason} ->
+              Logger.warning(
+                "[EndpointCertificateProvisioner] could not reuse the active certificate's " <>
+                  "private key (#{inspect(reason)}) — generating a new keypair; " <>
+                  "public-key-pinned clients must re-pin"
+              )
+
+              PrivateKey.new_rsa(key_size)
+          end
+      end
 
     # `Certificate.self_signed/3` only accepts a string or an already-built
     # `{:rdnSequence, ...}` tuple — NOT a raw attribute list — see
@@ -458,9 +487,11 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
         days_left = DateTime.diff(cert.valid_until, DateTime.utc_now(), :day)
 
         if days_left <= @renewal_window_days do
-          Logger.info(
+          Logger.warning(
             "[EndpointCertificateProvisioner] active endpoint certificate #{cert.id} expires in " <>
-              "#{days_left} day(s) (#{cert.valid_until}) — renewing"
+              "#{days_left} day(s) (#{cert.valid_until}) — renewing with the SAME keypair: " <>
+              "public-key pins (curl --pinnedpubkey) keep working, but clients pinning the " <>
+              "certificate file (curl --proxy-cacert) must re-download the endpoint PEM"
           )
 
           false
@@ -481,6 +512,19 @@ defmodule ReactiveProxy.SSL.EndpointCertificateProvisioner do
         )
 
         true
+    end
+  end
+
+  # Decrypted key PEM of the active row, for a renewal to reuse. Falls
+  # through to a fresh keypair on first provisioning (no active row) or when
+  # the stored key cannot be decrypted. Never logs key material.
+  defp with_renewal_key(opts) do
+    with nil <- Keyword.get(opts, :private_key_pem),
+         {:ok, cert} <- get_active(),
+         {:ok, key_pem} <- ReactiveProxy.Vault.safe_decrypt(cert.key_pem_encrypted) do
+      Keyword.put(opts, :private_key_pem, key_pem)
+    else
+      _ -> opts
     end
   end
 

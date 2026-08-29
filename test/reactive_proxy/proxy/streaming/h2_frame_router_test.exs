@@ -482,15 +482,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
       assert [{:priority_error, 1, :frame_size}] = feed_all(bin)
     end
 
-    test "a PRIORITY frame that depends on its own stream is a PROTOCOL_ERROR (§5.3.1)" do
+    test "a PRIORITY frame that depends on its own stream is a STREAM PROTOCOL_ERROR (§5.3.1)" do
+      # §5.3.1 prescribes a STREAM error, so — like the §6.3 length rule —
+      # the router emits a frame the codec answers with RST_STREAM rather
+      # than an `{:error, _}` that would tear the whole (multi-tenant, on
+      # the upstream side) connection down.
       bin = frame(@priority, 0, 1, <<0::1, 1::31, 15::8>>)
 
-      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+      assert [{:priority_error, 1, :self_dependency}] = feed_all(bin)
     end
 
-    test "a HEADERS frame whose priority field depends on its own stream is a PROTOCOL_ERROR (§5.3.1)" do
+    test "a HEADERS frame whose priority field depends on its own stream is a STREAM PROTOCOL_ERROR (§5.3.1)" do
+      # Same stream-error treatment; the header block rides along so the
+      # consumer can keep its HPACK decoder in step before resetting the
+      # stream.
       payload = <<0::1, 5::31, 15::8, "block">>
       bin = frame(@headers, @flag_end_headers ||| @flag_priority, 5, payload)
+
+      assert [{:headers_priority_error, 5, "block"}] = feed_all(bin)
+    end
+
+    test "a HEADERS frame with a self-dependent priority field but no END_HEADERS is a connection PROTOCOL_ERROR" do
+      # The refused stream would need CONTINUATION reassembly the router does
+      # not do for error shapes — the connection error is the conservative
+      # answer for this pathological combination.
+      payload = <<0::1, 5::31, 15::8, "block">>
+      bin = frame(@headers, @flag_priority, 5, payload)
 
       assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
     end

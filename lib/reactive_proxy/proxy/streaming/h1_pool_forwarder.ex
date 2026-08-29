@@ -508,6 +508,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         incr_counter(state, @ctr_requests, 1)
         if decision == :keep_alive, do: loop(state), else: :ok
 
+      {:refused, state} ->
+        # Assertion-body prebuffer refusal: the error response is already
+        # sent and recorded; close the connection.
+        incr_counter(state, @ctr_requests, 1)
+        :ok
+
       {:spy, spy_info, state, parsed} ->
         # `parsed` has no `:spy_info` key from `parse_request_head/1`,
         # so map-update syntax would raise KeyError — use Map.put.
@@ -849,19 +855,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       case match_result do
         {:ok, test, match_info} ->
-          {state, parsed, rule_request, captured_body} =
-            capture_request_body_for_assertions(state, parsed, rule_request, test)
+          case capture_request_body_for_assertions(state, parsed, rule_request, test) do
+            {:refused, state} ->
+              # The body read failed and a 400/413 was already sent — the
+              # exchange is over; the connection must close (unread body
+              # bytes may still be on the wire).
+              {:refused, state}
 
-          run_matched_mock(
-            state,
-            parsed,
-            rule_request,
-            test,
-            match_info,
-            exchange_record_id,
-            captured_body,
-            lookup_us
-          )
+            {state, parsed, rule_request, captured_body} ->
+              run_matched_mock(
+                state,
+                parsed,
+                rule_request,
+                test,
+                match_info,
+                exchange_record_id,
+                captured_body,
+                lookup_us
+              )
+          end
 
         {:error, miss} when miss in [:no_match, :no_tests, :no_host_tests] ->
           # Ordinary misses, not failures: TestMatcher returns :no_match for
@@ -1006,14 +1018,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {%{state | recv_buffer: prefix_raw <> state.recv_buffer}, parsed, rule_request, :none}
 
       {:error, reason} ->
+        # Body bytes have already been consumed and discarded by the failed
+        # read — proceeding would restart the forward pump mid-body (bogus
+        # 400s blamed on the wrong bytes, a desynced body upstream, or a hang
+        # until read_timeout_ms). Refuse here with the same status the
+        # non-assertion inspection path answers for the same bytes.
         _ = InspectionBuffer.release(buf)
 
         Logger.warning(
           "[H1PoolForwarder] could not read request body for assertions " <>
-            "(#{parsed.method} #{parsed.host}): #{inspect(reason)}"
+            "(#{parsed.method} #{parsed.host}): #{inspect(reason)} — refusing"
         )
 
-        {state, parsed, rule_request, :none}
+        status = if reason == :body_too_large, do: 413, else: 400
+        acc = drain_recording_for_failed_body(state, parsed)
+        emit_failure_recording(state, parsed, acc, status)
+        send_error_safe(state, status)
+        {:refused, state}
     end
   end
 
@@ -1134,8 +1155,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # client's body bytes don't get parsed as the start of the next
     # request on a keep-alive socket. Best-effort — on socket errors
     # we abandon keep-alive.
-    {acc0, state, drain_ok?} = drain_request_body_for_mock(state, parsed)
+    {acc0, state, drain_outcome} = drain_request_body_for_mock(state, parsed)
 
+    if drain_outcome == :refused do
+      # Malformed chunked framing in the request body: the forward path
+      # answers 400 for these bytes — the mock's success must not mask the
+      # refusal (and a mock-backed test could otherwise never observe it).
+      emit_failure_recording(state, parsed, acc0, 400)
+      send_error_safe(state, 400)
+      {:served, :close, state}
+    else
+      serve_url_header_mock_response(
+        state,
+        parsed,
+        mock_response,
+        acc0,
+        response_bytes,
+        status_int,
+        resp_headers,
+        body_bin,
+        keep_alive? and drain_outcome == :complete
+      )
+    end
+  end
+
+  defp serve_url_header_mock_response(
+         state,
+         parsed,
+         mock_response,
+         acc0,
+         response_bytes,
+         status_int,
+         resp_headers,
+         body_bin,
+         keep_alive?
+       ) do
     case send_inbound(state, response_bytes) do
       :ok ->
         :telemetry.execute(
@@ -1155,7 +1209,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         emit_mock_recording(acc, state, stash_mock_test_meta(parsed, mock_response))
 
-        decision = if keep_alive? and drain_ok?, do: :keep_alive, else: :close
+        decision = if keep_alive?, do: :keep_alive, else: :close
         {:served, decision, state}
 
       {:error, reason} ->
@@ -1178,24 +1232,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Drain the request body into a recording accumulator for a mock-served
   # exchange (no upstream connection). We reuse the existing drain helpers
   # so chunked / content-length / no-body cases are handled identically
-  # to the early-failure path. Returns `{acc, state, drain_ok?}` —
-  # `drain_ok?` is false when the body couldn't be fully consumed
-  # (`:incomplete` — drain budget expired / socket error / malformed
-  # chunked framing); the caller drops keep-alive in that case so the
-  # next request on the socket doesn't start mid-body. A `:complete`
-  # drain with leftover bytes in `recv_buffer` is a legally pipelined
-  # next request — keep-alive stands and the bytes are parsed on the
-  # next loop iteration.
+  # to the early-failure path. Returns `{acc, state, outcome}` — on
+  # `:incomplete` (drain budget expired / socket error) the caller drops
+  # keep-alive so the next request on the socket doesn't start mid-body;
+  # on `:refused` (malformed chunked framing) the caller must answer 400
+  # instead of the mock — the forward path refuses the same bytes, and a
+  # mock must not mask that. A `:complete` drain with leftover bytes in
+  # `recv_buffer` is a legally pipelined next request — keep-alive stands
+  # and the bytes are parsed on the next loop iteration.
   defp drain_request_body_for_mock(state, parsed) do
     acc = start_mock_recording(state, parsed)
 
     case parsed.body_mode do
       :none ->
-        {acc, state, true}
+        {acc, state, :complete}
 
       _ ->
-        {outcome, acc2, state2} = drain_request_body_to_acc(state, parsed, acc)
-        {acc2, state2, outcome == :complete}
+        drain_request_body_to_acc(state, parsed, acc)
+        |> then(fn {outcome, acc2, state2} -> {acc2, state2, outcome} end)
     end
   end
 
@@ -4284,11 +4338,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   #   * `:complete` — every request-body byte was consumed. Any bytes
   #     remaining in `state.recv_buffer` are PIPELINED next-request bytes
   #     (legal HTTP/1.1) and are preserved for the next loop iteration.
-  #   * `:incomplete` — the drain budget expired, the socket errored, or
-  #     the chunked framing was malformed: unconsumed body bytes may
-  #     still be on the wire. A caller that keeps the connection alive
-  #     after `:incomplete` would parse leftover body bytes as the next
-  #     request line (request smuggling) — it MUST close instead.
+  #   * `:incomplete` — the drain budget expired or the socket errored:
+  #     unconsumed body bytes may still be on the wire. A caller that
+  #     keeps the connection alive after `:incomplete` would parse
+  #     leftover body bytes as the next request line (request smuggling)
+  #     — it MUST close instead.
+  #   * `:refused` — the chunked framing was malformed. The connection
+  #     must close AND the caller should answer 400 rather than a
+  #     synthesized success, matching the forward path's refusal for the
+  #     same bytes.
   #
   # The previous heuristic (`recv_buffer == <<>>` ⇒ drained) was wrong in
   # both directions: a budget-expired partial drain ends with an empty
@@ -4315,7 +4373,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # standing up the full mock-serving loop.
   @doc false
   @spec drain_request_body_to_acc(map(), map(), term()) ::
-          {:complete | :incomplete, term(), map()}
+          {:complete | :incomplete | :refused, term(), map()}
   def drain_request_body_to_acc(state, %{body_mode: :none}, acc), do: {:complete, acc, state}
 
   def drain_request_body_to_acc(state, %{body_mode: :content_length} = parsed, acc) do
@@ -4397,7 +4455,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         end
 
       {:error, _} ->
-        {:incomplete, acc, state}
+        # Malformed chunked framing — a refusal, not a mere partial drain:
+        # the forward path answers 400 for these same bytes, and the mock
+        # path must not serve a 200 over them (F10 status parity between
+        # the mocked and unmocked doors).
+        {:refused, acc, state}
     end
   end
 

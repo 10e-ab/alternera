@@ -906,6 +906,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     {:cont, {:ok, window, true}}
   end
 
+  # A HEADERS whose priority field depends on itself (§5.3.1) still ends the
+  # idle period — the codec answers the per-stream RST once dispatched; here
+  # it only must not be mistaken for an idle-stream violation.
+  defp answer_frame(
+         {:headers_priority_error, _sid, _block},
+         _sock,
+         _transport,
+         {:ok, window, _headers_seen?}
+       ) do
+    {:cont, {:ok, window, true}}
+  end
+
   # §5.1: before any HEADERS, every stream on this connection is idle, and a
   # DATA / RST_STREAM / stream-level WINDOW_UPDATE on an idle stream is a
   # connection PROTOCOL_ERROR. The codec holds the same rule (F23) but only
@@ -929,6 +941,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp do_send(sock, :ssl, data), do: :ssl.send(sock, data)
 
   defp find_authority(frames, codec) do
+    # A HEADERS with a self-dependent priority field (§5.3.1 stream error)
+    # still carries the request head — peek the authority from it like any
+    # HEADERS so the codec gets dispatched and answers the per-stream RST
+    # itself, instead of the peek loop waiting for a frame that never comes.
+    frames =
+      Enum.map(frames, fn
+        {:headers_priority_error, sid, hbf} -> {:headers, sid, false, true, hbf}
+        other -> other
+      end)
+
     result =
       Enum.reduce_while(frames, {:not_found, codec}, fn
         {:headers, _stream_id, _end_stream, _end_headers, hbf}, {_, codec} ->
