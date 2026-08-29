@@ -28,6 +28,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxy.Testing.TestIdHeader
   alias ReactiveProxy.Testing.TestMatcher
 
@@ -1096,17 +1097,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   defp build_update_map(test, exchange, labels, test_id, delay, assert_mode) do
     conditions = maybe_add_seq_condition(test.conditions || %{}, exchange.request_headers)
 
-    uri = URI.parse(exchange.url || "/")
-    seq_value = get_header_case_insensitive(exchange.request_headers, "reactive-proxy-test-seq")
-
-    auto_labels =
-      %{
-        "host" => uri.host,
-        "method" => exchange.method,
-        "test-id" => test_id,
-        "test-seq" => seq_value
-      }
-      |> Map.reject(fn {_k, v} -> is_nil(v) or v == "" end)
+    auto_labels = TestFromExchange.default_labels(exchange, test_id)
 
     merged_labels = Map.merge(test.labels || %{}, Map.merge(auto_labels, labels))
 
@@ -1227,16 +1218,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
 
     seq_value = get_header_case_insensitive(exchange.request_headers, "reactive-proxy-test-seq")
 
-    auto_labels =
-      %{
-        "host" => uri.host,
-        "method" => exchange.method,
-        "test-id" => test_id,
-        "test-seq" => seq_value
-      }
-      |> Map.reject(fn {_k, v} -> is_nil(v) or v == "" end)
-
-    labels = Map.merge(auto_labels, labels)
+    labels = Map.merge(TestFromExchange.default_labels(exchange, test_id), labels)
 
     conditions = %{
       "0" => %{

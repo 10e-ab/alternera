@@ -2,6 +2,7 @@
 - [ ] In exanded Exchange: The sub collapsible sections like: Summary, Transport. Their links needs have a tooltip/data for command-k so they say: Collapse Summary/Expand Summary
 - [ ] Not sure: The create mock/spies from Exchgnes. Should those really create directly or just show a Modal and let the user create it
 - [ ] Collapsing a exanded view does not work all the time, and we should a progress indicator
+- [ ] Should we "copy" claude codes command-k: Press "Tab" for actions?
 - [x] When creating a Spies from an exchagne we should suggest a REACTIVE-PROXY-TEST-ID, just like we do for mock
 - [x] When creating a Mock/Spy from Exchange we should detect if the request sends a REACTIVE-PROXY-TEST-ID header and use that. And the detection must be case-insentive
 - [x] Unify the four create-from-exchange surfaces

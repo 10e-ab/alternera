@@ -23,6 +23,17 @@ defmodule ReactiveProxy.Accounts.TenantDefaultsTest do
       assert "accounts.google.com" in tenant.ignored_hosts
     end
 
+    test "new tenant organizes its test list by host and method" do
+      {:ok, tenant} =
+        Tenant
+        |> Ash.Changeset.for_create(:create, %{name: "Test Tenant"})
+        |> Ash.create(authorize?: false)
+
+      # Every test built from an exchange carries these two labels, so the tree
+      # view groups out of the box instead of opening as one flat list.
+      assert tenant.default_test_organize_by == ["host", "method"]
+    end
+
     test "new tenant gets default mask_headers" do
       {:ok, tenant} =
         Tenant

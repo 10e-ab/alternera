@@ -31,6 +31,7 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
     :priority,
     :conditions,
     :assertions,
+    :labels,
     :request_headers,
     :query_params,
     :status_code,
@@ -167,6 +168,15 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
       assert monitor.conditions["2"]["value"] == "cart-42"
       assert monitor.request_headers == @request_headers
       assert monitor.response_headers == %{"content-type" => "application/json"}
+
+      # The labels auto mode attaches, so a mock created by hand groups and
+      # filters alongside one the proxy created from the same call.
+      assert monitor.labels == %{
+               "host" => "api.example.com",
+               "method" => "GET",
+               "test-id" => "cart-42",
+               "test-seq" => "3"
+             }
     end
 
     test "on a spy", ctx do
@@ -178,6 +188,7 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
 
       assert monitor.type == :spy
       assert monitor.conditions["2"]["value"] == "cart-42"
+      assert monitor.labels["test-id"] == "cart-42"
     end
 
     test "on a probe (MCP creates no probes)", ctx do
@@ -189,6 +200,14 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
       assert monitor.type == :probe
       assert monitor.conditions == %{}
       assert monitor.target_url == "https://api.example.com/users/123?page=2"
+
+      # A probe is addressed by no test id, so it carries no `test-id` label
+      # rather than a blank one that filters as a value.
+      assert monitor.labels == %{
+               "host" => "api.example.com",
+               "method" => "GET",
+               "test-seq" => "3"
+             }
     end
   end
 

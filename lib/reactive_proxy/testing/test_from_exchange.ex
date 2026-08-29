@@ -10,9 +10,10 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
 
   `AutoMockCreator` is a fifth producer and still builds its own params: it is
   driven by control headers rather than an operator, and strips sensitive headers,
-  resolves a response delay and attaches labels that none of these four do. It
-  shares the test-id rules (`TestIdHeader`) but not this builder — a field added
-  here has to be considered there too.
+  resolves a response delay and merges the labels its control header carried. It
+  shares the test-id rules (`TestIdHeader`) and the default labels
+  (`default_labels/2`) but not this builder — a field added here has to be
+  considered there too.
 
   What the four copies disagreed on, and what this module settles:
 
@@ -35,8 +36,13 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       insert on a long header.
     * **Response headers** — a flat map minus the headers the proxy manages
       itself and the `reactive-proxy-*` control headers.
+    * **Labels** — the same host / method / test-id / test-seq labels auto mode
+      attaches (`default_labels/2`). None of the four set any, so a test made by
+      hand was invisible to the labels tree and to every label filter beside the
+      one the proxy created from the same call.
   """
 
+  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestIdHeader
@@ -83,6 +89,10 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
 
   @default_priority 100
 
+  # The call's position within a scripted sequence. Carried as a label rather
+  # than only as a condition so the tests of one run group together.
+  @seq_header "REACTIVE-PROXY-TEST-SEQ"
+
   @doc """
   Attributes for a test of `type` built from `exchange`.
 
@@ -102,6 +112,7 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       enabled: boolean_opt(opts, :enabled, true),
       type: type,
       priority: opts[:priority] || @default_priority,
+      labels: default_labels(exchange, adopted_test_id(exchange, test_id)),
       conditions: conditions(exchange, type, test_id),
       assertions: assertions(exchange, type),
       request_headers: request_headers(exchange, test_id),
@@ -136,6 +147,51 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
     else
       base
     end
+  end
+
+  @doc """
+  The labels a test built from `exchange` carries.
+
+  The four `AutoMockCreator` attaches in auto mode — the host, the method, the
+  test id and the call's `REACTIVE-PROXY-TEST-SEQ` — so a mock created by hand
+  from the monitor lands in the same labels tree and answers the same label
+  filters as one the proxy created from a control header. Shared with that
+  module so the two cannot drift apart again.
+
+  Nil and blank values are dropped rather than stored empty: a probe has no test
+  id and a request without the sequence header has no position, and an empty
+  label is a filterable value nothing means. `test_id` is whatever the caller
+  wants labelled — auto mode labels the id its control header carried, while
+  `params/4` labels only an id the request actually sent (see
+  `adopted_test_id/2`).
+  """
+  @spec default_labels(struct() | map(), String.t() | nil) :: map()
+  def default_labels(exchange, test_id) do
+    %{
+      "host" => URI.parse(exchange.url || "/").host,
+      "method" => exchange.method,
+      "test-id" => test_id,
+      "test-seq" => HeaderUtils.get_header_case_insensitive(exchange.request_headers, @seq_header)
+    }
+    |> Map.reject(fn {_key, value} -> is_nil(value) or value == "" end)
+  end
+
+  # The id to label, which is the resolved one only when the request actually
+  # carried it. `TestIdHeader.resolve/1` mints a UUID for a request that sent no
+  # test-id header — the ordinary case here, since these four surfaces create
+  # from whatever traffic the operator clicked. That minted id belongs on the
+  # condition and the stored request, where it is the suggestion to start
+  # sending, but as a label it would be a value unique to one test: the
+  # organize-by picker would offer `test-id` and grouping by it would return a
+  # node per test, named by a raw UUID.
+  defp adopted_test_id(exchange, test_id) do
+    header =
+      HeaderUtils.get_header_case_insensitive(
+        exchange.request_headers,
+        TestIdHeader.header_name()
+      )
+
+    if is_binary(test_id) and header == test_id, do: test_id
   end
 
   # Resolving mints a new UUID whenever the request carried none, so the id is

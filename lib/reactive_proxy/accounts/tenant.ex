@@ -205,8 +205,11 @@ defmodule ReactiveProxy.Accounts.Tenant do
     table "tenants"
     repo ReactiveProxy.Repo
 
+    # Rendered verbatim into the migration: codegen cannot convert an array
+    # default on its own and would silently drop the column default to NULL.
     migration_defaults allowed_inbound_protocols: "nil",
-                       allowed_outbound_protocols: "nil"
+                       allowed_outbound_protocols: "nil",
+                       default_test_organize_by: ~s(["host", "method"])
   end
 
   json_api do
@@ -1254,7 +1257,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # Testing settings
     attribute :default_test_organize_by, {:array, :string} do
       description "Default label keys for organizing the test list tree view"
-      default []
+      # Every test built from an exchange carries host and method labels
+      # (`Testing.TestFromExchange.default_labels/2`), so a new tenant's test
+      # list groups by them out of the box rather than opening as one flat list.
+      default ["host", "method"]
       public? true
     end
 
