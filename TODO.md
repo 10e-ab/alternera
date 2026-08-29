@@ -1,66 +1,68 @@
 # TODO List
-- [ ] Advanced search on Test Result =true|false does not work
-- [x] "Ignored Assertion Body Fields (JSON Paths)" does not work
-  - DONE 2026-08-25 — the paths never reached a MOCK's request
-    assertions: those are evaluated by `TestExecutor.evaluate_request_assertions/3`,
-    not `Assertions.Evaluator`, which is what folds `:global_ignore_fields` in
-    (spies and probes always got them). Applied at evaluation now, and baked
-    into compiled modules at compile time — compiled mocks baked no assertions
-    at all before, so they evaluated none.
-- [x] "Ignored Assertion Body Fields (JSON Paths)" is not visible in view mode
-  - DONE 2026-08-25 — view-mode row added to Testing & Auto-Mock,
-    next to the other ignore lists.
-- [x] Search page should first list the 20 hits in the table then go on with the stats/graphs. And lets add a excution/search time info
-- [x] Rename SEQ in test/policy to STEP
-  - No, would conflict with STEP in test scenarios
-- [x] Change the order of Response Assertions and Request Assertion in Spies UI
+- [ ] In exanded Exchange: The sub collapsible sections like: Summary, Transport. Their links needs have a tooltip/data for command-k so they say: Collapse Summary/Expand Summary
+- [ ] Not sure: The create mock/spies from Exchgnes. Should those really create directly or just show a Modal and let the user create it
+- [ ] Collapsing a exanded view does not work all the time, and we should a progress indicator
+- [x] When creating a Spies from an exchagne we should suggest a REACTIVE-PROXY-TEST-ID, just like we do for mock
+- [x] When creating a Mock/Spy from Exchange we should detect if the request sends a REACTIVE-PROXY-TEST-ID header and use that. And the detection must be case-insentive
+- [x] Unify the four create-from-exchange surfaces
+  - DONE 2026-08-28/29 (uncommitted) — the monitor HTTP tab, Search, the
+    `Test.create_from_exchange` action (JSON:API) and the MCP
+    `create_test_from_exchange` tool (which does NOT route through that action)
+    all build through `Testing.TestFromExchange.params/4`; each keeps only its own
+    fetch/authorize/notify. Test-id rules live in `Testing.TestIdHeader`. Net −390
+    lines. Parity pinned by `test/live/create_from_exchange_parity_test.exs`: one
+    exchange through all four surfaces must produce identical tests.
+  - Defects it fixed: **"Create Probe" from Search created nothing** (no
+    `target_url`, which the resource requires — every click failed validation);
+    **no `source_exchange_snapshot` from the UI or MCP** (only the Ash action wrote
+    it); **no metadata capping outside the Ash action** (long `user_agent` /
+    content type = 22001 on the varchar(255) columns); **two contradictory test-id
+    conditions** in the monitor when the request already carried the header.
+  - Behavior settled where the four disagreed: probes get NO conditions
+    (`TestMatcher` rejects probes — dead data) but DO get the recorded status code
+    as an assertion; name is `"<METHOD> <url>"` everywhere (Search dropped its type
+    prefix); description is `"Created from exchange <id>"`; response headers are one
+    flat filtered map (the monitor wrote the legacy structured shape).
+  - Conditions = method + URL + test id + identifying `reactive-proxy-*` headers.
+    Creation instructions (CREATE/UPDATE/DELETE/SPY-URL/MOCK-URL/SPY-SEQ/LABELS/
+    COUNT-EXCLUDE-PATH/DELAY/ASSERT-REQUEST-BODY*) are excluded — the monitor used
+    to condition on them, so a mock built from a `TEST-CREATE: true` request could
+    only ever be matched by another creation request. `TEST-SEQ` and labels stay.
+  - The adopted id is taken VERBATIM (no trimming): it is both the condition value
+    and the header on the stored request, and `ConditionEvaluator` compares header
+    values byte-for-byte, so trimming one side left a test unable to match its own
+    recorded request. `HeaderUtils.put_header_case_insensitive/3` collapses every
+    case-variant, so a row already holding the header twice stops carrying a stale
+    second value.
+  - ⚠️ OPEN, needs a decision — the test-id condition defeats the staleness gate:
+    `RequestIdentity.evaluate/3` runs `ConditionEvaluator.conditions_match?` first,
+    so a mock or spy whose id was GENERATED (the request sent none) can never be
+    `:adoptable` — always `{:drift, :conditions}`. The snapshot this work started
+    writing on the UI/MCP surfaces is necessary but not sufficient for those tests.
+    Long-standing for mocks, now true for spies too. Adopted-id tests are fine (the
+    client keeps sending the header), which is why auto-mock staleness works.
+  - ⚠️ OPEN, pre-existing: all four surfaces copy `Authorization`/`Cookie` into
+    `tests.request_headers` verbatim. `AutoMockCreator.strip_sensitive_headers/1`
+    strips them from that field, but `ExchangeSnapshot` stores request headers
+    unfiltered anyway — so today's stripping is already partial.
+  - ⚠️ OPEN: `tests_live/editor.ex:593` keeps a fifth copy of the illegal-header
+    list, free to drift from `TestFromExchange`'s. `AutoMockCreator` remains a fifth
+    params builder (it shares `TestIdHeader`, not the builder).
 - [ ] Validate switching a certificate on a live system — swap the active cert (tenant MITM CA, reverse-proxy server certificate, secure-ingress endpoint cert, upstream client identity) on a running server and confirm new connections pick it up without a restart: cache/ETS refresh actually fires, on-disk cert/key files are rewritten, in-flight connections keep the old cert cleanly, and no handshake failures appear during the swap window.
-- [x] Decide the fate of the rule evaluation-mode cache TTL (`@eval_mode_cache_ttl_ms`, `RoutingRules.RuleEvaluator`)
-  - DONE 2026-08-23 (uncommitted) — **option (b)**, stale-while-revalidate. The
-    deployment shape is multi-instance (`deploy/ha-example`), so dropping the TTL
-    was out; the fix was to stop a request ever paying for it.
-  - `@eval_mode_cache_ttl_ms` is now `@eval_mode_ttl_ms` and is a *revalidation
-    trigger*, not a request-path cost: an expired entry is served as-is and the
-    compilation-status read runs in a `Task` under `ReactiveProxy.TaskSupervisor`.
-    So after the first request for a tenant, that DB read never lands on a
-    request again — the recurring ms spike in the monitor's Rules badge is gone —
-    while the expiry still bounds how long a second instance can miss a peer's
-    activation.
-  - Guards, all with tests: single-flight via an `:eval_mode_refreshing` ETS slot
-    (`insert_new`), stealable after `@eval_mode_refresh_lock_ms` (30s) so a
-    killed task can't wedge a tenant; `@eval_mode_max_stale_ms` (15 min) ceiling
-    past which the caller does pay, so persistent refresh failure degrades to the
-    old behavior rather than serving an answer nobody confirmed;
-    `commit_refresh/4` writes only if the entry it set out to replace is still
-    there, so a refresh in flight during an activation cannot resurrect the
-    pre-activation mode and pin it for another TTL.
-  - ⚠️ **Latent bug fixed en route:** `fetch_evaluation_mode/1` collapsed
-    `{:error, _}` into `:interpreted` **and cached it**, so one DB blip dropped a
-    tenant off its compiled rules for a full 5 minutes, silently. It now returns
-    `{:ok, mode} | :error`; only `{:ok, _}` is cached, and the error is logged.
-  - Review fixes (2026-08-23, same day): a 5s **negative-cache window**
-    (`@eval_mode_error_retry_ms`, key `:eval_mode_retry_after`) so a failing DB
-    costs one read per window per tenant, not one per request, and never spawns
-    a refresh Task per request; a failed sync read past the staleness ceiling
-    now serves the STALE mode, not `:interpreted`; `resolve_compiled_mode/2`
-    returns `{:ok, _} | :error` and only `:not_found`/`:code.load_binary`
-    failures are cacheable (a DB error reading bytecode is not — it used to be
-    cached as interpreted, pre-existing); every confirmed-mode write goes
-    through `store_mode/4`, which drops the TTL-less `:host_has_rules` verdicts
-    when the mode actually changed; a failed rules read no longer caches a
-    `false` host gate; `start_child` is wrapped in `catch :exit`. Telemetry
-    `[:reactive_proxy, :routing_rules, :eval_mode, :refresh_scheduled |
-    :refreshed | :refresh_failed]`, registered in `RoutingRulesHandler`. Tests:
-    `test/reactive_proxy/routing_rules/rule_evaluator_eval_mode_cache_test.exs`
-    (the CAS test is deterministic: it holds the shared sandbox connection in a
-    transaction so the refresh task's read queues behind the re-prime).
-  - Still open (unchanged, and now a genuine safety net rather than the only
-    mechanism): cross-instance invalidation via PubSub once clustering is on.
 - [ ] UUIDv7 codegen cycle: Observatory tables. (`performance_metric_snapshots.id` and the `protocol_version` → `upstream_protocol` rename are both DONE 2026-08-22 and no longer part of this.)
   - Investigated 2026-08-22: the old "Now" was stale. `performance_metric_snapshots.id` has had `DEFAULT uuidv7()` (native PG18) in dev AND test since `20260321170634_switch_traffic_tables_to_native_uuidv7` — it's a partitioned traffic table and was swept up with the rest. The resource is already `uuid_v7_primary_key`. DONE 2026-08-22 (uncommitted): redundant `writable?: true` + `:id` accept + explicit `Uniq.UUID.uuid7()` removed from PerformanceMetricSnapshot AND PassthroughStats (`uuid_v7_primary_key` defaults app-side to `Ash.UUIDv7.generate/0`); comments corrected.
   - ⚠️ Codegen trap: `Repo.min_pg_version` is 16, so `use_builtin_uuidv7_function?` is false and codegen emits `fragment("uuid_generate_v7()")` — a function `20260321170634` DROPPED. The July snapshot (`performance_metric_snapshots/20260711182909.json`) already records that dead default (no migration ever applied it; live DB differs). Any `uuid_v7_primary_key` migration generated as-is would FAIL on apply. DONE 2026-08-22 (uncommitted): `min_pg_version` bumped to 18 in Repo (SearchRepo delegates); codegen now emits `uuidv7()`; snapshots reconciled via no-op migration `20260822073127` (a real `SET DEFAULT` would ACCESS-EXCLUSIVE-lock ~1,100 partitions for nothing). ⚠️ Side effect accepted: AshPostgres gates `merge_upsert?` on `>= 17`, so `Notification :create` / `InstanceRegistry :heartbeat` upserts now render `MERGE` (no ON CONFLICT speculative-insert retry under a true insert race; `upsert_with_merge?: false` restores the old path).
   - Observatory (5 tables, all `gen_random_uuid()`): stated motivation is weak — `LimitDefaultDateRange` is used by traffic resources only; Observatory reads sort/filter on `inserted_at`/`started_at` (`observatory_test_runs` has an `inserted_at DESC` index), and the tables have NO retention, so the existing v4 rows (dev: 1.8k runs / 13.7k results / 134k metrics) stay v4 forever — any future id-range filter must tolerate pre-cutover rows. Still worth doing for insert locality, but don't expect time-pruning wins.
-- [ ] Add an "HTTP/2 Connection Acquire" latency tile to the Live Monitor Metrics tab
+- [x] Add an "HTTP/2 Connection Acquire" latency tile to the Live Monitor Metrics tab
+  - DONE 2026-08-29 (uncommitted): `H2ConnectionHolder.acquire/5` now emits
+    `[:reactive_proxy, :streaming, :h2_holder, :acquire]` (`%{duration}` µs +
+    tenant/host/port/scheme/`result`) around the whole span — registry fast path
+    AND coordinator wait + dial. `PerformanceMetrics` samples successful acquires
+    into `h2_acquire` (failures excluded, parity with the H1 checkout tile),
+    persists `h2_acquire_latency_{avg,p95,max,samples}` on
+    `performance_metric_snapshots` (migration `20260829075603`), and the Metrics
+    tab renders the tile right after "HTTP/1.1 Pool Checkout". Also in the
+    load-report timing summary / Observatory as `h2_acquire`.
   - Context: the Latency Metrics section has "HTTP/1.1 Pool Checkout" (NimblePool connection acquire) but no H2 equivalent, because H2 multiplexes streams over one held connection (`H2ConnectionHolder`) — there's no per-request pool checkout.
   - What: emit a telemetry duration for acquiring/establishing a holder connection (and/or opening a stream) on the streaming H2 path, aggregate it in `PerformanceMetrics`, and render a tile next to Pool Checkout. Different concept from H1 checkout — it's connection establishment + stream open, not per-request pool acquisition.
   - Note: the legacy outbound H2 connect metrics were removed with the dead Mint-pool dashboard sections, so this is net-new instrumentation on the holder path.
@@ -69,15 +71,6 @@
   - Remaining gap: a client dripping 1 real byte just under each idle window can still hold an H1 holder stream open indefinitely. This matches nginx's baseline (`client_body_timeout` is idle-only); the recognized defense is a minimum data rate — Apache `mod_reqtimeout` `body=…,MinRate=N` (typ. ~500 B/s).
   - Decision needed (deferred): throughput floor (min bytes/sec over a window) vs. a generous absolute duration cap. Prefer the floor — Envoy leaves its total `request_timeout` OFF by default precisely because a hard cap breaks legitimate streaming/large uploads. Needs a tunable (e.g. per-tenant min-rate) + a chosen value.
   - Also mirror the fix into the H1→H1 path (`H1PoolForwarder.prebuffer_request_body`), which has a milder version of the same exposure (bounded there by Content-Length / the inspection-buffer cap).
-- [x] Add cheap load-balancer liveness probe (`/up`)
-  - Done 2026-08-22: `ReactiveProxyWeb.UpController` — unauthenticated, no DB, no session, no pipeline. 200 when the proxy listener is up with running accept workers; 503 when it is gone, has zero workers, or `ProxyHelpers.shutting_down?/0` is set. Body: `draining`, `proxy.{port,acceptWorkers,activeConnections}`; `cache-control: no-store`. Deliberately NO node identity — unauthenticated endpoint, and `node()` leaks the internal host/IP.
-  - ⚠️ Correction (review, 2026-08-23): the SIGTERM 503 window does NOT exist. `:shutting_down` is set by `HttpProxyServer.terminate/2`, but `Application` lists `Proxy.Supervisor` BEFORE `ReactiveProxyWeb.Endpoint` and OTP terminates children in reverse — Phoenix stops serving first, so an LB polling through a SIGTERM sees refused connections, never `draining: true`. It still evicts the node, just less gracefully. The `draining` branch goes live only for a flag set while the endpoint is up, which is the follow-up below.
-  - ⚠️ The load-bearing detail: `config/prod.exs` excludes `/up` from `force_ssl`. Without it a plain-HTTP probe gets a 301 before reaching the controller, and any LB check accepting 3xx (like the old `rstatus ^[23]`) would call a draining node healthy forever. Both `deploy/ha-example` HAProxy configs now check `GET /up` with `http-check expect status 200`.
-  - DB health is deliberately NOT part of the verdict — failing readiness on a shared dependency would pull every node at once. That stays in the deep bearer-gated `/health`.
-  - Follow-up DONE 2026-08-23 (uncommitted): **preemptive drain**, round-one item 2 in `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md`. `HttpProxyServer.start_draining/0` / `stop_draining/0` / `draining?/0` (delegating to `ProxyHelpers`) flip a `{HttpProxyServer, :draining}` persistent_term that takes `/up` to 503 while the node **keeps accepting and serving unchanged** — deliberately a SEPARATE flag from `:shutting_down`, which the H1/HTTPS/CONNECT keep-alive loops read to bail before their next request (right for a closing listener, wrong for a drain). `/up` reads both flags and reports `reason: "draining"` vs `"shutting down"`; `reset_draining_on_boot/0` clears the flag at `Application.start/2` (persistent_term outlives an in-VM app restart); the hold is clamped at 120s (a hold longer than the orchestrator grace period is SIGKILLed before the drain runs).
-  - **The SIGTERM 503 window now exists**, closing the correction above: `Application.prep_stop/1` sets the drain flag while the whole tree is still up, then holds for `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS` (`Defaults.shutdown_drain_hold_seconds/0`) so the LB can poll and act. Default **0** — a hold is only useful behind an LB, and paying it on every `mix phx.server` restart and at the end of every test run would be a tax for nothing. Keep the orchestrator's stop grace period above hold + `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS` + 5s. `prep_stop/1` never raises; a crash there would abort the orderly stop.
-  - ⚠️ Behavior change: `/up` now checks the drain flags BEFORE the `DISABLE_PROXY_SERVER` branch, so a drained **web-only** node also reports 503 (it is still behind the LB, and `prep_stop/1` drains every node). `/up` distinguishes `reason: "draining"` from `reason: "shutting down"`; `/health` reports a drained node as `UP` with `draining: true` rather than DOWN — the listener is healthy, an operator took it out of rotation on purpose, and calling that an error would page someone mid-deploy.
-  - Not built (deliberate): an authenticated HTTP endpoint for the same lever. RPC is this project's documented ops path and needs no new auth surface on an action that takes a node out of production. Tests: `test/reactive_proxy/proxy/preemptive_drain_test.exs`.
 ## UI/Frontend
 - [ ] Manually test body transformers
 - [ ] Add Role/Flag: Allow user to see masked data. Should also control what API/MCP users can see
@@ -94,30 +87,28 @@
 ### Features
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
 - [ ] Record exchange disposition for client-abandoned/aborted exchanges. `status_code` stays whatever upstream actually said (nullable — null if the head never arrived), plus new fields: `disposition` (`:delivered` | `:client_aborted` | `:upstream_aborted` | `:proxy_error`), `abort_phase` (`:request_body` | `:awaiting_response_head` | `:response_body`, nil when delivered), and delivered-bytes vs advertised (content-length). It's the only shape that would have let us read `019e9cf4-f069` (page-11 attempt 1, 2026-06-06) at a glance: "200, 7.9 MB advertised, 0 delivered, client aborted while awaiting head." Today that row records as a plain 200 with 0 bytes — indistinguishable from a real empty 200. Bonus: lets latency percentiles/UI exclude aborted exchanges (its 41 s "response time" was time-until-a-head-nobody-waited-for). Prior art: HAProxy termination flags / Envoy response flags (not nginx-style fake 499 in `status_code`, which destroys the real upstream status).
-- [ ] (PR #63 review, low-sev — left open as tracked) `h1_connection_pool.ex:~50` — `acquire/5` returns a pool pid via `Registry.lookup`, then `transaction/3` does `NimblePool.checkout!` as a separate step. If `stop_tenant/1` tears the pool down in that window, `checkout!` exits `{:noproc,_}`. Handled gracefully today (clean 502 / RST_STREAM, no crash), so low priority. Fix if it recurs: one-shot re-acquire+retry on `:noproc` in `do_transaction`.
+- [x] (PR #63 review, low-sev — left open as tracked) `h1_connection_pool.ex:~50` — `acquire/5` returns a pool pid via `Registry.lookup`, then `transaction/3` does `NimblePool.checkout!` as a separate step. If `stop_tenant/1` tears the pool down in that window, `checkout!` exits `{:noproc,_}`. Handled gracefully today (clean 502 / RST_STREAM, no crash), so low priority. Fix if it recurs: one-shot re-acquire+retry on `:noproc` in `do_transaction`.
+  - DONE 2026-08-29 (uncommitted). Key finding: `NimblePool.checkout!/4` only
+    exits on a dead pool BEFORE it hands over a worker (it demonitors the pool
+    before running the fun; check-in is a plain `send`), so `{:error, :noproc}`
+    from `transaction/3` always means the exchange fun never ran and nothing went
+    upstream. `transaction/3` now (a) converts exits raised INSIDE the fun to
+    `{:error, reason}` so a dead GenServer/call-timeout in the exchange can't
+    masquerade as `:noproc`/`:pool_full`, and (b) collapses every pool-side
+    checkout exit (`:noproc`, `:shutdown`, `:killed`, crash reason) to
+    `:noproc`. `H1PoolForwarder.run_transaction` re-acquires once and retries;
+    `H2ToH1Translator` already did but only for idempotent methods — the
+    "indistinguishable" premise was wrong, so the gate (and the
+    `{:noproc, :exchange_state_unknown}` failure) is gone.
 ### Database
-- [ ] Wire up compiled-module pruning — nothing ever deletes old compiled rule/test versions
+- [x] Wire up compiled-module pruning — nothing ever deletes old compiled rule/test versions
+  - DONE 2026-08-29 (uncommitted): option (b). `ReactiveProxy.CompiledVersionPruner` runs from `DataCleanupWorker` on the per-tenant tick, bounded by the new tenant setting `compiled_versions_to_keep` (Storage/Retention tab, MCP `update_tenant_retention`, JSON:API, export; default 200, 0 = keep all; not gated). Per kind (rules / mocks / spies) the newest N survive PLUS the active version PLUS every version pinned on a proxy user (`rule_version`/`mock_version`/`spy_version`) — the caveat below is enforced, not assumed. `available_versions` / `available_versions_by_type` are re-derived from the surviving rows after each prune. Migration `20260829074108`. (c) is just the first cleanup tick: System Test drops 7,922 → ~200.
   - Now: `RoutingRules.Storage.cleanup_old_versions/2` (`keep_count \\ 10`, delegating to the `:cleanup_old_versions` action on `RoutingRules.Resources.CompiledModule`) has **zero callers** in `lib/` or `test/`. Same for `Testing.Resources.CompiledTestModule`'s `cleanup_old_versions` / `cleanup_old_versions_by_type`. No worker touches compiled modules — `data_cleanup_worker.ex` covers exchange retention only. The capability was built and never called.
   - Measured 2026-08-16 (dev DB): `compiled_rule_modules` **7,945 rows / 185 MB** — System Test 7,922, ACME 22, Load Test 1. Every listed version has a real module row (no orphans); `rule_compilation_status.available_versions` mirrors them exactly. The system-test suite compiles rules on every run, so it grows without bound. NB `pg_stat_user_tables.n_live_tup` reports "43" here — a stale estimate, use `COUNT(*)`.
   - Why it bit: the proxy-users tab rendered one `<option>` per available version **per row** — 7,922 × 30 users = 237,660 options (~10 MB of HTML), rebuilt on every `stream(:proxy_users, …, reset: true)`, which froze the browser renderer for ~a minute after each delete. Mitigated in the UI (versions capped to the newest 25 in `load_version_data/2` + `version_options/2` re-adds a row's pinned version), so this item is now about the underlying growth, not the symptom.
   - Options: (a) call `Storage.cleanup_old_versions/2` after each successful compile — self-limiting, smallest change; (b) add it to `DataCleanupWorker` behind a per-tenant retention setting, consistent with the other retention knobs; (c) one-off prune to reclaim the 185 MB now. (a)+(c) or (b)+(c).
   - ⚠️ Caveat: naive "keep newest N" is NOT safe on its own. `compilation_status.active_version` must stay inside `available_versions` (validated at `compilation_status.ex:165`), and proxy users can pin `rule_version`/`mock_version`/`spy_version` to an old version — pruning a pinned version silently breaks that user's routing. Any pruning must preserve referenced versions.
 - [ ] Migrate Observatory tables (test_runs, test_results, performance_metrics) to UUIDv7 — currently use random UUIDs so `LimitDefaultDateRange` can't apply time-based filtering. Need UUIDv7 IDs to enable partition pruning and time-range queries like the traffic tables. (The `performance_metric_snapshots.id` default and the `upstream_protocol` rename, once batched here, are DONE 2026-08-22.)
-
-## Testing Infrastructure
-- [x] Fix pre-existing `mix test --only integration` failures. **GREEN 2026-08-23: 339 passed / 1 skipped / 0 failures** (was 6/338 on 2026-08-22, and 40/193 on 2026-05-31 at `8b2f6701`). All five originally-listed causes stay fixed:
-  - [x] **Stale schema reference** — `connection_partition_test.exs` inserted `scheme:` into `outbound_connections`, renamed to `connection_type` by `20260208075139`. Also swapped the dead `pool_type: "mint_http2"` for `:streaming_h2_holder`.
-  - [x] **"Partition setup"** — NOT a missing helper. The traffic tables are range-sub-partitioned on the **UUIDv7 timestamp prefix**, and the test minted ids with `Ecto.UUID.generate()` (v4), whose random "timestamp" bits land outside every week partition → `check_violation: no partition of relation … found for row`. Fixed by generating `Uniq.UUID.uuid7()`, matching what the app writes. File is now 15/15.
-  - [x] **`routing_rules.tenant_id` is a real FK now** (added by the tenant-deletion work) — `port_routing_test.exs` and `wildcard_matching_test.exs` both fabricated `tenant_id = Ecto.UUID.generate()` in setup, so all 16 tests died at `Invalid value provided for tenant_id: does not exist`. Both now create a real tenant via `TestHelpers.create_tenant/0`.
-  - [x] **`execution_time_ms` → `execution_time_us`** — `rule_execution_partition_test.exs` still wrote the old field name (`NoSuchInput`).
-  - [x] **Silent pass uncovered** — `port_routing_test.exs` "logs execution details" passed a bare boolean to `assert_eventually/1`, which only retries on a *raised* assertion; the first poll returned `false` and the test passed having asserted nothing. Made real (`assert [execution] = executions` + per-field asserts) — and it then failed for cause: `RoutingRuleEngine.save_rule_executions/3` writes via `TrafficRepo` from a `Task`, whose sandbox transaction the reading side (Ash on `Repo`) cannot see. Fixed with a `traffic_repo/0` indirection reading `Application.get_env(:reactive_proxy, :traffic_repo, TrafficRepo)`, pointed at `Repo` in `config/test.exs` — the same escape hatch already used for `:search_repo` / `Timeline.repo/0`. A process-dictionary override cannot work here because the write happens in a spawned `Task`.
-  - [x] **The last 5 — the `flunk("T009…T012")` placeholders — are WRITTEN** (2026-08-23, uncommitted). They live in `test/reactive_proxy/proxy/streaming/h2_holder_codec_dispatch_test.exs` (the old note said `test/integration/`, which was wrong). The file moved to `use ReactiveProxy.DataCase, async: false` + `@moduletag :use_traffic_repo`: the codec runs in a spawned process, so it needs the *shared* sandbox owner, and the recording buffers write via TrafficRepo.
-    - Harness: loopback socket pair + hand-rolled H2 client (SETTINGS exchange, HPACK pair threaded per connection — a fresh codec per request desyncs both sides' dynamic tables) against a real Bandit upstream whose plug **reports every request it serves back to the test process**. That makes "the mock fired before upstream was contacted" a positive assertion (`refute_receive {:upstream_hit, _}`) rather than something inferred from a body a live upstream could also have produced.
-    - ⚠️ **The non-obvious prerequisite:** body-condition matching (Phase B) only engages when `handle_connection/2` is handed `streaming_decision: %{inspection_buffer: :allocate, inspection_cap_bytes: N}`. Production threads this in from `PathSelector`; every other `h2_holder_codec*_test.exs` leaves it nil, which is why none of them defer. Without it the body-matcher tests silently forward upstream instead.
-    - ⚠️ **A URL-only mock always shadows a body-matcher mock on the same path**, because `match_before_dispatch/3` runs at HEADERS time with `body = <<>>` and any match there is served immediately — deferral only happens on `:no_match`. So the over-cap test cannot be "two mocks, same path, watch the winner change with the cap"; that shape passes regardless of the cap. It instead sends an over-cap POST to a path where only the body matcher lives (asserting it does NOT fire and the upstream gets the full body) and then a second stream on the SAME connection to a URL-only mock (asserting URL matching still works and the over-cap stream did not poison the connection).
-    - All five were **mutation-checked**: removing the mock, removing the rule, dropping `streaming_decision`, and widening the cap each make exactly the intended test fail. They pass first try otherwise, which for tests this involved is worth not trusting on its own.
-    - The hand-rolled H2 client now lives in **`test/support/h2_test_client.ex`** (`ReactiveProxy.H2TestClient`: `connect/2`, `send_request/4`, `read_response/2`, `recv_content_frame/1`, `start_bandit/1`, `loopback_pair/0`, …) — this file is its first consumer. The other six `h2_*` test files still carry byte-identical private copies (`loopback_pair` ×6, `encode_frame` ×11); migrating them is mechanical and was left out of scope.
-  - ⚠️ **Flaky (not a failure to chase):** `upstream_mtls_handshake_test.exs` "H2 connector: same classification through the holder acquire" failed once in the 2026-08-22 full run with `:einval` instead of `{:client_cert_required, host}` — the 0ms alert-harvest recv loses the race under suite load. Green in the 2026-08-23 full run and 3/3 when the file runs alone.
 
 ## Code Quality & Refactoring
 - [ ] Can we start fresh with one migration? (If yes, natural umbrella for the UUIDv7/rename migration batch above)
@@ -171,6 +162,22 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [x] Cant delete tenants
   - Done 2026-08-22: deletion is hard but possible and identical across UI, MCP and the new `DELETE /api/json/tenants/:id`. Rules live in the Tenant `:destroy` action (`TenantDeletable` validation + `CascadeTenantDeletion`): tenant must be disabled, have no OTHER members (the acting super admin's own membership no longer blocks — that was the dead end), and the operator must first delete environments, variables, tests, rules, scenarios, saved searches, auth profiles, API keys (incl. keys defaulting to the tenant), all certificate kinds and reverse sites; the error lists each kind with a count. Proxy users, recorded traffic (partitions dropped post-commit + global-default rows purged), version rows, files and caches go with the tenant. See `docs/TENANT_DELETION.md`.
 
+- [x] Advanced search on Test Result =true|false does not work
+- [x] "Ignored Assertion Body Fields (JSON Paths)" does not work
+  - DONE 2026-08-25 — the paths never reached a MOCK's request
+    assertions: those are evaluated by `TestExecutor.evaluate_request_assertions/3`,
+    not `Assertions.Evaluator`, which is what folds `:global_ignore_fields` in
+    (spies and probes always got them). Applied at evaluation now, and baked
+    into compiled modules at compile time — compiled mocks baked no assertions
+    at all before, so they evaluated none.
+- [x] "Ignored Assertion Body Fields (JSON Paths)" is not visible in view mode
+  - DONE 2026-08-25 — view-mode row added to Testing & Auto-Mock,
+    next to the other ignore lists.
+- [x] Search page should first list the 20 hits in the table then go on with the stats/graphs. And lets add a excution/search time info
+- [x] Rename SEQ in test/policy to STEP
+  - No, would conflict with STEP in test scenarios
+- [x] Change the order of Response Assertions and Request Assertion in Spies UI
+
 ## UI/Frontend
 - [x] In Tests add "Staless check button" to the rows. And add support for stalness enable/disable and delete on the node level
   - Verified 2026-08-22: all three exist in `tests_list_tab`. Row-level check is the `check_staleness` button (`tests_list_tab.html.heex:589`, handler `:1600`); node level has `node_check_staleness` (`:1650`) plus `node_enable_tests` / `node_disable_tests` / `node_delete_tests` (`:1757`–`:1765`). The staleness buttons are gated on `Licensing.feature_enabled?(:test_staleness)`.
@@ -188,9 +195,75 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [x] (PR #63 review, low-sev) `streaming_http_adapter.ex:~237` bare-`spawn` H2 response drainer — MOOT 2026-08-22: the file no longer exists (deleted with the legacy forwarding path), and nothing in `lib/`, `test/` references `StreamingHttpAdapter`.
 - [x] (PR #63 review, low-sev) `h2_to_h1_translator.ex` synchronous `:ready` handshake — FIXED (verified 2026-08-22). The module moved to `proxy/streaming/bridge/h2_to_h1_translator.ex`; `do_start/5` now returns the handle straight off `spawn_link` and the `receive … after 1_000` is gone, with the reasoning recorded in-file at `:112-120` (the owner's `feed_body`/`abort` simply queue in the child mailbox).
 
+- [x] Decide the fate of the rule evaluation-mode cache TTL (`@eval_mode_cache_ttl_ms`, `RoutingRules.RuleEvaluator`)
+  - DONE 2026-08-23 (uncommitted) — **option (b)**, stale-while-revalidate. The
+    deployment shape is multi-instance (`deploy/ha-example`), so dropping the TTL
+    was out; the fix was to stop a request ever paying for it.
+  - `@eval_mode_cache_ttl_ms` is now `@eval_mode_ttl_ms` and is a *revalidation
+    trigger*, not a request-path cost: an expired entry is served as-is and the
+    compilation-status read runs in a `Task` under `ReactiveProxy.TaskSupervisor`.
+    So after the first request for a tenant, that DB read never lands on a
+    request again — the recurring ms spike in the monitor's Rules badge is gone —
+    while the expiry still bounds how long a second instance can miss a peer's
+    activation.
+  - Guards, all with tests: single-flight via an `:eval_mode_refreshing` ETS slot
+    (`insert_new`), stealable after `@eval_mode_refresh_lock_ms` (30s) so a
+    killed task can't wedge a tenant; `@eval_mode_max_stale_ms` (15 min) ceiling
+    past which the caller does pay, so persistent refresh failure degrades to the
+    old behavior rather than serving an answer nobody confirmed;
+    `commit_refresh/4` writes only if the entry it set out to replace is still
+    there, so a refresh in flight during an activation cannot resurrect the
+    pre-activation mode and pin it for another TTL.
+  - ⚠️ **Latent bug fixed en route:** `fetch_evaluation_mode/1` collapsed
+    `{:error, _}` into `:interpreted` **and cached it**, so one DB blip dropped a
+    tenant off its compiled rules for a full 5 minutes, silently. It now returns
+    `{:ok, mode} | :error`; only `{:ok, _}` is cached, and the error is logged.
+  - Review fixes (2026-08-23, same day): a 5s **negative-cache window**
+    (`@eval_mode_error_retry_ms`, key `:eval_mode_retry_after`) so a failing DB
+    costs one read per window per tenant, not one per request, and never spawns
+    a refresh Task per request; a failed sync read past the staleness ceiling
+    now serves the STALE mode, not `:interpreted`; `resolve_compiled_mode/2`
+    returns `{:ok, _} | :error` and only `:not_found`/`:code.load_binary`
+    failures are cacheable (a DB error reading bytecode is not — it used to be
+    cached as interpreted, pre-existing); every confirmed-mode write goes
+    through `store_mode/4`, which drops the TTL-less `:host_has_rules` verdicts
+    when the mode actually changed; a failed rules read no longer caches a
+    `false` host gate; `start_child` is wrapped in `catch :exit`. Telemetry
+    `[:reactive_proxy, :routing_rules, :eval_mode, :refresh_scheduled |
+    :refreshed | :refresh_failed]`, registered in `RoutingRulesHandler`. Tests:
+    `test/reactive_proxy/routing_rules/rule_evaluator_eval_mode_cache_test.exs`
+    (the CAS test is deterministic: it holds the shared sandbox connection in a
+    transaction so the refresh task's read queues behind the re-prime).
+  - Still open (unchanged, and now a genuine safety net rather than the only
+    mechanism): cross-instance invalidation via PubSub once clustering is on.
+- [x] Add cheap load-balancer liveness probe (`/up`)
+  - Done 2026-08-22: `ReactiveProxyWeb.UpController` — unauthenticated, no DB, no session, no pipeline. 200 when the proxy listener is up with running accept workers; 503 when it is gone, has zero workers, or `ProxyHelpers.shutting_down?/0` is set. Body: `draining`, `proxy.{port,acceptWorkers,activeConnections}`; `cache-control: no-store`. Deliberately NO node identity — unauthenticated endpoint, and `node()` leaks the internal host/IP.
+  - ⚠️ Correction (review, 2026-08-23): the SIGTERM 503 window does NOT exist. `:shutting_down` is set by `HttpProxyServer.terminate/2`, but `Application` lists `Proxy.Supervisor` BEFORE `ReactiveProxyWeb.Endpoint` and OTP terminates children in reverse — Phoenix stops serving first, so an LB polling through a SIGTERM sees refused connections, never `draining: true`. It still evicts the node, just less gracefully. The `draining` branch goes live only for a flag set while the endpoint is up, which is the follow-up below.
+  - ⚠️ The load-bearing detail: `config/prod.exs` excludes `/up` from `force_ssl`. Without it a plain-HTTP probe gets a 301 before reaching the controller, and any LB check accepting 3xx (like the old `rstatus ^[23]`) would call a draining node healthy forever. Both `deploy/ha-example` HAProxy configs now check `GET /up` with `http-check expect status 200`.
+  - DB health is deliberately NOT part of the verdict — failing readiness on a shared dependency would pull every node at once. That stays in the deep bearer-gated `/health`.
+  - Follow-up DONE 2026-08-23 (uncommitted): **preemptive drain**, round-one item 2 in `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md`. `HttpProxyServer.start_draining/0` / `stop_draining/0` / `draining?/0` (delegating to `ProxyHelpers`) flip a `{HttpProxyServer, :draining}` persistent_term that takes `/up` to 503 while the node **keeps accepting and serving unchanged** — deliberately a SEPARATE flag from `:shutting_down`, which the H1/HTTPS/CONNECT keep-alive loops read to bail before their next request (right for a closing listener, wrong for a drain). `/up` reads both flags and reports `reason: "draining"` vs `"shutting down"`; `reset_draining_on_boot/0` clears the flag at `Application.start/2` (persistent_term outlives an in-VM app restart); the hold is clamped at 120s (a hold longer than the orchestrator grace period is SIGKILLed before the drain runs).
+  - **The SIGTERM 503 window now exists**, closing the correction above: `Application.prep_stop/1` sets the drain flag while the whole tree is still up, then holds for `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS` (`Defaults.shutdown_drain_hold_seconds/0`) so the LB can poll and act. Default **0** — a hold is only useful behind an LB, and paying it on every `mix phx.server` restart and at the end of every test run would be a tax for nothing. Keep the orchestrator's stop grace period above hold + `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS` + 5s. `prep_stop/1` never raises; a crash there would abort the orderly stop.
+  - ⚠️ Behavior change: `/up` now checks the drain flags BEFORE the `DISABLE_PROXY_SERVER` branch, so a drained **web-only** node also reports 503 (it is still behind the LB, and `prep_stop/1` drains every node). `/up` distinguishes `reason: "draining"` from `reason: "shutting down"`; `/health` reports a drained node as `UP` with `draining: true` rather than DOWN — the listener is healthy, an operator took it out of rotation on purpose, and calling that an error would page someone mid-deploy.
+  - Not built (deliberate): an authenticated HTTP endpoint for the same lever. RPC is this project's documented ops path and needs no new auth surface on an action that takes a node out of production. Tests: `test/reactive_proxy/proxy/preemptive_drain_test.exs`.
+
 ## Database
 - [x] Fix misleading `http_exchanges` protocol column naming (DONE 2026-08-22, uncommitted: column + attribute + all readers/writers/tests renamed to `upstream_protocol`; legacy recorder never set it — constant "HTTP/1.1", correct since legacy forwarding is H1-only). `protocol_version` was NOT a generic "request/response version" (as its description in `http_exchange.ex:712` claims) — on the streaming path it's assigned the **upstream** protocol (`streaming/recording.ex:430,451` → `protocol_version: upstream_protocol`), paired with `client_protocol` (the inbound side, `recording.ex:394`). The Observatory "Protocol Flow" line reads them as exactly that Client→Upstream pair. Rename the column to `upstream_protocol` to mirror `client_protocol`, and fix the schema description. Before relying on it, verify the legacy `http_proxy_server.ex` recording path stamps it with the same "upstream" meaning (not the request's HTTP version) — possible cross-path inconsistency.
   - ~~Related: remove the redundant/incoherent `forwarding_mode` field~~ **DONE (2026-05-29)** — attribute + Postgres column dropped (`20260529093008_drop_forwarding_mode`), all writers removed, Observatory now derives topology in `protocol_flow/1`, ~13 system tests + 1 unit test updated. Mock is NOT derivable from protocols (records `protocol_version "HTTP/1.1"` like a real forward) — the reliable mock signal is `test_executed`/`executed_test_id`. See `docs/FORWARDING_MODE_CLEANUP_PLAN.md`. The `protocol_version → upstream_protocol` rename above is DONE 2026-08-22.
+
+## Testing Infrastructure
+- [x] Fix pre-existing `mix test --only integration` failures. **GREEN 2026-08-23: 339 passed / 1 skipped / 0 failures** (was 6/338 on 2026-08-22, and 40/193 on 2026-05-31 at `8b2f6701`). All five originally-listed causes stay fixed:
+  - [x] **Stale schema reference** — `connection_partition_test.exs` inserted `scheme:` into `outbound_connections`, renamed to `connection_type` by `20260208075139`. Also swapped the dead `pool_type: "mint_http2"` for `:streaming_h2_holder`.
+  - [x] **"Partition setup"** — NOT a missing helper. The traffic tables are range-sub-partitioned on the **UUIDv7 timestamp prefix**, and the test minted ids with `Ecto.UUID.generate()` (v4), whose random "timestamp" bits land outside every week partition → `check_violation: no partition of relation … found for row`. Fixed by generating `Uniq.UUID.uuid7()`, matching what the app writes. File is now 15/15.
+  - [x] **`routing_rules.tenant_id` is a real FK now** (added by the tenant-deletion work) — `port_routing_test.exs` and `wildcard_matching_test.exs` both fabricated `tenant_id = Ecto.UUID.generate()` in setup, so all 16 tests died at `Invalid value provided for tenant_id: does not exist`. Both now create a real tenant via `TestHelpers.create_tenant/0`.
+  - [x] **`execution_time_ms` → `execution_time_us`** — `rule_execution_partition_test.exs` still wrote the old field name (`NoSuchInput`).
+  - [x] **Silent pass uncovered** — `port_routing_test.exs` "logs execution details" passed a bare boolean to `assert_eventually/1`, which only retries on a *raised* assertion; the first poll returned `false` and the test passed having asserted nothing. Made real (`assert [execution] = executions` + per-field asserts) — and it then failed for cause: `RoutingRuleEngine.save_rule_executions/3` writes via `TrafficRepo` from a `Task`, whose sandbox transaction the reading side (Ash on `Repo`) cannot see. Fixed with a `traffic_repo/0` indirection reading `Application.get_env(:reactive_proxy, :traffic_repo, TrafficRepo)`, pointed at `Repo` in `config/test.exs` — the same escape hatch already used for `:search_repo` / `Timeline.repo/0`. A process-dictionary override cannot work here because the write happens in a spawned `Task`.
+  - [x] **The last 5 — the `flunk("T009…T012")` placeholders — are WRITTEN** (2026-08-23, uncommitted). They live in `test/reactive_proxy/proxy/streaming/h2_holder_codec_dispatch_test.exs` (the old note said `test/integration/`, which was wrong). The file moved to `use ReactiveProxy.DataCase, async: false` + `@moduletag :use_traffic_repo`: the codec runs in a spawned process, so it needs the *shared* sandbox owner, and the recording buffers write via TrafficRepo.
+    - Harness: loopback socket pair + hand-rolled H2 client (SETTINGS exchange, HPACK pair threaded per connection — a fresh codec per request desyncs both sides' dynamic tables) against a real Bandit upstream whose plug **reports every request it serves back to the test process**. That makes "the mock fired before upstream was contacted" a positive assertion (`refute_receive {:upstream_hit, _}`) rather than something inferred from a body a live upstream could also have produced.
+    - ⚠️ **The non-obvious prerequisite:** body-condition matching (Phase B) only engages when `handle_connection/2` is handed `streaming_decision: %{inspection_buffer: :allocate, inspection_cap_bytes: N}`. Production threads this in from `PathSelector`; every other `h2_holder_codec*_test.exs` leaves it nil, which is why none of them defer. Without it the body-matcher tests silently forward upstream instead.
+    - ⚠️ **A URL-only mock always shadows a body-matcher mock on the same path**, because `match_before_dispatch/3` runs at HEADERS time with `body = <<>>` and any match there is served immediately — deferral only happens on `:no_match`. So the over-cap test cannot be "two mocks, same path, watch the winner change with the cap"; that shape passes regardless of the cap. It instead sends an over-cap POST to a path where only the body matcher lives (asserting it does NOT fire and the upstream gets the full body) and then a second stream on the SAME connection to a URL-only mock (asserting URL matching still works and the over-cap stream did not poison the connection).
+    - All five were **mutation-checked**: removing the mock, removing the rule, dropping `streaming_decision`, and widening the cap each make exactly the intended test fail. They pass first try otherwise, which for tests this involved is worth not trusting on its own.
+    - The hand-rolled H2 client now lives in **`test/support/h2_test_client.ex`** (`ReactiveProxy.H2TestClient`: `connect/2`, `send_request/4`, `read_response/2`, `recv_content_frame/1`, `start_bandit/1`, `loopback_pair/0`, …) — this file is its first consumer. The other six `h2_*` test files still carry byte-identical private copies (`loopback_pair` ×6, `encode_frame` ×11); migrating them is mechanical and was left out of scope.
+  - ⚠️ **Flaky (not a failure to chase):** `upstream_mtls_handshake_test.exs` "H2 connector: same classification through the holder acquire" failed once in the 2026-08-22 full run with `:einval` instead of `{:client_cert_required, host}` — the 0ms alert-harvest recv loses the race under suite load. Green in the 2026-08-23 full run and 3/3 when the file runs alone.
 
 ## Maybe/Future Ideas
 - [x] Add auth info to each exchange and save it in the database. The idea is that we should see the auth and then "connection" path. Did we originate from CONNECT or CONNECT h/2
