@@ -1374,6 +1374,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         )
         |> push_event("mark_row_expand_queued", %{id: message_id, queued: false})
 
+      {:error, reason} ->
+        Logger.error(
+          "[WS Messages] Failed to re-fetch message #{message_id} for collapse: #{inspect(reason)}"
+        )
+
+        push_event(socket, "mark_row_expand_queued", %{id: message_id, queued: false})
+
       _pending_or_invalid ->
         push_event(socket, "mark_row_expand_queued", %{id: message_id, queued: false})
     end

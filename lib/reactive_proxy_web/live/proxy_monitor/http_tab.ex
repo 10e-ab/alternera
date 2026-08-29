@@ -2721,6 +2721,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         |> stream_insert(:http_exchanges, Map.put(exchange, :expanded, false))
         |> push_event("mark_row_expand_queued", %{id: exchange_id, queued: false})
 
+      {:error, reason} ->
+        Logger.error(
+          "[HTTP Tab] Failed to re-fetch exchange #{exchange_id} for collapse: #{inspect(reason)}"
+        )
+
+        push_event(socket, "mark_row_expand_queued", %{id: exchange_id, queued: false})
+
       _pending_or_invalid ->
         push_event(socket, "mark_row_expand_queued", %{id: exchange_id, queued: false})
     end

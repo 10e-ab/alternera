@@ -824,6 +824,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       {:ok, %WebSocketSession{} = session} ->
         session
 
+      {:error, reason} ->
+        Logger.error(
+          "[WS Sessions] Failed to fetch session #{row_id} for expansion toggle: #{inspect(reason)}"
+        )
+
+        nil
+
       other ->
         Logger.debug("[WS Sessions] Row fetch for #{row_id} returned #{inspect(other)}")
         nil
