@@ -627,6 +627,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
     socket =
       if Map.has_key?(cache, graph_type) do
+        # The cache paints the chart instantly, but it is frozen at its write
+        # time: minutes flushed since then are missing and its window ends in
+        # the past. Follow it with a fresh load so the graph catches up to now.
         cached = cache[graph_type]
 
         socket
@@ -636,6 +639,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         |> assign(:timeline_total_count, cached.total_count)
         |> assign(:timeline_has_data, cached.total_count > 0)
         |> push_cached_timeline_data(graph_type, cached)
+        |> load_timeline_data()
       else
         socket
         |> assign(:timeline_graph, graph_type)

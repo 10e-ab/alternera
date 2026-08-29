@@ -347,19 +347,7 @@ const TimelineChart = {
         curve: 'smooth',
         width: 2
       } : {},
-      xaxis: {
-        type: "datetime",
-        labels: {
-          datetimeUTC: false,
-          formatter: this.getTimeFormatter(),
-          style: {
-            colors: "#9CA3AF",
-            fontSize: "10px"
-          }
-        },
-        axisBorder: { show: false },
-        axisTicks: { show: false }
-      },
+      xaxis: this.buildXAxisConfig(),
       yaxis: this.getYAxisConfig(graphType),
       colors: this.colors[graphType] || this.colors.requests,
       dataLabels: { enabled: false },
@@ -393,6 +381,37 @@ const TimelineChart = {
     // Create chart instance
     this.chart = new ApexCharts(this.el, options);
     this.chart.render();
+  },
+
+  // The axis is pinned to the requested window rather than auto-ranged to the
+  // data: snapshots exist only for minutes with traffic, so auto-ranging makes
+  // a freshly created chart end at the last recorded bucket — a view that
+  // reads as "behind" when the newest minutes were simply quiet.
+  buildXAxisConfig() {
+    const xaxis = {
+      type: "datetime",
+      labels: {
+        datetimeUTC: false,
+        formatter: this.getTimeFormatter(),
+        style: {
+          colors: "#9CA3AF",
+          fontSize: "10px"
+        }
+      },
+      axisBorder: { show: false },
+      axisTicks: { show: false }
+    };
+
+    if (this.config) {
+      const minTime = new Date(this.config.from).getTime();
+      const maxTime = new Date(this.config.to).getTime();
+      if (!isNaN(minTime) && !isNaN(maxTime)) {
+        xaxis.min = minTime;
+        xaxis.max = maxTime;
+      }
+    }
+
+    return xaxis;
   },
 
   getTimeFormat() {
@@ -447,18 +466,7 @@ const TimelineChart = {
     } else {
       // Same graph type - clear stale data and update x-axis range for new search
       this.rawData = {};
-      const minTime = new Date(config.from).getTime();
-      const maxTime = new Date(config.to).getTime();
-
-      this.chart.updateOptions({
-        xaxis: {
-          min: minTime,
-          max: maxTime,
-          labels: {
-            formatter: this.getTimeFormatter()
-          }
-        }
-      });
+      this.chart.updateOptions({ xaxis: this.buildXAxisConfig() });
 
       // Clear the series so old data doesn't flash while new batches load
       const emptySeries = this.getSeriesConfig(graphType);
