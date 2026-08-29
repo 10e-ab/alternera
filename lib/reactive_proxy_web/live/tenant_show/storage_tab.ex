@@ -290,6 +290,10 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
               :ok ->
                 Logger.info("Truncated partition #{partition_name} for tenant #{tenant.id}")
 
+                # The rows are gone, so their body files are unreachable —
+                # reclaim them here as dropping the partition does.
+                FileCleanup.delete_period_files(table_type, tenant.id, period)
+
                 socket =
                   update_partition_in_stats(socket, table_type, partition_name, :zero)
 

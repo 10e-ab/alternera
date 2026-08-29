@@ -16,6 +16,11 @@ defmodule ReactiveProxyWeb.TenantShowLiveStorageAccessTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Partition.FileCleanup
+  alias ReactiveProxy.Partition.Manager
+  alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Partition.Period
   alias ReactiveProxy.Repo
   alias ReactiveProxyWeb.TenantShow.StorageTab
 
@@ -120,6 +125,52 @@ defmodule ReactiveProxyWeb.TenantShowLiveStorageAccessTest do
       assert updated.http_exchanges_retention == 5
       assert updated.cleanup_interval_hours == 12
     end
+
+    # Truncating emptied the table and left every body file the partition's
+    # rows pointed at on disk, unreachable and never reclaimed.
+    test "truncating a partition reclaims its body files", %{user: user, tenant: tenant} do
+      period = Period.from_date(:week, Date.utc_today())
+      :ok = Manager.create_tenant_partition(tenant.id)
+      :ok = Manager.create_time_partition(:http_exchanges, tenant.id, period)
+
+      on_exit(fn ->
+        File.rm_rf(Path.join([BodyStorage.storage_root(), "tenants", tenant.id]))
+        File.rm_rf(Path.join(FileCleanup.get_storage_dir(), tenant.id))
+      end)
+
+      body_path =
+        BodyStorage.generate_file_path(
+          Ecto.UUID.generate(),
+          tenant.id,
+          "http://example.com/orders",
+          "application/json"
+        )
+
+      File.write!(body_path, ~s({"order": 1}))
+
+      socket =
+        tenant
+        |> component_socket(user, true)
+        |> Phoenix.Component.assign(:current_week, current_week())
+
+      partition_name = Naming.partition_name(:http_exchanges, tenant.id, period)
+
+      assert {:noreply, _socket} =
+               StorageTab.handle_event(
+                 "truncate_partition",
+                 %{"partition" => partition_name},
+                 socket
+               )
+
+      assert_received {:storage_tab_notify, {:success, message}}
+      assert message =~ "truncated"
+
+      refute File.exists?(body_path)
+    end
+  end
+
+  defp current_week do
+    :calendar.iso_week_number(Date.to_erl(Date.utc_today()))
   end
 
   describe "server-side guards" do

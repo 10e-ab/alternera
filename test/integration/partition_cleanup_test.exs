@@ -14,9 +14,11 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
   @moduletag :integration
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Partition.FileCleanup
   alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Partition.Period
   alias ReactiveProxy.Workers.PartitionCleanupWorker
 
   setup do
@@ -33,9 +35,9 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
     :ok = Manager.create_tenant_partition(tenant.id)
 
     on_exit(fn ->
-      # Cleanup any test files
-      tenant_dir = Path.join(FileCleanup.get_storage_dir(), tenant.id)
-      File.rm_rf(tenant_dir)
+      # Cleanup any test files — both storage layouts
+      File.rm_rf(Path.join(FileCleanup.get_storage_dir(), tenant.id))
+      File.rm_rf(Path.join([BodyStorage.storage_root(), "tenants", tenant.id]))
     end)
 
     %{tenant: tenant}
@@ -162,6 +164,78 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
     end
   end
 
+  describe "file cleanup covers the tree the recorders actually write" do
+    # The regression these cover: cleanup only ever deleted the period tree
+    # (`{tenant}/http/{period}/`) written by StreamingBodyCollector, while every
+    # body spilled by the streaming path goes to the date tree
+    # (`tenants/{tenant}/{YYYY}/{MM}/{DD}/`). Retention reported success and
+    # left the bytes on disk forever.
+    test "removes a body file written through BodyStorage", %{tenant: tenant} do
+      path =
+        BodyStorage.generate_file_path(
+          Ecto.UUID.generate(),
+          tenant.id,
+          "http://example.com/orders",
+          "application/json"
+        )
+
+      File.write!(path, ~s({"order": 1}))
+      assert File.exists?(path)
+
+      period = Period.from_date(:week, Date.utc_today())
+      assert :ok = FileCleanup.delete_period_files(:http_exchanges, tenant.id, period)
+
+      refute File.exists?(path)
+    end
+
+    test "removes every day the period covers, and only those", %{tenant: tenant} do
+      period = Period.from_date(:week, Date.utc_today())
+
+      first_day = write_body_file(tenant.id, period.start_date)
+      last_day = write_body_file(tenant.id, Date.add(period.end_date, -1))
+      # One day before the period starts belongs to the previous partition.
+      previous_period = write_body_file(tenant.id, Date.add(period.start_date, -1))
+
+      assert :ok = FileCleanup.delete_period_files(:http_exchanges, tenant.id, period)
+
+      refute File.exists?(first_day)
+      refute File.exists?(last_day)
+      assert File.exists?(previous_period)
+    end
+
+    test "removes websocket payloads from their own subdirectory", %{tenant: tenant} do
+      period = Period.from_date(:week, Date.utc_today())
+      payload = write_body_file(tenant.id, Date.utc_today(), "ws")
+
+      assert :ok = FileCleanup.delete_period_files(:websocket_messages, tenant.id, period)
+
+      refute File.exists?(payload)
+    end
+
+    test "leaves http bodies alone when a websocket partition is dropped", %{tenant: tenant} do
+      period = Period.from_date(:week, Date.utc_today())
+      body = write_body_file(tenant.id, Date.utc_today())
+
+      assert :ok = FileCleanup.delete_period_files(:websocket_messages, tenant.id, period)
+
+      assert File.exists?(body)
+    end
+
+    test "never touches the tenant's mock body files", %{tenant: tenant} do
+      # Mock bodies live at `{storage_dir}/{tenant_id}/` — the parent of the
+      # period tree — and are owned by Testing.Test, not by retention.
+      mock_dir = Path.join(FileCleanup.get_storage_dir(), tenant.id)
+      File.mkdir_p!(mock_dir)
+      mock_path = Path.join(mock_dir, "mock_response_#{System.unique_integer([:positive])}.bin")
+      File.write!(mock_path, "mock body")
+
+      period = Period.from_date(:week, Date.utc_today())
+      assert :ok = FileCleanup.delete_period_files(:http_exchanges, tenant.id, period)
+
+      assert File.exists?(mock_path)
+    end
+  end
+
   # Helper functions
 
   defp current_week do
@@ -192,5 +266,15 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
     end
 
     week_dir
+  end
+
+  defp write_body_file(tenant_id, date, subdir \\ nil) do
+    dir = BodyStorage.date_dir(tenant_id, date, subdir)
+    File.mkdir_p!(dir)
+
+    path = Path.join(dir, "#{Ecto.UUID.generate()}_body.json")
+    File.write!(path, ~s({"day": "#{Date.to_iso8601(date)}"}))
+
+    path
   end
 end

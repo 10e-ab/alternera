@@ -72,8 +72,15 @@ If not configured, the following defaults are used:
 ### Body Storage Directory
 - Must be writable by the application
 - Stores large request/response bodies (>64KB)
-- Organized by date: `YYYY/MM/DD/filename`
-- Files are automatically cleaned up based on retention policies
+- Recorded traffic is organized by tenant and date:
+  - HTTP bodies: `tenants/<tenant_id>/YYYY/MM/DD/<record_id>_<endpoint>.<ext>`
+  - WebSocket payloads: `tenants/<tenant_id>/ws/YYYY/MM/DD/<message_id>_<endpoint>.dat`
+  - Legacy layout still swept on cleanup: `<tenant_id>/{http,websocket}/<period>/`
+- Mock response bodies live at `<tenant_id>/mock_response_*.bin`. They are
+  configuration, not traffic, and retention never touches them.
+- Traffic files are deleted when their partition is dropped by retention or
+  dropped/truncated by hand from the tenant's Storage tab. Day directories are
+  removed whole, so a partition reclaims every body recorded on its dates.
 
 ## Production Considerations
 

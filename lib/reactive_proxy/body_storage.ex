@@ -388,29 +388,62 @@ defmodule ReactiveProxy.BodyStorage do
   end
 
   @doc """
-  Cleanup all files for a specific tenant.
-  This removes all stored body files for the given tenant ID.
+  Cleanup all recorded-traffic body files for a specific tenant.
   Returns the number of files deleted.
+
+  Covers both layouts: the date tree (`tenants/<id>/`) and the period tree
+  written by `StreamingBodyCollector` (`<id>/http/`, `<id>/websocket/`).
+
+  A tenant's MOCK bodies also live under `<id>/`, one level above the period
+  tree, and are deliberately left alone — they are configuration owned by
+  `Testing.Test`, not recorded traffic. Deleting the whole `<id>` directory
+  is reserved for tenant deletion.
   """
   @spec cleanup_tenant_files(String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
   def cleanup_tenant_files(tenant_id) when is_binary(tenant_id) do
-    # Use new path structure: /tenants/<tenant_id>/
-    tenant_path = Path.join([storage_dir(), "tenants", tenant_id])
-
-    case File.rm_rf(tenant_path) do
-      {:ok, files_and_dirs} ->
-        # Count only files, not directories
-        file_count =
-          files_and_dirs
-          |> Enum.filter(&(Path.extname(&1) == ".bin"))
-          |> length()
-
+    [
+      Path.join([storage_dir(), "tenants", tenant_id]),
+      Path.join([storage_dir(), tenant_id, "http"]),
+      Path.join([storage_dir(), tenant_id, "websocket"])
+    ]
+    |> Enum.reduce({:ok, 0}, fn path, acc -> rm_rf_counting(path, acc) end)
+    |> case do
+      {:ok, file_count} ->
         Logger.info("Cleaned up #{file_count} files for tenant #{tenant_id}")
         {:ok, file_count}
 
-      {:error, reason, _file} ->
+      {:error, reason} ->
         Logger.error("Failed to cleanup tenant files: #{inspect(reason)}")
         {:error, reason}
+    end
+  end
+
+  defp rm_rf_counting(_path, {:error, _} = error), do: error
+
+  defp rm_rf_counting(path, {:ok, count}) do
+    # Counted before the delete: `File.rm_rf/1` reports directories alongside
+    # files, and the paths it returns no longer exist to be told apart.
+    files = count_files(path)
+
+    case File.rm_rf(path) do
+      {:ok, _removed} -> {:ok, count + files}
+      {:error, reason, _file} -> {:error, reason}
+    end
+  end
+
+  defp count_files(path) do
+    cond do
+      File.regular?(path) ->
+        1
+
+      File.dir?(path) ->
+        case File.ls(path) do
+          {:ok, entries} -> Enum.sum(Enum.map(entries, &count_files(Path.join(path, &1))))
+          {:error, _reason} -> 0
+        end
+
+      true ->
+        0
     end
   end
 
@@ -569,6 +602,66 @@ defmodule ReactiveProxy.BodyStorage do
   end
 
   @doc """
+  Directory holding the body files written on `date` for `tenant_id`.
+
+  Path scheme: `{storage_dir}/tenants/{tenant_id}/[{subdir}/]{YYYY}/{MM}/{DD}`.
+
+  Every writer of a stored body goes through here — `generate_file_path/4`
+  for HTTP bodies (`store_body/9` and `BodyTee`) and `WebSocketRecorder`
+  with `subdir: "ws"` — and so does `Partition.FileCleanup`, which deletes
+  these directories when a traffic partition is dropped or truncated. Keep
+  them on this one function: when the layouts drifted apart, retention
+  deleted a directory nothing wrote to and every spilled body leaked.
+  """
+  @spec date_dir(String.t() | nil, Date.t(), String.t() | nil) :: String.t()
+  def date_dir(tenant_id, %Date{} = date, subdir \\ nil) do
+    year = to_string(date.year)
+    month = date.month |> to_string() |> String.pad_leading(2, "0")
+    day = date.day |> to_string() |> String.pad_leading(2, "0")
+
+    segments =
+      [storage_dir(), "tenants", tenant_dir_segment(tenant_id), subdir, year, month, day]
+      |> Enum.reject(&is_nil/1)
+
+    Path.join(segments)
+  end
+
+  # SECURITY: a tenant id reaches this path from recorded traffic, so anything
+  # that isn't a UUID is parked under "system" rather than trusted as a path
+  # segment.
+  defp tenant_dir_segment(nil), do: "system"
+
+  defp tenant_dir_segment(<<_::128>> = uuid), do: Ecto.UUID.cast!(uuid)
+
+  defp tenant_dir_segment(id) when is_binary(id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, valid_uuid} -> valid_uuid
+      :error -> "system"
+    end
+  end
+
+  defp tenant_dir_segment(_), do: "system"
+
+  # mkdir_p one level at a time — a single mkdir_p can fail on some
+  # filesystems where the stepwise walk succeeds.
+  defp mkdir_ancestors(dir) do
+    dir
+    |> Path.split()
+    |> Enum.reduce_while({:ok, nil}, fn segment, {:ok, acc} ->
+      path = if acc, do: Path.join(acc, segment), else: segment
+
+      case File.mkdir_p(path) do
+        :ok -> {:cont, {:ok, path}}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+    |> case do
+      {:ok, _} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
   Generates the canonical on-disk path for a body file based on tenant,
   record id, url, and content type. Creates parent directories as needed.
 
@@ -577,38 +670,7 @@ defmodule ReactiveProxy.BodyStorage do
   """
   @spec generate_file_path(String.t(), String.t() | nil, String.t(), String.t()) :: String.t()
   def generate_file_path(record_id, tenant_id, url, content_type) do
-    # Create tenant-based directory structure with date subdirectories
-    date = Date.utc_today()
-    year = to_string(date.year)
-    month = date.month |> to_string() |> String.pad_leading(2, "0")
-    day = date.day |> to_string() |> String.pad_leading(2, "0")
-
-    # Organize by tenant first, then date
-    # Using /tenants/<id>/body_storage/... structure (similar to certificate storage)
-    # If no tenant_id, use "system" folder
-    # Convert binary UUID to string if necessary
-    # SECURITY: Validate tenant_id format to prevent path traversal attacks
-    tenant_id_str =
-      case tenant_id do
-        nil ->
-          "system"
-
-        <<_::128>> = uuid ->
-          Ecto.UUID.cast!(uuid)
-
-        id when is_binary(id) ->
-          # Validate that the string is a valid UUID format to prevent path traversal
-          case Ecto.UUID.cast(id) do
-            {:ok, valid_uuid} -> valid_uuid
-            :error -> "system"
-          end
-
-        _ ->
-          "system"
-      end
-
-    # Build path: /tenants/<tenant_id>/year/month/day/
-    dir = Path.join([storage_dir(), "tenants", tenant_id_str, year, month, day])
+    dir = date_dir(tenant_id, Date.utc_today())
 
     # Create directory with better error handling
     case File.mkdir_p(dir) do
@@ -618,18 +680,8 @@ defmodule ReactiveProxy.BodyStorage do
       {:error, reason} ->
         Logger.error("Failed to create directory #{dir}: #{inspect(reason)}")
         # Try to create parent directories one by one
-        storage_base = storage_dir()
-        tenants_dir = Path.join(storage_base, "tenants")
-        tenant_dir = Path.join(tenants_dir, tenant_id_str)
-        year_dir = Path.join(tenant_dir, year)
-        month_dir = Path.join(year_dir, month)
-
-        with :ok <- File.mkdir_p(storage_base),
-             :ok <- File.mkdir_p(tenants_dir),
-             :ok <- File.mkdir_p(tenant_dir),
-             :ok <- File.mkdir_p(year_dir),
-             :ok <- File.mkdir_p(month_dir),
-             :ok <- File.mkdir_p(dir) do
+        with :ok <- File.mkdir_p(storage_dir()),
+             :ok <- mkdir_ancestors(dir) do
           :ok
         else
           {:error, err} ->
