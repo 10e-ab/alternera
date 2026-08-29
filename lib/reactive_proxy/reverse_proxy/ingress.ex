@@ -239,7 +239,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
         refusal
 
       asterisk_form_misuse?(parsed) ->
-        {:refuse, 400,
+        {:refuse, 400, :asterisk_form_misuse,
          "asterisk-form request target with method #{inspect(parsed.method)} " <>
            "(client=#{client_ip}) — RFC 9112 §3.2.4 admits `*` only for OPTIONS"}
 
@@ -271,12 +271,12 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
         if major == ?1 do
           nil
         else
-          {:refuse, 505,
+          {:refuse, 505, :unsupported_http_version,
            "unsupported HTTP major version #{<<major>>} (client=#{client_ip}) — RFC 9112 §2.3"}
         end
 
       token ->
-        {:refuse, 400,
+        {:refuse, 400, :malformed_http_version,
          "malformed HTTP-version #{inspect(token)} (client=#{client_ip}) — " <>
            "RFC 9112 §2.3 is one digit either side of the dot"}
     end
