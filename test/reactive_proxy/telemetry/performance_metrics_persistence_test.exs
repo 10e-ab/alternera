@@ -28,6 +28,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsPersistenceTest do
   setup do
     PerformanceMetrics.enable()
     PerformanceMetrics.reset()
+
+    # `PerformanceMetrics` is a global GenServer, not sandboxed: left enabled it
+    # keeps sampling the accept workers every 500ms for the rest of the suite,
+    # and that sample is a call into whatever holds the AcceptWorkerSupervisor
+    # name. It killed the readiness probe test's stand-in supervisor. Disabled
+    # is the default, so hand it back that way.
+    on_exit(&PerformanceMetrics.disable/0)
+
     %{tenant: create_tenant(%{})}
   end
 
