@@ -3,8 +3,6 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjectionTest do
 
   alias ReactiveProxy.Proxy.Streaming.SpyInjection
 
-  require Logger
-
   describe "build_header_lines/4 — CRLF sanitization (response-splitting guard)" do
     test "strips CR/LF from a failure reason so it cannot inject header lines" do
       # A failed body assertion can embed raw upstream response bytes in its

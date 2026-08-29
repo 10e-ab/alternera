@@ -66,7 +66,7 @@ defmodule ReactiveProxyWeb.DriftSampleReviewTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp create_finding(tenant, test, exchange, summary_overrides \\ %{}) do
+  defp create_finding(tenant, test, exchange, summary_overrides) do
     TestUpdateCandidate
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: tenant.id,
