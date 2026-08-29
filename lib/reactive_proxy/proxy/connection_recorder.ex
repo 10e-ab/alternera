@@ -334,10 +334,26 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   # --- Outbound connections (proxy → upstream) ---
 
   @doc """
-  Record a new outbound connection. Returns the generated UUID.
+  Record a new outbound connection. Returns the generated UUID, or `nil` when
+  the dial carries no tenant to attribute the row to.
+
+  `outbound_connections.tenant_id` is the partition key and NOT NULL, so a
+  dial with no tenant — or with a non-UUID id, which `dump_uuid/1` reports
+  and nils — can only produce a row the database rejects with 23502. Skipping
+  the write buys nothing back (the row is unrecoverable either way) and costs
+  one guaranteed-poison insert per connection; the inbound side defers its
+  insert until auth names a tenant for the same reason. Both callers already
+  treat a nil record id as "nothing to close".
   """
-  @spec record_outbound_open(map()) :: binary()
+  @spec record_outbound_open(map()) :: binary() | nil
   def record_outbound_open(attrs) do
+    case dump_uuid(attrs[:tenant_id]) do
+      nil -> nil
+      tenant_id -> do_record_outbound_open(attrs, tenant_id)
+    end
+  end
+
+  defp do_record_outbound_open(attrs, tenant_id) do
     id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
 
@@ -361,7 +377,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         handshake_duration_us: attrs[:handshake_duration_us],
         max_concurrent_streams: attrs[:max_concurrent_streams],
         connected_at: now,
-        tenant_id: dump_uuid(attrs[:tenant_id]),
+        tenant_id: tenant_id,
         instance_id: ReactiveProxy.InstanceIdentity.id(),
         inserted_at: now,
         updated_at: now

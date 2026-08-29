@@ -56,6 +56,14 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
     |> TrafficRepo.one()
   end
 
+  # The skipped write is a non-event: give the (never-spawned) writer the same
+  # window a real insert gets before concluding nothing landed.
+  defp outbound_row_exists?(host) do
+    Process.sleep(50)
+
+    TrafficRepo.exists?(from(c in "outbound_connections", where: c.host == ^host))
+  end
+
   defp get_outbound(id) do
     from(c in "outbound_connections",
       where: c.id == type(^id, :binary_id),
@@ -380,6 +388,33 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
         assert conn.tls_version == "TLSv1.3"
         assert conn.max_concurrent_streams == 100
       end)
+    end
+
+    # outbound_connections.tenant_id is the partition key and NOT NULL, so a
+    # dial the recorder cannot attribute has no row to write — it used to buy
+    # one 23502 rejection per connection (measured: ~25-30 per suite run).
+    test "does not write a row for a dial with no tenant" do
+      refute ConnectionRecorder.record_outbound_open(%{
+               pool_type: :http1,
+               host: "no-tenant.example.com",
+               port: 80,
+               connection_type: :http,
+               tenant_id: nil
+             })
+
+      refute outbound_row_exists?("no-tenant.example.com")
+    end
+
+    test "does not write a row for a dial whose tenant id is not a UUID" do
+      refute ConnectionRecorder.record_outbound_open(%{
+               pool_type: :http1,
+               host: "bad-tenant.example.com",
+               port: 80,
+               connection_type: :http,
+               tenant_id: "not-a-uuid"
+             })
+
+      refute outbound_row_exists?("bad-tenant.example.com")
     end
   end
 
