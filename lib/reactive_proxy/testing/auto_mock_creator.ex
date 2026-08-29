@@ -613,9 +613,6 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   # The seq is opaque: `22.1` matches only `22.1`, never `22`. The entry request
   # carries no seq header at all and is addressed by the `null` token (or an
   # empty one).
-  #
-  # TODO: optional prefix match for dotted seqs (e.g. `22` selecting `22.*`) —
-  # exact only for now.
   defp spy_seq_match?(call_seq, spy_seq_header) when is_binary(spy_seq_header) do
     tokens =
       spy_seq_header
