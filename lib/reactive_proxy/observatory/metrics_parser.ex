@@ -3,10 +3,15 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
   Parses performance metrics from load test output or API reports into structured
   PerformanceMetric records.
 
-  Supports two parsing modes:
-  - Raw output parsing: Extracts per-scenario metrics from the ASCII table output
-    of load test scripts (preferred, as API metrics may be flushed before retrieval)
-  - API report parsing: Computes metrics from raw sample lists (legacy fallback)
+  Two parsing modes, both over load-test output:
+  - `parse_json_results/1` — the JSON results file (preferred)
+  - `parse_raw_output/1` — the ASCII table, when no JSON file was written
+
+  There is no longer a mode that reads the proxy's own metrics report. It
+  consumed raw sample lists keyed `:total_request`, `:request_complete`,
+  `:connect_setup`, `:broadcast_total` and `:resp_proc_total`; the aggregator
+  stopped producing that shape in feature 033 and three of those events lost
+  their emitters back in 024. It had no callers outside its own test.
   """
 
   require Logger
@@ -420,190 +425,6 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
       {val, _} -> val * multiplier
       :error -> nil
     end
-  end
-
-  @doc """
-  Parses a metrics report map into a list of structured metric records.
-  Legacy fallback - prefer parse_raw_output/1 for load test output.
-
-  ## Parameters
-  - `metrics_map` - Raw metrics map from `/api/test/metrics/report` or RPC call
-  - `scenario_name` - Name of the load test scenario (e.g., "Light load")
-  - `scenario_number` - Number of the scenario (1-5)
-
-  ## Returns
-  List of `%{metric_name: string, value: float, unit: string}` maps.
-  Returns empty list for nil or empty input.
-  """
-  @spec parse_metrics_report(map() | nil, String.t(), integer()) ::
-          [%{metric_name: String.t(), value: float(), unit: String.t()}]
-  def parse_metrics_report(nil, _scenario_name, _scenario_number), do: []
-
-  def parse_metrics_report(metrics_map, _scenario_name, _scenario_number) when metrics_map == %{},
-    do: []
-
-  def parse_metrics_report(metrics_map, _scenario_name, _scenario_number)
-      when is_map(metrics_map) do
-    response_time_metrics(metrics_map) ++
-      throughput_metrics(metrics_map) ++
-      error_metrics(metrics_map) ++
-      overhead_metrics(metrics_map) ++
-      db_metrics(metrics_map)
-  end
-
-  # Response time metrics from total_request samples
-  defp response_time_metrics(metrics) do
-    samples = get_samples(metrics, :total_request) || get_samples(metrics, "total_request")
-
-    case samples do
-      nil ->
-        []
-
-      samples when is_list(samples) ->
-        sorted = Enum.sort(samples)
-        count = length(sorted)
-
-        # Convert from microseconds to milliseconds to match JSON parser units
-        [
-          metric("p50_response_time", percentile(sorted, count, 50) / 1000, "ms"),
-          metric("p95_response_time", percentile(sorted, count, 95) / 1000, "ms"),
-          metric("p99_response_time", percentile(sorted, count, 99) / 1000, "ms"),
-          metric("max_response_time", Enum.max(sorted) / 1000, "ms"),
-          metric("avg_response_time", Enum.sum(sorted) / count / 1000, "ms")
-        ]
-    end
-  end
-
-  # Throughput from request count and total time
-  defp throughput_metrics(metrics) do
-    request_count =
-      (get_samples(metrics, :total_request) || get_samples(metrics, "total_request") || [])
-      |> length()
-
-    complete_samples =
-      get_samples(metrics, :request_complete) || get_samples(metrics, "request_complete") || []
-
-    compute_throughput(request_count, complete_samples) ||
-      precomputed_throughput(metrics) ||
-      []
-  end
-
-  defp compute_throughput(request_count, complete_samples)
-       when request_count > 0 and complete_samples != [] do
-    max_time_us = Enum.max(complete_samples)
-
-    if max_time_us > 0 do
-      rps = request_count / (max_time_us / 1_000_000)
-      [metric("throughput_rps", rps, "req/s")]
-    else
-      nil
-    end
-  end
-
-  defp compute_throughput(_request_count, _complete_samples), do: nil
-
-  defp precomputed_throughput(metrics) do
-    case get_value(metrics, :throughput_rps) || get_value(metrics, "throughput_rps") do
-      nil -> nil
-      val -> [metric("throughput_rps", val * 1.0, "req/s")]
-    end
-  end
-
-  # Error rate
-  defp error_metrics(metrics) do
-    case get_value(metrics, :error_rate) || get_value(metrics, "error_rate") do
-      nil ->
-        # Compute from error_count and total_request count
-        errors = get_value(metrics, :error_count) || get_value(metrics, "error_count") || 0
-
-        total =
-          (get_samples(metrics, :total_request) || get_samples(metrics, "total_request") || [])
-          |> length()
-
-        if total > 0 do
-          rate = errors / total * 100
-          [metric("error_rate", rate, "%")]
-        else
-          []
-        end
-
-      val ->
-        [metric("error_rate", val * 1.0, "%")]
-    end
-  end
-
-  # Overhead breakdown metrics
-  defp overhead_metrics(metrics) do
-    overhead_keys = [
-      {:authentication, "overhead_auth"},
-      {:routing_rules, "overhead_routing"},
-      {:connect_setup, "overhead_connect"},
-      {:broadcast_total, "overhead_broadcast"},
-      {:resp_proc_total, "overhead_response"},
-      {:total_request, "overhead_total"}
-    ]
-
-    Enum.flat_map(overhead_keys, fn {raw_key, metric_name} ->
-      samples =
-        get_samples(metrics, raw_key) || get_samples(metrics, Atom.to_string(raw_key)) || []
-
-      case samples do
-        [] ->
-          []
-
-        samples ->
-          avg = Enum.sum(samples) / length(samples)
-          [metric(metric_name, avg, "us")]
-      end
-    end)
-  end
-
-  # Database queue metrics
-  defp db_metrics(metrics) do
-    db_samples =
-      get_samples(metrics, :db_queue_time) || get_samples(metrics, "db_queue_time") || []
-
-    case db_samples do
-      [] ->
-        []
-
-      samples ->
-        sorted = Enum.sort(samples)
-        count = length(sorted)
-        avg = Enum.sum(sorted) / count
-
-        [
-          metric("db_queue_avg", avg, "us"),
-          metric("db_queue_p95", percentile(sorted, count, 95), "us")
-        ]
-    end
-  end
-
-  defp get_samples(metrics, key) when is_atom(key) do
-    case Map.get(metrics, key) do
-      samples when is_list(samples) and samples != [] -> samples
-      _ -> nil
-    end
-  end
-
-  defp get_samples(metrics, key) when is_binary(key) do
-    case Map.get(metrics, key) do
-      samples when is_list(samples) and samples != [] -> samples
-      _ -> nil
-    end
-  end
-
-  defp get_value(metrics, key) do
-    case Map.get(metrics, key) do
-      val when is_number(val) -> val
-      _ -> nil
-    end
-  end
-
-  defp percentile(sorted_list, count, pct) do
-    index = round(count * pct / 100) - 1
-    index = max(index, 0) |> min(count - 1)
-    Enum.at(sorted_list, index) * 1.0
   end
 
   defp metric(name, value, unit) do

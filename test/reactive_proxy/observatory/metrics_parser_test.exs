@@ -1,148 +1,159 @@
 defmodule ReactiveProxy.Observatory.MetricsParserTest do
+  @moduledoc """
+  Covers the parsing modes that are actually reachable.
+
+  This file used to test `parse_metrics_report/3`, which read the proxy's own
+  metrics report as raw sample lists (`:total_request`, `:request_complete`,
+  `:connect_setup`, …). Feature 033 stopped producing that shape and three of
+  those events had lost their emitters in 024, so the function was removed —
+  it had no callers outside this test. `TestWorker` reaches the parser through
+  `parse_json_results/1` and `parse_raw_output/1`, and those had no coverage
+  at all, which is how the dead mode survived.
+  """
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Observatory.MetricsParser
 
-  describe "parse_metrics_report/3" do
-    test "returns empty list for nil input" do
-      assert MetricsParser.parse_metrics_report(nil, "Light", 1) == []
+  describe "parse_json_map/1" do
+    test "returns an empty list for a non-map" do
+      assert MetricsParser.parse_json_map(nil) == []
+      assert MetricsParser.parse_json_map("nope") == []
     end
 
-    test "returns empty list for empty map" do
-      assert MetricsParser.parse_metrics_report(%{}, "Light", 1) == []
+    test "returns an empty list when the scenarios key is missing" do
+      assert MetricsParser.parse_json_map(%{"something_else" => []}) == []
     end
 
-    test "extracts response time metrics from total_request samples" do
-      metrics = %{
-        total_request: [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]
-      }
+    test "maps a known scenario name to its number" do
+      results =
+        MetricsParser.parse_json_map(%{
+          "scenarios" => [
+            %{
+              "name" => "Medium load",
+              "proxy" => %{
+                "requests_per_sec" => 120.5,
+                "error_count" => 2,
+                "duration_ms" => 30_000
+              }
+            }
+          ]
+        })
 
-      result = MetricsParser.parse_metrics_report(metrics, "Light", 1)
+      assert results != []
+      assert Enum.all?(results, &(&1.scenario_number == 2))
+      assert Enum.all?(results, &(&1.scenario_name == "Medium load"))
 
-      assert find_metric(result, "p50_response_time") != nil
-      assert find_metric(result, "p95_response_time") != nil
-      assert find_metric(result, "p99_response_time") != nil
-      assert find_metric(result, "max_response_time") != nil
-      assert find_metric(result, "avg_response_time") != nil
-
-      avg = find_metric(result, "avg_response_time")
-      assert avg.value == 0.55
-      assert avg.unit == "ms"
-
-      max = find_metric(result, "max_response_time")
-      assert max.value == 1.0
+      throughput = find_metric(results, "throughput")
+      assert throughput.value == 120.5
+      assert throughput.unit == "req/s"
     end
 
-    test "handles string keys in metrics map" do
-      metrics = %{
-        "total_request" => [100, 200, 300, 400, 500]
-      }
+    test "falls back to the positional index for an unknown scenario name" do
+      results =
+        MetricsParser.parse_json_map(%{
+          "scenarios" => [
+            %{"name" => "Bespoke run", "proxy" => %{"requests_per_sec" => 10}}
+          ]
+        })
 
-      result = MetricsParser.parse_metrics_report(metrics, "Medium", 2)
-
-      assert find_metric(result, "p50_response_time") != nil
-      assert find_metric(result, "avg_response_time").value == 0.3
+      assert Enum.all?(results, &(&1.scenario_number == 1))
+      assert Enum.all?(results, &(&1.scenario_name == "Bespoke run"))
     end
 
-    test "extracts overhead metrics" do
-      metrics = %{
-        authentication: [10, 20, 30],
-        routing_rules: [5, 10, 15],
-        connect_setup: [50, 100, 150],
-        broadcast_total: [20, 30, 40],
-        resp_proc_total: [15, 25, 35],
-        total_request: [100, 200, 300]
-      }
+    test "skips a malformed scenario without taking the rest of the run with it" do
+      results =
+        MetricsParser.parse_json_map(%{
+          "scenarios" => [
+            %{"no_name" => true},
+            %{"name" => "Light load", "proxy" => %{"requests_per_sec" => 7}}
+          ]
+        })
 
-      result = MetricsParser.parse_metrics_report(metrics, "Heavy", 3)
-
-      assert find_metric(result, "overhead_auth").value == 20.0
-      assert find_metric(result, "overhead_auth").unit == "us"
-      assert find_metric(result, "overhead_routing").value == 10.0
-      assert find_metric(result, "overhead_connect").value == 100.0
-      assert find_metric(result, "overhead_broadcast").value == 30.0
-      assert find_metric(result, "overhead_response").value == 25.0
+      assert find_metric(results, "throughput").value == 7.0
     end
 
-    test "extracts db queue metrics" do
-      metrics = %{
-        db_queue_time: [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
-      }
+    test "overhead is the THROUGHPUT shortfall against the direct run, not a latency ratio" do
+      results =
+        MetricsParser.parse_json_map(%{
+          "scenarios" => [
+            %{
+              "name" => "Light load",
+              # Latency deliberately identical on both sides: if the metric
+              # were latency-derived this would read 0%.
+              "proxy" => %{"requests_per_sec" => 45, "avg_response_ms" => 10.0},
+              "direct" => %{"requests_per_sec" => 60, "avg_response_ms" => 10.0}
+            }
+          ]
+        })
 
-      result = MetricsParser.parse_metrics_report(metrics, "Peak", 4)
-
-      db_avg = find_metric(result, "db_queue_avg")
-      assert db_avg != nil
-      assert db_avg.value == 55.0
-      assert db_avg.unit == "us"
-
-      db_p95 = find_metric(result, "db_queue_p95")
-      assert db_p95 != nil
+      overhead = find_metric(results, "proxy_overhead_pct")
+      assert overhead.unit == "%"
+      assert_in_delta overhead.value, 25.0, 0.01
     end
 
-    test "extracts pre-computed error rate" do
-      metrics = %{
-        error_rate: 2.5
-      }
+    test "omits overhead when there is no direct run to compare against" do
+      results =
+        MetricsParser.parse_json_map(%{
+          "scenarios" => [
+            %{"name" => "Light load", "proxy" => %{"requests_per_sec" => 50}}
+          ]
+        })
 
-      result = MetricsParser.parse_metrics_report(metrics, "Overload", 5)
-
-      error = find_metric(result, "error_rate")
-      assert error != nil
-      assert error.value == 2.5
-      assert error.unit == "%"
+      assert find_metric(results, "proxy_overhead_pct") == nil
     end
 
-    test "computes error rate from error_count and total_request" do
-      metrics = %{
-        error_count: 5,
-        total_request: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-      }
+    test "omits overhead when the direct run recorded no throughput" do
+      results =
+        MetricsParser.parse_json_map(%{
+          "scenarios" => [
+            %{
+              "name" => "Light load",
+              "proxy" => %{"requests_per_sec" => 50},
+              "direct" => %{"requests_per_sec" => 0}
+            }
+          ]
+        })
 
-      result = MetricsParser.parse_metrics_report(metrics, "Overload", 5)
+      assert find_metric(results, "proxy_overhead_pct") == nil
+    end
+  end
 
-      error = find_metric(result, "error_rate")
-      assert error != nil
-      assert error.value == 50.0
+  describe "parse_json_results/1" do
+    test "returns an empty list when the file is missing" do
+      assert MetricsParser.parse_json_results("/nonexistent/load_test_results.json") == []
     end
 
-    test "gracefully handles missing keys" do
-      metrics = %{
-        authentication: [10, 20]
-      }
+    test "returns an empty list when the file is not JSON", %{} do
+      path = Path.join(System.tmp_dir!(), "metrics_parser_test_#{System.unique_integer()}.json")
+      File.write!(path, "not json at all")
+      on_exit(fn -> File.rm(path) end)
 
-      result = MetricsParser.parse_metrics_report(metrics, "Light", 1)
-
-      # Should have overhead_auth but no response time metrics (no total_request)
-      assert find_metric(result, "overhead_auth") != nil
-      assert find_metric(result, "p50_response_time") == nil
+      assert MetricsParser.parse_json_results(path) == []
     end
 
-    test "handles single-element sample lists" do
-      metrics = %{
-        total_request: [500]
-      }
+    test "reads scenarios off disk" do
+      path = Path.join(System.tmp_dir!(), "metrics_parser_test_#{System.unique_integer()}.json")
 
-      result = MetricsParser.parse_metrics_report(metrics, "Light", 1)
+      File.write!(
+        path,
+        Jason.encode!(%{
+          "scenarios" => [
+            %{"name" => "Heavy load", "proxy" => %{"requests_per_sec" => 999}}
+          ]
+        })
+      )
 
-      assert find_metric(result, "p50_response_time").value == 0.5
-      assert find_metric(result, "avg_response_time").value == 0.5
-      assert find_metric(result, "max_response_time").value == 0.5
+      on_exit(fn -> File.rm(path) end)
+
+      results = MetricsParser.parse_json_results(path)
+      assert find_metric(results, "throughput").value == 999.0
+      assert Enum.all?(results, &(&1.scenario_number == 3))
     end
+  end
 
-    test "all values are floats" do
-      metrics = %{
-        total_request: [100, 200, 300],
-        authentication: [10, 20],
-        db_queue_time: [50, 100]
-      }
-
-      result = MetricsParser.parse_metrics_report(metrics, "Light", 1)
-
-      for metric <- result do
-        assert is_float(metric.value),
-               "Expected #{metric.metric_name} value to be float, got: #{inspect(metric.value)}"
-      end
+  describe "parse_raw_output/1" do
+    test "returns an empty list for output with no scenario tables" do
+      assert MetricsParser.parse_raw_output("nothing to see here") == []
     end
   end
 

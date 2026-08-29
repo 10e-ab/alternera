@@ -160,11 +160,7 @@ defmodule LoadTest.ConnectionTracker.WebSocket do
           proxy_messages_out: 0,
           proxy_bytes_in: 0,
           proxy_bytes_out: 0,
-          proxy_closed: 0,
-          proxy_rejected: 0,
-          # Proxy forward latency (overhead per message)
-          proxy_forward_latency_c2s: [],
-          proxy_forward_latency_s2c: []
+          proxy_closed: 0
         }
       end,
       name: __MODULE__
@@ -186,10 +182,7 @@ defmodule LoadTest.ConnectionTracker.WebSocket do
         proxy_messages_out: 0,
         proxy_bytes_in: 0,
         proxy_bytes_out: 0,
-        proxy_closed: 0,
-        proxy_rejected: 0,
-        proxy_forward_latency_c2s: [],
-        proxy_forward_latency_s2c: []
+        proxy_closed: 0
       }
     end)
   end
@@ -223,13 +216,15 @@ defmodule LoadTest.ConnectionTracker.WebSocket do
     end)
   end
 
-  # Proxy-side tracking (from telemetry handlers)
-  def record_proxy_upgrade(duration_ms) do
+  # Proxy-side tracking (from telemetry handlers). Durations are MICROSECONDS:
+  # the streaming WebSocket events report `duration_us`, unlike the legacy
+  # `websocket.*` events (millisecond `duration`) they replaced.
+  def record_proxy_upgrade(duration_us) do
     Agent.update(__MODULE__, fn state ->
       %{
         state
         | proxy_upgrades: state.proxy_upgrades + 1,
-          proxy_upgrade_times: [duration_ms | state.proxy_upgrade_times]
+          proxy_upgrade_times: [duration_us | state.proxy_upgrade_times]
       }
     end)
   end
@@ -240,42 +235,27 @@ defmodule LoadTest.ConnectionTracker.WebSocket do
     end)
   end
 
-  def record_proxy_message(direction, count, bytes, forward_latency \\ nil) do
+  # Counts only. Bytes come from the session-stop event instead: the message
+  # event is NOT emitted when WebSocket recording is disabled for the tenant,
+  # so counting bytes here would under-report exactly when recording is off.
+  def record_proxy_message(direction, count) do
     Agent.update(__MODULE__, fn state ->
       case direction do
-        :client_to_server ->
-          state
-          |> Map.update!(:proxy_messages_in, &(&1 + count))
-          |> Map.update!(:proxy_bytes_in, &(&1 + bytes))
-          |> maybe_add_latency(:proxy_forward_latency_c2s, forward_latency)
-
-        :server_to_client ->
-          state
-          |> Map.update!(:proxy_messages_out, &(&1 + count))
-          |> Map.update!(:proxy_bytes_out, &(&1 + bytes))
-          |> maybe_add_latency(:proxy_forward_latency_s2c, forward_latency)
-
-        _ ->
-          state
+        :c2u -> Map.update!(state, :proxy_messages_in, &(&1 + count))
+        :u2c -> Map.update!(state, :proxy_messages_out, &(&1 + count))
+        _ -> state
       end
     end)
   end
 
-  defp maybe_add_latency(state, _key, nil), do: state
-
-  defp maybe_add_latency(state, key, latency) do
-    Map.update!(state, key, &[latency | &1])
-  end
-
-  def record_proxy_closed do
+  # One relayed session finished. `bytes_c2u`/`bytes_u2c` are the relay's own
+  # byte accounting and are always reported, recording on or off.
+  def record_proxy_session_stop(bytes_c2u, bytes_u2c) do
     Agent.update(__MODULE__, fn state ->
-      %{state | proxy_closed: state.proxy_closed + 1}
-    end)
-  end
-
-  def record_proxy_rejected do
-    Agent.update(__MODULE__, fn state ->
-      %{state | proxy_rejected: state.proxy_rejected + 1}
+      state
+      |> Map.update!(:proxy_closed, &(&1 + 1))
+      |> Map.update!(:proxy_bytes_in, &(&1 + bytes_c2u))
+      |> Map.update!(:proxy_bytes_out, &(&1 + bytes_u2c))
     end)
   end
 
@@ -285,12 +265,6 @@ defmodule LoadTest.ConnectionTracker.WebSocket do
     connect_stats = LoadTest.Common.calculate_percentiles(state.connect_times)
     rtt_stats = LoadTest.Common.calculate_percentiles(state.rtt_times)
     proxy_upgrade_stats = LoadTest.Common.calculate_percentiles(state.proxy_upgrade_times)
-
-    # Calculate forward latency stats (proxy overhead per message)
-    c2s_latency_stats = LoadTest.Common.calculate_percentiles(state.proxy_forward_latency_c2s)
-    s2c_latency_stats = LoadTest.Common.calculate_percentiles(state.proxy_forward_latency_s2c)
-    all_latencies = state.proxy_forward_latency_c2s ++ state.proxy_forward_latency_s2c
-    combined_latency_stats = LoadTest.Common.calculate_percentiles(all_latencies)
 
     %{
       # Client-side metrics
@@ -305,31 +279,30 @@ defmodule LoadTest.ConnectionTracker.WebSocket do
       ws_rtt_min: rtt_stats.min,
       ws_rtt_max: rtt_stats.max,
       ws_rtt_p95: rtt_stats.p95,
-      # Proxy-side metrics (from telemetry)
+      # Proxy-side metrics (from telemetry). Upgrade timings are MICROSECONDS —
+      # the key names say so because the legacy events they replaced reported
+      # milliseconds under the old, unsuffixed names.
       proxy_upgrades: state.proxy_upgrades,
-      proxy_upgrade_avg: proxy_upgrade_stats.avg,
-      proxy_upgrade_p95: proxy_upgrade_stats.p95,
+      proxy_upgrade_avg_us: proxy_upgrade_stats.avg,
+      proxy_upgrade_p95_us: proxy_upgrade_stats.p95,
       proxy_upgrade_failed: state.proxy_upgrade_failed,
       proxy_messages_in: state.proxy_messages_in,
       proxy_messages_out: state.proxy_messages_out,
       proxy_bytes_in: state.proxy_bytes_in,
       proxy_bytes_out: state.proxy_bytes_out,
-      proxy_closed: state.proxy_closed,
-      proxy_rejected: state.proxy_rejected,
-      # Proxy forward latency (overhead per message in microseconds)
-      proxy_overhead_c2s_avg: c2s_latency_stats.avg,
-      proxy_overhead_c2s_p95: c2s_latency_stats.p95,
-      proxy_overhead_s2c_avg: s2c_latency_stats.avg,
-      proxy_overhead_s2c_p95: s2c_latency_stats.p95,
-      proxy_overhead_combined_avg: combined_latency_stats.avg,
-      proxy_overhead_combined_p95: combined_latency_stats.p95
+      proxy_closed: state.proxy_closed
+      # NO per-message forward latency. It came from a `forward_latency`
+      # measurement on the legacy `websocket.message` event; the streaming
+      # message event carries only count and bytes, and the 033 contract
+      # forbids new work inside `direction_loop/6` to rebuild it. Rather than
+      # keep a column that can only ever be zero, it is retired — same call as
+      # the Observatory's `server_h*_overhead_*` metrics.
     }
   end
 
   # Telemetry handler functions (for observing proxy metrics)
   def handle_upgrade(_event, measurements, _metadata, _config) do
-    duration_ms = Map.get(measurements, :duration, 0)
-    record_proxy_upgrade(duration_ms)
+    record_proxy_upgrade(Map.get(measurements, :duration_us, 0))
   end
 
   def handle_upgrade_failed(_event, _measurements, _metadata, _config) do
@@ -337,55 +310,50 @@ defmodule LoadTest.ConnectionTracker.WebSocket do
   end
 
   def handle_message(_event, measurements, metadata, _config) do
-    direction = Map.get(metadata, :direction, :unknown)
-    count = Map.get(measurements, :count, 1)
-    bytes = Map.get(measurements, :bytes, 0)
-    forward_latency = Map.get(measurements, :forward_latency)
-    record_proxy_message(direction, count, bytes, forward_latency)
+    record_proxy_message(
+      Map.get(metadata, :direction, :unknown),
+      Map.get(measurements, :count, 1)
+    )
   end
 
-  def handle_closed(_event, _measurements, _metadata, _config) do
-    record_proxy_closed()
+  def handle_session_stop(_event, measurements, _metadata, _config) do
+    record_proxy_session_stop(
+      Map.get(measurements, :bytes_c2u, 0),
+      Map.get(measurements, :bytes_u2c, 0)
+    )
   end
 
-  def handle_rejected(_event, _measurements, _metadata, _config) do
-    record_proxy_rejected()
-  end
-
+  # The streaming WebSocket events (feature 033). These replaced the legacy
+  # `[:reactive_proxy, :websocket, :*]` events, whose emitters went away with
+  # the legacy WebSocket handler in feature 024 — every proxy-side column here
+  # had been reporting zero since. `websocket.rejected` has no successor;
+  # refusals arrive as `upgrade.failed`.
   def attach_telemetry do
-    # Attach to proxy WebSocket telemetry events
     :telemetry.attach(
       "ws-load-test-upgrade",
-      [:reactive_proxy, :websocket, :upgrade],
+      [:reactive_proxy, :streaming, :websocket, :upgrade, :stop],
       &__MODULE__.handle_upgrade/4,
       nil
     )
 
     :telemetry.attach(
       "ws-load-test-upgrade-failed",
-      [:reactive_proxy, :websocket, :upgrade_failed],
+      [:reactive_proxy, :streaming, :websocket, :upgrade, :failed],
       &__MODULE__.handle_upgrade_failed/4,
       nil
     )
 
     :telemetry.attach(
       "ws-load-test-message",
-      [:reactive_proxy, :websocket, :message],
+      [:reactive_proxy, :streaming, :websocket, :message],
       &__MODULE__.handle_message/4,
       nil
     )
 
     :telemetry.attach(
-      "ws-load-test-closed",
-      [:reactive_proxy, :websocket, :closed],
-      &__MODULE__.handle_closed/4,
-      nil
-    )
-
-    :telemetry.attach(
-      "ws-load-test-rejected",
-      [:reactive_proxy, :websocket, :rejected],
-      &__MODULE__.handle_rejected/4,
+      "ws-load-test-session-stop",
+      [:reactive_proxy, :streaming, :websocket, :session, :stop],
+      &__MODULE__.handle_session_stop/4,
       nil
     )
   end
@@ -394,7 +362,6 @@ defmodule LoadTest.ConnectionTracker.WebSocket do
     :telemetry.detach("ws-load-test-upgrade")
     :telemetry.detach("ws-load-test-upgrade-failed")
     :telemetry.detach("ws-load-test-message")
-    :telemetry.detach("ws-load-test-closed")
-    :telemetry.detach("ws-load-test-rejected")
+    :telemetry.detach("ws-load-test-session-stop")
   end
 end
