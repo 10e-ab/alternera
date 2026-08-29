@@ -891,12 +891,12 @@ defmodule LoadTest.WebSocketClient do
         ])
       )
 
-      if proxy_stats.proxy_upgrade_avg > 0 do
+      if proxy_stats.proxy_upgrade_avg_us > 0 do
         IO.puts(
           Common.format_row([
             "Upgrade avg",
             "-",
-            "#{proxy_stats.proxy_upgrade_avg}ms",
+            format_duration_us(proxy_stats.proxy_upgrade_avg_us),
             "-"
           ])
         )
@@ -905,7 +905,7 @@ defmodule LoadTest.WebSocketClient do
           Common.format_row([
             "Upgrade p95",
             "-",
-            "#{proxy_stats.proxy_upgrade_p95}ms",
+            format_duration_us(proxy_stats.proxy_upgrade_p95_us),
             "-"
           ])
         )
@@ -955,100 +955,15 @@ defmodule LoadTest.WebSocketClient do
         )
       end
 
-      if proxy_stats.proxy_rejected > 0 do
-        IO.puts(
-          Common.format_row([
-            "Rejected",
-            "-",
-            "#{proxy_stats.proxy_rejected}",
-            "⚠️"
-          ])
-        )
-      end
-
-      # Display proxy overhead (forward latency per message)
-      display_proxy_overhead_stats(proxy_stats)
     end
   end
 
-  defp display_proxy_overhead_stats(proxy_stats) do
-    # Check if we have overhead data (values > 0)
-    has_overhead =
-      (proxy_stats[:proxy_overhead_combined_avg] || 0) > 0
+  # Microseconds in, human-readable out.
+  defp format_duration_us(us) when is_number(us) and us >= 1000,
+    do: "#{Float.round(us / 1000, 2)}ms"
 
-    if has_overhead do
-      IO.puts("")
-      IO.puts("⚡ Proxy Overhead (forward latency per message):")
-      IO.puts(String.duplicate("-", 80))
-
-      # Format microseconds as readable string
-      format_us = fn us ->
-        cond do
-          us >= 1000 -> "#{Float.round(us / 1000, 2)}ms"
-          us > 0 -> "#{Float.round(us / 1, 1)}µs"
-          true -> "0µs"
-        end
-      end
-
-      if (proxy_stats[:proxy_overhead_c2s_avg] || 0) > 0 do
-        IO.puts(
-          Common.format_row([
-            "Client→Server avg",
-            "-",
-            format_us.(proxy_stats.proxy_overhead_c2s_avg),
-            "-"
-          ])
-        )
-
-        IO.puts(
-          Common.format_row([
-            "Client→Server p95",
-            "-",
-            format_us.(proxy_stats.proxy_overhead_c2s_p95),
-            "-"
-          ])
-        )
-      end
-
-      if (proxy_stats[:proxy_overhead_s2c_avg] || 0) > 0 do
-        IO.puts(
-          Common.format_row([
-            "Server→Client avg",
-            "-",
-            format_us.(proxy_stats.proxy_overhead_s2c_avg),
-            "-"
-          ])
-        )
-
-        IO.puts(
-          Common.format_row([
-            "Server→Client p95",
-            "-",
-            format_us.(proxy_stats.proxy_overhead_s2c_p95),
-            "-"
-          ])
-        )
-      end
-
-      IO.puts(
-        Common.format_row([
-          "Combined avg",
-          "-",
-          format_us.(proxy_stats.proxy_overhead_combined_avg),
-          "-"
-        ])
-      )
-
-      IO.puts(
-        Common.format_row([
-          "Combined p95",
-          "-",
-          format_us.(proxy_stats.proxy_overhead_combined_p95),
-          "-"
-        ])
-      )
-    end
-  end
+  defp format_duration_us(us) when is_number(us) and us > 0, do: "#{Float.round(us / 1, 1)}µs"
+  defp format_duration_us(_), do: "0µs"
 
   def display_no_proxy_websocket_stats(direct) do
     IO.puts(String.duplicate("-", 80))

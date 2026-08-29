@@ -3,11 +3,21 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   Timeline chart component for visualizing HTTP traffic distribution over time.
   Uses ApexCharts via a LiveView hook for client-side rendering.
 
-  Supports multiple graph types:
+  Supports multiple graph types.
+
+  Search timeline:
   - requests: Request count over time (bar chart)
   - status_codes: Status codes distribution over time (stacked bar)
   - response_time: Response time metrics over time (line chart)
   - body_size: Request/response body sizes over time (line chart)
+
+  Metrics tab (feature 033, data-model §5):
+  - requests_per_sec: average and peak request rate
+  - response_time: latency avg/p95/max
+  - errors_refusals: upstream 5xx vs front-door refusals
+  - websocket_throughput: messages/sec and bytes/sec (dual axis)
+  - ssl_handshake: handshake avg/p95
+  - recording_depth: recording buffer depth min/avg/max
   """
 
   use Phoenix.Component
@@ -48,6 +58,22 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   attr :graph_types, :list, default: nil
   attr :class, :string, default: ""
   attr :empty_message, :string, default: "No data to display. Run a search to see the timeline."
+
+  attr :caption, :string,
+    default: nil,
+    doc: "One line describing what the selected graph plots. Rendered under the chart."
+
+  attr :scope, :atom,
+    default: nil,
+    values: [nil, :tenant, :installation],
+    doc: """
+    Which population the selected graph describes, rendered as a chip in the
+    header. The metrics tab mixes both — five tenant-scoped series and the
+    installation-wide recording queue — and without the chip the recording
+    graph silently reads as "this tenant's backlog". Leave nil on callers
+    whose graphs are all one scope (the search timeline).
+    """
+
   attr :target, :any, default: nil
 
   def timeline_chart(assigns) do
@@ -136,9 +162,21 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           phx-click="toggle_timeline"
           phx-target={@target}
           data-palette-exclude
-          class="flex-1 flex items-center justify-end h-6 cursor-pointer"
+          class="flex-1 flex items-center justify-end gap-1.5 h-6 cursor-pointer"
           aria-label={if @collapsed, do: "Expand timeline", else: "Collapse timeline"}
         >
+          <%!-- Scope chip: which population the selected graph describes --%>
+          <span
+            :if={@scope && !@collapsed}
+            data-timeline-scope={@scope}
+            title={scope_title(@scope)}
+            class={[
+              "shrink-0 px-1.5 py-px rounded text-[10px] font-medium uppercase tracking-wide",
+              scope_chip_class(@scope)
+            ]}
+          >
+            {scope_chip_label(@scope)}
+          </span>
           <span
             :if={@resolution && !@collapsed}
             class="text-xs px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400"
@@ -170,6 +208,14 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
             </div>
           </div>
         </div>
+
+        <%!-- What the selected graph actually plots --%>
+        <p
+          :if={@caption}
+          class="px-4 pb-2 text-xs text-gray-500 dark:text-gray-400"
+        >
+          {@caption}
+        </p>
       </div>
 
       <%!-- Footer (only when expanded) --%>
@@ -187,21 +233,159 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               <.legend_button series="2" color="bg-amber-500" label="4xx" chart_id={@id} />
               <.legend_button series="3" color="bg-red-500" label="5xx" chart_id={@id} />
             <% "response_time" -> %>
-              <.legend_button series="0" color="bg-emerald-500" label="Average" chart_id={@id} />
-              <.legend_button series="1" color="bg-amber-500" label="P95" chart_id={@id} />
-              <.legend_button series="2" color="bg-red-500" label="Max" chart_id={@id} />
-            <% "total_overhead" -> %>
-              <.legend_button series="0" color="bg-emerald-500" label="Average" chart_id={@id} />
-              <.legend_button series="1" color="bg-amber-500" label="P95" chart_id={@id} />
-              <.legend_button series="2" color="bg-red-500" label="Max" chart_id={@id} />
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Average"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#E69F00]"
+                dash="border-dashed"
+                label="P95"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="2"
+                color="border-[#D55E00]"
+                dash="border-dotted"
+                label="Max"
+                chart_id={@id}
+              />
+            <% "ssl_handshake" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Client avg"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#56B4E9]"
+                dash="border-dashed"
+                label="Client P95"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="2"
+                color="border-[#E69F00]"
+                dash="border-solid"
+                label="Upstream avg"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="3"
+                color="border-[#D55E00]"
+                dash="border-dashed"
+                label="Upstream P95"
+                chart_id={@id}
+              />
+            <% "errors_refusals" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#D55E00]"
+                dash="border-solid"
+                label="5xx Responses"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#0072B2]"
+                dash="border-dashed"
+                label="Front-door Refusals"
+                chart_id={@id}
+              />
+            <% "websocket_throughput" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Messages/sec"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#E69F00]"
+                dash="border-dashed"
+                label="Bytes/sec"
+                chart_id={@id}
+              />
+            <% "recording_depth" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="HTTP exchanges"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#E69F00]"
+                dash="border-dashed"
+                label="WebSocket messages"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="2"
+                color="border-[#009E73]"
+                dash="border-dotted"
+                label="WebSocket sessions"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="3"
+                color="border-[#CC79A7]"
+                dash="border-dashed"
+                label="Test executions"
+                chart_id={@id}
+              />
             <% "body_size" -> %>
-              <.legend_button series="0" color="bg-cyan-500" label="Avg Request" chart_id={@id} />
-              <.legend_button series="1" color="bg-orange-500" label="Avg Response" chart_id={@id} />
-              <.legend_button series="2" color="bg-violet-500" label="Max Request" chart_id={@id} />
-              <.legend_button series="3" color="bg-pink-500" label="Max Response" chart_id={@id} />
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Avg Request"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#E69F00]"
+                dash="border-solid"
+                label="Avg Response"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="2"
+                color="border-[#56B4E9]"
+                dash="border-dashed"
+                label="Max Request"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="3"
+                color="border-[#D55E00]"
+                dash="border-dashed"
+                label="Max Response"
+                chart_id={@id}
+              />
             <% "requests_per_sec" -> %>
-              <.legend_button series="0" color="bg-blue-500" label="Avg Req/sec" chart_id={@id} />
-              <.legend_button series="1" color="bg-red-500" label="Peak Req/sec" chart_id={@id} />
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Avg Req/sec"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#E69F00]"
+                dash="border-dashed"
+                label="Peak Req/sec"
+                chart_id={@id}
+              />
             <% _ -> %>
           <% end %>
         </div>
@@ -209,6 +393,24 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
     </div>
     """
   end
+
+  # Same visual language as the tab's stat-row scope chips.
+  defp scope_chip_label(:tenant), do: "this tenant"
+  defp scope_chip_label(:installation), do: "installation"
+
+  defp scope_chip_class(:tenant),
+    do: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+
+  defp scope_chip_class(:installation),
+    do: "bg-gray-200 text-gray-600 dark:bg-gray-600 dark:text-gray-300"
+
+  defp scope_title(:tenant),
+    do: "Only the selected tenant's traffic, aggregated across every instance."
+
+  defp scope_title(:installation),
+    do:
+      "Installation-wide: every tenant and every instance sharing this database, " <>
+        "not just the selected tenant."
 
   defp format_resolution(:one_second), do: "1s buckets"
   defp format_resolution(:seconds), do: "10s buckets"
@@ -220,10 +422,16 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   defp format_resolution(_), do: ""
 
   # Renders a clickable legend button that toggles series visibility.
+  #
+  # `dash` mirrors the chart's own stroke pattern, so the swatch is a line the
+  # same shape as the one it names. Two series a reader cannot tell apart by
+  # colour are still told apart by their dashes — which only works if the legend
+  # shows the dash too. Bar charts pass no `dash` and keep a plain dot.
   attr :series, :string, required: true
   attr :color, :string, required: true
   attr :label, :string, required: true
   attr :chart_id, :string, required: true
+  attr :dash, :string, default: nil
 
   defp legend_button(assigns) do
     ~H"""
@@ -238,7 +446,14 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
       class="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer group"
       data-series={@series}
     >
-      <span class={["w-2 h-2 rounded-full", @color, "group-[.series-hidden]:opacity-30"]}></span>
+      <span
+        :if={@dash}
+        class={["w-4 border-t-2", @color, @dash, "group-[.series-hidden]:opacity-30"]}
+      ></span>
+      <span
+        :if={!@dash}
+        class={["w-2 h-2 rounded-full", @color, "group-[.series-hidden]:opacity-30"]}
+      ></span>
       <span class="group-[.series-hidden]:opacity-50 group-[.series-hidden]:line-through">
         {@label}
       </span>

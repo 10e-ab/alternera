@@ -548,6 +548,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       {:ok, sock, transport, tcp_connect_us, preread} ->
         handshake_us = System.monotonic_time(:microsecond) - started_us
         record_id = record_outbound_open(conn, sock, transport, handshake_us, tcp_connect_us)
+        emit_upstream_handshake(conn, transport, handshake_us, tcp_connect_us)
 
         {:ok,
          %{
@@ -568,6 +569,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
         {:error, reason, %{conn | discard?: true, init_error: reason}}
     end
   end
+
+  ## ── outbound TLS handshake metric ────────────────────────────────────
+
+  # The inbound side (the CONNECT interception handshake with the client) has
+  # been metered all along as `[:reactive_proxy, :ssl, :client_handshake]`;
+  # the outbound leg was only ever written to the connection row, so there was
+  # no aggregate, percentile or timeline for what the proxy pays to reach an
+  # upstream. `handshake_us` here is the WHOLE dial, so the TLS negotiation is
+  # what is left after the TCP connect — the same quantity the inbound event
+  # reports, which is what makes the two comparable.
+  defp emit_upstream_handshake(conn, :tls, handshake_us, tcp_connect_us) do
+    :telemetry.execute(
+      [:reactive_proxy, :ssl, :upstream_handshake],
+      %{duration_us: max(handshake_us - tcp_connect_us, 0)},
+      %{tenant_id: conn.tenant_id, host: conn.host, port: conn.port, protocol: :http1}
+    )
+
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  # Plaintext upstreams negotiate nothing; emitting a zero would drag the
+  # average toward a handshake that never happened.
+  defp emit_upstream_handshake(_conn, _transport, _handshake_us, _tcp_connect_us), do: :ok
 
   ## ── outbound connection recording ─────────────────────────────────────
 

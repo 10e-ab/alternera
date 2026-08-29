@@ -28,6 +28,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsPersistenceTest do
   setup do
     PerformanceMetrics.enable()
     PerformanceMetrics.reset()
+
+    # `PerformanceMetrics` is a global GenServer, not sandboxed: left enabled it
+    # keeps sampling the accept workers every 500ms for the rest of the suite,
+    # and that sample is a call into whatever holds the AcceptWorkerSupervisor
+    # name. It killed the readiness probe test's stand-in supervisor. Disabled
+    # is the default, so hand it back that way.
+    on_exit(&PerformanceMetrics.disable/0)
+
     %{tenant: create_tenant(%{})}
   end
 
@@ -130,8 +138,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsPersistenceTest do
 
     # The failed acquire (a full connect-timeout wait) must not pollute the
     # latency figures, exactly like the H1 pool-checkout tile.
-    assert aggregated.h2_acquire_latency_samples == 1
-    assert aggregated.h2_acquire_latency_max == 4_000
-    assert aggregated.h2_acquire_latency_avg == 4_000
+    # Feature 033 renamed these to match the `checkout_*` convention on the
+    # v2 snapshot (`h2_acquire_latency_*` -> `h2_acquire_*`).
+    assert aggregated.h2_acquire_samples == 1
+    assert aggregated.h2_acquire_max == 4_000
+    assert aggregated.h2_acquire_avg == 4_000
   end
 end

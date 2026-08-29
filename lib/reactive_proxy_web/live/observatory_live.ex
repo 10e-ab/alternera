@@ -4758,16 +4758,29 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   # Server telemetry helpers
 
+  # Two generations of key live here on purpose. `server_metrics` is a JSON
+  # snapshot persisted on each TestRun, so runs recorded before feature 033
+  # still carry the old keys and must keep rendering with real labels — same
+  # reason the server-overhead chart was left in place. Unlabelled keys fall
+  # back to the raw key and sort last, so a missing label is cosmetic, not a
+  # crash; these exist so the current metric set does not read as debug output.
   @timing_labels %{
+    # Current (feature 033) — `PerformanceMetrics.get_metrics_summary/0`
     "total_request" => "Total Request",
+    "checkout" => "H1: Pool Checkout",
+    "h2_acquire" => "H2: Connection Acquire",
+    "ssl_handshake" => "Upstream TLS Handshake",
+    "authentication" => "Authentication",
+    "routing_rules" => "Routing Rules",
+    "test_matching" => "Test Matching",
+    "ws_upgrade" => "WebSocket Upgrade",
+    # Historical only — emitters deleted in features 024/033
     "total_request_h1" => "Total Request (HTTP/1.1)",
     "total_request_h2" => "Total Request (HTTP/2)",
     "connect_http1" => "Connect (HTTP/1.1)",
     "connect_http2" => "Connect (HTTP/2)",
-    "h2_acquire" => "H2: Connection Acquire",
     "request_http1" => "Request (HTTP/1.1)",
     "request_http2" => "Request (HTTP/2)",
-    "authentication" => "Authentication",
     "cert_lookup_ets" => "Cert Lookup (ETS)",
     "h2_hpax_decode" => "H2: HPAX Decode",
     "h2_hpax_encode" => "H2: HPAX Encode",
@@ -4778,9 +4791,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   }
 
   @timing_key_order ~w(
-    total_request total_request_h1 total_request_h2
-    connect_http1 connect_http2 h2_acquire request_http1 request_http2
-    authentication cert_lookup_ets
+    total_request checkout h2_acquire ssl_handshake
+    authentication routing_rules test_matching ws_upgrade
+    total_request_h1 total_request_h2
+    connect_http1 connect_http2 request_http1 request_http2
+    cert_lookup_ets
     h2_hpax_decode h2_hpax_encode h2_upstream_call h2_task_schedule
     h2_writer_completion h2_message_queue_delay
   )

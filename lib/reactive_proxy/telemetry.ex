@@ -7,5 +7,6 @@ defmodule ReactiveProxy.Telemetry do
 
   resources do
     resource ReactiveProxy.Telemetry.PerformanceMetricSnapshot
+    resource ReactiveProxy.Telemetry.SystemMetricSnapshot
   end
 end

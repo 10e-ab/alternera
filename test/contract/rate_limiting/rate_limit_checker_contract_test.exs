@@ -150,12 +150,12 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
     end
 
     test "returns counter values for all configured windows", %{tenant: tenant, server: server} do
-      # Wait until we're early in a fresh second to avoid boundary rollover
+      # Start the burst at the top of a fresh second. The per-second counter must
+      # not roll over between the five requests and the read, and guarding only
+      # the last 100ms of a second was not enough headroom under a loaded suite
+      # — the counter came back 4.
       ms_into_second = rem(System.system_time(:millisecond), 1000)
-
-      if ms_into_second > 900 do
-        Process.sleep(1100 - ms_into_second)
-      end
+      Process.sleep(1000 - ms_into_second + 5)
 
       # Make 5 requests (all within the same second)
       for _ <- 1..5 do

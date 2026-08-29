@@ -380,7 +380,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.RowExpansionUrlTest do
   end
 
   # The monitor loads asynchronously; poll until the row lands.
-  defp assert_row_rendered(view, id, tries \\ 50) do
+  # 4s, not 1s. The row arrives through a parent-to-component `send_update` and
+  # a stream operation, and under a full-suite run — twenty cases competing for
+  # schedulers — a second was not always enough, so the assertion flunked on a
+  # row that was merely late. The budget is only ever spent on the way to a
+  # failure: the loop returns the moment the row appears.
+  defp assert_row_rendered(view, id, tries \\ 200) do
     if render(view) =~ "data-row-id=\"#{id}\"" do
       :ok
     else

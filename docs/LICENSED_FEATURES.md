@@ -303,10 +303,21 @@ when disabled, and every public API goes through `ensure_started/0` which return
 **Enforcement:**
 - `lib/reactive_proxy/proxy/recording_and_cleanup_supervisor.ex:108` —
   `feature_enabled_at_boot?(:metrics)`; collector not started when false
-- `lib/reactive_proxy/telemetry/performance_metrics.ex:5767` — `enabled?/0` +
+- `lib/reactive_proxy/telemetry/performance_metrics.ex` — `enabled?/0` +
   `ensure_started/0` short-circuit all APIs
-- `lib/reactive_proxy_web/live/proxy_monitor_live.ex:1388` and
-  `proxy_monitor_live.html.heex:57,112` — Metrics tab hidden
+- `lib/reactive_proxy_web/live/proxy_monitor_live.ex:1504` —
+  `:performance_metrics_enabled` assign; Metrics tab hidden when false
+
+**Modules behind the gate** (feature 033 reworked all of them — see
+[METRICS.md](METRICS.md)):
+- `ReactiveProxy.Telemetry.PerformanceMetrics` — the aggregator. Its
+  `subscribed_events/0` is the exhaustive telemetry contract.
+- `ReactiveProxy.Telemetry.PerformanceMetricSnapshot` — per-tenant per-minute
+  rows, LIST-partitioned by tenant, subject to `performance_metrics_retention`.
+- `ReactiveProxy.Telemetry.SystemMetricSnapshot` — installation-global
+  per-minute rows (one per node), pruned by the installation retention default
+  in `Workers.DataCleanupWorker`.
+- `ReactiveProxyWeb.Live.ProxyMonitor.MetricsTab` — the dashboard.
 
 ### `variables` — Fully gated
 

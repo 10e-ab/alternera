@@ -792,13 +792,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # `:http1`/`:http2` tagging that drives the per-protocol split.
   defp emit_total_request_telemetry(%Accumulator{started_mono: nil}, _ctx), do: :ok
 
-  defp emit_total_request_telemetry(%Accumulator{started_mono: started_mono}, ctx) do
+  defp emit_total_request_telemetry(%Accumulator{started_mono: started_mono} = acc, ctx) do
     duration = System.monotonic_time(:microsecond) - started_mono
 
     :telemetry.execute(
       [:reactive_proxy, :hot_path, :total_request],
       %{duration: duration},
-      %{tenant_id: ctx.tenant_id, protocol: protocol_tag(ctx)}
+      %{
+        tenant_id: ctx.tenant_id,
+        protocol: protocol_tag(ctx),
+        status_class: status_class(acc.response_status)
+      }
     )
 
     :ok
@@ -806,6 +810,28 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     # Telemetry must never break forwarding/recording.
     _ -> :ok
   end
+
+  # Response-outcome bucket for the per-tenant 2xx/3xx/4xx/5xx counters
+  # (feature 033, contract C3). `:none` covers an exchange that never got a
+  # response head — an upstream dial failure, a client abort mid-request —
+  # which is NOT the same as a 5xx and must not inflate the error rate.
+  @doc """
+  Response-outcome bucket for the per-tenant status counters.
+
+  Public because `Streaming.WebSocketUpgrade` records its own exchanges (it
+  never routes through `emit/2`) and must bucket them identically — two
+  copies of these boundaries would drift.
+  """
+  # 1xx is its own class, not lumped with 2xx: on this proxy it is almost
+  # entirely the WebSocket 101, and an operator reading "2xx" should not be
+  # counting upgrades among completed request/response exchanges.
+  def status_class(status) when is_integer(status) and status >= 100 and status < 200, do: :s1xx
+
+  def status_class(status) when is_integer(status) and status >= 200 and status < 300, do: :s2xx
+  def status_class(status) when is_integer(status) and status >= 300 and status < 400, do: :s3xx
+  def status_class(status) when is_integer(status) and status >= 400 and status < 500, do: :s4xx
+  def status_class(status) when is_integer(status) and status >= 500 and status < 600, do: :s5xx
+  def status_class(_), do: :none
 
   defp protocol_tag(%{client_protocol: "HTTP/2" <> _}), do: :http2
   defp protocol_tag(%{client_protocol: "HTTP/1" <> _}), do: :http1

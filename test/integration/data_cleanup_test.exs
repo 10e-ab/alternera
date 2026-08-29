@@ -12,6 +12,9 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Monitoring.CleanupStats
+  alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.Telemetry.SystemMetricSnapshot
+  alias ReactiveProxy.UUIDv7TestHelper
   alias ReactiveProxy.Workers.DataCleanupWorker
 
   describe "perform/1 with tenant_id" do
@@ -177,6 +180,45 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
 
       assert tenant2_stats != [],
              "Expected tenant2 (#{tenant2.id}) to have cleanup stats after cron run"
+    end
+
+    test "prunes system_metric_snapshots past the installation retention default" do
+      # Feature 033: this table is installation-global and UNPARTITIONED, so
+      # PartitionCleanupWorker (which prunes by dropping per-tenant partitions)
+      # cannot reach it. Without this path the table would grow forever — one
+      # row per node per minute.
+      weeks = Defaults.performance_metrics_retention_default()
+
+      stale =
+        system_snapshot_at!(DateTime.add(DateTime.utc_now(), -(weeks * 7 + 2) * 86_400, :second))
+
+      fresh = system_snapshot_at!(DateTime.utc_now())
+
+      assert :ok = DataCleanupWorker.perform(%Oban.Job{args: %{}})
+
+      ids = SystemMetricSnapshot |> Ash.read!(authorize?: false) |> Enum.map(& &1.id)
+
+      refute stale in ids, "a snapshot older than the retention window must be pruned"
+      assert fresh in ids, "a snapshot inside the retention window must survive"
+    end
+
+    # Rows are pruned by their UUIDv7 id (time-ordered), so the id — not
+    # `snapshot_at` — is what has to be backdated.
+    defp system_snapshot_at!(datetime) do
+      snapshot =
+        SystemMetricSnapshot
+        |> Ash.Changeset.for_create(:create, %{
+          node: "test@127.0.0.1",
+          snapshot_at: datetime,
+          interval_seconds: 60
+        })
+        |> Ash.Changeset.force_change_attribute(
+          :id,
+          UUIDv7TestHelper.uuid7_from_datetime(datetime)
+        )
+        |> Ash.create!(authorize?: false)
+
+      snapshot.id
     end
   end
 end
