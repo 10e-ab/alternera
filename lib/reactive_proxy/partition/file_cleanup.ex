@@ -18,6 +18,10 @@ defmodule ReactiveProxy.Partition.FileCleanup do
   Only the period tree used to be deleted here, so every body the streaming
   path spilled survived retention forever — silently, since a missing
   directory is a successful no-op.
+
+  Today's date directory is never deleted: the current period can be
+  truncated by hand while the proxy is still recording into it. See
+  `period_dates/1`.
   """
 
   require Logger
@@ -112,8 +116,16 @@ defmodule ReactiveProxy.Partition.FileCleanup do
         period
         |> period_dates()
         |> Enum.map(&BodyStorage.date_dir(tenant_id, &1, subdir))
-        |> Enum.reduce({:ok, 0}, fn dir, acc ->
-          delete_dir(dir, acc, BodyStorage.storage_root())
+        |> Enum.reduce({0, nil}, fn dir, {deleted, error} ->
+          # Every day is attempted. The partition is already gone by the time
+          # we run, so there is no later retry: letting one unreadable
+          # directory strand the rest of the period would leak those files
+          # for good, and only the first failure would ever be logged.
+          case remove_dir(dir, BodyStorage.storage_root()) do
+            :deleted -> {deleted + 1, error}
+            :absent -> {deleted, error}
+            {:error, reason} -> {deleted, error || reason}
+          end
         end)
         |> log_date_tree_result(table_type, tenant_id, period)
     end
@@ -128,12 +140,12 @@ defmodule ReactiveProxy.Partition.FileCleanup do
       relative_path ->
         full_path = Path.join(get_storage_dir(), relative_path)
 
-        case delete_dir(full_path, {:ok, 0}, get_storage_dir()) do
-          {:ok, 0} ->
+        case remove_dir(full_path, get_storage_dir()) do
+          :deleted ->
+            Logger.info("Deleted #{table_type} period files: #{full_path}")
             :ok
 
-          {:ok, _count} ->
-            Logger.info("Deleted #{table_type} period files: #{full_path}")
+          :absent ->
             :ok
 
           {:error, reason} ->
@@ -142,27 +154,49 @@ defmodule ReactiveProxy.Partition.FileCleanup do
     end
   end
 
+  # Days the period covers, up to but NOT including today.
+  #
+  # end_date is exclusive (it is the next period's start), and today is held
+  # back because truncate is offered for the CURRENT period: the proxy keeps
+  # recording into it while the button is clicked, and `TRUNCATE` does not
+  # block concurrent inserts. Deleting today's directory would cut the file
+  # out from under an in-flight body and orphan rows written after the
+  # truncate committed. Those bytes are instead reclaimed when the period is
+  # later dropped — a bounded delay, against a corruption we could not undo.
+  #
+  # Retention and manual drop only ever act on periods that already ended, so
+  # this holds nothing back for them.
   defp period_dates(%Period{start_date: start_date, end_date: end_date}) do
-    # end_date is exclusive (it is the next period's start).
-    Date.range(start_date, Date.add(end_date, -1))
+    last =
+      Enum.min_by(
+        [Date.add(end_date, -1), Date.add(Date.utc_today(), -1)],
+        &Date.to_gregorian_days/1
+      )
+
+    # A future period has no eligible day at all — and Date.range/2 would
+    # count BACKWARDS over past days if handed an inverted pair.
+    if Date.compare(last, start_date) == :lt do
+      []
+    else
+      Date.range(start_date, last)
+    end
   end
 
-  # Deleting a directory that isn't there is a success, not a no-op to report.
-  defp delete_dir(_path, {:error, _} = error, _root), do: error
-
-  defp delete_dir(path, {:ok, deleted}, root) do
+  # A directory that isn't there is `:absent`, not a failure — cleanup is
+  # idempotent, and most periods only wrote on some of their days.
+  defp remove_dir(path, root) do
     if File.dir?(path) do
       case File.rm_rf(path) do
         {:ok, _entries} ->
           prune_empty_parents(Path.dirname(path), Path.expand(root))
-          {:ok, deleted + 1}
+          :deleted
 
         {:error, reason, file} ->
           Logger.error("Failed to delete body files #{path}: #{inspect(reason)} at #{file}")
           {:error, {reason, file}}
       end
     else
-      {:ok, deleted}
+      :absent
     end
   end
 
@@ -184,19 +218,16 @@ defmodule ReactiveProxy.Partition.FileCleanup do
     end
   end
 
-  defp log_date_tree_result({:ok, 0}, _table_type, _tenant_id, _period), do: :ok
+  defp log_date_tree_result({count, error}, table_type, tenant_id, period) do
+    if count > 0 do
+      Logger.info(
+        "Deleted #{table_type} body files for tenant #{tenant_id} " <>
+          "#{Period.name_suffix(period)}: #{count} day director#{if count == 1, do: "y", else: "ies"}"
+      )
+    end
 
-  defp log_date_tree_result({:ok, count}, table_type, tenant_id, period) do
-    Logger.info(
-      "Deleted #{table_type} body files for tenant #{tenant_id} " <>
-        "#{Period.name_suffix(period)}: #{count} day director#{if count == 1, do: "y", else: "ies"}"
-    )
-
-    :ok
+    if error, do: {:error, error}, else: :ok
   end
-
-  defp log_date_tree_result({:error, reason}, _table_type, _tenant_id, _period),
-    do: {:error, reason}
 
   @doc """
   Returns the base storage directory for body files.

@@ -170,7 +170,13 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
     # body spilled by the streaming path goes to the date tree
     # (`tenants/{tenant}/{YYYY}/{MM}/{DD}/`). Retention reported success and
     # left the bytes on disk forever.
-    test "removes a body file written through BodyStorage", %{tenant: tenant} do
+    #
+    # `elapsed_period/0` is a week that has already ended, which is what
+    # retention and manual drop always act on. Today is deliberately out of
+    # reach — see the "still being written" test below.
+    test "the directory BodyStorage writes into is the one cleanup targets", %{tenant: tenant} do
+      # The coupling itself, asserted directly: the writer and the sweeper
+      # resolve the same directory for the same day, or bodies leak again.
       path =
         BodyStorage.generate_file_path(
           Ecto.UUID.generate(),
@@ -179,17 +185,11 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
           "application/json"
         )
 
-      File.write!(path, ~s({"order": 1}))
-      assert File.exists?(path)
-
-      period = Period.from_date(:week, Date.utc_today())
-      assert :ok = FileCleanup.delete_period_files(:http_exchanges, tenant.id, period)
-
-      refute File.exists?(path)
+      assert Path.dirname(path) == BodyStorage.date_dir(tenant.id, Date.utc_today())
     end
 
     test "removes every day the period covers, and only those", %{tenant: tenant} do
-      period = Period.from_date(:week, Date.utc_today())
+      period = elapsed_period()
 
       first_day = write_body_file(tenant.id, period.start_date)
       last_day = write_body_file(tenant.id, Date.add(period.end_date, -1))
@@ -203,9 +203,22 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
       assert File.exists?(previous_period)
     end
 
+    # Truncate is offered for the CURRENT period and the proxy keeps recording
+    # into it, so today's directory holds bodies for rows written after the
+    # TRUNCATE as well as files still open for writing. It is reclaimed when
+    # the period is later dropped instead.
+    test "keeps today's directory, which live traffic is still writing into", %{tenant: tenant} do
+      today = write_body_file(tenant.id, Date.utc_today())
+      current = Period.from_date(:week, Date.utc_today())
+
+      assert :ok = FileCleanup.delete_period_files(:http_exchanges, tenant.id, current)
+
+      assert File.exists?(today)
+    end
+
     test "removes websocket payloads from their own subdirectory", %{tenant: tenant} do
-      period = Period.from_date(:week, Date.utc_today())
-      payload = write_body_file(tenant.id, Date.utc_today(), "ws")
+      period = elapsed_period()
+      payload = write_body_file(tenant.id, period.start_date, "ws")
 
       assert :ok = FileCleanup.delete_period_files(:websocket_messages, tenant.id, period)
 
@@ -213,12 +226,39 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
     end
 
     test "leaves http bodies alone when a websocket partition is dropped", %{tenant: tenant} do
-      period = Period.from_date(:week, Date.utc_today())
-      body = write_body_file(tenant.id, Date.utc_today())
+      period = elapsed_period()
+      body = write_body_file(tenant.id, period.start_date)
 
       assert :ok = FileCleanup.delete_period_files(:websocket_messages, tenant.id, period)
 
       assert File.exists?(body)
+    end
+
+    test "keeps sweeping after a day that cannot be deleted", %{tenant: tenant} do
+      period = elapsed_period()
+
+      blocked_dir = BodyStorage.date_dir(tenant.id, period.start_date)
+      File.mkdir_p!(blocked_dir)
+      File.write!(Path.join(blocked_dir, "body.json"), "stuck")
+      File.chmod!(blocked_dir, 0o500)
+      on_exit(fn -> File.chmod(blocked_dir, 0o700) end)
+
+      # A root-owned runner ignores the mode bits, and then no failure can be
+      # staged at all — the sweep-everything assertion below still holds, the
+      # error-reporting one is simply not exercised there.
+      probe = Path.join(blocked_dir, "probe")
+      blocked? = File.write(probe, "x") != :ok
+      File.rm(probe)
+
+      later_day = write_body_file(tenant.id, Date.add(period.start_date, 1))
+
+      result = FileCleanup.delete_period_files(:http_exchanges, tenant.id, period)
+
+      # The stuck day did not strand the rest of the period. Nothing retries
+      # this: the partition is already gone by the time cleanup runs.
+      refute File.exists?(later_day)
+
+      if blocked?, do: assert({:error, _reason} = result)
     end
 
     test "never touches the tenant's mock body files", %{tenant: tenant} do
@@ -229,8 +269,7 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
       mock_path = Path.join(mock_dir, "mock_response_#{System.unique_integer([:positive])}.bin")
       File.write!(mock_path, "mock body")
 
-      period = Period.from_date(:week, Date.utc_today())
-      assert :ok = FileCleanup.delete_period_files(:http_exchanges, tenant.id, period)
+      assert :ok = FileCleanup.delete_period_files(:http_exchanges, tenant.id, elapsed_period())
 
       assert File.exists?(mock_path)
     end
@@ -266,6 +305,12 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
     end
 
     week_dir
+  end
+
+  # A week that ended before today, so every one of its days is eligible for
+  # deletion (today's directory is deliberately held back).
+  defp elapsed_period do
+    Period.from_date(:week, Date.add(Date.utc_today(), -14))
   end
 
   defp write_body_file(tenant_id, date, subdir \\ nil) do
