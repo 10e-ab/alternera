@@ -57,6 +57,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
         :http2_requests,
         :max_requests_per_second,
         # Outcomes
+        :responses_1xx,
         :responses_2xx,
         :responses_3xx,
         :responses_4xx,
@@ -227,6 +228,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
       constraints: [min: 0]
 
     # Outcomes
+    # 1xx is almost entirely the WebSocket 101. It is counted as a request —
+    # the proxy served it — but kept out of 2xx so "successful exchanges" does
+    # not quietly include upgrades.
+    attribute :responses_1xx, :integer, default: 0, public?: true, constraints: [min: 0]
     attribute :responses_2xx, :integer, default: 0, public?: true, constraints: [min: 0]
     attribute :responses_3xx, :integer, default: 0, public?: true, constraints: [min: 0]
     attribute :responses_4xx, :integer, default: 0, public?: true, constraints: [min: 0]

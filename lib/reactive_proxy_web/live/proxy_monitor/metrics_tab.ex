@@ -88,15 +88,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   # anything.
   @timeline_captions %{
     "requests_per_sec" =>
-      "Requests per second through the proxy: the average across each bucket, " <>
-        "and the highest single second inside it.",
+      "HTTP requests per second: the average over each minute, and the busiest " <>
+        "single second inside that minute. Relayed WebSocket traffic is not " <>
+        "counted — only the upgrade request that opens a session.",
     "response_time" =>
-      "Total time from request in to response out, including the time the " <>
-        "upstream spent producing the response.",
+      "How long an HTTP request took end to end, from arrival to the response " <>
+        "being sent, including the time the upstream spent producing it. A " <>
+        "WebSocket session's own duration is never in here — only the handshake " <>
+        "that opened it.",
     "errors_refusals" =>
       "5xx responses returned by upstreams, and requests the proxy itself " <>
-        "refused at the front door before forwarding.",
-    "websocket_throughput" => "Relayed WebSocket traffic per second, both directions combined.",
+        "refused at the front door before forwarding anything.",
+    "websocket_throughput" =>
+      "Relayed WebSocket traffic per second, both directions combined. This is " <>
+        "the only series that counts frames — frames are not requests and " <>
+        "appear nowhere in Req/sec or Response Time.",
     "ssl_handshake" =>
       "TLS negotiation time on both legs: inbound is the interception " <>
         "handshake the proxy performs with the client inside a CONNECT " <>
@@ -104,8 +110,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         "is excluded from both, so they are directly comparable.",
     "recording_depth" =>
       "Rows captured but not yet written to the database, one line per " <>
-        "recording buffer — the deepest each queue got in the bucket. Flat and " <>
-        "low means recording is keeping up with traffic."
+        "recording buffer — the deepest each queue got within the minute. " <>
+        "Flat and low means recording is keeping up with traffic."
   }
 
   @doc "The timeline series this tab can chart, as `{key, label, icon}`."

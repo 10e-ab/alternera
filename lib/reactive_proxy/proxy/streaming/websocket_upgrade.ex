@@ -58,6 +58,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.SsrfProtection
+  alias ReactiveProxy.Proxy.Streaming.Recording
   alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
   alias ReactiveProxy.Proxy.Streaming.WebSocketRelay
   alias ReactiveProxy.Proxy.UpstreamFailure
@@ -1585,6 +1586,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       response_time_us
     )
 
+    emit_upgrade_request_telemetry(state, status, response_time_us)
+
     :ok
   rescue
     e ->
@@ -1594,6 +1597,36 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       )
 
       :ok
+  end
+
+  # An upgrade attempt IS a request the proxy served, and it already leaves an
+  # http_exchange row — but this path records directly rather than through
+  # `Streaming.Recording.emit/2`, so it used to reach none of the request
+  # metrics. Req/sec, response time and the status counters therefore
+  # under-reported by exactly the number of upgrades, which on a
+  # WebSocket-heavy tenant is most of its traffic.
+  #
+  # Emitted from the one chokepoint every terminal arm goes through, so a
+  # refused upgrade counts as the 4xx/5xx it actually was rather than
+  # vanishing. The relay's own session time is NOT in here: `started_us`
+  # closes at the handshake, which is what makes this comparable to any
+  # other request's latency.
+  defp emit_upgrade_request_telemetry(state, status, response_time_us) do
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :total_request],
+      %{duration: response_time_us},
+      %{
+        tenant_id: state.tenant_id,
+        # The upgrade handshake is HTTP/1.1 by definition — RFC 6455 has no
+        # HTTP/2 form, and this codec only ever sees the h1 shape.
+        protocol: :http1,
+        status_class: Recording.status_class(status)
+      }
+    )
+
+    :ok
+  rescue
+    _ -> :ok
   end
 
   defp auth_info_field(%{auth_info: ai}, key) when is_map(ai), do: Map.get(ai, key)

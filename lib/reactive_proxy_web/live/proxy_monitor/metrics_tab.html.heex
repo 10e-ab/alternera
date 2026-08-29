@@ -140,7 +140,8 @@
         <div>
           <h3 class="text-lg font-medium text-gray-900 dark:text-white">Traffic</h3>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            How much this tenant served in the selected range
+            HTTP requests this tenant served in the selected range. Relayed WebSocket traffic is
+            not counted here — only the upgrade request that opens a session, which lands in 1xx.
           </p>
         </div>
         <div class="flex items-center gap-2">
@@ -184,6 +185,13 @@
 
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
           <.stat_tile
+            :if={(Map.get(@perf_metrics, :responses_1xx) || 0) > 0}
+            label="1xx"
+            value={__MODULE__.format_number(@perf_metrics.responses_1xx)}
+            tone="text-violet-600 dark:text-violet-400"
+            hint="WebSocket upgrades (101)"
+          />
+          <.stat_tile
             label="2xx"
             value={__MODULE__.format_number(@perf_metrics.responses_2xx)}
             tone="text-emerald-600 dark:text-emerald-400"
@@ -221,7 +229,9 @@
         <div>
           <h3 class="text-lg font-medium text-gray-900 dark:text-white">Speed</h3>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            Percentiles are sample-weighted across the range; “–” means the metric has no such percentile
+            Timings for HTTP requests — a WebSocket session's own duration is never in here, only
+            its upgrade. Percentiles are sample-weighted across the range; “–” means the metric has
+            no such percentile
           </p>
         </div>
         <div class="flex items-center gap-2">

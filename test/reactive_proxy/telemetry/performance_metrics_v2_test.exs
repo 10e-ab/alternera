@@ -346,6 +346,45 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
     end
   end
 
+  # ── (c4) WebSocket upgrades count as requests (AMENDMENT 6) ───────────
+
+  describe "(c4) a WebSocket upgrade is a request" do
+    test "a 101 counts toward total_requests and lands in 1xx, not 2xx", %{tenant: tenant} do
+      :telemetry.execute(@total_request, %{duration: 3_000}, %{
+        tenant_id: tenant.id,
+        protocol: :http1,
+        status_class: :s1xx
+      })
+
+      flush!()
+
+      row = only_tenant_row(tenant.id)
+      assert row.total_requests == 1
+      assert row.http1_requests == 1
+      assert row.responses_1xx == 1
+
+      # The whole point of a separate class: "successful exchanges" must not
+      # quietly absorb upgrades.
+      assert row.responses_2xx == 0
+    end
+
+    test "a refused upgrade counts as the status it actually returned",
+         %{tenant: tenant} do
+      :telemetry.execute(@total_request, %{duration: 900}, %{
+        tenant_id: tenant.id,
+        protocol: :http1,
+        status_class: :s4xx
+      })
+
+      flush!()
+
+      row = only_tenant_row(tenant.id)
+      assert row.total_requests == 1
+      assert row.responses_4xx == 1
+      assert row.responses_1xx == 0
+    end
+  end
+
   # ── (c3) TLS handshakes, both legs (contract AMENDMENT 5) ─────────────
 
   describe "(c3) inbound and outbound TLS handshakes are separate metrics" do

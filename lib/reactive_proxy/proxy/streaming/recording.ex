@@ -815,11 +815,23 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # (feature 033, contract C3). `:none` covers an exchange that never got a
   # response head — an upstream dial failure, a client abort mid-request —
   # which is NOT the same as a 5xx and must not inflate the error rate.
-  defp status_class(status) when is_integer(status) and status >= 200 and status < 300, do: :s2xx
-  defp status_class(status) when is_integer(status) and status >= 300 and status < 400, do: :s3xx
-  defp status_class(status) when is_integer(status) and status >= 400 and status < 500, do: :s4xx
-  defp status_class(status) when is_integer(status) and status >= 500 and status < 600, do: :s5xx
-  defp status_class(_), do: :none
+  @doc """
+  Response-outcome bucket for the per-tenant status counters.
+
+  Public because `Streaming.WebSocketUpgrade` records its own exchanges (it
+  never routes through `emit/2`) and must bucket them identically — two
+  copies of these boundaries would drift.
+  """
+  # 1xx is its own class, not lumped with 2xx: on this proxy it is almost
+  # entirely the WebSocket 101, and an operator reading "2xx" should not be
+  # counting upgrades among completed request/response exchanges.
+  def status_class(status) when is_integer(status) and status >= 100 and status < 200, do: :s1xx
+
+  def status_class(status) when is_integer(status) and status >= 200 and status < 300, do: :s2xx
+  def status_class(status) when is_integer(status) and status >= 300 and status < 400, do: :s3xx
+  def status_class(status) when is_integer(status) and status >= 400 and status < 500, do: :s4xx
+  def status_class(status) when is_integer(status) and status >= 500 and status < 600, do: :s5xx
+  def status_class(_), do: :none
 
   defp protocol_tag(%{client_protocol: "HTTP/2" <> _}), do: :http2
   defp protocol_tag(%{client_protocol: "HTTP/1" <> _}), do: :http1

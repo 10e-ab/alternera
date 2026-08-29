@@ -510,6 +510,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         "total_requests" => merged.total_requests,
         "http1_requests" => merged.http1_requests,
         "http2_requests" => merged.http2_requests,
+        "responses_1xx" => merged.responses_1xx,
         "responses_2xx" => merged.responses_2xx,
         "responses_3xx" => merged.responses_3xx,
         "responses_4xx" => merged.responses_4xx,
@@ -1043,6 +1044,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       total_requests: 0,
       http1_requests: 0,
       http2_requests: 0,
+      responses_1xx: 0,
       responses_2xx: 0,
       responses_3xx: 0,
       responses_4xx: 0,
@@ -1387,6 +1389,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp bump_status(window, nil), do: window
   defp bump_status(window, key), do: Map.update!(window, key, &(&1 + 1))
 
+  defp status_class_key(:s1xx), do: :responses_1xx
   defp status_class_key(:s2xx), do: :responses_2xx
   defp status_class_key(:s3xx), do: :responses_3xx
   defp status_class_key(:s4xx), do: :responses_4xx
@@ -1503,6 +1506,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       http1_requests: window.http1_requests,
       http2_requests: window.http2_requests,
       max_requests_per_second: max_rps(window.rps_buckets),
+      responses_1xx: window.responses_1xx,
       responses_2xx: window.responses_2xx,
       responses_3xx: window.responses_3xx,
       responses_4xx: window.responses_4xx,
@@ -1691,6 +1695,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     :total_requests,
     :http1_requests,
     :http2_requests,
+    :responses_1xx,
     :responses_2xx,
     :responses_3xx,
     :responses_4xx,
@@ -2371,7 +2376,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       IO.puts("  Peak req/sec: #{max_rps(w.rps_buckets)}")
 
       IO.puts(
-        "  Outcomes: 2xx=#{w.responses_2xx} 3xx=#{w.responses_3xx} " <>
+        "  Outcomes: 1xx=#{w.responses_1xx} 2xx=#{w.responses_2xx} 3xx=#{w.responses_3xx} " <>
           "4xx=#{w.responses_4xx} 5xx=#{w.responses_5xx}"
       )
     end
