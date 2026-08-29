@@ -365,6 +365,38 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
                "CertificateError one_of constraint: #{inspect(undeclared)}"
     end
 
+    test "every literal attribute in a certificate-error attrs map satisfies its constraint" do
+      allowed = allowed_error_types()
+      {min_port, max_port} = allowed_port_range()
+
+      maps = certificate_error_attrs_maps()
+
+      # The scan keys off the :error_direction + :error_type key pair, so a
+      # rename would silently find nothing and pass vacuously.
+      assert maps != []
+
+      violations =
+        Enum.flat_map(maps, fn {path, pairs} ->
+          Enum.flat_map(pairs, fn
+            {:error_type, type} when is_atom(type) ->
+              if type in allowed, do: [], else: [{path, :error_type, type}]
+
+            {:port, port} when is_integer(port) ->
+              if port >= min_port and port <= max_port,
+                do: [],
+                else: [{path, :port, port}]
+
+            _ ->
+              []
+          end)
+        end)
+
+      assert violations == [],
+             "these literal values are written into certificate_errors but are " <>
+               "outside the attribute constraints declared on CertificateError: " <>
+               inspect(violations)
+    end
+
     test "every classify_ssl_error/1 outcome is inside the one_of constraint" do
       allowed = allowed_error_types()
 
@@ -489,5 +521,49 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
     |> Info.attribute(:error_type)
     |> Map.fetch!(:constraints)
     |> Keyword.fetch!(:one_of)
+  end
+
+  defp allowed_port_range do
+    constraints =
+      CertificateError
+      |> Info.attribute(:port)
+      |> Map.fetch!(:constraints)
+
+    {Keyword.fetch!(constraints, :min), Keyword.fetch!(constraints, :max)}
+  end
+
+  # The recording sites build their attrs in two shapes - inline in the
+  # `CertificateErrorRecorder.create/1` call, or bound to a variable first
+  # (SecureIngress does the latter). Keying off the `:error_direction` +
+  # `:error_type` key pair finds both, and finds a third shape nobody has
+  # written yet. Returns `{path, [{key, literal_value}]}` per map.
+  defp certificate_error_attrs_maps do
+    "lib/**/*.ex"
+    |> Path.wildcard()
+    |> Enum.flat_map(fn path ->
+      path
+      |> File.read!()
+      |> Code.string_to_quoted!()
+      |> Macro.prewalker()
+      |> Enum.filter(&certificate_error_attrs_map?/1)
+      |> Enum.map(fn {:%{}, _meta, pairs} -> {path, literal_pairs(pairs)} end)
+    end)
+  end
+
+  defp certificate_error_attrs_map?({:%{}, _meta, pairs}) when is_list(pairs) do
+    keys = for {key, _value} <- pairs, is_atom(key), do: key
+    :error_direction in keys and :error_type in keys
+  end
+
+  defp certificate_error_attrs_map?(_node), do: false
+
+  # Only values the AST carries as literals can be checked here; the upstream
+  # sites pass `error_type` and `parsed.port` as variables, and those are
+  # covered by the classifier tests above.
+  defp literal_pairs(pairs) do
+    for {key, value} <- pairs,
+        is_atom(key),
+        is_atom(value) or is_integer(value),
+        do: {key, value}
   end
 end
