@@ -311,7 +311,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       # Scope used to live only in hand-written label prefixes and the
       # section's prose, and drifted behind the data twice; `stat_row`'s
       # required `scope` attr plus these chips are what stop it happening
-      # again. Uniform cards deliberately carry no chips.
+      # again. The Secure Ingress card is uniform-installation but sits
+      # BESIDE the chipped cards, where an unchipped row read as ambiguous —
+      # so it is chipped too. Uniform cards in single-scope sections stay
+      # chip-free.
       seed_tenant_snapshot(
         tenant.id,
         populated_snapshot_attrs(%{
@@ -326,11 +329,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
       html = render(mount_metrics_tab(conn))
 
-      # Four rows per mixed card, eight chips, split by which table fed them.
+      # Four rows per mixed card plus the seven Secure Ingress rows.
       # Counting the data attribute, not the prose: the chip's wording is
       # copy, its scope is structure.
       assert count_matches(html, ~s(data-scope="tenant")) == 3
-      assert count_matches(html, ~s(data-scope="installation")) == 5
+      assert count_matches(html, ~s(data-scope="installation")) == 12
 
       # The chips replaced the prefixes — a label must not restate the scope.
       refute html =~ "This tenant's"
@@ -342,10 +345,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
       html = render(mount_metrics_tab(conn))
 
-      # Every chip in the tab belongs to one of the two mixed front-door
-      # cards. Chipping rows in a card that is entirely one scope is noise
-      # the section heading already covers.
-      assert count_matches(html, "data-scope=") == 8
+      # Every chip in the tab belongs to the Front Doors section (the two
+      # mixed cards plus Secure Ingress, which sits beside them). Chipping
+      # rows in single-scope sections is noise the section heading covers.
+      assert count_matches(html, "data-scope=") == 15
     end
   end
 
@@ -530,6 +533,116 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
     end
   end
 
+  # ── live provisional timeline append ──────────────────────────────────
+  #
+  # Every 5s broadcast re-pushes the current minute as a provisional bucket,
+  # so the chart's last point grows in real time instead of holding the value
+  # it had when the timeline last loaded.
+
+  describe "provisional timeline append" do
+    test "a data-carrying broadcast appends a provisional bucket for the current minute", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      current_window =
+        Map.merge(PerformanceMetrics.empty_aggregated_metrics(), %{
+          total_requests: 3,
+          snapshot_count: 1,
+          latency_avg: 111_000.0,
+          latency_p95: 222_000.0,
+          latency_max: 333_000.0,
+          latency_samples: 3
+        })
+
+      send_pool_stats_update(view, broadcast_payload(tenant.id, current_window))
+
+      # Default graph is response_time.
+      assert_push_event(view, "timeline:append", %{graph_type: "response_time", bucket: bucket})
+      assert bucket.provisional == true
+      assert bucket.avg == 111_000.0
+      assert bucket.p95 == 222_000.0
+      assert bucket.max == 333_000.0
+
+      # Bucketed on the current minute's start.
+      assert {:ok, t, 0} = DateTime.from_iso8601(bucket.t)
+      assert t.second == 0
+    end
+
+    test ":no_update leaves the timeline alone", %{conn: conn, tenant: tenant} do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      send_pool_stats_update(view, broadcast_payload(tenant.id, :no_update))
+
+      refute_push_event(view, "timeline:append", %{graph_type: _, bucket: _})
+    end
+
+    test "a window with no latency samples never paints a 0μs response time", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      # Structurally non-empty window (WS frames ticked) but zero latency
+      # samples: a provisional response-time point of 0μs would be a lie.
+      current_window =
+        Map.merge(PerformanceMetrics.empty_aggregated_metrics(), %{
+          ws_messages_c2u: 40,
+          snapshot_count: 1
+        })
+
+      send_pool_stats_update(view, broadcast_payload(tenant.id, current_window))
+
+      refute_push_event(view, "timeline:append", %{graph_type: "response_time", bucket: _})
+    end
+
+    test "recording_depth appends from the live depth gauges", %{conn: conn, tenant: tenant} do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      view
+      |> element(~s{button[phx-value-graph="recording_depth"]})
+      |> render_click()
+
+      render_async(view)
+
+      send_pool_stats_update(view, broadcast_payload(tenant.id, :no_update))
+
+      assert_push_event(view, "timeline:append", %{graph_type: "recording_depth", bucket: bucket})
+      assert bucket.provisional == true
+      # Peak per buffer, from the payload's system.depth gauges.
+      assert bucket.exchange == 6
+      assert bucket.ws_message == 0
+    end
+
+    test "no provisional append while paused", %{conn: conn, tenant: tenant} do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      Phoenix.LiveView.send_update(view.pid, MetricsTab,
+        id: "metrics-tab",
+        refresh: true,
+        paused_at: DateTime.utc_now()
+      )
+
+      render_async(view)
+
+      current_window =
+        Map.merge(PerformanceMetrics.empty_aggregated_metrics(), %{
+          total_requests: 3,
+          snapshot_count: 1
+        })
+
+      send_pool_stats_update(view, broadcast_payload(tenant.id, current_window))
+
+      refute_push_event(view, "timeline:append", %{graph_type: _, bucket: _})
+    end
+  end
+
   # ── T025: timeline bucket formatting ──────────────────────────────────
 
   describe "format_snapshots_as_buckets/2" do
@@ -692,6 +805,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       end
 
       assert length(MetricsTab.timeline_graphs()) == 6
+    end
+
+    test "the timeline chip says which population the selected graph describes", %{conn: conn} do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      # Default graph (response_time) is tenant-scoped.
+      assert has_element?(view, ~s{[data-timeline-scope="tenant"]})
+      refute has_element?(view, ~s{[data-timeline-scope="installation"]})
+
+      view
+      |> element(~s{button[phx-value-graph="recording_depth"]})
+      |> render_click()
+
+      render_async(view)
+
+      # Recording depth reads the shared buffers — every tenant's rows.
+      assert has_element?(view, ~s{[data-timeline-scope="installation"]})
+      refute has_element?(view, ~s{[data-timeline-scope="tenant"]})
     end
 
     test "switching series keeps the tab rendering", %{conn: conn} do

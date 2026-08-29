@@ -63,6 +63,17 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
     default: nil,
     doc: "One line describing what the selected graph plots. Rendered under the chart."
 
+  attr :scope, :atom,
+    default: nil,
+    values: [nil, :tenant, :installation],
+    doc: """
+    Which population the selected graph describes, rendered as a chip in the
+    header. The metrics tab mixes both — five tenant-scoped series and the
+    installation-wide recording queue — and without the chip the recording
+    graph silently reads as "this tenant's backlog". Leave nil on callers
+    whose graphs are all one scope (the search timeline).
+    """
+
   attr :target, :any, default: nil
 
   def timeline_chart(assigns) do
@@ -151,9 +162,21 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           phx-click="toggle_timeline"
           phx-target={@target}
           data-palette-exclude
-          class="flex-1 flex items-center justify-end h-6 cursor-pointer"
+          class="flex-1 flex items-center justify-end gap-1.5 h-6 cursor-pointer"
           aria-label={if @collapsed, do: "Expand timeline", else: "Collapse timeline"}
         >
+          <%!-- Scope chip: which population the selected graph describes --%>
+          <span
+            :if={@scope && !@collapsed}
+            data-timeline-scope={@scope}
+            title={scope_title(@scope)}
+            class={[
+              "shrink-0 px-1.5 py-px rounded text-[10px] font-medium uppercase tracking-wide",
+              scope_chip_class(@scope)
+            ]}
+          >
+            {scope_chip_label(@scope)}
+          </span>
           <span
             :if={@resolution && !@collapsed}
             class="text-xs px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400"
@@ -274,6 +297,24 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
     </div>
     """
   end
+
+  # Same visual language as the tab's stat-row scope chips.
+  defp scope_chip_label(:tenant), do: "this tenant"
+  defp scope_chip_label(:installation), do: "installation"
+
+  defp scope_chip_class(:tenant),
+    do: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+
+  defp scope_chip_class(:installation),
+    do: "bg-gray-200 text-gray-600 dark:bg-gray-600 dark:text-gray-300"
+
+  defp scope_title(:tenant),
+    do: "Only the selected tenant's traffic, aggregated across every instance."
+
+  defp scope_title(:installation),
+    do:
+      "Installation-wide: every tenant and every instance sharing this database, " <>
+        "not just the selected tenant."
 
   defp format_resolution(:one_second), do: "1s buckets"
   defp format_resolution(:seconds), do: "10s buckets"

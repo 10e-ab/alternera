@@ -2,6 +2,19 @@
 - [ ] In exanded Exchange: The sub collapsible sections like: Summary, Transport. Their links needs have a tooltip/data for command-k so they say: Collapse Summary/Expand Summary
 - [ ] Not sure: The create mock/spies from Exchgnes. Should those really create directly or just show a Modal and let the user create it
 - [ ] Collapsing a exanded view does not work all the time, and we should a progress indicator
+- [ ] Investigate whether the recording queues should be per tenant
+  - Today the recording pipeline batches ALL tenants' rows through four shared
+    per-node buffers (exchange / ws_message / ws_session / test_execution), so
+    queue depth is installation-scoped: it lives in `system_metric_snapshots`
+    (no tenant column) and the Metrics tab's "Recording Queue" timeline is the
+    whole proxy's backlog no matter which tenant is selected (chip added
+    2026-08-29 to make that visible).
+  - Questions to answer: does one noisy tenant's backlog delay every tenant's
+    recording (head-of-line blocking through the shared buffer + writer)? Would
+    per-tenant buffers give fairer backpressure (recording blocks at watermarks,
+    never drops — so today the whole node blocks together)? What would depth
+    metrics/graphs look like per tenant, and what's the cost (buffer + writer +
+    gauge per tenant per buffer type)?
 - [ ] Should we "copy" claude codes command-k: Press "Tab" for actions?
 - [x] When creating a Spies from an exchagne we should suggest a REACTIVE-PROXY-TEST-ID, just like we do for mock
 - [x] When creating a Mock/Spy from Exchange we should detect if the request sends a REACTIVE-PROXY-TEST-ID header and use that. And the detection must be case-insentive

@@ -544,13 +544,47 @@ const TimelineChart = {
     const timestamp = new Date(bucket.t).getTime();
     if (isNaN(timestamp)) return;
 
-    // The minute just landed in the database, so any provisional point for it
-    // is superseded.
-    if (this.provisionalTimestamps) this.provisionalTimestamps.delete(timestamp);
+    if (!this.provisionalTimestamps) this.provisionalTimestamps = new Set();
 
-    this.appendMultiSeries(
+    // Stamps are keyed by bucket START. Provisional pushes arrive already
+    // minute-floored, but a flushed row's snapshot_at carries fractional
+    // seconds (now − elapsed) — without flooring, its delete would miss the
+    // stamp and the settled minute would stay drawn as an estimate forever.
+    const flooredMs = this.bucketMs();
+    const bucketStart = flooredMs
+      ? Math.floor(timestamp / flooredMs) * flooredMs
+      : timestamp;
+
+    if (bucket.provisional) {
+      // A live re-push of the still-growing current minute: drawn hollow so
+      // it reads as an estimate. The same bucket is replaced on every push.
+      this.provisionalTimestamps.add(bucketStart);
+    } else {
+      // The minute just landed in the database, so any provisional point for
+      // it is superseded.
+      this.provisionalTimestamps.delete(bucketStart);
+    }
+
+    // The axis range was fixed at load time; without extending it, appended
+    // buckets fall past `max` and silently stop rendering once the wall
+    // clock rolls on.
+    this.extendAxisTo(timestamp);
+
+    const newSeries = this.appendMultiSeries(
       this.bucketValues(graphType, bucket).map(y => ({ x: timestamp, y }))
     );
+    if (newSeries) this.applyProvisionalMarkers(newSeries);
+  },
+
+  extendAxisTo(bucketStart) {
+    if (!this.chart || !this.config || !this.config.to) return;
+
+    const bucketEnd = bucketStart + this.bucketMs();
+    const axisMax = new Date(this.config.to).getTime();
+    if (isNaN(axisMax) || bucketEnd <= axisMax) return;
+
+    this.config.to = new Date(bucketEnd).toISOString();
+    this.chart.updateOptions({ xaxis: { max: bucketEnd } }, false, false);
   },
 
   bucketValues(graphType, b) {
@@ -579,8 +613,9 @@ const TimelineChart = {
 
   appendMultiSeries(points) {
     // Append points to a chart, replacing any existing point in the same
-    // bucket (a flushed minute supersedes its provisional estimate).
-    if (!this.chart || this.chart.w.config.series.length < points.length) return;
+    // bucket (a fresher provisional estimate, or the flushed minute that
+    // supersedes it). Returns the new series so markers can be re-applied.
+    if (!this.chart || this.chart.w.config.series.length < points.length) return null;
 
     const bucketMs = this.bucketMs();
     const half = bucketMs / 2;
@@ -599,6 +634,7 @@ const TimelineChart = {
     });
 
     this.chart.updateSeries(newSeries);
+    return newSeries;
   },
 
   transformDataForGraphType(graphType, buckets, mode) {

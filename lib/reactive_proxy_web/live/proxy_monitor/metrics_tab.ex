@@ -111,7 +111,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     "recording_depth" =>
       "Rows captured but not yet written to the database, one line per " <>
         "recording buffer — the deepest each queue got within the minute. " <>
-        "Flat and low means recording is keeping up with traffic."
+        "The buffers are shared by every tenant, so this is the whole " <>
+        "installation's recording backlog, not this tenant's. Flat and low " <>
+        "means recording is keeping up with traffic."
   }
 
   @doc "The timeline series this tab can chart, as `{key, label, icon}`."
@@ -119,6 +121,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   @doc "One-line description of what the given timeline graph plots."
   def timeline_caption(graph), do: Map.get(@timeline_captions, graph)
+
+  @doc """
+  Which population the given timeline graph describes. Recording depth reads
+  the shared per-node buffers — every tenant's rows — while the other five
+  series are the selected tenant's alone.
+  """
+  def timeline_scope("recording_depth"), do: :installation
+  def timeline_scope(_graph), do: :tenant
 
   @doc "Recording buffers in render order, as `{prefix, label}`."
   def recording_buffers, do: @recording_buffers
@@ -195,7 +205,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         _ -> socket
       end
 
-    {:ok, socket}
+    {:ok, push_provisional_bucket(socket, stats)}
   end
 
   @impl true
@@ -600,7 +610,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   # Timeline event handlers
 
   def handle_event("toggle_timeline", _params, socket) do
-    {:noreply, assign(socket, :timeline_collapsed, !socket.assigns.timeline_collapsed)}
+    collapsed? = !socket.assigns.timeline_collapsed
+    socket = assign(socket, :timeline_collapsed, collapsed?)
+
+    # Collapsing removes the chart hook from the DOM, so every append pushed
+    # while it is gone is lost. Reload on expand rather than re-pushing the
+    # cache, which would be missing those minutes.
+    socket = if collapsed?, do: socket, else: load_timeline_data(socket)
+
+    {:noreply, socket}
   end
 
   def handle_event("switch_timeline_graph", %{"graph" => graph_type}, socket) do
@@ -1280,9 +1298,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     # returns the in-memory window alone.
     case PerformanceMetrics.get_metrics_for_tenant(tenant_id, from: DateTime.utc_now()) do
       %{snapshot_count: count} = live when count > 0 ->
-        graph_type
-        |> format_snapshots_as_buckets([Map.put(live, :snapshot_at, current_minute())])
-        |> Enum.map(&Map.put(&1, :provisional, true))
+        if lacks_samples_for?(graph_type, live) do
+          []
+        else
+          graph_type
+          |> format_snapshots_as_buckets([Map.put(live, :snapshot_at, current_minute())])
+          |> Enum.map(&Map.put(&1, :provisional, true))
+        end
 
       _ ->
         []
@@ -1297,6 +1319,74 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     now = DateTime.utc_now()
     %{now | second: 0, microsecond: {0, 0}}
   end
+
+  # The 5s live broadcast doubles as the timeline's tick: the payload already
+  # carries this node's current window aggregated in snapshot-row shape
+  # (`perf_metrics`) and the installation depth gauges (`system.depth`), so
+  # the current minute's provisional point can be re-pushed on every broadcast
+  # with no database or aggregator round trip. The hook replaces the point in
+  # place, and the flushed row later supersedes it via `new_snapshot`.
+  #
+  # Skipped while a full load is in flight (the load appends its own
+  # provisional bucket) and while collapsed (the hook is out of the DOM, so
+  # the event would be dropped; expanding reloads instead).
+  defp push_provisional_bucket(socket, stats) do
+    if socket.assigns[:paused_at] != nil or socket.assigns.timeline_loading or
+         socket.assigns.timeline_collapsed do
+      socket
+    else
+      graph_type = socket.assigns.timeline_graph
+
+      case live_bucket(graph_type, stats) do
+        nil ->
+          socket
+
+        bucket ->
+          socket
+          |> assign(:timeline_has_data, true)
+          |> push_event("timeline:append", %{graph_type: graph_type, bucket: bucket})
+      end
+    end
+  end
+
+  defp live_bucket("recording_depth", %{system: %{depth: depth}}) when is_map(depth) do
+    depth
+    |> peak_depth_by_buffer()
+    |> Map.put(:t, DateTime.to_iso8601(current_minute()))
+    |> Map.put(:provisional, true)
+  end
+
+  defp live_bucket("recording_depth", _stats), do: nil
+
+  defp live_bucket(graph_type, %{perf_metrics: perf}) when is_map(perf) do
+    if lacks_samples_for?(graph_type, perf) do
+      nil
+    else
+      case format_snapshots_as_buckets(graph_type, [
+             Map.put(perf, :snapshot_at, current_minute())
+           ]) do
+        [bucket] -> Map.put(bucket, :provisional, true)
+        _ -> nil
+      end
+    end
+  end
+
+  # `:no_update` (no samples this minute): leave the last provisional value
+  # standing — the flush will settle the bucket either way.
+  defp live_bucket(_graph_type, _stats), do: nil
+
+  # The value-shaped series gap with null, never 0 — "0μs latency" from a
+  # minute with no samples is the lie this tab was rebuilt to stop telling.
+  # A window can be structurally non-empty (WS frames, pool events) while
+  # having no samples for the selected graph; skip the push and let the
+  # flush settle the bucket.
+  defp lacks_samples_for?("response_time", perf), do: num(perf, :latency_samples) == 0
+
+  defp lacks_samples_for?("ssl_handshake", perf) do
+    num(perf, :ssl_handshake_samples) + num(perf, :upstream_handshake_samples) == 0
+  end
+
+  defp lacks_samples_for?(_graph_type, _perf), do: false
 
   @doc """
   Shapes snapshot rows into timeline buckets for one series (data-model §5).
