@@ -563,9 +563,22 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
   # sites pass `error_type` and `parsed.port` as variables, and those are
   # covered by the classifier tests above.
   defp literal_pairs(pairs) do
-    for {key, value} <- pairs,
-        is_atom(key),
-        is_atom(value) or is_integer(value),
-        do: {key, value}
+    Enum.flat_map(pairs, fn
+      {key, value} when is_atom(key) ->
+        case literal(value) do
+          {:ok, literal} -> [{key, literal}]
+          :skip -> []
+        end
+
+      _pair ->
+        []
+    end)
   end
+
+  # A negative number is not a literal in the AST - `-1` parses as a call to
+  # unary minus - so matching only on `is_integer/1` would wave through the
+  # one out-of-range port a typo is most likely to produce.
+  defp literal({:-, _meta, [value]}) when is_integer(value), do: {:ok, -value}
+  defp literal(value) when is_atom(value) or is_integer(value), do: {:ok, value}
+  defp literal(_value), do: :skip
 end
