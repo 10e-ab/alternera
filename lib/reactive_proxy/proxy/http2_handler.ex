@@ -214,10 +214,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     # Inbound-connection recording. HTTPS+ALPN paths record the row during
     # the TLS handshake / auth and carry the id through `auth_info`; h2c
-    # prior-knowledge has `auth_info: %{}` and was generating a fresh UUID
-    # downstream without ever inserting — exchanges referenced it but no
-    # row existed. Record now for the h2c case so `inbound_connections`
-    # has the row before any exchange links to it.
+    # prior-knowledge has `auth_info: %{}`, so record now for that case and
+    # keep `inbound_connections` ahead of anything that links to it. May
+    # still be nil (tenant-less / insert failure) — nil is threaded through
+    # unchanged rather than substituted, see `dispatch_peeked_headers`.
     inbound_connection_id =
       case Map.get(auth_info, :inbound_connection_id) do
         id when is_binary(id) ->
@@ -610,7 +610,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       client_ip: client_ip,
       upstream_scheme: scheme,
       entry_point: entry_point,
-      inbound_connection_id: inbound_connection_id || Uniq.UUID.uuid7(),
+      # nil when no `inbound_connections` row exists (tenant-less or a failed
+      # insert). Pass it through as nil: the codec's `is_binary/1` guards then
+      # correctly skip the settings / refusal / close writes, and the
+      # http_exchange rows record an honest nil instead of a dangling id.
+      inbound_connection_id: inbound_connection_id,
       prefix_bytes: prefix_bytes,
       streaming_decision: streaming_decision,
       # Per-proxy-user auth context — the codec reads it for mock/spy version
