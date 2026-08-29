@@ -74,10 +74,40 @@ defmodule ReactiveProxy.Settings do
   Response header names never copied into a mock created from an exchange.
 
   Applied at creation, so the stored mock is what it serves.
+
+  Falls back to the configured default (`set-cookie`) rather than an empty
+  list when the tenant is not in the cache — a miss (boot window, cache
+  restart, unknown tenant) must not silently disable the strip and let a mock
+  keep a captured session cookie. A tenant that configured an empty list is
+  cached as `[]` and stays unstripped.
   """
   def get_strip_mock_response_headers(tenant_id \\ nil) do
     settings = get_settings(tenant_id)
-    Map.get(settings, :strip_mock_response_headers, @default_empty_list)
+    Map.get(settings, :strip_mock_response_headers, Defaults.strip_mock_response_headers())
+  end
+
+  @doc """
+  Downcased union of the tenant's `mask_headers` and `mask_query_params`, as a
+  `MapSet`.
+
+  Derived once when the cache entry is built — `DataMasker.sensitive_key?/2`
+  checks membership per rendered key and must not pay a per-call list rebuild.
+  A cache entry built before the derived key existed falls back to building
+  the set from the two lists.
+  """
+  def get_configured_mask_keys(tenant_id \\ nil) do
+    settings = get_settings(tenant_id)
+
+    case Map.get(settings, :configured_mask_keys) do
+      %MapSet{} = keys ->
+        keys
+
+      nil ->
+        MapSet.new(
+          Map.get(settings, :mask_headers, []) ++ Map.get(settings, :mask_query_params, []),
+          &String.downcase/1
+        )
+    end
   end
 
   @doc """

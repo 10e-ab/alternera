@@ -2664,12 +2664,14 @@
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 Stripped Mock Response Headers
               </label>
-              <textarea
+              <.input
+                type="textarea"
                 name="form[strip_mock_response_headers]"
+                value={@form_data["strip_mock_response_headers"]}
                 rows="3"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
                 placeholder={Enum.join(@defaults.strip_mock_response_headers || [], "\n")}
-              >{@form_data["strip_mock_response_headers"]}</textarea>
+              />
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                 One header name per line, matched case-insensitively. These are never copied into a mock created from a recorded exchange, so the mock cannot serve them.
                 <code>set-cookie</code>

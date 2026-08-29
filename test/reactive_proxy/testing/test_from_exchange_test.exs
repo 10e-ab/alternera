@@ -108,6 +108,28 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
                "X-Trace-Id" => "abc"
              }
     end
+
+    test "a spy keeps reserved names — its headers are a diff reference" do
+      # A spy never serves its stored response headers; they are what
+      # `ResponseDiffer` compares live samples against, and live samples carry
+      # `Connection: keep-alive` from an H1 upstream on every exchange. A
+      # reference stripped of it would report a phantom "added" header forever.
+      headers = %{
+        "Content-Type" => "application/json",
+        "Connection" => "keep-alive",
+        "Keep-Alive" => "timeout=5",
+        "Date" => "Mon, 01 Jan 2026 00:00:00 GMT"
+      }
+
+      params =
+        TestFromExchange.params(
+          full_exchange(%{response_headers: headers}),
+          :spy,
+          "tenant-1"
+        )
+
+      assert params.response_headers == headers
+    end
   end
 
   describe "strip_mock_response_headers" do
@@ -188,6 +210,70 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
       refute Map.has_key?(params.response_headers, "Set-Cookie")
       assert params.response_headers["X-Internal-Trace"] == "t-1"
     end
+
+    test "falls back to the default list when the tenant is not cached" do
+      # A settings-cache miss (boot window, unknown tenant) must fail closed:
+      # the configured default still strips set-cookie rather than silently
+      # letting a mock keep a captured session cookie.
+      params =
+        TestFromExchange.params(
+          full_exchange(%{response_headers: @stripped}),
+          :mock,
+          Ecto.UUID.generate()
+        )
+
+      refute Map.has_key?(params.response_headers, "Set-Cookie")
+      assert params.response_headers["X-Internal-Trace"] == "t-1"
+    end
+  end
+
+  describe "content-encoding on a decompressed body" do
+    @decompressed_headers %{
+      "Content-Type" => "application/json",
+      "Content-Encoding" => "gzip"
+    }
+
+    test "a mock drops it — the stored body is plaintext" do
+      params =
+        TestFromExchange.params(
+          full_exchange(%{
+            response_headers: @decompressed_headers,
+            response_body_decompressed: true
+          }),
+          :mock,
+          "tenant-1"
+        )
+
+      assert params.response_headers == %{"Content-Type" => "application/json"}
+    end
+
+    test "a mock keeps it when the stored body was NOT decompressed" do
+      params =
+        TestFromExchange.params(
+          full_exchange(%{
+            response_headers: @decompressed_headers,
+            response_body_decompressed: false
+          }),
+          :mock,
+          "tenant-1"
+        )
+
+      assert params.response_headers["Content-Encoding"] == "gzip"
+    end
+
+    test "a spy keeps it — live samples carry the same recorded shape" do
+      params =
+        TestFromExchange.params(
+          full_exchange(%{
+            response_headers: @decompressed_headers,
+            response_body_decompressed: true
+          }),
+          :spy,
+          "tenant-1"
+        )
+
+      assert params.response_headers["Content-Encoding"] == "gzip"
+    end
   end
 
   describe "redacted response headers" do
@@ -213,26 +299,47 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
              }
     end
 
-    test "a repeated set-cookie redacted to a list is dropped too" do
-      # The recorder folds repeated `set-cookie` into a list and redaction maps
-      # every element to the marker. A spy gets no strip list, so the redaction
-      # drop is the only thing standing between the marker and the stored test.
+    test "a header redacted to a marker list is dropped from a mock too" do
+      # The recorder folds a repeated header into a list and redaction maps
+      # every element to the marker. `X-Session-Token` is not in any strip
+      # list, so the redaction drop is the only thing standing between the
+      # marker and the stored mock.
       params =
         TestFromExchange.params(
           full_exchange(%{
             response_headers: %{
               "Content-Type" => "application/json",
-              "Set-Cookie" => ["[REDACTED]", "[REDACTED]"]
+              "X-Session-Token" => ["[REDACTED]", "[REDACTED]"]
             }
           }),
-          :spy,
+          :mock,
           "tenant-1"
         )
 
       assert params.response_headers == %{"Content-Type" => "application/json"}
     end
 
-    test "a repeated set-cookie with real values is kept" do
+    test "a spy keeps the marker — sampled exchanges are redacted the same way" do
+      # The staleness checker compares the spy's reference against STORED
+      # exchange rows, which the same tenant list redacted at recording time —
+      # `[REDACTED]` on both sides is a match. A reference with the header
+      # dropped instead would report a phantom "added" diff on every check.
+      headers = %{
+        "Content-Type" => "application/json",
+        "X-Session-Token" => ["[REDACTED]", "[REDACTED]"]
+      }
+
+      params =
+        TestFromExchange.params(
+          full_exchange(%{response_headers: headers}),
+          :spy,
+          "tenant-1"
+        )
+
+      assert params.response_headers == headers
+    end
+
+    test "a repeated set-cookie with real values is kept on a spy" do
       params =
         TestFromExchange.params(
           full_exchange(%{
@@ -259,14 +366,16 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
     end
 
     test "a real value is kept" do
+      # An unlisted header: the uncached tenant falls back to the default
+      # strip list, which covers set-cookie only.
       params =
         TestFromExchange.params(
-          full_exchange(%{response_headers: %{"Set-Cookie" => "session=abc123"}}),
+          full_exchange(%{response_headers: %{"X-Request-Id" => "abc123"}}),
           :mock,
           "tenant-1"
         )
 
-      assert params.response_headers == %{"Set-Cookie" => "session=abc123"}
+      assert params.response_headers == %{"X-Request-Id" => "abc123"}
     end
   end
 

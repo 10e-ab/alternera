@@ -283,8 +283,8 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   @doc """
   The recorded response headers a test of `type` may keep.
 
-  Three rules, all applied once at creation so the stored test is what it
-  serves:
+  Only a mock serves its stored response headers, so only a mock is filtered —
+  four rules, all applied once at creation so the stored mock is what it sends:
 
     * **Reserved names** (`reserved_header?/1`) — the proxy owns these on the
       wire; serving a recorded copy would contradict the response being sent.
@@ -293,20 +293,38 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       sets nothing. The operator can supply a real value in the editor.
     * **The tenant's `strip_mock_response_headers`** — names a mock must never
       serve at all, `set-cookie` by default: a recorded one hands a captured
-      session identifier to whoever hits the mock. **Mocks only.** A spy never
-      serves its stored response headers — they are the reference
-      `ResponseDiffer.diff_headers/2` compares live traffic against, and
-      stripping them there would degrade drift detection for no gain, since
-      nothing is emitted.
+      session identifier to whoever hits the mock.
+    * **`content-encoding` when the stored body was decompressed** (capture-time
+      on the streaming path, commit-time in the recorder — the recorder keeps
+      the header on the row on purpose) — serving the stored plaintext labeled
+      `content-encoding: gzip` would make clients that honor the header fail to
+      decode the replay.
+
+  Every other type keeps the headers exactly as recorded. A spy's stored
+  response headers are never emitted — they are the reference
+  `ResponseDiffer.diff_headers/2` compares live traffic against, and the live
+  samples come out of the same recording pipeline. Any creation-time filtering
+  therefore makes the reference disagree with every sample on the filtered
+  names (`connection` from an H1 upstream, a redacted custom header that reads
+  `[REDACTED]` on both sides), which reports as permanent phantom drift.
 
   Bodies keep their redacted content by design: dropping a key would change the
   body's shape, and the redacted body is still structurally valid.
   """
   @spec response_headers(map(), atom(), String.t() | nil) :: map()
-  def response_headers(exchange, type \\ :mock, tenant_id \\ nil)
+  def response_headers(%{response_headers: %Ash.NotLoaded{}}, _type, _tenant_id) do
+    # A struct satisfies `is_map/1`, so without this clause a thin row would
+    # take a header-map clause below and either crash cryptically (mock) or
+    # store the struct as the test's headers (spy). The headers exist — the
+    # caller just didn't select them — so fail loudly rather than pretending
+    # the response had none.
+    raise ArgumentError,
+          "exchange.response_headers is not loaded — build tests from fully selected exchange rows"
+  end
 
-  def response_headers(%{response_headers: headers}, type, tenant_id) when is_map(headers) do
-    stripped = stripped_names(type, tenant_id)
+  def response_headers(%{response_headers: headers} = exchange, :mock, tenant_id)
+      when is_map(headers) do
+    stripped = stripped_names(tenant_id)
 
     headers
     |> Enum.reject(fn {name, value} ->
@@ -314,18 +332,31 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
         String.downcase(to_string(name)) in stripped
     end)
     |> Map.new()
+    |> drop_stale_content_encoding(exchange)
+  end
+
+  def response_headers(%{response_headers: headers}, _type, _tenant_id) when is_map(headers) do
+    headers
   end
 
   def response_headers(_exchange, _type, _tenant_id), do: %{}
 
-  # Only a mock serves these, so only a mock is stripped.
-  defp stripped_names(:mock, tenant_id) do
+  defp stripped_names(tenant_id) do
     tenant_id
     |> Settings.get_strip_mock_response_headers()
     |> Enum.map(&String.downcase(to_string(&1)))
   end
 
-  defp stripped_names(_type, _tenant_id), do: []
+  # `== true` also guards against `%Ash.NotLoaded{}` from restricted selects.
+  defp drop_stale_content_encoding(headers, exchange) do
+    if Map.get(exchange, :response_body_decompressed) == true do
+      Map.reject(headers, fn {name, _value} ->
+        String.downcase(to_string(name)) == "content-encoding"
+      end)
+    else
+      headers
+    end
+  end
 
   # Only mocks and spies reach this, and both always have an id, which carries its
   # own condition — so the test-id header is skipped here rather than restated.

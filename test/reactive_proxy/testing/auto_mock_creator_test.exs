@@ -1579,6 +1579,30 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
       assert test.type == :spy
       assert test.response_headers["Set-Cookie"] == "session=abc123"
     end
+
+    test "an auto-created spy keeps reserved names too", %{tenant: tenant} do
+      # A spy's stored headers are the reference `ResponseDiffer` compares live
+      # samples against, and live samples carry `Connection: keep-alive` from
+      # an H1 upstream — `connection` is not in the differ's volatile list, so
+      # a reference stripped of it would report phantom drift on every check.
+      exchange =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "host" => "api.example.com",
+            "REACTIVE-PROXY-TEST-ID" => "spy-reserved-test"
+          },
+          response_headers: %{
+            "content-type" => "application/json",
+            "Connection" => "keep-alive"
+          }
+        })
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "spy-reserved-test", tenant.id, types: [:spy])
+
+      assert test.response_headers["Connection"] == "keep-alive"
+      assert test.response_headers["content-type"] == "application/json"
+    end
   end
 
   describe "redacted response headers" do

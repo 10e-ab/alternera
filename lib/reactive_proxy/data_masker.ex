@@ -398,12 +398,13 @@ defmodule ReactiveProxy.DataMasker do
     if matches_pattern do
       true
     else
-      # Only check configured mask lists if we have a valid tenant_id
+      # Only check configured mask lists if we have a valid tenant_id. The
+      # downcased union of both lists is derived once at cache-build time —
+      # this runs per rendered header/param key.
       if tenant_id do
-        mask_headers = Settings.get_mask_headers(tenant_id)
-        mask_query_params = Settings.get_mask_query_params(tenant_id)
-        configured_keys = Enum.map(mask_headers ++ mask_query_params, &String.downcase/1)
-        normalized_key in configured_keys
+        tenant_id
+        |> Settings.get_configured_mask_keys()
+        |> MapSet.member?(normalized_key)
       else
         false
       end

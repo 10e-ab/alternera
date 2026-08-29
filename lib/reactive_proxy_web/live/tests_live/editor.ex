@@ -603,6 +603,23 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp filter_illegal_headers(_), do: %{}
 
+  # One sensitivity check per row rather than one per attribute that needs it —
+  # the row templates read the answer in three places (input type, class, reveal
+  # toggle) and `DataMasker.sensitive_key?/2` reads the settings cache per call.
+  defp named_rows_with_sensitivity(params, tenant_id) do
+    params
+    |> Enum.sort()
+    |> Enum.map(fn {name, value} -> {name, value, DataMasker.sensitive_key?(name, tenant_id)} end)
+  end
+
+  defp header_rows_with_sensitivity(headers, tenant_id) do
+    headers
+    |> Enum.sort()
+    |> Enum.map(fn {key, header} ->
+      {key, header, DataMasker.sensitive_key?(Map.get(header, "name", ""), tenant_id)}
+    end)
+  end
+
   # Check if a header name is valid
   defp valid_header_name?(name) when is_binary(name) do
     trimmed = String.trim(name)
@@ -3733,7 +3750,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         class="space-y-2 max-h-96 overflow-y-auto"
       >
         <div
-          :for={{key, header} <- Map.get(@test, :response_headers, %{}) |> Enum.sort()}
+          :for={
+            {key, header, sensitive?} <-
+              header_rows_with_sensitivity(Map.get(@test, :response_headers, %{}), @tenant_id)
+          }
           id={"response-header-#{key}"}
           class={[
             "p-2 rounded border transition-all duration-200",
@@ -3804,11 +3824,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
             <div class="flex-[2] relative">
               <input
-                type={
-                  if DataMasker.sensitive_key?(Map.get(header, "name", ""), @tenant_id),
-                    do: "password",
-                    else: "text"
-                }
+                type={if sensitive?, do: "password", else: "text"}
                 value={Map.get(header, "value", "")}
                 phx-blur="update_response_header"
                 phx-value-key={key}
@@ -3818,12 +3834,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                 id={"response-header-value-#{key}"}
                 class={[
                   "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-                  DataMasker.sensitive_key?(Map.get(header, "name", ""), @tenant_id) &&
-                    "pr-8 border-amber-400 dark:border-amber-500"
+                  sensitive? && "pr-8 border-amber-400 dark:border-amber-500"
                 ]}
               />
               <button
-                :if={DataMasker.sensitive_key?(Map.get(header, "name", ""), @tenant_id)}
+                :if={sensitive?}
                 type="button"
                 phx-hook="TogglePasswordVisibility"
                 id={"toggle-response-header-#{key}"}
@@ -4296,7 +4311,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       </div>
       <div class="space-y-2 max-h-48 overflow-y-auto">
         <div
-          :for={{name, value} <- Map.get(@test, :request_headers, %{}) |> Enum.sort()}
+          :for={
+            {name, value, sensitive?} <-
+              named_rows_with_sensitivity(Map.get(@test, :request_headers, %{}), @tenant_id)
+          }
           class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600"
         >
           <input
@@ -4310,7 +4328,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           />
           <div class="flex-1 relative">
             <input
-              type={if DataMasker.sensitive_key?(name, @tenant_id), do: "password", else: "text"}
+              type={if sensitive?, do: "password", else: "text"}
               value={value}
               phx-blur="update_request_header_value"
               phx-value-name={name}
@@ -4319,12 +4337,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               id={"header-value-#{name}"}
               class={[
                 "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-                DataMasker.sensitive_key?(name, @tenant_id) &&
-                  "pr-8 border-amber-400 dark:border-amber-500"
+                sensitive? && "pr-8 border-amber-400 dark:border-amber-500"
               ]}
             />
             <button
-              :if={DataMasker.sensitive_key?(name, @tenant_id)}
+              :if={sensitive?}
               type="button"
               phx-hook="TogglePasswordVisibility"
               id={"toggle-header-#{name}"}
@@ -4382,7 +4399,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       </div>
       <div class="space-y-2 max-h-48 overflow-y-auto">
         <div
-          :for={{name, value} <- Map.get(@test, :query_params, %{}) |> Enum.sort()}
+          :for={
+            {name, value, sensitive?} <-
+              named_rows_with_sensitivity(Map.get(@test, :query_params, %{}), @tenant_id)
+          }
           class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600"
         >
           <input
@@ -4396,7 +4416,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           />
           <div class="flex-1 relative">
             <input
-              type={if DataMasker.sensitive_key?(name, @tenant_id), do: "password", else: "text"}
+              type={if sensitive?, do: "password", else: "text"}
               value={value}
               phx-blur="update_request_query_param_value"
               phx-value-name={name}
@@ -4405,12 +4425,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               id={"query-param-value-#{name}"}
               class={[
                 "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-                DataMasker.sensitive_key?(name, @tenant_id) &&
-                  "pr-8 border-amber-400 dark:border-amber-500"
+                sensitive? && "pr-8 border-amber-400 dark:border-amber-500"
               ]}
             />
             <button
-              :if={DataMasker.sensitive_key?(name, @tenant_id)}
+              :if={sensitive?}
               type="button"
               phx-hook="TogglePasswordVisibility"
               id={"toggle-query-param-#{name}"}

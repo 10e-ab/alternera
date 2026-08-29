@@ -23,7 +23,6 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   @auto_request_body_assertion_id "auto-request-body-presence"
   require Ash.Query
 
-  alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.RegexCache
   alias ReactiveProxy.SystemActor
@@ -1362,46 +1361,12 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   @doc "Case-insensitive lookup of a header value from a map of headers."
   defdelegate get_header_case_insensitive(headers, name), to: HeaderUtils
 
-  # Headers that must not appear in mock responses
-  @illegal_response_headers ~w(transfer-encoding content-length)
-
-  # Response headers to persist on a mock built from `exchange`. Beyond the
-  # always-illegal headers, drop `content-encoding` when the stored body was
-  # decompressed (capture-time on the streaming path, commit-time in the
-  # recorder): serving the stored plaintext labeled `content-encoding: gzip`
-  # would make clients that honor the header fail to decode the replay.
-  # `== true` also guards against `%Ash.NotLoaded{}` from restricted selects.
+  # Response headers to persist on a test built from `exchange`.
+  # `TestFromExchange.response_headers/3` owns every rule (reserved names,
+  # redacted values, the tenant's strip list, stale `content-encoding`) — auto
+  # mode builds its own params but must not disagree with the operator
+  # surfaces about what a test may keep.
   defp mock_response_headers(exchange, type, tenant_id) do
-    # Redacted values are dropped, not stored: a mock cannot serve
-    # `Set-Cookie: [REDACTED]`, which is a placeholder rather than a cookie.
-    # The tenant's `strip_mock_response_headers` applies for mocks on top of
-    # that. Same rules as `TestFromExchange.response_headers/3`, which owns
-    # them — auto mode builds its own params but must not disagree about what
-    # a mock may serve.
-    headers =
-      exchange.response_headers
-      |> filter_illegal_headers()
-      |> Map.reject(fn {_k, v} -> DataRedactor.redacted?(v) end)
-      |> then(&TestFromExchange.response_headers(%{response_headers: &1}, type, tenant_id))
-
-    if Map.get(exchange, :response_body_decompressed) == true do
-      Map.reject(headers, fn {k, _v} ->
-        String.downcase(to_string(k)) == "content-encoding"
-      end)
-    else
-      headers
-    end
+    TestFromExchange.response_headers(exchange, type, tenant_id)
   end
-
-  defp filter_illegal_headers(nil), do: %{}
-
-  defp filter_illegal_headers(headers) when is_map(headers) do
-    Map.reject(headers, fn {k, _v} ->
-      String.downcase(to_string(k)) in @illegal_response_headers
-    end)
-  end
-
-  # Anything that is not a header map is no headers at all — returning it
-  # unchanged only pushed the failure downstream.
-  defp filter_illegal_headers(_headers), do: %{}
 end

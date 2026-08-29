@@ -150,6 +150,20 @@
 ## Proxy/Backend
 
 ### Features
+- [ ] Support compressed mock responses. Today a mock built from an exchange
+  whose body the recorder decompressed serves plaintext, and creation drops the
+  recorded `content-encoding` (`TestFromExchange.response_headers/3`) so
+  clients don't try to gunzip it — correct, but the replay is no longer
+  wire-faithful: a client that only accepts (or asserts on) compressed
+  responses sees different framing than the origin sent. Options: (a)
+  re-compress at serve time when the stored mock carries a
+  `content-encoding` the operator set (respecting the request's
+  `Accept-Encoding`), or (b) keep the original compressed bytes alongside the
+  decompressed body at record time and let the mock serve those with the
+  header intact. Note the inverse already works: with decompression disabled
+  the stored body is the raw compressed bytes and the header survives
+  creation, so the mock replays compressed today — this item is about tenants
+  that keep decompression ON (the default) and still want faithful replays.
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
 - [ ] Record exchange disposition for client-abandoned/aborted exchanges. `status_code` stays whatever upstream actually said (nullable — null if the head never arrived), plus new fields: `disposition` (`:delivered` | `:client_aborted` | `:upstream_aborted` | `:proxy_error`), `abort_phase` (`:request_body` | `:awaiting_response_head` | `:response_body`, nil when delivered), and delivered-bytes vs advertised (content-length). It's the only shape that would have let us read `019e9cf4-f069` (page-11 attempt 1, 2026-06-06) at a glance: "200, 7.9 MB advertised, 0 delivered, client aborted while awaiting head." Today that row records as a plain 200 with 0 bytes — indistinguishable from a real empty 200. Bonus: lets latency percentiles/UI exclude aborted exchanges (its 41 s "response time" was time-until-a-head-nobody-waited-for). Prior art: HAProxy termination flags / Envoy response flags (not nginx-style fake 499 in `status_code`, which destroys the real upstream status).
 - [x] (PR #63 review, low-sev — left open as tracked) `h1_connection_pool.ex:~50` — `acquire/5` returns a pool pid via `Registry.lookup`, then `transaction/3` does `NimblePool.checkout!` as a separate step. If `stop_tenant/1` tears the pool down in that window, `checkout!` exits `{:noproc,_}`. Handled gracefully today (clean 502 / RST_STREAM, no crash), so low priority. Fix if it recurs: one-shot re-acquire+retry on `:noproc` in `do_transaction`.

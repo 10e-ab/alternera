@@ -582,11 +582,18 @@ defmodule ReactiveProxy.SettingsCache do
 
   defp masking_settings(tenant) do
     %{
-      strip_mock_response_headers: tenant.strip_mock_response_headers || [],
       mask_headers: tenant.mask_headers || [],
       mask_query_params: tenant.mask_query_params || [],
       mask_body_patterns: tenant.mask_body_patterns || [],
-      allow_filter_on_masked_data: tenant.allow_filter_on_masked_data || false
+      allow_filter_on_masked_data: tenant.allow_filter_on_masked_data || false,
+      # Derived: the union of both mask lists, downcased once at cache-build
+      # time. `DataMasker.sensitive_key?/2` checks membership per rendered
+      # key, so it must not pay a list rebuild per call.
+      configured_mask_keys:
+        MapSet.new(
+          (tenant.mask_headers || []) ++ (tenant.mask_query_params || []),
+          &String.downcase/1
+        )
     }
   end
 
@@ -731,6 +738,7 @@ defmodule ReactiveProxy.SettingsCache do
 
   defp testing_settings(tenant) do
     %{
+      strip_mock_response_headers: tenant.strip_mock_response_headers || [],
       default_test_organize_by: tenant.default_test_organize_by || [],
       auto_mock_create_enabled: tenant.auto_mock_create_enabled == true,
       auto_mock_update_enabled: tenant.auto_mock_update_enabled == true,

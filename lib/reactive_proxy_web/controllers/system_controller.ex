@@ -589,14 +589,14 @@ defmodule ReactiveProxyWeb.SystemController do
       "mask_headers",
       "mask_query_params",
       "mask_body_patterns",
-      "strip_mock_response_headers",
       "redact_headers",
       "redact_query_params",
       "redact_body_patterns",
       "ignored_hosts",
       "recorded_hosts",
       "save_large_payload_to_file_domains",
-      "default_test_organize_by"
+      "default_test_organize_by",
+      "strip_mock_response_headers"
     ]
 
     # Map fields that should be passed through as-is (already maps from JSON)
