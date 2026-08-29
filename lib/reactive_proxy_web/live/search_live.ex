@@ -5928,10 +5928,7 @@ defmodule ReactiveProxyWeb.SearchLive do
                     if(is_expanded, do: "rotate-90", else: "")
                 }
               />
-              <span class="inline-flex items-center gap-1.5 min-w-0">
-                <span class="text-gray-500 dark:text-gray-400">{group.key}:</span>
-                <span class="text-gray-900 dark:text-white truncate font-mono">{group.value}</span>
-              </span>
+              <span class="text-gray-900 dark:text-white truncate font-mono min-w-0">{group.value}</span>
               <span class="ml-auto inline-flex items-center gap-2 flex-shrink-0">
                 <span
                   :if={group.error_count > 0}
