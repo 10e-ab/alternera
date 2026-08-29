@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.UpControllerTest do
   alias ReactiveProxy.Proxy.AcceptWorkerSupervisor
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.ProxyHelpers
+  alias ReactiveProxy.Telemetry.PerformanceMetrics
 
   @shutting_down_key {HttpProxyServer, :shutting_down}
   @draining_key {HttpProxyServer, :draining}
@@ -194,6 +195,15 @@ defmodule ReactiveProxyWeb.UpControllerTest do
       # answer `count_children/1`: it dies on the call and exits the probe —
       # the case the `catch` clause exists for. Operators need a log line for
       # it, so this asserts the log, not just the status.
+      # The stand-in is meant to die on the probe's call and nobody else's, but
+      # the metrics queue sampler calls the accept-worker supervisor every
+      # 500ms while it is enabled — and earlier test files enable it and leave
+      # it that way. That tick kills the stand-in and releases the name, so the
+      # probe finds nothing registered and answers "no running accept workers"
+      # instead of reaching the exit this test is about. Disabled is the
+      # suite's default state; every test that wants the sampler enables it.
+      PerformanceMetrics.disable()
+
       original = Process.whereis(AcceptWorkerSupervisor)
       if original, do: Process.unregister(AcceptWorkerSupervisor)
       # Unlinked: the stand-in is meant to die, and must not take the test with it.
