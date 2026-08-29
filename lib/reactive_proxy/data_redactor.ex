@@ -128,16 +128,30 @@ defmodule ReactiveProxy.DataRedactor do
   header at creation: `Set-Cookie: [REDACTED]` is not a cookie, it is a
   placeholder that would be handed to a client.
 
+  A LIST value counts as redacted when every element is the marker. Repeated
+  `set-cookie` response headers are folded into a list by the recorder
+  (`Streaming.Recording.headers_to_map/1`), and `redact_map_values/2` maps every
+  element of a redacted list to the marker — so a response setting two cookies
+  under a redacting tenant stores `["[REDACTED]", "[REDACTED]"]`. Matching only
+  a one-element list let exactly that case through, on the header this whole
+  rule exists for. An empty list is not redacted: it carries no value at all.
+
   ## Examples
 
       iex> ReactiveProxy.DataRedactor.redacted?("[REDACTED]")
       true
       iex> ReactiveProxy.DataRedactor.redacted?("session=abc123")
       false
+      iex> ReactiveProxy.DataRedactor.redacted?(["[REDACTED]", "[REDACTED]"])
+      true
+      iex> ReactiveProxy.DataRedactor.redacted?(["[REDACTED]", "session=abc123"])
+      false
+      iex> ReactiveProxy.DataRedactor.redacted?([])
+      false
   """
   @spec redacted?(term()) :: boolean()
   def redacted?(value) when is_binary(value), do: value == @redacted_value
-  def redacted?([value]), do: redacted?(value)
+  def redacted?([_ | _] = values), do: Enum.all?(values, &redacted?/1)
   def redacted?(_), do: false
 
   @doc """

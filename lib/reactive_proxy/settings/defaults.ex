@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Settings.Defaults do
   Get default list of response headers stripped when a mock is created.
 
   Applied at creation, not at serve time — see
-  `ReactiveProxy.Testing.TestFromExchange.response_headers/2`.
+  `ReactiveProxy.Testing.TestFromExchange.response_headers/3`.
   """
   def strip_mock_response_headers, do: get(:strip_mock_response_headers) || []
 

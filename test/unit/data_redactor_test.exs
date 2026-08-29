@@ -9,6 +9,8 @@ defmodule ReactiveProxy.DataRedactorTest do
 
   alias ReactiveProxy.DataRedactor
 
+  doctest ReactiveProxy.DataRedactor, only: [redacted?: 1]
+
   setup do
     # Create a test tenant with default settings embedded
     tenant =
@@ -344,6 +346,39 @@ defmodule ReactiveProxy.DataRedactorTest do
       assert redacted.request_body =~ ~s("password": "[REDACTED]")
       assert redacted.request_headers["content-type"] == "application/json"
       refute redacted.request_body =~ "secret123"
+    end
+  end
+
+  describe "redacted?/1 with repeated headers" do
+    # Repeated `set-cookie` is folded into a LIST by the recorder, and
+    # `redact_map_values/2` maps every element to the marker. Matching only a
+    # one-element list let a two-cookie response through — on the header the
+    # mock-response drop exists for.
+    test "a list whose every element is the marker is redacted" do
+      assert DataRedactor.redacted?([DataRedactor.redacted_value()])
+      assert DataRedactor.redacted?(List.duplicate(DataRedactor.redacted_value(), 2))
+      assert DataRedactor.redacted?(List.duplicate(DataRedactor.redacted_value(), 5))
+    end
+
+    test "a partly-real list is not redacted" do
+      refute DataRedactor.redacted?([DataRedactor.redacted_value(), "session=abc123"])
+      refute DataRedactor.redacted?(["session=abc123", DataRedactor.redacted_value()])
+    end
+
+    test "an empty list carries no value and is not redacted" do
+      refute DataRedactor.redacted?([])
+    end
+
+    test "matches what redact_headers/2 actually produces for two set-cookies" do
+      redacted =
+        DataRedactor.redact_headers_with_list(
+          %{"Set-Cookie" => ["session=abc123", "csrf=xyz"], "Content-Type" => "application/json"},
+          ["set-cookie"]
+        )
+
+      assert redacted["Set-Cookie"] == ["[REDACTED]", "[REDACTED]"]
+      assert DataRedactor.redacted?(redacted["Set-Cookie"])
+      refute DataRedactor.redacted?(redacted["Content-Type"])
     end
   end
 end

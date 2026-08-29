@@ -213,6 +213,38 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
              }
     end
 
+    test "a repeated set-cookie redacted to a list is dropped too" do
+      # The recorder folds repeated `set-cookie` into a list and redaction maps
+      # every element to the marker. A spy gets no strip list, so the redaction
+      # drop is the only thing standing between the marker and the stored test.
+      params =
+        TestFromExchange.params(
+          full_exchange(%{
+            response_headers: %{
+              "Content-Type" => "application/json",
+              "Set-Cookie" => ["[REDACTED]", "[REDACTED]"]
+            }
+          }),
+          :spy,
+          "tenant-1"
+        )
+
+      assert params.response_headers == %{"Content-Type" => "application/json"}
+    end
+
+    test "a repeated set-cookie with real values is kept" do
+      params =
+        TestFromExchange.params(
+          full_exchange(%{
+            response_headers: %{"Set-Cookie" => ["session=abc123", "csrf=xyz"]}
+          }),
+          :spy,
+          "tenant-1"
+        )
+
+      assert params.response_headers == %{"Set-Cookie" => ["session=abc123", "csrf=xyz"]}
+    end
+
     test "a redacted body is kept as recorded" do
       params =
         TestFromExchange.params(
