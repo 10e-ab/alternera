@@ -233,63 +233,159 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               <.legend_button series="2" color="bg-amber-500" label="4xx" chart_id={@id} />
               <.legend_button series="3" color="bg-red-500" label="5xx" chart_id={@id} />
             <% "response_time" -> %>
-              <.legend_button series="0" color="bg-emerald-500" label="Average" chart_id={@id} />
-              <.legend_button series="1" color="bg-amber-500" label="P95" chart_id={@id} />
-              <.legend_button series="2" color="bg-red-500" label="Max" chart_id={@id} />
-            <% "ssl_handshake" -> %>
-              <.legend_button series="0" color="bg-emerald-500" label="Client avg" chart_id={@id} />
-              <.legend_button series="1" color="bg-amber-500" label="Client P95" chart_id={@id} />
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Average"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#E69F00]"
+                dash="border-dashed"
+                label="P95"
+                chart_id={@id}
+              />
               <.legend_button
                 series="2"
-                color="bg-blue-500"
+                color="border-[#D55E00]"
+                dash="border-dotted"
+                label="Max"
+                chart_id={@id}
+              />
+            <% "ssl_handshake" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Client avg"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#56B4E9]"
+                dash="border-dashed"
+                label="Client P95"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="2"
+                color="border-[#E69F00]"
+                dash="border-solid"
                 label="Upstream avg"
                 chart_id={@id}
               />
               <.legend_button
                 series="3"
-                color="bg-violet-500"
+                color="border-[#D55E00]"
+                dash="border-dashed"
                 label="Upstream P95"
                 chart_id={@id}
               />
             <% "errors_refusals" -> %>
-              <.legend_button series="0" color="bg-red-500" label="5xx Responses" chart_id={@id} />
+              <.legend_button
+                series="0"
+                color="border-[#D55E00]"
+                dash="border-solid"
+                label="5xx Responses"
+                chart_id={@id}
+              />
               <.legend_button
                 series="1"
-                color="bg-amber-500"
+                color="border-[#0072B2]"
+                dash="border-dashed"
                 label="Front-door Refusals"
                 chart_id={@id}
               />
             <% "websocket_throughput" -> %>
-              <.legend_button series="0" color="bg-blue-500" label="Messages/sec" chart_id={@id} />
-              <.legend_button series="1" color="bg-violet-500" label="Bytes/sec" chart_id={@id} />
-            <% "recording_depth" -> %>
-              <.legend_button series="0" color="bg-blue-500" label="HTTP exchanges" chart_id={@id} />
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Messages/sec"
+                chart_id={@id}
+              />
               <.legend_button
                 series="1"
-                color="bg-violet-500"
+                color="border-[#E69F00]"
+                dash="border-dashed"
+                label="Bytes/sec"
+                chart_id={@id}
+              />
+            <% "recording_depth" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="HTTP exchanges"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#E69F00]"
+                dash="border-dashed"
                 label="WebSocket messages"
                 chart_id={@id}
               />
               <.legend_button
                 series="2"
-                color="bg-cyan-500"
+                color="border-[#009E73]"
+                dash="border-dotted"
                 label="WebSocket sessions"
                 chart_id={@id}
               />
               <.legend_button
                 series="3"
-                color="bg-amber-500"
+                color="border-[#CC79A7]"
+                dash="border-dashed"
                 label="Test executions"
                 chart_id={@id}
               />
             <% "body_size" -> %>
-              <.legend_button series="0" color="bg-cyan-500" label="Avg Request" chart_id={@id} />
-              <.legend_button series="1" color="bg-orange-500" label="Avg Response" chart_id={@id} />
-              <.legend_button series="2" color="bg-violet-500" label="Max Request" chart_id={@id} />
-              <.legend_button series="3" color="bg-pink-500" label="Max Response" chart_id={@id} />
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Avg Request"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#E69F00]"
+                dash="border-solid"
+                label="Avg Response"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="2"
+                color="border-[#56B4E9]"
+                dash="border-dashed"
+                label="Max Request"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="3"
+                color="border-[#D55E00]"
+                dash="border-dashed"
+                label="Max Response"
+                chart_id={@id}
+              />
             <% "requests_per_sec" -> %>
-              <.legend_button series="0" color="bg-blue-500" label="Avg Req/sec" chart_id={@id} />
-              <.legend_button series="1" color="bg-red-500" label="Peak Req/sec" chart_id={@id} />
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Avg Req/sec"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#E69F00]"
+                dash="border-dashed"
+                label="Peak Req/sec"
+                chart_id={@id}
+              />
             <% _ -> %>
           <% end %>
         </div>
@@ -326,10 +422,16 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   defp format_resolution(_), do: ""
 
   # Renders a clickable legend button that toggles series visibility.
+  #
+  # `dash` mirrors the chart's own stroke pattern, so the swatch is a line the
+  # same shape as the one it names. Two series a reader cannot tell apart by
+  # colour are still told apart by their dashes — which only works if the legend
+  # shows the dash too. Bar charts pass no `dash` and keep a plain dot.
   attr :series, :string, required: true
   attr :color, :string, required: true
   attr :label, :string, required: true
   attr :chart_id, :string, required: true
+  attr :dash, :string, default: nil
 
   defp legend_button(assigns) do
     ~H"""
@@ -344,7 +446,14 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
       class="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer group"
       data-series={@series}
     >
-      <span class={["w-2 h-2 rounded-full", @color, "group-[.series-hidden]:opacity-30"]}></span>
+      <span
+        :if={@dash}
+        class={["w-4 border-t-2", @color, @dash, "group-[.series-hidden]:opacity-30"]}
+      ></span>
+      <span
+        :if={!@dash}
+        class={["w-2 h-2 rounded-full", @color, "group-[.series-hidden]:opacity-30"]}
+      ></span>
       <span class="group-[.series-hidden]:opacity-50 group-[.series-hidden]:line-through">
         {@label}
       </span>

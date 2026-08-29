@@ -511,6 +511,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   defp num(row, field), do: Map.get(row, field) || 0
 
+  # A metric that only exists when something was actually measured.
+  #
+  # The snapshot stores 0 — not NULL — for a minute with no samples, so reading
+  # the column is not enough to tell "the latency was zero" from "there was no
+  # latency to measure". The sample count is the only honest gate. Half the
+  # minutes on a busy box have `latency_samples = 0` (a tenant relaying
+  # WebSocket frames or terminating TLS but serving no HTTP), and every one of
+  # them used to draw a 0μs floor.
+  defp measured(row, field, samples_field) do
+    if num(row, samples_field) > 0, do: Map.get(row, field), else: nil
+  end
+
   # ------------------------------------------------------------------
   # Events
   # ------------------------------------------------------------------
@@ -664,6 +676,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         bucket_duration_seconds: 60,
         from: DateTime.to_iso8601(from),
         to: DateTime.to_iso8601(to),
+        # This window follows the wall clock, so the chart advances it every
+        # minute on its own — a minute with no traffic produces no snapshot
+        # and no broadcast, and the graph would otherwise stall there.
+        live: true,
+        paused: socket.assigns[:paused_at] != nil,
         theme: "light"
       })
       |> push_event("timeline:data", %{
@@ -1414,9 +1431,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     Enum.map(snapshots, fn snapshot ->
       %{
         t: bucket_time(snapshot),
-        avg: num(snapshot, :latency_avg),
-        p95: num(snapshot, :latency_p95),
-        max: num(snapshot, :latency_max)
+        avg: measured(snapshot, :latency_avg, :latency_samples),
+        p95: measured(snapshot, :latency_p95, :latency_samples),
+        max: measured(snapshot, :latency_max, :latency_samples)
       }
     end)
   end
@@ -1446,12 +1463,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   def format_snapshots_as_buckets("ssl_handshake", snapshots) do
     Enum.map(snapshots, fn snapshot ->
+      # The two legs are metered independently: a minute can terminate client
+      # TLS without dialing anyone, and an upstream 0μs there reads as an
+      # impossibly fast handshake rather than as no handshake at all.
       %{
         t: bucket_time(snapshot),
-        avg: num(snapshot, :ssl_handshake_avg),
-        p95: num(snapshot, :ssl_handshake_p95),
-        upstream_avg: num(snapshot, :upstream_handshake_avg),
-        upstream_p95: num(snapshot, :upstream_handshake_p95)
+        avg: measured(snapshot, :ssl_handshake_avg, :ssl_handshake_samples),
+        p95: measured(snapshot, :ssl_handshake_p95, :ssl_handshake_samples),
+        upstream_avg: measured(snapshot, :upstream_handshake_avg, :upstream_handshake_samples),
+        upstream_p95: measured(snapshot, :upstream_handshake_p95, :upstream_handshake_samples)
       }
     end)
   end
@@ -1519,6 +1539,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         bucket_duration_seconds: 60,
         from: DateTime.to_iso8601(cached.from),
         to: DateTime.to_iso8601(cached.to),
+        live: true,
+        paused: socket.assigns[:paused_at] != nil,
         theme: "light"
       })
 

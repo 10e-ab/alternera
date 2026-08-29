@@ -1574,14 +1574,18 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> assign_pause(new_paused_at)
   end
 
-  # Two transitions leave the rows on screen describing a window that is no
-  # longer the one in the URL, and both need a re-read: resuming lifts the
-  # ceiling (live broadcasts only carry what arrives from now on, so what
-  # accumulated during the pause would stay invisible), and landing on a
-  # different anchor — a shared frozen link, or browser history — swaps the
-  # window out entirely. Pausing needs nothing: everything displayed already
-  # predates the anchor being set.
-  defp maybe_refresh_for_anchor(socket, nil, _new_paused_at), do: socket
+  # Every anchor change needs a re-read. Resuming lifts the ceiling (live
+  # broadcasts only carry what arrives from now on, so what accumulated during
+  # the pause would stay invisible), and landing on a different anchor — a
+  # shared frozen link, or browser history — swaps the window out entirely.
+  #
+  # Pausing is here too, even though the rows on screen already predate the
+  # anchor: a tab component's own `paused_at` copy arrives through this path
+  # and nowhere else, so skipping it left every tab believing it was still
+  # live. The metrics timeline is where that shows — it advances its window on
+  # the wall clock, and without the anchor it keeps scrolling past a view the
+  # user has frozen.
+  defp maybe_refresh_for_anchor(socket, anchor, anchor), do: socket
 
   defp maybe_refresh_for_anchor(socket, _previous_anchor, new_paused_at) do
     # The new anchor, not the socket's: this runs before assign_pause/2, so the

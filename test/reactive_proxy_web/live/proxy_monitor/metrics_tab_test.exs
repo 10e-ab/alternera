@@ -643,6 +643,46 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
     end
   end
 
+  describe "timeline window flags" do
+    test "a live window is marked so the chart advances it every minute", %{conn: conn} do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      assert_push_event(view, "timeline:init", %{live: true, paused: false})
+    end
+
+    test "pausing reaches the tab and freezes the window", %{conn: conn} do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      # The metrics tab has no pause button of its own — the control lives on
+      # the row-listing tabs — so drive the root event. Pausing is the
+      # transition that used to be skipped: without it the tab never learned
+      # the anchor and the chart kept scrolling.
+      render_click(view, "toggle_pause", %{})
+      render_async(view)
+
+      assert_push_event(view, "timeline:init", %{live: true, paused: true})
+    end
+
+    test "switching graph marks the cached window live too", %{conn: conn} do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      view
+      |> element("[phx-click='switch_timeline_graph'][phx-value-graph='requests_per_sec']")
+      |> render_click()
+
+      render_async(view)
+
+      assert_push_event(view, "timeline:init", %{
+        graph_type: "requests_per_sec",
+        live: true,
+        paused: false
+      })
+    end
+  end
+
   # ── T025: timeline bucket formatting ──────────────────────────────────
 
   describe "format_snapshots_as_buckets/2" do
@@ -661,8 +701,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
     end
 
     test "response_time carries avg, p95 and max in microseconds", %{tenant: tenant} do
+      # A latency only exists alongside the samples it was computed from, so
+      # seed both — the sample count is what tells a real 0 from an unmeasured one.
       snapshot =
         seed_tenant_snapshot(tenant.id, %{
+          latency_samples: 7,
           latency_avg: 350_000.0,
           latency_p95: 900_000.0,
           latency_max: 2_000_000.0
@@ -672,6 +715,45 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert bucket.avg == 350_000.0
       assert bucket.p95 == 900_000.0
       assert bucket.max == 2_000_000.0
+    end
+
+    test "response_time reports nil, not zero, for a minute it never timed", %{tenant: tenant} do
+      # A tenant that relayed WebSocket frames but served no HTTP request still
+      # gets a snapshot row — and the row stores 0, not NULL, for the latency it
+      # never sampled. Reporting that 0 draws a 0μs floor for a measurement that
+      # did not happen.
+      snapshot =
+        seed_tenant_snapshot(tenant.id, %{
+          latency_samples: 0,
+          latency_avg: 0.0,
+          latency_p95: 0.0,
+          latency_max: 0.0
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("response_time", [snapshot])
+      assert bucket.avg == nil
+      assert bucket.p95 == nil
+      assert bucket.max == nil
+    end
+
+    test "ssl_handshake gates each leg on its own sample count", %{tenant: tenant} do
+      # Client TLS was terminated; nothing was dialed upstream. The upstream
+      # numbers must not come back as an impossibly fast 0μs handshake.
+      snapshot =
+        seed_tenant_snapshot(tenant.id, %{
+          ssl_handshake_samples: 4,
+          ssl_handshake_avg: 12_000.0,
+          ssl_handshake_p95: 20_000.0,
+          upstream_handshake_samples: 0,
+          upstream_handshake_avg: 0.0,
+          upstream_handshake_p95: 0.0
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("ssl_handshake", [snapshot])
+      assert bucket.avg == 12_000.0
+      assert bucket.p95 == 20_000.0
+      assert bucket.upstream_avg == nil
+      assert bucket.upstream_p95 == nil
     end
 
     test "errors_refusals splits upstream 5xx from front-door refusals", %{tenant: tenant} do
@@ -701,6 +783,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
     test "ssl_handshake carries avg and p95", %{tenant: tenant} do
       snapshot =
         seed_tenant_snapshot(tenant.id, %{
+          ssl_handshake_samples: 3,
           ssl_handshake_avg: 12_000.0,
           ssl_handshake_p95: 30_000.0
         })

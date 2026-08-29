@@ -16,25 +16,82 @@ const TimelineChart = {
   rawData: {},   // accumulated raw {x, y} points keyed by series index
   graphType: "requests",
   provisionalTimestamps: null,  // bucket starts that are not yet flushed to the DB
+  windowSpanMs: 0,   // configured width of the view, held constant as it slides
+  live: false,       // window follows the wall clock (metrics tab), vs. a fixed
+                     // historical range (search) that must never scroll
+  paused: false,     // frozen window: the tick must not scroll past the anchor
+  tickTimer: null,
 
-  // A run of missing buckets longer than this is a hole in the data (a proxy
-  // restart, a stopped node) rather than a quiet minute, and is drawn as a
-  // gap instead of being filled in.
-  MAX_FILL_BUCKETS: 3,
+  // How often the window is checked for a bucket rollover. The check is a
+  // comparison; a redraw only happens when the wall clock actually crosses
+  // into a new bucket.
+  TICK_INTERVAL_MS: 1000,
 
-  // Color schemes for different graph types
+  // Padding the whole window is what keeps the geometry stable, but a very
+  // wide window at a fine resolution would emit tens of thousands of points.
+  // Past this many buckets we fall back to padding the data's own extent.
+  MAX_WINDOW_BUCKETS: 2000,
+
+  // Colour schemes, and the dash patterns that back them up.
+  //
+  // Hue on its own is not enough. The line palette is the Okabe–Ito set, which
+  // is built to stay separable under the common colour-vision deficiencies, and
+  // every line series ALSO gets its own dash pattern — so two lines differ in
+  // shape whether or not the reader can tell their colours apart. Where a pair
+  // of series belong together (client vs upstream, avg vs max) the pairing is
+  // carried by hue and the member by lightness + dash.
+  //
+  // Bar charts keep their conventional colours: the bars are stacked and
+  // positioned, so they are not read by hue alone, and a dash means nothing on
+  // a filled rectangle.
+  OKABE_ITO: {
+    blue: "#0072B2",
+    sky: "#56B4E9",
+    orange: "#E69F00",
+    vermillion: "#D55E00",
+    green: "#009E73",
+    mauve: "#CC79A7"
+  },
+
   colors: {
-    requests: ["#3B82F6"],  // Blue
-    requests_per_sec: ["#3B82F6", "#EF4444"],  // Blue (avg), Red (peak)
-    status_codes: ["#10B981", "#3B82F6", "#F59E0B", "#EF4444"],  // Green, Blue, Yellow, Red (2xx, 3xx, 4xx, 5xx)
-    response_time: ["#10B981", "#F59E0B", "#EF4444"],  // Green (avg), Amber (p95), Red (max)
-    // Inbound (client) then upstream, avg before p95 in each pair.
-    ssl_handshake: ["#10B981", "#F59E0B", "#3B82F6", "#8B5CF6"],  // Green/Amber (client avg,p95), Blue/Violet (upstream avg,p95)
-    errors_refusals: ["#EF4444", "#F59E0B"],  // Red (5xx), Amber (refusals)
-    websocket_throughput: ["#3B82F6", "#8B5CF6"],  // Blue (messages/sec), Violet (bytes/sec)
+    requests: ["#3B82F6"],  // Blue (bar)
+    requests_per_sec: ["#0072B2", "#E69F00"],  // Blue (avg), Orange (peak)
+    // Bar, stacked: conventional status colours, read by position not hue.
+    status_codes: ["#10B981", "#3B82F6", "#F59E0B", "#EF4444"],  // 2xx, 3xx, 4xx, 5xx
+    response_time: ["#0072B2", "#E69F00", "#D55E00"],  // Blue (avg), Orange (p95), Vermillion (max)
+    // Cool = the client leg, warm = upstream; lighter + dashed = the P95 of each pair.
+    ssl_handshake: ["#0072B2", "#56B4E9", "#E69F00", "#D55E00"],
+    errors_refusals: ["#D55E00", "#0072B2"],  // Vermillion (5xx), Blue (refusals)
+    websocket_throughput: ["#0072B2", "#E69F00"],  // Blue (messages/sec), Orange (bytes/sec)
     // One line per recording buffer, in @recording_buffers order.
-    recording_depth: ["#3B82F6", "#8B5CF6", "#06B6D4", "#F59E0B"],  // Blue (exchanges), Violet (WS messages), Cyan (WS sessions), Amber (test executions)
-    body_size: ["#06B6D4", "#F97316", "#8B5CF6", "#EC4899"]  // Cyan (avg req), Orange (avg resp), Purple (max req), Pink (max resp)
+    recording_depth: ["#0072B2", "#E69F00", "#009E73", "#CC79A7"],
+    // Cool = request, warm = response; dashed = the max of each pair.
+    body_size: ["#0072B2", "#E69F00", "#56B4E9", "#D55E00"]
+  },
+
+  // Stroke dash length per series, in the same order as `colors`. 0 is solid;
+  // 2 reads as dotted, 6 as dashed, 10 as a long dash.
+  dashes: {
+    requests_per_sec: [0, 6],
+    response_time: [0, 6, 2],
+    ssl_handshake: [0, 6, 0, 6],
+    errors_refusals: [0, 6],
+    websocket_throughput: [0, 6],
+    recording_depth: [0, 6, 2, 10],
+    body_size: [0, 0, 6, 6]
+  },
+
+  dashArrayFor(graphType) {
+    return this.dashes[graphType] || 0;
+  },
+
+  // A series that gaps needs its points drawn, not just connected. Latency is
+  // only sampled in the minutes that served traffic, and those minutes are
+  // often isolated — a lone point has no neighbour to draw a line to, so with
+  // markers off the measurement is simply invisible. The continuous series
+  // never have that problem and stay clean.
+  baseMarkerSize(graphType) {
+    return this.gapValueFor(graphType) === null ? 3 : 0;
   },
 
   mounted() {
@@ -50,6 +107,12 @@ const TimelineChart = {
     this.el.addEventListener("timeline:toggle-series", (e) => {
       this.handleToggleSeries(e.detail);
     });
+
+    // Snapshots only exist for minutes that had traffic, so nothing at all is
+    // pushed across a quiet stretch. Without a clock of its own the chart just
+    // stops at the last bucket that happened to arrive and drifts behind the
+    // tiles until traffic resumes, then jumps several minutes at once.
+    this.tickTimer = setInterval(() => this.tickWindow(), this.TICK_INTERVAL_MS);
   },
 
   updated() {
@@ -57,6 +120,11 @@ const TimelineChart = {
   },
 
   destroyed() {
+    if (this.tickTimer) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
+
     // Cleanup chart instance
     if (this.chart) {
       this.chart.destroy();
@@ -85,14 +153,16 @@ const TimelineChart = {
     }
   },
 
-  // Series whose missing minutes mean "nothing was measured" rather than
-  // "zero happened". A latency of 0μs is a lie; a request count of 0 is a
-  // fact, so only the value-shaped series gap-fill with null.
+  // What a minute with nothing in it is worth — used both for a bucket with no
+  // row at all and for a row whose metric was never sampled.
+  //
+  // A latency of 0μs is a lie: nothing was timed, so the honest answer is a
+  // gap. A request count of 0, a throughput of 0, and a queue depth of 0 are
+  // all facts — the queue really was empty — so those series stay continuous.
   gapValueFor(graphType) {
     switch (graphType) {
       case "response_time":
       case "ssl_handshake":
-      case "recording_depth":
         return null;
       default:
         return 0;
@@ -197,8 +267,15 @@ const TimelineChart = {
     if (bytes == null || isNaN(bytes)) return '—';
     if (bytes === 0) return '0 B';
     const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+
+    // A throughput axis routinely sits below one byte per second, and log() of
+    // a fraction is negative: unclamped that indexed off the front of the table
+    // and the axis rendered "512 undefined". The top end is clamped for the
+    // same reason.
+    const exp = Math.floor(Math.log(bytes) / Math.log(k));
+    const i = Number.isFinite(exp) ? Math.min(sizes.length - 1, Math.max(0, exp)) : 0;
+
     return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
   },
 
@@ -345,10 +422,12 @@ const TimelineChart = {
       },
       stroke: chartType === "line" ? {
         curve: 'smooth',
-        width: 2
+        width: 2,
+        dashArray: this.dashArrayFor(graphType)
       } : {},
       xaxis: this.buildXAxisConfig(),
       yaxis: this.getYAxisConfig(graphType),
+      markers: { size: this.baseMarkerSize(graphType), strokeWidth: 0 },
       colors: this.colors[graphType] || this.colors.requests,
       dataLabels: { enabled: false },
       // An empty window says so, rather than autoscaling an all-zero series
@@ -454,6 +533,22 @@ const TimelineChart = {
     this.config = config;
     const graphType = config.graph_type || "requests";
 
+    // The span is captured once per window and then held: sliding the view
+    // keeps this width, so a zoom or a range change is the only thing that
+    // ever resizes it.
+    const fromMs = new Date(config.from).getTime();
+    const toMs = new Date(config.to).getTime();
+    this.windowSpanMs = !isNaN(fromMs) && !isNaN(toMs) ? toMs - fromMs : 0;
+
+    // Only a window that is meant to follow the wall clock ticks. Search
+    // draws a fixed historical range and must never scroll, so this is
+    // opt-in: an init without the flag pins the view where the server put it.
+    this.live = !!config.live;
+
+    // A frozen window must not scroll either: while paused the server draws
+    // the range that ended at the pause anchor, and the tick leaves it be.
+    this.paused = !!config.paused;
+
     // Recreate chart if graph type changed to ensure correct formatters
     if (this.chart && this.graphType !== graphType) {
       this.chart.destroy();
@@ -466,11 +561,19 @@ const TimelineChart = {
     } else {
       // Same graph type - clear stale data and update x-axis range for new search
       this.rawData = {};
-      this.chart.updateOptions({ xaxis: this.buildXAxisConfig() });
 
-      // Clear the series so old data doesn't flash while new batches load
-      const emptySeries = this.getSeriesConfig(graphType);
-      this.chart.updateSeries(emptySeries, false);
+      // One update, not two: an axis change followed by a separate series
+      // clear renders the old points across the new range first, which reads
+      // as the chart lurching before it reloads.
+      this.chart.updateOptions(
+        {
+          xaxis: this.buildXAxisConfig(),
+          markers: { discrete: [] },
+          series: this.getSeriesConfig(graphType)
+        },
+        false,
+        false
+      );
     }
   },
 
@@ -483,12 +586,34 @@ const TimelineChart = {
 
     this.trackProvisional(data.buckets, data.mode);
 
-    const series = this.transformDataForGraphType(graphType, data.buckets, data.mode);
-
     // Skip animation for intermediate batches to avoid conflicting animations.
     // Only animate the final batch when has_more is false.
-    this.chart.updateSeries(series, !data.has_more);
-    this.applyProvisionalMarkers(series);
+    this.redraw(
+      this.transformDataForGraphType(graphType, data.buckets, data.mode),
+      !data.has_more
+    );
+  },
+
+  // Every update goes through here, and every update is exactly one render.
+  // Painting the axis, the series and the markers in three separate calls
+  // showed the old points spread across an already-widened axis before the
+  // new bucket landed — the chart appeared to jump twice per append.
+  redraw(series, animate = false) {
+    if (!this.chart || !series) return;
+
+    this.chart.updateOptions(
+      {
+        xaxis: this.buildXAxisConfig(),
+        markers: {
+          size: this.baseMarkerSize(this.graphType),
+          strokeWidth: 0,
+          discrete: this.provisionalMarkers(series)
+        },
+        series
+      },
+      false,
+      animate
+    );
   },
 
   // The server may append the still-unflushed current minute so the chart and
@@ -500,38 +625,35 @@ const TimelineChart = {
 
     (buckets || []).forEach(b => {
       if (!b || !b.provisional) return;
-      const t = new Date(b.t).getTime();
+      const t = this.snapToBucket(new Date(b.t).getTime());
       if (!isNaN(t)) this.provisionalTimestamps.add(t);
     });
   },
 
-  applyProvisionalMarkers(series) {
-    if (!this.chart) return;
-
+  provisionalMarkers(series) {
     const stamps = this.provisionalTimestamps;
     const bucketMs = this.bucketMs();
+    if (!stamps || stamps.size === 0 || !bucketMs) return [];
+
     const half = bucketMs / 2;
+    const colors = this.colors[this.graphType] || this.colors.requests;
     const discrete = [];
 
-    if (stamps && stamps.size > 0 && bucketMs > 0) {
-      const colors = this.colors[this.graphType] || this.colors.requests;
-
-      series.forEach((s, seriesIndex) => {
-        (s.data || []).forEach((p, dataPointIndex) => {
-          const bucketStart = Math.floor((p.x - half) / bucketMs) * bucketMs;
-          if (!stamps.has(bucketStart)) return;
-          discrete.push({
-            seriesIndex,
-            dataPointIndex,
-            fillColor: "#FFFFFF",
-            strokeColor: colors[seriesIndex] || colors[0],
-            size: 5
-          });
+    series.forEach((s, seriesIndex) => {
+      (s.data || []).forEach((p, dataPointIndex) => {
+        if (p.y == null) return;
+        if (!stamps.has(this.snapToBucket(p.x - half))) return;
+        discrete.push({
+          seriesIndex,
+          dataPointIndex,
+          fillColor: "#FFFFFF",
+          strokeColor: colors[seriesIndex] || colors[0],
+          size: 5
         });
       });
-    }
+    });
 
-    this.chart.updateOptions({ markers: { discrete } }, false, false);
+    return discrete;
   },
 
   bucketMs() {
@@ -539,9 +661,82 @@ const TimelineChart = {
     return seconds ? seconds * 1000 : 0;
   },
 
+  // Every timestamp that reaches `rawData` is floored to its bucket start, so
+  // a provisional push (already minute-floored) and the flushed row that
+  // supersedes it (whose snapshot_at carries fractional seconds) land on the
+  // same key instead of becoming two neighbouring points.
+  snapToBucket(ms) {
+    const bucketMs = this.bucketMs();
+    if (!bucketMs || isNaN(ms)) return ms;
+    return Math.floor(ms / bucketMs) * bucketMs;
+  },
+
+  windowBounds() {
+    if (!this.config) return null;
+
+    const from = new Date(this.config.from).getTime();
+    const to = new Date(this.config.to).getTime();
+    if (isNaN(from) || isNaN(to) || to <= from) return null;
+
+    return { from, to };
+  },
+
+  // Slide the window; never grow it. The axis min is pinned at load time, so
+  // pushing only `max` forward widened the view by a bucket every minute and
+  // re-laid out every bar in it. Moving both ends together keeps the span —
+  // and therefore the bar geometry — constant.
+  advanceWindowTo(bucketStart) {
+    const bucketMs = this.bucketMs();
+    const bounds = this.windowBounds();
+    if (!bucketMs || !bounds) return false;
+
+    const bucketEnd = bucketStart + bucketMs;
+    if (bucketEnd <= bounds.to) return false;
+
+    const span = this.windowSpanMs || bounds.to - bounds.from;
+    const newFrom = bucketEnd - span;
+
+    this.config.to = new Date(bucketEnd).toISOString();
+    this.config.from = new Date(newFrom).toISOString();
+    this.pruneRawData(newFrom - bucketMs);
+
+    return true;
+  },
+
+  // Points that have scrolled off the left edge are never drawn again, and a
+  // tab left open for hours would otherwise accumulate them forever.
+  pruneRawData(cutoff) {
+    Object.keys(this.rawData).forEach(slot => {
+      const points = this.rawData[slot];
+      if (Array.isArray(points)) {
+        this.rawData[slot] = points.filter(p => p.x >= cutoff);
+      }
+    });
+
+    if (this.provisionalTimestamps) {
+      this.provisionalTimestamps.forEach(t => {
+        if (t < cutoff) this.provisionalTimestamps.delete(t);
+      });
+    }
+  },
+
+  // Move the window on the wall clock, not on the arrival of data. A minute
+  // with no traffic produces no snapshot and no broadcast, so without this the
+  // chart stalls at the last bucket that happened to arrive.
+  tickWindow() {
+    if (!this.chart || !this.config || !this.live || this.paused) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+
+    const bucketMs = this.bucketMs();
+    if (!bucketMs) return;
+
+    if (!this.advanceWindowTo(Math.floor(Date.now() / bucketMs) * bucketMs)) return;
+
+    this.redraw(this.transformDataForGraphType(this.graphType, [], "append"));
+  },
+
   // Used by metrics_tab for real-time streaming updates (not used by search)
   handleAppend(data) {
-    // Efficiently append a single data point without reloading everything
     const graphType = data.graph_type || this.graphType || "requests";
     const bucket = data.bucket;
 
@@ -554,14 +749,7 @@ const TimelineChart = {
 
     if (!this.provisionalTimestamps) this.provisionalTimestamps = new Set();
 
-    // Stamps are keyed by bucket START. Provisional pushes arrive already
-    // minute-floored, but a flushed row's snapshot_at carries fractional
-    // seconds (now − elapsed) — without flooring, its delete would miss the
-    // stamp and the settled minute would stay drawn as an estimate forever.
-    const flooredMs = this.bucketMs();
-    const bucketStart = flooredMs
-      ? Math.floor(timestamp / flooredMs) * flooredMs
-      : timestamp;
+    const bucketStart = this.snapToBucket(timestamp);
 
     if (bucket.provisional) {
       // A live re-push of the still-growing current minute: drawn hollow so
@@ -573,76 +761,17 @@ const TimelineChart = {
       this.provisionalTimestamps.delete(bucketStart);
     }
 
-    // The axis range was fixed at load time; without extending it, appended
-    // buckets fall past `max` and silently stop rendering once the wall
-    // clock rolls on.
-    this.extendAxisTo(timestamp);
+    // Floor before moving the axis. A flushed row's snapshot_at carries
+    // fractional seconds, so extending to the raw timestamp put the edge off
+    // the bucket grid — and the next provisional push snapped it back, giving
+    // two differently aligned axis jumps every minute.
+    this.advanceWindowTo(bucketStart);
 
-    const newSeries = this.appendMultiSeries(
-      this.bucketValues(graphType, bucket).map(y => ({ x: timestamp, y }))
-    );
-    if (newSeries) this.applyProvisionalMarkers(newSeries);
-  },
-
-  extendAxisTo(bucketStart) {
-    if (!this.chart || !this.config || !this.config.to) return;
-
-    const bucketEnd = bucketStart + this.bucketMs();
-    const axisMax = new Date(this.config.to).getTime();
-    if (isNaN(axisMax) || bucketEnd <= axisMax) return;
-
-    this.config.to = new Date(bucketEnd).toISOString();
-    this.chart.updateOptions({ xaxis: { max: bucketEnd } }, false, false);
-  },
-
-  bucketValues(graphType, b) {
-    switch (graphType) {
-      case "requests_per_sec":
-        return [b.avg || 0, b.peak || 0];
-      case "response_time":
-        return [b.avg || 0, b.p95 || 0, b.max || 0];
-      case "ssl_handshake":
-        return [b.avg || 0, b.p95 || 0, b.upstream_avg || 0, b.upstream_p95 || 0];
-      case "errors_refusals":
-        return [b.errors_5xx || 0, b.refusals || 0];
-      case "websocket_throughput":
-        return [b.messages_per_sec || 0, b.bytes_per_sec || 0];
-      case "recording_depth":
-        return [
-          b.exchange || 0,
-          b.ws_message || 0,
-          b.ws_session || 0,
-          b.test_execution || 0
-        ];
-      default:
-        return [b.count || 0];
-    }
-  },
-
-  appendMultiSeries(points) {
-    // Append points to a chart, replacing any existing point in the same
-    // bucket (a fresher provisional estimate, or the flushed minute that
-    // supersedes it). Returns the new series so markers can be re-applied.
-    if (!this.chart || this.chart.w.config.series.length < points.length) return null;
-
-    const bucketMs = this.bucketMs();
-    const half = bucketMs / 2;
-
-    const newSeries = this.chart.w.config.series.map((series, idx) => {
-      const point = points[idx];
-      if (!point) return series;
-
-      const target = bucketMs
-        ? Math.floor(point.x / bucketMs) * bucketMs + half
-        : point.x;
-
-      const kept = (series.data || []).filter(p => p.x !== target);
-      const newData = [...kept, { x: target, y: point.y }].sort((a, b) => a.x - b.x);
-      return { ...series, data: newData };
-    });
-
-    this.chart.updateSeries(newSeries);
-    return newSeries;
+    // Appends go through the same merge-and-fill path as a load. Writing
+    // straight into the rendered series left `rawData` behind, so the next
+    // reload silently discarded every appended minute, and skipping the fill
+    // let quiet minutes open uneven gaps that changed the bar width.
+    this.redraw(this.transformDataForGraphType(graphType, [bucket], "append"));
   },
 
   transformDataForGraphType(graphType, buckets, mode) {
@@ -701,7 +830,7 @@ const TimelineChart = {
   },
 
   transformRequestsData(buckets, mode, name = "Requests") {
-    const newPoints = buckets.map(b => ({ x: new Date(b.t).getTime(), y: b.count }));
+    const newPoints = buckets.map(b => ({ x: this.snapToBucket(new Date(b.t).getTime()), y: b.count }));
 
     if (mode === "replace") {
       this.rawData = { s0: this.mergePoints([], newPoints) };
@@ -716,7 +845,7 @@ const TimelineChart = {
   transformRequestsPerSecData(buckets, mode) {
     const s0 = [], s1 = [];
     buckets.forEach(b => {
-      const t = new Date(b.t).getTime();
+      const t = this.snapToBucket(new Date(b.t).getTime());
       s0.push({ x: t, y: b.avg || 0 });
       s1.push({ x: t, y: b.peak || 0 });
     });
@@ -737,7 +866,7 @@ const TimelineChart = {
   transformStatusCodesData(buckets, mode) {
     const s0 = [], s1 = [], s2 = [], s3 = [];
     buckets.forEach(b => {
-      const t = new Date(b.t).getTime();
+      const t = this.snapToBucket(new Date(b.t).getTime());
       s0.push({ x: t, y: b.status_2xx || 0 });
       s1.push({ x: t, y: b.status_3xx || 0 });
       s2.push({ x: t, y: b.status_4xx || 0 });
@@ -768,12 +897,15 @@ const TimelineChart = {
 
   transformResponseTimeData(buckets, mode) {
     const s0 = [], s1 = [], s2 = [];
+    const gap = this.gapValueFor("response_time");
     // Server sends response times in microseconds (search_live multiplies ms → μs for formatMicroseconds)
     buckets.forEach(b => {
-      const t = new Date(b.t).getTime();
-      s0.push({ x: t, y: b.avg || 0 });
-      s1.push({ x: t, y: b.p95 || 0 });
-      s2.push({ x: t, y: b.max || 0 });
+      const t = this.snapToBucket(new Date(b.t).getTime());
+      // `?? gap`, not `|| 0`: the server sends null for a minute it never
+      // measured, and coercing that to 0 is what drew the 0μs floor.
+      s0.push({ x: t, y: b.avg ?? gap });
+      s1.push({ x: t, y: b.p95 ?? gap });
+      s2.push({ x: t, y: b.max ?? gap });
     });
 
     if (mode === "replace") {
@@ -787,8 +919,6 @@ const TimelineChart = {
       this.rawData.s1 = this.mergePoints(this.rawData.s1, s1);
       this.rawData.s2 = this.mergePoints(this.rawData.s2, s2);
     }
-
-    const gap = this.gapValueFor("response_time");
 
     return [
       { name: "Average", data: this.fillEmptyBuckets(this.rawData.s0, gap) },
@@ -806,10 +936,14 @@ const TimelineChart = {
   // Any number of series, one bucket field each.
   transformSeriesData(buckets, mode, fields, names, graphType) {
     const points = fields.map(() => []);
+    const gap = this.gapValueFor(graphType);
 
     buckets.forEach(b => {
-      const t = new Date(b.t).getTime();
-      fields.forEach((field, i) => points[i].push({ x: t, y: b[field] || 0 }));
+      const t = this.snapToBucket(new Date(b.t).getTime());
+      // A bucket that exists but carries no value for this field is the same
+      // statement as a bucket that is not there at all, so it gets the same
+      // answer: a gap for the timed series, a zero for the counted ones.
+      fields.forEach((field, i) => points[i].push({ x: t, y: b[field] ?? gap }));
     });
 
     const slots = fields.map((_f, i) => `s${i}`);
@@ -824,8 +958,6 @@ const TimelineChart = {
         this.rawData[slot] = this.mergePoints(this.rawData[slot], points[i]);
       });
     }
-
-    const gap = this.gapValueFor(graphType);
 
     return names.map((name, i) => ({
       name,
@@ -850,7 +982,7 @@ const TimelineChart = {
   transformBodySizeData(buckets, mode) {
     const s0 = [], s1 = [], s2 = [], s3 = [];
     buckets.forEach(b => {
-      const t = new Date(b.t).getTime();
+      const t = this.snapToBucket(new Date(b.t).getTime());
       s0.push({ x: t, y: b.request_size || 0 });
       s1.push({ x: t, y: b.response_size || 0 });
       s2.push({ x: t, y: b.max_request_size || 0 });
@@ -880,20 +1012,33 @@ const TimelineChart = {
   },
 
   /**
-   * Fill the empty buckets BETWEEN real data points.
+   * Pad a raw series across the whole configured window.
    *
-   * It deliberately does NOT pad the whole configured window: an empty series
-   * stays empty so the chart renders its "No data in this window" state.
-   * Zero-padding a whole window used to make ApexCharts autoscale an all-zero
-   * series to a 0–2 axis labelled in μs, which read as a unit bug when it was
-   * really a no-data bug.
+   * Every render emits a point for every bucket in the window, so the point
+   * count and the spacing never change as data arrives. That matters more
+   * than it sounds: ApexCharts derives bar width from the smallest gap
+   * between points and then offsets the entire numeric axis by half a bar
+   * (`barPadForNumericAxis`), so a ragged series re-lays the whole plot out
+   * sideways every time a bucket lands.
    *
-   * Runs of missing buckets longer than MAX_FILL_BUCKETS — a proxy restart, a
-   * node that stopped — are rendered as a gap (a single null point breaks the
-   * line) instead of a floor of zeros. Pass `defaultValue: null` for series
-   * whose missing minutes are "not measured" rather than "measured zero".
+   * An empty series still returns nothing, so the chart keeps its "No data in
+   * this window" state instead of autoscaling an all-zero series to a
+   * meaningless 0–2 axis labelled in μs.
    *
-   * We offset positions by half the bucket duration so that bars visually span
+   * A missing bucket is filled with `defaultValue`, and that value is the whole
+   * judgement: `gapValueFor` gives 0 to the count-shaped series and null to the
+   * value-shaped ones. A tenant's snapshot row is only written for minutes that
+   * had samples, so "no row" means "this tenant served nothing that minute" —
+   * which is zero requests, not an unknown number of them. Latency is the other
+   * way round: nothing was measured, so null (a gap) is the only honest answer.
+   *
+   * There used to be a run-length rule here that blanked any quiet stretch
+   * longer than three buckets, meaning to tell a proxy restart from an idle
+   * minute. It cannot: both look identical in a tenant's rows, and it was the
+   * common case — a quiet tenant — that came out wrong, as a line that simply
+   * stopped.
+   *
+   * Points sit half a bucket past the bucket start so bars visually span
    * bucket_start to bucket_end instead of being centered on bucket_start.
    *
    * @param {Array} dataWithCounts - Array of {x: timestamp, y: value} objects
@@ -915,30 +1060,43 @@ const TimelineChart = {
       dataMap.set(Math.floor(point.x / bucketMs) * bucketMs, point.y);
     });
 
-    const times = Array.from(dataMap.keys()).sort((a, b) => a - b);
+    const range = this.fillRange(dataMap, bucketMs);
     const filled = [];
 
-    times.forEach((bucketTime, index) => {
-      filled.push({ x: bucketTime + halfBucketMs, y: dataMap.get(bucketTime) });
-
-      const next = times[index + 1];
-      if (next === undefined) return;
-
-      const missing = Math.round((next - bucketTime) / bucketMs) - 1;
-      if (missing <= 0) return;
-
-      if (missing > this.MAX_FILL_BUCKETS) {
-        // A hole in the data, not a quiet stretch — break the line.
-        filled.push({ x: bucketTime + bucketMs + halfBucketMs, y: null });
-        return;
-      }
-
-      for (let step = 1; step <= missing; step++) {
-        filled.push({ x: bucketTime + step * bucketMs + halfBucketMs, y: defaultValue });
-      }
-    });
+    for (let t = range.start; t <= range.end; t += bucketMs) {
+      filled.push({
+        x: t + halfBucketMs,
+        y: dataMap.has(t) ? dataMap.get(t) : defaultValue
+      });
+    }
 
     return filled;
+  },
+
+  // The window the padding covers: the configured range when it is sane, the
+  // data's own extent otherwise. A very wide window at a fine resolution would
+  // emit tens of thousands of points, so it falls back too.
+  fillRange(dataMap, bucketMs) {
+    const times = Array.from(dataMap.keys()).sort((a, b) => a - b);
+    const dataRange = { start: times[0], end: times[times.length - 1] };
+
+    const bounds = this.windowBounds();
+    if (!bounds) return dataRange;
+
+    const start = Math.floor(bounds.from / bucketMs) * bucketMs;
+    const end = Math.floor((bounds.to - 1) / bucketMs) * bucketMs;
+    if (end < start) return dataRange;
+
+    if (Math.round((end - start) / bucketMs) + 1 > this.MAX_WINDOW_BUCKETS) {
+      return dataRange;
+    }
+
+    // Data outside the configured window (a provisional bucket pushed just
+    // past `to`) still has to be drawn, or it would vanish until the next tick.
+    return {
+      start: Math.min(start, dataRange.start),
+      end: Math.max(end, dataRange.end)
+    };
   },
 
   handleLoading(state) {
