@@ -438,8 +438,16 @@ defmodule ReactiveProxy.BodyStorage do
 
       File.dir?(path) ->
         case File.ls(path) do
-          {:ok, entries} -> Enum.sum(Enum.map(entries, &count_files(Path.join(path, &1))))
-          {:error, _reason} -> 0
+          {:ok, entries} ->
+            Enum.sum(Enum.map(entries, &count_files(Path.join(path, &1))))
+
+          {:error, reason} ->
+            Logger.warning(
+              "[BodyStorage] could not list #{path} while counting files: #{inspect(reason)} " <>
+                "— the reported count will be low"
+            )
+
+            0
         end
 
       true ->
