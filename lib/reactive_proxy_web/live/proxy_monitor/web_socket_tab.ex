@@ -234,8 +234,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
     socket =
       case Enum.find(socket.assigns.loaded_rows, &(to_string(&1.id) == row_id)) do
-        nil -> socket
-        row -> stream_insert(socket, :websocket_sessions, row)
+        nil ->
+          # Live-inserted rows never enter loaded_rows — fall back to the DB
+          # so the toggle still re-renders the row (panel visibility is
+          # server-rendered inline style).
+          case fetch_session_for_row(row_id, socket) do
+            nil ->
+              Logger.warning("[WS Sessions] Session #{row_id} not found for expansion toggle")
+              socket
+
+            session ->
+              stream_insert(socket, :websocket_sessions, session)
+          end
+
+        row ->
+          stream_insert(socket, :websocket_sessions, row)
       end
 
     {:noreply, assign(socket, :expanded_rows, expanded_rows)}
@@ -789,6 +802,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     now = FrozenWindow.now(paused_at)
 
     FrozenWindow.cap_range({DateTime.add(now, -minutes * 60, :second), nil}, paused_at)
+  end
+
+  # Fallback for expansion toggles on rows that are not in loaded_rows (i.e.
+  # live-inserted rows). Same select shape as the list query; tenant-scoped
+  # because the id comes straight from a client event.
+  defp fetch_session_for_row(row_id, socket) do
+    current_user = socket.assigns[:current_user]
+    tenant_id = socket.assigns[:tenant_id]
+
+    result =
+      with {:ok, _uuid} <- Ecto.UUID.cast(row_id) do
+        WebSocketSession
+        |> Ash.Query.filter(id == ^row_id)
+        |> Ash.Query.select(websocket_session_display_fields())
+        |> Ash.Query.limit(1)
+        |> Ash.read_one(actor: current_user, tenant: tenant_id)
+      end
+
+    case result do
+      {:ok, %WebSocketSession{} = session} ->
+        session
+
+      other ->
+        Logger.debug("[WS Sessions] Row fetch for #{row_id} returned #{inspect(other)}")
+        nil
+    end
   end
 
   defp build_session_query(start_time, to_date, filters, page, per_page) do

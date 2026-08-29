@@ -1736,8 +1736,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     ~H"""
     <%= if @rules_applied do %>
       <div class="flex items-center gap-1 text-xs">
+        <%!-- The empty JS command makes this link the closest phx-click
+             binding, so clicking it no longer bubbles into the row's
+             toggle_expand (data-no-expand only guards client-side mode). --%>
         <.link
           navigate={"/routing-rules?rules_tab=executions&rules_exchange_id=#{@exchange_id}"}
+          data-no-expand="true"
+          phx-click={%JS{}}
           class={[
             "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-medium transition-colors",
             @rule_mode == :compiled &&
@@ -1840,6 +1845,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <div class="flex flex-col gap-0.5 text-xs">
             <.link
               navigate={execution_link}
+              data-no-expand="true"
+              phx-click={%JS{}}
               class={[
                 "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
                 test_result_badge_classes(@test.type, @test_execution.execution_result)
@@ -1859,6 +1866,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <div class="flex flex-col gap-0.5 text-xs">
               <.link
                 navigate={execution_link}
+                data-no-expand="true"
+                phx-click={%JS{}}
                 class={[
                   "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
                   test_result_badge_classes(@test.type, :failure)
@@ -1874,6 +1883,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <div class="flex flex-col gap-0.5 text-xs">
               <.link
                 navigate={execution_link}
+                data-no-expand="true"
+                phx-click={%JS{}}
                 class="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
                 title={"View #{@test.type} test details"}
               >

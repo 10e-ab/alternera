@@ -337,8 +337,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
     socket =
       case Enum.find(socket.assigns.loaded_rows, &(to_string(&1.id) == row_id)) do
-        nil -> socket
-        row -> stream_insert(socket, :connections, row)
+        nil ->
+          # Live-inserted rows never enter loaded_rows — fall back to the DB
+          # so the toggle still re-renders the row (panel visibility is
+          # server-rendered inline style).
+          case fetch_connection_by_id(socket.assigns.subtab, row_id, socket.assigns.tenant_id) do
+            nil ->
+              Logger.warning("[Connections] Connection #{row_id} not found for expansion toggle")
+
+              socket
+
+            conn ->
+              stream_insert(socket, :connections, conn)
+          end
+
+        row ->
+          stream_insert(socket, :connections, row)
       end
 
     {:noreply, assign(socket, :expanded_rows, expanded_rows)}
@@ -837,7 +851,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   end
 
   defp handle_connection_close(socket, %{id: id}) do
-    case fetch_connection_by_id(socket.assigns.subtab, id) do
+    case fetch_connection_by_id(socket.assigns.subtab, id, socket.assigns.tenant_id) do
       nil ->
         socket
 
@@ -946,9 +960,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     Map.get(conn, :id) == id or Map.get(conn, :connection_id) == id
   end
 
-  defp fetch_connection_by_id("inbound", id) do
+  # Tenant-scoped: the id may come straight from a client event
+  # (phx-value-id), so the tenant filter is the authorization boundary.
+  defp fetch_connection_by_id("inbound", id, tenant_id) do
     from(c in "inbound_connections",
-      where: c.id == type(^id, :binary_id),
+      where: c.id == type(^id, :binary_id) and c.tenant_id == type(^tenant_id, :binary_id),
       left_join: pu in "proxy_users",
       on: pu.id == c.proxy_user_id,
       select: %{
@@ -1002,9 +1018,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     end)
   end
 
-  defp fetch_connection_by_id("outbound", id) do
+  defp fetch_connection_by_id("outbound", id, tenant_id) do
     from(c in "outbound_connections",
-      where: c.id == type(^id, :binary_id),
+      where: c.id == type(^id, :binary_id) and c.tenant_id == type(^tenant_id, :binary_id),
       select: %{
         id: type(c.id, :string),
         pool_type: c.pool_type,

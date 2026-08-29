@@ -1930,8 +1930,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
     RowExpansion.notify(@expanded_param, cleaned_expanded_rows)
 
-    # Load details for expanded rows BEFORE stream reset to preserve order
-    exchanges_with_details =
+    # Load details for expanded rows BEFORE stream reset to preserve order.
+    # The enriched rows also repopulate expanded_exchange_cache — collapse
+    # re-renders rows from that cache, so resetting it while expanded_rows
+    # survives would leave the panels impossible to close (stale-cache no-op
+    # in force_restream_exchange).
+    {exchanges_with_details, expanded_cache} =
       enrich_expanded_exchanges(exchanges, cleaned_expanded_rows, current_user, socket)
 
     socket
@@ -1942,7 +1946,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> assign(:has_next_page, has_next_page)
     |> assign(:displayed_count, displayed_count)
     |> assign(:expanded_rows, cleaned_expanded_rows)
-    |> assign(:expanded_exchange_cache, %{})
+    |> assign(:expanded_exchange_cache, expanded_cache)
     # Reset pending_ids — any ids tracked from a previous stream state refer
     # to rows that no longer exist in the freshly streamed list.
     |> assign(:pending_ids, MapSet.new())
@@ -1953,17 +1957,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # This replaces base exchanges with detailed versions in-place
   defp enrich_expanded_exchanges(exchanges, expanded_rows, current_user, socket) do
     if MapSet.size(expanded_rows) == 0 do
-      exchanges
+      {exchanges, %{}}
     else
       tenant_id = socket.assigns[:tenant_id]
 
-      Enum.map(exchanges, fn exchange ->
+      Enum.map_reduce(exchanges, %{}, fn exchange, cache ->
         exchange_id_str = to_string(exchange.id)
 
         if MapSet.member?(expanded_rows, exchange_id_str) do
-          load_expanded_exchange(exchange, current_user, tenant_id)
+          case load_expanded_exchange(exchange, current_user, tenant_id) do
+            {:ok, enriched} -> {enriched, Map.put(cache, exchange_id_str, enriched)}
+            # Failed loads fall back to the base row and stay out of the
+            # cache — the collapse path re-fetches from the DB instead.
+            :error -> {exchange, cache}
+          end
         else
-          exchange
+          {exchange, cache}
         end
       end)
     end
@@ -1988,11 +1997,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
              actor: current_user,
              tenant: tenant_id
            ) do
-      loaded_exchange
-      |> Map.put(:expanded, true)
-      |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
+      {:ok,
+       loaded_exchange
+       |> Map.put(:expanded, true)
+       |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))}
     else
-      {:error, _} -> exchange
+      {:error, error} ->
+        Logger.warning(
+          "[HTTP Tab] Failed to load expanded exchange #{exchange.id}: #{inspect(error)}"
+        )
+
+        :error
     end
   end
 
@@ -2663,25 +2678,69 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # Re-insert exchange into stream from cache to trigger DOM update (used for collapse)
+  # Re-insert exchange into stream from cache to trigger DOM update (used for
+  # collapse). Panel visibility is server-rendered inline style, so a collapse
+  # MUST re-render the row — a cache miss cannot be treated as a no-op.
   defp force_restream_exchange(socket, exchange_id) do
     case Map.pop(socket.assigns.expanded_exchange_cache, exchange_id) do
       {nil, _cache} ->
-        # Pending row being collapsed before it ever completed — clear the
-        # queued-spinner class so the chevron stops spinning.
-        push_event(socket, "mark_row_expand_queued", %{id: exchange_id, queued: false})
+        restream_collapsed_from_db(socket, exchange_id)
 
       {exchange, updated_cache} ->
         socket
         |> assign(:expanded_exchange_cache, updated_cache)
-        |> stream_insert(:http_exchanges, exchange)
+        |> stream_insert(:http_exchanges, Map.put(exchange, :expanded, false))
         |> push_event("mark_row_expand_queued", %{id: exchange_id, queued: false})
+    end
+  end
+
+  # Cache-miss collapse: re-fetch the base row so the panel actually closes.
+  # A row missing from the DB is genuinely pending (expanded before it ever
+  # completed) — there the panel was never open and only the queued-spinner
+  # class needs clearing.
+  defp restream_collapsed_from_db(socket, exchange_id) do
+    current_user = socket.assigns[:current_user]
+
+    result =
+      with {:ok, _uuid} <- Ecto.UUID.cast(exchange_id) do
+        HttpExchange
+        |> Ash.Query.filter(id == ^exchange_id)
+        |> Ash.Query.select(exchange_base_fields())
+        |> Ash.Query.limit(1)
+        |> apply_tenant_context(current_user)
+        |> Ash.read_one(actor: current_user, authorize?: current_user != nil)
+      end
+
+    case result do
+      {:ok, %HttpExchange{} = exchange} ->
+        Logger.debug(
+          "[HTTP Tab] Collapse of #{exchange_id} missed the cache — re-streamed from DB"
+        )
+
+        socket
+        |> stream_insert(:http_exchanges, Map.put(exchange, :expanded, false))
+        |> push_event("mark_row_expand_queued", %{id: exchange_id, queued: false})
+
+      _pending_or_invalid ->
+        push_event(socket, "mark_row_expand_queued", %{id: exchange_id, queued: false})
     end
   end
 
   # Clear stale expanded state when it grows beyond the visible stream.
   defp maybe_trim_expanded_state(socket) do
     if MapSet.size(socket.assigns.expanded_rows) > @page_size do
+      # Re-render cached expanded rows collapsed BEFORE dropping the state —
+      # panel visibility is server-rendered, so clearing the assigns alone
+      # would orphan open panels the server no longer knows about.
+      socket =
+        Enum.reduce(socket.assigns.expanded_exchange_cache, socket, fn {id, exchange}, acc ->
+          acc
+          |> stream_insert(:http_exchanges, Map.put(exchange, :expanded, false))
+          |> push_event("mark_row_expand_queued", %{id: id, queued: false})
+        end)
+
+      RowExpansion.notify(@expanded_param, MapSet.new())
+
       socket
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:expanded_exchange_cache, %{})

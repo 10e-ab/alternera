@@ -926,8 +926,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       # Cache session URLs on each message for resilient display
       messages = Enum.map(messages, &cache_session_url/1)
 
-      # Enrich any already-expanded messages and clean stale expanded IDs
-      {messages, cleaned_expanded_rows} =
+      # Enrich any already-expanded messages and clean stale expanded IDs.
+      # The enriched rows also repopulate expanded_message_cache — collapse
+      # re-renders rows from that cache, so resetting it while expanded_rows
+      # survives would leave the panels impossible to close.
+      {messages, cleaned_expanded_rows, expanded_cache} =
         enrich_expanded_messages(
           messages,
           socket.assigns.expanded_rows,
@@ -941,7 +944,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       |> assign(:ws_messages_displayed_count, displayed_count)
       |> assign(:ws_messages_per_page, per_page)
       |> assign(:expanded_rows, cleaned_expanded_rows)
-      |> assign(:expanded_message_cache, %{})
+      |> assign(:expanded_message_cache, expanded_cache)
       |> assign(:scan_capped_from, scan_capped_from)
       |> assign(:scan_cap_limit, scan_cap_limit)
       |> stream(:ws_messages_stream, messages, reset: true)
@@ -1260,6 +1263,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   # Clear stale expanded state when it grows beyond the visible stream.
   defp maybe_trim_expanded_state(socket) do
     if MapSet.size(socket.assigns.expanded_rows) > @page_size do
+      # Re-render cached expanded rows collapsed BEFORE dropping the state —
+      # panel visibility is server-rendered, so clearing the assigns alone
+      # would orphan open panels the server no longer knows about.
+      socket =
+        Enum.reduce(socket.assigns.expanded_message_cache, socket, fn {id, message}, acc ->
+          acc
+          |> stream_insert(:ws_messages_stream, Map.put(message, :expanded, false))
+          |> push_event("mark_row_expand_queued", %{id: id, queued: false})
+        end)
+
+      RowExpansion.notify(@expanded_param, MapSet.new())
+
       socket
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:expanded_message_cache, %{})
@@ -1314,41 +1329,84 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     end
   end
 
+  # Panel visibility is server-rendered inline style, so a collapse MUST
+  # re-render the row: a cache miss cannot be treated as a no-op.
   defp force_restream_message(socket, message_id) do
     case Map.pop(socket.assigns.expanded_message_cache, message_id) do
       {nil, _cache} ->
-        push_event(socket, "mark_row_expand_queued", %{id: message_id, queued: false})
+        restream_collapsed_from_db(socket, message_id)
 
       {message, updated_cache} ->
         socket
         |> assign(:expanded_message_cache, updated_cache)
-        |> stream_insert(:ws_messages_stream, message)
+        |> stream_insert(:ws_messages_stream, Map.put(message, :expanded, false))
         |> push_event("mark_row_expand_queued", %{id: message_id, queued: false})
     end
   end
 
-  # Enrich expanded messages during page load, clean stale expanded IDs
+  # Cache-miss collapse: re-fetch the base row so the panel actually closes.
+  # A row missing from the DB is genuinely pending — there the panel was
+  # never open and only the queued-spinner class needs clearing.
+  defp restream_collapsed_from_db(socket, message_id) do
+    current_user = socket.assigns[:current_user]
+    tenant_id = socket.assigns[:tenant_id]
+
+    result =
+      with {:ok, _uuid} <- Ecto.UUID.cast(message_id) do
+        WebSocketMessage
+        |> Ash.Query.filter(id == ^message_id)
+        |> Ash.Query.select(ws_message_base_fields())
+        |> Ash.Query.load(session: ws_session_fields_for_rows())
+        |> Ash.Query.limit(1)
+        |> Ash.read_one(actor: current_user, tenant: tenant_id)
+      end
+
+    case result do
+      {:ok, %WebSocketMessage{} = message} ->
+        Logger.debug(
+          "[WS Messages] Collapse of #{message_id} missed the cache — re-streamed from DB"
+        )
+
+        socket
+        |> stream_insert(
+          :ws_messages_stream,
+          message |> cache_session_url() |> Map.put(:expanded, false)
+        )
+        |> push_event("mark_row_expand_queued", %{id: message_id, queued: false})
+
+      _pending_or_invalid ->
+        push_event(socket, "mark_row_expand_queued", %{id: message_id, queued: false})
+    end
+  end
+
+  # Enrich expanded messages during page load, clean stale expanded IDs and
+  # rebuild the collapse cache from the rows actually enriched.
   defp enrich_expanded_messages(messages, expanded_rows, current_user, socket) do
     if MapSet.size(expanded_rows) == 0 do
-      {messages, expanded_rows}
+      {messages, expanded_rows, %{}}
     else
       tenant_id = socket.assigns[:tenant_id]
       # RowExpansion.prune also upgrades the short ids the URL carries back to
       # the full ids the rows are keyed by.
       cleaned_expanded_rows = RowExpansion.prune(expanded_rows, Enum.map(messages, & &1.id))
 
-      enriched_messages =
-        Enum.map(messages, fn message ->
+      {enriched_messages, cache} =
+        Enum.map_reduce(messages, %{}, fn message, cache ->
           message_id_str = to_string(message.id)
 
           if MapSet.member?(cleaned_expanded_rows, message_id_str) do
-            load_expanded_message(message, current_user, tenant_id)
+            case load_expanded_message(message, current_user, tenant_id) do
+              {:ok, enriched} -> {enriched, Map.put(cache, message_id_str, enriched)}
+              # Failed loads fall back to the base row and stay out of the
+              # cache — the collapse path re-fetches from the DB instead.
+              :error -> {message, cache}
+            end
           else
-            message
+            {message, cache}
           end
         end)
 
-      {enriched_messages, cleaned_expanded_rows}
+      {enriched_messages, cleaned_expanded_rows, cache}
     end
   end
 
@@ -1362,9 +1420,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
              actor: current_user,
              tenant: tenant_id
            ) do
-      Map.put(loaded_message, :expanded, true)
+      {:ok, loaded_message |> cache_session_url() |> Map.put(:expanded, true)}
     else
-      {:error, _} -> message
+      {:error, error} ->
+        Logger.warning(
+          "[WS Messages] Failed to load expanded message #{message.id}: #{inspect(error)}"
+        )
+
+        :error
     end
   end
 
