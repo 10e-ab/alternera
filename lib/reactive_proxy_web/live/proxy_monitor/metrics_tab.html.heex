@@ -1,4 +1,5 @@
 <div id={@id} class="space-y-6">
+  <% states = __MODULE__.section_states(@perf_metrics, @system_metrics) %>
   <%!-- Filter Panel --%>
   <div
     data-palette-section="Filters"
@@ -120,229 +121,491 @@
     resolution={@timeline_resolution}
     bucket_duration={@timeline_bucket_duration}
     graph={@timeline_graph}
-    graph_types={[
-      {"response_time", "Total Request Time", "hero-clock"},
-      {"requests_per_sec", "Req/sec", "hero-chart-bar"}
-    ]}
-    empty_message="No metrics data available. Metrics are saved every minute."
+    graph_types={__MODULE__.timeline_graphs()}
+    caption={__MODULE__.timeline_caption(@timeline_graph)}
+    empty_message="No metrics in this window. Metrics are saved every minute."
     target={@myself}
   />
 
-  <%!-- Request Throughput Overview --%>
-  <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
+  <%!-- ============================================================
+       1. TRAFFIC — "how much?"
+       ============================================================ --%>
+  <div
+    id="metrics-section-traffic"
+    data-metrics-section="traffic"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+  >
     <div class="px-4 py-5 sm:p-6">
-      <div class="flex items-center justify-between mb-4">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
         <div>
-          <h3 class="text-lg font-medium text-gray-900 dark:text-white">
-            Request Throughput
-          </h3>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">Traffic</h3>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            Request volume and distribution for this tenant
+            How much this tenant served in the selected range
           </p>
         </div>
+        <div class="flex items-center gap-2">
+          <.section_state_badge state={states.traffic} />
+          <.source_badge source={:aggregated} />
+        </div>
       </div>
 
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-          <div class="text-sm font-medium text-gray-500 dark:text-gray-400">
-            Total Requests
-          </div>
-          <div class="mt-1 text-2xl font-semibold text-gray-900 dark:text-white">
-            {__MODULE__.format_number(@perf_metrics.total_requests)}
-          </div>
+      <.section_empty
+        :if={states.traffic == :no_data}
+        message="No requests have been recorded in this window yet."
+      />
+
+      <div :if={states.traffic != :no_data} class="space-y-4">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <.stat_tile
+            label="Total Requests"
+            value={__MODULE__.format_number(@perf_metrics.total_requests)}
+          />
+          <.stat_tile
+            label="Requests/sec"
+            value={__MODULE__.format_rps(@perf_metrics.requests_per_second)}
+            tone="text-green-600 dark:text-green-400"
+            hint="average over the range"
+          />
+          <.stat_tile
+            label="Peak Requests/sec"
+            value={__MODULE__.format_rps(@perf_metrics.max_requests_per_second)}
+            tone="text-emerald-700 dark:text-emerald-300"
+            hint="busiest single second"
+          />
+          <.stat_tile
+            label="HTTP/1.1 / HTTP/2"
+            value={
+              "#{__MODULE__.format_number(@perf_metrics.http1_requests)} / #{__MODULE__.format_number(@perf_metrics.http2_requests)}"
+            }
+            tone="text-blue-600 dark:text-blue-400"
+            hint="requests per protocol"
+          />
         </div>
-        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-          <div class="text-sm font-medium text-gray-500 dark:text-gray-400">
-            Requests/sec
-          </div>
-          <div class="mt-1 text-2xl font-semibold text-green-600 dark:text-green-400">
-            {__MODULE__.format_rps(@requests_per_second)}
-          </div>
+
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <.stat_tile
+            label="2xx"
+            value={__MODULE__.format_number(@perf_metrics.responses_2xx)}
+            tone="text-emerald-600 dark:text-emerald-400"
+          />
+          <.stat_tile
+            label="3xx"
+            value={__MODULE__.format_number(@perf_metrics.responses_3xx)}
+            tone="text-blue-600 dark:text-blue-400"
+          />
+          <.stat_tile
+            label="4xx"
+            value={__MODULE__.format_number(@perf_metrics.responses_4xx)}
+            tone="text-amber-600 dark:text-amber-400"
+          />
+          <.stat_tile
+            label="5xx"
+            value={__MODULE__.format_number(@perf_metrics.responses_5xx)}
+            tone="text-red-600 dark:text-red-400"
+          />
         </div>
-        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-          <div class="text-sm font-medium text-gray-500 dark:text-gray-400">
-            HTTP/1.1
-          </div>
-          <div class="mt-1 text-2xl font-semibold text-blue-600 dark:text-blue-400">
-            {__MODULE__.format_number(@perf_metrics.http1_requests)}
-          </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- ============================================================
+       2. SPEED — "how fast?"
+       ============================================================ --%>
+  <div
+    id="metrics-section-speed"
+    data-metrics-section="speed"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">Speed</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Percentiles are sample-weighted across the range; “–” means the metric has no such percentile
+          </p>
         </div>
-        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-          <div class="text-sm font-medium text-gray-500 dark:text-gray-400">
-            HTTP/2
-          </div>
-          <div class="mt-1 text-2xl font-semibold text-purple-600 dark:text-purple-400">
-            {__MODULE__.format_number(@perf_metrics.http2_requests)}
+        <div class="flex items-center gap-2">
+          <.section_state_badge state={states.speed} />
+          <.source_badge source={:aggregated} />
+        </div>
+      </div>
+
+      <.section_empty
+        :if={states.speed == :no_data}
+        message="No latency samples have been recorded in this window yet."
+      />
+
+      <div :if={states.speed != :no_data} class="space-y-6">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
+          <.latency_card title="Total Request Time" metrics={@perf_metrics} prefix={:latency} />
+          <.latency_card
+            title="HTTP/1.1 Pool Checkout"
+            metrics={@perf_metrics}
+            prefix={:checkout}
+            percentiles={[:p50, :p95]}
+          />
+          <.latency_card
+            title="HTTP/2 Connection Acquire"
+            metrics={@perf_metrics}
+            prefix={:h2_acquire}
+            percentiles={[:p95]}
+          />
+          <.latency_card
+            title="TLS Handshake"
+            metrics={@perf_metrics}
+            prefix={:ssl_handshake}
+            percentiles={[:p95]}
+          />
+          <%!-- Only installations serving reverse traffic have these, so the
+               card appears when there is something to show rather than
+               standing permanently at zero. --%>
+          <.latency_card
+            :if={(Map.get(@perf_metrics, :reverse_handshakes) || 0) > 0}
+            title="Reverse Proxy Handshake"
+            metrics={@perf_metrics}
+            prefix={:reverse_handshake}
+            percentiles={[:p95]}
+            samples_key={:reverse_handshakes}
+          />
+        </div>
+
+        <div>
+          <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
+            Stage overhead — time spent inside the proxy before the upstream call
+          </p>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <.overhead_card
+              title="Authentication"
+              avg={@perf_metrics.overhead_auth_avg}
+              p95={@perf_metrics.overhead_auth_p95}
+            />
+            <.overhead_card
+              title="Routing Rules"
+              avg={@perf_metrics.overhead_routing_avg}
+              p95={@perf_metrics.overhead_routing_p95}
+            />
+            <.overhead_card
+              title="Test Matching"
+              avg={@perf_metrics.overhead_test_matching_avg}
+              p95={@perf_metrics.overhead_test_matching_p95}
+            />
           </div>
         </div>
       </div>
     </div>
   </div>
 
-  <%!-- Latency Metrics --%>
+  <%!-- ============================================================
+       3. FRONT DOORS — "is ingress healthy?"
+       ============================================================ --%>
+  <div
+    id="metrics-section-front-doors"
+    data-metrics-section="front_doors"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">Front Doors</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Secure ingress, the reverse-proxy listener and admission control. A connection is
+            usually counted before, or without, resolving to a single site — where it did
+            resolve, the number is the tenant's. Rows are tagged with the population they
+            describe
+            <span :if={@system_metrics.nodes != []}>
+              ({length(@system_metrics.nodes)} node(s): {Enum.join(@system_metrics.nodes, ", ")})
+            </span>
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <.section_state_badge state={states.front_doors} />
+          <.source_badge source={:aggregated} />
+        </div>
+      </div>
+
+      <.section_empty
+        :if={states.front_doors == :no_data}
+        message="No front-door activity has been recorded in this window yet."
+      />
+
+      <div :if={states.front_doors != :no_data} class="space-y-6">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+            <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              Secure Ingress (TLS)
+            </h4>
+            <.stat_row
+              scope={:installation}
+              label="Handshakes"
+              value={__MODULE__.format_number(@system_metrics.secure_handshakes)}
+            />
+            <.stat_row
+              scope={:installation}
+              label="Avg"
+              value={__MODULE__.format_microseconds(@system_metrics.secure_handshake_avg)}
+            />
+            <.stat_row
+              scope={:installation}
+              label="P95"
+              value={__MODULE__.format_microseconds(@system_metrics.secure_handshake_p95)}
+              tone="text-yellow-600 dark:text-yellow-400"
+            />
+            <.stat_row
+              scope={:installation}
+              label="Refusals"
+              value={__MODULE__.format_number(@system_metrics.secure_refusals)}
+              tone="text-red-600 dark:text-red-400"
+              divider
+            />
+            <.stat_row
+              scope={:installation}
+              label="Client cert refusals"
+              value={__MODULE__.format_number(@system_metrics.client_cert_refusals)}
+            />
+            <.stat_row
+              scope={:installation}
+              label="Plaintext refusals"
+              value={__MODULE__.format_number(@system_metrics.plaintext_refusals)}
+            />
+            <.stat_row
+              scope={:installation}
+              label="Relay preamble ok / refused"
+              value={
+                "#{__MODULE__.format_number(@system_metrics.preamble_ok)} / #{__MODULE__.format_number(@system_metrics.preamble_refused)}"
+              }
+            />
+          </div>
+
+          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+            <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              Reverse Proxy
+            </h4>
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Accepts"
+              value={__MODULE__.format_number(@system_metrics.reverse_accepts)}
+            />
+            <.stat_row
+              scope={:tenant}
+              mark_scope
+              label="Completed handshakes"
+              value={__MODULE__.format_number(@perf_metrics.reverse_handshakes)}
+            />
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Handshake refusals"
+              value={__MODULE__.format_number(@system_metrics.reverse_handshake_refusals)}
+              tone="text-red-600 dark:text-red-400"
+              divider
+            />
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Unattributed refusals"
+              value={__MODULE__.format_number(@system_metrics.reverse_unattributed_refusals)}
+              tone="text-red-600 dark:text-red-400"
+            />
+          </div>
+
+          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+            <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              Admission
+            </h4>
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Connections rejected"
+              value={__MODULE__.format_number(@system_metrics.admission_rejected)}
+              tone="text-red-600 dark:text-red-400"
+            />
+            <.stat_row
+              scope={:installation}
+              mark_scope
+              label="Accept worker rejected"
+              value={__MODULE__.format_number(@system_metrics.accept_worker_rejected)}
+              tone="text-red-600 dark:text-red-400"
+            />
+            <.stat_row
+              scope={:tenant}
+              mark_scope
+              label="Refusals"
+              value={__MODULE__.format_number(@perf_metrics.front_door_refusals)}
+              tone="text-amber-600 dark:text-amber-400"
+              divider
+            />
+            <.stat_row
+              scope={:tenant}
+              mark_scope
+              label="Quota rejections"
+              value={__MODULE__.format_number(@perf_metrics.tenant_quota_rejections)}
+              tone="text-amber-600 dark:text-amber-400"
+            />
+          </div>
+        </div>
+
+        <%!-- Node-local current window, so a shared database is never mistaken
+             for a single instance's live state (FR-016a). --%>
+        <div
+          :if={@system_live}
+          class="rounded-lg border border-emerald-200 dark:border-emerald-800 p-3"
+        >
+          <div class="flex items-center justify-between mb-2 gap-2 flex-wrap">
+            <span class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              Current minute on {Map.get(@system_live, :node, "this node")}
+            </span>
+            <.source_badge source={:live} />
+          </div>
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+            <div class="flex justify-between">
+              <span class="text-gray-500 dark:text-gray-400">Secure handshakes</span>
+              <span class="font-mono">
+                {__MODULE__.format_number(Map.get(@system_live, :secure_handshakes, 0))}
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-gray-500 dark:text-gray-400">Secure refusals</span>
+              <span class="font-mono">
+                {__MODULE__.format_number(Map.get(@system_live, :secure_refusals, 0))}
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-gray-500 dark:text-gray-400">Reverse accepts</span>
+              <span class="font-mono">
+                {__MODULE__.format_number(Map.get(@system_live, :reverse_accepts, 0))}
+              </span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-gray-500 dark:text-gray-400">Admission rejected</span>
+              <span class="font-mono">
+                {__MODULE__.format_number(Map.get(@system_live, :admission_rejected, 0))}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- ============================================================
+       4. OUTBOUND — "are upstream connections healthy?"
+       ============================================================ --%>
+  <div
+    id="metrics-section-outbound"
+    data-metrics-section="outbound"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">Outbound Connections</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            HTTP/2 holders, protocol bridging and HTTP/1.1 pool pressure
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <.section_state_badge state={states.outbound} />
+          <.source_badge source={:aggregated} />
+        </div>
+      </div>
+
+      <.section_empty
+        :if={states.outbound == :no_data}
+        message="No outbound connection activity has been recorded in this window yet."
+      />
+
+      <div :if={states.outbound != :no_data} class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+            HTTP/2 Connections
+          </h4>
+          <.stat_row
+            scope={:tenant}
+            label="Opened"
+            value={__MODULE__.format_number(@perf_metrics.h2_connections_opened)}
+          />
+          <.stat_row
+            scope={:tenant}
+            label="Closed"
+            value={__MODULE__.format_number(@perf_metrics.h2_connections_closed)}
+          />
+          <.stat_row
+            scope={:tenant}
+            label="Failed"
+            value={__MODULE__.format_number(@perf_metrics.h2_connection_failures)}
+            tone="text-red-600 dark:text-red-400"
+          />
+        </div>
+
+        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+            HTTP/2 Streams &amp; Bridging
+          </h4>
+          <.stat_row
+            scope={:tenant}
+            label="Streams opened"
+            value={__MODULE__.format_number(@perf_metrics.h2_streams_opened)}
+          />
+          <.stat_row
+            scope={:tenant}
+            label="Streams refused"
+            value={__MODULE__.format_number(@perf_metrics.h2_streams_refused)}
+            tone="text-red-600 dark:text-red-400"
+          />
+          <.stat_row
+            scope={:tenant}
+            label="Bridge allowed / refused"
+            value={
+              "#{__MODULE__.format_number(@perf_metrics.h2_bridge_allowed)} / #{__MODULE__.format_number(@perf_metrics.h2_bridge_refused)}"
+            }
+            divider
+          />
+          <.stat_row
+            scope={:tenant}
+            label="Send queue overflows"
+            value={__MODULE__.format_number(@perf_metrics.h2_send_queue_overflows)}
+            tone="text-red-600 dark:text-red-400"
+          />
+        </div>
+
+        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+            HTTP/1.1 Pool Pressure
+          </h4>
+          <.stat_row
+            scope={:tenant}
+            label="Checkouts on a full pool"
+            value={__MODULE__.format_number(@perf_metrics.checkout_full_count)}
+            tone="text-amber-600 dark:text-amber-400"
+          />
+          <.stat_row
+            scope={:tenant}
+            label="Drain failures"
+            value={__MODULE__.format_number(@perf_metrics.pool_drain_failures)}
+            tone="text-red-600 dark:text-red-400"
+          />
+          <.stat_row
+            scope={:tenant}
+            label="Checkout samples"
+            value={__MODULE__.format_number(@perf_metrics.checkout_samples)}
+            tone="text-gray-600 dark:text-gray-300"
+            divider
+          />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- Adaptive Systems (node-local live reads) --%>
   <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
     <div class="px-4 py-5 sm:p-6">
-      <div class="flex items-center justify-between mb-4">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
         <h3 class="text-lg font-medium text-gray-900 dark:text-white">
-          Latency Metrics
+          Adaptive Systems
         </h3>
-        <span class="text-xs text-gray-500 dark:text-gray-400">
-          <%= if @perf_metrics_updated_at do %>
-            Updated {__MODULE__.format_time_ago(@perf_metrics_updated_at, @time_now)}
-          <% else %>
-            No data yet
-          <% end %>
-        </span>
+        <.source_badge source={:live} />
       </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <%!-- Total Request Latency --%>
-        <div>
-          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
-            Total Request Time
-          </h4>
-          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">Average</span>
-              <span class="font-mono text-gray-900 dark:text-white">
-                {__MODULE__.format_microseconds(@perf_metrics.latency.avg)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">P50</span>
-              <span class="font-mono text-gray-900 dark:text-white">
-                {__MODULE__.format_microseconds(@perf_metrics.latency.p50)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">P95</span>
-              <span class="font-mono text-yellow-600 dark:text-yellow-400">
-                {__MODULE__.format_microseconds(@perf_metrics.latency.p95)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">P99</span>
-              <span class="font-mono text-orange-600 dark:text-orange-400">
-                {__MODULE__.format_microseconds(@perf_metrics.latency.p99)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">Max</span>
-              <span class="font-mono text-red-600 dark:text-red-400">
-                {__MODULE__.format_microseconds(@perf_metrics.latency.max)}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <%!-- Pool Checkout Latency --%>
-        <div>
-          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
-            HTTP/1.1 Pool Checkout
-          </h4>
-          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">Average</span>
-              <span class="font-mono text-gray-900 dark:text-white">
-                {__MODULE__.format_microseconds(@perf_metrics.checkout_latency.avg)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">P95</span>
-              <span class="font-mono text-yellow-600 dark:text-yellow-400">
-                {__MODULE__.format_microseconds(@perf_metrics.checkout_latency.p95)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">Max</span>
-              <span class="font-mono text-red-600 dark:text-red-400">
-                {__MODULE__.format_microseconds(@perf_metrics.checkout_latency.max)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm pt-2 border-t border-gray-200 dark:border-gray-600">
-              <span class="text-gray-500 dark:text-gray-400">Samples</span>
-              <span class="font-mono text-gray-600 dark:text-gray-300">
-                {__MODULE__.format_number(@perf_metrics.checkout_latency.count)}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <%!-- HTTP/2 Holder Acquire Latency --%>
-        <div>
-          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
-            HTTP/2 Connection Acquire
-          </h4>
-          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">Average</span>
-              <span class="font-mono text-gray-900 dark:text-white">
-                {__MODULE__.format_microseconds(@perf_metrics.h2_acquire_latency.avg)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">P95</span>
-              <span class="font-mono text-yellow-600 dark:text-yellow-400">
-                {__MODULE__.format_microseconds(@perf_metrics.h2_acquire_latency.p95)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">Max</span>
-              <span class="font-mono text-red-600 dark:text-red-400">
-                {__MODULE__.format_microseconds(@perf_metrics.h2_acquire_latency.max)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm pt-2 border-t border-gray-200 dark:border-gray-600">
-              <span class="text-gray-500 dark:text-gray-400">Samples</span>
-              <span class="font-mono text-gray-600 dark:text-gray-300">
-                {__MODULE__.format_number(@perf_metrics.h2_acquire_latency.count)}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <%!-- SSL Handshake --%>
-        <div>
-          <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
-            SSL Handshake
-          </h4>
-          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">Average</span>
-              <span class="font-mono text-gray-900 dark:text-white">
-                {__MODULE__.format_microseconds(@perf_metrics.ssl_handshake.avg)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">P95</span>
-              <span class="font-mono text-yellow-600 dark:text-yellow-400">
-                {__MODULE__.format_microseconds(@perf_metrics.ssl_handshake.p95)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">Max</span>
-              <span class="font-mono text-red-600 dark:text-red-400">
-                {__MODULE__.format_microseconds(@perf_metrics.ssl_handshake.max)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm pt-2 border-t border-gray-200 dark:border-gray-600">
-              <span class="text-gray-500 dark:text-gray-400">Samples</span>
-              <span class="font-mono text-gray-600 dark:text-gray-300">
-                {__MODULE__.format_number(@perf_metrics.ssl_handshake.count)}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <%!-- Adaptive Systems --%>
-  <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
-    <div class="px-4 py-5 sm:p-6">
-      <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-        Adaptive Systems
-      </h3>
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <%!-- Memory Pressure --%>
@@ -423,100 +686,26 @@
           </div>
         </div>
       </div>
-
-      <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-        Breakdown by processing stage
-      </p>
-
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <%!-- Live stages (auth/routing/test-matching emit via shared modules) --%>
-        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3">
-          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
-            Authentication
-          </h4>
-          <div class="space-y-1">
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">Avg</span>
-              <span class="font-mono text-gray-900 dark:text-white">
-                {__MODULE__.format_microseconds(@perf_metrics.overhead.authentication.avg)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">P95</span>
-              <span class="font-mono text-yellow-600 dark:text-yellow-400">
-                {__MODULE__.format_microseconds(@perf_metrics.overhead.authentication.p95)}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3">
-          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
-            Routing Rules
-          </h4>
-          <div class="space-y-1">
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">Avg</span>
-              <span class="font-mono text-gray-900 dark:text-white">
-                {__MODULE__.format_microseconds(@perf_metrics.overhead.routing_rules.avg)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">P95</span>
-              <span class="font-mono text-yellow-600 dark:text-yellow-400">
-                {__MODULE__.format_microseconds(@perf_metrics.overhead.routing_rules.p95)}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3">
-          <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
-            Test Matching
-          </h4>
-          <div class="space-y-1">
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">Avg</span>
-              <span class="font-mono text-gray-900 dark:text-white">
-                {__MODULE__.format_microseconds(@perf_metrics.overhead.test_matching.avg)}
-              </span>
-            </div>
-            <div class="flex justify-between text-sm">
-              <span class="text-gray-500 dark:text-gray-400">P95</span>
-              <span class="font-mono text-yellow-600 dark:text-yellow-400">
-                {__MODULE__.format_microseconds(@perf_metrics.overhead.test_matching.p95)}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
   </div>
 
-  <%!-- Pool Statistics Overview --%>
+  <%!-- Pool Statistics Overview (node-local live reads) --%>
   <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
     <div class="px-4 py-5 sm:p-6">
-      <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-        Pool Statistics
-      </h3>
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+          Pool Statistics
+        </h3>
+        <.source_badge source={:live} />
+      </div>
+
+      <div :if={@tenant_pools == []} class="mb-4">
+        <.section_empty message="This instance holds no connection pools for this tenant right now. Aggregated counters above may still be non-zero — they include every instance sharing this database." />
+      </div>
 
       <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-          <div class="text-sm font-medium text-gray-500 dark:text-gray-400">
-            Total Pools
-          </div>
-          <div class="mt-1 text-2xl font-semibold text-gray-900 dark:text-white">
-            {@pool_stats.pool_count}
-          </div>
-        </div>
-        <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-          <div class="text-sm font-medium text-gray-500 dark:text-gray-400">
-            Tenant Hosts
-          </div>
-          <div class="mt-1 text-2xl font-semibold text-gray-900 dark:text-white">
-            {length(@tenant_pools)}
-          </div>
-        </div>
+        <.stat_tile label="Total Pools" value={to_string(@pool_stats.pool_count)} />
+        <.stat_tile label="Tenant Hosts" value={to_string(length(@tenant_pools))} />
         <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
           <div class="text-sm font-medium text-gray-500 dark:text-gray-400">
             HTTP/1.1 Pools
@@ -642,7 +831,7 @@
     </div>
   </div>
 
-  <%!-- Pools by Host --%>
+  <%!-- Pools by Host (node-local live reads) --%>
   <% # Filter, sort, and paginate pools
   filtered = __MODULE__.filtered_pools(@tenant_pools, @host_search)
   sorted = __MODULE__.sorted_pools(filtered, @sort_field, @sort_direction)
@@ -651,25 +840,28 @@
   display_pools = __MODULE__.paginated_pools(sorted, @pools_page, @pools_per_page) %>
   <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
     <div class="px-4 py-5 sm:p-6">
-      <div class="flex items-center justify-between mb-4">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
         <h3 class="text-lg font-medium text-gray-900 dark:text-white">
           Pools by Host
           <span class="ml-2 text-sm font-normal text-gray-500 dark:text-gray-400">
             ({total_count} hosts)
           </span>
         </h3>
-        <%!-- Search Input --%>
-        <div class="w-64">
-          <form id="metrics-host-search-form" phx-change="search_hosts" phx-target={@myself}>
-            <input
-              type="text"
-              name="host_search"
-              value={@host_search}
-              placeholder="Search hosts..."
-              phx-debounce="300"
-              class="block w-full px-3 py-2 rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
-            />
-          </form>
+        <div class="flex items-center gap-3">
+          <.source_badge source={:live} />
+          <%!-- Search Input --%>
+          <div class="w-64">
+            <form id="metrics-host-search-form" phx-change="search_hosts" phx-target={@myself}>
+              <input
+                type="text"
+                name="host_search"
+                value={@host_search}
+                placeholder="Search hosts..."
+                phx-debounce="300"
+                class="block w-full px-3 py-2 rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
+              />
+            </form>
+          </div>
         </div>
       </div>
 
@@ -755,8 +947,231 @@
         <.icon name="hero-server-stack" class="mx-auto h-12 w-12 text-gray-400" />
         <h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-white">No pools</h3>
         <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-          No connection pools have been created for this tenant yet.
+          No connection pools have been created for this tenant on this instance yet.
         </p>
+      </div>
+    </div>
+  </div>
+
+  <%!-- ============================================================
+       5. WEBSOCKET — "is relaying healthy?"
+       ============================================================ --%>
+  <div
+    id="metrics-section-websocket"
+    data-metrics-section="websocket"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">WebSocket</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Relay sessions, upgrade latency and traffic per direction
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <.section_state_badge state={states.websocket} />
+          <.source_badge source={:aggregated} />
+        </div>
+      </div>
+
+      <.section_empty
+        :if={states.websocket == :no_data}
+        message="No WebSocket activity has been recorded in this window yet."
+      />
+
+      <div :if={states.websocket != :no_data} class="space-y-4">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <.stat_tile
+            label="Sessions Opened"
+            value={__MODULE__.format_number(@perf_metrics.ws_sessions_opened)}
+          />
+          <.stat_tile
+            label="Sessions Closed"
+            value={__MODULE__.format_number(@perf_metrics.ws_sessions_closed)}
+          />
+          <.stat_tile
+            label="Upgrade Failures"
+            value={__MODULE__.format_number(@perf_metrics.ws_upgrade_failures)}
+            tone="text-red-600 dark:text-red-400"
+          />
+          <.stat_tile
+            label="Upgrade Latency"
+            value={__MODULE__.format_microseconds(@perf_metrics.ws_upgrade_avg)}
+            hint={"P95 #{__MODULE__.format_microseconds(@perf_metrics.ws_upgrade_p95)} · #{__MODULE__.format_number(@perf_metrics.ws_upgrade_samples)} samples"}
+          />
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+            <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              Client → Upstream
+            </h4>
+            <.stat_row
+              scope={:tenant}
+              label="Messages"
+              value={__MODULE__.format_number(@perf_metrics.ws_messages_c2u)}
+            />
+            <.stat_row
+              scope={:tenant}
+              label="Bytes"
+              value={format_bytes(@perf_metrics.ws_bytes_c2u)}
+            />
+          </div>
+          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+            <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              Upstream → Client
+            </h4>
+            <.stat_row
+              scope={:tenant}
+              label="Messages"
+              value={__MODULE__.format_number(@perf_metrics.ws_messages_u2c)}
+            />
+            <.stat_row
+              scope={:tenant}
+              label="Bytes"
+              value={format_bytes(@perf_metrics.ws_bytes_u2c)}
+            />
+          </div>
+        </div>
+
+        <p class="text-xs text-gray-400 dark:text-gray-500">
+          Message counts come from the frame-recording path: a tenant with WebSocket recording
+          disabled still reports sessions and bytes, but no message counts.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <%!-- ============================================================
+       6. RECORDING — "is the pipeline keeping up?"
+       ============================================================ --%>
+  <div
+    id="metrics-section-recording"
+    data-metrics-section="recording"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">Recording Pipeline</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Buffer depth is sampled once a second. Recording never drops — a rising depth means
+            writes are falling behind traffic
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <.section_state_badge state={states.recording} />
+          <.source_badge source={:aggregated} />
+        </div>
+      </div>
+
+      <.section_empty
+        :if={states.recording == :no_data}
+        message="No recording-pipeline samples exist for this window yet."
+      />
+
+      <div :if={states.recording != :no_data} class="space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div
+            :for={{prefix, label} <- __MODULE__.recording_buffers()}
+            class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2"
+          >
+            <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              {label}
+            </h4>
+            <% gauge = Map.get(@system_metrics.depth, prefix, %{min: 0, avg: 0.0, max: 0}) %>
+            <.stat_row
+              scope={:installation}
+              label="Min depth"
+              value={__MODULE__.format_number(gauge.min)}
+            />
+            <.stat_row
+              scope={:installation}
+              label="Avg depth"
+              value={__MODULE__.format_number(gauge.avg)}
+            />
+            <.stat_row
+              scope={:installation}
+              label="Max depth"
+              value={__MODULE__.format_number(gauge.max)}
+              tone={
+                if gauge.max > 0,
+                  do: "text-amber-600 dark:text-amber-400",
+                  else: "text-gray-900 dark:text-white"
+              }
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <.stat_tile
+            label="Recording Errors"
+            value={__MODULE__.format_number(@system_metrics.recording_errors)}
+            tone={
+              if @system_metrics.recording_errors > 0,
+                do: "text-red-600 dark:text-red-400",
+                else: "text-gray-900 dark:text-white"
+            }
+            hint="failed buffer writes across all buffers"
+          />
+          <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+            <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              Database Queue Time
+            </h4>
+            <.stat_row
+              scope={:installation}
+              label="Avg"
+              value={__MODULE__.format_microseconds(@system_metrics.db_queue_avg)}
+            />
+            <.stat_row
+              scope={:installation}
+              label="P95"
+              value={__MODULE__.format_microseconds(@system_metrics.db_queue_p95)}
+              tone="text-yellow-600 dark:text-yellow-400"
+            />
+            <.stat_row
+              scope={:installation}
+              label="Max"
+              value={__MODULE__.format_microseconds(@system_metrics.db_queue_max)}
+              tone="text-red-600 dark:text-red-400"
+            />
+            <.stat_row
+              scope={:installation}
+              label="Samples"
+              value={__MODULE__.format_number(@system_metrics.db_queue_samples)}
+              tone="text-gray-600 dark:text-gray-300"
+              divider
+            />
+          </div>
+        </div>
+
+        <%!-- This node's current buffer depth, so a shared database does not
+             hide a single instance falling behind (FR-016a). --%>
+        <div
+          :if={@system_live && Map.get(@system_live, :depth)}
+          class="rounded-lg border border-emerald-200 dark:border-emerald-800 p-3"
+        >
+          <div class="flex items-center justify-between mb-2 gap-2 flex-wrap">
+            <span class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              Current minute on {Map.get(@system_live, :node, "this node")}
+            </span>
+            <.source_badge source={:live} />
+          </div>
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+            <div
+              :for={{prefix, label} <- __MODULE__.recording_buffers()}
+              class="flex justify-between"
+            >
+              <span class="text-gray-500 dark:text-gray-400">{label}</span>
+              <span class="font-mono">
+                {__MODULE__.format_number(
+                  Map.get(Map.get(@system_live.depth, prefix, %{}), :max, 0)
+                )}
+              </span>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

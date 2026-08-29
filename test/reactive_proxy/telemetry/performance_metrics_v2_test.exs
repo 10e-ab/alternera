@@ -1,0 +1,638 @@
+defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
+  @moduledoc """
+  Feature 033 (T006) — behavior of the reworked aggregator.
+
+  Every test here pins a defect the rework fixes or a capability it adds:
+
+    * (a) the flushed tenant row carries the v2 column set with REAL
+      `latency_p50`/`latency_p99` (the tab hardcoded both to 0) and
+      `responses_5xx` derived from the new `status_class` metadata;
+    * (b) a `system_metric_snapshots` row is written on EVERY flush, even
+      with zero traffic — global gauges always have a value, so the
+      installation timeline series must never have holes while the node
+      runs;
+    * (c) installation-global counters live ONLY in that system row. They
+      used to be copied verbatim into every tenant's row, so any
+      cross-tenant aggregate over-reported them N times;
+    * (d) `snapshot_at` is the interval START, not the flush instant —
+      the timeline bucketed every minute one interval too late;
+    * (e)/(f) the H2 holder/bridge and the new WebSocket events actually
+      reach the snapshot;
+    * (g) range aggregation exposes sample-weighted percentiles AND the
+      worst minute under a distinct `_worst` key, instead of silently
+      reporting max-of-p95 as "P95";
+    * (h) the recording-buffer depth gauge folds to min/avg/max.
+
+  ONE file, `async: false`: these all drive the singleton GenServer and
+  would otherwise contend over its state.
+  """
+  use ReactiveProxy.DataCase, async: false
+
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Telemetry.PerformanceMetrics
+  alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
+  alias ReactiveProxy.Telemetry.SystemMetricSnapshot
+
+  @total_request [:reactive_proxy, :hot_path, :total_request]
+  @checkout [:reactive_proxy, :pool, :checkout]
+  @ssl_handshake [:reactive_proxy, :ssl, :client_handshake]
+  @repo_query [:reactive_proxy, :repo, :query]
+  @secure_handshake [:reactive_proxy, :secure_ingress, :handshake]
+  @buffer_depth [:reactive_proxy, :recording_buffer, :depth]
+
+  @h2_init [:reactive_proxy, :streaming, :h2_holder, :init]
+  @h2_init_failed [:reactive_proxy, :streaming, :h2_holder, :init_failed]
+  @h2_terminate [:reactive_proxy, :streaming, :h2_holder, :terminate]
+  @h2_stream_open [:reactive_proxy, :streaming, :h2_holder, :stream, :open]
+  @h2_push_refused [:reactive_proxy, :streaming, :h2, :push_promise, :refused]
+  @bridge_decided [:reactive_proxy, :streaming, :bridge, :decided]
+  @bridge_refused [:reactive_proxy, :streaming, :bridge, :refused]
+  @send_queue_overflow [:reactive_proxy, :streaming, :send_queue, :overflow]
+
+  @ws_upgrade_stop [:reactive_proxy, :streaming, :websocket, :upgrade, :stop]
+  @ws_upgrade_failed [:reactive_proxy, :streaming, :websocket, :upgrade, :failed]
+  @ws_session_start [:reactive_proxy, :streaming, :websocket, :session, :start]
+  @ws_session_stop [:reactive_proxy, :streaming, :websocket, :session, :stop]
+  @ws_message [:reactive_proxy, :streaming, :websocket, :message]
+
+  @reverse_accept [:reactive_proxy, :reverse_proxy, :accept]
+  @reverse_handshake [:reactive_proxy, :reverse_proxy, :handshake]
+  @reverse_handshake_refused [:reactive_proxy, :reverse_proxy, :handshake_refused]
+  @tenant_quota [:reactive_proxy, :connection_admission, :tenant_quota_exceeded]
+
+  setup do
+    PerformanceMetrics.enable()
+    PerformanceMetrics.reset()
+    %{tenant: create_tenant(%{})}
+  end
+
+  # ── harness ───────────────────────────────────────────────────────────
+
+  # The telemetry handler `send`s to the GenServer; a synchronous call
+  # afterwards guarantees the mailbox has been drained (FIFO).
+  defp sync, do: PerformanceMetrics.get_metrics()
+
+  defp request(tenant_id, opts \\ []) do
+    :telemetry.execute(@total_request, %{duration: Keyword.get(opts, :duration, 1_000)}, %{
+      tenant_id: tenant_id,
+      protocol: Keyword.get(opts, :protocol, :http1),
+      status_class: Keyword.get(opts, :status_class, :s2xx)
+    })
+  end
+
+  # Age the window so `do_flush_to_db`'s "< 1s interval" guard (which
+  # never bites in production's 60s cadence) doesn't skip the flush.
+  defp age_window(ms) do
+    :sys.replace_state(PerformanceMetrics, fn state ->
+      %{state | start_time: state.start_time - ms}
+    end)
+  end
+
+  defp flush!(age_ms \\ 1_100) do
+    sync()
+    age_window(age_ms)
+    assert {:ok, count} = PerformanceMetrics.flush_to_db()
+    count
+  end
+
+  defp tenant_rows(tenant_id) do
+    PerformanceMetricSnapshot
+    |> Ash.read!(authorize?: false, tenant: tenant_id)
+  end
+
+  defp only_tenant_row(tenant_id) do
+    assert [row] = tenant_rows(tenant_id)
+    row
+  end
+
+  defp system_rows do
+    Ash.read!(SystemMetricSnapshot, authorize?: false)
+  end
+
+  defp range, do: [from: minutes_ago(60), to: minutes_ago(-1)]
+  defp minutes_ago(n), do: DateTime.add(DateTime.utc_now(), -n * 60, :second)
+
+  # ── (a) v2 tenant row ─────────────────────────────────────────────────
+
+  describe "(a) flush writes one v2 tenant row" do
+    test "with real p50/p99 percentiles from the retained samples", %{tenant: tenant} do
+      # A spread wide enough that p50 and p99 cannot coincide with avg/max.
+      for us <- [100, 200, 300, 400, 500, 600, 700, 800, 900, 100_000] do
+        request(tenant.id, duration: us)
+      end
+
+      assert flush!() >= 1
+      row = only_tenant_row(tenant.id)
+
+      assert row.total_requests == 10
+      assert row.latency_samples == 10
+      assert row.latency_max == 100_000.0
+      assert row.latency_p50 > 0.0
+      assert row.latency_p99 > 0.0
+      assert row.latency_p50 < row.latency_p95
+      assert row.latency_p95 <= row.latency_p99
+      assert row.latency_p99 <= row.latency_max
+    end
+
+    test "with response-outcome counters derived from status_class", %{tenant: tenant} do
+      request(tenant.id, status_class: :s2xx)
+      request(tenant.id, status_class: :s2xx)
+      request(tenant.id, status_class: :s3xx)
+      request(tenant.id, status_class: :s4xx)
+      request(tenant.id, status_class: :s5xx)
+      request(tenant.id, status_class: :none)
+
+      flush!()
+      row = only_tenant_row(tenant.id)
+
+      assert row.total_requests == 6
+      assert row.responses_2xx == 2
+      assert row.responses_3xx == 1
+      assert row.responses_4xx == 1
+      assert row.responses_5xx == 1
+    end
+
+    test "with the per-protocol split", %{tenant: tenant} do
+      request(tenant.id, protocol: :http1)
+      request(tenant.id, protocol: :http2)
+      request(tenant.id, protocol: :http2)
+
+      flush!()
+      row = only_tenant_row(tenant.id)
+
+      assert row.http1_requests == 1
+      assert row.http2_requests == 2
+      assert row.total_requests == row.http1_requests + row.http2_requests
+    end
+
+    test "carries no structurally-zero legacy columns", %{tenant: tenant} do
+      request(tenant.id)
+      flush!()
+      row = only_tenant_row(tenant.id)
+
+      # Every one of these was fed by an emitter deleted in 023/024.
+      for dead <- [
+            :idle_timeouts,
+            :connections_closed,
+            :http2_connections_created,
+            :http2_fallbacks,
+            :stream_budget_exhausted,
+            :total_overhead_avg,
+            :h1_overhead_avg,
+            :h2_hpax_decode_avg,
+            :h2_upstream_call_avg,
+            :overhead_request_prep_avg,
+            :overhead_response_send_avg,
+            :h1_response_time_avg
+          ] do
+        refute Map.has_key?(row, dead),
+               "v2 snapshot still carries the dead column #{inspect(dead)}"
+      end
+    end
+
+    test "no row is written for a tenant with no samples", %{tenant: tenant} do
+      other = create_tenant(%{})
+      request(tenant.id)
+
+      flush!()
+
+      assert tenant_rows(other.id) == []
+    end
+  end
+
+  # ── (b) system row on every flush ─────────────────────────────────────
+
+  describe "(b) system snapshot" do
+    test "exactly one row per flush even with zero traffic" do
+      before = length(system_rows())
+
+      flush!()
+
+      rows = system_rows()
+      assert length(rows) == before + 1
+
+      row = List.last(rows)
+      assert row.node == to_string(Node.self())
+      assert row.interval_seconds >= 1
+    end
+
+    test "a second flush adds exactly one more row" do
+      flush!()
+      after_first = length(system_rows())
+
+      PerformanceMetrics.reset()
+      flush!()
+
+      assert length(system_rows()) == after_first + 1
+    end
+  end
+
+  # ── (c) global counters are not duplicated per tenant ─────────────────
+
+  describe "(c) global counters live only in the system row" do
+    test "db queue and secure-ingress counters never reach a tenant row", %{tenant: tenant} do
+      request(tenant.id)
+
+      :telemetry.execute(@repo_query, %{queue_time: 5_000_000}, %{})
+      :telemetry.execute(@secure_handshake, %{duration: 3_000}, %{success: true})
+      :telemetry.execute(@secure_handshake, %{duration: 9_000}, %{success: true})
+
+      flush!()
+
+      row = only_tenant_row(tenant.id)
+
+      for global <- [
+            :db_queue_avg,
+            :db_queue_p95,
+            :db_queue_max,
+            :db_queue_samples,
+            :secure_handshakes,
+            :secure_refusals,
+            :admission_rejected
+          ] do
+        refute Map.has_key?(row, global),
+               "installation-global #{inspect(global)} must not be a per-tenant column"
+      end
+
+      system = List.last(system_rows())
+      assert system.secure_handshakes == 2
+      assert system.secure_handshake_avg > 0.0
+      assert system.db_queue_samples >= 1
+    end
+
+    test "two tenants do not each get a copy of the global counters", %{tenant: tenant} do
+      other = create_tenant(%{})
+      request(tenant.id)
+      request(other.id)
+
+      :telemetry.execute(@secure_handshake, %{duration: 1_000}, %{success: true})
+
+      flush!()
+
+      # One system row for the flush, whatever the tenant count.
+      assert length(system_rows()) == 1
+      assert List.last(system_rows()).secure_handshakes == 1
+    end
+  end
+
+  # ── (c2) reverse-proxy attribution split (contract AMENDMENT 4) ───────
+
+  describe "(c2) reverse proxy splits across the two tables by what is knowable" do
+    test "a completed handshake is the tenant's; accepts and refusals are not", %{tenant: tenant} do
+      :telemetry.execute(@reverse_accept, %{count: 1}, %{})
+      :telemetry.execute(@reverse_handshake_refused, %{count: 1}, %{reason: :no_sni_match})
+
+      # Two completed handshakes for this tenant's sites.
+      :telemetry.execute(@reverse_handshake, %{duration: 4_000}, %{
+        sni: "a.example.com",
+        site_id: Ecto.UUID.generate(),
+        tenant_id: tenant.id,
+        alpn: "h2"
+      })
+
+      :telemetry.execute(@reverse_handshake, %{duration: 8_000}, %{
+        sni: "b.example.com",
+        site_id: Ecto.UUID.generate(),
+        tenant_id: tenant.id,
+        alpn: "http/1.1"
+      })
+
+      flush!()
+
+      row = only_tenant_row(tenant.id)
+      assert row.reverse_handshakes == 2
+      assert row.reverse_handshake_avg == 6_000.0
+      assert row.reverse_handshake_p95 > 0.0
+
+      system = List.last(system_rows())
+      assert system.reverse_accepts == 1
+      assert system.reverse_handshake_refusals == 1
+
+      # The handshake count MUST NOT also sit on the system row: that is the
+      # N-times-over-reporting defect this feature exists to kill.
+      refute Map.has_key?(system, :reverse_handshakes)
+      refute Map.has_key?(system, :reverse_handshake_avg)
+    end
+
+    test "a handshake without a tenant_id is dropped, not spread", %{tenant: tenant} do
+      request(tenant.id)
+      :telemetry.execute(@reverse_handshake, %{duration: 4_000}, %{sni: "x", alpn: "h2"})
+
+      flush!()
+
+      assert only_tenant_row(tenant.id).reverse_handshakes == 0
+    end
+
+    test "a tenant hitting its connection quota is counted against it", %{tenant: tenant} do
+      # Emitted since before this feature and consumed by nobody, so a tenant
+      # at max_concurrent_connections was invisible in every view.
+      :telemetry.execute(@tenant_quota, %{count: 1}, %{
+        tenant_id: tenant.id,
+        current: 10,
+        limit: 10
+      })
+
+      :telemetry.execute(@tenant_quota, %{count: 1}, %{
+        tenant_id: tenant.id,
+        current: 10,
+        limit: 10
+      })
+
+      flush!()
+
+      assert only_tenant_row(tenant.id).tenant_quota_rejections == 2
+    end
+  end
+
+  # ── (d) snapshot_at is the interval start ─────────────────────────────
+
+  describe "(d) snapshot_at semantics" do
+    test "stamps the START of the interval, not the flush instant", %{tenant: tenant} do
+      request(tenant.id)
+      sync()
+
+      # A five-second window: snapshot_at must land ~5s in the past.
+      age_window(5_000)
+      flush_moment = DateTime.utc_now()
+      assert {:ok, _} = PerformanceMetrics.flush_to_db()
+
+      row = only_tenant_row(tenant.id)
+      lag_ms = DateTime.diff(flush_moment, row.snapshot_at, :millisecond)
+
+      assert lag_ms >= 4_000,
+             "snapshot_at is #{lag_ms}ms before the flush — expected ~5000ms (interval start)"
+
+      assert lag_ms <= 7_000
+
+      assert DateTime.compare(List.last(system_rows()).snapshot_at, row.snapshot_at) == :eq
+    end
+  end
+
+  # ── (e) HTTP/2 counters ───────────────────────────────────────────────
+
+  describe "(e) HTTP/2 outbound counters" do
+    test "aggregate from the streaming h2_holder and bridge events", %{tenant: tenant} do
+      request(tenant.id)
+      meta = %{tenant_id: tenant.id, host: "h2.example", port: 443, scheme: :https}
+
+      :telemetry.execute(@h2_init, %{system_time: 1}, meta)
+      :telemetry.execute(@h2_init, %{system_time: 1}, meta)
+      :telemetry.execute(@h2_init_failed, %{system_time: 1}, Map.put(meta, :reason, :timeout))
+      :telemetry.execute(@h2_terminate, %{system_time: 1}, Map.put(meta, :open_streams, 0))
+      :telemetry.execute(@h2_stream_open, %{system_time: 1}, meta)
+      :telemetry.execute(@h2_stream_open, %{system_time: 1}, meta)
+      :telemetry.execute(@h2_stream_open, %{system_time: 1}, meta)
+      :telemetry.execute(@h2_push_refused, %{count: 1}, meta)
+      :telemetry.execute(@bridge_decided, %{system_time: 1}, meta)
+      :telemetry.execute(@bridge_refused, %{system_time: 1}, Map.put(meta, :reason, :not_allowed))
+      :telemetry.execute(@send_queue_overflow, %{system_time: 1, bytes_queued: 10}, meta)
+
+      flush!()
+      row = only_tenant_row(tenant.id)
+
+      assert row.h2_connections_opened == 2
+      assert row.h2_connection_failures == 1
+      assert row.h2_connections_closed == 1
+      assert row.h2_streams_opened == 3
+      assert row.h2_streams_refused == 1
+      assert row.h2_bridge_allowed == 1
+      assert row.h2_bridge_refused == 1
+      assert row.h2_send_queue_overflows == 1
+    end
+  end
+
+  # ── (f) WebSocket counters ────────────────────────────────────────────
+
+  describe "(f) WebSocket counters" do
+    test "aggregate sessions, upgrade latency, messages and bytes", %{tenant: tenant} do
+      request(tenant.id)
+      base = %{tenant_id: tenant.id}
+
+      :telemetry.execute(
+        @ws_upgrade_stop,
+        %{duration_us: 2_000},
+        Map.put(base, :direction_mode, :forward)
+      )
+
+      :telemetry.execute(
+        @ws_upgrade_stop,
+        %{duration_us: 6_000},
+        Map.put(base, :direction_mode, :forward)
+      )
+
+      :telemetry.execute(
+        @ws_upgrade_failed,
+        %{duration_us: 1_000},
+        Map.merge(base, %{reason: :invalid_ws_request, status: 400})
+      )
+
+      :telemetry.execute(@ws_session_start, %{system_time: 1}, Map.put(base, :session_id, "s1"))
+      :telemetry.execute(@ws_session_start, %{system_time: 1}, Map.put(base, :session_id, "s2"))
+
+      :telemetry.execute(
+        @ws_session_stop,
+        %{duration_us: 500_000, bytes_c2u: 120, bytes_u2c: 340},
+        Map.merge(base, %{session_id: "s1", close_reason: :client_close})
+      )
+
+      :telemetry.execute(@ws_message, %{count: 1, bytes: 11}, Map.put(base, :direction, :c2u))
+      :telemetry.execute(@ws_message, %{count: 1, bytes: 22}, Map.put(base, :direction, :c2u))
+      :telemetry.execute(@ws_message, %{count: 1, bytes: 33}, Map.put(base, :direction, :u2c))
+
+      flush!()
+      row = only_tenant_row(tenant.id)
+
+      assert row.ws_sessions_opened == 2
+      assert row.ws_sessions_closed == 1
+      assert row.ws_upgrade_failures == 1
+      assert row.ws_upgrade_samples == 2
+      assert row.ws_upgrade_avg == 4_000.0
+      assert row.ws_upgrade_p95 > 0.0
+      assert row.ws_messages_c2u == 2
+      assert row.ws_messages_u2c == 1
+      # Bytes come from the session summary, which is authoritative: it counts
+      # every relayed byte, including frames the recorder never sees.
+      assert row.ws_bytes_c2u == 120
+      assert row.ws_bytes_u2c == 340
+    end
+  end
+
+  # ── (g) range aggregation ─────────────────────────────────────────────
+
+  describe "(g) range aggregate over persisted rows" do
+    setup %{tenant: tenant} do
+      # Two minutes with very different sample weights. A naive average
+      # would report 550µs; the sample-weighted one reports ~110µs.
+      seed_snapshot!(tenant.id, %{
+        total_requests: 90,
+        latency_samples: 90,
+        latency_avg: 100.0,
+        latency_p50: 90.0,
+        latency_p95: 100.0,
+        latency_p99: 110.0,
+        latency_max: 120.0
+      })
+
+      seed_snapshot!(tenant.id, %{
+        total_requests: 10,
+        latency_samples: 10,
+        latency_avg: 1_000.0,
+        latency_p50: 900.0,
+        latency_p95: 1_000.0,
+        latency_p99: 1_100.0,
+        latency_max: 1_200.0
+      })
+
+      :ok
+    end
+
+    test "returns sample-weighted percentiles as the headline", %{tenant: tenant} do
+      agg =
+        PerformanceMetrics.get_metrics_for_tenant(tenant.id, range() ++ [include_current: false])
+
+      assert agg.total_requests == 100
+      assert agg.latency_samples == 100
+
+      # (100*90 + 1000*10)/100 = 190
+      assert_in_delta agg.latency_avg, 190.0, 0.01
+      # (90*90 + 900*10)/100 = 171
+      assert_in_delta agg.latency_p50, 171.0, 0.01
+      # (100*90 + 1000*10)/100 = 190
+      assert_in_delta agg.latency_p95, 190.0, 0.01
+      # (110*90 + 1100*10)/100 = 209
+      assert_in_delta agg.latency_p99, 209.0, 0.01
+    end
+
+    test "exposes the worst minute under a distinct _worst key", %{tenant: tenant} do
+      agg =
+        PerformanceMetrics.get_metrics_for_tenant(tenant.id, range() ++ [include_current: false])
+
+      assert agg.latency_p50_worst == 900.0
+      assert agg.latency_p95_worst == 1_000.0
+      assert agg.latency_p99_worst == 1_100.0
+      assert agg.latency_max == 1_200.0
+
+      # The defect this replaces: the headline used to BE the worst minute.
+      refute agg.latency_p95 == agg.latency_p95_worst
+    end
+
+    test "p50 and p99 are present (the tab used to hardcode them to zero)", %{tenant: tenant} do
+      agg =
+        PerformanceMetrics.get_metrics_for_tenant(tenant.id, range() ++ [include_current: false])
+
+      assert Map.has_key?(agg, :latency_p50)
+      assert Map.has_key?(agg, :latency_p99)
+      assert Map.has_key?(agg, :checkout_p50)
+      assert agg.latency_p50 > 0.0
+      assert agg.latency_p99 > 0.0
+    end
+  end
+
+  # ── (h) recording-buffer depth gauge ──────────────────────────────────
+
+  describe "(h) recording pipeline gauges" do
+    test "the depth gauge folds to min/avg/max per buffer in the system row" do
+      for depth <- [2, 8, 5] do
+        :telemetry.execute(
+          @buffer_depth,
+          %{queued: depth, mailbox: 0, depth: depth},
+          %{buffer: :exchange_buffer}
+        )
+      end
+
+      :telemetry.execute(
+        @buffer_depth,
+        %{queued: 1, mailbox: 0, depth: 1},
+        %{buffer: :websocket_message_buffer}
+      )
+
+      :telemetry.execute([:reactive_proxy, :exchange_buffer, :error], %{count: 1}, %{
+        error_type: :insert_failed
+      })
+
+      flush!()
+      row = List.last(system_rows())
+
+      assert row.exchange_depth_min == 2
+      assert row.exchange_depth_max == 8
+      assert_in_delta row.exchange_depth_avg, 5.0, 0.01
+      assert row.ws_message_depth_max == 1
+      assert row.recording_errors == 1
+    end
+  end
+
+  # ── other kept behavior ───────────────────────────────────────────────
+
+  describe "kept behavior" do
+    test "hold_metrics still writes the row but does not reset the window", %{tenant: tenant} do
+      # `hold_metrics` exists so a load-test run can accumulate in memory
+      # across flush intervals and still have `report/0` show the whole run.
+      # Its contract is "save to the DB, don't reset" — a flush that skipped
+      # the write would lose the run's history, and one that reset would
+      # defeat the hold.
+      request(tenant.id)
+      PerformanceMetrics.hold_metrics()
+
+      try do
+        assert flush!() >= 1
+        assert [_row] = tenant_rows(tenant.id)
+
+        # The window survived the flush: a second flush sees the SAME sample
+        # again (that is what "accumulate" means here), so the tenant is still
+        # considered to have data.
+        assert flush!() >= 1
+        assert length(tenant_rows(tenant.id)) == 2
+      after
+        PerformanceMetrics.release_metrics()
+      end
+    end
+
+    test "releasing the hold restores reset-on-flush", %{tenant: tenant} do
+      request(tenant.id)
+      PerformanceMetrics.hold_metrics()
+      PerformanceMetrics.release_metrics()
+
+      assert flush!() >= 1
+      assert length(tenant_rows(tenant.id)) == 1
+
+      # Window was reset, so the next flush has nothing to write.
+      assert flush!() == 0
+      assert length(tenant_rows(tenant.id)) == 1
+    end
+
+    test "checkout and TLS handshake samples reach the tenant row", %{tenant: tenant} do
+      request(tenant.id)
+
+      :telemetry.execute(@checkout, %{duration: 700}, %{
+        tenant_id: tenant.id,
+        host: "up.example",
+        port: 443
+      })
+
+      :telemetry.execute(@ssl_handshake, %{duration: 4_200}, %{
+        tenant_id: tenant.id,
+        host: "up.example",
+        port: 443,
+        success: true
+      })
+
+      flush!()
+      row = only_tenant_row(tenant.id)
+
+      assert row.checkout_samples == 1
+      assert row.checkout_avg == 700.0
+      assert row.ssl_handshake_samples == 1
+      assert row.ssl_handshake_avg == 4_200.0
+    end
+  end
+
+  defp seed_snapshot!(tenant_id, attrs) do
+    PerformanceMetricSnapshot
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(%{snapshot_at: DateTime.utc_now(), interval_seconds: 60}, attrs)
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant_id)
+  end
+end

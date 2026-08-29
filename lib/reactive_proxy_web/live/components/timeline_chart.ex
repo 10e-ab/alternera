@@ -3,11 +3,21 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   Timeline chart component for visualizing HTTP traffic distribution over time.
   Uses ApexCharts via a LiveView hook for client-side rendering.
 
-  Supports multiple graph types:
+  Supports multiple graph types.
+
+  Search timeline:
   - requests: Request count over time (bar chart)
   - status_codes: Status codes distribution over time (stacked bar)
   - response_time: Response time metrics over time (line chart)
   - body_size: Request/response body sizes over time (line chart)
+
+  Metrics tab (feature 033, data-model §5):
+  - requests_per_sec: average and peak request rate
+  - response_time: latency avg/p95/max
+  - errors_refusals: upstream 5xx vs front-door refusals
+  - websocket_throughput: messages/sec and bytes/sec (dual axis)
+  - ssl_handshake: handshake avg/p95
+  - recording_depth: recording buffer depth min/avg/max
   """
 
   use Phoenix.Component
@@ -48,6 +58,11 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   attr :graph_types, :list, default: nil
   attr :class, :string, default: ""
   attr :empty_message, :string, default: "No data to display. Run a search to see the timeline."
+
+  attr :caption, :string,
+    default: nil,
+    doc: "One line describing what the selected graph plots. Rendered under the chart."
+
   attr :target, :any, default: nil
 
   def timeline_chart(assigns) do
@@ -170,6 +185,14 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
             </div>
           </div>
         </div>
+
+        <%!-- What the selected graph actually plots --%>
+        <p
+          :if={@caption}
+          class="px-4 pb-2 text-xs text-gray-500 dark:text-gray-400"
+        >
+          {@caption}
+        </p>
       </div>
 
       <%!-- Footer (only when expanded) --%>
@@ -190,10 +213,40 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               <.legend_button series="0" color="bg-emerald-500" label="Average" chart_id={@id} />
               <.legend_button series="1" color="bg-amber-500" label="P95" chart_id={@id} />
               <.legend_button series="2" color="bg-red-500" label="Max" chart_id={@id} />
-            <% "total_overhead" -> %>
+            <% "ssl_handshake" -> %>
               <.legend_button series="0" color="bg-emerald-500" label="Average" chart_id={@id} />
               <.legend_button series="1" color="bg-amber-500" label="P95" chart_id={@id} />
-              <.legend_button series="2" color="bg-red-500" label="Max" chart_id={@id} />
+            <% "errors_refusals" -> %>
+              <.legend_button series="0" color="bg-red-500" label="5xx Responses" chart_id={@id} />
+              <.legend_button
+                series="1"
+                color="bg-amber-500"
+                label="Front-door Refusals"
+                chart_id={@id}
+              />
+            <% "websocket_throughput" -> %>
+              <.legend_button series="0" color="bg-blue-500" label="Messages/sec" chart_id={@id} />
+              <.legend_button series="1" color="bg-violet-500" label="Bytes/sec" chart_id={@id} />
+            <% "recording_depth" -> %>
+              <.legend_button series="0" color="bg-blue-500" label="HTTP exchanges" chart_id={@id} />
+              <.legend_button
+                series="1"
+                color="bg-violet-500"
+                label="WebSocket messages"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="2"
+                color="bg-cyan-500"
+                label="WebSocket sessions"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="3"
+                color="bg-amber-500"
+                label="Test executions"
+                chart_id={@id}
+              />
             <% "body_size" -> %>
               <.legend_button series="0" color="bg-cyan-500" label="Avg Request" chart_id={@id} />
               <.legend_button series="1" color="bg-orange-500" label="Avg Response" chart_id={@id} />

@@ -34,7 +34,9 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.CompiledVersionPruner
   alias ReactiveProxy.Monitoring.CleanupStats
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.Telemetry.SystemMetricSnapshot
 
   @doc """
   Main entry point for Oban jobs.
@@ -93,6 +95,10 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     # Catch-all for cron jobs (empty args or no tenant_id)
     Logger.info("Starting scheduled cleanup for all tenants")
 
+    # Installation-global tables have no tenant to fan out to, so they are
+    # pruned once here rather than in the per-tenant job.
+    prune_system_metric_snapshots()
+
     # Queue individual cleanup jobs for each tenant
     tenants = Tenant |> Ash.read!(actor: ReactiveProxy.SystemActor.new())
 
@@ -103,6 +109,62 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     end)
 
     :ok
+  end
+
+  # `system_metric_snapshots` (feature 033) is installation-global and NOT
+  # partitioned, so PartitionCleanupWorker — which prunes by dropping whole
+  # per-tenant partitions — can't reach it. It has no per-tenant retention
+  # setting either: one node writes one row per minute regardless of which
+  # tenants are active, so it is pruned by the INSTALLATION default
+  # (`PERFORMANCE_METRICS_RETENTION_DEFAULT_WEEKS`).
+  #
+  # Rows are addressed by their UUIDv7 id, which is time-ordered — the same
+  # bound the `in_range` read action uses.
+  defp prune_system_metric_snapshots do
+    weeks = Defaults.performance_metrics_retention_default()
+    cutoff = DateTime.add(DateTime.utc_now(), -weeks * 7 * 24 * 3600, :second)
+    cutoff_id = UUIDv7.from_datetime(cutoff)
+
+    deleted = delete_system_snapshots_before(cutoff_id, 0)
+
+    if deleted > 0 do
+      Logger.info("Pruned #{deleted} system_metric_snapshots older than #{weeks} week(s)")
+    end
+
+    :ok
+  rescue
+    error ->
+      Logger.error("Failed to prune system metric snapshots: #{inspect(error)}")
+      :ok
+  end
+
+  defp delete_system_snapshots_before(cutoff_id, total) do
+    batch =
+      SystemMetricSnapshot
+      |> Ash.Query.filter(expr(id < ^cutoff_id))
+      |> Ash.Query.limit(1000)
+      |> Ash.read!(actor: ReactiveProxy.SystemActor.new())
+
+    if batch == [] do
+      total
+    else
+      case Ash.bulk_destroy(batch, :destroy, %{},
+             actor: ReactiveProxy.SystemActor.new(),
+             return_errors?: true
+           ) do
+        %{errors: []} ->
+          delete_system_snapshots_before(cutoff_id, total + length(batch))
+
+        %{errors: errors} ->
+          # Stop recursing: failing rows would match the filter again forever.
+          Logger.error(
+            "Failed to delete #{length(errors)} system metric snapshots: " <>
+              inspect(Enum.take(errors, 3))
+          )
+
+          total + length(batch) - length(errors)
+      end
+    end
   end
 
   # Private Functions

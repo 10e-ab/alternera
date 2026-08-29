@@ -1,13 +1,32 @@
 defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
   @moduledoc """
   Tests for MetricsTab LiveComponent in ProxyMonitor.
-  TDD: These tests should be written FIRST and should FAIL until implementation is complete.
+
+  Feature 033 (T025) extends this file to cover what the rebuild is actually
+  about, none of which was covered before:
+
+    * tiles rendered from a seeded aggregate, including the real
+      `latency_p50`/`latency_p99` the tab used to hardcode to 0;
+    * a source badge on every section, so a multi-instance installation can
+      tell snapshot-backed numbers from this node's live reads (FR-016a);
+    * per-section empty states that distinguish "no data yet" from a measured
+      zero, and never label a populated section as empty (FR-016);
+    * `pool_stats_update` handling, including the `:no_update` path that must
+      keep the last known aggregate instead of blanking it;
+    * `format_snapshots_as_buckets/2` for all six timeline series plus the
+      unknown-key behavior (it used to silently reshape anything unknown as
+      requests/sec).
   """
   use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Telemetry.PerformanceMetrics
+  alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
+  alias ReactiveProxy.Telemetry.SystemMetricSnapshot
+  alias ReactiveProxyWeb.ProxyMonitor.MetricsTab
 
   setup %{conn: conn} do
     # Create a test user with tenant using TestHelpers
@@ -23,6 +42,79 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
     {:ok, conn: conn, user: user, tenant: tenant}
   end
+
+  # ── seeding ───────────────────────────────────────────────────────────
+  #
+  # Range reads filter on the UUIDv7 `id`, whose timestamp is the WRITE
+  # instant, and their `to_time` argument is `:utc_datetime` — so a row
+  # written in the current second sits above an upper bound truncated to that
+  # second. Seeded rows therefore get an id pinned to their `snapshot_at`,
+  # which is also how a real snapshot looks by the time anyone reads it.
+
+  @seed_offset_seconds 120
+
+  # A snapshot whose every percentile is distinguishable from avg and max, so
+  # a hardcoded 0 (or a p95 copied into p50) cannot pass.
+  defp seed_tenant_snapshot(tenant_id, attrs) do
+    {at, attrs} = seed_time(attrs)
+
+    PerformanceMetricSnapshot
+    |> Ash.Changeset.for_create(:create, attrs, tenant: tenant_id)
+    |> Ash.Changeset.force_change_attribute(:id, UUIDv7.from_datetime(at))
+    |> Ash.create!(authorize?: false)
+  end
+
+  defp seed_system_snapshot(attrs) do
+    {at, attrs} = seed_time(Map.put_new(attrs, :node, "node-a@127.0.0.1"))
+
+    SystemMetricSnapshot
+    |> Ash.Changeset.for_create(:create, attrs)
+    |> Ash.Changeset.force_change_attribute(:id, UUIDv7.from_datetime(at))
+    |> Ash.create!(authorize?: false)
+  end
+
+  defp seed_time(attrs) do
+    at =
+      Map.get(attrs, :snapshot_at) ||
+        DateTime.add(DateTime.utc_now(), -@seed_offset_seconds, :second)
+
+    {at, attrs |> Map.put(:snapshot_at, at) |> Map.put_new(:interval_seconds, 60)}
+  end
+
+  defp populated_snapshot_attrs(overrides \\ %{})
+
+  defp populated_snapshot_attrs(overrides) do
+    %{
+      total_requests: 987,
+      http1_requests: 900,
+      http2_requests: 87,
+      max_requests_per_second: 33,
+      responses_2xx: 900,
+      responses_3xx: 40,
+      responses_4xx: 45,
+      responses_5xx: 2,
+      latency_avg: 350_000.0,
+      latency_p50: 120_000.0,
+      latency_p95: 900_000.0,
+      latency_p99: 1_500_000.0,
+      latency_max: 2_000_000.0,
+      latency_samples: 987,
+      checkout_avg: 4_000.0,
+      checkout_p50: 3_000.0,
+      checkout_p95: 7_000.0,
+      checkout_max: 9_000.0,
+      checkout_samples: 500
+    }
+    |> Map.merge(overrides)
+  end
+
+  defp mount_metrics_tab(conn) do
+    PerformanceMetrics.enable()
+    {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=metrics")
+    view
+  end
+
+  # ── existing coverage ─────────────────────────────────────────────────
 
   describe "metrics tab rendering" do
     test "renders metrics tab button in monitor", %{conn: conn} do
@@ -51,11 +143,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
   describe "metrics data display" do
     test "renders the HTTP/2 Connection Acquire tile beside HTTP/1.1 Pool Checkout", %{
-      conn: conn
+      conn: conn,
+      tenant: tenant
     } do
-      {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=metrics")
+      seed_tenant_snapshot(tenant.id, populated_snapshot_attrs())
 
-      html = render(view)
+      html = render(mount_metrics_tab(conn))
+
       assert html =~ "HTTP/1.1 Pool Checkout"
       assert html =~ "HTTP/2 Connection Acquire"
     end
@@ -141,6 +235,473 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
       assert is_map(metrics)
       assert Map.has_key?(metrics, :database) or Map.has_key?(metrics, :outbound)
+    end
+  end
+
+  # ── T025: tiles from a seeded aggregate ───────────────────────────────
+
+  describe "tiles rendered from a seeded aggregate" do
+    test "renders the measured p50 and p99, not the old hardcoded zeros", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      seed_tenant_snapshot(tenant.id, populated_snapshot_attrs())
+
+      html = render(mount_metrics_tab(conn))
+
+      # Avg / P50 / P95 / P99 / Max are five DIFFERENT measured values.
+      assert html =~ "350.0ms"
+      assert html =~ "120.0ms"
+      assert html =~ "900.0ms"
+      assert html =~ "1.5s"
+      assert html =~ "2.0s"
+    end
+
+    test "renders traffic counters and the outcome split", %{conn: conn, tenant: tenant} do
+      seed_tenant_snapshot(tenant.id, populated_snapshot_attrs())
+
+      html = render(mount_metrics_tab(conn))
+
+      assert html =~ "Traffic"
+      assert html =~ "987"
+      assert html =~ "900"
+      assert html =~ "Peak Requests/sec"
+    end
+
+    test "renders '–' for a percentile the metric genuinely lacks", %{conn: conn, tenant: tenant} do
+      seed_tenant_snapshot(tenant.id, populated_snapshot_attrs())
+
+      html = render(mount_metrics_tab(conn))
+
+      # The pool-checkout and handshake groups have no P99 sample; the tab
+      # must say so rather than print a fabricated 0.
+      assert html =~ "–"
+    end
+
+    test "renders installation-global front-door and recording numbers", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      seed_tenant_snapshot(tenant.id, populated_snapshot_attrs())
+
+      seed_system_snapshot(%{
+        secure_handshakes: 17,
+        secure_refusals: 3,
+        reverse_accepts: 5,
+        exchange_depth_min: 0,
+        exchange_depth_avg: 2.0,
+        exchange_depth_max: 11,
+        recording_errors: 0
+      })
+
+      html = render(mount_metrics_tab(conn))
+
+      assert html =~ "Front Doors"
+      assert html =~ "Recording Pipeline"
+      assert html =~ "17"
+      assert html =~ "11"
+      assert html =~ "node-a@127.0.0.1"
+    end
+
+    test "the mixed front-door cards tag every row with the population it describes", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      # The Reverse Proxy and Admission cards draw from BOTH snapshot tables.
+      # Scope used to live only in hand-written label prefixes and the
+      # section's prose, and drifted behind the data twice; `stat_row`'s
+      # required `scope` attr plus these chips are what stop it happening
+      # again. Uniform cards deliberately carry no chips.
+      seed_tenant_snapshot(
+        tenant.id,
+        populated_snapshot_attrs(%{
+          reverse_handshakes: 4,
+          reverse_handshake_avg: 5_000.0,
+          front_door_refusals: 2,
+          tenant_quota_rejections: 1
+        })
+      )
+
+      seed_system_snapshot(%{reverse_accepts: 9, reverse_handshake_refusals: 1})
+
+      html = render(mount_metrics_tab(conn))
+
+      # Four rows per mixed card, eight chips, split by which table fed them.
+      # Counting the data attribute, not the prose: the chip's wording is
+      # copy, its scope is structure.
+      assert count_matches(html, ~s(data-scope="tenant")) == 3
+      assert count_matches(html, ~s(data-scope="installation")) == 5
+
+      # The chips replaced the prefixes — a label must not restate the scope.
+      refute html =~ "This tenant's"
+    end
+
+    test "uniform cards carry no scope chips", %{conn: conn, tenant: tenant} do
+      seed_tenant_snapshot(tenant.id, populated_snapshot_attrs())
+      seed_system_snapshot(%{secure_handshakes: 3})
+
+      html = render(mount_metrics_tab(conn))
+
+      # Every chip in the tab belongs to one of the two mixed front-door
+      # cards. Chipping rows in a card that is entirely one scope is noise
+      # the section heading already covers.
+      assert count_matches(html, "data-scope=") == 8
+    end
+  end
+
+  defp count_matches(html, needle) do
+    html |> String.split(needle) |> length() |> Kernel.-(1)
+  end
+
+  # ── T025: source badges (FR-016a) ─────────────────────────────────────
+
+  describe "source badges" do
+    test "every aggregated section says it is snapshot-backed", %{conn: conn, tenant: tenant} do
+      seed_tenant_snapshot(tenant.id, populated_snapshot_attrs())
+      seed_system_snapshot(%{secure_handshakes: 1})
+
+      view = mount_metrics_tab(conn)
+
+      for section <- ~w(traffic speed front-doors outbound websocket recording) do
+        assert has_element?(view, "#metrics-section-#{section} [data-source='aggregated']"),
+               "expected an 'aggregated' source badge in the #{section} section"
+      end
+    end
+
+    test "node-local sections are badged as this instance only", %{conn: conn} do
+      view = mount_metrics_tab(conn)
+
+      assert has_element?(view, "[data-source='live']")
+
+      html = render(view)
+      assert html =~ "this instance, live"
+      assert html =~ "aggregated"
+    end
+  end
+
+  # ── T025: per-section empty states (FR-016) ───────────────────────────
+
+  describe "per-section empty states" do
+    test "with no snapshots at all a section says 'No data yet' and shows no tiles", %{
+      conn: conn
+    } do
+      html = render(mount_metrics_tab(conn))
+
+      assert html =~ "No data yet"
+      refute html =~ "Total Requests"
+      refute html =~ "Peak Requests/sec"
+    end
+
+    test "a measured zero renders tiles, not the no-data state", %{conn: conn, tenant: tenant} do
+      # A minute WAS recorded; every counter in it is genuinely zero.
+      seed_tenant_snapshot(tenant.id, %{total_requests: 0, latency_samples: 0})
+
+      html = render(mount_metrics_tab(conn))
+
+      assert html =~ "no activity in this window"
+      assert html =~ "Total Requests"
+    end
+
+    test "a populated section is never labelled empty", %{conn: conn, tenant: tenant} do
+      seed_tenant_snapshot(tenant.id, populated_snapshot_attrs())
+
+      view = mount_metrics_tab(conn)
+
+      # The defect this replaces: "No data yet" beside measured values in the
+      # very same section.
+      traffic = element(view, "#metrics-section-traffic") |> render()
+      assert traffic =~ "987"
+      refute traffic =~ "No data yet"
+      refute traffic =~ "no activity in this window"
+    end
+  end
+
+  # ── T025: pool_stats_update broadcast handling ────────────────────────
+
+  describe "pool_stats_update" do
+    defp broadcast_payload(tenant_id, perf_metrics) do
+      %{
+        tenant_id: tenant_id,
+        timestamp: DateTime.utc_now(),
+        pools: [
+          %{
+            host: "pool-host.example",
+            port: 443,
+            http1_count: 2,
+            http1_registered: 3,
+            http2_count: 1,
+            http2_registered: 1,
+            total_pools: 3
+          }
+        ],
+        summary: %{total_http1_pools: 2, total_http2_pools: 1, total_hosts: 1},
+        pool_config: Defaults.pool_defaults(),
+        perf_metrics: perf_metrics,
+        stream_budget: %{
+          active_streams: 7,
+          budget: 100,
+          initial: 100,
+          tenant_count: 1,
+          reclaimed: 0
+        },
+        memory_pressure: %{
+          window_bytes: 65_535,
+          available_bytes: 1_048_576,
+          total_bytes: 2_097_152
+        },
+        system: %{
+          node: "live-node@127.0.0.1",
+          secure_handshakes: 4,
+          secure_refusals: 0,
+          reverse_accepts: 1,
+          reverse_handshakes: 1,
+          reverse_handshake_refusals: 0,
+          reverse_unattributed_refusals: 0,
+          admission_rejected: 0,
+          accept_worker_rejected: 0,
+          plaintext_refusals: 0,
+          client_cert_refusals: 0,
+          recording_errors: 0,
+          depth: %{
+            exchange: %{min: 0, avg: 1.5, max: 6},
+            ws_message: %{min: 0, avg: 0.0, max: 0},
+            ws_session: %{min: 0, avg: 0.0, max: 0},
+            test_execution: %{min: 0, avg: 0.0, max: 0}
+          }
+        }
+      }
+    end
+
+    defp send_pool_stats_update(view, payload) do
+      Phoenix.LiveView.send_update(view.pid, MetricsTab,
+        id: "metrics-tab",
+        pool_stats_update: payload
+      )
+
+      render(view)
+    end
+
+    test "updates the live pool table and this node's live slice", %{conn: conn, tenant: tenant} do
+      seed_tenant_snapshot(tenant.id, populated_snapshot_attrs())
+      seed_system_snapshot(%{secure_handshakes: 1})
+
+      view = mount_metrics_tab(conn)
+      html = send_pool_stats_update(view, broadcast_payload(tenant.id, :no_update))
+
+      assert html =~ "pool-host.example"
+      assert html =~ "live-node@127.0.0.1"
+    end
+
+    test ":no_update keeps the last known aggregate instead of blanking it", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      seed_tenant_snapshot(tenant.id, populated_snapshot_attrs())
+
+      view = mount_metrics_tab(conn)
+      assert render(view) =~ "987"
+
+      html = send_pool_stats_update(view, broadcast_payload(tenant.id, :no_update))
+
+      assert html =~ "987"
+      assert html =~ "350.0ms"
+    end
+
+    test "a data-carrying broadcast does not collapse the range aggregate", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      seed_tenant_snapshot(tenant.id, populated_snapshot_attrs())
+
+      view = mount_metrics_tab(conn)
+
+      # The live window covers the CURRENT MINUTE only; it must never replace
+      # the tiles for the selected range.
+      current_window =
+        Map.merge(PerformanceMetrics.empty_aggregated_metrics(), %{
+          total_requests: 3,
+          snapshot_count: 1,
+          interval_seconds: 60
+        })
+
+      html = send_pool_stats_update(view, broadcast_payload(tenant.id, current_window))
+
+      assert html =~ "987"
+    end
+  end
+
+  # ── T025: timeline bucket formatting ──────────────────────────────────
+
+  describe "format_snapshots_as_buckets/2" do
+    test "requests_per_sec derives the average rate and carries the peak", %{tenant: tenant} do
+      snapshot =
+        seed_tenant_snapshot(tenant.id, %{
+          total_requests: 120,
+          max_requests_per_second: 9,
+          interval_seconds: 60
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("requests_per_sec", [snapshot])
+      assert bucket.avg == 2.0
+      assert bucket.peak == 9
+      assert bucket.t == DateTime.to_iso8601(snapshot.snapshot_at)
+    end
+
+    test "response_time carries avg, p95 and max in microseconds", %{tenant: tenant} do
+      snapshot =
+        seed_tenant_snapshot(tenant.id, %{
+          latency_avg: 350_000.0,
+          latency_p95: 900_000.0,
+          latency_max: 2_000_000.0
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("response_time", [snapshot])
+      assert bucket.avg == 350_000.0
+      assert bucket.p95 == 900_000.0
+      assert bucket.max == 2_000_000.0
+    end
+
+    test "errors_refusals splits upstream 5xx from front-door refusals", %{tenant: tenant} do
+      snapshot =
+        seed_tenant_snapshot(tenant.id, %{responses_5xx: 7, front_door_refusals: 4})
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("errors_refusals", [snapshot])
+      assert bucket.errors_5xx == 7
+      assert bucket.refusals == 4
+    end
+
+    test "websocket_throughput rates both directions together", %{tenant: tenant} do
+      snapshot =
+        seed_tenant_snapshot(tenant.id, %{
+          interval_seconds: 60,
+          ws_messages_c2u: 60,
+          ws_messages_u2c: 120,
+          ws_bytes_c2u: 6_000,
+          ws_bytes_u2c: 6_000
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("websocket_throughput", [snapshot])
+      assert bucket.messages_per_sec == 3.0
+      assert bucket.bytes_per_sec == 200.0
+    end
+
+    test "ssl_handshake carries avg and p95", %{tenant: tenant} do
+      snapshot =
+        seed_tenant_snapshot(tenant.id, %{
+          ssl_handshake_avg: 12_000.0,
+          ssl_handshake_p95: 30_000.0
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("ssl_handshake", [snapshot])
+      assert bucket.avg == 12_000.0
+      assert bucket.p95 == 30_000.0
+    end
+
+    test "recording_depth reads the system table as one series per buffer" do
+      snapshot =
+        seed_system_snapshot(%{
+          exchange_depth_min: 1,
+          exchange_depth_avg: 4.0,
+          exchange_depth_max: 11,
+          ws_message_depth_min: 0,
+          ws_message_depth_avg: 0.0,
+          ws_message_depth_max: 2,
+          ws_session_depth_min: 3,
+          ws_session_depth_avg: 4.0,
+          ws_session_depth_max: 5,
+          test_execution_depth_min: 2,
+          test_execution_depth_avg: 8.0,
+          test_execution_depth_max: 9
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("recording_depth", [snapshot])
+      # One value per buffer: that buffer's deepest second in the minute. The
+      # quiet buffers must NOT dilute the busy one — that was the old fold.
+      assert bucket.exchange == 11
+      assert bucket.ws_message == 2
+      assert bucket.ws_session == 5
+      assert bucket.test_execution == 9
+      refute Map.has_key?(bucket, :min)
+      refute Map.has_key?(bucket, :avg)
+      refute Map.has_key?(bucket, :max)
+      assert bucket.t == DateTime.to_iso8601(snapshot.snapshot_at)
+    end
+
+    test "recording_depth peaks survive a buffer being idle" do
+      # The old fold took min-across-buffers and mean-of-averages, so one idle
+      # buffer pinned the floor to zero and three quiet ones hid a saturated
+      # queue. Per-buffer series must report the busy one at full height.
+      snapshot =
+        seed_system_snapshot(%{
+          exchange_depth_min: 0,
+          exchange_depth_avg: 0.0,
+          exchange_depth_max: 0,
+          ws_message_depth_min: 0,
+          ws_message_depth_avg: 0.0,
+          ws_message_depth_max: 4800,
+          ws_session_depth_min: 0,
+          ws_session_depth_avg: 0.0,
+          ws_session_depth_max: 0,
+          test_execution_depth_min: 0,
+          test_execution_depth_avg: 0.0,
+          test_execution_depth_max: 0
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("recording_depth", [snapshot])
+      assert bucket.ws_message == 4800
+      assert bucket.exchange == 0
+    end
+
+    test "peak_depth_by_buffer/1 reduces the live depth map to one value per buffer" do
+      live_depth = %{
+        exchange: %{min: 1, avg: 4.0, max: 11},
+        ws_message: %{min: 0, avg: 0.0, max: 2}
+      }
+
+      assert MetricsTab.peak_depth_by_buffer(live_depth) == %{
+               exchange: 11,
+               ws_message: 2,
+               ws_session: 0,
+               test_execution: 0
+             }
+    end
+
+    test "an empty snapshot list yields no buckets" do
+      for graph <- ~w(requests_per_sec response_time errors_refusals websocket_throughput
+                      ssl_handshake recording_depth) do
+        assert MetricsTab.format_snapshots_as_buckets(graph, []) == []
+      end
+    end
+
+    test "an unknown graph key raises instead of silently reshaping as req/sec" do
+      # The old default clause returned requests/sec buckets for ANY key, so a
+      # typo produced a plausible-looking wrong chart.
+      assert_raise ArgumentError, ~r/unknown timeline graph type/, fn ->
+        MetricsTab.format_snapshots_as_buckets("does_not_exist", [])
+      end
+    end
+  end
+
+  describe "timeline series selector" do
+    test "offers all six series", %{conn: conn} do
+      view = mount_metrics_tab(conn)
+
+      for {key, _label, _icon} <- MetricsTab.timeline_graphs() do
+        assert has_element?(view, "button[phx-value-graph='#{key}']"),
+               "expected the timeline selector to offer #{key}"
+      end
+
+      assert length(MetricsTab.timeline_graphs()) == 6
+    end
+
+    test "switching series keeps the tab rendering", %{conn: conn} do
+      view = mount_metrics_tab(conn)
+
+      view
+      |> element("button[phx-value-graph='recording_depth']")
+      |> render_click()
+
+      assert has_element?(view, "#metrics-tab")
     end
   end
 end

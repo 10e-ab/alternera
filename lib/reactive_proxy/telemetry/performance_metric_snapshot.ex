@@ -1,6 +1,7 @@
 defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
   @moduledoc """
-  Stores aggregated performance metric snapshots for historical analysis.
+  Stores aggregated per-tenant performance metric snapshots for historical
+  analysis.
 
   Metrics are flushed from the in-memory PerformanceMetrics GenServer:
   - Periodically (every minute)
@@ -10,6 +11,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
   Each snapshot contains aggregated statistics for a time interval,
   enabling time-range queries in the Metrics tab while keeping
   real-time data available from the in-memory buffer.
+
+  This table holds only **tenant-attributable** metrics — traffic,
+  outcomes, latency, pool/H2/WebSocket activity, and stage overhead that
+  can be tied to the tenant whose request produced it. Installation-global
+  signals that have no tenant (secure-ingress handshakes, connection
+  admission, DB queue time, recording-buffer depth) live in
+  `ReactiveProxy.Telemetry.SystemMetricSnapshot` instead — the previous
+  design copied them verbatim into every tenant's row, which over-reported
+  them by the tenant count in any cross-tenant aggregate.
   """
 
   use Ash.Resource,
@@ -39,101 +49,76 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
       primary? true
 
       accept [
-        :tenant_id,
         :snapshot_at,
         :interval_seconds,
-        # Request counts
+        # Traffic
         :total_requests,
         :http1_requests,
         :http2_requests,
-        # Total request latency (microseconds)
+        :max_requests_per_second,
+        # Outcomes
+        :responses_2xx,
+        :responses_3xx,
+        :responses_4xx,
+        :responses_5xx,
+        # Request latency (microseconds)
         :latency_avg,
         :latency_p50,
         :latency_p95,
         :latency_p99,
         :latency_max,
         :latency_samples,
-        # HTTP/1.1 checkout latency
-        :checkout_latency_avg,
-        :checkout_latency_p95,
-        :checkout_latency_max,
-        :checkout_latency_samples,
-        # HTTP/2 holder acquire latency
-        :h2_acquire_latency_avg,
-        :h2_acquire_latency_p95,
-        :h2_acquire_latency_max,
-        :h2_acquire_latency_samples,
-        # SSL handshake
+        # HTTP/1.1 pool checkout
+        :checkout_avg,
+        :checkout_p50,
+        :checkout_p95,
+        :checkout_max,
+        :checkout_samples,
+        :checkout_full_count,
+        :pool_drain_failures,
+        # HTTP/2 holder acquire latency (microseconds)
+        :h2_acquire_avg,
+        :h2_acquire_p95,
+        :h2_acquire_max,
+        :h2_acquire_samples,
+        # SSL handshake (MITM leg)
         :ssl_handshake_avg,
         :ssl_handshake_p95,
         :ssl_handshake_max,
         :ssl_handshake_samples,
-        # Connection health
-        :idle_timeouts,
-        :connections_closed,
-        # HTTP/2 specific
-        :http2_connections_created,
-        :http2_connections_exhausted,
-        :http2_stream_contention,
-        :http2_queue_waits,
-        :http2_queue_timeouts,
-        :http2_fallbacks,
-        :http2_streams_refused,
-        :stream_budget_exhausted,
-        :stream_budget_decreases,
-        :stream_budget_increases,
-        :http2_rst_stream_flow_timeout,
-        :http2_goaway,
-        # DB queue time
-        :db_queue_time_avg,
-        :db_queue_time_p95,
-        :db_queue_time_max,
-        :db_queue_time_samples,
-        # Proxy overhead metrics
+        # Stage overhead (microseconds)
         :overhead_auth_avg,
         :overhead_auth_p95,
         :overhead_routing_avg,
         :overhead_routing_p95,
-        :overhead_request_prep_avg,
-        :overhead_request_prep_p95,
-        :overhead_connect_setup_avg,
-        :overhead_connect_setup_p95,
-        :overhead_broadcast_avg,
-        :overhead_broadcast_p95,
-        :overhead_resp_proc_avg,
-        :overhead_resp_proc_p95,
-        :overhead_response_send_avg,
-        :overhead_response_send_p95,
         :overhead_test_matching_avg,
         :overhead_test_matching_p95,
-        # Total overhead (calculated)
-        :total_overhead_avg,
-        :total_overhead_p95,
-        :total_overhead_max,
-        # Per-protocol overhead
-        :h1_overhead_avg,
-        :h1_overhead_p95,
-        :h1_overhead_max,
-        :h2_overhead_avg,
-        :h2_overhead_p95,
-        :h2_overhead_max,
-        :h1_response_time_avg,
-        :h1_response_time_p95,
-        :h2_response_time_avg,
-        :h2_response_time_p95,
-        # HTTP/2 hot path metrics
-        :h2_hpax_decode_avg,
-        :h2_hpax_decode_p95,
-        :h2_upstream_call_avg,
-        :h2_upstream_call_p95,
-        :h2_hpax_encode_avg,
-        :h2_hpax_encode_p95,
-        :h2_task_schedule_avg,
-        :h2_task_schedule_p95,
-        :h2_writer_completion_avg,
-        :h2_writer_completion_p95,
-        # Peak RPS
-        :max_requests_per_second
+        # HTTP/2 outbound
+        :h2_connections_opened,
+        :h2_connections_closed,
+        :h2_connection_failures,
+        :h2_streams_opened,
+        :h2_streams_refused,
+        :h2_bridge_allowed,
+        :h2_bridge_refused,
+        :h2_send_queue_overflows,
+        # WebSocket
+        :ws_sessions_opened,
+        :ws_sessions_closed,
+        :ws_upgrade_failures,
+        :ws_upgrade_avg,
+        :ws_upgrade_p95,
+        :ws_upgrade_samples,
+        :ws_messages_c2u,
+        :ws_messages_u2c,
+        :ws_bytes_c2u,
+        :ws_bytes_u2c,
+        # Front door
+        :front_door_refusals,
+        :reverse_handshakes,
+        :reverse_handshake_avg,
+        :reverse_handshake_p95,
+        :tenant_quota_rejections
       ]
     end
 
@@ -144,11 +129,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
         allow_nil? false
       end
 
-      argument :from_time, :utc_datetime do
+      argument :from_time, :utc_datetime_usec do
         allow_nil? false
       end
 
-      argument :to_time, :utc_datetime do
+      # `:utc_datetime_usec`, NOT `:utc_datetime`: `UUIDv7.upper_bound/1` builds
+      # the ceiling for a single MILLISECOND, so a second-truncated bound
+      # excludes every row written in the remaining 999ms of that second — the
+      # newest snapshot goes invisible for up to a second after it is written.
+      argument :to_time, :utc_datetime_usec do
         allow_nil? true
       end
 
@@ -220,115 +209,163 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
       allow_nil? false
       default 60
       public? true
+      constraints min: 1
       description "Duration of the aggregation interval in seconds"
     end
 
-    # Request counts
-    attribute :total_requests, :integer, default: 0, public?: true
-    attribute :http1_requests, :integer, default: 0, public?: true
-    attribute :http2_requests, :integer, default: 0, public?: true
+    # Traffic
+    attribute :total_requests, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :http1_requests, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :http2_requests, :integer, default: 0, public?: true, constraints: [min: 0]
 
-    # Total request latency (microseconds)
-    attribute :latency_avg, :float, default: 0.0, public?: true
-    attribute :latency_p50, :float, default: 0.0, public?: true
-    attribute :latency_p95, :float, default: 0.0, public?: true
-    attribute :latency_p99, :float, default: 0.0, public?: true
-    attribute :latency_max, :float, default: 0.0, public?: true
-    attribute :latency_samples, :integer, default: 0, public?: true
+    attribute :max_requests_per_second, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
 
-    # HTTP/1.1 checkout latency
-    attribute :checkout_latency_avg, :float, default: 0.0, public?: true
-    attribute :checkout_latency_p95, :float, default: 0.0, public?: true
-    attribute :checkout_latency_max, :float, default: 0.0, public?: true
-    attribute :checkout_latency_samples, :integer, default: 0, public?: true
+    # Outcomes
+    attribute :responses_2xx, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :responses_3xx, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :responses_4xx, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :responses_5xx, :integer, default: 0, public?: true, constraints: [min: 0]
 
-    # HTTP/2 holder acquire latency (microseconds) — the H2 counterpart of the
-    # H1 pool checkout above: `H2ConnectionHolder.acquire/5`, registry fast
-    # path or coordinator wait + dial.
-    attribute :h2_acquire_latency_avg, :float, default: 0.0, public?: true
-    attribute :h2_acquire_latency_p95, :float, default: 0.0, public?: true
-    attribute :h2_acquire_latency_max, :float, default: 0.0, public?: true
-    attribute :h2_acquire_latency_samples, :integer, default: 0, public?: true
+    # Request latency (microseconds)
+    attribute :latency_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :latency_p50, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :latency_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :latency_p99, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :latency_max, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :latency_samples, :integer, default: 0, public?: true, constraints: [min: 0]
 
-    # SSL handshake
-    attribute :ssl_handshake_avg, :float, default: 0.0, public?: true
-    attribute :ssl_handshake_p95, :float, default: 0.0, public?: true
-    attribute :ssl_handshake_max, :float, default: 0.0, public?: true
-    attribute :ssl_handshake_samples, :integer, default: 0, public?: true
+    # HTTP/1.1 pool checkout (microseconds)
+    attribute :checkout_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :checkout_p50, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :checkout_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :checkout_max, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :checkout_samples, :integer, default: 0, public?: true, constraints: [min: 0]
 
-    # Connection health counters
-    attribute :idle_timeouts, :integer, default: 0, public?: true
-    attribute :connections_closed, :integer, default: 0, public?: true
+    attribute :checkout_full_count, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
 
-    # HTTP/2 specific counters
-    attribute :http2_connections_created, :integer, default: 0, public?: true
-    attribute :http2_connections_exhausted, :integer, default: 0, public?: true
-    attribute :http2_stream_contention, :integer, default: 0, public?: true
-    attribute :http2_queue_waits, :integer, default: 0, public?: true
-    attribute :http2_queue_timeouts, :integer, default: 0, public?: true
-    attribute :http2_fallbacks, :integer, default: 0, public?: true
-    attribute :http2_streams_refused, :integer, default: 0, public?: true
-    attribute :stream_budget_exhausted, :integer, default: 0, public?: true
-    attribute :stream_budget_decreases, :integer, default: 0, public?: true
-    attribute :stream_budget_increases, :integer, default: 0, public?: true
-    attribute :http2_rst_stream_flow_timeout, :integer, default: 0, public?: true
-    attribute :http2_goaway, :integer, default: 0, public?: true
+    attribute :pool_drain_failures, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
 
-    # DB queue time
-    attribute :db_queue_time_avg, :float, default: 0.0, public?: true
-    attribute :db_queue_time_p95, :float, default: 0.0, public?: true
-    attribute :db_queue_time_max, :float, default: 0.0, public?: true
-    attribute :db_queue_time_samples, :integer, default: 0, public?: true
+    # HTTP/2 holder acquire latency (microseconds) — the H2 counterpart of
+    # the H1 pool checkout above: `H2ConnectionHolder.acquire/5`, registry
+    # fast path or coordinator wait + dial.
+    attribute :h2_acquire_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :h2_acquire_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :h2_acquire_max, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :h2_acquire_samples, :integer, default: 0, public?: true, constraints: [min: 0]
 
-    # Proxy overhead metrics (all in microseconds)
-    attribute :overhead_auth_avg, :float, default: 0.0, public?: true
-    attribute :overhead_auth_p95, :float, default: 0.0, public?: true
-    attribute :overhead_routing_avg, :float, default: 0.0, public?: true
-    attribute :overhead_routing_p95, :float, default: 0.0, public?: true
-    attribute :overhead_request_prep_avg, :float, default: 0.0, public?: true
-    attribute :overhead_request_prep_p95, :float, default: 0.0, public?: true
-    attribute :overhead_connect_setup_avg, :float, default: 0.0, public?: true
-    attribute :overhead_connect_setup_p95, :float, default: 0.0, public?: true
-    attribute :overhead_broadcast_avg, :float, default: 0.0, public?: true
-    attribute :overhead_broadcast_p95, :float, default: 0.0, public?: true
-    attribute :overhead_resp_proc_avg, :float, default: 0.0, public?: true
-    attribute :overhead_resp_proc_p95, :float, default: 0.0, public?: true
-    attribute :overhead_response_send_avg, :float, default: 0.0, public?: true
-    attribute :overhead_response_send_p95, :float, default: 0.0, public?: true
-    attribute :overhead_test_matching_avg, :float, default: 0.0, public?: true
-    attribute :overhead_test_matching_p95, :float, default: 0.0, public?: true
+    # SSL handshake (MITM leg)
+    attribute :ssl_handshake_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :ssl_handshake_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :ssl_handshake_max, :float, default: 0.0, public?: true, constraints: [min: 0]
 
-    # HTTP/2 hot path metrics (microseconds)
-    attribute :h2_hpax_decode_avg, :float, default: 0.0, public?: true
-    attribute :h2_hpax_decode_p95, :float, default: 0.0, public?: true
-    attribute :h2_upstream_call_avg, :float, default: 0.0, public?: true
-    attribute :h2_upstream_call_p95, :float, default: 0.0, public?: true
-    attribute :h2_hpax_encode_avg, :float, default: 0.0, public?: true
-    attribute :h2_hpax_encode_p95, :float, default: 0.0, public?: true
-    attribute :h2_task_schedule_avg, :float, default: 0.0, public?: true
-    attribute :h2_task_schedule_p95, :float, default: 0.0, public?: true
-    attribute :h2_writer_completion_avg, :float, default: 0.0, public?: true
-    attribute :h2_writer_completion_p95, :float, default: 0.0, public?: true
+    attribute :ssl_handshake_samples, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
 
-    # Total proxy overhead (calculated: total - outbound)
-    attribute :total_overhead_avg, :float, default: 0.0, public?: true
-    attribute :total_overhead_p95, :float, default: 0.0, public?: true
-    attribute :total_overhead_max, :float, default: 0.0, public?: true
+    # Stage overhead (microseconds)
+    attribute :overhead_auth_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :overhead_auth_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :overhead_routing_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :overhead_routing_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
 
-    # Per-protocol overhead (microseconds)
-    attribute :h1_overhead_avg, :float, default: 0.0, public?: true
-    attribute :h1_overhead_p95, :float, default: 0.0, public?: true
-    attribute :h1_overhead_max, :float, default: 0.0, public?: true
-    attribute :h2_overhead_avg, :float, default: 0.0, public?: true
-    attribute :h2_overhead_p95, :float, default: 0.0, public?: true
-    attribute :h2_overhead_max, :float, default: 0.0, public?: true
-    attribute :h1_response_time_avg, :float, default: 0.0, public?: true
-    attribute :h1_response_time_p95, :float, default: 0.0, public?: true
-    attribute :h2_response_time_avg, :float, default: 0.0, public?: true
-    attribute :h2_response_time_p95, :float, default: 0.0, public?: true
+    attribute :overhead_test_matching_avg, :float,
+      default: 0.0,
+      public?: true,
+      constraints: [min: 0]
 
-    # Peak RPS (max requests in any single second during the interval)
-    attribute :max_requests_per_second, :integer, default: 0, public?: true
+    attribute :overhead_test_matching_p95, :float,
+      default: 0.0,
+      public?: true,
+      constraints: [min: 0]
+
+    # HTTP/2 outbound
+    attribute :h2_connections_opened, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :h2_connections_closed, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :h2_connection_failures, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :h2_streams_opened, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :h2_streams_refused, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :h2_bridge_allowed, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :h2_bridge_refused, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    attribute :h2_send_queue_overflows, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    # WebSocket
+    attribute :ws_sessions_opened, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :ws_sessions_closed, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    attribute :ws_upgrade_failures, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :ws_upgrade_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :ws_upgrade_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :ws_upgrade_samples, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :ws_messages_c2u, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :ws_messages_u2c, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    # Byte totals can exceed the 32-bit range within a single minute under
+    # sustained WebSocket load; the migration declares these columns
+    # `:bigint`.
+    attribute :ws_bytes_c2u, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :ws_bytes_u2c, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    # Front door — reverse-site refusals whose tenant was resolved (a
+    # refusal before site resolution has no tenant and is counted in
+    # `SystemMetricSnapshot.reverse_unattributed_refusals` instead).
+    attribute :front_door_refusals, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    # Reverse-proxy TLS handshakes served for THIS tenant's sites. A completed
+    # handshake matched SNI to a site and presented that site's certificate,
+    # so the cost is the tenant's. Accepts and handshake refusals happen
+    # before a site resolves and stay on `SystemMetricSnapshot`.
+    attribute :reverse_handshakes, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    attribute :reverse_handshake_avg, :float,
+      default: 0.0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :reverse_handshake_p95, :float,
+      default: 0.0,
+      public?: true,
+      constraints: [min: 0]
+
+    # Connections refused because this tenant was already at its
+    # `max_concurrent_connections` quota. The other two admission counters are
+    # installation caps and stay on `SystemMetricSnapshot`.
+    attribute :tenant_quota_rejections, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
 
     timestamps()
   end

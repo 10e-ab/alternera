@@ -130,8 +130,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsPersistenceTest do
 
     # The failed acquire (a full connect-timeout wait) must not pollute the
     # latency figures, exactly like the H1 pool-checkout tile.
-    assert aggregated.h2_acquire_latency_samples == 1
-    assert aggregated.h2_acquire_latency_max == 4_000
-    assert aggregated.h2_acquire_latency_avg == 4_000
+    # Feature 033 renamed these to match the `checkout_*` convention on the
+    # v2 snapshot (`h2_acquire_latency_*` -> `h2_acquire_*`).
+    assert aggregated.h2_acquire_samples == 1
+    assert aggregated.h2_acquire_max == 4_000
+    assert aggregated.h2_acquire_avg == 4_000
   end
 end

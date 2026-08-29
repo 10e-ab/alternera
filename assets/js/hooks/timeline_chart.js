@@ -15,6 +15,12 @@ const TimelineChart = {
   config: null,
   rawData: {},   // accumulated raw {x, y} points keyed by series index
   graphType: "requests",
+  provisionalTimestamps: null,  // bucket starts that are not yet flushed to the DB
+
+  // A run of missing buckets longer than this is a hole in the data (a proxy
+  // restart, a stopped node) rather than a quiet minute, and is drawn as a
+  // gap instead of being filled in.
+  MAX_FILL_BUCKETS: 3,
 
   // Color schemes for different graph types
   colors: {
@@ -22,7 +28,11 @@ const TimelineChart = {
     requests_per_sec: ["#3B82F6", "#EF4444"],  // Blue (avg), Red (peak)
     status_codes: ["#10B981", "#3B82F6", "#F59E0B", "#EF4444"],  // Green, Blue, Yellow, Red (2xx, 3xx, 4xx, 5xx)
     response_time: ["#10B981", "#F59E0B", "#EF4444"],  // Green (avg), Amber (p95), Red (max)
-    total_overhead: ["#10B981", "#F59E0B", "#EF4444"],  // Green (avg), Amber (p95), Red (max)
+    ssl_handshake: ["#10B981", "#F59E0B"],  // Green (avg), Amber (p95)
+    errors_refusals: ["#EF4444", "#F59E0B"],  // Red (5xx), Amber (refusals)
+    websocket_throughput: ["#3B82F6", "#8B5CF6"],  // Blue (messages/sec), Violet (bytes/sec)
+    // One line per recording buffer, in @recording_buffers order.
+    recording_depth: ["#3B82F6", "#8B5CF6", "#06B6D4", "#F59E0B"],  // Blue (exchanges), Violet (WS messages), Cyan (WS sessions), Amber (test executions)
     body_size: ["#06B6D4", "#F97316", "#8B5CF6", "#EC4899"]  // Cyan (avg req), Orange (avg resp), Purple (max req), Pink (max resp)
   },
 
@@ -62,12 +72,29 @@ const TimelineChart = {
       case "status_codes":
         return "bar";
       case "response_time":
-      case "total_overhead":
+      case "ssl_handshake":
+      case "errors_refusals":
+      case "websocket_throughput":
+      case "recording_depth":
         return "line";
       case "body_size":
         return "line";
       default:
         return "bar";
+    }
+  },
+
+  // Series whose missing minutes mean "nothing was measured" rather than
+  // "zero happened". A latency of 0μs is a lie; a request count of 0 is a
+  // fact, so only the value-shaped series gap-fill with null.
+  gapValueFor(graphType) {
+    switch (graphType) {
+      case "response_time":
+      case "ssl_handshake":
+      case "recording_depth":
+        return null;
+      default:
+        return 0;
     }
   },
 
@@ -93,11 +120,27 @@ const TimelineChart = {
           { name: "P95", data: [] },
           { name: "Max", data: [] }
         ];
-      case "total_overhead":
+      case "ssl_handshake":
         return [
           { name: "Average", data: [] },
-          { name: "P95", data: [] },
-          { name: "Max", data: [] }
+          { name: "P95", data: [] }
+        ];
+      case "errors_refusals":
+        return [
+          { name: "5xx Responses", data: [] },
+          { name: "Front-door Refusals", data: [] }
+        ];
+      case "websocket_throughput":
+        return [
+          { name: "Messages/sec", data: [] },
+          { name: "Bytes/sec", data: [] }
+        ];
+      case "recording_depth":
+        return [
+          { name: "HTTP exchanges", data: [] },
+          { name: "WebSocket messages", data: [] },
+          { name: "WebSocket sessions", data: [] },
+          { name: "Test executions", data: [] }
         ];
       case "body_size":
         return [
@@ -126,9 +169,20 @@ const TimelineChart = {
           return `${val} ${codes[seriesIndex]} responses`;
         };
       case "response_time":
+      case "ssl_handshake":
         return (val) => this.formatMicroseconds(val);
-      case "total_overhead":
-        return (val) => this.formatMicroseconds(val);
+      case "errors_refusals":
+        return (val, { seriesIndex }) => {
+          const labels = ["5xx responses", "front-door refusals"];
+          return `${val} ${labels[seriesIndex]}`;
+        };
+      case "websocket_throughput":
+        return (val, { seriesIndex }) =>
+          seriesIndex === 1
+            ? `${this.formatBytes(val)}/sec`
+            : `${val} messages/sec`;
+      case "recording_depth":
+        return (val) => `${val} rows queued (peak)`;
       case "body_size":
         return (val) => this.formatBytes(val);
       default:
@@ -137,6 +191,7 @@ const TimelineChart = {
   },
 
   formatBytes(bytes) {
+    if (bytes == null || isNaN(bytes)) return '—';
     if (bytes === 0) return '0 B';
     const k = 1024;
     const sizes = ['B', 'KB', 'MB', 'GB'];
@@ -145,6 +200,7 @@ const TimelineChart = {
   },
 
   formatMicroseconds(us) {
+    if (us == null || isNaN(us)) return '—';
     if (us === 0) return '0μs';
     if (us < 1000) return Math.round(us) + 'μs';
     if (us < 1000000) return (us / 1000).toFixed(1) + 'ms';
@@ -156,11 +212,43 @@ const TimelineChart = {
       case "body_size":
         return (val) => this.formatBytes(val);
       case "response_time":
-      case "total_overhead":
+      case "ssl_handshake":
         return (val) => this.formatMicroseconds(val);
       default:
-        return (val) => Math.round(val);
+        return (val) => (val == null || isNaN(val) ? '' : Math.round(val));
     }
+  },
+
+  // WebSocket throughput charts two different units at once, so it gets a
+  // second (opposite) axis instead of squashing bytes/sec and messages/sec
+  // onto one scale.
+  getYAxisConfig(graphType) {
+    const labelStyle = { colors: "#9CA3AF", fontSize: "10px" };
+
+    if (graphType === "websocket_throughput") {
+      return [
+        {
+          seriesName: "Messages/sec",
+          min: 0,
+          labels: {
+            show: true,
+            style: labelStyle,
+            formatter: (val) => (val == null || isNaN(val) ? '' : Math.round(val))
+          }
+        },
+        {
+          seriesName: "Bytes/sec",
+          opposite: true,
+          min: 0,
+          labels: { show: true, style: labelStyle, formatter: (val) => this.formatBytes(val) }
+        }
+      ];
+    }
+
+    return {
+      labels: { show: true, style: labelStyle, formatter: this.getYAxisFormatter(graphType) },
+      min: 0
+    };
   },
 
   initChart(graphType = "requests") {
@@ -251,19 +339,17 @@ const TimelineChart = {
         axisBorder: { show: false },
         axisTicks: { show: false }
       },
-      yaxis: {
-        labels: {
-          show: true,
-          style: {
-            colors: "#9CA3AF",
-            fontSize: "10px"
-          },
-          formatter: this.getYAxisFormatter(graphType)
-        },
-        min: 0
-      },
+      yaxis: this.getYAxisConfig(graphType),
       colors: this.colors[graphType] || this.colors.requests,
       dataLabels: { enabled: false },
+      // An empty window says so, rather than autoscaling an all-zero series
+      // to a meaningless 0–2 axis (the "0–2μs latency" defect).
+      noData: {
+        text: "No data in this window",
+        align: "center",
+        verticalAlign: "middle",
+        style: { color: "#9CA3AF", fontSize: "12px" }
+      },
       legend: {
         show: false  // Legend shown in footer instead
       },
@@ -366,11 +452,62 @@ const TimelineChart = {
       this.initChart(graphType);
     }
 
+    this.trackProvisional(data.buckets, data.mode);
+
     const series = this.transformDataForGraphType(graphType, data.buckets, data.mode);
 
     // Skip animation for intermediate batches to avoid conflicting animations.
     // Only animate the final batch when has_more is false.
     this.chart.updateSeries(series, !data.has_more);
+    this.applyProvisionalMarkers(series);
+  },
+
+  // The server may append the still-unflushed current minute so the chart and
+  // the tiles agree. Those points are drawn hollow so they read as estimates.
+  trackProvisional(buckets, mode) {
+    if (mode === "replace" || !this.provisionalTimestamps) {
+      this.provisionalTimestamps = new Set();
+    }
+
+    (buckets || []).forEach(b => {
+      if (!b || !b.provisional) return;
+      const t = new Date(b.t).getTime();
+      if (!isNaN(t)) this.provisionalTimestamps.add(t);
+    });
+  },
+
+  applyProvisionalMarkers(series) {
+    if (!this.chart) return;
+
+    const stamps = this.provisionalTimestamps;
+    const bucketMs = this.bucketMs();
+    const half = bucketMs / 2;
+    const discrete = [];
+
+    if (stamps && stamps.size > 0 && bucketMs > 0) {
+      const colors = this.colors[this.graphType] || this.colors.requests;
+
+      series.forEach((s, seriesIndex) => {
+        (s.data || []).forEach((p, dataPointIndex) => {
+          const bucketStart = Math.floor((p.x - half) / bucketMs) * bucketMs;
+          if (!stamps.has(bucketStart)) return;
+          discrete.push({
+            seriesIndex,
+            dataPointIndex,
+            fillColor: "#FFFFFF",
+            strokeColor: colors[seriesIndex] || colors[0],
+            size: 5
+          });
+        });
+      });
+    }
+
+    this.chart.updateOptions({ markers: { discrete } }, false, false);
+  },
+
+  bucketMs() {
+    const seconds = this.config && this.config.bucket_duration_seconds;
+    return seconds ? seconds * 1000 : 0;
   },
 
   // Used by metrics_tab for real-time streaming updates (not used by search)
@@ -384,54 +521,63 @@ const TimelineChart = {
     }
 
     const timestamp = new Date(bucket.t).getTime();
+    if (isNaN(timestamp)) return;
 
-    // Append based on graph type
-    switch (graphType) {
-      case "requests_per_sec":
-        this.appendMultiSeries([
-          { x: timestamp, y: bucket.avg || 0 },
-          { x: timestamp, y: bucket.peak || 0 }
-        ]);
-        break;
-      case "response_time":
-        this.appendMultiSeries([
-          { x: timestamp, y: bucket.avg || 0 },
-          { x: timestamp, y: bucket.p95 || 0 },
-          { x: timestamp, y: bucket.max || 0 }
-        ]);
-        break;
-      case "total_overhead":
-        this.appendMultiSeries([
-          { x: timestamp, y: bucket.avg },
-          { x: timestamp, y: bucket.p95 },
-          { x: timestamp, y: bucket.max }
-        ]);
-        break;
-      default:
-        this.appendToSeries([{ x: timestamp, y: bucket.count || 0 }]);
-    }
+    // The minute just landed in the database, so any provisional point for it
+    // is superseded.
+    if (this.provisionalTimestamps) this.provisionalTimestamps.delete(timestamp);
+
+    this.appendMultiSeries(
+      this.bucketValues(graphType, bucket).map(y => ({ x: timestamp, y }))
+    );
   },
 
-  appendToSeries(points) {
-    // Append points to single-series chart
-    if (this.chart && this.chart.w.config.series[0]) {
-      const currentData = this.chart.w.config.series[0].data || [];
-      const newData = [...currentData, ...points].sort((a, b) => a.x - b.x);
-      this.chart.updateSeries([{ data: newData }]);
+  bucketValues(graphType, b) {
+    switch (graphType) {
+      case "requests_per_sec":
+        return [b.avg || 0, b.peak || 0];
+      case "response_time":
+        return [b.avg || 0, b.p95 || 0, b.max || 0];
+      case "ssl_handshake":
+        return [b.avg || 0, b.p95 || 0];
+      case "errors_refusals":
+        return [b.errors_5xx || 0, b.refusals || 0];
+      case "websocket_throughput":
+        return [b.messages_per_sec || 0, b.bytes_per_sec || 0];
+      case "recording_depth":
+        return [
+          b.exchange || 0,
+          b.ws_message || 0,
+          b.ws_session || 0,
+          b.test_execution || 0
+        ];
+      default:
+        return [b.count || 0];
     }
   },
 
   appendMultiSeries(points) {
-    // Append points to multi-series chart (e.g., avg, p95, max)
-    if (this.chart && this.chart.w.config.series.length >= points.length) {
-      const newSeries = this.chart.w.config.series.map((series, idx) => {
-        const currentData = series.data || [];
-        const newPoint = points[idx];
-        const newData = [...currentData, newPoint].sort((a, b) => a.x - b.x);
-        return { ...series, data: newData };
-      });
-      this.chart.updateSeries(newSeries);
-    }
+    // Append points to a chart, replacing any existing point in the same
+    // bucket (a flushed minute supersedes its provisional estimate).
+    if (!this.chart || this.chart.w.config.series.length < points.length) return;
+
+    const bucketMs = this.bucketMs();
+    const half = bucketMs / 2;
+
+    const newSeries = this.chart.w.config.series.map((series, idx) => {
+      const point = points[idx];
+      if (!point) return series;
+
+      const target = bucketMs
+        ? Math.floor(point.x / bucketMs) * bucketMs + half
+        : point.x;
+
+      const kept = (series.data || []).filter(p => p.x !== target);
+      const newData = [...kept, { x: target, y: point.y }].sort((a, b) => a.x - b.x);
+      return { ...series, data: newData };
+    });
+
+    this.chart.updateSeries(newSeries);
   },
 
   transformDataForGraphType(graphType, buckets, mode) {
@@ -444,8 +590,26 @@ const TimelineChart = {
         return this.transformStatusCodesData(buckets, mode);
       case "response_time":
         return this.transformResponseTimeData(buckets, mode);
-      case "total_overhead":
-        return this.transformTotalOverheadData(buckets, mode);
+      case "ssl_handshake":
+        return this.transformPairData(buckets, mode, ["avg", "p95"], ["Average", "P95"], graphType);
+      case "errors_refusals":
+        return this.transformPairData(
+          buckets,
+          mode,
+          ["errors_5xx", "refusals"],
+          ["5xx Responses", "Front-door Refusals"],
+          graphType
+        );
+      case "websocket_throughput":
+        return this.transformPairData(
+          buckets,
+          mode,
+          ["messages_per_sec", "bytes_per_sec"],
+          ["Messages/sec", "Bytes/sec"],
+          graphType
+        );
+      case "recording_depth":
+        return this.transformRecordingDepthData(buckets, mode);
       case "body_size":
         return this.transformBodySizeData(buckets, mode);
       default:
@@ -553,40 +717,76 @@ const TimelineChart = {
       this.rawData.s2 = this.mergePoints(this.rawData.s2, s2);
     }
 
+    const gap = this.gapValueFor("response_time");
+
     return [
-      { name: "Average", data: this.fillEmptyBuckets(this.rawData.s0, 0) },
-      { name: "P95", data: this.fillEmptyBuckets(this.rawData.s1, 0) },
-      { name: "Max", data: this.fillEmptyBuckets(this.rawData.s2, 0) }
+      { name: "Average", data: this.fillEmptyBuckets(this.rawData.s0, gap) },
+      { name: "P95", data: this.fillEmptyBuckets(this.rawData.s1, gap) },
+      { name: "Max", data: this.fillEmptyBuckets(this.rawData.s2, gap) }
     ];
   },
 
-  // Used by metrics_tab; not wired to search graph types
-  transformTotalOverheadData(buckets, mode) {
-    const s0 = [], s1 = [], s2 = [];
+  // Two-series metrics series (metrics_tab only): TLS handshake, errors vs
+  // refusals, and WebSocket throughput all share this shape.
+  transformPairData(buckets, mode, fields, names, graphType) {
+    const s0 = [], s1 = [];
     buckets.forEach(b => {
       const t = new Date(b.t).getTime();
-      s0.push({ x: t, y: b.avg || 0 });
-      s1.push({ x: t, y: b.p95 || 0 });
-      s2.push({ x: t, y: b.max || 0 });
+      s0.push({ x: t, y: b[fields[0]] || 0 });
+      s1.push({ x: t, y: b[fields[1]] || 0 });
     });
 
     if (mode === "replace") {
-      this.rawData = {
-        s0: this.mergePoints([], s0),
-        s1: this.mergePoints([], s1),
-        s2: this.mergePoints([], s2)
-      };
+      this.rawData = { s0: this.mergePoints([], s0), s1: this.mergePoints([], s1) };
     } else {
       this.rawData.s0 = this.mergePoints(this.rawData.s0, s0);
       this.rawData.s1 = this.mergePoints(this.rawData.s1, s1);
-      this.rawData.s2 = this.mergePoints(this.rawData.s2, s2);
     }
 
+    const gap = this.gapValueFor(graphType);
+
     return [
-      { name: "Average", data: this.fillEmptyBuckets(this.rawData.s0, 0) },
-      { name: "P95", data: this.fillEmptyBuckets(this.rawData.s1, 0) },
-      { name: "Max", data: this.fillEmptyBuckets(this.rawData.s2, 0) }
+      { name: names[0], data: this.fillEmptyBuckets(this.rawData.s0, gap) },
+      { name: names[1], data: this.fillEmptyBuckets(this.rawData.s1, gap) }
     ];
+  },
+
+  // Used by metrics_tab; not wired to search graph types.
+  // One series per recording buffer — a single backed-up queue has to stay
+  // visible rather than being averaged away by the three quiet ones.
+  transformRecordingDepthData(buckets, mode) {
+    const fields = ["exchange", "ws_message", "ws_session", "test_execution"];
+    const names = [
+      "HTTP exchanges",
+      "WebSocket messages",
+      "WebSocket sessions",
+      "Test executions"
+    ];
+    const slots = ["s0", "s1", "s2", "s3"];
+    const points = fields.map(() => []);
+
+    buckets.forEach(b => {
+      const t = new Date(b.t).getTime();
+      fields.forEach((field, i) => points[i].push({ x: t, y: b[field] || 0 }));
+    });
+
+    if (mode === "replace") {
+      this.rawData = {};
+      slots.forEach((slot, i) => {
+        this.rawData[slot] = this.mergePoints([], points[i]);
+      });
+    } else {
+      slots.forEach((slot, i) => {
+        this.rawData[slot] = this.mergePoints(this.rawData[slot], points[i]);
+      });
+    }
+
+    const gap = this.gapValueFor("recording_depth");
+
+    return names.map((name, i) => ({
+      name,
+      data: this.fillEmptyBuckets(this.rawData[slots[i]], gap)
+    }));
   },
 
   transformBodySizeData(buckets, mode) {
@@ -622,49 +822,65 @@ const TimelineChart = {
   },
 
   /**
-   * Fill in empty buckets with a default value for the full time range.
-   * This ensures the chart shows all time slots, not just those with data.
+   * Fill the empty buckets BETWEEN real data points.
    *
-   * We offset bar positions by half the bucket duration so that bars
-   * visually span from bucket_start to bucket_end (e.g., 11:00:20-11:00:30)
-   * instead of being centered on bucket_start.
+   * It deliberately does NOT pad the whole configured window: an empty series
+   * stays empty so the chart renders its "No data in this window" state.
+   * Zero-padding a whole window used to make ApexCharts autoscale an all-zero
+   * series to a 0–2 axis labelled in μs, which read as a unit bug when it was
+   * really a no-data bug.
+   *
+   * Runs of missing buckets longer than MAX_FILL_BUCKETS — a proxy restart, a
+   * node that stopped — are rendered as a gap (a single null point breaks the
+   * line) instead of a floor of zeros. Pass `defaultValue: null` for series
+   * whose missing minutes are "not measured" rather than "measured zero".
+   *
+   * We offset positions by half the bucket duration so that bars visually span
+   * bucket_start to bucket_end instead of being centered on bucket_start.
    *
    * @param {Array} dataWithCounts - Array of {x: timestamp, y: value} objects
-   * @param {number} defaultValue - Default value for empty buckets (default: 0)
+   * @param {number|null} defaultValue - Value for short in-between gaps
    */
   fillEmptyBuckets(dataWithCounts, defaultValue = 0) {
-    if (!this.config) return dataWithCounts;
+    const points = (dataWithCounts || []).filter(p => p && p.x != null && !isNaN(p.x));
 
-    const { from, to, bucket_duration_seconds } = this.config;
-    if (!from || !to || !bucket_duration_seconds) return dataWithCounts;
+    // No real buckets: render nothing rather than a fabricated flat window.
+    if (points.length === 0) return [];
 
-    const fromTime = new Date(from).getTime();
-    const toTime = new Date(to).getTime();
-    const bucketMs = bucket_duration_seconds * 1000;
+    const bucketMs = this.bucketMs();
+    if (!bucketMs) return points;
+
     const halfBucketMs = bucketMs / 2;
 
-    // Create a map of existing data points
     const dataMap = new Map();
-    dataWithCounts.forEach(point => {
-      // Round to bucket boundary
-      const bucketTime = Math.floor(point.x / bucketMs) * bucketMs;
-      dataMap.set(bucketTime, point.y);
+    points.forEach(point => {
+      dataMap.set(Math.floor(point.x / bucketMs) * bucketMs, point.y);
     });
 
-    // Generate all buckets in the range
-    const allBuckets = [];
-    let currentTime = Math.floor(fromTime / bucketMs) * bucketMs;
+    const times = Array.from(dataMap.keys()).sort((a, b) => a - b);
+    const filled = [];
 
-    while (currentTime <= toTime) {
-      allBuckets.push({
-        // Offset by half bucket so bar spans bucket_start to bucket_end visually
-        x: currentTime + halfBucketMs,
-        y: dataMap.has(currentTime) ? dataMap.get(currentTime) : defaultValue
-      });
-      currentTime += bucketMs;
-    }
+    times.forEach((bucketTime, index) => {
+      filled.push({ x: bucketTime + halfBucketMs, y: dataMap.get(bucketTime) });
 
-    return allBuckets;
+      const next = times[index + 1];
+      if (next === undefined) return;
+
+      const missing = Math.round((next - bucketTime) / bucketMs) - 1;
+      if (missing <= 0) return;
+
+      if (missing > this.MAX_FILL_BUCKETS) {
+        // A hole in the data, not a quiet stretch — break the line.
+        filled.push({ x: bucketTime + bucketMs + halfBucketMs, y: null });
+        return;
+      }
+
+      for (let step = 1; step <= missing; step++) {
+        filled.push({ x: bucketTime + step * bucketMs + halfBucketMs, y: defaultValue });
+      }
+    });
+
+    return filled;
   },
 
   handleLoading(state) {

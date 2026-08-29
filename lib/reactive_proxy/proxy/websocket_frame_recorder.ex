@@ -481,6 +481,8 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
   # ---- recorder bridge ----
 
   defp safe_record(state, type, payload, meta) do
+    emit_message_telemetry(state, meta)
+
     try do
       state.record_fun.(
         state.session_ctx || state.session_id,
@@ -499,6 +501,37 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
 
     :ok
   end
+
+  # Feature 033 (contract C1): per-direction WebSocket message counts for the
+  # Metrics tab. This is the frame-boundary path — a complete (possibly
+  # fragmented, possibly deflated) message has just been assembled — so it
+  # costs the relay's `direction_loop/6` nothing extra; the parse already
+  # happened for recording. `total_size` is the DECODED message size, which is
+  # what an operator reading "messages relayed" expects.
+  #
+  # Documented limitation: a tenant with WebSocket recording disabled builds
+  # no frame recorders, so message counts are absent for it. Sessions, bytes
+  # and upgrade latency are still measured — those come off the relay summary.
+  defp emit_message_telemetry(state, meta) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :websocket, :message],
+      %{count: 1, bytes: Map.get(meta, :total_size, 0)},
+      %{
+        tenant_id: session_tenant_id(state),
+        direction: telemetry_direction(state.direction)
+      }
+    )
+
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp session_tenant_id(%{session_ctx: %{tenant_id: tenant_id}}), do: tenant_id
+  defp session_tenant_id(_), do: nil
+
+  defp telemetry_direction(:client_to_server), do: :c2u
+  defp telemetry_direction(:server_to_client), do: :u2c
 
   # Gap visibility (L1.2): stamp recording stops on the session row so a
   # recording gap never looks like "no traffic". Failure to notify must

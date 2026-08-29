@@ -170,6 +170,11 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
   end
 
   defp start_handler(socket, mode, worker_id) do
+    # Feature 033: front-door volume. Counted at accept, BEFORE admission —
+    # "connections accepted" and "connections refused" must add up, so a
+    # rejection can never make the arrival invisible.
+    emit_reverse(:accept, %{count: 1}, %{mode: mode})
+
     # Resolve the peer IP up front (this accept process still owns the socket)
     # so admission rejections and their logs carry the client identity.
     client_ip = ProxyHelpers.get_client_ip(socket)
@@ -279,6 +284,7 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
                 "exceeded (client=#{client_ip}) — closing"
             )
 
+            emit_reverse(:handshake_refused, %{count: 1}, %{reason: :ip_limit, mode: mode})
             ConnectionAdmission.release_handshake(token)
             safe_close(socket)
             :rejected
@@ -290,6 +296,7 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
             "(client=#{client_ip}) — closing"
         )
 
+        emit_reverse(:handshake_refused, %{count: 1}, %{reason: :overloaded, mode: mode})
         safe_close(socket)
         :rejected
     end
@@ -312,13 +319,18 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
   defp handle_tls_connection(tcp_socket, token) do
     hello_opts = [handshake: :hello, mode: :binary, active: false]
 
+    # Feature 033: the handshake span starts at the paused hello, so the
+    # measured duration covers SNI resolution + certificate materialization +
+    # the crypto — everything an operator would call "TLS setup cost".
+    started_us = System.monotonic_time(:microsecond)
+
     case :ssl.handshake(tcp_socket, hello_opts, @handshake_timeout_ms) do
       {:ok, hello_socket, extensions} ->
         sni = extension_sni(extensions)
 
         case SiteCache.match(sni) do
           {:ok, entry} ->
-            continue_handshake(hello_socket, entry, sni, token)
+            continue_handshake(hello_socket, entry, sni, token, started_us)
 
           :no_match ->
             Logger.warning(
@@ -327,17 +339,19 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
                 "(no certificate served)"
             )
 
+            emit_reverse(:handshake_refused, %{count: 1}, %{reason: :no_sni_match, mode: :tls})
             _ = :ssl.handshake_cancel(hello_socket)
         end
 
       {:error, reason} ->
         Logger.warning("[ReverseProxy.Listener] TLS hello failed: #{inspect(reason)}")
 
+        emit_reverse(:handshake_refused, %{count: 1}, %{reason: :hello_failed, mode: :tls})
         safe_close(tcp_socket)
     end
   end
 
-  defp continue_handshake(hello_socket, entry, sni, token) do
+  defp continue_handshake(hello_socket, entry, sni, token, started_us) do
     case site_cert_options(entry) do
       {:ok, cert_opts} ->
         continue_opts = cert_opts ++ [alpn_preferred_protocols: ["h2", "http/1.1"]]
@@ -360,6 +374,17 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
               alpn_protocol: alpn
             }
 
+            emit_reverse(
+              :handshake,
+              %{duration: System.monotonic_time(:microsecond) - started_us},
+              %{
+                sni: tls_meta.sni_hostname,
+                site_id: entry.site_id,
+                tenant_id: entry.tenant_id,
+                alpn: alpn
+              }
+            )
+
             case alpn do
               "h2" -> Ingress.handle_h2(ssl_socket, entry, tls_meta)
               _ -> Ingress.handle_h1_tls(ssl_socket, entry, tls_meta)
@@ -371,11 +396,23 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
                 "#{entry.hostname}: #{inspect(reason)}"
             )
 
+            emit_reverse(:handshake_refused, %{count: 1}, %{
+              reason: :handshake_failed,
+              site_id: entry.site_id,
+              tenant_id: entry.tenant_id
+            })
+
             safe_close(hello_socket)
         end
 
       {:error, _reason} ->
         # Already logged with context by site_cert_options/1.
+        emit_reverse(:handshake_refused, %{count: 1}, %{
+          reason: :cert_unavailable,
+          site_id: entry.site_id,
+          tenant_id: entry.tenant_id
+        })
+
         _ = :ssl.handshake_cancel(hello_socket)
     end
   end
@@ -417,6 +454,19 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
   end
 
   defp extension_sni(_), do: nil
+
+  # ── metrics telemetry (feature 033, contract C2) ──────────────────────
+  #
+  # The reverse listeners were uninstrumented, so an installation serving
+  # inbound traffic showed nothing under "are the front doors healthy?".
+  # These land in the installation-global snapshot: at accept/handshake-refusal
+  # time there is often no site — and therefore no tenant — to attribute to.
+  defp emit_reverse(event, measurements, metadata) do
+    :telemetry.execute([:reactive_proxy, :reverse_proxy, event], measurements, metadata)
+    :ok
+  rescue
+    _ -> :ok
+  end
 
   defp safe_close(socket) when is_port(socket), do: :gen_tcp.close(socket)
   defp safe_close(socket), do: :ssl.close(socket)

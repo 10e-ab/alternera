@@ -115,7 +115,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
             "client=#{client_ip} protocol=h2) — refusing with GOAWAY"
         )
 
-        refuse_h2(socket)
+        refuse_h2(socket, reason: :tenant_quota_exceeded, entry: pinned_entry)
     end
   end
 
@@ -130,26 +130,33 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
           {:ok, entry} ->
             admit_h1(socket, entry, meta, client_ip, initial_data)
 
-          {:refuse, status, log_msg} ->
-            refuse(socket, status, log_msg)
+          {:refuse, status, reason, log_msg} ->
+            refuse(socket, status, log_msg, reason: reason, entry: pinned_entry)
         end
 
       {:error, :head_too_large} ->
         refuse(
           socket,
           431,
-          "request head exceeded #{@max_head_bytes} bytes (client=#{client_ip})"
+          "request head exceeded #{@max_head_bytes} bytes (client=#{client_ip})",
+          reason: :head_too_large,
+          entry: pinned_entry
         )
 
       {:error, {:malformed, reason}} ->
-        refuse(socket, 400, "malformed request head (client=#{client_ip}): #{inspect(reason)}")
+        refuse(socket, 400, "malformed request head (client=#{client_ip}): #{inspect(reason)}",
+          reason: :malformed_head,
+          entry: pinned_entry
+        )
 
       {:error, :head_deadline_exceeded} ->
         refuse(
           socket,
           408,
           "request head not completed within #{@head_deadline_ms}ms " <>
-            "(client=#{client_ip}) — closing (slow-loris guard)"
+            "(client=#{client_ip}) — closing (slow-loris guard)",
+          reason: :head_deadline_exceeded,
+          entry: pinned_entry
         )
 
       {:error, reason} ->
@@ -176,7 +183,9 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
           socket,
           503,
           "tenant connection quota exceeded (tenant=#{entry.tenant_id} " <>
-            "site=#{entry.site_id} client=#{client_ip})"
+            "site=#{entry.site_id} client=#{client_ip})",
+          reason: :tenant_quota_exceeded,
+          entry: entry
         )
     end
   end
@@ -185,7 +194,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
   defp resolve_route(parsed, pinned_entry, client_ip) do
     if connect_method?(parsed.method) do
-      {:refuse, 405,
+      {:refuse, 405, :connect_refused,
        "CONNECT refused on reverse listener (client=#{client_ip} " <>
          "target=#{inspect(parsed.path)}) — never tunneled"}
     else
@@ -199,7 +208,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
     case SiteCache.match(host) do
       {:ok, host_site} ->
         if pinned_entry != nil and host_site.site_id != pinned_entry.site_id do
-          {:refuse, 421,
+          {:refuse, 421, :sni_host_mismatch,
            "SNI/Host cross-site mismatch (client=#{client_ip} " <>
              "sni_site=#{pinned_entry.hostname} host=#{host}) — FR-003"}
         else
@@ -207,7 +216,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
         end
 
       :no_match ->
-        {:refuse, 421, "unknown Host #{inspect(host)} (client=#{client_ip})"}
+        {:refuse, 421, :unknown_host, "unknown Host #{inspect(host)} (client=#{client_ip})"}
     end
   end
 
@@ -228,7 +237,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
         {:ok, host_site}
 
       _ ->
-        {:refuse, 421,
+        {:refuse, 421, :foreign_authority,
          "absolute-form request naming foreign authority #{inspect(authority_host)} " <>
            "(client=#{client_ip} matched_site=#{host_site.hostname}) — not an open proxy"}
     end
@@ -334,7 +343,9 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
           socket,
           500,
           "path selector returned :legacy (#{inspect(reason)}) on the reverse " <>
-            "ingress (tenant=#{entry.tenant_id} site=#{entry.site_id})"
+            "ingress (tenant=#{entry.tenant_id} site=#{entry.site_id})",
+          reason: :path_selector_legacy,
+          entry: entry
         )
     end
   end
@@ -460,8 +471,9 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
   # ── Refusal responses (FR-027: always logged) ────────────────────────
 
-  defp refuse(socket, status, log_msg) do
+  defp refuse(socket, status, log_msg, opts) do
     Logger.warning("[ReverseProxy.Ingress] #{log_msg} -> #{status}")
+    emit_refused(status, opts)
 
     response =
       "HTTP/1.1 #{status} #{reason_phrase(status)}\r\n" <>
@@ -475,7 +487,8 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
   # H2-negotiated connections can't carry an H1 refusal: send the server
   # SETTINGS the client is waiting on, then GOAWAY(ENHANCE_YOUR_CALM), then
   # close. Mirrors `HttpProxyServer.send_h2_goaway_close/1`.
-  defp refuse_h2(socket) do
+  defp refuse_h2(socket, opts) do
+    emit_refused(503, opts)
     settings_frame = <<0::24, 0x4::8, 0x0::8, 0::1, 0::31>>
     goaway_payload = <<0::1, 0::31, @h2_enhance_your_calm::32>>
 
@@ -485,6 +498,32 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
     _ = ProxyHelpers.send_to_socket(socket, settings_frame <> goaway_frame)
     ProxyHelpers.close_socket(socket)
   end
+
+  # Feature 033 (contract C2): every ingress refusal, counted where the wire
+  # response is written — one chokepoint, so a new refusal path cannot be
+  # added without also being measured.
+  #
+  # Tenant attribution follows what was actually resolved: refusals AFTER a
+  # site match (405 on a pinned TLS connection, 503 quota, 500) carry
+  # tenant_id + site_id and land in that tenant's `front_door_refusals`;
+  # pre-resolution ones (421 unknown Host, a malformed head) carry neither
+  # and land in the installation-global snapshot. Claiming a tenant for a
+  # request that never resolved to one would be a fabricated attribution.
+  defp emit_refused(status, opts) do
+    metadata =
+      %{status: status, reason: Keyword.get(opts, :reason, :unspecified)}
+      |> put_entry_attribution(Keyword.get(opts, :entry))
+
+    :telemetry.execute([:reactive_proxy, :reverse_proxy, :refused], %{count: 1}, metadata)
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp put_entry_attribution(metadata, %{tenant_id: tenant_id, site_id: site_id}),
+    do: Map.merge(metadata, %{tenant_id: tenant_id, site_id: site_id})
+
+  defp put_entry_attribution(metadata, _), do: metadata
 
   defp reason_phrase(400), do: "Bad Request"
   defp reason_phrase(405), do: "Method Not Allowed"

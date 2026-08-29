@@ -2,12 +2,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   @moduledoc """
   LiveComponent for the Metrics tab in the Proxy Monitor.
 
-  Displays comprehensive performance metrics including:
-  - Request throughput and latency
-  - HTTP/1.1 pools: pool count, active/idle connections
-  - HTTP/2 pools: connection count, stream utilization
-  - Connection health and errors
-  - Per-tenant pool configuration
+  Six sections, in the order an operator asks the questions (FR-013):
+
+    1. **Traffic** — how much? (aggregated)
+    2. **Speed** — how fast? (aggregated)
+    3. **Front doors** — is ingress healthy? (aggregated + this node's live window)
+    4. **Outbound** — are upstream connections healthy? (aggregated counters +
+       node-local live pool/budget/memory reads)
+    5. **WebSocket** — is relaying healthy? (aggregated)
+    6. **Recording** — is the pipeline keeping up? (aggregated + live)
+
+  Every section carries a **source badge** (FR-016a). Two kinds exist and they
+  are not interchangeable:
+
+    * `:aggregated` — read back from the per-minute snapshot tables, so it
+      spans every instance sharing this database and lags by up to one flush;
+    * `:live` — a point-in-time read of THIS node (pool registries,
+      `StreamBudget`, `MemoryPressure`, the current in-memory metric window).
+
+  Without the badges a multi-instance installation shows "97 requests" beside
+  "0 pools / 0 hosts" with nothing explaining how both can be true.
+
+  Values come straight from `PerformanceMetrics.get_metrics_for_tenant/2`
+  (flat aggregate map, all durations in **microseconds**) and from the
+  installation-global `SystemMetricSnapshot` rows. There is no intermediate
+  card-shaped struct any more: a metric the aggregator does not produce simply
+  has no key, and the template renders "–" for it rather than a fabricated 0.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -18,8 +38,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.Streaming.PoolStats
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
+  alias ReactiveProxy.Telemetry.SystemMetricSnapshot
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.SafeParams
@@ -27,6 +49,70 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   @default_per_page 10
   @valid_sort_fields ~w(host port http1_count http1_registered http2_count http2_registered total_pools)a
   @valid_sort_directions ~w(asc desc)a
+
+  # Snapshots land once a minute, so re-reading the range aggregate faster
+  # than that only burns database round trips. Between reloads the live
+  # sections (pools, budget, memory, this node's window) still tick at the
+  # 5s broadcast cadence.
+  @perf_reload_interval_s 60
+
+  # An unknown timeline series is a programming error, not a data condition:
+  # the previous default clause silently reshaped every unknown key as
+  # requests/sec, so a typo produced a plausible-looking wrong chart.
+  # `Mix.env/0` is compile-time only — it is not available in a release.
+  @raise_on_unknown_graph Mix.env() != :prod
+
+  @timeline_graphs [
+    {"requests_per_sec", "Req/sec", "hero-chart-bar"},
+    {"response_time", "Response Time", "hero-clock"},
+    {"errors_refusals", "Errors", "hero-exclamation-triangle"},
+    {"websocket_throughput", "WebSocket", "hero-arrows-right-left"},
+    {"ssl_handshake", "TLS Handshake", "hero-lock-closed"},
+    {"recording_depth", "Recording Queue", "hero-circle-stack"}
+  ]
+
+  @timeline_graph_keys Enum.map(@timeline_graphs, &elem(&1, 0))
+  @default_timeline_graph "response_time"
+
+  # Recording buffers, in render order, with the prefix the snapshot columns
+  # and the live broadcast slice both use.
+  @recording_buffers [
+    {:exchange, "HTTP exchanges"},
+    {:ws_message, "WebSocket messages"},
+    {:ws_session, "WebSocket sessions"},
+    {:test_execution, "Test executions"}
+  ]
+
+  # One line per graph saying what it plots and in what unit. Without these the
+  # tab labels are a guess — "Recording" and "Errors" in particular read as
+  # anything.
+  @timeline_captions %{
+    "requests_per_sec" =>
+      "Requests per second through the proxy: the average across each bucket, " <>
+        "and the highest single second inside it.",
+    "response_time" =>
+      "Total time from request in to response out, including the time the " <>
+        "upstream spent producing the response.",
+    "errors_refusals" =>
+      "5xx responses returned by upstreams, and requests the proxy itself " <>
+        "refused at the front door before forwarding.",
+    "websocket_throughput" => "Relayed WebSocket traffic per second, both directions combined.",
+    "ssl_handshake" =>
+      "Time for the proxy to complete an outbound TLS handshake with an upstream.",
+    "recording_depth" =>
+      "Rows captured but not yet written to the database, one line per " <>
+        "recording buffer — the deepest each queue got in the bucket. Flat and " <>
+        "low means recording is keeping up with traffic."
+  }
+
+  @doc "The timeline series this tab can chart, as `{key, label, icon}`."
+  def timeline_graphs, do: @timeline_graphs
+
+  @doc "One-line description of what the given timeline graph plots."
+  def timeline_caption(graph), do: Map.get(@timeline_captions, graph)
+
+  @doc "Recording buffers in render order, as `{prefix, label}`."
+  def recording_buffers, do: @recording_buffers
 
   @impl true
   def mount(socket) do
@@ -44,7 +130,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:sort_field, :total_pools)
      |> assign(:sort_direction, :desc)
      |> assign(:last_refresh, System.system_time(:second))
-     |> assign(:time_now, DateTime.utc_now())
      |> assign(:paused_at, nil)
      # Time range filter
      |> assign(:time_range, 60)
@@ -53,15 +138,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> assign(:filter_errors, %{})
-     # Performance metrics
-     |> assign(:perf_metrics, empty_perf_metrics())
-     |> assign(:perf_metrics_updated_at, nil)
-     |> assign(:prev_request_count, 0)
-     |> assign(:prev_timestamp, System.monotonic_time(:millisecond))
-     |> assign(:requests_per_second, 0.0)
+     # Aggregated metrics (snapshot-backed, all instances)
+     |> assign(:perf_metrics, PerformanceMetrics.empty_aggregated_metrics())
+     |> assign(:system_metrics, PerformanceMetrics.empty_system_metrics())
+     |> assign(:perf_reload_after, 0)
+     # Live installation slice for THIS node (nil until the first broadcast)
+     |> assign(:system_live, nil)
      # Timeline chart state
      |> assign(:timeline_collapsed, false)
-     |> assign(:timeline_graph, "response_time")
+     |> assign(:timeline_graph, @default_timeline_graph)
      |> assign(:timeline_loading, false)
      |> assign(:timeline_has_data, false)
      |> assign(:timeline_resolution, :minutes)
@@ -70,16 +155,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:timeline_total_count, 0)}
   end
 
-  # Removed: refresh timer handler - pool stats now come via StreamBuffer
-  # def update(%{refresh: true}, socket) - no longer needed
-
   @impl true
   def update(%{pool_stats_update: stats}, socket) do
-    # Update pool-related assigns from broadcast data
-    # stats contains: pools, pool_config, summary, tenant_id, timestamp, perf_metrics
-
-    # Always update pool stats (these are always available)
-    # Also update time_now to trigger re-render of "Updated X ago" text
+    # Live, node-local state arrives every 5s. It updates the "this instance,
+    # live" sections directly; the aggregated sections are reloaded from the
+    # snapshot tables at most once per flush interval (see
+    # `maybe_reload_aggregates/1`) so the tiles keep matching the SELECTED
+    # time range instead of collapsing to the current minute.
     socket =
       socket
       |> assign(:tenant_pools, stats.pools)
@@ -87,40 +169,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> assign(:pool_stats, %{
         pool_count: stats.summary.total_http1_pools + stats.summary.total_http2_pools
       })
-      |> assign(:memory_pressure, Map.get(stats, :memory_pressure, nil))
-      |> assign(:stream_budget, Map.get(stats, :stream_budget, nil))
+      |> assign(
+        :memory_pressure,
+        Map.get(stats, :memory_pressure) || socket.assigns.memory_pressure
+      )
+      |> assign(:stream_budget, Map.get(stats, :stream_budget) || socket.assigns.stream_budget)
+      |> assign(:system_live, Map.get(stats, :system) || socket.assigns.system_live)
       |> assign(:last_refresh, System.system_time(:second))
-      |> assign(:time_now, DateTime.utc_now())
 
-    # Only update perf_metrics if we have actual data
-    # :no_update means keep showing last known values
     socket =
-      case stats.perf_metrics do
-        :no_update ->
-          # Keep existing perf_metrics values
-          socket
-
-        perf_data when is_map(perf_data) ->
-          formatted_perf_metrics = format_perf_metrics(perf_data)
-
-          # Calculate requests per second
-          {rps, prev_count, prev_ts} =
-            calculate_rps(
-              formatted_perf_metrics,
-              socket.assigns.prev_request_count,
-              socket.assigns.prev_timestamp
-            )
-
-          socket
-          |> assign(:perf_metrics, formatted_perf_metrics)
-          |> assign(:perf_metrics_updated_at, DateTime.utc_now())
-          |> assign(:requests_per_second, rps)
-          |> assign(:prev_request_count, prev_count)
-          |> assign(:prev_timestamp, prev_ts)
-
-        _ ->
-          # Unknown format, keep existing values
-          socket
+      case Map.get(stats, :perf_metrics) do
+        # `:no_update` means this tenant had no samples in the current window
+        # — keep the last known aggregate rather than blanking to zero.
+        :no_update -> socket
+        perf when is_map(perf) -> maybe_reload_aggregates(socket)
+        _ -> socket
       end
 
     {:ok, socket}
@@ -128,24 +191,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   @impl true
   def update(%{new_snapshot: snapshot_data}, socket) do
-    # Efficiently append new snapshot data to chart instead of reloading everything
-    Logger.debug("[MetricsTab] Received new_snapshot, appending to chart")
-
+    # A minute was flushed: append its bucket instead of reloading the range.
     graph_type = socket.assigns.timeline_graph
 
-    # Format the snapshot data for the current graph type
-    bucket = format_snapshot_for_graph(graph_type, snapshot_data)
-
-    # Push the new data point to the chart
     socket =
-      socket
-      |> assign(:last_refresh, System.system_time(:second))
-      |> push_event("timeline:append", %{
-        graph_type: graph_type,
-        bucket: bucket
-      })
+      case format_snapshot_for_graph(graph_type, snapshot_data) do
+        :skip ->
+          socket
 
-    {:ok, socket}
+        bucket ->
+          socket
+          |> assign(:timeline_has_data, true)
+          |> push_event("timeline:append", %{graph_type: graph_type, bucket: bucket})
+      end
+
+    {:ok, assign(socket, :last_refresh, System.system_time(:second))}
   end
 
   @impl true
@@ -157,6 +217,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     socket =
       socket
       |> load_pool_data()
+      |> load_metrics()
       |> load_timeline_data()
 
     {:ok, socket}
@@ -184,6 +245,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> assign(:filter_errors, %{})
       |> assign(:timeline_cache, %{})
       |> load_pool_data()
+      |> load_metrics()
       |> load_timeline_data()
 
     {:ok, socket}
@@ -208,6 +270,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         socket
         |> assign(:timeline_cache, %{})
         |> load_pool_data()
+        |> load_metrics()
         |> load_timeline_data()
       else
         socket
@@ -247,7 +310,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       initial_time_range = assigns[:initial_time_range] || 60
       initial_date_from = assigns[:initial_date_from] || ""
       initial_date_to = assigns[:initial_date_to] || ""
-      initial_timeline_graph = assigns[:initial_timeline_graph] || "response_time"
+      initial_timeline_graph = valid_graph(assigns[:initial_timeline_graph])
       timezone = assigns[:timezone] || "UTC"
 
       {initial_date_from, initial_date_to} =
@@ -277,9 +340,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> assign(:time_range_minutes, time_range_minutes)
       |> assign(:timeline_graph, initial_timeline_graph)
       |> load_pool_data()
+      |> load_metrics()
       |> load_timeline_data()
     end
   end
+
+  # A graph key from the URL is user input: fall back to the default rather
+  # than letting an unknown key reach `format_snapshots_as_buckets/2`.
+  defp valid_graph(graph) when graph in @timeline_graph_keys, do: graph
+  defp valid_graph(_), do: @default_timeline_graph
 
   defp effective_minutes(:custom, date_from, date_to, timezone) do
     DatetimeHelpers.get_time_range_minutes(:custom, date_from, date_to, timezone, 60)
@@ -291,16 +360,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   defp effective_minutes(_, _, _, _), do: 60
 
+  # ------------------------------------------------------------------
+  # Live, node-local state (source badge: "this instance, live")
+  # ------------------------------------------------------------------
+
   defp load_pool_data(socket) do
     tenant_id = socket.assigns.tenant_id
 
-    # Get pool statistics from the streaming substrate.
+    # Pool registries of THIS node only — a sibling instance's pools are
+    # invisible here by construction, which is exactly why this section is
+    # badged differently from the snapshot-backed ones.
     pool_stats = PoolStats.get_stats()
-
-    # Get detailed HTTP/2 connection stats (includes live/dead status)
     http2_stats = PoolStats.get_http2_connection_stats()
 
-    # Get tenant pool configuration
     pool_config =
       if tenant_id do
         Settings.get_pool_config(tenant_id)
@@ -313,21 +385,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     # — the same registries the streaming path uses. Since the legacy Mint pools
     # were removed, this is the single source; re-querying the registries
     # separately here would count every live pool/holder twice.
-    pools_by_hostport =
+    tenant_pools =
       pool_stats.pools
       |> Enum.filter(fn pool -> pool.tenant_id == tenant_id end)
       |> Enum.group_by(&{&1.host, &1.port})
-
-    all_hostports = MapSet.new(Map.keys(pools_by_hostport))
-
-    # Filter pools for current tenant with live connection counts
-    tenant_pools =
-      all_hostports
-      |> Enum.map(fn {host, port} ->
-        pools = Map.get(pools_by_hostport, {host, port}, [])
+      |> Enum.map(fn {{host, port}, pools} ->
         http1_pools = Enum.filter(pools, &(&1.protocol == :http1))
 
-        # Count live HTTP/1.1 pools (check if process exists)
         http1_live =
           Enum.count(http1_pools, fn pool ->
             case pool.pool_name do
@@ -337,19 +401,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
             end
           end)
 
-        # Get live HTTP/2 connection count from detailed stats
         http2_host_stats =
           Enum.find(http2_stats.hosts, fn h ->
             h.tenant_id == tenant_id && h.host == host && h.port == port
           end)
 
-        # Get HTTP/2 counts from detailed stats (more accurate than pool_stats)
         {http2_live, http2_total} =
           if http2_host_stats do
             live =
-              Enum.count(http2_host_stats.pools, fn p ->
-                p.capacity[:status] == :connected
-              end)
+              Enum.count(http2_host_stats.pools, fn p -> p.capacity[:status] == :connected end)
 
             {live, length(http2_host_stats.pools)}
           else
@@ -368,40 +428,81 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       end)
       |> Enum.sort_by(& &1.total_pools, :desc)
 
-    # Get performance metrics for this tenant and time range
-    {perf_from, perf_to} = get_timeline_date_range(socket)
-    perf_metrics = load_performance_metrics(tenant_id, perf_from, perf_to)
-
-    # Calculate requests per second
-    {rps, prev_count, prev_ts} =
-      calculate_rps(
-        perf_metrics,
-        socket.assigns.prev_request_count,
-        socket.assigns.prev_timestamp
-      )
-
-    # Don't update perf_metrics_updated_at here - it should only be set
-    # when real-time data arrives via pool_stats_update broadcast.
-    # This preserves the "last real update" timestamp when switching tabs.
-
     socket
     |> assign(:pool_stats, pool_stats)
     |> assign(:pool_config, pool_config)
     |> assign(:tenant_pools, tenant_pools)
-    |> assign(:perf_metrics, perf_metrics)
-    |> assign(:requests_per_second, rps)
-    |> assign(:prev_request_count, prev_count)
-    |> assign(:prev_timestamp, prev_ts)
     |> assign(:last_refresh, System.system_time(:second))
   end
 
+  # ------------------------------------------------------------------
+  # Aggregated metrics (source badge: "aggregated")
+  # ------------------------------------------------------------------
+
+  defp load_metrics(socket) do
+    {from, to} = get_timeline_date_range(socket)
+    {perf, system} = fetch_metrics(socket.assigns.tenant_id, from, to)
+
+    socket
+    |> assign(:perf_metrics, perf)
+    |> assign(:system_metrics, system)
+    |> assign(:perf_reload_after, System.monotonic_time(:second) + @perf_reload_interval_s)
+    |> assign(:last_refresh, System.system_time(:second))
+  end
+
+  defp maybe_reload_aggregates(socket) do
+    # Frozen windows never move, so a paused tab must not re-read the range.
+    if socket.assigns[:paused_at] == nil and
+         System.monotonic_time(:second) >= socket.assigns.perf_reload_after do
+      load_metrics(socket)
+    else
+      socket
+    end
+  end
+
+  defp fetch_metrics(nil, from_time, to_time) do
+    case PerformanceMetrics.get_global_metrics(from: from_time, to: to_time) do
+      nil ->
+        {PerformanceMetrics.empty_aggregated_metrics(), PerformanceMetrics.empty_system_metrics()}
+
+      aggregate ->
+        {Map.delete(aggregate, :system),
+         Map.get(aggregate, :system) || PerformanceMetrics.empty_system_metrics()}
+    end
+  rescue
+    e ->
+      Logger.error("[MetricsTab] Failed to load global performance metrics: #{inspect(e)}")
+      {PerformanceMetrics.empty_aggregated_metrics(), PerformanceMetrics.empty_system_metrics()}
+  end
+
+  # The system table has no tenant, so a tenant-scoped tab reads it on its own
+  # rather than paying for `get_global_metrics/1`, which would scan EVERY
+  # tenant's rows just to reach the same handful of system rows.
+  defp fetch_metrics(tenant_id, from_time, to_time) do
+    perf =
+      PerformanceMetrics.get_metrics_for_tenant(tenant_id, from: from_time, to: to_time) ||
+        PerformanceMetrics.empty_aggregated_metrics()
+
+    {perf, PerformanceMetrics.get_system_metrics(from: from_time, to: to_time)}
+  rescue
+    e ->
+      Logger.error("[MetricsTab] Failed to load performance metrics: #{inspect(e)}")
+      {PerformanceMetrics.empty_aggregated_metrics(), PerformanceMetrics.empty_system_metrics()}
+  end
+
+  defp num(row, field), do: Map.get(row, field) || 0
+
+  # ------------------------------------------------------------------
+  # Events
+  # ------------------------------------------------------------------
+
   @impl true
   def handle_event("refresh_metrics", _params, socket) do
-    # Refresh both pool data and timeline data
     socket =
       socket
       |> assign(:timeline_cache, %{})
       |> load_pool_data()
+      |> load_metrics()
       |> load_timeline_data()
 
     {:noreply, socket}
@@ -471,6 +572,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> assign(:custom_range, false)
       |> assign(:timeline_cache, %{})
       |> load_pool_data()
+      |> load_metrics()
       |> load_timeline_data()
 
     notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
@@ -493,12 +595,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   def handle_event("switch_timeline_graph", %{"graph" => graph_type}, socket) do
-    # Check cache first
+    graph_type = valid_graph(graph_type)
     cache = socket.assigns.timeline_cache
 
     socket =
       if Map.has_key?(cache, graph_type) do
-        # Use cached data
         cached = cache[graph_type]
 
         socket
@@ -506,15 +607,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         |> assign(:timeline_resolution, cached.resolution)
         |> assign(:timeline_bucket_duration, cached.bucket_duration_seconds)
         |> assign(:timeline_total_count, cached.total_count)
+        |> assign(:timeline_has_data, cached.total_count > 0)
         |> push_cached_timeline_data(graph_type, cached)
       else
-        # Load new data
         socket
         |> assign(:timeline_graph, graph_type)
         |> load_timeline_data()
       end
 
-    # Notify parent to update URL params
     notify_parent({:url_params_changed, %{"metric_timeline_graph" => graph_type}})
 
     {:noreply, socket}
@@ -601,6 +701,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         |> assign(:time_range_minutes, minutes)
         |> assign(:timeline_cache, %{})
         |> load_pool_data()
+        |> load_metrics()
         |> load_timeline_data()
 
       notify_parent(
@@ -633,6 +734,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         |> assign(:time_range_minutes, time_range_minutes)
         |> assign(:timeline_cache, %{})
         |> load_pool_data()
+        |> load_metrics()
         |> load_timeline_data()
 
       notify_parent({:url_params_changed, %{"date_from" => date_from, "date_to" => date_to}})
@@ -643,8 +745,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     end
   end
 
-  # Converts a UTC DateTime to a datetime-local string in the user's timezone
-  # Helper functions for filtering and pagination
+  # ------------------------------------------------------------------
+  # Pool table helpers (filtering / sorting / pagination)
+  # ------------------------------------------------------------------
 
   def filtered_pools(tenant_pools, host_search) do
     if host_search == "" do
@@ -672,292 +775,107 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     max(1, ceil(total_count / per_page))
   end
 
-  # Performance metrics helpers
+  # ------------------------------------------------------------------
+  # Per-section state (FR-016)
+  #
+  # `:data`    — something was measured in this window
+  # `:zero`    — snapshots exist, every counter is genuinely zero
+  # `:no_data` — nothing was recorded at all (no snapshots, no live samples)
+  #
+  # The old header badge keyed off a single "last broadcast that carried
+  # data" timestamp, which is why "No data yet" rendered beside populated
+  # cards. Each section now decides its own label from its own numbers.
+  # ------------------------------------------------------------------
 
-  defp empty_perf_metrics do
-    empty_stats = %{avg: 0, p50: 0, p95: 0, p99: 0, max: 0, count: 0}
+  @doc false
+  def section_state(true, _snapshot_count), do: :data
+  def section_state(false, snapshot_count) when snapshot_count > 0, do: :zero
+  def section_state(false, _snapshot_count), do: :no_data
+
+  @doc """
+  Per-section emptiness, computed once per render from the two aggregate maps.
+  """
+  def section_states(perf, system) do
+    perf_count = Map.get(perf, :snapshot_count, 0)
+    system_count = Map.get(system, :snapshot_count, 0)
 
     %{
-      # Request counts
-      total_requests: 0,
-      http1_requests: 0,
-      http2_requests: 0,
-      # Latency stats (in microseconds)
-      latency: empty_stats,
-      checkout_latency: empty_stats,
-      h2_acquire_latency: empty_stats,
-      ssl_handshake: empty_stats,
-      # Connection health
-      idle_timeouts: 0,
-      connections_closed: 0,
-      # HTTP/2 specific
-      http2_connections_created: 0,
-      http2_connections_exhausted: 0,
-      http2_stream_contention: 0,
-      http2_queue_waits: 0,
-      http2_queue_timeouts: 0,
-      http2_fallbacks: 0,
-      streams_queued: 0,
-      streams_dequeued: 0,
-      http2_streams_refused: 0,
-      stream_budget_exhausted: 0,
-      stream_budget_decreases: 0,
-      stream_budget_increases: 0,
-      stream_budget_reclaimed: 0,
-      http2_rst_stream_flow_timeout: 0,
-      http2_goaway: 0,
-      # HTTP/2 pool mailbox metrics
-      http2_mailbox_depth: %{avg: 0, p95: 0, max: 0},
-      http2_mailbox_full_count: 0,
-      http2_pool_fallback_found: 0,
-      http2_pool_fallback_all_full: 0,
-      # Database
-      db_queue_time: empty_stats,
-      # Proxy overhead metrics
-      overhead: %{
-        authentication: empty_stats,
-        test_matching: empty_stats,
-        routing_rules: empty_stats,
-        request_prep: empty_stats,
-        connect_setup: empty_stats,
-        broadcast_total: empty_stats,
-        resp_proc_total: empty_stats,
-        response_send: empty_stats
-      },
-      # Calculated total overhead (Total - Outbound)
-      total_overhead: %{avg: 0, p95: 0},
-      # Per-protocol overhead
-      h1_overhead: %{avg: 0, p95: 0},
-      h2_overhead: %{avg: 0, p95: 0},
-      h1_response_time: %{avg: 0, p95: 0},
-      h2_response_time: %{avg: 0, p95: 0},
-      # HTTP/2 hot path metrics
-      h2_hot_path: %{
-        hpax_decode: %{avg: 0, p95: 0},
-        upstream_call: %{avg: 0, p95: 0},
-        hpax_encode: %{avg: 0, p95: 0},
-        task_schedule: %{avg: 0, p95: 0},
-        writer_completion: %{avg: 0, p95: 0}
-      }
+      traffic: section_state(num(perf, :total_requests) > 0, perf_count),
+      speed:
+        section_state(
+          num(perf, :latency_samples) + num(perf, :checkout_samples) +
+            num(perf, :h2_acquire_samples) + num(perf, :ssl_handshake_samples) +
+            num(perf, :reverse_handshakes) > 0,
+          perf_count
+        ),
+      front_doors:
+        section_state(
+          num(system, :secure_handshakes) + num(system, :secure_refusals) +
+            num(system, :reverse_accepts) + num(system, :reverse_handshake_refusals) +
+            num(system, :reverse_unattributed_refusals) + num(system, :admission_rejected) +
+            num(system, :accept_worker_rejected) + num(system, :plaintext_refusals) +
+            num(system, :client_cert_refusals) + num(perf, :front_door_refusals) +
+            num(perf, :reverse_handshakes) + num(perf, :tenant_quota_rejections) > 0,
+          perf_count + system_count
+        ),
+      outbound:
+        section_state(
+          num(perf, :h2_connections_opened) + num(perf, :h2_streams_opened) +
+            num(perf, :h2_bridge_allowed) + num(perf, :h2_bridge_refused) +
+            num(perf, :h2_connection_failures) + num(perf, :h2_streams_refused) +
+            num(perf, :h2_send_queue_overflows) + num(perf, :checkout_full_count) +
+            num(perf, :pool_drain_failures) > 0,
+          perf_count
+        ),
+      websocket:
+        section_state(
+          num(perf, :ws_sessions_opened) + num(perf, :ws_sessions_closed) +
+            num(perf, :ws_messages_c2u) + num(perf, :ws_messages_u2c) +
+            num(perf, :ws_upgrade_failures) + num(perf, :ws_upgrade_samples) > 0,
+          perf_count
+        ),
+      recording:
+        section_state(
+          num(system, :recording_errors) > 0 or max_depth(system) > 0,
+          system_count
+        )
     }
   end
 
-  defp load_performance_metrics(tenant_id, from_time, to_time) do
-    # Load tenant-specific metrics (combines DB + in-memory)
-    aggregated =
-      if tenant_id do
-        PerformanceMetrics.get_metrics_for_tenant(tenant_id, from: from_time, to: to_time)
-      else
-        PerformanceMetrics.get_global_metrics(from: from_time, to: to_time)
-      end
-
-    build_perf_metrics_from_aggregated(aggregated)
-  rescue
-    e ->
-      Logger.error("Failed to load performance metrics: #{inspect(e)}")
-      empty_perf_metrics()
+  defp max_depth(system) do
+    system
+    |> Map.get(:depth, %{})
+    |> Enum.map(fn {_prefix, gauge} -> Map.get(gauge, :max) || 0 end)
+    |> Enum.max(fn -> 0 end)
   end
 
-  # Format raw perf_metrics from broadcast into the structure expected by the template
-  defp format_perf_metrics(aggregated) when is_map(aggregated) do
-    build_perf_metrics_from_aggregated(aggregated)
+  @doc """
+  Reduces a per-buffer depth map (`%{prefix => %{min:, avg:, max:}}`) to one
+  value per buffer: the deepest that buffer got in the interval.
+
+  The chart draws a line per buffer rather than a folded min/avg/max triple.
+  Folding hid the thing the graph exists to show — the min band sat at zero
+  whenever any one buffer was idle, and averaging four unrelated queues
+  diluted a single saturated one until it was invisible.
+  """
+  def peak_depth_by_buffer(depth) when is_map(depth) do
+    Map.new(@recording_buffers, fn {prefix, _label} ->
+      {prefix, get_in(depth, [prefix, :max]) || 0}
+    end)
   end
 
-  # Shared builder: converts aggregated metrics map into the template-expected structure.
-  # Used by both load_performance_metrics (from DB) and format_perf_metrics (from broadcast).
-  defp build_perf_metrics_from_aggregated(nil), do: empty_perf_metrics()
+  def peak_depth_by_buffer(_), do: Map.new(@recording_buffers, fn {p, _} -> {p, 0} end)
 
-  defp build_perf_metrics_from_aggregated(aggregated) do
-    if aggregated.total_requests == 0 do
-      empty_perf_metrics()
-    else
-      %{
-        # Request counts
-        total_requests: aggregated.total_requests,
-        http1_requests: aggregated.http1_requests,
-        http2_requests: aggregated.http2_requests,
-        # Latency stats
-        latency: %{
-          avg: round(aggregated.latency_avg),
-          p50: 0,
-          p95: round(aggregated.latency_p95),
-          p99: 0,
-          max: round(aggregated.latency_max),
-          count: aggregated.latency_samples
-        },
-        checkout_latency: %{
-          avg: round(aggregated.checkout_latency_avg),
-          p50: 0,
-          p95: round(aggregated.checkout_latency_p95),
-          p99: 0,
-          max: round(aggregated.checkout_latency_max),
-          count: aggregated.checkout_latency_samples
-        },
-        h2_acquire_latency: %{
-          avg: round(aggregated.h2_acquire_latency_avg),
-          p50: 0,
-          p95: round(aggregated.h2_acquire_latency_p95),
-          p99: 0,
-          max: round(aggregated.h2_acquire_latency_max),
-          count: aggregated.h2_acquire_latency_samples
-        },
-        ssl_handshake: %{
-          avg: round(aggregated.ssl_handshake_avg),
-          p50: 0,
-          p95: round(aggregated.ssl_handshake_p95),
-          p99: 0,
-          max: round(aggregated.ssl_handshake_max),
-          count: aggregated.ssl_handshake_samples
-        },
-        # Connection health
-        idle_timeouts: aggregated.idle_timeouts,
-        connections_closed: aggregated.connections_closed,
-        # HTTP/2 specific
-        http2_connections_created: aggregated.http2_connections_created,
-        http2_connections_exhausted: aggregated.http2_connections_exhausted,
-        http2_stream_contention: aggregated.http2_stream_contention,
-        http2_queue_waits: aggregated.http2_queue_waits,
-        http2_queue_timeouts: aggregated.http2_queue_timeouts,
-        http2_fallbacks: aggregated.http2_fallbacks,
-        streams_queued: Map.get(aggregated, :inbound_http2_streams_queued, 0),
-        streams_dequeued: Map.get(aggregated, :inbound_http2_streams_dequeued, 0),
-        http2_streams_refused: aggregated.http2_streams_refused,
-        stream_budget_exhausted: Map.get(aggregated, :stream_budget_exhausted, 0),
-        stream_budget_decreases: Map.get(aggregated, :stream_budget_decreases, 0),
-        stream_budget_increases: Map.get(aggregated, :stream_budget_increases, 0),
-        stream_budget_reclaimed: Map.get(aggregated, :stream_budget_reclaimed, 0),
-        http2_rst_stream_flow_timeout: Map.get(aggregated, :http2_rst_stream_flow_timeout, 0),
-        http2_goaway: aggregated.http2_goaway,
-        # HTTP/2 pool mailbox metrics
-        http2_mailbox_depth: %{
-          avg: aggregated.http2_mailbox_depth_avg,
-          p95: aggregated.http2_mailbox_depth_p95,
-          max: aggregated.http2_mailbox_depth_max
-        },
-        http2_mailbox_full_count: aggregated.http2_mailbox_full_count,
-        http2_pool_fallback_found: aggregated.http2_pool_fallback_found,
-        http2_pool_fallback_all_full: aggregated.http2_pool_fallback_all_full,
-        # Database
-        db_queue_time: %{
-          avg: round(aggregated.db_queue_time_avg),
-          p50: 0,
-          p95: round(aggregated.db_queue_time_p95),
-          p99: 0,
-          max: round(aggregated.db_queue_time_max),
-          count: aggregated.db_queue_time_samples
-        },
-        # Proxy overhead metrics
-        overhead: %{
-          authentication: %{
-            avg: round(aggregated.overhead_auth_avg),
-            p95: round(aggregated.overhead_auth_p95)
-          },
-          test_matching: %{
-            avg: round(aggregated.overhead_test_matching_avg),
-            p95: round(aggregated.overhead_test_matching_p95)
-          },
-          routing_rules: %{
-            avg: round(aggregated.overhead_routing_avg),
-            p95: round(aggregated.overhead_routing_p95)
-          },
-          request_prep: %{
-            avg: round(aggregated.overhead_request_prep_avg),
-            p95: round(aggregated.overhead_request_prep_p95)
-          },
-          connect_setup: %{
-            avg: round(aggregated.overhead_connect_setup_avg),
-            p95: round(aggregated.overhead_connect_setup_p95)
-          },
-          broadcast_total: %{
-            avg: round(aggregated.overhead_broadcast_avg),
-            p95: round(aggregated.overhead_broadcast_p95)
-          },
-          resp_proc_total: %{
-            avg: round(aggregated.overhead_resp_proc_avg),
-            p95: round(aggregated.overhead_resp_proc_p95)
-          },
-          response_send: %{
-            avg: round(aggregated.overhead_response_send_avg),
-            p95: round(aggregated.overhead_response_send_p95)
-          }
-        },
-        # Calculated total overhead
-        total_overhead: %{
-          avg: round(aggregated.total_overhead_avg),
-          p95: round(aggregated.total_overhead_p95)
-        },
-        # Per-protocol overhead
-        h1_overhead: %{
-          avg: round(Map.get(aggregated, :h1_overhead_avg, 0.0)),
-          p95: round(Map.get(aggregated, :h1_overhead_p95, 0.0))
-        },
-        h2_overhead: %{
-          avg: round(Map.get(aggregated, :h2_overhead_avg, 0.0)),
-          p95: round(Map.get(aggregated, :h2_overhead_p95, 0.0))
-        },
-        h1_response_time: %{
-          avg: round(Map.get(aggregated, :h1_response_time_avg, 0.0)),
-          p95: round(Map.get(aggregated, :h1_response_time_p95, 0.0))
-        },
-        h2_response_time: %{
-          avg: round(Map.get(aggregated, :h2_response_time_avg, 0.0)),
-          p95: round(Map.get(aggregated, :h2_response_time_p95, 0.0))
-        },
-        # HTTP/2 hot path metrics
-        h2_hot_path: %{
-          hpax_decode: %{
-            avg: round(Map.get(aggregated, :h2_hpax_decode_avg, 0.0)),
-            p95: round(Map.get(aggregated, :h2_hpax_decode_p95, 0.0))
-          },
-          upstream_call: %{
-            avg: round(Map.get(aggregated, :h2_upstream_call_avg, 0.0)),
-            p95: round(Map.get(aggregated, :h2_upstream_call_p95, 0.0))
-          },
-          hpax_encode: %{
-            avg: round(Map.get(aggregated, :h2_hpax_encode_avg, 0.0)),
-            p95: round(Map.get(aggregated, :h2_hpax_encode_p95, 0.0))
-          },
-          task_schedule: %{
-            avg: round(Map.get(aggregated, :h2_task_schedule_avg, 0.0)),
-            p95: round(Map.get(aggregated, :h2_task_schedule_p95, 0.0))
-          },
-          writer_completion: %{
-            avg: round(Map.get(aggregated, :h2_writer_completion_avg, 0.0)),
-            p95: round(Map.get(aggregated, :h2_writer_completion_p95, 0.0))
-          }
-        }
-      }
-    end
-  end
-
-  defp calculate_rps(metrics, prev_count, prev_timestamp) do
-    now = System.monotonic_time(:millisecond)
-    current_count = metrics.total_requests
-    elapsed_ms = now - prev_timestamp
-
-    rps =
-      cond do
-        # First load - just initialize, don't calculate RPS
-        prev_count == 0 ->
-          0.0
-
-        # Need at least 1 second of data for meaningful RPS
-        elapsed_ms < 1000 ->
-          0.0
-
-        # Normal calculation
-        current_count > prev_count ->
-          delta = current_count - prev_count
-          delta / (elapsed_ms / 1000)
-
-        true ->
-          0.0
-      end
-
-    {Float.round(rps, 1), current_count, now}
-  end
-
+  # ------------------------------------------------------------------
   # Format helpers for templates
+  # ------------------------------------------------------------------
+
+  @doc """
+  Renders a microsecond duration. `nil` — a percentile the aggregate does not
+  carry — renders as an en dash; it is NEVER shown as 0.
+  """
+  def format_microseconds(nil), do: "–"
+
   def format_microseconds(us) when is_number(us) and us > 0 do
     cond do
       us >= 1_000_000 -> "#{Float.round(us / 1_000_000, 2)}s"
@@ -966,12 +884,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     end
   end
 
-  def format_microseconds(_), do: "-"
+  def format_microseconds(us) when is_number(us), do: "0μs"
+  def format_microseconds(_), do: "–"
 
   def format_number(n) when is_number(n) do
     cond do
       n >= 1_000_000 -> "#{Float.round(n / 1_000_000, 1)}M"
       n >= 1_000 -> "#{Float.round(n / 1_000, 1)}K"
+      is_float(n) -> "#{Float.round(n, 1)}"
       true -> "#{n}"
     end
   end
@@ -993,48 +913,265 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   def format_bytes(bytes) when is_integer(bytes), do: "#{bytes} B"
   def format_bytes(_), do: "-"
 
-  def format_time_ago(nil, _now), do: "never"
-
-  def format_time_ago(%DateTime{} = dt, %DateTime{} = now) do
-    diff_seconds = DateTime.diff(now, dt, :second)
-
-    cond do
-      diff_seconds < 5 ->
-        "just now"
-
-      diff_seconds < 60 ->
-        "#{diff_seconds} seconds ago"
-
-      diff_seconds < 3600 ->
-        minutes = div(diff_seconds, 60)
-        if minutes == 1, do: "1 minute ago", else: "#{minutes} minutes ago"
-
-      diff_seconds < 86_400 ->
-        hours = div(diff_seconds, 3600)
-        if hours == 1, do: "1 hour ago", else: "#{hours} hours ago"
-
-      true ->
-        days = div(diff_seconds, 86_400)
-        if days == 1, do: "1 day ago", else: "#{days} days ago"
-    end
-  end
-
-  def format_time_ago(_, _), do: "unknown"
-
   def format_rps(rps) when is_number(rps) do
     cond do
       rps >= 1_000_000 -> "#{Float.round(rps / 1_000_000, 2)}M"
       rps >= 1_000 -> "#{Float.round(rps / 1_000, 1)}K"
-      rps >= 1 -> "#{Float.round(rps, 1)}"
-      rps > 0 -> "#{Float.round(rps, 2)}"
+      rps >= 1 -> "#{Float.round(rps / 1.0, 1)}"
+      rps > 0 -> "#{Float.round(rps / 1.0, 2)}"
       true -> "0"
     end
   end
 
   def format_rps(_), do: "0"
 
-  # Timeline data loading functions
-  # Uses PerformanceMetricSnapshot data (saved every minute) for timeline visualization
+  @doc "Reads an aggregate key, returning nil when the metric does not exist."
+  def metric(map, key), do: Map.get(map, key)
+
+  # ------------------------------------------------------------------
+  # Reusable presentation pieces
+  # ------------------------------------------------------------------
+
+  attr :source, :atom, required: true, values: [:aggregated, :live]
+
+  @doc """
+  Says where a section's numbers come from. Snapshot-backed sections span
+  every instance sharing the database; live sections are this node only.
+  """
+  def source_badge(assigns) do
+    ~H"""
+    <span
+      :if={@source == :aggregated}
+      data-source="aggregated"
+      title="Snapshot-backed. Saved every minute and shared by every instance using this database."
+      class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+    >
+      <.icon name="hero-circle-stack" class="w-3 h-3" /> aggregated
+    </span>
+    <span
+      :if={@source == :live}
+      data-source="live"
+      title="Point-in-time read from this instance only. Other instances sharing this database are not included."
+      class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+    >
+      <.icon name="hero-bolt" class="w-3 h-3" /> this instance, live
+    </span>
+    """
+  end
+
+  attr :state, :atom, required: true, values: [:data, :zero, :no_data]
+
+  @doc "Section-level emptiness label. Renders nothing when data is present."
+  def section_state_badge(assigns) do
+    ~H"""
+    <span
+      :if={@state == :zero}
+      class="text-xs text-gray-500 dark:text-gray-400"
+      title="Snapshots exist for this window; every counter measured zero."
+    >
+      no activity in this window
+    </span>
+    <span :if={@state == :no_data} class="text-xs text-gray-500 dark:text-gray-400">
+      No data yet
+    </span>
+    """
+  end
+
+  attr :message, :string, default: "Nothing has been recorded in this window yet."
+
+  @doc "Explicit no-data body, rendered INSTEAD of a grid of zeros."
+  def section_empty(assigns) do
+    ~H"""
+    <div class="rounded-lg border border-dashed border-gray-300 dark:border-gray-600 py-6 text-center">
+      <p class="text-sm text-gray-500 dark:text-gray-400">{@message}</p>
+    </div>
+    """
+  end
+
+  attr :label, :string, required: true
+  attr :value, :string, required: true
+  attr :tone, :string, default: "text-gray-900 dark:text-white"
+  attr :hint, :string, default: nil
+
+  def stat_tile(assigns) do
+    ~H"""
+    <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
+      <div class="text-sm font-medium text-gray-500 dark:text-gray-400">{@label}</div>
+      <div class={["mt-1 text-2xl font-semibold", @tone]}>{@value}</div>
+      <div :if={@hint} class="text-xs text-gray-400 dark:text-gray-500 mt-1">{@hint}</div>
+    </div>
+    """
+  end
+
+  attr :label, :string, required: true
+  attr :value, :string, required: true
+  attr :tone, :string, default: "text-gray-900 dark:text-white"
+  attr :divider, :boolean, default: false
+
+  attr :scope, :atom,
+    required: true,
+    values: [:tenant, :installation],
+    doc: """
+    Which population this number describes: `:tenant` for a figure read off
+    `PerformanceMetricSnapshot` (this tenant's, or the sum across tenants when
+    no tenant is selected), `:installation` for one off `SystemMetricSnapshot`,
+    which no tenant can ever claim.
+
+    Required rather than defaulted on purpose. The Front Doors section mixes
+    both, and scope used to live only in hand-written label prefixes and the
+    section's prose — which then drifted twice behind the data. A row that
+    cannot state its own scope should not render.
+    """
+
+  attr :mark_scope, :boolean,
+    default: false,
+    doc: """
+    Render the scope as a visible chip. Set it on cards that MIX scopes, where
+    a reader otherwise has to infer which population a row belongs to. Uniform
+    cards leave it off — chipping every row there is noise, and the section
+    heading already says what they are.
+    """
+
+  def stat_row(assigns) do
+    ~H"""
+    <div class={[
+      "flex justify-between items-center gap-2 text-sm",
+      @divider && "pt-2 border-t border-gray-200 dark:border-gray-600"
+    ]}>
+      <span class="text-gray-500 dark:text-gray-400 flex items-center gap-1.5 min-w-0">
+        <span class="truncate">{@label}</span>
+        <span
+          :if={@mark_scope}
+          data-scope={@scope}
+          class={[
+            "shrink-0 px-1 py-px rounded text-[10px] font-medium uppercase tracking-wide",
+            scope_chip_class(@scope)
+          ]}
+        >
+          {scope_chip_label(@scope)}
+        </span>
+      </span>
+      <span class={["font-mono shrink-0", @tone]}>{@value}</span>
+    </div>
+    """
+  end
+
+  defp scope_chip_label(:tenant), do: "this tenant"
+  defp scope_chip_label(:installation), do: "installation"
+
+  defp scope_chip_class(:tenant),
+    do: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+
+  defp scope_chip_class(:installation),
+    do: "bg-gray-200 text-gray-600 dark:bg-gray-600 dark:text-gray-300"
+
+  attr :title, :string, required: true
+  attr :metrics, :map, required: true
+  attr :prefix, :atom, required: true
+  attr :percentiles, :list, default: [:p50, :p95, :p99]
+
+  attr :samples_key, :atom,
+    default: nil,
+    doc:
+      "Aggregate key holding this group's sample count. Defaults to `<prefix>_samples`; " <>
+        "reverse handshakes carry theirs as `reverse_handshakes` because the count is also " <>
+        "a front-door figure in its own right."
+
+  @doc """
+  A latency card. Percentiles the aggregate genuinely lacks (checkout has no
+  p99, the handshake groups have neither p50 nor p99) render as "–" — they are
+  never fabricated as 0, which is the defect this replaces.
+  """
+  def latency_card(assigns) do
+    ~H"""
+    <div>
+      <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">{@title}</h4>
+      <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
+        <.stat_row
+          scope={:tenant}
+          label="Average"
+          value={format_microseconds(metric(@metrics, :"#{@prefix}_avg"))}
+        />
+        <.stat_row
+          :if={:p50 in @percentiles}
+          scope={:tenant}
+          label="P50"
+          value={format_microseconds(metric(@metrics, :"#{@prefix}_p50"))}
+        />
+        <.stat_row
+          :if={:p50 not in @percentiles}
+          scope={:tenant}
+          label="P50"
+          value="–"
+          tone="text-gray-400 dark:text-gray-500"
+        />
+        <.stat_row
+          scope={:tenant}
+          label="P95"
+          value={format_microseconds(metric(@metrics, :"#{@prefix}_p95"))}
+          tone="text-yellow-600 dark:text-yellow-400"
+        />
+        <.stat_row
+          :if={:p99 in @percentiles}
+          scope={:tenant}
+          label="P99"
+          value={format_microseconds(metric(@metrics, :"#{@prefix}_p99"))}
+          tone="text-orange-600 dark:text-orange-400"
+        />
+        <.stat_row
+          :if={:p99 not in @percentiles}
+          scope={:tenant}
+          label="P99"
+          value="–"
+          tone="text-gray-400 dark:text-gray-500"
+        />
+        <.stat_row
+          scope={:tenant}
+          label="Max"
+          value={format_microseconds(metric(@metrics, :"#{@prefix}_max"))}
+          tone="text-red-600 dark:text-red-400"
+        />
+        <.stat_row
+          scope={:tenant}
+          label="Samples"
+          value={format_number(metric(@metrics, @samples_key || :"#{@prefix}_samples") || 0)}
+          tone="text-gray-600 dark:text-gray-300"
+          divider
+        />
+        <p class="text-xs text-gray-400 dark:text-gray-500">
+          Worst minute P95: {format_microseconds(metric(@metrics, :"#{@prefix}_p95_worst"))}
+        </p>
+      </div>
+    </div>
+    """
+  end
+
+  attr :title, :string, required: true
+  attr :avg, :any, required: true
+  attr :p95, :any, required: true
+
+  def overhead_card(assigns) do
+    ~H"""
+    <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3">
+      <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
+        {@title}
+      </h4>
+      <div class="space-y-1">
+        <.stat_row scope={:tenant} label="Avg" value={format_microseconds(@avg)} />
+        <.stat_row
+          scope={:tenant}
+          label="P95"
+          value={format_microseconds(@p95)}
+          tone="text-yellow-600 dark:text-yellow-400"
+        />
+      </div>
+    </div>
+    """
+  end
+
+  # ------------------------------------------------------------------
+  # Timeline
+  # ------------------------------------------------------------------
 
   defp load_timeline_data(socket) do
     tenant_id = socket.assigns.tenant_id
@@ -1042,13 +1179,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     if tenant_id && connected?(socket) do
       graph_type = socket.assigns.timeline_graph
       {from, to} = get_timeline_date_range(socket)
+      paused? = socket.assigns[:paused_at] != nil
+      live_depth = socket.assigns[:system_live] && Map.get(socket.assigns.system_live, :depth)
 
       socket
       |> assign(:timeline_loading, true)
       |> start_async(:load_timeline, fn ->
-        case load_metric_snapshots(tenant_id, from, to) do
+        case load_metric_snapshots(graph_type, tenant_id, from, to) do
           {:ok, snapshots} ->
-            buckets = format_snapshots_as_buckets(graph_type, snapshots)
+            buckets =
+              format_snapshots_as_buckets(graph_type, snapshots) ++
+                provisional_buckets(graph_type, tenant_id, paused?, live_depth)
+
             {:ok, %{graph_type: graph_type, buckets: buckets, from: from, to: to}}
 
           {:error, reason} ->
@@ -1086,11 +1228,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     end
   end
 
-  defp load_metric_snapshots(tenant_id, from, to) do
+  # Recording depth is installation-global: it lives in the system table, not
+  # in the tenant's rows.
+  defp load_metric_snapshots("recording_depth", _tenant_id, from, to) do
+    {:ok,
+     SystemMetricSnapshot.in_range!(%{from_time: from, to_time: to}, actor: SystemActor.new())}
+  rescue
+    e -> {:error, e}
+  end
+
+  defp load_metric_snapshots(_graph_type, tenant_id, from, to) do
     snapshots =
       PerformanceMetricSnapshot.for_tenant_in_range!(
         %{tenant_id: tenant_id, from_time: from, to_time: to},
-        actor: ReactiveProxy.SystemActor.new(),
+        actor: SystemActor.new(),
         tenant: tenant_id
       )
 
@@ -1099,82 +1250,146 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     e -> {:error, e}
   end
 
-  defp format_snapshots_as_buckets("total_overhead", snapshots) do
+  # The current minute has not been flushed yet, so a chart built only from
+  # rows always trails the tiles by up to a minute. Append it as a marked
+  # provisional bucket instead.
+  defp provisional_buckets(_graph_type, _tenant_id, true, _live_depth), do: []
+
+  defp provisional_buckets("recording_depth", _tenant_id, false, nil), do: []
+
+  defp provisional_buckets("recording_depth", _tenant_id, false, live_depth) do
+    [
+      live_depth
+      |> peak_depth_by_buffer()
+      |> Map.put(:t, DateTime.to_iso8601(current_minute()))
+      |> Map.put(:provisional, true)
+    ]
+  end
+
+  defp provisional_buckets(graph_type, tenant_id, false, _live_depth) do
+    # `from: now` puts the lower id bound past every flushed row, so this
+    # returns the in-memory window alone.
+    case PerformanceMetrics.get_metrics_for_tenant(tenant_id, from: DateTime.utc_now()) do
+      %{snapshot_count: count} = live when count > 0 ->
+        graph_type
+        |> format_snapshots_as_buckets([Map.put(live, :snapshot_at, current_minute())])
+        |> Enum.map(&Map.put(&1, :provisional, true))
+
+      _ ->
+        []
+    end
+  rescue
+    e ->
+      Logger.error("[MetricsTab] Failed to build provisional timeline bucket: #{inspect(e)}")
+      []
+  end
+
+  defp current_minute do
+    now = DateTime.utc_now()
+    %{now | second: 0, microsecond: {0, 0}}
+  end
+
+  @doc """
+  Shapes snapshot rows into timeline buckets for one series (data-model §5).
+
+  `requests_per_sec`, `response_time`, `errors_refusals`,
+  `websocket_throughput` and `ssl_handshake` read `PerformanceMetricSnapshot`
+  rows; `recording_depth` reads `SystemMetricSnapshot` rows. Durations stay in
+  microseconds — the chart formats them.
+  """
+  def format_snapshots_as_buckets("requests_per_sec", snapshots) do
     Enum.map(snapshots, fn snapshot ->
       %{
-        t: DateTime.to_iso8601(snapshot.snapshot_at),
-        avg: snapshot.total_overhead_avg || 0,
-        p95: snapshot.total_overhead_p95 || 0,
-        max: snapshot.total_overhead_max || 0
+        t: bucket_time(snapshot),
+        avg: rate(num(snapshot, :total_requests), interval_seconds(snapshot)),
+        peak: num(snapshot, :max_requests_per_second)
       }
     end)
   end
 
-  defp format_snapshots_as_buckets("response_time", snapshots) do
+  def format_snapshots_as_buckets("response_time", snapshots) do
     Enum.map(snapshots, fn snapshot ->
       %{
-        t: DateTime.to_iso8601(snapshot.snapshot_at),
-        avg: snapshot.latency_avg || 0,
-        p95: snapshot.latency_p95 || 0,
-        max: snapshot.latency_max || 0
+        t: bucket_time(snapshot),
+        avg: num(snapshot, :latency_avg),
+        p95: num(snapshot, :latency_p95),
+        max: num(snapshot, :latency_max)
       }
     end)
   end
 
-  defp format_snapshots_as_buckets("requests_per_sec", snapshots) do
+  def format_snapshots_as_buckets("errors_refusals", snapshots) do
     Enum.map(snapshots, fn snapshot ->
-      # Each snapshot covers 60 seconds, so divide by 60 to get avg per-second rate
-      requests = snapshot.total_requests || 0
-      avg_rate = if requests > 0, do: Float.round(requests / 60.0, 2), else: 0.0
-      # Peak is the max requests in any single second during the interval
-      peak_rate = snapshot.max_requests_per_second || 0
-
       %{
-        t: DateTime.to_iso8601(snapshot.snapshot_at),
-        avg: avg_rate,
-        peak: peak_rate
+        t: bucket_time(snapshot),
+        errors_5xx: num(snapshot, :responses_5xx),
+        refusals: num(snapshot, :front_door_refusals)
       }
     end)
   end
 
-  defp format_snapshots_as_buckets(_graph_type, snapshots) do
-    # Default to requests per second
-    format_snapshots_as_buckets("requests_per_sec", snapshots)
+  def format_snapshots_as_buckets("websocket_throughput", snapshots) do
+    Enum.map(snapshots, fn snapshot ->
+      interval = interval_seconds(snapshot)
+
+      %{
+        t: bucket_time(snapshot),
+        messages_per_sec:
+          rate(num(snapshot, :ws_messages_c2u) + num(snapshot, :ws_messages_u2c), interval),
+        bytes_per_sec: rate(num(snapshot, :ws_bytes_c2u) + num(snapshot, :ws_bytes_u2c), interval)
+      }
+    end)
   end
 
-  # Format a single snapshot for appending to the chart (used by live updates)
-  defp format_snapshot_for_graph("total_overhead", snapshot_data) do
-    %{
-      t: DateTime.to_iso8601(snapshot_data.snapshot_at),
-      avg: snapshot_data.total_overhead_avg || 0,
-      p95: snapshot_data.total_overhead_p95 || 0,
-      max: snapshot_data.total_overhead_max || 0
-    }
+  def format_snapshots_as_buckets("ssl_handshake", snapshots) do
+    Enum.map(snapshots, fn snapshot ->
+      %{
+        t: bucket_time(snapshot),
+        avg: num(snapshot, :ssl_handshake_avg),
+        p95: num(snapshot, :ssl_handshake_p95)
+      }
+    end)
   end
 
-  defp format_snapshot_for_graph("response_time", snapshot_data) do
-    %{
-      t: DateTime.to_iso8601(snapshot_data.snapshot_at),
-      avg: snapshot_data.latency_avg || 0,
-      p95: snapshot_data.latency_p95 || 0,
-      max: snapshot_data.latency_max || 0
-    }
+  def format_snapshots_as_buckets("recording_depth", snapshots) do
+    Enum.map(snapshots, fn snapshot ->
+      @recording_buffers
+      |> Map.new(fn {prefix, _label} -> {prefix, num(snapshot, :"#{prefix}_depth_max")} end)
+      |> Map.put(:t, bucket_time(snapshot))
+    end)
   end
 
-  defp format_snapshot_for_graph("requests_per_sec", snapshot_data) do
-    # Use both average and peak RPS from the snapshot
-    avg_rate = snapshot_data.requests_per_second || 0.0
-    peak_rate = snapshot_data.max_requests_per_second || 0
+  def format_snapshots_as_buckets(graph_type, _snapshots) do
+    message = "[MetricsTab] unknown timeline graph type: #{inspect(graph_type)}"
 
-    %{
-      t: DateTime.to_iso8601(snapshot_data.snapshot_at),
-      avg: Float.round(avg_rate, 2),
-      peak: peak_rate
-    }
+    if @raise_on_unknown_graph do
+      raise ArgumentError, message
+    else
+      Logger.error(message)
+      []
+    end
   end
 
-  defp format_snapshot_for_graph(_graph_type, snapshot_data) do
-    format_snapshot_for_graph("requests_per_sec", snapshot_data)
+  defp bucket_time(snapshot), do: DateTime.to_iso8601(Map.fetch!(snapshot, :snapshot_at))
+
+  defp interval_seconds(snapshot) do
+    case Map.get(snapshot, :interval_seconds) do
+      seconds when is_number(seconds) and seconds > 0 -> seconds
+      _ -> 60
+    end
+  end
+
+  defp rate(total, seconds), do: Float.round(total / seconds, 2)
+
+  # Live append of a freshly flushed minute. The broadcast payload carries the
+  # tenant series only — recording depth is global and has no place in it.
+  defp format_snapshot_for_graph("recording_depth", _snapshot_data), do: :skip
+
+  defp format_snapshot_for_graph(graph_type, snapshot_data) do
+    case format_snapshots_as_buckets(graph_type, [snapshot_data]) do
+      [bucket] -> bucket
+      _ -> :skip
+    end
   end
 
   defp cache_timeline_data(socket, graph_type, data) do
@@ -1192,7 +1407,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   defp push_cached_timeline_data(socket, graph_type, cached) do
-    # Push init event
     socket =
       push_event(socket, "timeline:init", %{
         graph_type: graph_type,
@@ -1203,7 +1417,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         theme: "light"
       })
 
-    # Push cached data (already formatted)
     push_event(socket, "timeline:data", %{
       graph_type: graph_type,
       buckets: cached.buckets,

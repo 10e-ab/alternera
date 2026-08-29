@@ -131,7 +131,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     filters_changed = filters != socket.assigns.filters
 
     # Check for metric_timeline_graph parameter change
-    new_metric_timeline_graph = Map.get(params, "metric_timeline_graph", "total_overhead")
+    new_metric_timeline_graph = Map.get(params, "metric_timeline_graph", "response_time")
 
     # Update URL params with current params
     time_range_str = if new_time_range == :custom, do: "custom", else: to_string(new_time_range)
@@ -1462,7 +1462,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     stats_collapsed = parse_bool_param(Map.get(params, "stats_collapsed"))
     filters_collapsed = parse_bool_param(Map.get(params, "monitor_filters_collapsed"))
     paused_at = FrozenWindow.parse(params)
-    metric_timeline_graph = Map.get(params, "metric_timeline_graph", "total_overhead")
+    metric_timeline_graph = Map.get(params, "metric_timeline_graph", "response_time")
 
     url_params =
       build_url_params(

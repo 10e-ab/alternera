@@ -1571,10 +1571,6 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     # to get metrics for just this protocol run (not cumulative).
     server_metrics_after = PerformanceMetrics.get_metrics_summary()
 
-    # Store per-protocol server-side overhead as PerformanceMetric records
-    # Uses the after-snapshot (best available for this protocol run)
-    store_server_protocol_overhead(run.id, server_metrics_after, actor)
-
     status = determine_load_test_status(exit_code, output, parsed_metrics)
     scenario_count = count_unique_scenarios(parsed_metrics)
 
@@ -1600,72 +1596,21 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     if status == :passed, do: :ok, else: :error
   end
 
-  defp store_server_protocol_overhead(_run_id, nil, _actor), do: :ok
-
-  defp store_server_protocol_overhead(run_id, server_metrics, actor) do
-    timing = server_metrics["timing"] || %{}
-
-    metrics =
-      build_overhead_metrics(timing, run_id)
-      |> Enum.reject(&is_nil/1)
-
-    Enum.each(metrics, fn metric ->
-      case PerformanceMetric.create(metric, actor: actor) do
-        {:ok, _} ->
-          :ok
-
-        {:error, error} ->
-          Logger.error("Failed to create server overhead metric: #{inspect(error)}")
-      end
-    end)
-  end
-
-  defp build_overhead_metrics(timing, run_id) do
-    [
-      overhead_metric(
-        "server_h1_overhead_avg",
-        "avg",
-        timing["total_request_h1"],
-        timing["request_http1"],
-        run_id
-      ),
-      overhead_metric(
-        "server_h1_overhead_p95",
-        "p95",
-        timing["total_request_h1"],
-        timing["request_http1"],
-        run_id
-      ),
-      overhead_metric(
-        "server_h2_overhead_avg",
-        "avg",
-        timing["total_request_h2"],
-        timing["request_http2"],
-        run_id
-      ),
-      overhead_metric(
-        "server_h2_overhead_p95",
-        "p95",
-        timing["total_request_h2"],
-        timing["request_http2"],
-        run_id
-      )
-    ]
-  end
-
-  defp overhead_metric(_name, _stat, nil, _outbound, _run_id), do: nil
-  defp overhead_metric(_name, _stat, _total, nil, _run_id), do: nil
-
-  defp overhead_metric(name, stat, total, outbound, run_id) do
-    %{
-      metric_name: name,
-      scenario_number: 0,
-      scenario_name: "Server Telemetry",
-      value: max((total[stat] || 0) - (outbound[stat] || 0), 0) / 1000,
-      unit: "ms",
-      test_run_id: run_id
-    }
-  end
+  # Feature 033 retired the server-side per-protocol OVERHEAD metrics
+  # (`server_h1_overhead_*` / `server_h2_overhead_*`). They were computed as
+  # `total_request_h<n>` minus `request_http<n>`, and the subtrahend came from
+  # the outbound `[:reactive_proxy, :pool, :request]` event whose emitter was
+  # deleted with the Mint pools in feature 024 — so every one of them has
+  # evaluated to `nil` and stored nothing since then. There is no outbound-call
+  # timing event on the streaming path to rebuild them from, so rather than keep
+  # a producer that can only ever produce nothing, the metric is retired.
+  #
+  # The Observatory's server-overhead chart is deliberately LEFT IN PLACE: it
+  # reads persisted `PerformanceMetric` rows and still renders the historical
+  # ones, and drops to an empty series on its own when there are none.
+  #
+  # The full server-side telemetry snapshot is still captured on the run itself
+  # (`server_metrics`), now carrying the reworked metric set.
 
   defp load_parsed_metrics(protocol, project_root, raw_output, test_started_at) do
     reports_dir = Path.join([project_root, "load_test", "reports"])

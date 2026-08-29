@@ -143,6 +143,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
           failure_body
         )
 
+        emit_ws_upgrade_failed(state, :invalid_reverse_config, 502, started_us)
         {:error, :invalid_reverse_config}
     end
   end
@@ -188,13 +189,26 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
           started_us
         )
 
+        # Feature 033 (contract C1): the handshake is done — everything after
+        # this point is session time, so the upgrade span closes here.
+        emit_ws_upgrade_stop(state, started_us)
+
+        # `session_id` is nil when `build_relay_recorders/3` bailed (WS
+        # recording unavailable). Sessions and bytes stay measurable
+        # regardless, so telemetry gets a synthetic id rather than dropping
+        # the session — only per-message counts depend on the recorder.
+        session_id = Keyword.get(relay_opts, :session_id)
+        telemetry_session_id = session_id || untracked_session_id()
+        emit_ws_session_start(state, telemetry_session_id)
+
         case WebSocketRelay.relay(
                state.inbound_socket,
                normalize_upstream(upstream, transport),
                relay_opts
              ) do
           {:ok, summary} ->
-            finalize_session_recording(Keyword.get(relay_opts, :session_id), summary)
+            finalize_session_recording(session_id, summary)
+            emit_ws_session_stop(state, telemetry_session_id, summary)
             # Relay has closed both sockets. Signal `:ok` so the caller
             # (H1PoolForwarder.loop) exits cleanly without trying to
             # close the inbound a second time.
@@ -208,10 +222,14 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
             # inbound socket is closed by the caller (H1PoolForwarder) on `err`.
             close_upstream(upstream, transport)
 
-            finalize_session_recording(
-              Keyword.get(relay_opts, :session_id),
-              %{bytes_client_to_upstream: 0, bytes_upstream_to_client: 0, close_reason: :error}
-            )
+            failed_summary = %{
+              bytes_client_to_upstream: 0,
+              bytes_upstream_to_client: 0,
+              close_reason: :error
+            }
+
+            finalize_session_recording(session_id, failed_summary)
+            emit_ws_session_stop(state, telemetry_session_id, failed_summary)
 
             Logger.warning("[WebSocketUpgrade] relay setup failed: #{inspect(reason)}")
             err
@@ -226,6 +244,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
           close_upstream(upstream, transport)
           Logger.warning("[WebSocketUpgrade] post-101 send failed: #{inspect(reason)}")
           safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+          emit_ws_upgrade_failed(state, :post_101_send_failed, 502, started_us)
           err
       end
     else
@@ -238,7 +257,39 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # error tag to the client response + recorded http_exchange status (FR-019k) and
   # returns the original {:error, _}. Extracted so `upgrade_and_relay/2`'s `with`
   # keeps a single-arm `else` instead of a 7-clause error map inline.
-  defp handle_upgrade_error(
+  # Feature 033: every terminal arm is also a failed upgrade for the metrics
+  # aggregator. Emitting once here — rather than once per clause — keeps the
+  # event and the wire status derived from the SAME mapping
+  # (`ws_failure_class/1`), so the two can't drift apart.
+  defp handle_upgrade_error(error, state, parsed, requested_at, started_us) do
+    {reason, status} = ws_failure_class(error)
+    emit_ws_upgrade_failed(state, reason, status, started_us)
+    do_handle_upgrade_error(error, state, parsed, requested_at, started_us)
+  end
+
+  # Wire status + reason tag per terminal arm. MUST stay in lockstep with the
+  # `do_handle_upgrade_error/5` clauses below.
+  defp ws_failure_class({:error, :invalid_ws_request}), do: {:invalid_ws_request, 400}
+  defp ws_failure_class({:error, :ws_not_allowed}), do: {:ws_not_allowed, 403}
+  defp ws_failure_class({:error, {:upstream_connect, _}}), do: {:upstream_connect, 502}
+  defp ws_failure_class({:error, {:upstream_send, _}}), do: {:upstream_send, 502}
+  defp ws_failure_class({:error, {:upstream_recv, _}}), do: {:upstream_recv, 500}
+
+  defp ws_failure_class({:error, {:upstream_status, status, _head, _rest}}),
+    do: {:upstream_status, status}
+
+  defp ws_failure_class({:error, reason}) when is_atom(reason), do: {reason, 502}
+
+  defp ws_failure_class({:error, reason}) when is_tuple(reason) and tuple_size(reason) > 0 do
+    case elem(reason, 0) do
+      tag when is_atom(tag) -> {tag, 502}
+      _ -> {:unknown, 502}
+    end
+  end
+
+  defp ws_failure_class(_), do: {:unknown, 502}
+
+  defp do_handle_upgrade_error(
          {:error, :invalid_ws_request},
          state,
          parsed,
@@ -251,7 +302,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     {:error, :invalid_ws_request}
   end
 
-  defp handle_upgrade_error({:error, :ws_not_allowed}, state, parsed, requested_at, started_us) do
+  defp do_handle_upgrade_error({:error, :ws_not_allowed}, state, parsed, requested_at, started_us) do
     # Tenant's `allowed_inbound_protocols` excludes ws/wss. Mirrors
     # BFF's `forwarder.ex:267` 403 — policy-level refusal at the
     # proxy boundary, not an upstream 502.
@@ -260,7 +311,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     {:error, :ws_not_allowed}
   end
 
-  defp handle_upgrade_error(
+  defp do_handle_upgrade_error(
          {:error, {:upstream_connect, reason}},
          state,
          parsed,
@@ -284,7 +335,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     {:error, {:upstream_connect, reason}}
   end
 
-  defp handle_upgrade_error(
+  defp do_handle_upgrade_error(
          {:error, {:upstream_send, reason}},
          state,
          parsed,
@@ -302,7 +353,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     {:error, {:upstream_send, reason}}
   end
 
-  defp handle_upgrade_error(
+  defp do_handle_upgrade_error(
          {:error, {:upstream_recv, reason}},
          state,
          parsed,
@@ -328,7 +379,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     {:error, {:upstream_recv, reason}}
   end
 
-  defp handle_upgrade_error(
+  defp do_handle_upgrade_error(
          {:error, {:upstream_status, status, head_bytes, rest}},
          state,
          parsed,
@@ -359,7 +410,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     {:error, {:upstream_status, status}}
   end
 
-  defp handle_upgrade_error({:error, reason} = err, state, parsed, requested_at, started_us) do
+  defp do_handle_upgrade_error({:error, reason} = err, state, parsed, requested_at, started_us) do
     Logger.warning(
       "[WebSocketUpgrade] handshake failed#{reverse_log_suffix(state)}: #{inspect(reason)}"
     )
@@ -371,6 +422,87 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     send_error(state, 502, failure_body)
     safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us, failure_body)
     err
+  end
+
+  # ── metrics telemetry (feature 033, contract C1) ──────────────────────
+  #
+  # The WebSocket path was the largest uninstrumented surface in the proxy:
+  # a relay carrying thousands of messages produced no metrics at all.
+  # Emission is fire-and-forget and wrapped so a telemetry handler can
+  # never break an upgrade or a live relay (FR-012).
+
+  defp emit_ws_upgrade_stop(state, started_us) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :websocket, :upgrade, :stop],
+      %{duration_us: System.monotonic_time(:microsecond) - started_us},
+      %{tenant_id: Map.get(state, :tenant_id), direction_mode: direction_mode(state)}
+    )
+
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp emit_ws_upgrade_failed(state, reason, status, started_us) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :websocket, :upgrade, :failed],
+      %{duration_us: System.monotonic_time(:microsecond) - started_us},
+      %{
+        tenant_id: Map.get(state, :tenant_id),
+        reason: reason,
+        status: status,
+        direction_mode: direction_mode(state)
+      }
+    )
+
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp emit_ws_session_start(state, session_id) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :websocket, :session, :start],
+      %{system_time: System.system_time()},
+      %{tenant_id: Map.get(state, :tenant_id), session_id: session_id}
+    )
+
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  # Byte totals come straight off the relay summary — `direction_loop/6`
+  # already counts them, so this adds no work to the hot loop.
+  defp emit_ws_session_stop(state, session_id, summary) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :websocket, :session, :stop],
+      %{
+        duration_us: Map.get(summary, :duration_us, 0),
+        bytes_c2u: Map.get(summary, :bytes_client_to_upstream, 0),
+        bytes_u2c: Map.get(summary, :bytes_upstream_to_client, 0)
+      },
+      %{
+        tenant_id: Map.get(state, :tenant_id),
+        session_id: session_id,
+        close_reason: Map.get(summary, :close_reason, :half_close)
+      }
+    )
+
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp direction_mode(state) do
+    case Map.get(state, :reverse) do
+      nil -> :forward
+      _ -> :reverse
+    end
+  end
+
+  defp untracked_session_id do
+    "untracked-" <> Integer.to_string(System.unique_integer([:positive]))
   end
 
   # WSS-upstream certificate failures were a Certificate Errors monitor
