@@ -1993,7 +1993,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 <.icon
                   name="hero-chevron-right"
                   class={
-                    "w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+                    "delayed-spin w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
                       if(is_expanded, do: "rotate-90", else: "")
                   }
                 />
@@ -2098,7 +2098,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 <.icon
                   name="hero-chevron-right"
                   class={
-                    "w-3.5 h-3.5 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+                    "delayed-spin w-3.5 h-3.5 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
                       if(is_row_expanded, do: "rotate-90", else: "")
                   }
                 />

@@ -80,7 +80,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
               <.icon
                 name="hero-chevron-right"
                 class={
-                  "w-4 h-4 transition-transform duration-150 " <>
+                  "delayed-spin w-4 h-4 transition-transform duration-150 " <>
                     if(@filters_collapsed, do: "", else: "rotate-90")
                 }
               />

@@ -184,7 +184,7 @@
           <.icon
             name="hero-chevron-right"
             class={
-              "w-4 h-4 transition-transform duration-150 " <>
+              "delayed-spin w-4 h-4 transition-transform duration-150 " <>
                 if(@filters_collapsed, do: "", else: "rotate-90")
             }
           />
@@ -268,7 +268,9 @@
         :if={@filters_collapsed}
         class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap"
       >
-        <%= if @loading do %>
+        <%!-- Keep the count text during reloads (the refresh icon already
+             spins) so the header row doesn't shift width. --%>
+        <%= if @loading && @displayed_count == 0 do %>
           Loading...
         <% else %>
           Showing {@displayed_count} exchanges
@@ -564,7 +566,7 @@
         target={@myself}
       >
         <:left_content>
-          <%= if @loading do %>
+          <%= if @loading && @displayed_count == 0 do %>
             Loading...
           <% else %>
             Showing {@displayed_count} exchanges

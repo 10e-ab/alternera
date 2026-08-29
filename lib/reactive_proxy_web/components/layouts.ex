@@ -635,14 +635,19 @@ defmodule ReactiveProxyWeb.Layouts do
       navigate={@navigate}
       data-shortcut={@shortcut}
       class={[
-        "px-2 py-2 rounded-md text-sm font-medium whitespace-nowrap",
+        "inline-flex items-center px-2 py-2 rounded-md text-sm font-medium whitespace-nowrap",
         @active && "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200",
         !@active &&
           "text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
       ]}
       title={@label}
     >
-      <.icon name={@icon} class="w-4 h-4" />
+      <%!-- During live navigation (>200ms) the icon cross-fades into a
+           spinner — LiveView puts phx-click-loading on the link itself. --%>
+      <span class="relative inline-flex w-4 h-4 shrink-0">
+        <.icon name={@icon} class="delayed-spinner-original w-4 h-4" />
+        <.icon name="hero-arrow-path" class="delayed-spinner absolute inset-0 w-4 h-4 animate-spin" />
+      </span>
       <span class={[@label_class, "ml-1"]}>{@label}</span>
     </.link>
     """
@@ -667,7 +672,10 @@ defmodule ReactiveProxyWeb.Layouts do
         !@active && "text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
       ]}
     >
-      <.icon name={@icon} class="w-4 h-4" />
+      <span class="relative inline-flex w-4 h-4">
+        <.icon name={@icon} class="delayed-spinner-original w-4 h-4" />
+        <.icon name="hero-arrow-path" class="delayed-spinner absolute inset-0 w-4 h-4 animate-spin" />
+      </span>
       {@label}
     </.link>
     """

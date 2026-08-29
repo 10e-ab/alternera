@@ -87,7 +87,7 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
           <.icon
             name="hero-chevron-right"
             class={
-              "w-4 h-4 transition-transform duration-150 " <>
+              "delayed-spin w-4 h-4 transition-transform duration-150 " <>
                 if(@collapsed, do: "", else: "rotate-90")
             }
           />

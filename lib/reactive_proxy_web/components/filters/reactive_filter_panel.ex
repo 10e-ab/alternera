@@ -212,7 +212,8 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
           :if={@collapsed}
           class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap"
         >
-          <%= if @loading do %>
+          <%!-- Keep the count text in place during reloads so the row doesn't shift. --%>
+          <%= if @loading && (@displayed_count || 0) == 0 do %>
             Loading...
           <% else %>
             Showing {@displayed_count}<span :if={is_integer(@total_count) and @total_count > 0}> of {@total_count}</span> {@item_type}
@@ -307,7 +308,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
 
         <div class="mt-4 flex flex-wrap justify-between items-center gap-2">
           <div class="text-sm text-gray-600 dark:text-gray-400">
-            <%= if @loading do %>
+            <%= if @loading && (@displayed_count || 0) == 0 do %>
               Loading...
             <% else %>
               Showing {@displayed_count}<span :if={is_integer(@total_count) and @total_count > 0}> of {@total_count}</span> {@item_type}

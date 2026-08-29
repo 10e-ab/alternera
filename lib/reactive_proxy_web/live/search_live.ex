@@ -5756,7 +5756,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               <.icon
                 name="hero-chevron-right"
                 class={
-                  "w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+                  "delayed-spin w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
                     if(is_expanded, do: "rotate-90", else: "")
                 }
               />
@@ -5813,7 +5813,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               <.icon
                 name="hero-chevron-right"
                 class={
-                  "w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+                  "delayed-spin w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
                     if(is_exchange_expanded, do: "rotate-90", else: "")
                 }
               />

@@ -386,6 +386,113 @@
   backface-visibility: hidden;
 }
 
+/* Spin the chevron while an expand/collapse click's round-trip is in flight
+   (expanding fetches the exchange bodies from the DB). row-expanded is
+   toggled client-side BEFORE the push, so the row already reflects the
+   target state: present = expanding (forward from 90°, where the transition
+   just put the chevron), absent = collapsing (reverse from 0°). The 200ms
+   animation-delay keeps fast round-trips flicker-free — the normal
+   transition-transform rotation plays during the delay, then the animation
+   takes over. For pending rows the row-expand-queued spin above continues
+   seamlessly after the ack. */
+@keyframes chevron-spin-reverse {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+.row-expanded > .main-row-content.phx-click-loading .expand-chevron {
+  animation: chevron-spin-from-90 1s linear 200ms infinite;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+[data-row-id]:not(.row-expanded) > .main-row-content.phx-click-loading .expand-chevron {
+  animation: chevron-spin-reverse 1s linear 200ms infinite;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+/* Delayed spinner: a stacked-element pattern that only swaps in after 200ms
+   of phx-click-loading so fast actions never flicker. The original element
+   stays in normal flow with `delayed-spinner-original`; the spinner overlays
+   it absolutely with `delayed-spinner`. `transition: opacity 0s linear 200ms`
+   = instant swap, but only once the action has been pending for 200ms. */
+.delayed-spinner-original {
+  transition: opacity 0s linear 200ms;
+}
+
+.phx-click-loading.delayed-spinner-original,
+.phx-click-loading .delayed-spinner-original {
+  opacity: 0;
+}
+
+.delayed-spinner {
+  opacity: 0;
+  transition: opacity 0s linear 200ms;
+}
+
+.phx-click-loading.delayed-spinner,
+.phx-click-loading .delayed-spinner {
+  opacity: 1;
+}
+
+/* Inline variant: a spinner that fades in just LEFT of a label after the
+   click has been in flight for 200ms. Absolutely anchored outside the
+   normal flow (right: 100% = left of the positioned parent's content), so
+   the label never shifts. Vertical centering uses auto margins instead of
+   translateY because animate-spin owns the transform. The parent needs
+   `relative`. */
+.delayed-spinner-inline {
+  position: absolute;
+  right: 100%;
+  top: 0;
+  bottom: 0;
+  margin-top: auto;
+  margin-bottom: auto;
+  margin-right: 0.25rem;
+  width: 0.875rem !important;
+  height: 0.875rem !important;
+  opacity: 0;
+  transition: opacity 0s linear 200ms;
+}
+
+.phx-click-loading.delayed-spinner-inline,
+.phx-click-loading .delayed-spinner-inline {
+  opacity: 1;
+}
+
+/* Spin a small icon (section chevrons etc.) while its phx-click round-trip
+   is in flight, with the same 200ms anti-flicker delay. */
+@keyframes rp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.phx-click-loading.delayed-spin,
+.phx-click-loading .delayed-spin {
+  animation: rp-spin 1s linear 200ms infinite;
+}
+
+/* A delayed-spin chevron that currently carries rotate-90 is rotated OPEN,
+   so the in-flight click is a collapse — spin it the other way. The class
+   only flips when the server re-renders, i.e. after the round-trip, so it
+   reliably reflects the pre-click state while loading. */
+@keyframes rp-spin-reverse {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+.phx-click-loading.delayed-spin.rotate-90,
+.phx-click-loading .delayed-spin.rotate-90 {
+  animation-name: rp-spin-reverse;
+}
+
 /* Tailwind v4 preflight leaves buttons with the browser default cursor.
    Make anything clickable show the pointer cursor consistently. */
 @layer base {

@@ -162,7 +162,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
               id={"#{@id}-chevron"}
               name="hero-chevron-down"
               data-details-group-chevron={@toggle_event && @group}
-              class="w-4 h-4 text-gray-500 dark:text-gray-400 transition-transform duration-150"
+              class="delayed-spin w-4 h-4 text-gray-500 dark:text-gray-400 transition-transform duration-150"
             />
             {@title}
           </button>
@@ -275,7 +275,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
             id={"#{@id}-chevron"}
             name="hero-chevron-down"
             data-details-group-chevron={@toggle_event && @group}
-            class="w-4 h-4 text-gray-500 dark:text-gray-400 transition-transform duration-150"
+            class="delayed-spin w-4 h-4 text-gray-500 dark:text-gray-400 transition-transform duration-150"
           />
           {@title}
         </button>

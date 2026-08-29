@@ -1047,15 +1047,6 @@ const NotificationHook = {
       this.showNotification(payload.type, payload.message, false, payload.link, payload.link_text, payload.duration);
     });
     
-    // Monitor Phoenix connection status
-    window.addEventListener("phx:page-loading-start", () => {
-      // Don't show notification for normal page navigation
-    });
-    
-    window.addEventListener("phx:page-loading-stop", () => {
-      // Page loaded successfully
-    });
-    
     // Handle disconnection
     this.el.addEventListener("phx:disconnected", () => {
       this.showNotification("error", "Connection lost. Attempting to reconnect...");

@@ -76,7 +76,7 @@
           <.icon
             name="hero-chevron-right"
             class={
-              "w-4 h-4 transition-transform duration-150 " <>
+              "delayed-spin w-4 h-4 transition-transform duration-150 " <>
                 if(@filters_collapsed, do: "", else: "rotate-90")
             }
           />
@@ -150,7 +150,8 @@
           />
         </form>
         <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
-          <%= if @loading do %>
+          <%!-- Keep the count text during reloads so the row doesn't shift. --%>
+          <%= if @loading && @conn_displayed_count == 0 do %>
             Loading...
           <% else %>
             Showing {@conn_displayed_count} connections
@@ -205,7 +206,17 @@
             )
           ]}
         >
-          <.icon name="hero-arrow-down-tray" class="w-4 h-4" /> Inbound
+          <%!-- Icon cross-fades into a spinner while the subtab switch is in
+               flight (>200ms) — no layout shift. Same treatment on both
+               subtab buttons. --%>
+          <span class="relative inline-flex w-4 h-4 shrink-0">
+            <.icon name="hero-arrow-down-tray" class="delayed-spinner-original w-4 h-4" />
+            <.icon
+              name="hero-arrow-path"
+              class="delayed-spinner absolute inset-0 w-4 h-4 animate-spin"
+            />
+          </span>
+          Inbound
         </button>
         <button
           type="button"
@@ -221,7 +232,14 @@
             )
           ]}
         >
-          <.icon name="hero-arrow-up-tray" class="w-4 h-4" /> Outbound
+          <span class="relative inline-flex w-4 h-4 shrink-0">
+            <.icon name="hero-arrow-up-tray" class="delayed-spinner-original w-4 h-4" />
+            <.icon
+              name="hero-arrow-path"
+              class="delayed-spinner absolute inset-0 w-4 h-4 animate-spin"
+            />
+          </span>
+          Outbound
         </button>
         <div
           data-palette-section="Actions"
@@ -361,7 +379,7 @@
             target={@myself}
           >
             <:left_content>
-              <%= if @loading do %>
+              <%= if @loading && @conn_displayed_count == 0 do %>
                 Loading...
               <% else %>
                 Showing {@conn_displayed_count} connections

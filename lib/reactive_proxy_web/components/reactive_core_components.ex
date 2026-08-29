@@ -205,19 +205,23 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     >
       <nav data-tabs-nav class="-mb-px flex items-center gap-x-3 sm:gap-x-6">
         <%!-- All tabs (JS will hide overflow ones) --%>
+        <%!-- While the switch round-trip is in flight (>200ms), a spinner
+             fades in just left of the tab name (absolutely positioned, so
+             the name never shifts). --%>
         <button
           :for={tab <- @tab}
           data-tab-item
           phx-click={@on_change}
           phx-value-tab={tab.id}
           class={[
-            "whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm",
+            "whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm relative phx-click-loading:cursor-wait",
             @active == tab.id &&
               "border-blue-500 text-blue-600 dark:text-blue-400",
             @active != tab.id &&
               "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
           ]}
         >
+          <.icon name="hero-arrow-path" class="delayed-spinner-inline animate-spin" />
           {tab.label}
         </button>
 
@@ -245,14 +249,17 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                 |> JS.push(@on_change, value: %{tab: tab.id})
               }
               class={[
-                "hidden w-full text-left px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700",
+                "hidden w-full text-left px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700 phx-click-loading:cursor-wait",
                 @active == tab.id &&
                   "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20",
                 @active != tab.id &&
                   "text-gray-700 dark:text-gray-300"
               ]}
             >
-              {tab.label}
+              <span class="relative inline-block">
+                <.icon name="hero-arrow-path" class="delayed-spinner-inline animate-spin" />
+                {tab.label}
+              </span>
             </button>
           </div>
         </div>
