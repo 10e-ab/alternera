@@ -2924,6 +2924,50 @@ instead of telling the operator anything.
 
 ---
 
+## F35 — A PRIORITY error before the first HEADERS hangs the forward door — FIXED {#f35}
+
+**Found 2026-08-29** by the scheduled sweep, as `h2spec-forward`'s only
+red: `http2/5.3.1/2`, "Sends PRIORITY frame that depend on itself" —
+*expected GOAWAY / RST_STREAM (PROTOCOL_ERROR) / Connection closed, got
+Timeout*, with the run's own diff noting the reverse listener passes it.
+The previous forward run was 0-failed, so this is a regression, and its
+cause is one commit old.
+
+`56fc1d3d` correctly downgraded a self-dependent PRIORITY from
+`{:error, :protocol_error}` — which tore down the whole connection,
+unacceptable for the shared upstream holder — to the per-stream
+`{:priority_error, sid, :self_dependency}`. `H2HolderCodec` handles that
+signal properly, **including escalating back to a connection error when the
+stream is idle**, because §6.4 forbids RST_STREAM on an idle stream. That
+is why the reverse door, which dispatches straight into the codec, still
+passes.
+
+The forward door reaches the codec only through the pre-HEADERS peek loop,
+and the peek had no clause for the new frame shape: it fell through
+`answer_frame/4`'s catch-all, `find_authority/2` reported `:not_found`, and
+the loop went back to `do_recv` waiting for a HEADERS that h2spec was never
+going to send — because h2spec was waiting for our GOAWAY. Both sides wait;
+h2spec times out at 3s. **The same F15 lesson as the idle-stream rules, one
+frame shape later:** the frames that trigger these cases are never followed
+by a HEADERS, so a frame the peek merely ignores is a frame nothing ever
+answers.
+
+The neighbours confirm the shape. `5.3.1/1` (self-dependency in a HEADERS
+priority field) passes — that same commit gave it an explicit peek clause.
+`6.3/1` and `6.3/2` (bad-length PRIORITY) pass because h2spec opens a stream
+with HEADERS first, so the peek is already done. The hole is reachable only
+when a PRIORITY error frame is the first thing on the connection.
+
+**Fixed 2026-08-29.** `answer_frame/4` halts on `{:priority_error, _, reason}`
+while no HEADERS has been seen, with the codec's own codes —
+PROTOCOL_ERROR for `:self_dependency`, FRAME_SIZE_ERROR for `:frame_size`.
+The `:frame_size` half was a latent twin h2spec does not reach; it is fixed
+and tested at the same time. A well-formed PRIORITY is still passed through
+untouched (§5.3.2 deprecates the signal, and refusing one would break every
+client that still sends one ahead of its first request).
+
+---
+
 ## Still open from the other suites
 
 Not from the garden, not triaged here, listed so this file is the one place

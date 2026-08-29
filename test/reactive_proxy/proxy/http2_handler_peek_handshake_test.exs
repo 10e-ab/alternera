@@ -345,5 +345,43 @@ defmodule ReactiveProxy.Proxy.Http2HandlerPeekHandshakeTest do
         :gen_tcp.close(client)
       end
     end
+
+    # A PRIORITY frame the router rejects is a STREAM error, so it is emitted
+    # as a frame rather than an `{:error, _}` — which is what the codec needs
+    # to RST one stream instead of tearing down the shared holder connection.
+    # Before any HEADERS there is no stream to reset (§6.4 forbids RST_STREAM
+    # on an idle stream), and the peek used to drop these on its catch-all and
+    # go on waiting for a HEADERS that h2spec never sends, because h2spec was
+    # waiting for our GOAWAY. The codec escalates the idle case; so must this.
+    for {label, sid, payload, reason, code} <- [
+          {"self-dependency", 1, <<0::1, 1::31, 15::8>>, :self_dependency, 0x1},
+          {"a length other than 5 octets", 1, <<0::1, 1::31>>, :frame_size, 0x6}
+        ] do
+      test "a PRIORITY frame with #{label} before any HEADERS → GOAWAY (h2spec 5.3.1/2, 6.3/1)" do
+        priority = encode_frame(0x2, 0x0, unquote(sid), unquote(payload))
+        {client, frames} = peek_refusal_frames(priority)
+
+        assert_goaway(frames, unquote(code), "PRIORITY with #{unquote(label)} on an idle stream")
+
+        assert_receive {:dispatcher_done, {:error, {:idle_priority_error, unquote(reason)}}},
+                       5_000
+
+        :gen_tcp.close(client)
+      end
+    end
+
+    test "a well-formed PRIORITY before any HEADERS is still passed through" do
+      # §5.3.2 deprecates the priority signal, so a legal PRIORITY carries
+      # nothing we act on — and refusing it would break every client that
+      # still sends one ahead of its first request.
+      priority = encode_frame(0x2, 0x0, 1, <<0::1, 3::31, 15::8>>)
+      {client, frames} = peek_refusal_frames(priority)
+
+      refute Enum.any?(frames, &match?({:goaway, _, _, _}, &1)),
+             "a legal PRIORITY must not be refused; got #{inspect(frames)}"
+
+      :gen_tcp.close(client)
+      assert_receive {:dispatcher_done, {:error, {:recv_for_headers, :closed}}}, 5_000
+    end
   end
 end

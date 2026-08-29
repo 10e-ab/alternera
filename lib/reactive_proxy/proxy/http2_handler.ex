@@ -489,6 +489,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp goaway_error_code(:window_update_zero_increment), do: 0x01
   defp goaway_error_code(:connection_window_overflow), do: 0x03
   defp goaway_error_code({:idle_stream, _frame_kind}), do: 0x01
+  defp goaway_error_code({:idle_priority_error, :frame_size}), do: 0x06
+  defp goaway_error_code({:idle_priority_error, _reason}), do: 0x01
 
   # Everything else genuinely means "we cannot serve this connection as
   # streaming H2" — a retired path, credentials owed, no `:authority`, a peek
@@ -933,6 +935,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   defp answer_frame({:window_update, _sid, _increment}, _sock, _transport, {:ok, _w, false}) do
     {:halt, {:error, {:idle_stream, :window_update}}}
+  end
+
+  # §5.3.1 (a stream that depends on itself) and §6.3 (a length other than 5
+  # octets) are STREAM errors the codec answers with RST_STREAM — but before
+  # the first HEADERS every stream on this connection is idle, and §6.4
+  # forbids RST_STREAM on an idle stream. `H2HolderCodec` escalates exactly
+  # this case to the connection error it has to be; the peek must too, and for
+  # the same reason as the idle-stream rules above: these frames are never
+  # followed by a HEADERS, so the codec that would have answered them never
+  # starts and the peer waits out its own timeout (h2spec `5.3.1/2`).
+  defp answer_frame({:priority_error, _sid, reason}, _sock, _transport, {:ok, _w, false}) do
+    {:halt, {:error, {:idle_priority_error, reason}}}
   end
 
   defp answer_frame(_other, _sock, _transport, acc), do: {:cont, acc}
