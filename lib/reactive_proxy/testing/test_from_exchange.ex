@@ -9,11 +9,20 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   different test depending on where the operator clicked. All four build here now.
 
   `AutoMockCreator` is a fifth producer and still builds its own params: it is
-  driven by control headers rather than an operator, and strips sensitive headers,
-  resolves a response delay and merges the labels its control header carried. It
-  shares the test-id rules (`TestIdHeader`) and the default labels
-  (`default_labels/2`) but not this builder — a field added here has to be
-  considered there too.
+  driven by control headers rather than an operator, so it resolves a response
+  delay and merges the labels its control header carried. It shares the test-id
+  rules (`TestIdHeader`) and the default labels (`default_labels/2`) but not this
+  builder — a field added here has to be considered there too.
+
+  All five store the recorded request headers as recorded, credentials included.
+  Which headers are too sensitive to keep is the tenant's call and is made once,
+  before storage, by `ReactiveProxy.DataRedactor`: a test built from a redacted
+  exchange inherits `[REDACTED]`, and one built from an unredacted exchange
+  copies a value the tenant chose to store. `ReactiveProxy.DataMasker` then
+  decides what the editor shows. Auto mode used to apply a sixth rule of its own
+  — a hardcoded six-name strip list — which only made it disagree with the four
+  operator-driven surfaces about the same exchange while protecting nothing the
+  source row did not already hold.
 
   What the four copies disagreed on, and what this module settles:
 
@@ -42,7 +51,9 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       one the proxy created from the same call.
   """
 
+  alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.HeaderUtils
+  alias ReactiveProxy.Settings
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestIdHeader
@@ -125,7 +136,7 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       request_storage_type: exchange.request_storage_type,
       request_is_truncated: exchange.request_is_truncated,
       status_code: exchange.status_code,
-      response_headers: response_headers(exchange),
+      response_headers: response_headers(exchange, type, tenant_id),
       response_text_body: exchange.response_text_body,
       response_binary_body: exchange.response_binary_body,
       response_body_file_path: exchange.response_body_file_path,
@@ -174,6 +185,33 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       "test-seq" => HeaderUtils.get_header_case_insensitive(exchange.request_headers, @seq_header)
     }
     |> Map.reject(fn {_key, value} -> is_nil(value) or value == "" end)
+  end
+
+  @doc """
+  Whether `name` is a header a test must not carry.
+
+  Either one the proxy owns on the wire — serving a recorded `content-length` or
+  `connection` would contradict the response actually being sent — or a
+  `reactive-proxy-*` control header, which instructs the proxy rather than
+  describing the call.
+
+  Shared with the test editor so a header this module drops when building a test
+  cannot be typed back in by hand, and so the two lists cannot drift apart.
+
+  ## Examples
+
+      iex> ReactiveProxy.Testing.TestFromExchange.reserved_header?("Content-Length")
+      true
+      iex> ReactiveProxy.Testing.TestFromExchange.reserved_header?("REACTIVE-PROXY-TEST-ID")
+      true
+      iex> ReactiveProxy.Testing.TestFromExchange.reserved_header?("Accept")
+      false
+  """
+  @spec reserved_header?(String.t() | atom()) :: boolean()
+  def reserved_header?(name) do
+    downcased = String.downcase(to_string(name))
+
+    downcased in @proxy_managed_headers or String.starts_with?(downcased, "reactive-proxy-")
   end
 
   # The id to label, which is the resolved one only when the request actually
@@ -242,17 +280,52 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   defp request_headers(exchange, nil), do: exchange.request_headers
   defp request_headers(exchange, test_id), do: TestIdHeader.put(exchange.request_headers, test_id)
 
-  # The recorded response headers, minus the ones a test must not serve.
-  defp response_headers(%{response_headers: headers}) when is_map(headers) do
+  @doc """
+  The recorded response headers a test of `type` may keep.
+
+  Three rules, all applied once at creation so the stored test is what it
+  serves:
+
+    * **Reserved names** (`reserved_header?/1`) — the proxy owns these on the
+      wire; serving a recorded copy would contradict the response being sent.
+    * **Redacted values** — a mock cannot serve `Set-Cookie: [REDACTED]`. That
+      is a placeholder, not a cookie, so the header is dropped and the mock
+      sets nothing. The operator can supply a real value in the editor.
+    * **The tenant's `strip_mock_response_headers`** — names a mock must never
+      serve at all, `set-cookie` by default: a recorded one hands a captured
+      session identifier to whoever hits the mock. **Mocks only.** A spy never
+      serves its stored response headers — they are the reference
+      `ResponseDiffer.diff_headers/2` compares live traffic against, and
+      stripping them there would degrade drift detection for no gain, since
+      nothing is emitted.
+
+  Bodies keep their redacted content by design: dropping a key would change the
+  body's shape, and the redacted body is still structurally valid.
+  """
+  @spec response_headers(map(), atom(), String.t() | nil) :: map()
+  def response_headers(exchange, type \\ :mock, tenant_id \\ nil)
+
+  def response_headers(%{response_headers: headers}, type, tenant_id) when is_map(headers) do
+    stripped = stripped_names(type, tenant_id)
+
     headers
-    |> Enum.reject(fn {name, _value} ->
-      downcased = String.downcase(to_string(name))
-      downcased in @proxy_managed_headers or String.starts_with?(downcased, "reactive-proxy-")
+    |> Enum.reject(fn {name, value} ->
+      reserved_header?(name) or DataRedactor.redacted?(value) or
+        String.downcase(to_string(name)) in stripped
     end)
     |> Map.new()
   end
 
-  defp response_headers(_exchange), do: %{}
+  def response_headers(_exchange, _type, _tenant_id), do: %{}
+
+  # Only a mock serves these, so only a mock is stripped.
+  defp stripped_names(:mock, tenant_id) do
+    tenant_id
+    |> Settings.get_strip_mock_response_headers()
+    |> Enum.map(&String.downcase(to_string(&1)))
+  end
+
+  defp stripped_names(_type, _tenant_id), do: []
 
   # Only mocks and spies reach this, and both always have an id, which carries its
   # own condition — so the test-id header is skipped here rather than restated.

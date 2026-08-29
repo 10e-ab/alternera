@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   @auto_request_body_assertion_id "auto-request-body-presence"
   require Ash.Query
 
+  alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.RegexCache
   alias ReactiveProxy.SystemActor
@@ -1108,17 +1109,20 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     # rather than silently keeping whatever delay it carried before.
     delay_updates = %{response_delay_ms: resolve_response_delay_ms(delay, exchange)}
 
-    build_response_updates(exchange, conditions, merged_labels)
+    # An update re-derives the served headers under the SAME rules as a create —
+    # otherwise refreshing a mock would quietly restore a header creation
+    # stripped.
+    build_response_updates(exchange, conditions, merged_labels, test.type, test.tenant_id)
     |> Map.merge(assertion_updates)
     |> Map.merge(delay_updates)
   end
 
-  defp build_response_updates(exchange, conditions, labels) do
+  defp build_response_updates(exchange, conditions, labels, type, tenant_id) do
     %{
       conditions: conditions,
       labels: labels,
       status_code: exchange.status_code,
-      response_headers: mock_response_headers(exchange),
+      response_headers: mock_response_headers(exchange, type, tenant_id),
       response_text_body: exchange.response_text_body,
       response_binary_body: exchange.response_binary_body,
       response_body_file_path: exchange.response_body_file_path,
@@ -1254,12 +1258,16 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     # The client spells the header however it likes, so write back under the key
     # already there — a plain `Map.put/3` of the canonical name leaves the stored
     # request carrying the same header under two spellings.
-    request_headers =
-      (exchange.request_headers || %{})
-      |> strip_sensitive_headers()
-      |> TestIdHeader.put(test_id)
+    #
+    # Stored as recorded. Which headers are too sensitive to keep is the
+    # tenant's call, made once by `DataRedactor` before the exchange was
+    # written — a mock built from a redacted exchange inherits `[REDACTED]`,
+    # and one built from an unredacted exchange copies a value the tenant chose
+    # to store. A second, narrower rule here only made auto mode disagree with
+    # the four operator-driven surfaces about the same exchange.
+    request_headers = TestIdHeader.put(exchange.request_headers || %{}, test_id)
 
-    filtered_response_headers = mock_response_headers(exchange)
+    filtered_response_headers = mock_response_headers(exchange, type, tenant_id)
 
     test_params = %{
       tenant_id: tenant_id,
@@ -1346,15 +1354,6 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     end
   end
 
-  # Strip sensitive headers that shouldn't be persisted in mock definitions
-  @sensitive_headers ~w(authorization cookie set-cookie x-api-key x-auth-token proxy-authorization)
-
-  defp strip_sensitive_headers(headers) when is_map(headers) do
-    Map.reject(headers, fn {k, _v} ->
-      String.downcase(to_string(k)) in @sensitive_headers
-    end)
-  end
-
   defp strip_query_string(url) do
     uri = URI.parse(url)
     %{uri | query: nil, fragment: nil} |> URI.to_string()
@@ -1372,8 +1371,18 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   # recorder): serving the stored plaintext labeled `content-encoding: gzip`
   # would make clients that honor the header fail to decode the replay.
   # `== true` also guards against `%Ash.NotLoaded{}` from restricted selects.
-  defp mock_response_headers(exchange) do
-    headers = filter_illegal_headers(exchange.response_headers)
+  defp mock_response_headers(exchange, type, tenant_id) do
+    # Redacted values are dropped, not stored: a mock cannot serve
+    # `Set-Cookie: [REDACTED]`, which is a placeholder rather than a cookie.
+    # The tenant's `strip_mock_response_headers` applies for mocks on top of
+    # that. Same rules as `TestFromExchange.response_headers/3`, which owns
+    # them — auto mode builds its own params but must not disagree about what
+    # a mock may serve.
+    headers =
+      exchange.response_headers
+      |> filter_illegal_headers()
+      |> Map.reject(fn {_k, v} -> DataRedactor.redacted?(v) end)
+      |> then(&TestFromExchange.response_headers(%{response_headers: &1}, type, tenant_id))
 
     if Map.get(exchange, :response_body_decompressed) == true do
       Map.reject(headers, fn {k, _v} ->
@@ -1392,5 +1401,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     end)
   end
 
-  defp filter_illegal_headers(headers), do: headers
+  # Anything that is not a header map is no headers at all — returning it
+  # unchanged only pushed the failure downstream.
+  defp filter_illegal_headers(_headers), do: %{}
 end

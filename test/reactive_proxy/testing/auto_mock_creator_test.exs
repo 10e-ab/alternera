@@ -1533,8 +1533,82 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
     end
   end
 
-  describe "sensitive header stripping" do
-    test "strips authorization and cookie headers from stored request_headers", %{tenant: tenant} do
+  describe "strip_mock_response_headers" do
+    setup %{tenant: tenant} do
+      # The cache is what `Settings` reads; the row alone is not enough.
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      :ok
+    end
+
+    @with_cookie %{
+      "content-type" => "application/json",
+      "Set-Cookie" => "session=abc123"
+    }
+
+    test "an auto-created mock does not keep set-cookie", %{tenant: tenant} do
+      exchange =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "host" => "api.example.com",
+            "REACTIVE-PROXY-TEST-ID" => "strip-mock-test"
+          },
+          response_headers: @with_cookie
+        })
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "strip-mock-test", tenant.id)
+
+      # Auto mode builds its own params but must not disagree with the operator
+      # surfaces about what a mock may serve.
+      refute Map.has_key?(test.response_headers, "Set-Cookie")
+      assert test.response_headers["content-type"] == "application/json"
+    end
+
+    test "an auto-created spy keeps it", %{tenant: tenant} do
+      exchange =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "host" => "api.example.com",
+            "REACTIVE-PROXY-TEST-ID" => "strip-spy-test"
+          },
+          response_headers: @with_cookie
+        })
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "strip-spy-test", tenant.id, types: [:spy])
+
+      assert test.type == :spy
+      assert test.response_headers["Set-Cookie"] == "session=abc123"
+    end
+  end
+
+  describe "redacted response headers" do
+    test "are not stored on an auto-created mock", %{tenant: tenant} do
+      exchange =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "host" => "api.example.com",
+            "REACTIVE-PROXY-TEST-ID" => "redacted-resp-test"
+          },
+          response_headers: %{
+            "Content-Type" => "application/json",
+            "Set-Cookie" => "[REDACTED]"
+          }
+        })
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "redacted-resp-test", tenant.id)
+
+      refute Map.has_key?(test.response_headers, "Set-Cookie")
+      assert test.response_headers["Content-Type"] == "application/json"
+    end
+  end
+
+  describe "credential headers" do
+    # Auto mode used to apply a strip list of its own here, which the four
+    # operator-driven surfaces never had — the same exchange produced a mock
+    # carrying `Authorization` from the monitor and one without it from a control
+    # header. Whether a credential is stored at all is `DataRedactor`'s call,
+    # made once before the exchange row was written.
+    test "stores the recorded request headers as recorded", %{tenant: tenant} do
       exchange =
         create_exchange(tenant, %{
           request_headers: %{
@@ -1549,16 +1623,31 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
 
       {:ok, test} = AutoMockCreator.create_test(exchange.id, "sensitive-test", tenant.id)
 
-      # Sensitive headers should be stripped
-      refute Map.has_key?(test.request_headers, "Authorization")
-      refute Map.has_key?(test.request_headers, "Cookie")
-      refute Map.has_key?(test.request_headers, "X-Api-Key")
+      assert test.request_headers["Authorization"] == "Bearer secret-token"
+      assert test.request_headers["Cookie"] == "session=abc123"
+      assert test.request_headers["X-Api-Key"] == "sk-1234"
 
-      # Non-sensitive headers should remain
-      assert Map.has_key?(test.request_headers, "host")
-      assert Map.has_key?(test.request_headers, "Accept")
-      # Test ID is re-added after stripping
+      assert test.request_headers["host"] == "api.example.com"
+      assert test.request_headers["Accept"] == "application/json"
       assert Map.has_key?(test.request_headers, "REACTIVE-PROXY-TEST-ID")
+    end
+
+    test "inherits the redacted value when the exchange was redacted", %{tenant: tenant} do
+      # What a redacting tenant's exchange row actually holds: `DataRedactor`
+      # replaced the value before storage, so there is nothing left to strip.
+      exchange =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "host" => "api.example.com",
+            "REACTIVE-PROXY-TEST-ID" => "redacted-test",
+            "Authorization" => "[REDACTED]",
+            "Accept" => "application/json"
+          }
+        })
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "redacted-test", tenant.id)
+
+      assert test.request_headers["Authorization"] == "[REDACTED]"
     end
   end
 

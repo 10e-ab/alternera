@@ -101,6 +101,7 @@
           test={@test}
           myself={@myself}
           available_variables={@available_variables}
+          tenant_id={@tenant_id}
         />
 
         <%!-- Priority and Method (not for probes) --%>
@@ -757,6 +758,7 @@
           myself={@myself}
           body_file={@response_body_file}
           uploads={@uploads}
+          tenant_id={@tenant_id}
         />
         <%!-- Assert, Spy and Probe test fields: Response Assertions --%>
         <.response_assertions_section

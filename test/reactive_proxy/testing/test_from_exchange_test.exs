@@ -8,9 +8,14 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
   one builder both paths use.
   """
 
-  use ExUnit.Case, async: true
+  use ReactiveProxy.DataCase, async: true
 
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.TestFromExchange
+
+  doctest ReactiveProxy.Testing.TestFromExchange, import: true
 
   # Every field `params/4` reads, so a test can hand it a plain map.
   defp full_exchange(overrides \\ %{}) do
@@ -53,6 +58,184 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
       },
       overrides
     )
+  end
+
+  describe "reserved_header?/1" do
+    test "covers the headers the proxy owns on the wire, case-insensitively" do
+      for name <- ~w(content-length transfer-encoding date connection keep-alive
+                     host upgrade te trailer proxy-connection proxy-authenticate
+                     proxy-authorization) do
+        assert TestFromExchange.reserved_header?(name)
+        assert TestFromExchange.reserved_header?(String.upcase(name))
+      end
+    end
+
+    test "covers reactive-proxy-* control headers whatever their casing" do
+      assert TestFromExchange.reserved_header?("REACTIVE-PROXY-TEST-ID")
+      assert TestFromExchange.reserved_header?("reactive-proxy-test-seq")
+      assert TestFromExchange.reserved_header?("Reactive-Proxy-Anything")
+    end
+
+    test "leaves ordinary headers alone" do
+      for name <- ["Accept", "content-type", "user-agent", "Authorization", "X-Trace-Id"] do
+        refute TestFromExchange.reserved_header?(name)
+      end
+    end
+
+    test "accepts an atom key" do
+      assert TestFromExchange.reserved_header?(:"content-length")
+      refute TestFromExchange.reserved_header?(:accept)
+    end
+
+    test "drops exactly these from a test's response headers" do
+      params =
+        TestFromExchange.params(
+          full_exchange(%{
+            response_headers: %{
+              "Content-Type" => "application/json",
+              "Content-Length" => "12",
+              "Date" => "Mon, 01 Jan 2026 00:00:00 GMT",
+              "REACTIVE-PROXY-RULE-APPLIED" => "1",
+              "X-Trace-Id" => "abc"
+            }
+          }),
+          :mock,
+          "tenant-1"
+        )
+
+      assert params.response_headers == %{
+               "Content-Type" => "application/json",
+               "X-Trace-Id" => "abc"
+             }
+    end
+  end
+
+  describe "strip_mock_response_headers" do
+    setup do
+      tenant =
+        create_tenant(%{
+          name: "Strip Tenant #{System.unique_integer([:positive])}",
+          strip_mock_response_headers: ["set-cookie", "X-Internal-Trace"]
+        })
+
+      # The cache is what `Settings` reads; the row alone is not enough.
+      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      {:ok, tenant: tenant}
+    end
+
+    @stripped %{
+      "Content-Type" => "application/json",
+      "Set-Cookie" => "session=abc123",
+      "X-Internal-Trace" => "t-1",
+      "X-Trace-Id" => "keep-me"
+    }
+
+    test "a mock does not keep a listed header", %{tenant: tenant} do
+      params =
+        TestFromExchange.params(
+          full_exchange(%{response_headers: @stripped}),
+          :mock,
+          tenant.id
+        )
+
+      # Listed names go, whatever their casing on the wire.
+      refute Map.has_key?(params.response_headers, "Set-Cookie")
+      refute Map.has_key?(params.response_headers, "X-Internal-Trace")
+
+      assert params.response_headers == %{
+               "Content-Type" => "application/json",
+               "X-Trace-Id" => "keep-me"
+             }
+    end
+
+    test "a spy keeps everything", %{tenant: tenant} do
+      params =
+        TestFromExchange.params(
+          full_exchange(%{response_headers: @stripped}),
+          :spy,
+          tenant.id
+        )
+
+      # A spy never serves these — they are the reference `ResponseDiffer`
+      # compares live traffic against, so stripping would only create drift.
+      assert params.response_headers == @stripped
+    end
+
+    test "a tenant with an empty list keeps everything" do
+      tenant =
+        create_tenant(%{
+          name: "No Strip Tenant #{System.unique_integer([:positive])}",
+          strip_mock_response_headers: []
+        })
+
+      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+      params =
+        TestFromExchange.params(full_exchange(%{response_headers: @stripped}), :mock, tenant.id)
+
+      assert params.response_headers == @stripped
+    end
+
+    test "defaults to stripping set-cookie for a tenant that configured nothing" do
+      tenant = create_tenant(%{name: "Default Tenant #{System.unique_integer([:positive])}"})
+      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+      assert tenant.strip_mock_response_headers == ["set-cookie"]
+
+      params =
+        TestFromExchange.params(full_exchange(%{response_headers: @stripped}), :mock, tenant.id)
+
+      refute Map.has_key?(params.response_headers, "Set-Cookie")
+      assert params.response_headers["X-Internal-Trace"] == "t-1"
+    end
+  end
+
+  describe "redacted response headers" do
+    test "are not stored on a test built from a redacted exchange" do
+      params =
+        TestFromExchange.params(
+          full_exchange(%{
+            response_headers: %{
+              "Content-Type" => "application/json",
+              "Set-Cookie" => "[REDACTED]",
+              "X-Trace-Id" => "abc"
+            }
+          }),
+          :mock,
+          "tenant-1"
+        )
+
+      # A mock cannot serve `Set-Cookie: [REDACTED]` — that is a placeholder,
+      # not a cookie. Dropped here so the stored test matches what it sends.
+      assert params.response_headers == %{
+               "Content-Type" => "application/json",
+               "X-Trace-Id" => "abc"
+             }
+    end
+
+    test "a redacted body is kept as recorded" do
+      params =
+        TestFromExchange.params(
+          full_exchange(%{response_text_body: ~s({"token": "[REDACTED]", "id": 7})}),
+          :mock,
+          "tenant-1"
+        )
+
+      # Deliberate: dropping a key would change the body's shape, and the
+      # redacted body is still structurally valid.
+      assert params.response_text_body == ~s({"token": "[REDACTED]", "id": 7})
+    end
+
+    test "a real value is kept" do
+      params =
+        TestFromExchange.params(
+          full_exchange(%{response_headers: %{"Set-Cookie" => "session=abc123"}}),
+          :mock,
+          "tenant-1"
+        )
+
+      assert params.response_headers == %{"Set-Cookie" => "session=abc123"}
+    end
   end
 
   describe "default_labels/2" do

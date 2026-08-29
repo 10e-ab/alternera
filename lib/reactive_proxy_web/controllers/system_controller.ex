@@ -589,6 +589,7 @@ defmodule ReactiveProxyWeb.SystemController do
       "mask_headers",
       "mask_query_params",
       "mask_body_patterns",
+      "strip_mock_response_headers",
       "redact_headers",
       "redact_query_params",
       "redact_body_patterns",

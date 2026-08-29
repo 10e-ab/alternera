@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing
   alias ReactiveProxy.Testing.Environment
+  alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Testing.Variable
 
@@ -589,30 +590,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp normalize_headers_for_ui(_), do: %{}
 
-  # List of illegal/reserved headers that should never be set manually
-  @illegal_headers [
-    "content-length",
-    "transfer-encoding",
-    "date",
-    "connection",
-    "keep-alive",
-    "host",
-    "upgrade",
-    "te",
-    "trailer",
-    "proxy-connection",
-    "proxy-authenticate",
-    "proxy-authorization"
-  ]
-
-  # Filter out illegal headers from normalized header map
+  # Filter out reserved headers from normalized header map. The list of them is
+  # `TestFromExchange.reserved_header?/1`, so a header dropped while building a
+  # test from an exchange is the same one the editor refuses by hand.
   defp filter_illegal_headers(headers) when is_map(headers) do
     headers
     |> Enum.reject(fn {_key, header} ->
-      header_name = Map.get(header, "name", "")
-      downcased = String.downcase(header_name)
-      # Filter out illegal headers and any reactive-proxy-* headers
-      downcased in @illegal_headers || String.starts_with?(downcased, "reactive-proxy-")
+      TestFromExchange.reserved_header?(Map.get(header, "name", ""))
     end)
     |> Map.new()
   end
@@ -622,14 +606,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # Check if a header name is valid
   defp valid_header_name?(name) when is_binary(name) do
     trimmed = String.trim(name)
-    downcased = String.downcase(trimmed)
     # Must not be empty
-    # Must not be in illegal headers list (case-insensitive)
-    # Must not start with reactive-proxy- (case-insensitive)
+    # Must not be a reserved header (case-insensitive)
     # Must contain only valid characters (RFC 7230)
     trimmed != "" &&
-      downcased not in @illegal_headers &&
-      !String.starts_with?(downcased, "reactive-proxy-") &&
+      !TestFromExchange.reserved_header?(trimmed) &&
       Regex.match?(~r/^[a-zA-Z0-9!#$%&'*+\-.^_`|~]+$/, trimmed)
   end
 
@@ -3481,6 +3462,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :myself, :any, required: true
   attr :body_file, :map, default: nil
   attr :uploads, :map, required: true
+  attr :tenant_id, :any, required: true
 
   def mock_response_section(assigns) do
     ~H"""
@@ -3526,7 +3508,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         </div>
       </div>
 
-      <.response_headers_section test={@test} myself={@myself} />
+      <.response_headers_section test={@test} myself={@myself} tenant_id={@tenant_id} />
 
       <div :if={@body_file}>
         <div class="flex items-center justify-between mb-1">
@@ -3724,6 +3706,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   """
   attr :test, :map, required: true
   attr :myself, :any, required: true
+  attr :tenant_id, :any, required: true
 
   def response_headers_section(assigns) do
     ~H"""
@@ -3822,7 +3805,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             <div class="flex-[2] relative">
               <input
                 type={
-                  if DataMasker.sensitive_key?(Map.get(header, "name", "")),
+                  if DataMasker.sensitive_key?(Map.get(header, "name", ""), @tenant_id),
                     do: "password",
                     else: "text"
                 }
@@ -3835,12 +3818,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                 id={"response-header-value-#{key}"}
                 class={[
                   "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-                  DataMasker.sensitive_key?(Map.get(header, "name", "")) &&
+                  DataMasker.sensitive_key?(Map.get(header, "name", ""), @tenant_id) &&
                     "pr-8 border-amber-400 dark:border-amber-500"
                 ]}
               />
               <button
-                :if={DataMasker.sensitive_key?(Map.get(header, "name", ""))}
+                :if={DataMasker.sensitive_key?(Map.get(header, "name", ""), @tenant_id)}
                 type="button"
                 phx-hook="TogglePasswordVisibility"
                 id={"toggle-response-header-#{key}"}
@@ -4170,6 +4153,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :test, :map, required: true
   attr :myself, :any, required: true
   attr :available_variables, :list, required: true
+  attr :tenant_id, :any, required: true
 
   def probe_request_config_section(assigns) do
     ~H"""
@@ -4252,10 +4236,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           </div>
 
           <%!-- Request Headers --%>
-          <.probe_request_headers test={@test} myself={@myself} />
+          <.probe_request_headers test={@test} myself={@myself} tenant_id={@tenant_id} />
 
           <%!-- Query Parameters --%>
-          <.probe_query_params test={@test} myself={@myself} />
+          <.probe_query_params test={@test} myself={@myself} tenant_id={@tenant_id} />
 
           <%!-- Request Body --%>
           <div>
@@ -4292,6 +4276,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   """
   attr :test, :map, required: true
   attr :myself, :any, required: true
+  attr :tenant_id, :any, required: true
 
   def probe_request_headers(assigns) do
     ~H"""
@@ -4325,7 +4310,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           />
           <div class="flex-1 relative">
             <input
-              type={if DataMasker.sensitive_key?(name), do: "password", else: "text"}
+              type={if DataMasker.sensitive_key?(name, @tenant_id), do: "password", else: "text"}
               value={value}
               phx-blur="update_request_header_value"
               phx-value-name={name}
@@ -4334,12 +4319,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               id={"header-value-#{name}"}
               class={[
                 "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-                DataMasker.sensitive_key?(name) &&
+                DataMasker.sensitive_key?(name, @tenant_id) &&
                   "pr-8 border-amber-400 dark:border-amber-500"
               ]}
             />
             <button
-              :if={DataMasker.sensitive_key?(name)}
+              :if={DataMasker.sensitive_key?(name, @tenant_id)}
               type="button"
               phx-hook="TogglePasswordVisibility"
               id={"toggle-header-#{name}"}
@@ -4377,6 +4362,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   """
   attr :test, :map, required: true
   attr :myself, :any, required: true
+  attr :tenant_id, :any, required: true
 
   def probe_query_params(assigns) do
     ~H"""
@@ -4410,7 +4396,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           />
           <div class="flex-1 relative">
             <input
-              type={if DataMasker.sensitive_key?(name), do: "password", else: "text"}
+              type={if DataMasker.sensitive_key?(name, @tenant_id), do: "password", else: "text"}
               value={value}
               phx-blur="update_request_query_param_value"
               phx-value-name={name}
@@ -4419,12 +4405,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               id={"query-param-value-#{name}"}
               class={[
                 "w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
-                DataMasker.sensitive_key?(name) &&
+                DataMasker.sensitive_key?(name, @tenant_id) &&
                   "pr-8 border-amber-400 dark:border-amber-500"
               ]}
             />
             <button
-              :if={DataMasker.sensitive_key?(name)}
+              :if={DataMasker.sensitive_key?(name, @tenant_id)}
               type="button"
               phx-hook="TogglePasswordVisibility"
               id={"toggle-query-param-#{name}"}

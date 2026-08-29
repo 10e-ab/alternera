@@ -582,6 +582,7 @@ defmodule ReactiveProxy.SettingsCache do
 
   defp masking_settings(tenant) do
     %{
+      strip_mock_response_headers: tenant.strip_mock_response_headers || [],
       mask_headers: tenant.mask_headers || [],
       mask_query_params: tenant.mask_query_params || [],
       mask_body_patterns: tenant.mask_body_patterns || [],

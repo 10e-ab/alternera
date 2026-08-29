@@ -42,13 +42,35 @@
     writing on the UI/MCP surfaces is necessary but not sufficient for those tests.
     Long-standing for mocks, now true for spies too. Adopted-id tests are fine (the
     client keeps sending the header), which is why auto-mock staleness works.
-  - ⚠️ OPEN, pre-existing: all four surfaces copy `Authorization`/`Cookie` into
-    `tests.request_headers` verbatim. `AutoMockCreator.strip_sensitive_headers/1`
-    strips them from that field, but `ExchangeSnapshot` stores request headers
-    unfiltered anyway — so today's stripping is already partial.
-  - ⚠️ OPEN: `tests_live/editor.ex:593` keeps a fifth copy of the illegal-header
-    list, free to drift from `TestFromExchange`'s. `AutoMockCreator` remains a fifth
-    params builder (it shares `TestIdHeader`, not the builder).
+  - RESOLVED 2026-08-29 (credential headers): the four surfaces copying
+    `Authorization`/`Cookie` into `tests.request_headers` verbatim is now the
+    ONLY behavior — `AutoMockCreator.strip_sensitive_headers/1` and its
+    hardcoded six-name list are DELETED, so all five producers agree. Decision:
+    what is too sensitive to store is the tenant's call and is already owned,
+    once, by `DataRedactor` at record time (destructive, pre-storage) with
+    `DataMasker` deciding what the UI shows. That ordering is deliberate, not
+    incidental: `streaming/recording.ex:865` redacts specifically because "the
+    synchronous thin view handed to auto-mock creation consumes this map
+    directly". Redaction always runs before a mock or spy can exist, so there is
+    no later moment at which filtering could add anything; a sixth rule in auto mode only made
+    it disagree with the operator-driven surfaces about the same exchange while
+    protecting nothing the source row did not already hold. Rejected
+    alternatives: (a) strip on mocks/spies using `DataMasker.sensitive_key?/2` —
+    that predicate SUBSTRING-matches ("auth" hits `X-Author`, "private" hits
+    anything containing it), fine for a password field, too destructive for
+    deletion; (b) strip everywhere including probes — `ProbeExecutor` REPLAYS
+    `tests.request_headers` to `target_url` (`probe_executor.ex:234`), so that
+    breaks every probe built from authenticated traffic.
+    ⚠️ Known consequence, accepted: tests are NOT retention-managed (retention
+    covers the traffic tables only), so a credential in a test outlives the
+    window governing the exchange it came from. Redaction is the answer for a
+    tenant that cares.
+  - RESOLVED 2026-08-29 (fifth header list): `tests_live/editor.ex` no longer
+    keeps its own copy — both its `filter_illegal_headers/1` and
+    `valid_header_name?/1` call the new public `TestFromExchange.reserved_header?/1`
+    (proxy-managed names + the `reactive-proxy-*` prefix, one downcased check),
+    which `response_headers/1` uses too. `AutoMockCreator` remains a fifth params
+    builder (it shares `TestIdHeader` and `default_labels/2`, not the builder).
 - [ ] Validate switching a certificate on a live system — swap the active cert (tenant MITM CA, reverse-proxy server certificate, secure-ingress endpoint cert, upstream client identity) on a running server and confirm new connections pick it up without a restart: cache/ETS refresh actually fires, on-disk cert/key files are rewritten, in-flight connections keep the old cert cleanly, and no handshake failures appear during the swap window.
 - [ ] UUIDv7 codegen cycle: Observatory tables. (`performance_metric_snapshots.id` and the `protocol_version` → `upstream_protocol` rename are both DONE 2026-08-22 and no longer part of this.)
   - Investigated 2026-08-22: the old "Now" was stale. `performance_metric_snapshots.id` has had `DEFAULT uuidv7()` (native PG18) in dev AND test since `20260321170634_switch_traffic_tables_to_native_uuidv7` — it's a partitioned traffic table and was swept up with the rest. The resource is already `uuid_v7_primary_key`. DONE 2026-08-22 (uncommitted): redundant `writable?: true` + `:id` accept + explicit `Uniq.UUID.uuid7()` removed from PerformanceMetricSnapshot AND PassthroughStats (`uuid_v7_primary_key` defaults app-side to `Ash.UUIDv7.generate/0`); comments corrected.
@@ -75,6 +97,48 @@
 ## UI/Frontend
 - [ ] Manually test body transformers
 - [ ] Add Role/Flag: Allow user to see masked data. Should also control what API/MCP users can see
+  - Surveyed 2026-08-29. Masking today is **display-only and web-only**, and the
+    two web surfaces apply *different halves* of `DataMasker`:
+    - Exchange / search / replay views → `config_masked_key?/3`: the tenant's
+      configured list only, built-in patterns deliberately NOT applied
+      (documented at `http_exchange_components.ex:1461`).
+    - Test editor → `sensitive_key?/2`: built-in patterns, plus the tenant's
+      list as of 2026-08-29 (it passed no `tenant_id` before, so the configured
+      list was silently ignored — fixed, `tests_editor_masking_test.exs`).
+    The editor renders a password input with a reveal toggle rather than
+    substituting `mask_value()`, which is correct there: you must be able to
+    edit the value, and saving `**********` would write the mask into the test.
+    Any role/flag has to decide which of these two rules it gates, or unify them
+    first.
+  - ⚠️ **MCP and JSON:API return everything unmasked.** No `DataMasker` under
+    `lib/reactive_proxy/mcp/` except `proxy_tools.ex`, and none in the
+    controllers — so an API/MCP caller reads exchange and test headers, query
+    params and bodies in the clear on surfaces where the web UI would mask them.
+    That is the real gap this item names, and it is larger than the UI role: a
+    reader token today sees strictly more than a logged-in user does.
+  - Scope note: masking never affects storage. What is stored is `DataRedactor`'s
+    call, made once before the exchange row is written — see the
+    create-from-exchange item above for why the testing code holds no policy of
+    its own. One EMISSION policy now exists alongside them: the tenant setting
+    `strip_mock_response_headers` (default `["set-cookie"]`, backfilled to
+    existing tenants by `20260829122355`) names response headers never copied
+    into a mock created from an exchange. Applied AT CREATION (mocks only —
+    a spy never serves its stored response headers; they are the reference
+    `ResponseDiffer.diff_headers/2` compares live traffic against), so the
+    stored mock is what it sends and existing mocks are unaffected. Lives in the
+    Tenant resource's `@testing_fields`, so it surfaces on the Testing &
+    Auto-Mock settings tab and the JSON:API `/:id/testing` route — NOT on MCP
+    and NOT in export/import, because no testing setting is. That is the gap
+    the two "Export/import does not cover all tenant settings" and "MCP
+    settings tools do not cover all tenant settings groups" items track.
+    ⚠️ `ResponseDiffer.@volatile_headers` already ignores `set-cookie`, so the
+    default costs nothing in drift terms — but a tenant adding a NON-volatile
+    header to the strip list gets a permanent phantom "removed" diff on every
+    stripped mock.
+  - `sensitive_key?/2`'s built-in patterns are **substring** matches ("auth"
+    matches `X-Author`, "token" matches `X-Custom-Token`). Fine for choosing a
+    password field; do not reuse them for anything destructive or for an
+    authorization decision without tightening them first.
 ### Components & Code Quality
 - [ ] Clean up README 
 - [ ] Verify installation steps in README
@@ -101,6 +165,44 @@
     `H2ToH1Translator` already did but only for idempotent methods — the
     "indistinguishable" premise was wrong, so the gate (and the
     `{:noproc, :exchange_state_unknown}` failure) is gone.
+- [ ] Export/import does not cover all tenant settings — four whole groups are silently dropped
+  - Surveyed 2026-08-29. `ExportImport.Exporter` writes nine settings sections
+    (`recording`, `protocol`, `ssl`, `rate_limits`, `pool`, `masking`,
+    `retention`, `storage`, `connection_quota`). Missing against the Tenant
+    resource's field groups:
+    - **redaction** — `redaction_enabled`, `redact_headers`,
+      `redact_query_params`, `redact_body_patterns`. ⚠️ The sharpest one: these
+      live in the resource's `@masking_fields`, so an operator who exports a
+      tenant, sees a `"masking"` block and imports it elsewhere gets the mask
+      lists and **none of the redaction rules** — the destination silently
+      stores in the clear what the source destroyed before storage.
+    - **testing** — the whole `@testing_fields` group:
+      `default_test_organize_by`, `auto_mock_{create,update,delete}_enabled`,
+      `ignored_diff_patterns`, `assertion_ignored_field_patterns`, the five
+      `staleness_*` settings, and `strip_mock_response_headers`.
+    - **monitor** — `monitor_max_scan_rows`.
+    - **reverse_proxy** — the whole `@reverse_proxy_fields` group.
+  - The importer feeds each exported block straight into the matching Ash
+    action (`try_update_settings(tenant, :update_masking, settings["masking"], …)`),
+    so a section can only carry fields its action accepts. Adding
+    `"redaction"`, `"testing"`, `"monitor"` and `"reverse_proxy"` blocks means
+    pairing each with `:update_masking`/`:update_testing`/… accordingly.
+  - Cheap guard worth adding with the fix: a test that walks the Tenant
+    resource's field-group attributes and fails on any field no export section
+    carries, so the next added setting cannot be forgotten.
+- [ ] MCP settings tools do not cover all tenant settings groups
+  - Surveyed 2026-08-29. `Mcp.SettingsTools` exposes ten update actions
+    (`basic`, `masking`, `recording`, `protocol`, `retention`, `rate_limits`,
+    `pool`, `storage`, `connection_quota`, `reverse_proxy`). Missing:
+    **`update_tenant_testing`** (the whole `@testing_fields` group, including
+    `strip_mock_response_headers`, the auto-mock toggles and the staleness
+    knobs) and **monitor** (`monitor_max_scan_rows`).
+  - The convention to follow: the tool module mirrors the resource's
+    `@*_fields` module attributes as its own lists, declares one `argument` per
+    field, and calls the matching Ash update action — so a new group is a field
+    list plus an action, not new logic.
+  - Same guard idea as the export item: assert every field group has an MCP
+    action, so the two cannot drift.
 ### Database
 - [x] Wire up compiled-module pruning — nothing ever deletes old compiled rule/test versions
   - DONE 2026-08-29 (uncommitted): option (b). `ReactiveProxy.CompiledVersionPruner` runs from `DataCleanupWorker` on the per-tenant tick, bounded by the new tenant setting `compiled_versions_to_keep` (Storage/Retention tab, MCP `update_tenant_retention`, JSON:API, export; default 200, 0 = keep all; not gated). Per kind (rules / mocks / spies) the newest N survive PLUS the active version PLUS every version pinned on a proxy user (`rule_version`/`mock_version`/`spy_version`) — the caveat below is enforced, not assumed. `available_versions` / `available_versions_by_type` are re-derived from the surviving rows after each prune. Migration `20260829074108`. (c) is just the first cleanup tick: System Test drops 7,922 → ~200.

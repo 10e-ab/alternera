@@ -504,6 +504,11 @@ config :reactive_proxy,
   # Default settings for new tenants
   # These values can be used to pre-populate settings or reset to defaults
   default_settings: %{
+    # Response headers never copied into a mock built from a recorded exchange.
+    # `Set-Cookie` by default: a mock serving a recorded one hands a captured
+    # session identifier to whoever hits it. A tenant deliberately mocking a
+    # login endpoint can remove it.
+    strip_mock_response_headers: ["set-cookie"],
     # Masking - hide sensitive data in UI but keep in database
     mask_headers: [
       "authorization",

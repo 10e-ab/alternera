@@ -71,6 +71,16 @@ defmodule ReactiveProxy.Settings do
   end
 
   @doc """
+  Response header names never copied into a mock created from an exchange.
+
+  Applied at creation, so the stored mock is what it serves.
+  """
+  def get_strip_mock_response_headers(tenant_id \\ nil) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :strip_mock_response_headers, @default_empty_list)
+  end
+
+  @doc """
   Get mask_query_params list for a tenant.
   Returns list of query parameter names to mask in the UI.
   """

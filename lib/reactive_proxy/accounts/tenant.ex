@@ -174,6 +174,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
   ]
 
   @testing_fields [
+    :strip_mock_response_headers,
     :default_test_organize_by,
     :auto_mock_create_enabled,
     :auto_mock_update_enabled,
@@ -209,7 +210,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # default on its own and would silently drop the column default to NULL.
     migration_defaults allowed_inbound_protocols: "nil",
                        allowed_outbound_protocols: "nil",
-                       default_test_organize_by: ~s(["host", "method"])
+                       default_test_organize_by: ~s(["host", "method"]),
+                       strip_mock_response_headers: ~s(["set-cookie"])
   end
 
   json_api do
@@ -636,6 +638,19 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
 
     # Masking settings (UI display only)
+    # Not masking (display) and not redaction (storage): this decides what a
+    # mock built from a recorded exchange is allowed to SERVE. Applied once, at
+    # creation — the stored mock is what it sends. `Set-Cookie` by default,
+    # because serving a recorded one hands a captured session identifier to
+    # whoever hits the mock; a tenant deliberately mocking a login endpoint
+    # removes it.
+    attribute :strip_mock_response_headers, {:array, :string} do
+      description "Response header names never copied into a mock created from an exchange"
+      allow_nil? false
+      default ["set-cookie"]
+      public? true
+    end
+
     attribute :mask_headers, {:array, :string} do
       description "List of header names that should be masked in the UI"
       default []

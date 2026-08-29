@@ -2660,6 +2660,23 @@
               </p>
             </div>
 
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Stripped Mock Response Headers
+              </label>
+              <textarea
+                name="form[strip_mock_response_headers]"
+                rows="3"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                placeholder={Enum.join(@defaults.strip_mock_response_headers || [], "\n")}
+              >{@form_data["strip_mock_response_headers"]}</textarea>
+              <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                One header name per line, matched case-insensitively. These are never copied into a mock created from a recorded exchange, so the mock cannot serve them.
+                <code>set-cookie</code>
+                by default — a recorded one would hand a captured session to whoever hits the mock. Remove it if you deliberately mock a login endpoint. Applied when the mock is created; existing mocks are unaffected.
+              </p>
+            </div>
+
             <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
               <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
                 Auto-Mock Headers
@@ -2979,6 +2996,15 @@
             <% else %>
               <span class="text-gray-400 dark:text-gray-500 italic">
                 None (no default grouping)
+              </span>
+            <% end %>
+          </:item>
+          <:item label="Stripped Mock Response Headers">
+            <%= if (@tenant.strip_mock_response_headers || []) != [] do %>
+              {Enum.join(@tenant.strip_mock_response_headers, ", ")}
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                None (mocks keep every recorded response header)
               </span>
             <% end %>
           </:item>

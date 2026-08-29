@@ -58,6 +58,14 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc "Get default mask headers list"
   def mask_headers, do: get(:mask_headers) || []
 
+  @doc """
+  Get default list of response headers stripped when a mock is created.
+
+  Applied at creation, not at serve time — see
+  `ReactiveProxy.Testing.TestFromExchange.response_headers/2`.
+  """
+  def strip_mock_response_headers, do: get(:strip_mock_response_headers) || []
+
   @doc "Get default mask query params list"
   def mask_query_params, do: get(:mask_query_params) || []
 

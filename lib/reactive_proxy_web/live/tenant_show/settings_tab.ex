@@ -253,6 +253,11 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     send(self(), {:settings_tab_notify, msg})
   end
 
+  # One value per line, for a textarea-backed list field. A function rather than
+  # an inline `Enum.join(… || [], "\n")` so the calling clause stays inside
+  # credo's complexity limit.
+  defp join_lines(values), do: Enum.join(values || [], "\n")
+
   defp build_section_form_data("basic", tenant, _defaults) do
     %{"name" => tenant.name}
   end
@@ -319,6 +324,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
     %{
       "default_test_organize_by" => Enum.join(tenant.default_test_organize_by || [], ","),
+      "strip_mock_response_headers" => join_lines(tenant.strip_mock_response_headers),
       "auto_mock_create_enabled" => to_string(tenant.auto_mock_create_enabled != false),
       "auto_mock_update_enabled" => to_string(tenant.auto_mock_update_enabled != false),
       "auto_mock_delete_enabled" => to_string(tenant.auto_mock_delete_enabled != false),
@@ -561,6 +567,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
     %{
       default_test_organize_by: organize_by,
+      strip_mock_response_headers: parse_list_field(params["strip_mock_response_headers"]),
       auto_mock_create_enabled: params["auto_mock_create_enabled"] == "true",
       auto_mock_update_enabled: params["auto_mock_update_enabled"] == "true",
       auto_mock_delete_enabled: params["auto_mock_delete_enabled"] == "true",

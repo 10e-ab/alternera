@@ -111,6 +111,36 @@ defmodule ReactiveProxy.DataRedactor do
   def redact_body(body, _tenant_id), do: body
 
   @doc """
+  The marker a redacted value is replaced with.
+
+  Public so consumers can recognise an already-redacted value rather than
+  hardcoding the string. Mirrors `ReactiveProxy.DataMasker.mask_value/0`.
+  """
+  @spec redacted_value() :: String.t()
+  def redacted_value, do: @redacted_value
+
+  @doc """
+  Whether `value` is the redaction marker rather than real data.
+
+  Redaction runs once, before storage, so anything derived from a recorded
+  exchange can inherit the marker. A consumer building something that would
+  SERVE the value — a mock's response headers — must recognise it and drop the
+  header at creation: `Set-Cookie: [REDACTED]` is not a cookie, it is a
+  placeholder that would be handed to a client.
+
+  ## Examples
+
+      iex> ReactiveProxy.DataRedactor.redacted?("[REDACTED]")
+      true
+      iex> ReactiveProxy.DataRedactor.redacted?("session=abc123")
+      false
+  """
+  @spec redacted?(term()) :: boolean()
+  def redacted?(value) when is_binary(value), do: value == @redacted_value
+  def redacted?([value]), do: redacted?(value)
+  def redacted?(_), do: false
+
+  @doc """
   Redact headers with specific list of header names.
   Useful for testing or custom redaction logic.
   """
