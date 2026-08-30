@@ -118,8 +118,10 @@ defmodule ReactiveProxy.Proxy.RecordingAndCleanupSupervisor do
   end
 
   defp exchange_buffer_child do
-    # Only start ExchangeBuffer when adaptive buffering is enabled
-    if Application.get_env(:reactive_proxy, :exchange_buffer_enabled, false) do
+    # On by default, like the three buffers below. Off leaves HttpExchangeRecorder
+    # inserting each row inline instead; the test suite switches it off so
+    # recorder writes stay on the calling test's sandbox connection.
+    if Application.get_env(:reactive_proxy, :exchange_buffer_enabled, true) do
       buffer_config = Application.get_env(:reactive_proxy, :exchange_buffer, [])
       [{ReactiveProxy.Proxy.ExchangeBuffer, buffer_config}]
     else

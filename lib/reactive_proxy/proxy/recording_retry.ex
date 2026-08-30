@@ -2,7 +2,8 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   @moduledoc """
   Shared insert-failure classification, retry policy and salvage for the
   recording buffers (`ExchangeBuffer`, `WebSocketMessageBuffer`,
-  `WebSocketSessionBuffer`, `TestExecutionBuffer`).
+  `WebSocketSessionBuffer`, `TestExecutionBuffer`) and for the direct writers
+  that run when a buffer is not in the path (`insert_with_retry/3`).
 
   Recording rows are never silently deleted (docs/WS_RECORDER_DROP_RETHINK.md):
 
@@ -171,11 +172,18 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   @doc """
   Bulk insert with error classification. Returns `{:ok, count}` or
   `{:error, :retriable | :poison, exception}`. Never raises.
+
+  `:repo` overrides the repo to write through (default `TrafficRepo`). Writers
+  reached from an unlinked `Task` use it for the `:traffic_repo` app-env
+  indirection, which tests point at the sandboxed main `Repo` so the write is
+  visible to the reads asserting on it.
   """
-  @spec insert_classified(String.t(), [map()]) ::
+  @spec insert_classified(String.t(), [map()], keyword()) ::
           {:ok, non_neg_integer()} | {:error, classification(), Exception.t()}
-  def insert_classified(pg_table, db_records) do
-    {count, _} = TrafficRepo.insert_all(pg_table, db_records, on_conflict: :nothing)
+  def insert_classified(pg_table, db_records, opts \\ []) do
+    repo = Keyword.get(opts, :repo, TrafficRepo)
+
+    {count, _} = repo.insert_all(pg_table, db_records, on_conflict: :nothing)
     {:ok, count}
   rescue
     e -> {:error, classify(e), e}
@@ -183,6 +191,79 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
     # A pool checkout that timed out or a pool that is not running. Keeps its
     # own type so `known_transient?/1` can exempt it from the retry budget.
     :exit, reason -> {:error, :retriable, %PoolExitError{reason: reason}}
+  end
+
+  @default_direct_backoffs_ms [50, 150, 400, 1000]
+
+  @doc """
+  The ladder `insert_with_retry/3` sleeps through, in ms, one entry per retry.
+  `config :reactive_proxy, :recording_retry, direct_backoffs_ms: […]`.
+
+  Set it to `[]` to make direct writers attempt exactly once. The test suite
+  does: writes from a process that does not own a sandbox connection raise
+  `DBConnection.OwnershipError`, which the classifier cannot distinguish from a
+  real transient fault, so every one of them would otherwise sleep the full
+  ladder inside a Task while the suite waits on unrelated assertions.
+  """
+  @spec direct_backoffs_ms() :: [non_neg_integer()]
+  def direct_backoffs_ms do
+    :reactive_proxy
+    |> Application.get_env(:recording_retry, [])
+    |> Keyword.get(:direct_backoffs_ms, @default_direct_backoffs_ms)
+  end
+
+  @doc """
+  Insert `db_records` for a writer that has NO buffer table behind it,
+  retrying transient failures inline on a bounded backoff ladder.
+
+  A buffered writer parks a failed row and retries it on the next flush tick,
+  so its budget can be unbounded for the failures `known_transient?/1`
+  recognises. A direct writer holds the only copy of the row in the memory of
+  the recording task it runs on, so it retries in place — and that ladder MUST
+  be bounded, or an outage would pin one sleeping process per unrecorded row.
+  Bounded retry is strictly weaker than a buffer, which is why a direct write
+  is the fallback and not the design.
+
+  Returns `{:ok, count}` once the row is durable, or `{:error, class,
+  exception}` when the ladder is spent (`:retriable`) or the database rejected
+  the bytes (`:poison`). BOTH error returns mean the row will never be
+  recorded, so every caller must log them — a lost recording row is never
+  silent (docs/WS_RECORDER_DROP_RETHINK.md).
+
+  Options: `:backoffs` — ms to sleep before each retry, one entry per retry
+  (default `direct_backoffs_ms/0`); `:repo` — as in `insert_classified/3`;
+  `:insert` — test seam with the same contract as `insert_classified/2`.
+  """
+  @spec insert_with_retry(String.t(), [map()], keyword()) ::
+          {:ok, non_neg_integer()} | {:error, classification(), Exception.t()}
+  def insert_with_retry(pg_table, db_records, opts \\ []) do
+    repo = Keyword.get(opts, :repo, TrafficRepo)
+    insert = Keyword.get(opts, :insert, &insert_classified(&1, &2, repo: repo))
+    backoffs = Keyword.get(opts, :backoffs, direct_backoffs_ms())
+
+    do_insert_with_retry(pg_table, db_records, backoffs, insert)
+  end
+
+  defp do_insert_with_retry(pg_table, db_records, backoffs, insert) do
+    case insert.(pg_table, db_records) do
+      {:ok, count} ->
+        {:ok, count}
+
+      {:error, :poison, error} ->
+        # The server judged the bytes. Retrying identical bytes cannot change
+        # that verdict, so the ladder is not entered at all.
+        {:error, :poison, error}
+
+      {:error, :retriable, error} ->
+        case backoffs do
+          [delay | rest] ->
+            Process.sleep(delay)
+            do_insert_with_retry(pg_table, db_records, rest, insert)
+
+          [] ->
+            {:error, :retriable, error}
+        end
+    end
   end
 
   @doc """

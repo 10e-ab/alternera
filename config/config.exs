@@ -342,26 +342,31 @@ config :reactive_proxy,
   # for longer than this is quarantined (loudly) on its next failure instead
   # of being retried forever. See ReactiveProxy.Proxy.RecordingRetry.
   recording_retry: [
-    max_age_ms: 10 * 60 * 1_000
+    max_age_ms: 10 * 60 * 1_000,
+    # Ladder a direct (unbuffered) writer sleeps through before giving up on a
+    # transient failure, one entry per retry. See RecordingRetry.
+    direct_backoffs_ms: [50, 150, 400, 1000]
   ],
+  # Route HTTP exchange recording through the ExchangeBuffer: batched inserts,
+  # and rows park in crash-surviving ETS until they are durable. Off falls back
+  # to one retrying insert per exchange from the recording task (weaker, and
+  # what the test suite uses so writes stay on the test's sandbox connection).
+  exchange_buffer_enabled: true,
   # Exchange buffer - batches HTTP exchange inserts to reduce DB round-trips
-  # Higher thresholds = fewer inserts but more memory and delayed visibility
+  # Larger batches = fewer round-trips but more memory and delayed visibility
   exchange_buffer: [
-    buffer_threshold: 500,
     flush_interval_ms: 100,
-    flush_batch_size: 100,
-    rate_window_s: 5,
-    cooldown_threshold: 300
+    flush_batch_size: 100
   ],
   # WebSocket message buffer - batches WS message inserts
   websocket_message_buffer: [
-    buffer_threshold: 200,
     flush_interval_ms: 50,
-    flush_batch_size: 200,
-    rate_window_s: 5,
-    cooldown_threshold: 100
+    flush_batch_size: 200
   ],
-  # WebSocket session buffer - batches WS session updates
+  # WebSocket session buffer - batches WS session updates. The only buffer that
+  # still switches between direct and bulk inserts by rate, so it is the only
+  # one that reads buffer_threshold/cooldown_threshold/rate_window_s; the two
+  # above always batch and ignored those keys.
   websocket_session_buffer: [
     buffer_threshold: 100,
     flush_interval_ms: 50,

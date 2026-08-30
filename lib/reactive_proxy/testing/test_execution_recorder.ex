@@ -2,18 +2,26 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
   @moduledoc """
   Handles direct database inserts for test executions.
 
-  Uses TrafficRepo.insert_all for performance, bypassing Ash overhead
-  for system-only write operations in the hot path.
+  Uses a bulk insert for performance, bypassing Ash overhead for system-only
+  write operations in the hot path. Inserts go through
+  `ReactiveProxy.Proxy.RecordingRetry` so a transient database failure retries
+  instead of dropping the execution.
   """
 
   require Logger
 
-  alias ReactiveProxy.TrafficRepo
+  alias ReactiveProxy.Proxy.RecordingRetry
 
   @doc """
   Creates a test execution record using direct database insert.
 
-  Returns `{:ok, execution_id}` on success, `{:error, reason}` on failure.
+  Retries transient failures on a bounded backoff ladder: callers that reach
+  this directly (rather than through `TestExecutionBuffer`) hold the only copy
+  of the row, so a pool `queue_timeout` used to lose it with one log line.
+
+  Returns `{:ok, execution_id}` on success, `{:error, reason}` on failure — and
+  a failure here means the execution will never be recorded, so it is always
+  logged (docs/WS_RECORDER_DROP_RETHINK.md).
   """
   def create(attrs) when is_map(attrs) do
     record_id = Uniq.UUID.uuid7()
@@ -21,21 +29,34 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
 
     db_record = attrs_to_db_record(attrs, record_id, now)
 
-    case TrafficRepo.insert_all("test_executions", [db_record]) do
-      {1, _} ->
+    case RecordingRetry.insert_with_retry("test_executions", [db_record]) do
+      # A zero count is `on_conflict: :nothing` reporting that this id is
+      # already in the table — the row landed on an earlier attempt whose
+      # acknowledgement was lost. Durable either way.
+      {:ok, _count} ->
         {:ok, record_id}
 
-      {0, _} ->
-        Logger.error("Failed to insert test execution: no rows inserted")
-        {:error, :insert_failed}
+      {:error, :retriable, error} ->
+        Logger.error(
+          "[TestExecutionRecorder] test execution insert failed after retries — " <>
+            "row lost: #{inspect(error)}"
+        )
 
-      error ->
-        Logger.error("Failed to insert test execution: #{inspect(error)}")
+        {:error, error}
+
+      {:error, :poison, error} ->
+        Logger.error(
+          "[TestExecutionRecorder] test execution insert permanently rejected by the " <>
+            "database — row lost: #{inspect(error)}"
+        )
+
         {:error, error}
     end
   rescue
+    # attrs_to_db_record raises on an invalid UUID — a data bug, not retriable.
+    # insert_with_retry/3 itself never raises.
     error ->
-      Logger.error("Failed to insert test execution: #{inspect(error)}")
+      Logger.error("Failed to build test execution record: #{inspect(error)}")
       {:error, error}
   end
 
@@ -91,7 +112,7 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
     |> Map.put_new(:environment_id, nil)
   end
 
-  # Convert attrs map to a database-ready record for TrafficRepo.insert_all
+  # Convert attrs map to a database-ready record for the bulk insert
   defp attrs_to_db_record(attrs, record_id, now) do
     attrs
     |> Map.put(:id, dump_uuid(record_id))

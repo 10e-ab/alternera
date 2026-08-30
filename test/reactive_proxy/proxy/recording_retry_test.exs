@@ -85,6 +85,93 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
     end
   end
 
+  describe "insert_with_retry/3" do
+    setup do
+      tenant = create_tenant(%{})
+      session_id = insert_session!(tenant.id)
+      %{tenant: tenant, session_id: session_id}
+    end
+
+    test "a transient failure is retried until the row lands, not lost", ctx do
+      record = message_db_record(ctx.session_id, ctx.tenant.id)
+      attempts = :counters.new(1, [])
+
+      # Two pool failures, then the real insert — the shape a direct writer
+      # meets when a burst of recording tasks exhausts the TrafficRepo pool.
+      insert = fn table, records ->
+        :counters.add(attempts, 1, 1)
+
+        if :counters.get(attempts, 1) <= 2 do
+          {:error, :retriable, %DBConnection.ConnectionError{message: "queue timeout"}}
+        else
+          RecordingRetry.insert_classified(table, records)
+        end
+      end
+
+      assert {:ok, 1} =
+               RecordingRetry.insert_with_retry("websocket_messages", [record],
+                 insert: insert,
+                 backoffs: [0, 0, 0]
+               )
+
+      assert :counters.get(attempts, 1) == 3
+      assert message_count(record.id) == 1
+    end
+
+    test "the ladder is bounded: an outage that never ends returns instead of looping", ctx do
+      record = message_db_record(ctx.session_id, ctx.tenant.id)
+      attempts = :counters.new(1, [])
+
+      insert = fn _table, _records ->
+        :counters.add(attempts, 1, 1)
+        {:error, :retriable, %DBConnection.ConnectionError{message: "queue timeout"}}
+      end
+
+      # A direct writer holds the only copy of the row in its own memory, so
+      # unlike a buffer it cannot retry forever — one sleeping process per
+      # unrecorded row would outlive the outage. The caller logs the loss.
+      assert {:error, :retriable, %DBConnection.ConnectionError{}} =
+               RecordingRetry.insert_with_retry("websocket_messages", [record],
+                 insert: insert,
+                 backoffs: [0, 0]
+               )
+
+      # The first attempt plus one per backoff step.
+      assert :counters.get(attempts, 1) == 3
+      assert message_count(record.id) == 0
+    end
+
+    test "a poison row is returned at once — retrying identical bytes cannot help", ctx do
+      poison = message_db_record(ctx.session_id, ctx.tenant.id, %{direction: nil})
+      attempts = :counters.new(1, [])
+
+      insert = fn table, records ->
+        :counters.add(attempts, 1, 1)
+        RecordingRetry.insert_classified(table, records)
+      end
+
+      assert {:error, :poison, %Postgrex.Error{}} =
+               RecordingRetry.insert_with_retry("websocket_messages", [poison],
+                 insert: insert,
+                 backoffs: [0, 0, 0]
+               )
+
+      assert :counters.get(attempts, 1) == 1
+    end
+
+    test "it defaults to a real, idempotent insert", ctx do
+      record = message_db_record(ctx.session_id, ctx.tenant.id)
+
+      assert {:ok, 1} = RecordingRetry.insert_with_retry("websocket_messages", [record])
+      assert message_count(record.id) == 1
+
+      # Inherits insert_classified/2's on_conflict: :nothing — replaying a row
+      # that already landed is a no-op, not a unique_violation read as poison.
+      assert {:ok, 0} = RecordingRetry.insert_with_retry("websocket_messages", [record])
+      assert message_count(record.id) == 1
+    end
+  end
+
   describe "insert_classified/2 with bytes Postgrex cannot encode" do
     setup do
       tenant = create_tenant(%{})

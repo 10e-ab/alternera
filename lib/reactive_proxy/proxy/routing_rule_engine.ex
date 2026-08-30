@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
   alias ReactiveProxy.RoutingRules
@@ -977,16 +978,33 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
       |> Enum.unzip()
 
     if db_records != [] do
-      case traffic_repo().insert_all("rule_executions", db_records) do
-        {count, _} when count > 0 ->
-          # Broadcast all executions after successful insert
-          Enum.each(broadcast_records, &broadcast_rule_execution(&1, tenant_id))
+      insert_rule_executions(db_records, broadcast_records, exchange_id, tenant_id)
+    end
+  end
 
-        _ ->
-          Logger.warning(
-            "Failed to bulk insert #{length(db_records)} rule executions for exchange #{exchange_id}"
-          )
-      end
+  # Runs inside the unlinked Task above, so retrying with backoff blocks
+  # nothing. Before this the bare insert_all raised a pool `queue_timeout`
+  # straight through the Task, and every rule execution for the exchange
+  # vanished with it (docs/WS_RECORDER_DROP_RETHINK.md).
+  defp insert_rule_executions(db_records, broadcast_records, exchange_id, tenant_id) do
+    case RecordingRetry.insert_with_retry("rule_executions", db_records, repo: traffic_repo()) do
+      # A zero count is `on_conflict: :nothing` reporting the ids are already
+      # there — a retry after an insert that landed but was not acknowledged.
+      # The rows are durable, so the broadcast is still owed.
+      {:ok, _count} ->
+        Enum.each(broadcast_records, &broadcast_rule_execution(&1, tenant_id))
+
+      {:error, :retriable, error} ->
+        Logger.error(
+          "[RoutingRuleEngine] insert of #{length(db_records)} rule executions for exchange " <>
+            "#{exchange_id} failed after retries — rows lost: #{inspect(error)}"
+        )
+
+      {:error, :poison, error} ->
+        Logger.error(
+          "[RoutingRuleEngine] insert of #{length(db_records)} rule executions for exchange " <>
+            "#{exchange_id} permanently rejected by the database — rows lost: #{inspect(error)}"
+        )
     end
   end
 
