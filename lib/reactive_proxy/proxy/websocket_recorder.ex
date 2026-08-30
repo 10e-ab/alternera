@@ -311,10 +311,26 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   # what its own clause raises, so building the default in there would leave
   # `dump_uuid/1` unprotected under a structure that reads as if it were
   # handled.
+  #
+  # `update_counter/3` raises ArgumentError for an absent row — the create
+  # case — but ALSO for a row whose counter slots are not integers. Treating
+  # both as "create" would silently paper over a corrupted row forever, so the
+  # absent case is confirmed before it is acted on and anything else is logged
+  # and re-raised.
   defp bump_existing(session_id, ops) do
     :ets.update_counter(@counters_table, session_id, ops)
   rescue
-    ArgumentError -> :missing
+    error in ArgumentError ->
+      if :ets.member(@counters_table, session_id) do
+        Logger.error(
+          "[WebSocketRecorder] counters row for session #{session_id} exists but could not be " <>
+            "bumped — corrupted row shape? #{Exception.message(error)}"
+        )
+
+        reraise error, __STACKTRACE__
+      else
+        :missing
+      end
   end
 
   # Slots 7/8 are set once, by whichever bump creates the row: the sweeper
@@ -325,15 +341,42 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
      dump_uuid(Map.get(session, :id))}
   end
 
+  @doc false
+  # THE decoder for a @counters_table row. Both readers of this table — the
+  # snapshot below and WebSocketSessionStatsSweeper — go through here, so the
+  # row shape is a single compile-checked contract rather than two positional
+  # matches kept in step by comment. A shape change breaks this one clause
+  # loudly instead of silently diverging (the sweeper would otherwise drop
+  # every row and report success forever).
+  def decode_counters_row(
+        {session_id, seq, bytes_sent, bytes_received, messages_sent, messages_received, tenant_id,
+         row_id}
+      ) do
+    %{
+      session_id: session_id,
+      seq: seq,
+      bytes_sent: bytes_sent,
+      bytes_received: bytes_received,
+      messages_sent: messages_sent,
+      messages_received: messages_received,
+      tenant_id: tenant_id,
+      row_id: row_id
+    }
+  end
+
+  @doc false
+  # Folds every counters row through `decode_counters_row/1`. Lives here
+  # because this module owns the table.
+  def fold_counters_rows(acc, fun) when is_function(fun, 2) do
+    :ets.foldl(fn row, inner -> fun.(decode_counters_row(row), inner) end, acc, @counters_table)
+  end
+
   defp counters_snapshot(session_id) do
     case :ets.lookup(@counters_table, session_id) do
-      [{_key, _seq, bytes_sent, bytes_received, messages_sent, messages_received, _tid, _rid}] ->
-        %{
-          bytes_sent: bytes_sent,
-          bytes_received: bytes_received,
-          messages_sent: messages_sent,
-          messages_received: messages_received
-        }
+      [row] ->
+        row
+        |> decode_counters_row()
+        |> Map.take([:bytes_sent, :bytes_received, :messages_sent, :messages_received])
 
       [] ->
         %{}

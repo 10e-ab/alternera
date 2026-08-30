@@ -1369,29 +1369,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # `queue_time` set and `result` an error. That is the only place the shed
   # work is observable — count it, or a saturated pool looks like nothing but
   # a slightly worse percentile.
-  defp classify([:reactive_proxy, repo, :query], measurements, meta)
-       when repo in [:repo, :traffic_repo] do
-    queue_us =
-      measurements
-      |> Map.get(:queue_time, 0)
-      |> System.convert_time_unit(:native, :microsecond)
+  defp classify([:reactive_proxy, :traffic_repo, :query], measurements, meta) do
+    {:system, db_query_update(:db_traffic_queue, :db_traffic_queue_timeouts, measurements, meta)}
+  end
 
-    timeout_key =
-      if queue_timeout?(meta) do
-        if repo == :traffic_repo,
-          do: :db_traffic_queue_timeouts,
-          else: :db_main_queue_timeouts
-      end
-
-    {:system,
-     fn window ->
-       window
-       |> prepend(:db_queue, queue_us)
-       |> then(fn w ->
-         if repo == :traffic_repo, do: prepend(w, :db_traffic_queue, queue_us), else: w
-       end)
-       |> then(fn w -> if timeout_key, do: bump(w, timeout_key), else: w end)
-     end}
+  defp classify([:reactive_proxy, :repo, :query], measurements, meta) do
+    {:system, db_query_update(nil, :db_main_queue_timeouts, measurements, meta)}
   end
 
   defp classify([:reactive_proxy, :recording_buffer, :depth], measurements, meta) do
@@ -1421,6 +1404,26 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # A subscribed event with no clause above would silently vanish; the
   # subscribed-events guard test makes that impossible to reach unnoticed.
   defp classify(_event, _measurements, _meta), do: :ignore
+
+  # Every DB query lands in `db_queue`; a repo with its own series also lands
+  # there, and a dropped checkout bumps that repo's timeout counter. Kept as
+  # one builder so adding a pool means adding a clause above, not another
+  # conditional inside a shared one.
+  defp db_query_update(own_series, timeout_key, measurements, meta) do
+    queue_us =
+      measurements
+      |> Map.get(:queue_time, 0)
+      |> System.convert_time_unit(:native, :microsecond)
+
+    timed_out? = queue_timeout?(meta)
+
+    fn window ->
+      window
+      |> prepend(:db_queue, queue_us)
+      |> then(&if own_series, do: prepend(&1, own_series, queue_us), else: &1)
+      |> then(&if timed_out?, do: bump(&1, timeout_key), else: &1)
+    end
+  end
 
   defp queue_timeout?(%{result: {:error, %DBConnection.ConnectionError{reason: :queue_timeout}}}),
     do: true

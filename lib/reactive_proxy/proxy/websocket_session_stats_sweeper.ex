@@ -55,8 +55,6 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionStatsSweeper do
   alias ReactiveProxy.Proxy.WebSocketRecorder
   alias ReactiveProxy.TrafficRepo
 
-  @counters_table :websocket_recorder_counters
-
   @default_sweep_interval_ms 1_000
 
   # Sessions per UPDATE statement. The parameter count is fixed (seven) no
@@ -154,24 +152,19 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionStatsSweeper do
   # `WebSocketRecorder.update_stats/3` (relay finalizer, session_id only) with
   # no message ever recorded, and the close that follows writes their tallies.
   defp current_rows do
-    :ets.foldl(
-      fn
-        {session_id, _seq, bytes_sent, bytes_received, messages_sent, messages_received,
-         tenant_id, row_id},
-        acc
-        when is_binary(tenant_id) and is_binary(row_id) ->
-          [
-            {session_id,
-             {tenant_id, row_id, bytes_sent, bytes_received, messages_sent, messages_received}}
-            | acc
-          ]
+    WebSocketRecorder.fold_counters_rows([], fn
+      %{tenant_id: tenant_id, row_id: row_id} = row, acc
+      when is_binary(tenant_id) and is_binary(row_id) ->
+        [
+          {row.session_id,
+           {tenant_id, row_id, row.bytes_sent, row.bytes_received, row.messages_sent,
+            row.messages_received}}
+          | acc
+        ]
 
-        _row, acc ->
-          acc
-      end,
-      [],
-      @counters_table
-    )
+      _row, acc ->
+        acc
+    end)
   rescue
     # The table is gone (recording island restarting) — nothing to sweep.
     ArgumentError -> []
@@ -217,6 +210,12 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionStatsSweeper do
       )
 
     case result do
+      # Steady state is "every row matched", so compare counts before paying
+      # for a MapSet and a full filter of the chunk. The set-based diff is only
+      # needed when some sessions are still waiting on their INSERT.
+      {:ok, %{rows: returned}} when length(returned) == length(chunk) ->
+        chunk
+
       {:ok, %{rows: returned}} ->
         matched = MapSet.new(returned, fn [row_id] -> row_id end)
         Enum.filter(chunk, fn {_id, {_tid, row_id, _, _, _, _}} -> row_id in matched end)
