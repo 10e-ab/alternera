@@ -20,6 +20,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
 
   # URL params carrying this tab's expanded rows (see RowExpansion). Inbound and
   # outbound get one each: they are separate lists, so a single shared param
@@ -170,6 +171,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   end
 
   defp maybe_initialize(socket, assigns) do
+    socket = TabVisit.reset_on_revisit(socket, assigns)
+
     if socket.assigns.initialized do
       socket
     else
