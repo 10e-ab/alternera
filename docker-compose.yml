@@ -37,6 +37,7 @@ services:
       args:
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
+        DOCKER_GID: ${DOCKER_GID:-989}
     container_name: reactive_proxy_app
     restart: unless-stopped
     # Graceful shutdown window. Docker sends SIGTERM, waits up to this long for
@@ -53,6 +54,12 @@ services:
     # Host networking so the app sees real client IPs (127.0.0.3, 127.0.0.4, etc.)
     # Required for IP-based tenant identification in load tests and system tests
     network_mode: host
+    # NOTE: no `extra_hosts:` here on purpose. A host-network container copies
+    # the HOST's /etc/hosts — but only while that key is unset; setting it makes
+    # docker generate the file instead, which silently drops this machine's own
+    # hostname and every conformance origin (`a`, `http11probe`) with it. The
+    # suites' names therefore live in the host's /etc/hosts, and the container
+    # picks them up when it is recreated. See docs/CONFORMANCE_TESTING.md.
     ulimits:
       nofile:
         soft: 65536
@@ -79,6 +86,11 @@ services:
       #   raise `stop_grace_period` above by the same amount.
       REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS: "10"
       GIT_SSH_KEY_PATH: /run/secrets/git_deploy_key
+      # Docker-outside-of-Docker: the host path this checkout lives at, so
+      # containers this app spawns via the host daemon (conformance suites)
+      # can bind-mount files this process wrote under /app. See
+      # ReactiveProxy.Conformance.docker_mount_path/1.
+      HOST_PROJECT_DIR: ${PWD}
     volumes:
       # Mount source code for hot reload
       - .:/app:cached
@@ -87,10 +99,24 @@ services:
       - build:/app/_build
       # Named volume for proxy data (certificates, uploaded files)
       - proxy_data:/app/proxy_data
+      # Docker-outside-of-Docker: host's daemon socket, for docker-only
+      # conformance suites (h2spec-forward, autobahn-client, http-garden, http11probe)
+      - /var/run/docker.sock:/var/run/docker.sock
       # SSH deploy key for Observatory git fetch/pull (read-only)
       - ${GIT_SSH_KEY_FILE}:/run/secrets/git_deploy_key:ro
       # SSH known_hosts for GitHub (container path uses /etc to avoid coupling to username)
       - ${SSH_KNOWN_HOSTS:-~/.ssh/known_hosts}:/etc/ssh/ssh_known_hosts:ro
+      # Operator-provided endpoint certificate for the secure ingress (:8888),
+      # e.g. the directory Caddy keeps the front's Let's Encrypt cert in. Point
+      # SECURE_INGRESS_CERT_DIR at it in .env and set SECURE_INGRESS_CERTFILE/
+      # KEYFILE to the file names under /run/secrets/endpoint-tls (see
+      # docs/SECURE_INGRESS.md, "Sharing the front's certificate"). The default
+      # is a committed EMPTY directory and a no-op — do NOT point it at
+      # ./priv/ssl/endpoint: that path is gitignored and created at first boot,
+      # so on a fresh checkout dockerd would create it (and priv/ssl) as root
+      # and the uid-1000 app could no longer write its endpoint cert or its
+      # root MITM CA. See priv/endpoint_tls_placeholder/README.md.
+      - ${SECURE_INGRESS_CERT_DIR:-./priv/endpoint_tls_placeholder}:/run/secrets/endpoint-tls:ro
     command: /app/scripts/docker-entrypoint.sh
     stdin_open: true
     tty: true

@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecRuleRewriteMockTest do
 
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator
   alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
   alias ReactiveProxy.Testing.{Test, TestMatcher}
 
@@ -70,6 +71,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecRuleRewriteMockTest do
 
   test "the rewritten target alone does not match (pre-fix behavior)", ctx do
     assert :no_mock = H2HolderCodec.run_test_executor(ctx.state, ctx.rewritten, <<>>)
+  end
+
+  describe "rule-authored header names" do
+    test "are lowercased before they hit the H2 wire and the validator" do
+      # RFC 9113 §8.2.1: field names on the wire MUST be lowercase, and
+      # `HeaderTranslator.validate_request/1` now runs on the POST-transform
+      # list. A rule spelled `X-Trace-Id` therefore reset every matching H2
+      # request (direct path and H2→H1 bridge alike) while the same rule
+      # worked fine over HTTP/1.1.
+      mutated = %{
+        method: "GET",
+        scheme: :https,
+        host: "mule.test",
+        port: 443,
+        path: "/x",
+        headers: %{"X-Trace-Id" => "abc", "accept" => "*/*"}
+      }
+
+      original = [{":method", "GET"}, {"accept", "*/*"}]
+
+      built = H2HolderCodec.rule_request_to_h2_headers(mutated, original)
+
+      regular = Enum.reject(built, fn {k, _} -> String.starts_with?(k, ":") end)
+
+      assert {"x-trace-id", "abc"} in regular
+      assert Enum.all?(regular, fn {k, _} -> String.downcase(k) == k end)
+      assert HeaderTranslator.validate_request(built) == :ok
+    end
   end
 
   test "unrewritten requests are unaffected", ctx do

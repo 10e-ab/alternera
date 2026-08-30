@@ -1078,6 +1078,63 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
     end
   end
 
+  describe "malformed upstream PRIORITY (RFC 9113 §6.3 / §6.4)" do
+    test "on a stream we hold: RST_STREAM(FRAME_SIZE_ERROR), slot released" do
+      {holder, peer} = loopback_pair_with_holder()
+
+      {:ok, %{upstream_stream_id: sid, ref: ref}} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          true
+        )
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+
+      # PRIORITY with a 4-octet payload: §6.3 makes it a STREAM error.
+      :ok = :gen_tcp.send(peer, encode_frame(0x2, 0, sid, <<0::32>>))
+
+      {frame, _ps} = recv_one_frame(peer, ps)
+      assert {:rst_stream, ^sid, 0x6} = frame
+
+      assert_receive {:h2_stream, ^ref, {:rst_stream, 0x6}}, 1_000
+      assert {:ok, %{open_streams: 0}} = H2ConnectionHolder.capacity(holder)
+    end
+
+    test "on a stream we never opened: no RST_STREAM, holder survives" do
+      # §6.4 forbids RST_STREAM on an idle stream, and a conformant upstream
+      # must treat one as a CONNECTION error — which on this shared,
+      # multi-tenant holder would take down every tenant's in-flight streams
+      # over one malformed PRIORITY. PRIORITY is legal on an idle stream, so
+      # the frame can genuinely arrive for a sid we never opened.
+      {holder, peer} = loopback_pair_with_holder()
+
+      {:ok, %{upstream_stream_id: sid, ref: ref}} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          true
+        )
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+
+      # An even sid is one we can never have opened.
+      :ok = :gen_tcp.send(peer, encode_frame(0x2, 0, 2, <<0::32>>))
+
+      # Nothing on the wire for it, and our live stream is untouched.
+      refute_receive {:h2_stream, ^ref, {:rst_stream, _}}, 200
+
+      :ok = :gen_tcp.send(peer, encode_frame(0x6, 0, 0, "12345678"))
+      {frame, _ps} = recv_one_frame(peer, ps)
+      assert {:ping, true, "12345678"} = frame
+
+      assert {:ok, %{open_streams: 1, draining?: false}} = H2ConnectionHolder.capacity(holder)
+      assert sid > 0
+    end
+  end
+
   describe "terminate/2 close broadcast" do
     test "stopping the holder notifies live stream callers instead of letting them stall" do
       {holder, _peer} = loopback_pair_with_holder()

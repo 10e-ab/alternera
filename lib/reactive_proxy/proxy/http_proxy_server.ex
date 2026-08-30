@@ -1515,22 +1515,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     lines = Http1Head.header_lines(header_block)
     headers = Http1Head.parse_header_lines(lines)
 
-    max_count = get_security_config(:max_header_count, 100)
-    max_size = get_security_config(:max_header_size_bytes, 8192)
-
-    cond do
-      # Count the LINES the client sent, not the pairs that survived
-      # parsing. Counting pairs let a head-bomb dodge the limit entirely by
-      # padding with colon-less junk, which the lenient parse discards
-      # before it is ever counted.
-      length(lines) > max_count ->
-        {:error, :too_many_headers}
-
-      Enum.any?(headers, fn {k, v} -> byte_size(k) + byte_size(v) > max_size end) ->
-        {:error, :header_too_large}
-
-      true ->
-        {:ok, Map.new(headers)}
+    # Shared with the serving path so the two cannot enforce different
+    # numbers. This peek only ever sees a head that arrived COMPLETE in the
+    # first read — it answers `:incomplete` otherwise — so it is a pre-auth
+    # fast path, never the enforcement point. `H1PoolForwarder` re-checks the
+    # assembled head, which is what closes the split-write bypass (F12).
+    case Http1Head.validate_head_limits(lines, headers) do
+      :ok -> {:ok, Map.new(headers)}
+      {:error, _reason} = error -> error
     end
   end
 
@@ -2145,17 +2137,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp parse_header_lines_with_limits(lines, max_count, max_size) do
-    # Filter out empty lines and count valid headers
-    header_lines = Enum.filter(lines, fn line -> String.contains?(line, ": ") end)
-
+    # F12 (CONNECT/MITM door): count and measure EVERY head line — colon-less
+    # junk included — matching `Http1Head.validate_head_limits/2` semantics at
+    # the forwarding doors. Filtering to parseable lines FIRST let a head-bomb
+    # of unparseable lines walk past both operator-configured limits on this
+    # door only.
     cond do
-      length(header_lines) > max_count ->
+      length(lines) > max_count ->
         {:error, :too_many_headers}
 
-      Enum.any?(header_lines, fn line -> byte_size(line) > max_size end) ->
+      Enum.any?(lines, fn line -> byte_size(line) > max_size end) ->
         {:error, :header_too_large}
 
       true ->
+        header_lines = Enum.filter(lines, fn line -> String.contains?(line, ": ") end)
+
         headers =
           Enum.reduce(header_lines, %{}, fn line, acc ->
             case String.split(line, ": ", parts: 2) do

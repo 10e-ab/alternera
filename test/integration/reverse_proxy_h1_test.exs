@@ -60,6 +60,191 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
       assert response.status == 421
       assert upstream_connection_count(ctx.upstream) == 0
     end
+
+    # F9. Every one of these used to reach `SiteCache.match/1` as "a host that
+    # matches no site" and get the `:no_match` answer — 421, which tells the
+    # client to retry on a fresh connection. None of them can ever succeed on
+    # retry: the request itself is malformed (RFC 9112 §3.2 requires 400).
+    # 421 is reserved for a WELL-FORMED authority naming a site we do not
+    # serve, which the test above still pins.
+    test "an absent or malformed Host is 400, not 421", ctx do
+      malformed = [
+        {"no Host header at all", "GET / HTTP/1.1\r\n\r\n"},
+        {"empty Host value", "GET / HTTP/1.1\r\nHost: \r\n\r\n"},
+        {"userinfo in Host", "GET / HTTP/1.1\r\nHost: user@#{ctx.host}\r\n\r\n"},
+        # strip_port/1 splits at the first ":", so this arrives as a clean,
+        # MATCHING host with the path already gone — it used to be forwarded
+        # and answered 200.
+        {"path in Host", "GET / HTTP/1.1\r\nHost: #{ctx.host}:80/path\r\n\r\n"},
+        # A multi-Host request that survived a hop folding the duplicates into
+        # one value. Different hops disagree about which half wins.
+        {"comma-list Host", "GET / HTTP/1.1\r\nHost: #{ctx.host}, evil.example\r\n\r\n"},
+        # The head never parses into a usable Host — the bare CR swallows the
+        # Host line.
+        {"bare-CR line ending", "GET / HTTP/1.1\rHost: #{ctx.host}\r\n\r\n"}
+      ]
+
+      for {label, raw} <- malformed do
+        assert {:ok, response} = raw_h1_request(ctx.http_port, raw),
+               "#{label}: expected a response"
+
+        assert response.status == 400,
+               "#{label}: expected 400, got #{response.status}"
+      end
+
+      # The HTTP/2 connection preface is the one member of this family that is
+      # NOT a malformed head: `PRI * HTTP/2.0` is a well-formed request line
+      # naming a version this listener does not speak, which is what 505 means
+      # (RFC 9113 §3.2). It moved here from the 400 list when the F5 version
+      # guard landed, and the normative suite accepts either.
+      assert {:ok, %{status: 505}} =
+               raw_h1_request(ctx.http_port, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+
+      assert upstream_connection_count(ctx.upstream) == 0
+    end
+
+    # F3/F4. Every one of these was FORWARDED with a 200 before — we accepted
+    # the bytes and handed them to the upstream unchanged, which makes us a
+    # transparent pipe for a header-injection primitive. Refused at the
+    # reverse door only; the forward proxy is deliberately untouched.
+    test "malformed field syntax is 400, and never reaches the upstream", ctx do
+      malformed = [
+        # RFC 9112 §2.2 — a bare CR in a value is a response-splitting
+        # primitive against any hop that treats it as a line break.
+        {"bare CR in value", "GET / HTTP/1.1\r\nHost: #{ctx.host}\r\nX-Test: val\rue\r\n\r\n"},
+        # NUL additionally cannot be RECORDED — Postgres text rejects it, so
+        # these exchanges were quarantined as poison rows and lost.
+        {"NUL in value", "GET / HTTP/1.1\r\nHost: #{ctx.host}\r\nX-Test: val\0ue\r\n\r\n"},
+        {"control chars in value",
+         "GET / HTTP/1.1\r\nHost: #{ctx.host}\r\nX-Test: abc\a\b\r\n\r\n"},
+        # RFC 9112 §5.2: a proxy MUST reject an obs-fold or replace it with
+        # SP. Forwarding it unchanged is the one option not on the list — and
+        # our own parsed view already disagreed with the bytes we forwarded.
+        {"obs-fold",
+         "GET / HTTP/1.1\r\nHost: #{ctx.host}\r\nX-Test: value\r\n continued\r\n\r\n"},
+        # RFC 9112 §5: a field name is a token, and a token is never empty.
+        {"empty field name", "GET / HTTP/1.1\r\nHost: #{ctx.host}\r\n: empty-name\r\n\r\n"},
+        # RFC 9112 §3.1: the request-target is US-ASCII. Raw UTF-8 bytes here
+        # mean we and the next hop route on different targets.
+        {"non-ASCII request target", "GET /caf\xC3\xA9 HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"},
+        {"overlong UTF-8 target", "GET /\xC0\xAF HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"}
+      ]
+
+      for {label, raw} <- malformed do
+        assert {:ok, response} = raw_h1_request(ctx.http_port, raw),
+               "#{label}: expected a response"
+
+        assert response.status == 400, "#{label}: expected 400, got #{response.status}"
+      end
+
+      assert upstream_connection_count(ctx.upstream) == 0
+    end
+
+    test "field values keep the bytes RFC 9110 §5.5 actually allows", ctx do
+      # The guard must not overreach. HTAB is legal inside a field value, and
+      # so is obs-text (0x80-0xFF) — refusing those would break real clients
+      # for no security gain.
+      legal = [
+        {"HTAB in value", "GET / HTTP/1.1\r\nHost: #{ctx.host}\r\nX-Test: a\tb\r\n\r\n"},
+        {"obs-text in value",
+         "GET / HTTP/1.1\r\nHost: #{ctx.host}\r\nX-Test: caf\xC3\xA9\r\n\r\n"},
+        {"tchar-heavy name",
+         "GET / HTTP/1.1\r\nHost: #{ctx.host}\r\nX-A!#$%&'*+-.^_`|~9: v\r\n\r\n"},
+        {"percent-encoded target", "GET /a%C0%AFb?q=1 HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"}
+      ]
+
+      for {label, raw} <- legal do
+        assert {:ok, response} = raw_h1_request(ctx.http_port, raw),
+               "#{label}: expected a response"
+
+        assert response.status == 200, "#{label}: expected 200, got #{response.status}"
+      end
+    end
+
+    # F5. All three were FORWARDED with a 200 before, which made us the only
+    # proxy in the differential run emitting a version nobody implements.
+    test "a malformed HTTP-version is 400 and an unsupported major is 505", ctx do
+      # RFC 9112 §2.3: `HTTP-version = "HTTP/" DIGIT "." DIGIT`. One digit
+      # either side — `:erlang.decode_packet` hands `HTTP/01.01` and
+      # `HTTP/1.1` back as the same `{1, 1}` tuple, so the check has to read
+      # the RAW request line or it cannot see the difference at all.
+      for {label, version} <- [
+            {"leading zeros", "HTTP/01.01"},
+            {"two-digit minor", "HTTP/1.32"},
+            {"two-digit major", "HTTP/11.1"}
+          ] do
+        assert {:ok, response} =
+                 raw_h1_request(ctx.http_port, "GET / #{version}\r\nHost: #{ctx.host}\r\n\r\n")
+
+        assert response.status == 400, "#{label}: expected 400, got #{response.status}"
+      end
+
+      # A well-formed version we cannot speak is 505 — "your syntax is broken"
+      # would be a lie, and the client can act on the difference.
+      assert {:ok, response} =
+               raw_h1_request(ctx.http_port, "GET / HTTP/9.9\r\nHost: #{ctx.host}\r\n\r\n")
+
+      assert response.status == 505
+
+      assert upstream_connection_count(ctx.upstream) == 0
+    end
+
+    test "HTTP/1.x minor versions we do not implement are still served", ctx do
+      # RFC 9112 §2.3: a recipient MAY process a higher 1.x minor as 1.1. The
+      # version guard must not overreach into refusing them.
+      for version <- ["HTTP/1.0", "HTTP/1.1", "HTTP/1.2", "HTTP/1.9"] do
+        assert {:ok, response} =
+                 raw_h1_request(ctx.http_port, "GET / #{version}\r\nHost: #{ctx.host}\r\n\r\n")
+
+        assert response.status == 200, "#{version}: expected 200, got #{response.status}"
+      end
+    end
+
+    test "asterisk-form is 400 for every method except OPTIONS", ctx do
+      # RFC 9112 §3.2.4: `*` is a request for the server itself, and OPTIONS
+      # is the only method it is defined for. `GET *` is a target we route on
+      # and the next hop reads as a path.
+      assert {:ok, response} =
+               raw_h1_request(ctx.http_port, "GET * HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n")
+
+      assert response.status == 400
+      assert upstream_connection_count(ctx.upstream) == 0
+
+      assert {:ok, response} =
+               raw_h1_request(
+                 ctx.http_port,
+                 "OPTIONS * HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"
+               )
+
+      assert response.status == 200
+    end
+
+    test "an oversized request LINE is 400; oversized header fields stay 431", ctx do
+      # 431 means "Request Header Fields Too Large". While we are still reading
+      # the request line there are no header fields yet, so a 200 KB method is
+      # a malformed request line, not an oversized field section.
+      long_method = String.duplicate("A", 200_000)
+
+      assert {:ok, response} =
+               raw_h1_request(
+                 ctx.http_port,
+                 "#{long_method} / HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"
+               )
+
+      assert response.status == 400
+
+      # The header-field cap still answers 431.
+      long_headers =
+        Enum.map_join(1..2_000, "", fn i -> "X-Pad-#{i}: #{String.duplicate("v", 100)}\r\n" end)
+
+      assert {:ok, response} =
+               raw_h1_request(
+                 ctx.http_port,
+                 "GET / HTTP/1.1\r\nHost: #{ctx.host}\r\n#{long_headers}\r\n"
+               )
+
+      assert response.status == 431
+    end
   end
 
   describe "forwarding fidelity" do

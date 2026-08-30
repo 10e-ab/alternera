@@ -88,6 +88,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     end
   end
 
+  # Two-byte response body: the smallest payload that must be split when the
+  # peer's send window is 1 (h2spec generic/2/2, F19).
+  defmodule TwoBytePlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      conn
+      |> Plug.Conn.put_resp_content_type("text/plain")
+      |> Plug.Conn.send_resp(200, "ab")
+    end
+  end
+
   defmodule InformPlug do
     @behaviour Plug
 
@@ -1345,5 +1361,403 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
       )
 
     assert holder_a != holder_b
+  end
+
+  # ── F19 — the send window is all-or-nothing ────────────────────────────
+  #
+  # RFC 9113 §6.9.1: a sender MUST NOT send a flow-controlled frame longer
+  # than the space available — it does NOT say to wait until the whole chunk
+  # fits. `try_send_data_chunks/4` sized every chunk by `max_frame_size`
+  # alone and asked `consume_send/3` for exactly that, so a 1-byte window
+  # queued the entire body and the peer got HEADERS and then silence.
+  # h2spec `generic/2/2`, `generic/2/3`, `http2/6.5.3/1`, `6.9.1/1`, `6.9.2/1`
+  # all measure exactly this shape.
+  test "F19: a DATA chunk is clamped to the available send window (h2spec generic/2/2)" do
+    {bandit_sup, upstream_port} = start_bandit(TwoBytePlug)
+
+    on_exit(fn ->
+      if Process.alive?(bandit_sup) do
+        try do
+          Supervisor.stop(bandit_sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    tenant_id = "f19-window-clamp-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    # SETTINGS_INITIAL_WINDOW_SIZE (0x4) = 1: every stream we open from here
+    # carries a one-byte send window.
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0, 0, <<0x4::16, 1::32>>))
+
+    {:ok, hb, _} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/"}
+      ])
+
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb))
+
+    {headers, ps} = recv_content_frame(test_sock, ps)
+    assert {:headers, 1, false, true, block} = headers
+    assert response_status(block) == "200"
+
+    # The window allows one byte, so one byte must go out — not the whole
+    # two-byte body, and not nothing.
+    {first, ps} = recv_content_frame(test_sock, ps)
+
+    assert {:data, 1, false, "a", _} = first,
+           "expected a clamped 1-byte DATA frame, got: #{inspect(first)}"
+
+    # Credit one more byte; the remainder follows with END_STREAM.
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x8, 0, 1, <<0::1, 1::31>>))
+
+    {second, _ps} = recv_content_frame(test_sock, ps)
+
+    assert {:data, 1, true, "b", _} = second,
+           "expected the remaining byte with END_STREAM, got: #{inspect(second)}"
+
+    :gen_tcp.close(test_sock)
+  end
+
+  # ── F22 — request validation on the DIRECT H2→H2 path ──────────────────
+  #
+  # The bridge's validator never ran here: `do_open_holder_stream/8` scanned
+  # for forbidden octets and called itself "the missing parity guard". A
+  # connection-specific field is the one with teeth — RFC 9113 §8.2.2 forbids
+  # it, and re-encoding it onto the SHARED upstream holder invites a
+  # connection-level error that RSTs every other tenant stream on it. Pointing
+  # at a dead upstream (127.0.0.1:1) proves the refusal happens BEFORE acquire:
+  # if it did not, the answer would be a 502 HEADERS, not RST_STREAM.
+  test "F22: `connection` on the direct H2→H2 path is refused before acquire (h2spec 8.1.2.2/1)" do
+    tenant_id = "f22-direct-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    {:ok, hb, _} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:1"},
+        {":path", "/"},
+        {"connection", "keep-alive"}
+      ])
+
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb))
+
+    {frame, _ps} = recv_content_frame(test_sock, ps)
+
+    assert {:rst_stream, 1, 1} = frame,
+           "expected RST_STREAM(PROTOCOL_ERROR) before any upstream dial, got: #{inspect(frame)}"
+
+    :gen_tcp.close(test_sock)
+    assert_receive {:codec_done, {:ok, _summary}}, 3_000
+  end
+
+  test "F22: an uppercase field name on the direct H2→H2 path is refused (h2spec 8.1.2/1)" do
+    tenant_id = "f22-upper-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    {:ok, hb, _} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:1"},
+        {":path", "/"},
+        {"X-Test", "1"}
+      ])
+
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb))
+
+    {frame, _ps} = recv_content_frame(test_sock, ps)
+    assert {:rst_stream, 1, 1} = frame, "got: #{inspect(frame)}"
+
+    :gen_tcp.close(test_sock)
+    assert_receive {:codec_done, {:ok, _summary}}, 3_000
+  end
+
+  # RFC 9113 §8.1: a second HEADERS block is the trailer section and MUST carry
+  # END_STREAM. Without it this is a second REQUEST head on an open stream —
+  # h2spec `http2/8.1/1`, which the codec served with a normal 200 because
+  # `Map.has_key?(state.streams, sid)` routed it to the trailer path
+  # unconditionally. SlowPlug keeps the stream open long enough for the second
+  # HEADERS to land before the response does.
+  test "F22: a second HEADERS without END_STREAM is refused (h2spec 8.1/1)" do
+    {bandit_sup, upstream_port} = start_bandit(SlowPlug)
+
+    on_exit(fn ->
+      if Process.alive?(bandit_sup) do
+        try do
+          Supervisor.stop(bandit_sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    tenant_id = "f22-second-headers-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    headers = [
+      {":method", "POST"},
+      {":scheme", "http"},
+      {":authority", "127.0.0.1:#{upstream_port}"},
+      {":path", "/"}
+    ]
+
+    {:ok, hb, hpack} = H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), headers)
+    # END_HEADERS only: the request body is still to come, so the stream stays
+    # open and tracked.
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x4, 1, hb))
+
+    {:ok, hb2, _} = H2HpackCodecPair.encode(hpack, [{"x-late", "1"}])
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x4, 1, hb2))
+
+    {frame, _ps} = recv_content_frame(test_sock, ps)
+
+    assert {:rst_stream, 1, 1} = frame,
+           "expected RST_STREAM(PROTOCOL_ERROR) for a trailer block without END_STREAM, got: #{inspect(frame)}"
+
+    :gen_tcp.close(test_sock)
+  end
+
+  # ── F23, idle half — frames on a stream that was never opened ──────────
+  #
+  # RFC 9113 §5.1: a stream is idle until a HEADERS opens it, and any other
+  # frame on it is a CONNECTION error of type PROTOCOL_ERROR. Every one of
+  # these was absorbed: DATA on an unknown stream was dropped, RST_STREAM's
+  # `:error` branch was a no-op, WINDOW_UPDATE on an untracked stream was
+  # ignored on purpose, and HEADERS on a lower id was decoded and discarded by
+  # a recorded choice. An EVEN id above the highest was not checked at all —
+  # it was served as a real request.
+  defp idle_frame_goaway_test(frame_bytes, label) do
+    tenant_id = "f23-idle-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    :ok = :gen_tcp.send(test_sock, frame_bytes)
+
+    {frame, _ps} = recv_content_frame(test_sock, ps)
+
+    assert {:goaway, _last, 1, _debug} = frame,
+           "#{label}: expected GOAWAY(PROTOCOL_ERROR), got: #{inspect(frame)}"
+
+    :gen_tcp.close(test_sock)
+  end
+
+  test "F23: DATA on an idle stream is a connection error (h2spec 5.1/1)" do
+    idle_frame_goaway_test(encode_frame(0x0, 0x0, 1, "hello"), "DATA on idle stream 1")
+  end
+
+  test "F23: RST_STREAM on an idle stream is a connection error (h2spec 5.1/2, 6.4/2)" do
+    idle_frame_goaway_test(encode_frame(0x3, 0x0, 1, <<8::32>>), "RST_STREAM on idle stream 1")
+  end
+
+  test "F23: WINDOW_UPDATE on an idle stream is a connection error (h2spec 5.1/3)" do
+    idle_frame_goaway_test(
+      encode_frame(0x8, 0x0, 1, <<0::1, 100::31>>),
+      "WINDOW_UPDATE on idle stream 1"
+    )
+  end
+
+  test "F23: HEADERS on an EVEN stream id is a connection error (h2spec 5.1.1/1)" do
+    # Not merely re-routed: before this, an even id above the highest seen was
+    # dispatched as a real request — an upstream stream opened and a
+    # StreamBudget claim burned for a stream only a server may initiate.
+    {:ok, hb, _} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:1"},
+        {":path", "/"}
+      ])
+
+    idle_frame_goaway_test(encode_frame(0x1, 0x1 ||| 0x4, 2, hb), "HEADERS on even stream 2")
+  end
+
+  test "F23: HEADERS on a lower, never-opened stream id is a connection error (h2spec 5.1.1/2)" do
+    {bandit_sup, upstream_port} = start_bandit()
+
+    on_exit(fn ->
+      if Process.alive?(bandit_sup) do
+        try do
+          Supervisor.stop(bandit_sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    tenant_id = "f23-lower-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    headers = [
+      {":method", "GET"},
+      {":scheme", "http"},
+      {":authority", "127.0.0.1:#{upstream_port}"},
+      {":path", "/"}
+    ]
+
+    {:ok, hb, hpack} = H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), headers)
+    # Open stream 3 first, so 1 is below the highest and can never be used.
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 3, hb))
+
+    {{:headers, 3, _, _, _}, ps} = recv_content_frame(test_sock, ps)
+
+    {:ok, hb2, _} = H2HpackCodecPair.encode(hpack, headers)
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb2))
+
+    {frame, _ps} = drain_to_goaway(test_sock, ps)
+
+    assert {:goaway, _last, 1, _debug} = frame,
+           "expected GOAWAY(PROTOCOL_ERROR) for HEADERS on the lower id, got: #{inspect(frame)}"
+
+    :gen_tcp.close(test_sock)
+  end
+
+  # Stream 3's response DATA may still be arriving when the refusal lands.
+  defp drain_to_goaway(sock, ps) do
+    case recv_content_frame(sock, ps) do
+      {{:goaway, _, _, _} = frame, ps} -> {frame, ps}
+      {_other, ps} -> drain_to_goaway(sock, ps)
+    end
+  end
+
+  # ── F23, half-closed and closed ────────────────────────────────────────
+  #
+  # RFC 9113 §5.1: once the client has sent END_STREAM its request half is
+  # closed, and DATA or HEADERS on it is a STREAM error of type STREAM_CLOSED —
+  # EXCEPT that frames the peer already had in flight when WE sent RST_STREAM
+  # MUST be ignored. That exception is why every one of these was a silent drop;
+  # the bounded `closed_sids` set is what finally tells the two apart.
+  defp open_stream_then(upstream_port, first_flags, then_fun) do
+    tenant_id = "f23-closed-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    headers = [
+      {":method", "POST"},
+      {":scheme", "http"},
+      {":authority", "127.0.0.1:#{upstream_port}"},
+      {":path", "/"}
+    ]
+
+    {:ok, hb, hpack} = H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), headers)
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, first_flags, 1, hb))
+
+    then_fun.(test_sock, ps, hpack)
+  end
+
+  defp expect_rst(sock, ps, code, label) do
+    case recv_content_frame(sock, ps) do
+      {{:rst_stream, 1, ^code}, ps} ->
+        {:ok, ps}
+
+      {{:rst_stream, 1, other}, _} ->
+        flunk("#{label}: expected RST_STREAM code #{code}, got #{other}")
+
+      {_other, ps} ->
+        expect_rst(sock, ps, code, label)
+    end
+  end
+
+  defp with_slow_upstream(fun) do
+    {bandit_sup, upstream_port} = start_bandit(SlowPlug)
+
+    on_exit(fn ->
+      if Process.alive?(bandit_sup) do
+        try do
+          Supervisor.stop(bandit_sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    fun.(upstream_port)
+  end
+
+  test "F23: DATA after the client's END_STREAM is STREAM_CLOSED (h2spec 5.1/5)" do
+    with_slow_upstream(fn port ->
+      # END_STREAM + END_HEADERS: the request half is finished at the HEADERS.
+      open_stream_then(port, 0x1 ||| 0x4, fn sock, ps, _hpack ->
+        :ok = :gen_tcp.send(sock, encode_frame(0x0, 0x0, 1, "late"))
+        {:ok, _ps} = expect_rst(sock, ps, 0x5, "DATA after END_STREAM")
+        :gen_tcp.close(sock)
+      end)
+    end)
+  end
+
+  test "F23: HEADERS after the client's END_STREAM is STREAM_CLOSED (h2spec 5.1/6)" do
+    with_slow_upstream(fn port ->
+      open_stream_then(port, 0x1 ||| 0x4, fn sock, ps, hpack ->
+        {:ok, hb2, _} = H2HpackCodecPair.encode(hpack, [{"x-late", "1"}])
+        :ok = :gen_tcp.send(sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb2))
+        {:ok, _ps} = expect_rst(sock, ps, 0x5, "HEADERS after END_STREAM")
+        :gen_tcp.close(sock)
+      end)
+    end)
+  end
+
+  test "F23: a zero-increment WINDOW_UPDATE on a stream is PROTOCOL_ERROR (h2spec 6.9/2)" do
+    with_slow_upstream(fn port ->
+      open_stream_then(port, 0x4, fn sock, ps, _hpack ->
+        :ok = :gen_tcp.send(sock, encode_frame(0x8, 0x0, 1, <<0::1, 0::31>>))
+        {:ok, _ps} = expect_rst(sock, ps, 0x1, "WINDOW_UPDATE increment 0")
+        :gen_tcp.close(sock)
+      end)
+    end)
+  end
+
+  test "F23: a zero-increment WINDOW_UPDATE on an IDLE stream is a CONNECTION error" do
+    # §6.9's stream error does not get to run before §5.1 does. This stream was
+    # never opened, and on an idle stream §5.1 mandates a connection
+    # PROTOCOL_ERROR — RST_STREAM would itself be a violation the peer must
+    # treat as a connection error, and it is the opposite of what the forward
+    # door's pre-HEADERS peek answers for the same bytes
+    # (`Http2Handler.goaway_error_code(:window_update_zero_increment)` = 0x1).
+    #
+    # This asserted RST_STREAM until 2026-08-24. h2spec `6.9/2` is unaffected:
+    # it sends the zero increment on an OPENED stream, which is the test above.
+    tenant_id = "f23-wu0-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x8, 0x0, 1, <<0::1, 0::31>>))
+    {frame, _ps} = recv_content_frame(test_sock, ps)
+
+    assert {:goaway, _last, 1, _debug} = frame, "got: #{inspect(frame)}"
+    :gen_tcp.close(test_sock)
+  end
+
+  test "F23: frames on a stream WE reset are still ignored (RFC 9113 §5.1 exception)" do
+    # The whole reason every one of these paths was a silent drop. Getting this
+    # wrong turns a slow peer's in-flight DATA after our RST into a
+    # STREAM_CLOSED storm.
+    tenant_id = "f23-we-reset-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    # A request we refuse ourselves: `connection` is malformed (F22), so the
+    # codec RSTs stream 1 without ever dialling upstream.
+    {:ok, hb, _} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":method", "POST"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:1"},
+        {":path", "/"},
+        {"connection", "keep-alive"}
+      ])
+
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x4, 1, hb))
+    {{:rst_stream, 1, 1}, _ps} = recv_content_frame(test_sock, ps)
+
+    # Body bytes the peer already had in flight. These must draw NOTHING —
+    # not a second RST, not a GOAWAY.
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x0, 0x1, 1, "in-flight"))
+
+    assert {:error, :timeout} = :gen_tcp.recv(test_sock, 0, 400),
+           "a frame on a stream we reset must be ignored, not answered"
+
+    :gen_tcp.close(test_sock)
   end
 end

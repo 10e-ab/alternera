@@ -354,8 +354,10 @@ secure_ingress_overrides =
       other ->
         raise "SECURE_INGRESS_PLAINTEXT must be \"allow\" or \"deny\", got: #{inspect(other)}"
     end,
-    if(val = System.get_env("SECURE_INGRESS_CERTFILE"), do: {:certfile, val}),
-    if(val = System.get_env("SECURE_INGRESS_KEYFILE"), do: {:keyfile, val}),
+    # An EMPTY value is "unset" — `.env`/compose templates commonly leave the
+    # variable present but blank, and "" as a certfile would refuse TLS.
+    if((val = System.get_env("SECURE_INGRESS_CERTFILE")) not in [nil, ""], do: {:certfile, val}),
+    if((val = System.get_env("SECURE_INGRESS_KEYFILE")) not in [nil, ""], do: {:keyfile, val}),
     case System.get_env("SECURE_INGRESS_SESSION_RESUMPTION") do
       nil ->
         nil

@@ -1,0 +1,350 @@
+defmodule ReactiveProxy.Proxy.Streaming.H1Grammar do
+  @moduledoc """
+  Pure HTTP/1.1 grammar predicates shared by the two front doors.
+
+  The reverse ingress (`ReactiveProxy.ReverseProxy.Ingress`) and the H1
+  forwarder (`ReactiveProxy.Proxy.Streaming.H1PoolForwarder`) both have to
+  decide whether a byte sequence off the wire matches the ABNF in RFC 9110 /
+  RFC 9112 — and they have to agree, because one refuses the request head and
+  the other refuses its framing. Keeping the primitives in one place is what
+  makes "the same grammar at both doors" checkable rather than aspirational.
+
+  Everything here is a pure function over binaries: no sockets, no state.
+  """
+
+  @tchar ~c"!#$%&'*+-.^_`|~"
+  @ows [?\s, ?\t]
+
+  @doc """
+  True when `bin` is a non-empty RFC 9110 §5.6.2 `token`.
+
+  Field names, methods and transfer-coding names are all tokens.
+  """
+  @spec token?(term) :: boolean
+  def token?(<<>>), do: false
+  def token?(bin) when is_binary(bin), do: all_tchar?(bin)
+  def token?(_), do: false
+
+  @doc """
+  True when `c` is a single RFC 9110 §5.6.2 `tchar`.
+
+  The byte-level primitive under `token?/1`, exposed because scanners that
+  walk a line one byte at a time (chunk extensions, trailer field names)
+  need to ask about the *next* byte rather than a whole slice.
+  """
+  @spec tchar?(byte) :: boolean
+  def tchar?(c) when c in ?0..?9 or c in ?a..?z or c in ?A..?Z, do: true
+  def tchar?(c) when is_integer(c), do: c in @tchar
+
+  defp all_tchar?(<<>>), do: true
+
+  defp all_tchar?(<<c, rest::binary>>) do
+    if tchar?(c), do: all_tchar?(rest), else: false
+  end
+
+  @doc """
+  Strips leading and trailing `OWS` (SP / HTAB) — and nothing else.
+
+  Deliberately narrower than `String.trim/1`, which also strips CR, LF, form
+  feed and vertical tab. Those are exactly the bytes that make one hop read a
+  field differently than the next, so they must survive the trim and be
+  refused, not be silently normalised away.
+  """
+  @spec trim_ows(binary) :: binary
+  def trim_ows(bin) when is_binary(bin), do: bin |> trim_ows_leading() |> trim_ows_trailing()
+
+  defp trim_ows_leading(<<c, rest::binary>>) when c in @ows, do: trim_ows_leading(rest)
+  defp trim_ows_leading(bin), do: bin
+
+  defp trim_ows_trailing(bin) do
+    size = byte_size(bin)
+
+    if size > 0 and :binary.at(bin, size - 1) in @ows do
+      trim_ows_trailing(binary_part(bin, 0, size - 1))
+    else
+      bin
+    end
+  end
+
+  @doc """
+  Parses a `Transfer-Encoding` field value into its lowercased coding names.
+
+  `Transfer-Encoding = #transfer-coding` (RFC 9112 §6.1) and
+  `transfer-coding = token *( OWS ";" OWS transfer-parameter )`. An EMPTY list
+  element is a parse error, not ignorable whitespace: `,chunked` is not
+  `chunked`. Parameters are accepted but not returned — nothing downstream
+  reads them. Note this is NOT the call `chunk_ext?/1` makes: a
+  transfer-parameter rides in a header field whose line boundaries the
+  field-line grammar has already settled, whereas a chunk extension rides on
+  the line that decides where the next chunk begins.
+
+  Returns `{:ok, names}` or `:error`.
+
+      transfer_codings("gzip, chunked")  #=> {:ok, ["gzip", "chunked"]}
+      transfer_codings(",chunked")       #=> :error
+  """
+  @spec transfer_codings(term) :: {:ok, [binary]} | :error
+  def transfer_codings(value) when is_binary(value) do
+    case split_list_elements(String.downcase(value)) do
+      :error ->
+        :error
+
+      elements ->
+        elements
+        |> Enum.reduce_while([], fn element, acc ->
+          case coding_name(element) do
+            name when is_binary(name) -> {:cont, [name | acc]}
+            :error -> {:halt, :error}
+          end
+        end)
+        |> case do
+          :error -> :error
+          names -> {:ok, Enum.reverse(names)}
+        end
+    end
+  end
+
+  def transfer_codings(_), do: :error
+
+  # Split a `#`-list on top-level commas only. A transfer-parameter value may
+  # be a quoted-string (RFC 9112 §7) and qdtext includes `,`, so a plain
+  # `:binary.split/3` tears `gzip;x="a,b", chunked` into elements that are not
+  # codings and refuses a value the ABNF permits. An unterminated quoted
+  # string is a parse error.
+  defp split_list_elements(value), do: split_list_elements(value, <<>>, [], false)
+
+  defp split_list_elements(<<>>, _current, _acc, true), do: :error
+
+  defp split_list_elements(<<>>, current, acc, false),
+    do: Enum.reverse([current | acc])
+
+  defp split_list_elements(<<?\\, c, rest::binary>>, current, acc, true),
+    do: split_list_elements(rest, <<current::binary, ?\\, c>>, acc, true)
+
+  defp split_list_elements(<<?", rest::binary>>, current, acc, in_quotes?),
+    do: split_list_elements(rest, <<current::binary, ?">>, acc, not in_quotes?)
+
+  defp split_list_elements(<<?,, rest::binary>>, current, acc, false),
+    do: split_list_elements(rest, <<>>, [current | acc], false)
+
+  defp split_list_elements(<<c, rest::binary>>, current, acc, in_quotes?),
+    do: split_list_elements(rest, <<current::binary, c>>, acc, in_quotes?)
+
+  @doc """
+  Where `chunked` sits in a `Transfer-Encoding` field value.
+
+  `:final` — the list parses and ends in exactly one `chunked` (the only
+  shape that frames a body as chunked); `:non_final` — `chunked` is present
+  but repeated or not last, which RFC 9112 §6.1 forbids; `:absent` — the list
+  parses and names no `chunked`; `:error` — the list is not a valid
+  `#transfer-coding`.
+
+  This lives here, not in each door, because request and response sides and
+  both front doors must classify the same bytes the same way — a hop that
+  reads `,chunked` or `chunked, chunked` differently than we do is what
+  request smuggling is made of.
+  """
+  @spec chunked_coding(term) :: :final | :non_final | :absent | :error
+  def chunked_coding(value) do
+    case transfer_codings(value) do
+      {:ok, codings} ->
+        cond do
+          List.last(codings) == "chunked" and Enum.count(codings, &(&1 == "chunked")) == 1 ->
+            :final
+
+          "chunked" in codings ->
+            :non_final
+
+          true ->
+            :absent
+        end
+
+      :error ->
+        :error
+    end
+  end
+
+  @doc """
+  True when `value` is a `Transfer-Encoding` naming `chunked` exactly once,
+  last. Shorthand for `chunked_coding/1 == :final`.
+  """
+  @spec chunked_final?(term) :: boolean
+  def chunked_final?(value), do: chunked_coding(value) == :final
+
+  @doc """
+  Parses a `Content-Length` field value.
+
+  `Content-Length = 1*DIGIT` (RFC 9112 §6.2), surrounded only by OWS (RFC
+  9110 §5.5). Everything else is `:error` — `Integer.parse/1` accepts a
+  leading sign and trailing junk (`+5`, `5xyz`, the comma list `5, 10` all
+  read as 5), and `String.trim/1` strips Unicode whitespace, so `5\u00A0`
+  would frame as 5 here while the raw field went to the next hop verbatim.
+  Either way the two hops disagree about where the body ends on a pooled
+  keep-alive connection.
+
+      content_length_value("5")      #=> {:ok, 5}
+      content_length_value(" 5\t")   #=> {:ok, 5}
+      content_length_value("+5")     #=> :error
+  """
+  @spec content_length_value(term) :: {:ok, non_neg_integer} | :error
+  def content_length_value(value) when is_binary(value) do
+    case trim_ows(value) do
+      "" -> :error
+      trimmed -> if digits_only?(trimmed), do: {:ok, String.to_integer(trimmed)}, else: :error
+    end
+  end
+
+  def content_length_value(_), do: :error
+
+  defp digits_only?(<<>>), do: true
+  defp digits_only?(<<c, rest::binary>>) when c in ?0..?9, do: digits_only?(rest)
+  defp digits_only?(_), do: false
+
+  defp coding_name(element) do
+    name = element |> :binary.split(";") |> hd() |> trim_ows()
+
+    if token?(name), do: name, else: :error
+  end
+
+  @invalid_host_chars [?@, ?/, ?\\, ??, ?#, ?,, ?\s, ?\t]
+
+  @doc """
+  True when a RAW `Host` field value is one no hop should have to interpret.
+
+  Refuses userinfo (`user@host`), a path or query glued on (`host:80/path`,
+  `host?x`), a comma list (`host, evil.example`), embedded whitespace and any
+  control character. An empty value is invalid too — `Host` is mandatory in
+  HTTP/1.1.
+
+  **Validate the RAW value.** `strip_port/1` splits at the FIRST `:`, so
+  `Host: probe:8080/path` reaches everything downstream as a clean `probe`
+  with the path already silently discarded — that one was forwarded with a
+  200, not refused, and the first version of the F9 fix missed it entirely.
+
+  Bracketed IPv6 literals (`[::1]:8080`) contain none of these bytes and pass.
+  """
+  @spec valid_host_field?(term) :: boolean
+  def valid_host_field?(host) when is_binary(host) and byte_size(host) > 0 do
+    not String.contains?(host, Enum.map(@invalid_host_chars, &<<&1>>)) and
+      not control_char?(host)
+  end
+
+  def valid_host_field?(_), do: false
+
+  defp control_char?(<<>>), do: false
+  defp control_char?(<<c, _rest::binary>>) when c < 0x20 or c == 0x7F, do: true
+  defp control_char?(<<_c, rest::binary>>), do: control_char?(rest)
+
+  @doc """
+  Returns the `HTTP-version` token of a raw request line, or `nil`.
+
+  `nil` means the line has no third whitespace-delimited component at all —
+  an HTTP/0.9-shaped `GET /` — which the callers already handle elsewhere.
+  The token is returned RAW, because that is the only place the difference
+  between `HTTP/1.1` and `HTTP/01.01` still exists: `:erlang.decode_packet`
+  hands both back as `{1, 1}`.
+  """
+  @spec version_token(term) :: binary | nil
+  def version_token(raw_request_line) when is_binary(raw_request_line) do
+    raw_request_line
+    |> String.trim_trailing("\n")
+    |> String.trim_trailing("\r")
+    |> :binary.split(" ", [:global])
+    |> case do
+      [_method, _target, version] -> version
+      _ -> nil
+    end
+  end
+
+  def version_token(_), do: nil
+
+  @doc """
+  True when `ext` is a valid RFC 9112 §7.1.1 chunk extension list.
+
+  `ext` is the part of a chunk-size line AFTER the first `;` — the caller has
+  already split there and validated `chunk-size = 1*HEXDIG` on the left.
+
+      chunk-ext      = *( BWS ";" BWS chunk-ext-name [ BWS "=" BWS chunk-ext-val ] )
+      chunk-ext-name = token
+      chunk-ext-val  = token / quoted-string
+
+  So `chunk_ext?/1` validates one name/value pair, then loops on each further
+  `;`. `BWS` is grammar-legal here and is accepted — unlike whitespace in the
+  chunk-size itself, which is not in the ABNF at all and stays refused (N6).
+
+  **Why this is parsed in full when transfer-parameters are not.** A chunk
+  extension sits on the line that decides where the next chunk begins, and we
+  forward that line's bytes to the upstream verbatim. Accepting a malformed
+  extension and forwarding it hands the disagreement to the backend, which is
+  request smuggling; refusing is the only safe option we have, because we do
+  not re-emit the line canonically. Splitting on `;` is not enough — a
+  quoted-string may contain one — hence the scanner.
+
+  The one extension deployed at scale, `;chunk-signature=<hex>` (AWS SigV4
+  streaming uploads), is `token "=" token` and passes.
+  """
+  @spec chunk_ext?(term) :: boolean
+  def chunk_ext?(bin) when is_binary(bin), do: ext_name(skip_bws(bin))
+  def chunk_ext?(_), do: false
+
+  defp ext_name(bin) do
+    case take_token(bin) do
+      {<<>>, _rest} -> false
+      {_name, rest} -> ext_after_name(skip_bws(rest))
+    end
+  end
+
+  defp ext_after_name(<<?=, rest::binary>>), do: ext_value(skip_bws(rest))
+  defp ext_after_name(rest), do: ext_end(rest)
+
+  defp ext_value(<<?", rest::binary>>) do
+    case quoted_string_rest(rest) do
+      {:ok, after_quote} -> ext_end(skip_bws(after_quote))
+      :error -> false
+    end
+  end
+
+  defp ext_value(bin) do
+    case take_token(bin) do
+      {<<>>, _rest} -> false
+      {_value, rest} -> ext_end(skip_bws(rest))
+    end
+  end
+
+  defp ext_end(<<>>), do: true
+  defp ext_end(<<?;, rest::binary>>), do: ext_name(skip_bws(rest))
+  defp ext_end(_), do: false
+
+  # Walks a quoted-string from just after the opening DQUOTE (RFC 9110 §5.6.4):
+  #
+  #     quoted-string = DQUOTE *( qdtext / quoted-pair ) DQUOTE
+  #     qdtext        = HTAB / SP / %x21 / %x23-5B / %x5D-7E / obs-text
+  #     quoted-pair   = "\" ( HTAB / SP / VCHAR / obs-text )
+  #
+  # CR and LF are in neither production, so a quoted-string can never hide the
+  # end of the chunk-size line — which is the whole point of scanning it.
+  defp quoted_string_rest(<<?", rest::binary>>), do: {:ok, rest}
+
+  defp quoted_string_rest(<<?\\, c, rest::binary>>)
+       when c == ?\t or (c >= 0x20 and c != 0x7F),
+       do: quoted_string_rest(rest)
+
+  defp quoted_string_rest(<<c, rest::binary>>)
+       when c == ?\t or (c >= 0x20 and c != 0x7F and c != ?" and c != ?\\),
+       do: quoted_string_rest(rest)
+
+  defp quoted_string_rest(_), do: :error
+
+  defp take_token(bin), do: take_token(bin, 0)
+
+  defp take_token(bin, n) do
+    if n < byte_size(bin) and tchar?(:binary.at(bin, n)) do
+      take_token(bin, n + 1)
+    else
+      {binary_part(bin, 0, n), binary_part(bin, n, byte_size(bin) - n)}
+    end
+  end
+
+  defp skip_bws(<<c, rest::binary>>) when c in @ows, do: skip_bws(rest)
+  defp skip_bws(bin), do: bin
+end

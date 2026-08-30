@@ -128,6 +128,77 @@ defmodule ReactiveProxy.Conformance.HttpGardenReport do
     }
   end
 
+  @min_canary_sample 3
+
+  @doc """
+  Reasons this run cannot be believed, as operator-readable sentences —
+  empty when it can.
+
+  A garden case is a COMPARISON, so a reference with no working backend
+  does not produce a weaker measurement, it produces none at all: every
+  case it is in becomes "we answered, they 5xx'd", which reads exactly like
+  a fresh regression on our side. That is what the 2026-08-25 scheduled run
+  recorded (38 / 53, every case canary-failed, zero reference
+  disagreements) before this gate existed — CONFORMANCE_FINDINGS.md F29.
+
+  The rule is deliberately narrow: a server is only called broken when its
+  canary failed on EVERY case it was asked about. One poisoned case is a
+  finding about that payload and belongs in the matrix; all of them is a
+  fixture that was never up.
+
+  That narrowness is what lets the same rule cover US as well as the
+  references. A payload that poisons us is a result — the `fail [poisoned]`
+  verdict — but our canary failing on every single case is not a statement
+  about any payload, it is the same "no working backend" fixture failure,
+  and it is strictly worse than a broken reference: every case becomes a
+  red attributed to us. The 2026-08-29 scheduled sweep recorded exactly
+  that (0 / 53 passed, 51 `[poisoned]` failures, our canary failed from
+  case 1) while the per-case answers underneath AGREED with all three
+  references — `trophy/01-cl-0x10` had us and haproxy and nginx and pound
+  all refusing, which is a pass. Reporting that run as 51 findings rather
+  than as one invalid run is what this half of the gate prevents.
+
+  `@min_canary_sample` is what keeps those two apart when the run is short.
+  `execute/4` deliberately KEEPS partial results when the driver times out,
+  and a one- or two-case run where the reference happened to be poisoned by
+  exactly those payloads satisfies "failed on every case it was asked
+  about" while saying nothing at all about the fixture. Below the floor the
+  evidence is a finding about the payloads, so the run is diffed rather
+  than thrown away — the same reasoning as the narrowness above, applied to
+  sample size. A deliberately tiny `CONFORMANCE_CASES` slice therefore
+  cannot be invalidated by this gate; a full run has ~53 cases.
+  """
+  @spec validity_problems(map(), [String.t()]) :: [String.t()]
+  def validity_problems(%{"cases" => [_ | _] = cases} = doc, refs) do
+    us = Map.get(doc, "us", "reactive_proxy")
+
+    [us | refs]
+    |> Enum.uniq()
+    |> Enum.flat_map(fn server ->
+      asked = Enum.count(cases, &Map.has_key?(Map.get(&1, "canary", %{}), server))
+      failed = Enum.count(cases, &(Map.get(&1, "canary", %{})[server] == false))
+
+      if asked >= @min_canary_sample and failed == asked do
+        [broken_backend_problem(server, us, asked)]
+      else
+        []
+      end
+    end)
+  end
+
+  def validity_problems(_doc, _refs), do: []
+
+  defp broken_backend_problem(server, us, asked) when server == us do
+    "OUR canary failed on all #{asked} case(s) — the proxy had no working backend for the " <>
+      "whole run, so every case scored `[poisoned]` against a fixture that was never up " <>
+      "rather than against the references' answers"
+  end
+
+  defp broken_backend_problem(server, _us, asked) do
+    "#{server}'s canary failed on all #{asked} case(s) — it had no working backend for " <>
+      "the whole run, so every case it took part in compared us against nothing"
+  end
+
   @doc """
   Suite-specific observations.
 

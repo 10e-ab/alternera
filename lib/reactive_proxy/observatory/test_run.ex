@@ -4,7 +4,7 @@ defmodule ReactiveProxy.Observatory.TestRun do
   protocol-conformance suites).
 
   For `type: :conformance` the `protocol` attribute carries the SUITE id
-  (`"h2spec"`, see `ReactiveProxy.Conformance`), per-case outcomes are
+  (`"h2spec-reverse"`, see `ReactiveProxy.Conformance`), per-case outcomes are
   `TestResult` rows (`test_file` = case id such as `http2/5.1/2`,
   `test_name` = case title), and `config["diff"]` records how the failing
   set moved against the previous completed run of the same suite/target

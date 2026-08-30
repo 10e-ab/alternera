@@ -615,7 +615,7 @@ runbooks (prerequisites, remote-server env vars, scenarios, reports), use the
 Protocol-conformance suites are a THIRD Observatory run type, not system tests:
 `./conformance/run_conformance.sh <suite>` or the Observatory Conformance tab;
 per-case results + run-to-run diff, never a gate. Ten suites today —
-`h2spec`/`h2spec-forward` (HTTP/2 at both front doors; the forward one is
+`h2spec-reverse`/`h2spec-forward` (HTTP/2 at both front doors; the forward one is
 docker-only and its diff against the reverse baseline IS the HEADERS peek
 loop), `autobahn-server`/`autobahn-client` (WebSocket both directions),
 `testssl-ingress`/`testssl-reverse` (TLS), `http-garden-reverse`/
@@ -627,12 +627,54 @@ docker-only; the gardens
 need a one-time `./conformance/http_garden_prepare.sh` and the probes
 `./conformance/http11probe_prepare.sh`; both forward variants need host
 prerequisites their preflights name (h2spec-forward shares the probe's
-`/etc/hosts` line on port 18081). ⚠️ h2spec-forward NARROWS the tenant's
+`/etc/hosts` line on port 18081). ⚠️ The garden's forward echo does NOT use
+a host port — `Host: a` pins the port to 80, so the echo owns 80 on a
+bridge of its own (`conformance-garden-echo-net`, `172.31.244.10`, created
+by the runner) and `/etc/hosts` maps `a` there; `@forward_echo_ip` and that
+line must agree (F30 — the host's 80 belongs to caddy). A host-network
+proxy container COPIES `/etc/hosts` at creation, so recreate it after an
+edit, and never "fix" that with `extra_hosts:` — that key switches docker
+from copying to generating and silently drops the machine's own hostname.
+⚠️ h2spec-forward NARROWS the tenant's
 `allowed_outbound_protocols` to `[http1]` for the run and restores it —
 without that a forward `http://` dial takes h2c prior knowledge and 502s
 against an H1-only origin (finding F14). ⚠️ The probe's origin
 (`Conformance.ProbeUpstream`) never answers 4xx/5xx by design — a strict origin
 made 11 cases score as OUR pass. See `docs/CONFORMANCE_TESTING.md`.
+⚠️ The suites FOUND defects and those are being fixed on branch
+`conformance-fixes` (unmerged; plan for the H2 group:
+`docs/H2_CODEC_CONFORMANCE_PLAN.md`): the register is
+`docs/CONFORMANCE_FINDINGS.md` (F1–F5/F7–F13/F16–F18 fixed; F19–F23 open) —
+READ IT before touching H1 request parsing or the H2 codec.
+**Every addressable HTTP/1.1 finding is closed at BOTH front doors**, and as
+of 2026-08-24 both normative suites are **0 failed**:
+`http11probe-reverse` **159/0/54**, `http11probe-forward` **158/0/55**
+(N4 CONNECT is the 55th skip — WAIVED via `Conformance.Waivers`, forward-only,
+because CONNECT is that port's purpose),
+`http-garden-reverse` **51/0/2**, `http-garden-forward` **51/0/2** — the
+garden's two are deliberate and, since 2026-08-27, WAIVED at both doors
+(N6 trailing-space chunk-size under bar 1 — green there means failing the
+normative suite; N1 bare-LF head under bar 2 — a decision whose REVISIT
+trigger is a real client that works through nginx and breaks against us).
+All four suites therefore read 0 failed; a red in any of them is new. The last two
+H1 changes reversed F1's "chunk-ext grammar not parsed in full" decision
+(`H1Grammar.chunk_ext?/1`) and closed F25, a malformed trailer section that
+was buffered forever instead of refused.
+**The H1 request-head grammar lives in three shared modules and BOTH doors
+run all of it** — `Streaming.H1Grammar` (token/tchar/OWS/transfer-coding/
+version/Host predicates, plus the `chunk_ext?/1` grammar),
+`Streaming.Http1Head` (field-line validity + the head-size
+limits) and `H1PoolForwarder.parse_request_head/2`, which is the assembly
+point both doors funnel through. Add a new rule THERE, not in one door.
+Message-BODY framing is the fourth shared module, `Streaming.H1ChunkedDecoder`
+— and note it parses **upstream response bodies** too, so a rule added there
+applies in both directions (a refusal is 400 request-side, 502 response-side).
+`ReverseProxy.Ingress` keeps its own copy of the same checks only because it
+refuses before dispatch. The F3 "forward door stays lenient" decision was
+narrowed on 2026-08-23 to a principle: **refuse what we cannot faithfully
+represent** (a line we drop but forward, a byte we cannot record, a field two
+hops read differently); everything else the client sends still goes through
+untouched. See F7 for what that keeps and what it gives up.
 
 <!-- phoenix:elixir-start -->
 ## phoenix:elixir usage

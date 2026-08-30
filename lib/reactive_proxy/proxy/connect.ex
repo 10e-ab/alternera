@@ -954,6 +954,12 @@ defmodule ReactiveProxy.Proxy.Connect do
     # - Socket buffer tuning: Reduces syscall overhead
     # - TCP_NODELAY: Eliminates Nagle algorithm delay
 
+    # NOTE: `signature_algs` is deliberately NOT pinned here, unlike the two
+    # front doors (SecureIngress, ReverseProxy.Listener, both via
+    # TLSConfig.server_signature_algs/0). This is the MITM leaf for whatever
+    # application the operator is debugging: refusing a client that offers
+    # only SHA-1 signature schemes would break that application instead of
+    # telling the operator anything. See CONFORMANCE_FINDINGS.md F34.
     ssl_opts = [
       certfile: cert_file,
       keyfile: key_file,

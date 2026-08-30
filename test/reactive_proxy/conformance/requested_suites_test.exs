@@ -9,9 +9,9 @@ defmodule ReactiveProxy.Conformance.RequestedSuitesTest do
 
   test "a `suites` list wins over `suite`, keeps its order and drops repeats" do
     assert Conformance.requested_suites(%{
-             "suites" => ["testssl-reverse", "h2spec", "testssl-reverse"],
+             "suites" => ["testssl-reverse", "h2spec-reverse", "testssl-reverse"],
              "suite" => "autobahn-server"
-           }) == ["testssl-reverse", "h2spec"]
+           }) == ["testssl-reverse", "h2spec-reverse"]
   end
 
   test "a lone `suite` is a one-element batch" do

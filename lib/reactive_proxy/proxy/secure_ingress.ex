@@ -51,6 +51,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   alias ReactiveProxy.Proxy.SecureIngress.TlsInTls
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner
   alias ReactiveProxy.SSL.ProxyClientCertStore
+  alias ReactiveProxy.SSL.TLSConfig
   alias ReactiveProxy.SSL.UpstreamClientCertificateValidation
   alias ReactiveProxy.SSL.X509
   alias ReactiveProxy.Testing.TestMatcher
@@ -411,6 +412,18 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     ssl_opts = [
       certfile: String.to_charlist(paths.certfile),
       keyfile: String.to_charlist(paths.keyfile),
+      # OTP defaults minus static ECDH — see TLSConfig.server_cipher_suites/0.
+      ciphers: TLSConfig.server_cipher_suites(),
+      # No SHA-1 handshake signature, on either TLS version — F34.
+      signature_algs: TLSConfig.server_signature_algs(),
+      # …while client certificates keep being judged by OTP's full list: a
+      # SHA-1-signed client certificate is not what F34 is about, and this
+      # door authenticates them. The cost is known and accepted: OTP also
+      # picks the handshake signature out of this list, so a client that
+      # narrows its offer far enough can still be answered with SHA-224 or
+      # SHA-1 here. The reverse listener, which requests no client
+      # certificate, leaves the option unset and has no such residue.
+      signature_algs_cert: TLSConfig.server_signature_algs_cert(),
       verify: :verify_peer,
       fail_if_no_peer_cert: false,
       cacerts: [],
@@ -1903,9 +1916,23 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       days_left = DateTime.diff(valid_until, DateTime.utc_now(), :day)
 
       if days_left <= @expiry_warning_days do
+        # The remedy depends on where the certificate came from. Telling the
+        # operator to rotate SECURE_INGRESS_CERTFILE/KEYFILE is wrong for the
+        # in-app generated one — those variables are unset in that case, which
+        # is precisely how it came to be generated.
+        remedy =
+          if configured_cert_paths(),
+            do: "rotate SECURE_INGRESS_CERTFILE/KEYFILE",
+            else:
+              "the in-app certificate renews itself (same keypair) within " <>
+                "#{EndpointCertificateProvisioner.renewal_window_days()} day(s) of expiry " <>
+                "(CertificateExpiryChecker); public-key pins keep working across the " <>
+                "renewal, but clients pinning the certificate file (curl --proxy-cacert) " <>
+                "must re-download the endpoint PEM once it renews"
+
         Logger.warning(
           "[SecureIngress] endpoint certificate expires in #{days_left} day(s) " <>
-            "(#{valid_until}) — rotate SECURE_INGRESS_CERTFILE/KEYFILE"
+            "(#{valid_until}) — #{remedy}"
         )
       end
 
@@ -1928,9 +1955,10 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   ## ── generated-certificate SAN coverage ─────────────────────────────
 
   # Only ever called for the IN-APP GENERATED certificate. It is generated
-  # exactly once — `ensure_provisioned/1` no-ops while an active row exists —
-  # so a `SECURE_INGRESS_HOSTNAMES` set after that first boot never reaches
-  # the certificate. The symptom is a client-side hostname-verification
+  # once and thereafter only reissued near expiry — `ensure_provisioned/1`
+  # no-ops while a CURRENT active row exists — so a `SECURE_INGRESS_HOSTNAMES`
+  # set after that first boot does not reach the certificate until the next
+  # renewal (up to a year away). The symptom is a client-side hostname-verification
   # failure against a certificate the operator has correctly pinned, which is
   # a miserable way to learn that the SANs are stale. Say it here instead.
   #

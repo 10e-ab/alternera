@@ -1379,7 +1379,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
       {:error, reason} ->
         Logger.warning("[H2ConnectionHolder] HPACK decode error: #{inspect(reason)}")
-        send_frame(state, encode_goaway(0, protocol_error_code()))
+        send_frame(state, encode_goaway(0, compression_error_code()))
 
         state
         |> broadcast_close({:hpack_decode_error, reason})
@@ -1623,7 +1623,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {:error, reason} ->
         Logger.warning("[H2ConnectionHolder] PUSH_PROMISE HPACK decode error: #{inspect(reason)}")
 
-        send_frame(state, encode_goaway(0, protocol_error_code()))
+        send_frame(state, encode_goaway(0, compression_error_code()))
 
         state
         |> broadcast_close({:hpack_decode_error, reason})
@@ -1634,6 +1634,86 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   defp handle_frame({:altsvc, _sid, _payload}, state), do: state
   defp handle_frame({:origin, _payload}, state), do: state
   defp handle_frame({:priority_update, _sid, _payload}, state), do: state
+
+  # RFC 9113 §5.3.2 deprecates the priority SCHEME, so a well-formed PRIORITY
+  # frame from the upstream carries no signal we act on. It only reaches us at
+  # all because the router stopped `:skip`ping the frame (F20/F21) so its own
+  # §6.3 / §5.3.1 rules are enforced — mirroring H2HolderCodec's clause.
+  # Without this clause an upstream PRIORITY (legal at any time) raised a
+  # FunctionClauseError inside handle_info/2 and killed this holder, taking
+  # every multiplexed stream of every tenant on the connection with it.
+  defp handle_frame({:priority, _sid, _stream_dep}, state), do: state
+
+  # §6.3: a PRIORITY frame whose length is not 5 octets is a STREAM error of
+  # type FRAME_SIZE_ERROR — reset that one stream, leave the connection (and
+  # the other tenants' streams on it) alone.
+  defp handle_frame({:priority_error, sid, :frame_size}, state) do
+    reset_upstream_stream_error(
+      state,
+      sid,
+      frame_size_error_code(),
+      "a bad length",
+      {:priority_frame_size, sid}
+    )
+  end
+
+  # §5.3.1: a PRIORITY frame whose stream depends on itself is a STREAM error
+  # of type PROTOCOL_ERROR — same per-stream treatment as the §6.3 length
+  # rule above; one bad frame must not tear down the shared multi-tenant
+  # connection.
+  defp handle_frame({:priority_error, sid, :self_dependency}, state) do
+    reset_upstream_stream_error(
+      state,
+      sid,
+      protocol_error_code(),
+      "a self-dependency",
+      {:priority_self_dependency, sid}
+    )
+  end
+
+  # §5.3.1 again, in a HEADERS priority field: a STREAM error of type
+  # PROTOCOL_ERROR. Decode the block first so the shared HPACK decoder stays
+  # in step with the upstream's encoder, then reset just this stream.
+  defp handle_frame({:headers_priority_error, sid, header_block}, state) do
+    case H2HpackCodecPair.decode(state.codec, header_block) do
+      {:ok, _decoded, new_codec} ->
+        state = %{state | codec: new_codec}
+
+        Logger.warning(
+          "[H2ConnectionHolder] upstream HEADERS with a self-dependent priority field sid=#{sid} — RST_STREAM(PROTOCOL_ERROR)"
+        )
+
+        if Map.has_key?(state.streams, sid) do
+          send_frame(state, encode_rst_stream(sid, protocol_error_code()))
+          state = dispatch_to_caller(state, sid, {:rst_stream, protocol_error_code()})
+          release_stream(state, sid, {:headers_priority_self_dependency, sid})
+        else
+          # Same §6.4 rule as `reset_upstream_stream_error/5`: the block is
+          # decoded (the HPACK decoder must stay in step) but there is no
+          # stream of ours to reset.
+          state
+        end
+
+      {:error, reason} ->
+        Logger.warning("[H2ConnectionHolder] HPACK decode error: #{inspect(reason)}")
+        send_frame(state, encode_goaway(0, compression_error_code()))
+
+        state
+        |> broadcast_close({:hpack_decode_error, reason})
+        |> Map.put(:closing?, true)
+    end
+  end
+
+  # A shared, multi-tenant upstream connection must not die because the router
+  # grew a frame shape this module has not been taught yet. Log loudly and
+  # ignore: an unknown frame is recoverable, a dead holder is not.
+  defp handle_frame(frame, state) do
+    Logger.warning(
+      "[H2ConnectionHolder] unhandled upstream frame #{inspect(elem(frame, 0))} — ignoring"
+    )
+
+    state
+  end
 
   defp apply_peer_settings(settings, state) do
     # Apply settings to our flow-control bookkeeping and HPACK tables.
@@ -2202,6 +2282,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   ## ── caller dispatch / lifecycle ─────────────────────────────────────────
 
+  # §6.4 forbids RST_STREAM on a stream in the idle state, and a conformant
+  # peer must treat one as a CONNECTION error — which on this shared,
+  # multi-tenant holder would take down every tenant's in-flight streams over
+  # one malformed PRIORITY. PRIORITY is legal on an idle stream, so a
+  # malformed one can genuinely arrive for a sid we never opened (any even
+  # sid; we refuse PUSH_PROMISE) or one at/above our next allocation.
+  #
+  # The §6.3/§5.3.1 answer is a STREAM error, and there is no stream to
+  # express it on: log it and ignore the frame rather than emitting a frame
+  # the RFC forbids. Streams we still hold get the mandated reset.
+  defp reset_upstream_stream_error(state, sid, code, label, release_reason) do
+    if Map.has_key?(state.streams, sid) do
+      Logger.warning(
+        "[H2ConnectionHolder] upstream PRIORITY frame with #{label} sid=#{sid} — RST_STREAM(#{code})"
+      )
+
+      send_frame(state, encode_rst_stream(sid, code))
+      state = dispatch_to_caller(state, sid, {:rst_stream, code})
+      release_stream(state, sid, release_reason)
+    else
+      Logger.warning(
+        "[H2ConnectionHolder] upstream PRIORITY frame with #{label} on untracked stream #{sid} — ignored (RST_STREAM would be a §6.4 violation)"
+      )
+
+      state
+    end
+  end
+
   defp dispatch_to_caller(state, sid, event) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{caller: caller, ref: ref}} ->
@@ -2408,7 +2516,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   defp protocol_error_code, do: 0x1
 
+  # RFC 9113 §4.3: a header-block decoding error is a connection error of type
+  # COMPRESSION_ERROR, not PROTOCOL_ERROR.
+  defp compression_error_code, do: 0x9
+
   defp flow_control_error_code, do: 0x3
+
+  # RFC 9113 §6.3: PRIORITY with a length other than 5 octets.
+  defp frame_size_error_code, do: 0x6
 
   ## ── socket helpers ──────────────────────────────────────────────────────
 

@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Conformance.H2specRunnerTest do
 
   describe "the suite pair" do
     test "each door has its own registered suite" do
-      assert Runner.suite_id(:reverse) == "h2spec"
+      assert Runner.suite_id(:reverse) == "h2spec-reverse"
       assert Runner.suite_id(:forward) == "h2spec-forward"
       assert Enum.sort(Runner.listeners()) == [:forward, :reverse]
 
@@ -52,7 +52,7 @@ defmodule ReactiveProxy.Conformance.H2specRunnerTest do
     test "the forward suite declares docker, because it cannot use the native binary" do
       assert ReactiveProxy.Conformance.suite("h2spec-forward").requires == [:docker]
       # The reverse suite keeps both runners, so it declares nothing.
-      assert ReactiveProxy.Conformance.suite("h2spec").requires == []
+      assert ReactiveProxy.Conformance.suite("h2spec-reverse").requires == []
     end
 
     test "each door has its own port" do
@@ -411,7 +411,7 @@ defmodule ReactiveProxy.Conformance.H2specRunnerTest do
     end
 
     defp write_report(dir, stamp, attrs, case_count \\ 1) do
-      name = "conformance_h2spec_#{stamp}.json"
+      name = "conformance_h2spec-reverse_#{stamp}.json"
 
       cases = Enum.map(1..case_count, &%{"id" => "http2/6.5/#{&1}"})
       report = Map.merge(%{"status" => "completed", "cases" => cases}, attrs)
@@ -470,6 +470,78 @@ defmodule ReactiveProxy.Conformance.H2specRunnerTest do
       write_report(dir, "20260822_134104", %{}, 10)
 
       assert {:ok, ^full, _} = Runner.reverse_baseline(dir)
+    end
+
+    # F33, measured 2026-08-25: ranking on the basename made every
+    # legacy-named report beat every current-named one whatever its date —
+    # `conformance_h2spec_2…` and `conformance_h2spec-reverse_2…` share a
+    # prefix and then differ on `_` (0x5F) against `-` (0x2D). The forward
+    # suite diffed a green run against a pre-fix baseline from the previous
+    # morning and reported 46 phantom differing cases.
+    test "a newer current-name report beats an older legacy-name one", %{dir: dir} do
+      File.write!(
+        Path.join(dir, "conformance_h2spec_20260824_065622.json"),
+        Jason.encode!(%{
+          "status" => "completed",
+          "selection" => %{"cases" => [], "exclude" => []},
+          "cases" => Enum.map(1..147, &%{"id" => "http2/6.5/#{&1}"})
+        })
+      )
+
+      newer =
+        write_report(
+          dir,
+          "20260825_050201",
+          %{"selection" => %{"cases" => [], "exclude" => []}},
+          147
+        )
+
+      assert {:ok, ^newer, _} = Runner.reverse_baseline(dir)
+    end
+
+    test "an older legacy-name report is still a baseline when it is the newest", %{dir: dir} do
+      legacy = Path.join(dir, "conformance_h2spec_20260824_065622.json")
+
+      File.write!(
+        legacy,
+        Jason.encode!(%{
+          "status" => "completed",
+          "selection" => %{"cases" => [], "exclude" => []},
+          "cases" => Enum.map(1..147, &%{"id" => "http2/6.5/#{&1}"})
+        })
+      )
+
+      write_report(
+        dir,
+        "20260823_090000",
+        %{"selection" => %{"cases" => [], "exclude" => []}},
+        147
+      )
+
+      assert {:ok, ^legacy, _} = Runner.reverse_baseline(dir)
+    end
+
+    # The F33 comment says the newest full run is the baseline, and case
+    # count must not quietly override that: h2spec's own case list moves
+    # between versions, so a full run reporting one case fewer than an older
+    # full run would otherwise pin the stale report forever.
+    test "among declared full runs the newest wins, whatever its case count", %{dir: dir} do
+      write_report(
+        dir,
+        "20260823_090000",
+        %{"selection" => %{"cases" => [], "exclude" => []}},
+        147
+      )
+
+      newer =
+        write_report(
+          dir,
+          "20260825_050201",
+          %{"selection" => %{"cases" => [], "exclude" => []}},
+          146
+        )
+
+      assert {:ok, ^newer, _} = Runner.reverse_baseline(dir)
     end
 
     test "a declared full run beats a bigger undeclared one", %{dir: dir} do

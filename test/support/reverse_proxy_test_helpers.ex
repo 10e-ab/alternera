@@ -235,29 +235,36 @@ defmodule ReactiveProxy.ReverseProxyTestHelpers do
     cert_file = Path.join(work_dir, "cert.pem")
     days = Keyword.get(opts, :days, 30)
 
+    # EC by default; `key_type: :rsa` for tests that need an RSA leaf (the
+    # TLS 1.2 signature scheme a server picks depends on the key type).
+    key_args =
+      case Keyword.get(opts, :key_type, :ec) do
+        :ec -> ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1"]
+        :rsa -> ["-newkey", "rsa:2048"]
+      end
+
     try do
       {output, exit_code} =
         System.cmd(
           "openssl",
           [
             "req",
-            "-x509",
-            "-newkey",
-            "ec",
-            "-pkeyopt",
-            "ec_paramgen_curve:prime256v1",
-            "-nodes",
-            "-keyout",
-            key_file,
-            "-out",
-            cert_file,
-            "-days",
-            to_string(days),
-            "-subj",
-            "/CN=#{hostname}",
-            "-addext",
-            "subjectAltName=DNS:#{hostname}"
-          ],
+            "-x509"
+          ] ++
+            key_args ++
+            [
+              "-nodes",
+              "-keyout",
+              key_file,
+              "-out",
+              cert_file,
+              "-days",
+              to_string(days),
+              "-subj",
+              "/CN=#{hostname}",
+              "-addext",
+              "subjectAltName=DNS:#{hostname}"
+            ],
           stderr_to_stdout: true
         )
 

@@ -5,9 +5,12 @@ defmodule ReactiveProxy.Conformance.EchoWsHandler do
 
   This is the peer the Autobahn `fuzzingclient` is really talking to when
   it tests our server role — the proxy relays bytes verbatim between them,
-  so anything this handler gets wrong shows up as a red case that is not
-  the proxy's fault. Bandit's own Autobahn run of exactly this handler is
-  green, which is what makes a red case here attributable to us.
+  so anything this handler or Bandit gets wrong shows up as a red case that
+  is not the proxy's fault. One such case is known and waived
+  (`Conformance.Waivers`, N9): Bandit closes with 1008 on a zero-byte
+  non-final continuation frame, which Autobahn `6.1.2` sends on purpose.
+  Every other case is green through this handler, which is what makes any
+  new red here attributable to the relay.
 
   Ping/pong and close are handled by Bandit itself (`handle_control` is
   deliberately not implemented — the default responds to pings), and

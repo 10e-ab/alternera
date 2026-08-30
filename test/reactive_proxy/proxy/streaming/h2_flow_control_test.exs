@@ -272,4 +272,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControlTest do
       assert H2FlowControl.available_send(credited, 1) == @default_init
     end
   end
+
+  # The clamp `try_send_data_chunks/4` sizes a DATA frame with (F19). The
+  # function predates that caller — it was added for synthetic-response
+  # accounting — so these pin the two directions the DATA path depends on.
+  describe "available_send/2 — the DATA-path send clamp" do
+    test "the per-stream window is the ceiling when it is the smaller of the two" do
+      # stream 1 opened with a 10-byte window; the connection is at the default
+      fc = H2FlowControl.new(10) |> wup!(1, 10)
+
+      assert H2FlowControl.available_send(fc, 1) == 10
+    end
+
+    test "the connection window is the ceiling when it is the smaller of the two" do
+      fc = H2FlowControl.new(@default_init) |> wup!(1, @default_init)
+      fc = H2FlowControl.consume_connection_send(fc, @default_init - 7)
+
+      assert H2FlowControl.available_send(fc, 1) == 7
+    end
+
+    test "an untracked stream has nothing available (the caller must queue, not send 0 bytes)" do
+      fc = H2FlowControl.new(@default_init)
+
+      assert H2FlowControl.available_send(fc, 99) == 0
+    end
+
+    test "a connection window driven negative by synthetic DATA floors at 0" do
+      fc = H2FlowControl.new(@default_init) |> wup!(1, @default_init)
+      fc = H2FlowControl.consume_connection_send(fc, @default_init + 100)
+
+      assert H2FlowControl.available_send(fc, 1) == 0
+    end
+  end
 end

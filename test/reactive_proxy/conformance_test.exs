@@ -48,8 +48,12 @@ defmodule ReactiveProxy.ConformanceTest do
 
   describe "report file names" do
     test "match a suite's own reports" do
-      regex = Conformance.report_file_regex("h2spec")
-      assert Regex.match?(regex, "conformance_h2spec_20260822_143000.json")
+      regex = Conformance.report_file_regex("h2spec-reverse")
+      assert Regex.match?(regex, "conformance_h2spec-reverse_20260822_143000.json")
+      # The forward suite's reports must NOT be picked up as the reverse
+      # baseline — the id is a prefix of nothing, but the pair is the one
+      # place a sloppy pattern would collide.
+      refute Regex.match?(regex, "conformance_h2spec-forward_20260822_143000.json")
       refute Regex.match?(regex, "conformance_autobahn-server_20260822_143000.json")
     end
 
@@ -109,7 +113,7 @@ defmodule ReactiveProxy.ConformanceTest do
 
   describe "availability" do
     test "a suite with no external requirements is available wherever the runner tree is" do
-      suite = Conformance.suite("h2spec")
+      suite = Conformance.suite("h2spec-reverse")
       assert suite.requires == []
       assert Conformance.suite_available?(suite, File.cwd!())
       assert Conformance.unavailable_reason(suite, File.cwd!()) == nil

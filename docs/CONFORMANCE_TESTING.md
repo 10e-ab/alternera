@@ -20,7 +20,7 @@ Background research on which suites exist and why these were picked:
 
 | Suite | What it checks | Target | Runner |
 |---|---|---|---|
-| `h2spec` | HTTP/2 (RFC 7540) + HPACK (RFC 7541), `--strict` | the **TLS reverse listener** (`:8443` by default) | `h2spec` binary on PATH (`brew install h2spec`; baked into the release runner bundle) or `docker run summerwind/h2spec` |
+| `h2spec-reverse` | HTTP/2 (RFC 7540) + HPACK (RFC 7541), `--strict` | the **TLS reverse listener** (`:8443` by default) | `h2spec` binary on PATH (`brew install h2spec`; baked into the release runner bundle) or `docker run summerwind/h2spec` |
 | `h2spec-forward` | the same 147 assertions over **h2c prior knowledge**, each case annotated with what the reverse listener did (`[differs-from-reverse]`) | the **forward proxy** (`:8888`), reached through a source-bound relay | `docker` only (below), plus host prerequisites |
 | `autobahn-server` | WebSocket (RFC 6455) + permessage-deflate (RFC 7692), ~500 cases — our **server** role | the **plain reverse listener** (`:8080` by default) | `docker run crossbario/autobahn-testsuite` (**docker only**) |
 | `autobahn-client` | the same suite against our **upstream client** role | the same listener, with the fuzzer as the upstream | same image, two containers |
@@ -174,7 +174,7 @@ only), which is slower but works.
 
 h2spec derives `:authority` from the host it connects to, so pointing it
 straight at the forward proxy port would make every request target the
-proxy itself. `h2spec` (the reverse suite) therefore creates a **reverse
+proxy itself. `h2spec-reverse` therefore creates a **reverse
 site** for the run (hostnames `localhost` and `host.docker.internal`, a
 throwaway self-signed certificate) whose upstream is an in-process Bandit
 server answering `200 OK` to everything, runs h2spec against `:8443`, and
@@ -309,6 +309,28 @@ Each suite hands testssl a trust anchor with `--add-ca`:
   algorithm, lifetime, SAN match, revocation URIs) live. Two of those
   fail today.
 
+  **This applies only while the endpoint certificate is self-signed.** With
+  an operator-provided, CA-issued certificate (`SECURE_INGRESS_CERTFILE`)
+  the runner passes no anchor at all: the chain is judged against
+  testssl's root bundles like any public server's, the N8 waiver below is
+  not applied, and `TESTSSL_SCAN_HOSTNAME` must name the certificate's
+  hostname.
+
+  **Since 2026-08-24 the tautology no longer even buys the green.**
+  testssl verifies with its *bundled* OpenSSL 1.0.2, which refuses a
+  certificate with `CA:FALSE` as a trust anchor (`error 20 at 0 depth:
+  unable to get local issuer certificate`) — and the endpoint
+  certificate is a self-signed leaf with `CA:FALSE`. OpenSSL 3 on the
+  same two files says `OK`, and the anchor the runner writes is
+  byte-identical to what `:8888` serves, so the resulting
+  `cert_chain_of_trust — CRITICAL: failed (chain incomplete)` is
+  **waived** ([N8](CONFORMANCE_FINDINGS.md#n8), ingress suite only). It
+  was green in the 2026-08-22 baseline; no
+  report from that day survives and `:3.2` is a moving image tag, so an
+  image rebuild that swapped the bundled OpenSSL is the likely, unproven,
+  explanation. The reverse suite is unaffected: its anchor is a real
+  `CA:TRUE` root.
+
 ### Reading a testssl run
 
 Every finding is one case, id `<section>/<testssl id>`. Severity maps to
@@ -339,7 +361,15 @@ listener's configuration is labelled in its detail and listed under
 - `[fixture]` — the run's own certificate or upstream is what it is and
   always will be (a locally minted certificate has no CRL or OCSP URI;
   the run's upstream sends no HSTS and compresses its responses).
-- `[scanner]` — testssl is wrong. See `FS_KEMs` in the baseline below.
+- `[scanner]` — testssl is wrong. **No finding carries this label today**,
+  and `FS_KEMs`'s history is why the bar is high: it wore the label from
+  2026-08-22 while the finding was **real**, because the disproof had been
+  measured on the host BEAM instead of the container's
+  ([F28](CONFORMANCE_FINDINGS.md#f28)). Once that was fixed the label
+  became true, and the case then became a **waiver**
+  ([N10](CONFORMANCE_FINDINGS.md#n10)) — which is what a red that can never
+  go away calls for. Before labelling anything `[scanner]`, reproduce the
+  claim inside the process the scanner is actually scanning.
 
 Labelled findings still **fail**. Reclassifying them as passes would hide
 the day one of them changes, which is the only interesting thing they can
@@ -402,7 +432,7 @@ optional `sections` and `exclude_cases`), then
 ### From the shell
 
 ```bash
-TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh h2spec
+TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh h2spec-reverse
 ```
 
 A subset, for iterating on one family:
@@ -443,7 +473,7 @@ one thing a conformance corpus must never do. Give the `/etc/hosts` line
 a comment instead:
 
 ```
-127.0.0.1 a   # HTTP Garden conformance corpus — authored into the payload bytes, do not rename
+172.31.244.10 a   # HTTP Garden conformance corpus — authored into the payload bytes, do not rename
 ```
 
 (`http11probe` has the opposite property and is freely renameable: it
@@ -453,13 +483,31 @@ The forward suite needs, on the proxy host, in addition to the garden images:
 the relay's source address bound to a proxy user in `TEST_TENANT_ID`
 (`mix run system_test/setup_tenants.exs` binds `127.0.0.3` to the System
 Test tenant; macOS also needs `sudo ifconfig lo0 alias 127.0.0.3 up`),
-`127.0.0.1 a` in `/etc/hosts`, `a` on the SSRF allowlist
+`172.31.244.10 a` in `/etc/hosts`, and `a` on the SSRF allowlist
 (`ssrf_connect_allowlist` in `config/dev.exs`, or `SSRF_CONNECT_ALLOWLIST`
-when starting the server), and port 80 free (the garden echo is published
-there, because the corpus says `Host: a` with no port). The suite sends one
+when starting the server). The suite sends one
 real request through the relay before starting any reference container and
 names whichever prerequisite is missing — a `407` here costs one
 `AuthRateLimiter` failure, not fifty-three.
+
+**The host's port 80 is NOT a prerequisite** — and that is deliberate.
+The corpus says `Host: a` with no port, so the proxy dials `a:80` and the
+port cannot move; what moves is the address in front of it. The echo runs
+on a bridge of its own (`conformance-garden-echo-net`, created by the
+runner on first use) at `172.31.244.10`, owning port 80 in its own
+namespace, and publishes nothing. A host that serves port 80 — this one
+runs caddy — therefore runs the suite fine. `@forward_echo_ip` in
+`http_garden_runner.ex` and the `/etc/hosts` line must agree; changing one
+means changing the other.
+
+⚠️ **A containerised proxy copies the host's `/etc/hosts` at container
+creation**, so editing the host file is not enough — recreate the app
+container (`docker compose up -d --force-recreate app`) and confirm with
+`docker exec reactive_proxy_app getent hosts a`. Do not reach for
+`extra_hosts:` in `docker-compose.yml` to avoid the recreate: setting that
+key makes docker generate the container's hosts file instead of copying
+the host's, which drops the machine's own hostname and every other
+conformance origin along with it.
 
 ```bash
 TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh http-garden-forward
@@ -532,6 +580,88 @@ TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh h2spec-forward
 TEST_TENANT_ID=<uuid> ./conformance/run_conformance.sh h2spec-forward --cases "http2/6.5 hpack"
 ```
 
+### Check every prerequisite at once
+
+```bash
+./conformance/run_conformance.sh --doctor
+```
+
+One pass over everything a suite can need — docker CLI and daemon, the
+compose plugin, bind-mount translation when running in a container, the
+prepared images (with the tags actually pinned in the runner modules), the
+live listeners, and the forward suites' `/etc/hosts` names and loopback
+aliases — printing the fix for each and exiting non-zero if anything
+blocks. Worth running before the first suite on a new machine.
+
+It exists because these are otherwise found **one failed run at a time**,
+and several fail with a message that names something other than the cause:
+a missing CLI reads as "needs docker" on a host that has docker; an
+untranslated bind mount reads as "no usable JUnit report" *after* every
+case has run; an SSRF refusal reads as a stream reset. The doctor also
+states plainly what it *cannot* check from outside the server — the SSRF
+allowlist and `TEST_TENANT_ID` — rather than implying those are fine.
+
+It never prepares anything: the two prepare steps stay separate and
+deliberate (see below), so a run can never silently start a tens-of-minutes
+build that the Observatory's port timeout then kills halfway.
+
+The docker prerequisites are also checked as a fast gate before any
+docker-only suite, so a misconfiguration fails in seconds with the real
+cause instead of minutes in.
+
+### From the dev container (Docker-outside-of-Docker)
+
+When the app itself runs in `reactive_proxy_app` (`docker-compose.yml`,
+host networking), every docker-only suite spawns its tool as a **sibling**
+container through the host's daemon. That needs five things, all of which
+were missing on 2026-08-24 and each of which fails with a message that
+names something else:
+
+Run `--doctor` (above) first — it reports all of these in one pass. The
+list below is what each one means and why its own error message points
+somewhere else.
+
+1. **A `docker` CLI new enough for the host daemon**, plus the **compose
+   plugin** (`http-garden-*` shells out to `docker compose`, and
+   `docker-ce-cli` does *not* include it), the socket, and the
+   group. `Dockerfile.dev` installs `docker-ce-cli docker-compose-plugin`
+   from Docker's apt repo —
+   Debian bookworm's `docker.io` is API 1.41 and the daemon refuses
+   anything below 1.44 ("client version 1.41 is too old") — bind-mounts
+   `/var/run/docker.sock`, and gives `deploy` a `docker` group whose GID
+   matches the host's (`DOCKER_GID` build arg, default 989; `getent group
+   docker` on the host). Without the CLI the suite says *needs docker on
+   the machine running the suite*.
+2. **`HOST_PROJECT_DIR`** (compose sets it to `${PWD}`). A `docker run -v
+   /app/conformance/reports:/reports` from inside the container is
+   resolved by the **host** daemon against the **host** filesystem, where
+   `/app` does not exist — so h2spec ran all 147 cases and its JUnit
+   landed in an empty directory ("no usable JUnit report"). Every runner
+   passes its `-v` sources through `Conformance.docker_mount_path/1`,
+   which rewrites `/app` to that path; unset, paths pass through
+   unchanged (bare-metal, CI).
+3. **`python3` in the image** for the address checks. `check_address` binds
+   a socket with python3, falling back to `ip addr` / `ifconfig`
+   (assignment) and then `ping` (routing only, and 127/8 routes whether or
+   not the alias exists). *Fixed 2026-08-24:* with none of them available it
+   used to run a command that did not exist and report **"127.0.0.5 cannot
+   be bound on this machine"** about an address that was up — sending the
+   reader after a loopback alias instead of after the missing tool. It now
+   returns a distinct "could not determine", warns, and lets the run
+   proceed. Absence of a way to check is not a failed check.
+4. **`REVERSE_PROXY_ENABLED=true`** in `.env` — a boot-time flag, off by
+   default, and the reverse suites' target (`:8443` *not reachable*).
+5. **`SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,http11probe,a`** in
+   `.env` (the container reads `.env`, not a shell export). Without
+   `http11probe` the h2spec-forward preflight fails as *the proxy reset the
+   stream (0x2)*, and the only place that says why is the proxy log:
+   `{:ssrf_blocked, :loopback_address}`. `a` is the HTTP Garden's.
+
+Each `.env` change needs `docker compose up -d app`; the Dockerfile
+changes need `docker compose build app` first. Check for a running
+`rp-*` sibling container before restarting — a restart kills the run in
+flight.
+
 Two checks stand between a typo and a wasted run. `run_conformance.sh`
 verifies, before it starts anything, that the name **resolves here**, that
 it resolves to the **origin** rather than the relay (pointing it at the
@@ -590,6 +720,7 @@ Environment (same contract as the system-test runner):
 | `TESTSSL` | — | explicit `testssl.sh` path (else PATH, else docker) |
 | `TESTSSL_IMAGE` | pinned `ghcr.io/testssl/testssl.sh:3.2` | override when the pinned tag is withdrawn |
 | `TESTSSL_TIMEOUT_MS` | 20 min | hard cap; the container is killed, and the partial report is still read |
+| `TESTSSL_SCAN_HOSTNAME` | `localhost` | the name the scan uses for SNI and certificate name checks (the address always comes from `--ip`). Set it to the certificate's name when the ingress serves an operator-provided certificate, or `cert_trust` is red for the runner's choice |
 | `HTTP_GARDEN_RELAY_PORT` | `18888` | `http-garden-forward`: port the driver container reaches the relay on |
 | `HTTP_GARDEN_RELAY_BIND` | `127.0.0.1` (macOS) / `0.0.0.0` (Linux) | relay bind address; Linux containers arrive on the docker bridge |
 | `HTTP_GARDEN_SOURCE_IP` | `127.0.0.3` | address the relay dials the proxy from — must be IP-bound to a proxy user in `TEST_TENANT_ID` |
@@ -645,6 +776,38 @@ selection**: `new_failures` are cases that failed now but not then;
 as "fixed" — and a subset run in the middle of the history does not break
 the chain for the full runs around it. The first run of a given selection
 has no diff.
+
+## Waived cases
+
+A handful of cases are **waived**: the suite still runs them and still reports
+them, but they are recorded as a `skip` carrying the reason instead of counting
+as failures. The register is
+[`ReactiveProxy.Conformance.Waivers`](../lib/reactive_proxy/conformance/waivers.ex)
+— one module, read by the runners, and the only place a waiver can come from.
+It holds the full text for each; the reasons are deliberately not duplicated
+here, because two copies drift and the one inside the report is the one a
+reader meets.
+
+Waiving does **not** drop the case. The suite keeps its full case count, so its
+totals stay comparable with the other door's and with every baseline below —
+a waived case shows up in the `skipped` column, which is why `h2spec-forward`
+reads `144 / 1 / 2` where the reverse door reads `145 / 1 / 1`.
+
+Today, six:
+
+| suite | case | in short |
+|---|---|---|
+| `testssl-ingress`, `testssl-reverse` | `fs/FS_KEMs` | We offer and prefer `X25519MLKEM768`, but testssl only sends an ML-KEM key share when that group is first in `supported_groups`, and we answer a classical key share instead of forcing a HelloRetryRequest ([N10](CONFORMANCE_FINDINGS.md#n10)). Green would cost a round trip on every handshake. |
+| `testssl-ingress` only | `serverDefaults/cert_chain_of_trust` | The anchor is the endpoint's own `CA:FALSE` leaf, and testssl's bundled OpenSSL 1.0.2 refuses a non-CA anchor; OpenSSL 3 accepts the same files ([N8](CONFORMANCE_FINDINGS.md#n8)). The reverse suite trusts a real root and is **not** waived. |
+| `h2spec-reverse`, `h2spec-forward` | `http2/5.1.2/1` | We advertise `SETTINGS_MAX_CONCURRENT_STREAMS` and limit concurrency with the per-tenant `StreamBudget` instead of enforcing it per connection ([N5](CONFORMANCE_FINDINGS.md#n5)). **A decision, expected to be revisited** — the module says what stays open and what would reopen it. |
+| `h2spec-forward` only | `http2/3.5/2` | Over plain h2c the preface IS the protocol detection, so an invalid one is indistinguishable from a malformed HTTP/1.1 request and gets the `400` that [F10](CONFORMANCE_FINDINGS.md#f10) asked for ([N7](CONFORMANCE_FINDINGS.md#n7)). The reverse listener has ALPN and genuinely passes, so it is **not** waived there. |
+
+**Most deliberate reds are NOT waived, on purpose** — N1, N6 and the
+testssl `cert_extlifeSpan` / `cert_revocation` stay
+failing, because each is a behaviour we might still change and a red line is
+the cheapest reminder. The module's moduledoc carries the bar a waiver has to
+clear and lists those exclusions, so that file is the whole picture rather than
+half of it. Read it before adding one.
 
 ## Triaging an Autobahn run: look past the case matrix
 
@@ -704,17 +867,20 @@ relay. Behaviour tallies were 509 `OK`, 4 `NON-STRICT`, 3 `INFORMATIONAL`,
 `UNCLEAN` and no `WRONG CODE`, so the relay's half-close and drain are
 behaving.
 
-### The one red case is the fixture, not the proxy
+### The one red case is the fixture, not the proxy — and is now waived
 
 `6.1.2` — *"Send fragmented text message, 3 fragments each of length 0"* —
-comes back `behavior FAILED | close FAILED | remote code 1008`. The middle
+came back `behavior FAILED | close FAILED | remote code 1008`. The middle
 frame is a zero-byte non-final continuation, and **Bandit** answers that
 with `1008 "Received zero byte non-fin continuation frame"`
 (`bandit/lib/bandit/websocket/connection.ex`). The proxy relayed the
-frames faithfully; our echo upstream chose to close. Treat it as a known
-red until the fixture changes — it is not a proxy finding, and it is a
-reminder that "the reference peer is green" is an assumption worth
-checking per case.
+frames faithfully; our echo upstream chose to close. Since 2026-08-24 it is
+**waived** in `Conformance.Waivers` (finding N9 in
+`docs/CONFORMANCE_FINDINGS.md`): the case still runs and is still in the
+report, as a skip carrying that reason, so `autobahn-server` reads
+**516 / 0 / 1**. It is not a proxy finding, and it is a reminder that "the
+reference peer is green" is an assumption worth checking per case — the
+waiver reopens if the fixture moves off Bandit.
 
 ### The real finding was invisible in the matrix — and is now FIXED
 
@@ -763,64 +929,133 @@ its context still decodes a `no_context_takeover` sender correctly
 handles any sender window ≤ 15. Neither parameter needs honouring for
 correct decoding.
 
-## h2spec baseline (2026-08-22, H2HolderCodec inbound path)
+## h2spec-reverse baseline (2026-08-24, H2HolderCodec inbound path)
 
-147 cases: 101 pass, 1 skip, 45 fail. Groups, all on the shared inbound
-H2 codec (forward H2 is affected equally):
+147 cases: **145 pass, 0 fail, 2 skip** — the suite **passes**. The two
+skips are h2spec's own constant (`http2/6.9.2/2`) and one waived case
+(`http2/5.1.2/1`, [N5](CONFORMANCE_FINDINGS.md#n5) — see "Waived cases"
+above).
 
-- **§8.1.x malformed requests (17):** missing/empty/duplicate
-  pseudo-headers, pseudo-headers after regular headers,
-  connection-specific headers, bad `TE`, `content-length` ≠ DATA — mostly
-  left hanging until the timeout instead of `RST_STREAM PROTOCOL_ERROR`;
-  uppercase header names are served 200.
-- **§5.1 stream-state machine (13):** frames on idle / half-closed /
+**Closed the whole H2 codec group on 2026-08-24**, 110 → 145 in six
+measured steps, 0 new failures at any of them
+([H2_CODEC_CONFORMANCE_PLAN.md](H2_CODEC_CONFORMANCE_PLAN.md) §6 records
+each step's diff line):
+
+| step | fixed | after |
+|---|---|---|
+| F19 send-window clamp | `generic/2/{2,3}`, `http2/6.5.3/1`, `6.9.1/1`, `6.9.2/1` | 115 / 31 |
+| F20 + F21 PRIORITY and the interleave check | `http2/4.3/2`, `5.3.1/{1,2}`, `5.5/2`, `6.2/1`, `6.3/{1,2}` | 122 / 24 |
+| F22 request validation | `http2/8.1/1`, `8.1.2/1`, `8.1.2.1/{1,2,3,4}`, `8.1.2.2/{1,2}`, `8.1.2.3/3` | 131 / 15 |
+| F23 idle streams | `http2/5.1/{1,2,3}`, `5.1.1/{1,2}`, `6.4/2` + `5.1/{9,12}` | 139 / 7 |
+| F23 half-closed and closed | `http2/5.1/{5,6,8,11}`, `6.1/2`, `6.9/2` | 145 / 1 |
+| N5 waived | `http2/5.1.2/1` → skip | **145 / 0 / 2** |
+
+The historical 36-red breakdown is kept below, because the groups are the
+map of what the codec did not enforce and every one of them is now a
+regression risk rather than a to-do:
+
+- **§8.1.x request validation (9):** unknown or response pseudo-headers, a
+  pseudo-header in trailers or after a regular field, `connection`, a bad
+  `te`, uppercase header names (served 200), a missing `:scheme` — the gaps
+  in `HeaderTranslator.validate_request_pseudo/1`
+  ([F22](CONFORMANCE_FINDINGS.md#f22)). The direct H2→H2 path runs no
+  validator at all.
+- **§5.1 stream-state machine (14):** frames on idle / half-closed /
   closed streams are ignored rather than answered with
   `STREAM_CLOSED`/`PROTOCOL_ERROR`; even and non-increasing stream ids are
-  served.
-- **Flow control (4):** DATA sent past a 1-byte window; a changed
-  `SETTINGS_INITIAL_WINDOW_SIZE` is ignored; zero-increment
-  `WINDOW_UPDATE` accepted.
-- **Misc (8):** `MAX_CONCURRENT_STREAMS` not enforced; self-dependency
-  accepted; PRIORITY/extension frame inside a header block not rejected;
-  PRIORITY on stream 0 / wrong length ignored.
-- **`generic/2/2-3`:** after a `WINDOW_UPDATE` or `PRIORITY` on a
-  half-closed(remote) stream the response body never arrives.
-- **`generic/5/1`:** a fully-indexed HPACK header block gets `RST_STREAM`.
+  served ([F23](CONFORMANCE_FINDINGS.md#f23)).
+- **Flow control (5):** the send window is all-or-nothing, so a window
+  smaller than the next chunk sends nothing — DATA past a 1-byte window, a
+  shrunk `SETTINGS_INITIAL_WINDOW_SIZE`, an overflowing `WINDOW_UPDATE`
+  ([F19](CONFORMANCE_FINDINGS.md#f19)), and `generic/2/2-3`, where the
+  response body never arrives after a `WINDOW_UPDATE` or `PRIORITY` on a
+  half-closed(remote) stream.
+- **PRIORITY (4):** discarded before any validation — stream 0, wrong
+  length, self-dependency ([F20](CONFORMANCE_FINDINGS.md#f20)).
+- **CONTINUATION interleave (3):** frame types the parser skips bypass the
+  check ([F21](CONFORMANCE_FINDINGS.md#f21)).
+- **`MAX_CONCURRENT_STREAMS` (1):** advertised but not enforced per
+  connection — a deliberate revert
+  ([N5](CONFORMANCE_FINDINGS.md#n5)), not a defect. **Waived 2026-08-24**
+  after the decision was re-taken; the register says what stays open.
 
-## h2spec-forward baseline (2026-08-23, the peek loop in front of the codec)
+**Moved from 45 red to 36 on 2026-08-23** (run `75f642e0`, diffed against
+the previous full run: 9 fixed, 0 new). The nine are
+`http2/8.1.2.3/{1,2,4,5,6,7}` and `http2/8.1.2.6/{1,2}` — a malformed
+request now refused with `RST_STREAM(PROTOCOL_ERROR)` rather than
+`INTERNAL_ERROR` ([F16](CONFORMANCE_FINDINGS.md#f16)) — plus `generic/5/1`,
+an indexed HPACK header block with an empty value that used to crash the
+bridge translator ([F17](CONFORMANCE_FINDINGS.md#f17)). The three
+`hpack/5.2` cases passed before and after, but they now pass honestly:
+malformed Huffman answers `GOAWAY(COMPRESSION_ERROR)` instead of raising
+inside HPAX and closing the connection with no GOAWAY at all
+([F18](CONFORMANCE_FINDINGS.md#f18)) — which the suite scored as a pass
+either way.
 
-147 cases: **92 pass, 54 fail, 1 skip**. Two consecutive runs, zero case
-differences. Against the reverse baseline above: **9 cases differ, all in
-the forward-worse direction**, and the other 45 reds reproduce exactly —
-which is the expected result, because they are all inside the codec and
-nothing in the forward path changes it.
+## h2spec-forward baseline (2026-08-24, the peek loop in front of the codec)
 
-The 9 are the measurement. Every one of them is a frame sent **before the
-first HEADERS**, so every one of them met the peek loop rather than
-`H2HolderCodec`:
+147 cases: **144 pass, 0 fail, 3 skip** — the suite **passes**, and
+**`differing` is 0**: the forward door and the reverse listener now answer
+all 147 the same way. The three skips are h2spec's constant
+(`http2/6.9.2/2`) and the two waived cases (`http2/5.1.2/1` at both doors,
+`http2/3.5/2` here only — see "Waived cases" above).
+
+**Closed alongside the reverse door on 2026-08-24**, 106 → 144, 0 new
+failures at any step. The codec fixes moved both doors identically; two
+things were forward-only:
+
+- **The GOAWAY code map** (candidate #21). `refuse_connection/3` coded
+  every peek-stage refusal `HTTP_1_1_REQUIRED` except invalid SETTINGS, so
+  the F20/F21 router fixes would have turned forward-door timeouts into
+  wrong-code GOAWAYs and stayed red. `{:frame_parse, :frame_size_error}` →
+  `0x6`, every other `{:frame_parse, _}` → `0x1`, `{:hpack_decode, _}` →
+  `0x9`.
+- **The peek loop itself** ([F15](CONFORMANCE_FINDINGS.md#f15)). It now
+  refuses a client `PUSH_PROMISE`, a zero-increment connection
+  `WINDOW_UPDATE`, and `WINDOW_UPDATE`s whose running total passes 2^31-1
+  — **and applies F23's idle-stream rule**, which the plan did not
+  anticipate: `http2/5.1/{1,2,3}` and `6.4/2` send their frame before any
+  HEADERS, so the codec that holds that rule never starts and there is no
+  replay to fall through to.
+
+The historical 4-case `differing` block is kept below as the record of what
+the peek used to ignore:
 
 | case | what it sends | reverse | forward |
 |---|---|---|---|
-| `http2/6.5.2/1–4` | `SETTINGS` with an invalid `ENABLE_PUSH`, an over-max `INITIAL_WINDOW_SIZE`, an under- or over-range `MAX_FRAME_SIZE` | GOAWAY | **plain ACK** |
-| `http2/6.9.2/3` | `SETTINGS_INITIAL_WINDOW_SIZE` that overflows an existing window | GOAWAY | **plain ACK** |
 | `http2/6.9/1`, `6.9.1/2` | `WINDOW_UPDATE` overflowing the flow-control window | GOAWAY | **timeout** |
 | `http2/8.2/1` | a client `PUSH_PROMISE` | GOAWAY | **timeout** |
 | `http2/3.5/2` | an invalid connection preface | GOAWAY, then close | **close with no GOAWAY** |
 
-Two distinct behaviours, one cause. The peek ACKs SETTINGS **blind** — it
-answers the frame without validating a single parameter, because
-validation lives in `H2HolderCodec.validate_settings/1` and the codec has
-not been started yet — and it *ignores* every other connection-level frame
-it does not need, so the case waits out its timeout.
+One cause: the peek *ignores* every connection-level frame it does not
+need, so the case waits out its timeout.
 
-The plan predicted 20–35 such cases and 45 + 25 ≈ 70 red. The measured
-block is **9**, and the shape says why: the peek's frame router is far more
-permissive than the plan read it as. Nothing in `hpack/*`, `4.2`, `5.1/4`,
-`5.4.1` or `6.7` flipped, so the peek's PING handling and its HPACK decode
-of the first HEADERS are not the problem the plan expected them to be, and
+### What moved, and what it was
+
+The first measurement of this suite, on 2026-08-23, was **92 / 54 / 1**
+with **9** differing cases. Both halves of the improvement have to be
+attributed separately, because they came from different changes and the
+two runs were not measured from the same tree — the 92/54 run was from a
+worktree on `claude/http-testing-tools-research-53d334` @ `31aa27bd`, this
+one from `main` @ `562d3d12` (dirty):
+
+- **9 cases** — `generic/5/1`, `http2/8.1.2.3/{1,2,4,5,6,7}`,
+  `http2/8.1.2.6/{1,2}` — are [F16](CONFORMANCE_FINDINGS.md#f16) and
+  [F17](CONFORMANCE_FINDINGS.md#f17), fixed in the codec, so they moved on
+  both doors.
+- **5 cases** — `http2/6.5.2/{1,2,3,4}` and `http2/6.9.2/3`, the SETTINGS
+  half of [F15](CONFORMANCE_FINDINGS.md#f15) — moved because
+  `H2FrameRouter.validate_settings/1` is now called in the peek loop
+  ([http2_handler.ex:791](../lib/reactive_proxy/proxy/http2_handler.ex#L791)).
+  That landed in `4d0d550f`, which is an ancestor of `main` but **not** of
+  the sha the 92/54 baseline ran at — so it is not part of the F16–F18
+  work, it is a change the old baseline simply predates.
+
 `refuse_connection/3`'s blanket `GOAWAY(HTTP_1_1_REQUIRED)` — predicted to
-give the wrong error code all over the matrix — barely fires. Nine cases,
-one stage, two behaviours.
+give the wrong error code all over the matrix — barely fires, and nothing
+in `hpack/*`, `4.2`, `5.1/4`, `5.4.1` or `6.7` ever differed, so the
+peek's PING handling and its HPACK decode of the first HEADERS are not the
+problem the original plan expected them to be.
 
 Whether to fix it by teaching the peek to validate (a handful of inline
 checks) or by deleting the second endpoint altogether (a codec that starts
@@ -884,31 +1119,51 @@ against the dev instance on this box.
 
 ### `testssl-ingress` — 134 findings, 131 passed, 3 failed, 0 skipped (~80 s)
 
+(2026-08-24: 134 / 130 / 3 / **1** — `serverDefaults/cert_chain_of_trust`
+went red and is waived, [N8](CONFORMANCE_FINDINGS.md#n8); see "Trust
+anchors" above.)
+
 | Finding | Severity | Attribution |
 |---|---|---|
-| `serverDefaults/cert_extlifeSpan` — "3650 days" | HIGH | **real** |
+| `serverDefaults/cert_extlifeSpan` — "3650 days" | HIGH | **real** — `@default_validity_days` 3650 → **365** on 2026-08-24; applies to newly minted endpoint certificates, so the case stays red on an instance until its persisted certificate is rotated |
+| `serverDefaults/cert_chain_of_trust` — "chain incomplete" (since 2026-08-24) | CRITICAL | **waived**, N8 |
 | `serverDefaults/cert_revocation` — "Neither CRL nor OCSP URI provided" | HIGH | `[fixture]` |
-| `fs/FS_KEMs` — "No KEMs offered" | LOW | `[scanner]` |
+| `fs/FS_KEMs` — "No KEMs offered" | LOW | **waived**, [N10](CONFORMANCE_FINDINGS.md#n10) — the listener prefers `X25519MLKEM768`, but the probe never sends an ML-KEM key share. Was **real** (and mislabelled `[scanner]`) until the F28 rebuild |
 
 - **`cert_extlifeSpan` is a real finding.**
-  `SSL.EndpointCertificateProvisioner` mints the endpoint certificate
+  `SSL.EndpointCertificateProvisioner` minted the endpoint certificate
   with `@default_validity_days 3650`. Ten years is far outside anything a
   public CA would issue and outside what testssl considers acceptable.
   Nothing external validates this certificate — it is fingerprint-pinned
-  or simply trusted — so it is not urgent, but the number is a choice
-  worth revisiting.
-- **`FS_KEMs` is a scanner artifact, not a proxy finding**, and this is
-  worth spelling out because it is the sort of red that would otherwise
-  be filed as a real one. testssl reports "No KEMs offered" while its
-  **own client simulations in the same run** negotiate `X25519MLKEM768`
-  (Chromium 137, Firefox 137, Edge 133, OpenSSL 3.5). Confirmed
-  independently: an OTP handshake pinned to
-  `supported_groups: [:x25519mlkem768]` completes, while the same
-  handshake pinned to a group the server does not offer (`ffdhe8192`) is
-  refused with `insufficient_security`. The hybrid PQ KEM is offered;
-  testssl 3.2.4's probe does not see it. **Re-check when the pinned image
-  moves** — if upstream fixes the probe this case turns green, and the
-  `[scanner]` label becomes a lie.
+  or simply trusted — so it was not urgent. **Changed to 365 on
+  2026-08-24.** The default only reaches newly minted certificates: an
+  instance keeps its persisted endpoint certificate until the operator
+  rotates it, and the case stays red there until then.
+- **`FS_KEMs` was labelled a scanner artifact until 2026-08-24. It is
+  not: testssl is right, and the label was drawn from a probe run against
+  the wrong process** ([F28](CONFORMANCE_FINDINGS.md#f28)). The proxy
+  container's BEAM links OpenSSL **3.0.20**, whose `crypto:supports()`
+  lists **no KEMs**, so `ssl:groups(:default)` there carries no
+  `x25519mlkem768` and neither listener can offer a post-quantum key
+  exchange. The original evidence — "an OTP handshake pinned to
+  `supported_groups: [:x25519mlkem768]` completes" — was gathered on the
+  **host**, which links OpenSSL 3.5.6 and does support it. Same OTP 29,
+  same `ssl` 11.7.3, different `libcrypto`. **Fixed 2026-08-24** by moving
+  all three images from bookworm to trixie (OpenSSL 3.5); the case stays
+  red on any instance until that instance rebuilds and restarts, because
+  the running BEAM offers what its own libcrypto supports. **After the
+  rebuild the case is still red — now genuinely as a `[scanner]`
+  artifact.** The listener negotiates `X25519MLKEM768` by default
+  (`openssl s_client` from a host with OpenSSL 3.5 says so, and an
+  in-container OTP client pinned to that group connects). testssl misses
+  it for a reason worth knowing: it offers the group but only sends a
+  key share for a group numbered `> 256` when that group is **first** in
+  `supported_groups`, and its curve loop always has undetected legacy
+  curves ahead of the ML-KEM entries — so the share never goes out, and
+  our server answers with a group it has a share for instead of a
+  HelloRetryRequest. Same case, same label, opposite truth on either side
+  of the rebuild: read [F28](CONFORMANCE_FINDINGS.md#f28) before changing
+  it.
 
 Everything else is green, and rather more of it than expected: OTP 29's
 default cipher suites are all AEAD (no CBC, no RSA key exchange, no 3DES,
@@ -937,26 +1192,41 @@ Worth reading rather than counting (`observations.highlights`):
 
 | Finding | Severity | Attribution |
 |---|---|---|
-| `fs/FS_TLS12_sig_algs` — list includes `RSA+SHA1` | LOW | **real** |
+| `fs/FS_TLS12_sig_algs` — list includes `RSA+SHA1` | LOW | **real** — **FIXED 2026-08-27**, [F34](CONFORMANCE_FINDINGS.md#f34) |
 | `serverDefaults/cert_revocation` | HIGH | `[fixture]` |
-| `headerResponse/HSTS` — "not offered" | LOW | `[fixture]` |
-| `vulnerabilities/BREACH` — "gzip deflate HTTP compression detected" | MEDIUM | `[fixture]` |
-| `fs/FS_KEMs` | LOW | `[scanner]` |
+| `headerResponse/HSTS` — "not offered" | LOW | `[fixture]` — **green since 2026-08-24**, `OkUpstream` sends the header |
+| `vulnerabilities/BREACH` — "gzip deflate HTTP compression detected" | MEDIUM | `[fixture]` — **green since 2026-08-24**, `OkUpstream` no longer compresses |
+| `fs/FS_KEMs` | LOW | **waived**, [N10](CONFORMANCE_FINDINGS.md#n10) |
 
-- **`FS_TLS12_sig_algs` is a real finding, and a difference between the
-  two listeners.** The reverse listener advertises `RSA+SHA1` among its
-  TLS 1.2 signature algorithms; the secure ingress, with an RSA
-  certificate of the same kind, does not. The likely cause is that
-  `Proxy.SecureIngress` passes an explicit
-  `versions: [:"tlsv1.3", :"tlsv1.2"]` while
-  `ReverseProxy.Listener.continue_handshake/4` passes only the
-  certificate and ALPN, inheriting OTP's defaults — which appear to
-  include legacy signature algorithms. The mechanism is inferred from the
-  configuration difference, not yet confirmed at the OTP level; the
-  observation itself is direct.
-- `HSTS` and `BREACH` are the run's own upstream talking, not the
-  listener: the in-process `OkUpstream` sends no HSTS header and its
-  responses are compressed. They say nothing about the proxy's TLS.
+- **`FS_TLS12_sig_algs` was a real finding — fixed on 2026-08-27**, see
+  [F34](CONFORMANCE_FINDINGS.md#f34) for the measurement and the fix. In
+  short: OTP's supported list, with TLS 1.3 enabled, keeps RFC 8446's SHA-1
+  *legacy* schemes and uses them for the TLS 1.2 handshake signature too, so
+  a client whose offer held nothing better got an `RSA+SHA1`
+  ServerKeyExchange. Both front doors now pin `signature_algs` (TLS 1.3
+  defaults minus the two SHA-1 schemes) and `signature_algs_cert` (OTP's
+  full list, so peer certificates are judged as before).
+  Two notes carried over from the 2026-08-24 triage, because they still
+  matter:
+  - The reverse door showed it and the ingress did not **because of the
+    certificates**, not the listeners: testssl's RSA walk only reaches its
+    last round when the served chain's own signatures stay covered by the
+    narrowing offer (RFC 5246 §7.4.2), which an EC-CA-issued RSA leaf does
+    and an RSA-CA-issued one does not.
+  - ⚠️ Pin the TLS **1.3** default list, never the TLS 1.2 one: the latter
+    has no TLS 1.3 scheme, so it makes either door refuse every
+    ECDSA/Ed25519 certificate over TLS 1.3 with `insufficient_security`.
+  What the fix does not reach: a TLS 1.2 client that omits
+  `signature_algorithms` altogether still gets SHA-1, by RFC 5246
+  §7.4.1.4.1's mandated default, below OTP's option layer. testssl always
+  sends the extension, so the suite is green either way.
+- `HSTS` and `BREACH` were the run's own upstream talking, not the
+  listener: the in-process `OkUpstream` sent no HSTS header and Bandit
+  compressed its responses by default. They said nothing about the
+  proxy's TLS, so on 2026-08-24 the fixture was changed to send
+  `Strict-Transport-Security` and to not compress (`http_options:
+  [compress: false]`), and both are green. Not a waiver: the cases still
+  grade the real response path, the origin just stopped tripping them.
 - **`cert_chain_of_trust` passes, and that is a positive result.** The
   scanner trusts only the run's root CA while the site serves a leaf
   signed by an intermediate, so a green here means the listener really
@@ -988,34 +1258,116 @@ Other effects worth knowing before running one:
 - No `certificate_errors` rows: those are written only for a
   presented-but-unmatched client certificate, and testssl presents none.
 
-## http11probe-reverse baseline (2026-08-23)
+## http11probe-reverse baseline (2026-08-24, after F1–F5/F9/F10/F11/F25/F26)
 
-**213 cases, 121 passed, 38 failed, 54 skipped, ~80 s.** Two consecutive
-runs differed on **zero** cases.
+**213 cases, 159 passed, 0 failed, 54 skipped, ~58 s.**
 
-The suite's own headline is `Score: 121/159` — that number counts the
-tool's `Warn` verdicts as passes, and so does this report. The published
-grid does **not**: its `passed` column is strict passes only, which for
-this run is **101** (121 − 20 warnings).
+**Every scored case passes.** `compliance`, `malformed-input`,
+`normalization`, `smuggling`, `cookies` and `web-sockets` are all clean.
 
-| category | total | passed | failed | warn | unscored |
-|---|---|---|---|---|---|
-| compliance | 69 | 46 | 12 | 8 | 11 |
-| smuggling | 87 | 48 | 19 | 5 | 20 |
-| malformed-input | 26 | 18 | 7 | 4 | 1 |
-| normalization | 5 | 4 | 0 | 2 | 1 |
-| web-sockets | 5 | 5 | 0 | 1 | 0 |
-| cookies | 12 | — | — | — | 12 |
-| capabilities | 9 | — | — | — | 9 |
+The three that were red here on 2026-08-23 were closed on 2026-08-24:
+`SMUG-CHUNK-BARE-SEMICOLON` and `SMUG-CHUNK-EXT-INVALID-TOKEN` by parsing
+the chunk-extension grammar in full — which **reversed** the F1 decision not
+to, see that finding for why — and `SMUG-CHUNK-LF-TRAILER` (`0\r\n\n`) by
+refusing a trailer section that cannot become valid instead of buffering it
+until the client gives up ([F25](CONFORMANCE_FINDINGS.md#f25)).
 
-Who answered: **108 forwarded** (the origin), **91 refused** (us), **4
-mixed**, **10 silent**. Ten cases hang to the probe's per-case timeout.
+⚠️ **A run of this suite immediately after another suite can show a block of
+`COMP-*` cases failing with `403 protocol_not_allowed`.** That is the
+previous run's tenant-settings restore not yet visible to the proxy, not a
+regression — re-run and it clears. It is worth knowing because the failures
+land on ~20 unrelated compliance cases and look alarming.
+
+The suite's own headline counts the tool's `Warn` verdicts as passes, and so
+does this report. The published grid does **not**: its `passed` column is
+strict passes only.
+
+| category | total | passed | failed | unscored |
+|---|---|---|---|---|
+| compliance | 69 | 58 | 0 | 11 |
+| smuggling | 87 | 64 | 3 | 20 |
+| malformed-input | 26 | 25 | 0 | 1 |
+| normalization | 5 | 4 | 0 | 1 |
+| web-sockets | 5 | 5 | 0 | 0 |
+| cookies | 12 | — | — | 12 |
+| capabilities | 9 | — | — | 9 |
+
+**Moved 121 → 137 → 145 → 152 → 156 on 2026-08-23**, in four steps, all with
+zero new failures.
+
+Step four (run `c1fbecef`, **4 fixed**) is
+[F5](CONFORMANCE_FINDINGS.md#f5) and [F11](CONFORMANCE_FINDINGS.md#f11):
+request-line syntax refused at the reverse door, and no interim `100 Continue`
+to an HTTP/1.0 client.
+
+```
+compliance/COMP-ASTERISK-WITH-GET       compliance/COMP-VERSION-LEADING-ZEROS
+compliance/RFC9112-2.3-INVALID-VERSION  compliance/COMP-NO-1XX-HTTP10
+```
+
+One case MOVED without changing verdict: `MAL-H2-PREFACE` (`PRI * HTTP/2.0`)
+answered `400` before and answers `505` now. The corpus accepts either, and
+505 is the truer one — the preface is a well-formed request line naming a
+version this listener does not speak.
+
+Step three (run `c12f30af`, **7 fixed**) is
+[F3](CONFORMANCE_FINDINGS.md#f3)/[F4](CONFORMANCE_FINDINGS.md#f4): field-name
+and field-value syntax, and a US-ASCII request target, refused at the reverse
+door. Every one of these was previously *forwarded with a 200*.
+
+```
+compliance/RFC9112-5-EMPTY-HEADER-NAME  compliance/RFC9112-5.1-OBS-FOLD
+malformed-input/MAL-CONTROL-CHARS-HEADER  malformed-input/MAL-NUL-IN-HEADER-VALUE
+malformed-input/MAL-NON-ASCII-URL       malformed-input/MAL-URL-OVERLONG-UTF8
+smuggling/SMUG-BARE-CR-HEADER-VALUE
+```
+
+Step two (run `da2b8c7f`, **8 fixed**) is [F9](CONFORMANCE_FINDINGS.md#f9):
+an absent or malformed `Host` now answers `400` instead of `421`, and an
+oversized request *line* answers `400` instead of `431`.
+
+```
+compliance/RFC9112-7.1-MISSING-HOST     compliance/COMP-HOST-EMPTY-VALUE
+compliance/COMP-HOST-WITH-USERINFO      compliance/COMP-HOST-WITH-PATH
+compliance/RFC9112-3-CR-ONLY-LINE-ENDING  malformed-input/MAL-H2-PREFACE
+malformed-input/MAL-LONG-METHOD         smuggling/SMUG-MULTIPLE-HOST-COMMA
+```
+
+Step one (run `81fd48a5`, **16 fixed**) is the chunked/`Content-Length`
+grammar — [F1](CONFORMANCE_FINDINGS.md#f1),
+[F10](CONFORMANCE_FINDINGS.md#f10) and candidate #6:
+
+```
+compliance/RFC9112-6.1-CL-PLUS-SIGN     smuggling/SMUG-CL-NEGATIVE-ZERO
+malformed-input/MAL-CHUNK-EXT-64K       smuggling/SMUG-CHUNK-BARE-CR-TERM
+smuggling/SMUG-CHUNK-EXT-{CR,CTRL,LF}   smuggling/SMUG-CHUNK-HEX-PREFIX
+smuggling/SMUG-CHUNK-LEADING-SP         smuggling/SMUG-CHUNK-LF-TERM
+smuggling/SMUG-CHUNK-MISSING-TRAILING-CRLF
+smuggling/SMUG-CHUNK-NEGATIVE           smuggling/SMUG-CHUNK-SIZE-PLUS
+smuggling/SMUG-CHUNK-SIZE-TRAILING-OWS  smuggling/SMUG-CHUNK-SPILL
+smuggling/SMUG-CHUNK-UNDERSCORE
+```
+
+The smuggling category is the one that matters and it went 48 → 64 passing,
+3 failing — all three deliberate at the time. **All three were closed on
+2026-08-24** (chunk-ext grammar + [F25](CONFORMANCE_FINDINGS.md#f25)), so the
+category is now 67/67.
+
+Who answered: **87 forwarded** (the origin), **114 refused** (us), **3
+mixed**, **9 silent**. Nine cases hang to the probe's per-case timeout. The
+split started at 108 forwarded / 91 refused, so **21 cases moved from "we
+passed it on" to "we refused it"** — that migration, not the pass count, is
+what these fixes were actually for.
 
 ### Where that puts us, honestly
 
-At 101 strict passes we are 34th of 46 in the published grid — level with
-H2O and Sisk, behind Nginx (118), Envoy (119) and HAProxy (121), ahead of
-Caddy (90), Traefik (87) and Pingora (67).
+At **136** strict passes (156 − 20 warnings; it was 101 at the start of the
+day) we are past Nginx (118), Envoy (119) and HAProxy (121), and well clear
+of Caddy (90), Traefik (87) and Pingora (67). Two caveats keep that honest: the exact
+rank is not restated because this run has `observations.grid = null` (the
+position has not been recomputed since the 34th-of-46 measurement at 101),
+and the structural caveat below has not gone away — most of the grid is
+servers answering directly, which is an easier problem than forwarding.
 
 That ranking needs one structural caveat before it means anything.
 **Most of the grid is servers answering directly**, and a server has only
@@ -1034,10 +1386,17 @@ rank comparison flatters them.
 
 ### What the baseline means
 
-The 38 failures fall into four groups, and the `forwarded`/`refused` tag
+**Groups B and most of C below are now fixed** — this section describes the
+38-failure baseline as it was measured, and is kept because the grouping is
+what the remaining 22 are still sorted by. Group B is gone entirely
+([F1](CONFORMANCE_FINDINGS.md#f1) + [F10](CONFORMANCE_FINDINGS.md#f10)), as
+are the chunk-shaped members of C.
+
+The 38 failures fell into four groups, and the `forwarded`/`refused` tag
 is what separates them.
 
-**A. We answered, with the wrong status** (7 cases, `refused`):
+**A. We answered, with the wrong status** — **all FIXED 2026-08-23**
+([F9](CONFORMANCE_FINDINGS.md#f9)) (7 cases, `refused`):
 
   * `RFC9112-7.1-MISSING-HOST`, `COMP-HOST-EMPTY-VALUE`,
     `COMP-HOST-WITH-USERINFO`, `RFC9112-3-CR-ONLY-LINE-ENDING`,
@@ -1048,15 +1407,19 @@ is what separates them.
     header-fields problem.
   * `MAL-CHUNK-EXT-64K` — **502**.
 
-**B. We forwarded a bad chunk line and blamed the upstream** (7 cases,
-`refused` with **502**): `SMUG-CHUNK-{UNDERSCORE, HEX-PREFIX,
+**B. We forwarded a bad chunk line and blamed the upstream** — **all 7 FIXED
+2026-08-23** (7 cases, `refused` with **502**): `SMUG-CHUNK-{UNDERSCORE, HEX-PREFIX,
 MISSING-TRAILING-CRLF, SPILL, NEGATIVE, BARE-CR-TERM, LF-TERM}`. The
 origin could not frame what we sent and closed; we told the client the
 upstream was unreachable. This is [F1](CONFORMANCE_FINDINGS.md#f1) seen
 from the other side.
 
-**C. We forwarded what the RFC says to reject** (14 cases, `forwarded`,
-origin answered 200): `RFC9112-5.1-OBS-FOLD`,
+**C. We forwarded what the RFC says to reject** — **all but four FIXED
+2026-08-23** ([F1](CONFORMANCE_FINDINGS.md#f1),
+[F3](CONFORMANCE_FINDINGS.md#f3), [F4](CONFORMANCE_FINDINGS.md#f4),
+[F9](CONFORMANCE_FINDINGS.md#f9); what is left is the version/target group
+[F5](CONFORMANCE_FINDINGS.md#f5) and the two deliberate chunk-ext cases)
+(14 cases, `forwarded`, origin answered 200): `RFC9112-5.1-OBS-FOLD`,
 `RFC9112-5-EMPTY-HEADER-NAME` (`: value`), `COMP-VERSION-LEADING-ZEROS`
 (`HTTP/01.1`), `COMP-HOST-WITH-PATH`, `COMP-ASTERISK-WITH-GET`,
 `SMUG-BARE-CR-HEADER-VALUE`, `SMUG-MULTIPLE-HOST-COMMA`,
@@ -1083,13 +1446,16 @@ contradicts the garden are in that file's summary.
 
   * 213 sequential connections, one at a time, in ~80 s. The pool,
     `StreamBudget` and listener admission are untouched.
-  * **Three `logs/error.log` lines per run**, all `[ExchangeBuffer]
-    QUARANTINED poison row`: a NUL and an overlong-UTF-8 sequence
-    (`%C0%AF`) in forwarded headers that Postgres text cannot hold. Those
-    three exchanges are **not recorded** — a smuggling-shaped request is
-    exactly the one you would want in the log. That is
-    [F8](CONFORMANCE_FINDINGS.md#f8)'s sibling: F8 was the retry loop,
-    this is the loss.
+  * ~~**Three `logs/error.log` lines per run**, all `[ExchangeBuffer]
+    QUARANTINED poison row`~~ — **fixed 2026-08-23 as a side effect of
+    [F3](CONFORMANCE_FINDINGS.md#f3)**: a NUL and an overlong-UTF-8 sequence
+    in forwarded headers that Postgres text cannot hold meant those three
+    exchanges were **not recorded at all** — a smuggling-shaped request is
+    exactly the one you would want in the log. Refusing the requests at the
+    door means they never reach the recorder. Measured either side of the
+    fix: **3 poison rows before, 0 after**. That was
+    [F8](CONFORMANCE_FINDINGS.md#f8)'s sibling: F8 was the retry loop, this
+    was the loss.
   * ~140 exchanges recorded in the System Test tenant, zero rule
     executions.
   * Ten cases hold a connection open for the full 5-second per-case
@@ -1114,19 +1480,67 @@ The same applies if the origin dies mid-run — every later case becomes a
 `502` the proxy produced, which reads like a wall of findings and is not
 one.
 
-## http11probe-forward baseline (2026-08-23)
+## http11probe-forward baseline (2026-08-24, after F1–F5/F7/F9–F12/F25/F26)
 
-**213 cases, 116 passed, 43 failed, 54 skipped, ~90 s.** 95 strict passes
-(116 − 21 warnings). **19 cases behave differently at the two front
-doors**, which is the reason the suite exists.
+**213 cases, 158 passed, 0 failed, 55 skipped, ~58 s.** `COMP-METHOD-CONNECT`
+is the 55th skip rather than a failure: it is WAIVED
+([N4](CONFORMANCE_FINDINGS.md#n4), register
+`ReactiveProxy.Conformance.Waivers`), because CONNECT is the forward port's
+whole purpose and the case cannot go green without breaking it. The reverse
+door does not tunnel, answers 405 and genuinely passes, so the waiver is
+forward-only.
 
-Who answered: **119 forwarded**, **80 refused**, **4 mixed**, **10
-silent** — the same shape as a reverse run, which is what makes the two
-comparable.
+**Both HTTP/1.1 doors are now 0 failed.** The `differs-from-reverse` set is
+three cases — `COMP-METHOD-CONNECT`, `RFC9112-2.3-HTTP09-REQUEST` and
+`MAL-H2-PREFACE`. A waiver means "not a failure", NOT "not a difference": the
+doors really do differ on CONNECT, and the annotation still says so.
 
-The forward door is **more lenient about header grammar** and **stricter
-about the request line**, and the 19 differences split along exactly that
-seam:
+The measurement below is the 2026-08-23 run, kept for the trajectory it records.
+
+**213 cases, 155 passed, 4 failed, 54 skipped, ~75 s** (run `13fa89a5`). 134
+strict passes. It was 116/43/54 at the start of the day — **39 cases fixed,
+zero new failures**, in three steps.
+
+Who answered: **85 forwarded**, **116 refused**, **3 mixed**, **9 silent**
+(it started at 119 forwarded / 80 refused).
+
+**Superseded 2026-08-24: 158 passed, 1 failed.** The three chunk cases below
+were closed at both doors (chunk-ext grammar + [F25](CONFORMANCE_FINDINGS.md#f25)),
+leaving `COMP-METHOD-CONNECT` as the only red — so the sole remaining
+difference between the two doors is the one that is supposed to exist. The
+rest of this section is kept as the record of how the doors were brought into
+agreement.
+
+**The two front doors now agree.** Three of the four remaining failures are
+the same deliberate three the reverse door has (`SMUG-CHUNK-BARE-SEMICOLON`,
+`SMUG-CHUNK-EXT-INVALID-TOKEN`, `SMUG-CHUNK-LF-TRAILER`). The fourth is
+`COMP-METHOD-CONNECT` — [N4](CONFORMANCE_FINDINGS.md#n4), a forward proxy
+answering `200 Connection established` to CONNECT is doing its job, and the
+reverse listener's `405` for the same bytes is equally correct. That is the
+one difference between the doors that is supposed to exist.
+
+Getting there took three steps, all measured on this suite:
+
+  * **130/29** — [F7](CONFORMANCE_FINDINGS.md#f7) field-line syntax and
+    [F12](CONFORMANCE_FINDINGS.md#f12) head limits (+15).
+  * **152/7** — [F5](CONFORMANCE_FINDINGS.md#f5) request-line version and
+    target syntax (+9).
+  * **155/4** — [F9](CONFORMANCE_FINDINGS.md#f9) Host-field syntax (+3).
+  * **158/1** (2026-08-24) — the chunk-extension grammar and
+    [F25](CONFORMANCE_FINDINGS.md#f25) trailer-section refusal (+3), leaving
+    only [N4](CONFORMANCE_FINDINGS.md#n4).
+
+Earlier in the day this suite was where the [F3](CONFORMANCE_FINDINGS.md#f3)
+scope decision showed its cost: 26 of 29 failures carried
+`differs-from-reverse`, and the set GREW every time the reverse door got
+stricter (`MAL-LONG-METHOD` and `MAL-MANY-HEADERS` were reported as NEW
+failures without anyone touching this door). That widening is what made the
+decision worth revisiting; F7 records how far it was narrowed and what
+deliberately stayed lenient.
+
+The section below is the ORIGINAL 116/43 measurement, kept because the
+"lenient about header grammar, strict about the request line" split it
+describes is what the fixes above closed:
 
 **Forwarded here, refused at the reverse listener** (9 cases, all red):
 `RFC9112-5-HEADER-NO-COLON`, `RFC9112-5-INVALID-HEADER-NAME`,
@@ -1235,13 +1649,37 @@ findings live that the matrix *cannot* show, because the same quirk
 normalisation that makes the comparison fair also absorbs the difference.
 The `Connection` header below is the worked example.
 
-## http-garden-reverse baseline (2026-08-22)
+## http-garden-reverse baseline (2026-08-23, after F1–F5)
 
-53 cases, **42 passed / 11 failed / 0 skipped**. Stable: two consecutive
-runs produced not just the same counts but the **identical failing set** —
-and a fourth full run the same evening, after the runner was refactored to
-carry both listeners (`http-garden-forward`), reproduced it again under the
-new suite id.
+> ⚠️ **Read the canary column before reading the scores.** If a run reports
+> `CANARY FAILED: reactive_proxy` on every case, it measured **nothing** —
+> all 53 are scored red no matter what each case did, and the per-case
+> `refused`/`forwarded` verdicts in the log still look plausible, so it reads
+> like a mass regression when it is not. The known cause is the tenant
+> allowing `h2c`/`h2` outbound: the reverse door then dials the HTTP/1.1-only
+> garden echo with h2c prior knowledge and the echo receives HTTP/2 frames
+> ([F14](CONFORMANCE_FINDINGS.md#f14)). The suite does **not** pin this
+> itself — `Fixtures.with_protocols/5` only widens — so pin the tenant's
+> outbound list to `[http1]` before the run.
+
+53 cases, **51 passed / 0 failed / 2 waived** (the two were counted as
+failures until they were waived on 2026-08-27 — same behaviour, same case
+count, see [N1](CONFORMANCE_FINDINGS.md#n1) and
+[N6](CONFORMANCE_FINDINGS.md#n6)) (run `8d35c0b7`). It was
+42/11 on 2026-08-22, stable across three full runs with an identical failing
+set. Three steps since, all with zero new failures beyond the one below:
+[F1](CONFORMANCE_FINDINGS.md#f1)'s chunk-size grammar fixed **all five**
+chunk-size cases and turned one new case red on purpose
+([N6](CONFORMANCE_FINDINGS.md#n6)),
+[F3](CONFORMANCE_FINDINGS.md#f3)/[F4](CONFORMANCE_FINDINGS.md#f4) fixed
+`trophy/10-cr-in-value` and `ours/obs-fold`, and
+[F2](CONFORMANCE_FINDINGS.md#f2)/[F5](CONFORMANCE_FINDINGS.md#f5) fixed
+`trophy/09-comma-chunked`, `trophy/25-te-te` and `ours/version-1-32`.
+
+**Both cases that remain are red on purpose** — `trophy/16-bare-lf-head`
+([N1](CONFORMANCE_FINDINGS.md#n1)) and `ours/trailing-space-chunk-size`
+([N6](CONFORMANCE_FINDINGS.md#n6)), each one where we are alone in the
+strictest SAFE option. Nothing addressable is red.
 Garden pinned at `b417e806`; references haproxy, nginx_proxy and pound, all
 built from source on aarch64.
 
@@ -1250,29 +1688,38 @@ window (it reads until a timeout rather than to a content length), paid once
 per proxy per case plus once per canary, so it scales with cases × proxies
 rather than with bytes.
 
-Failures by group: `trophy` 6/24, `ours` 5/14, **`probe` 0/15** — we
+Failures by group: `trophy` 1/24, `ours` 1/14, **`probe` 0/15** — we
 disagree with nobody about an ordinary request, which is the result that
 makes the rest worth reading.
 
+Every struck-through row below is **fixed** — kept in the table because what
+we USED to do is the clearest statement of what the grammar now refuses. Only
+the two live rows (`trophy/16-bare-lf-head`, `ours/trailing-space-chunk-size`)
+are still red, and both deliberately.
+
 | case | tag | what we do |
 |---|---|---|
-| `trophy/03-cr-in-chunk-ext` | `alone-lenient` | forward `2\r\r;a` as a chunk-size line, including the smuggled `GET /bad_path/pwned` behind it; all three references 400 |
-| `trophy/25-te-te` | `alone-lenient` | forward two `Transfer-Encoding: chunked` headers unchanged; all three 400 |
-| `trophy/09-comma-chunked` | `alone-lenient` | forward `Transfer-Encoding: ,chunked` and frame the body as chunked; haproxy 400s, nginx 501s (pound also forwards, but emits something different) |
-| `trophy/10-cr-in-value` | `invalid` | forward bare CR inside a header value; haproxy and nginx 400, pound 500s |
-| `ours/plus-chunk-size` | `unparseable` | accept and forward `+5` as a chunk size |
-| `ours/minus-chunk-size` | `unparseable` | accept and forward `-0` |
-| `ours/tab-chunk-size` | `unparseable` | accept and forward `\t5` |
-| `trophy/24-ws-chunk-size` | `unparseable` | accept and forward `           0` |
-| `ours/obs-fold` | `unparseable` | forward an obs-fold continuation verbatim; haproxy joins it to one value, pound drops it, nginx 400s |
+| ~~`trophy/03-cr-in-chunk-ext`~~ **fixed** | `alone-lenient` | forwarded `2\r\r;a` as a chunk-size line, including the smuggled `GET /bad_path/pwned` behind it; all three references 400 |
+| ~~`trophy/25-te-te`~~ **fixed** | `alone-lenient` | forwarded two `Transfer-Encoding: chunked` headers unchanged; all three 400 |
+| ~~`trophy/09-comma-chunked`~~ **fixed** | `alone-lenient` | forwarded `Transfer-Encoding: ,chunked` and framed the body as chunked; haproxy 400s, nginx 501s (pound also forwards, but emits something different) |
+| ~~`trophy/10-cr-in-value`~~ **fixed** | `invalid` | forwarded bare CR inside a header value; haproxy and nginx 400, pound 500s |
+| ~~`ours/plus-chunk-size`~~ **fixed** | `unparseable` | accepted and forwarded `+5` as a chunk size |
+| ~~`ours/minus-chunk-size`~~ **fixed** | `unparseable` | accepted and forwarded `-0` |
+| ~~`ours/tab-chunk-size`~~ **fixed** | `unparseable` | accepted and forwarded `\t5` |
+| ~~`trophy/24-ws-chunk-size`~~ **fixed** | `unparseable` | accepted and forwarded `           0` |
+| ~~`ours/obs-fold`~~ **fixed** | `unparseable` | forwarded an obs-fold continuation verbatim; haproxy joins it to one value, pound drops it, nginx 400s |
 | `trophy/16-bare-lf-head` | `alone-strict` | 400 a bare-LF request head that all three references accept and normalise |
-| `ours/version-1-32` | `alone` | forward `HTTP/1.32` verbatim; nginx normalises it to `HTTP/1.1`, haproxy and pound 400 |
+| ~~`ours/version-1-32`~~ **fixed** | `alone` | forwarded `HTTP/1.32` verbatim; nginx normalises it to `HTTP/1.1`, haproxy and pound 400 |
+| `ours/trailing-space-chunk-size` | `alone-strict` | **NEW, and deliberate:** we 400 `5 ` where haproxy normalises it away, nginx re-frames to Content-Length and pound forwards it verbatim — three safe behaviours and one unsafe, and ours is the strictest safe one. See [N6](CONFORMANCE_FINDINGS.md#n6) |
 
 ### What the baseline means
 
-> Each of these is written up with its code location, a suggested fix and
-> the cases that verify it in
-> **[CONFORMANCE_FINDINGS.md](CONFORMANCE_FINDINGS.md)**. None is fixed.
+> Each of these is written up with its code location, the fix and the cases
+> that verify it in
+> **[CONFORMANCE_FINDINGS.md](CONFORMANCE_FINDINGS.md)**. Everything below
+> describes the ORIGINAL 42/11 baseline — all nine addressable cases in it
+> are now fixed; it is kept because the root-cause grouping is the useful
+> part.
 
 
 Four of the eleven are one root cause. `H1ChunkedDecoder.parse_chunk_size/1`
@@ -1283,9 +1730,9 @@ then forwarded **verbatim**. RFC 9112 §7.1 is `1*HEXDIG`. A hop that reads
 it strictly and a hop that reads it our way disagree about where the body
 ends, which is the definition of a desync.
 
-`trophy/09` and `trophy/25` are the same shape one layer up:
-`chunked_final_te?/1` takes the last comma-separated token, so `,chunked`
-reads as chunked, and the header goes upstream unchanged for the next hop to
+`trophy/09` and `trophy/25` were the same shape one layer up:
+`chunked_final_te?/1` took the last comma-separated token, so `,chunked`
+read as chunked, and the header went upstream unchanged for the next hop to
 disagree about.
 
 `trophy/16` (`alone-strict`) is the opposite direction and is arguably
@@ -1354,18 +1801,45 @@ Everything above applies. Two additions:
   `host.docker.internal:18888`, the proxy saw the connection from
   `HTTP_GARDEN_SOURCE_IP`.
 
-## http-garden-forward baseline (2026-08-22)
+## http-garden-forward baseline (2026-08-23, after F1–F5/F7/F9–F12)
 
-53 cases, **38 passed / 15 failed / 0 skipped**, ~8 min, zero
-canary failures. Stable: two consecutive full runs produced the identical
-failing set, and the second carried exactly the four `[differs-from-reverse]`
-tags below. Same garden pin and references as the reverse baseline.
-Run from this tree against the dev server on `:8888`, attributed to the
-System Test tenant via `127.0.0.3`.
+53 cases, **51 passed / 0 failed / 2 waived** (failures until the
+2026-08-27 waivers; the same two cases as the reverse door, waived with the
+same reasons), ~8 min, zero canary failures
+(run `55bc08a3`, confirmed identical by a second run). It was 38/15 on
+2026-08-22 and 44/9 mid-day. Same garden pin and references as the reverse
+baseline. Run from this tree against the dev server on `:8888`, attributed to
+the System Test tenant via `127.0.0.3`.
 
-**The 11 reverse reds are all red here too** — F1–F5 and N1 live in the
-forwarder or in `Http1Head`, which both doors share. **Four cases are red
-only on this door**, and they are the reason the suite exists:
+**This is now byte-for-byte the reverse baseline**: the same 51 pass, and the
+same two are red — `trophy/16-bare-lf-head` ([N1](CONFORMANCE_FINDINGS.md#n1))
+and `ours/trailing-space-chunk-size` ([N6](CONFORMANCE_FINDINGS.md#n6)), both
+deliberate. The `differs-from-reverse` set is empty.
+
+The narrative below is the mid-day 44/9 measurement, kept because it is the
+clearest statement of what the two doors used to disagree about:
+
+**This run is where the scope decision becomes measurable.** Seven cases went
+green: the five chunk-size cases ([F1](CONFORMANCE_FINDINGS.md#f1), in the
+shared `H1ChunkedDecoder`) and `trophy/09-comma-chunked` +
+`trophy/25-te-te` ([F2](CONFORMANCE_FINDINGS.md#f2)). F2 is a FRAMING rule,
+so it is enforced at both doors on purpose — a body-boundary disagreement is
+dangerous whichever port it arrived on. One case went red,
+`ours/trailing-space-chunk-size`, which is [N6](CONFORMANCE_FINDINGS.md#n6)
+arriving here exactly as it did on the reverse door.
+
+The nine that remain are **two deliberate** (`trophy/16-bare-lf-head` = N1,
+`ours/trailing-space-chunk-size` = N6) and **seven tagged
+`differs-from-reverse`** — six [F7](CONFORMANCE_FINDINGS.md#f7) field-syntax
+cases plus `ours/version-1-32` ([F5](CONFORMANCE_FINDINGS.md#f5)). Every one
+of those seven is a reverse-door fix that this door did not take, which is
+the F3 scope call working as intended and not a regression. Note that the
+`differs-from-reverse` set GREW from four to seven as the reverse door got
+stricter: `ours/obs-fold`, `trophy/10-cr-in-value` and `ours/version-1-32`
+joined it without anyone touching this door.
+
+The table below is the ORIGINAL 2026-08-22 measurement, when only four cases
+were red on this door alone:
 
 | case | tag | what the forward door does | reverse door |
 |---|---|---|---|

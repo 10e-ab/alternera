@@ -188,4 +188,218 @@ defmodule ReactiveProxy.Proxy.Http2HandlerPeekHandshakeTest do
       end
     end
   end
+
+  describe "a framing error in the peek is coded as one, not HTTP_1_1_REQUIRED (candidate #21)" do
+    # The peek's router runs in front of the codec for everything up to the
+    # first HEADERS, and `refuse_connection/3` coded EVERY reason but invalid
+    # SETTINGS as HTTP_1_1_REQUIRED (0x0D) — telling the peer to retry over
+    # HTTP/1.1 for a framing mistake HTTP/1.1 cannot fix, and leaving the two
+    # doors answering the same bytes differently (the reverse listener has no
+    # peek: its codec answers PROTOCOL_ERROR). Without this map the F20/F21
+    # router fixes turn forward-door timeouts into wrong-code GOAWAYs and the
+    # h2spec cases stay red.
+    test "PRIORITY interleaved in a header block → GOAWAY(PROTOCOL_ERROR)" do
+      {client, server} = loopback_pair()
+      Process.flag(:trap_exit, true)
+
+      # HEADERS without END_HEADERS, then a PRIORITY frame: RFC 9113 §6.10
+      # says the sequence must be aborted with a connection PROTOCOL_ERROR.
+      interleaved =
+        encode_frame(0x1, 0x0, 1, "partial-block") <>
+          encode_frame(0x2, 0x0, 1, <<0::1, 3::31, 15::8>>)
+
+      _pid = start_dispatcher(server, interleaved)
+
+      frames = recv_frames(client, 2_000)
+
+      assert Enum.any?(frames, &match?({:goaway, _, 0x1, _}, &1)),
+             "expected GOAWAY(PROTOCOL_ERROR=0x1), got #{inspect(frames)}"
+
+      refute Enum.any?(frames, &match?({:goaway, _, 0x0D, _}, &1)),
+             "HTTP_1_1_REQUIRED is a lie for a framing error; got #{inspect(frames)}"
+
+      assert_receive {:dispatcher_done, {:error, {:frame_parse, :continuation_interleaved}}},
+                     5_000
+
+      :gen_tcp.close(client)
+    end
+
+    test "PRIORITY on stream 0 → GOAWAY(PROTOCOL_ERROR)" do
+      {client, server} = loopback_pair()
+      Process.flag(:trap_exit, true)
+
+      _pid = start_dispatcher(server, encode_frame(0x2, 0x0, 0, <<0::1, 1::31, 15::8>>))
+
+      frames = recv_frames(client, 2_000)
+
+      assert Enum.any?(frames, &match?({:goaway, _, 0x1, _}, &1)),
+             "expected GOAWAY(PROTOCOL_ERROR=0x1), got #{inspect(frames)}"
+
+      assert_receive {:dispatcher_done, {:error, {:frame_parse, :protocol_error}}}, 5_000
+
+      :gen_tcp.close(client)
+    end
+
+    test "a frame larger than SETTINGS_MAX_FRAME_SIZE → GOAWAY(FRAME_SIZE_ERROR)" do
+      {client, server} = loopback_pair()
+      Process.flag(:trap_exit, true)
+
+      # A 9-byte header claiming a payload above the 2^14 default. The router
+      # refuses on the header alone, so the payload need not follow.
+      oversized = <<16_385::24, 0x6::8, 0x0::8, 0::1, 0::31>>
+      _pid = start_dispatcher(server, oversized)
+
+      frames = recv_frames(client, 2_000)
+
+      assert Enum.any?(frames, &match?({:goaway, _, 0x6, _}, &1)),
+             "expected GOAWAY(FRAME_SIZE_ERROR=0x6), got #{inspect(frames)}"
+
+      assert_receive {:dispatcher_done, {:error, {:frame_parse, :frame_size_error}}}, 5_000
+
+      :gen_tcp.close(client)
+    end
+  end
+
+  describe "an empty :authority in the peek" do
+    test "is refused as a missing authority, not dialed as host \"\"" do
+      # HPACK static index 1 is `:authority` with an EMPTY value, and
+      # `H2HpackCodecPair` normalizes the decoded `nil` to `""` — so the
+      # peek's `if authority` presence check saw a truthy empty string and
+      # dispatched a dial to host "", turning a malformed request into an
+      # upstream error blamed on the backend.
+      {client, server} = loopback_pair()
+      Process.flag(:trap_exit, true)
+
+      headers = encode_frame(0x1, 0x5, 1, <<0x81>>)
+      _pid = start_dispatcher(server, headers)
+
+      assert_receive {:dispatcher_done, {:error, :missing_authority}}, 5_000
+      :gen_tcp.close(client)
+    end
+  end
+
+  describe "the peek answers the connection-level errors it used to ignore (F15)" do
+    # Passing these through was not harmless deferral. The codec that would
+    # catch them only starts once a HEADERS has named an `:authority`, and none
+    # of these cases ever sends one — so the frame was ignored, no HEADERS came,
+    # and the peer waited out its timeout. Four h2spec cases on the forward door
+    # (`6.9/1`, `6.9.1/2`, `8.2/1`) plus the four idle-stream cases the reverse
+    # door already answered from the codec.
+    defp peek_refusal_frames(remaining_data) do
+      {client, server} = loopback_pair()
+      Process.flag(:trap_exit, true)
+      _pid = start_dispatcher(server, remaining_data)
+      frames = recv_frames(client, 2_000)
+      {client, frames}
+    end
+
+    defp assert_goaway(frames, code, label) do
+      assert Enum.any?(frames, &match?({:goaway, _, ^code, _}, &1)),
+             "#{label}: expected GOAWAY(#{code}), got #{inspect(frames)}"
+    end
+
+    test "a client-sent PUSH_PROMISE → GOAWAY(PROTOCOL_ERROR) (h2spec 8.2/1)" do
+      # PUSH_PROMISE on stream 1: promised stream id 2, END_HEADERS, empty block.
+      pp = encode_frame(0x5, 0x4, 1, <<0::1, 2::31>>)
+      {client, frames} = peek_refusal_frames(pp)
+
+      assert_goaway(frames, 0x1, "client PUSH_PROMISE")
+      assert_receive {:dispatcher_done, {:error, :client_push_promise}}, 5_000
+      :gen_tcp.close(client)
+    end
+
+    test "a connection WINDOW_UPDATE with increment 0 → GOAWAY(PROTOCOL_ERROR) (h2spec 6.9/1)" do
+      wu = encode_frame(0x8, 0x0, 0, <<0::1, 0::31>>)
+      {client, frames} = peek_refusal_frames(wu)
+
+      assert_goaway(frames, 0x1, "WINDOW_UPDATE increment 0")
+      assert_receive {:dispatcher_done, {:error, :window_update_zero_increment}}, 5_000
+      :gen_tcp.close(client)
+    end
+
+    test "connection WINDOW_UPDATEs summing past 2^31-1 → GOAWAY(FLOW_CONTROL_ERROR) (h2spec 6.9.1/2)" do
+      # Neither frame overflows on its own — the peek has to keep a running
+      # total across them, which is why the window is threaded through the read
+      # loop rather than checked per frame.
+      half = 2_147_483_647 - 65_535
+
+      wus =
+        encode_frame(0x8, 0x0, 0, <<0::1, half::31>>) <>
+          encode_frame(0x8, 0x0, 0, <<0::1, 1::31>>)
+
+      {client, frames} = peek_refusal_frames(wus)
+
+      assert_goaway(frames, 0x3, "WINDOW_UPDATE overflow")
+      assert_receive {:dispatcher_done, {:error, :connection_window_overflow}}, 5_000
+      :gen_tcp.close(client)
+    end
+
+    test "a single connection WINDOW_UPDATE below the cap is still passed through" do
+      # The counter is a CHECK, not a refusal machine: a legal credit must not
+      # be answered at all, and the peek must go on waiting for HEADERS.
+      wu = encode_frame(0x8, 0x0, 0, <<0::1, 1_000::31>>)
+      {client, frames} = peek_refusal_frames(wu)
+
+      refute Enum.any?(frames, &match?({:goaway, _, _, _}, &1)),
+             "a legal WINDOW_UPDATE must not be refused; got #{inspect(frames)}"
+
+      :gen_tcp.close(client)
+      assert_receive {:dispatcher_done, {:error, {:recv_for_headers, :closed}}}, 5_000
+    end
+
+    for {label, frame_bytes, kind} <- [
+          {"DATA", {0x0, 0x0, 1, "hello"}, :data},
+          {"RST_STREAM", {0x3, 0x0, 1, <<8::32>>}, :rst_stream},
+          {"a stream WINDOW_UPDATE", {0x8, 0x0, 1, <<0::1, 100::31>>}, :window_update}
+        ] do
+      test "#{label} before any HEADERS is an idle-stream connection error (h2spec 5.1/x)" do
+        {type, flags, sid, payload} = unquote(Macro.escape(frame_bytes))
+        {client, frames} = peek_refusal_frames(encode_frame(type, flags, sid, payload))
+
+        assert_goaway(frames, 0x1, "#{unquote(label)} on an idle stream")
+
+        assert_receive {:dispatcher_done, {:error, {:idle_stream, unquote(kind)}}}, 5_000
+
+        :gen_tcp.close(client)
+      end
+    end
+
+    # A PRIORITY frame the router rejects is a STREAM error, so it is emitted
+    # as a frame rather than an `{:error, _}` — which is what the codec needs
+    # to RST one stream instead of tearing down the shared holder connection.
+    # Before any HEADERS there is no stream to reset (§6.4 forbids RST_STREAM
+    # on an idle stream), and the peek used to drop these on its catch-all and
+    # go on waiting for a HEADERS that h2spec never sends, because h2spec was
+    # waiting for our GOAWAY. The codec escalates the idle case; so must this.
+    for {label, sid, payload, reason, code} <- [
+          {"self-dependency", 1, <<0::1, 1::31, 15::8>>, :self_dependency, 0x1},
+          {"a length other than 5 octets", 1, <<0::1, 1::31>>, :frame_size, 0x6}
+        ] do
+      test "a PRIORITY frame with #{label} before any HEADERS → GOAWAY (h2spec 5.3.1/2, 6.3/1)" do
+        priority = encode_frame(0x2, 0x0, unquote(sid), unquote(payload))
+        {client, frames} = peek_refusal_frames(priority)
+
+        assert_goaway(frames, unquote(code), "PRIORITY with #{unquote(label)} on an idle stream")
+
+        assert_receive {:dispatcher_done, {:error, {:idle_priority_error, unquote(reason)}}},
+                       5_000
+
+        :gen_tcp.close(client)
+      end
+    end
+
+    test "a well-formed PRIORITY before any HEADERS is still passed through" do
+      # §5.3.2 deprecates the priority signal, so a legal PRIORITY carries
+      # nothing we act on — and refusing it would break every client that
+      # still sends one ahead of its first request.
+      priority = encode_frame(0x2, 0x0, 1, <<0::1, 3::31, 15::8>>)
+      {client, frames} = peek_refusal_frames(priority)
+
+      refute Enum.any?(frames, &match?({:goaway, _, _, _}, &1)),
+             "a legal PRIORITY must not be refused; got #{inspect(frames)}"
+
+      :gen_tcp.close(client)
+      assert_receive {:dispatcher_done, {:error, {:recv_for_headers, :closed}}}, 5_000
+    end
+  end
 end

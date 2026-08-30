@@ -55,6 +55,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     H1ChunkedDecoder,
     H1Connection,
     H1ConnectionPool,
+    H1Grammar,
     H2cUpgrade,
     Http1Head,
     InspectionBuffer,
@@ -70,7 +71,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Testing.{AutoMockDispatch, TestExecutor, TestMatcher}
 
   @recv_timeout_default 30_000
-  @max_request_head_size 64 * 1024
+  # One source for the cap — `Http1Head` exists so the peek and the serving
+  # path cannot enforce different numbers, and a second literal here is exactly
+  # the drift it was created to prevent. Resolved at compile time so it can be
+  # used in guards.
+  @max_request_head_size Http1Head.max_head_bytes()
 
   # Proxy-control request headers that MUST NOT be forwarded to the upstream
   # origin. The proxy is the sole consumer: `proxy-authorization` carries the
@@ -341,14 +346,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:error, reason} ->
         Logger.warning("[H1PoolForwarder] request head read failed: #{inspect(reason)}")
 
-        # Malformed request line / oversize head / parse failure. Send
-        # a 400 so well-behaved clients can distinguish a parse error
-        # from a half-open TCP socket. `send_error_safe` is best-effort
-        # — if the socket is already gone we still close cleanly.
-        send_error_safe(state, 400)
+        # Malformed request line / oversize head / parse failure. Send a
+        # status so well-behaved clients can distinguish a parse error from a
+        # half-open TCP socket. `send_error_safe` is best-effort — if the
+        # socket is already gone we still close cleanly.
+        send_error_safe(state, head_failure_status(reason))
         {:error, reason}
     end
   end
+
+  # `431 Request Header Fields Too Large` when the header FIELDS are what blew
+  # a cap, `400` for everything else. The distinction is not cosmetic: 431
+  # tells a client its headers are the problem and that shrinking them helps,
+  # which is actionable, where 400 says the request was malformed — a claim
+  # that is simply false about a well-formed request carrying a big cookie.
+  # (`:request_head_too_large` can also be an oversized request LINE, which
+  # the reverse door separates; here the head is not decomposed far enough to
+  # tell, and fields are overwhelmingly the likelier cause.)
+  defp head_failure_status(reason)
+       when reason in [:too_many_headers, :header_too_large, :request_head_too_large],
+       do: 431
+
+  defp head_failure_status(:unsupported_http_version), do: 505
+  defp head_failure_status(_), do: 400
 
   defp handle_parsed_request(state, parsed) do
     cond do
@@ -488,6 +508,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         incr_counter(state, @ctr_requests, 1)
         if decision == :keep_alive, do: loop(state), else: :ok
 
+      {:refused, state} ->
+        # Assertion-body prebuffer refusal: the error response is already
+        # sent and recorded; close the connection.
+        incr_counter(state, @ctr_requests, 1)
+        :ok
+
       {:spy, spy_info, state, parsed} ->
         # `parsed` has no `:spy_info` key from `parse_request_head/1`,
         # so map-update syntax would raise KeyError — use Map.put.
@@ -601,14 +627,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         state = %{state | recv_buffer: prefix_raw <> state.recv_buffer}
         dispatch_url_header_mock(state, Map.put(parsed, :skip_body_inspection, true))
 
-      {:error, reason} ->
+      {:error, reason, state, partial_body} ->
         # Couldn't read the full request body off inbound (client closed /
         # timed out mid-body), or a chunked body exceeded the inspection cap.
         # No upstream was contacted; record the failed exchange and close.
         # `:body_too_large` → 413; everything else → 400.
         status = if reason == :body_too_large, do: 413, else: 400
         _ = InspectionBuffer.release(buf)
-        acc = drain_recording_for_failed_body(state, parsed)
+        acc = recording_for_failed_body(state, parsed, partial_body)
         emit_failure_recording(state, parsed, acc, status)
         send_error_safe(state, status)
         incr_counter(state, @ctr_requests, 1)
@@ -630,8 +656,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {_tag, buf} = InspectionBuffer.feed(buf, raw)
         {:ok, state, raw, buf}
 
-      {:error, _} = err ->
-        err
+      {:error, reason, state, partial_raw} ->
+        # Content-length bodies carry no framing, so the partial raw bytes ARE
+        # the partial entity body.
+        {:error, reason, state, partial_raw}
     end
   end
 
@@ -653,8 +681,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:over_cap, state, prefix_raw} ->
         {:over_cap, state, prefix_raw}
 
-      {:error, _} = err ->
-        err
+      {:error, reason, state, partial_raw} ->
+        # `unwrap_chunked_body/1` decodes a truncated stream too (`{:more, ...}`),
+        # so a body cut off mid-upload still records what did arrive.
+        {:error, reason, state, unwrap_chunked_body(partial_raw)}
     end
   end
 
@@ -672,8 +702,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp read_n_raw(state, remaining, acc) do
     case do_recv_inbound(state, min(remaining, 64 * 1024), state.read_timeout_ms) do
-      {:ok, bytes} -> read_n_raw(state, remaining - byte_size(bytes), [acc | bytes])
-      {:error, reason} -> {:error, reason}
+      {:ok, bytes} ->
+        read_n_raw(state, remaining - byte_size(bytes), [acc | bytes])
+
+      {:error, reason} ->
+        # Hand the bytes already off the socket back with the error. They are
+        # gone from the connection either way, so a caller that re-read the
+        # body for recording would both wait again and stitch a gap into the
+        # captured bytes.
+        {:error, reason, state, IO.iodata_to_binary(acc)}
     end
   end
 
@@ -700,12 +737,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
               read_chunked_raw(state, new_decoder, more, [acc | consumed], new_size, cap)
 
             {:error, reason} ->
-              {:error, reason}
+              {:error, reason, state, IO.iodata_to_binary([acc | consumed])}
           end
         end
 
       {:error, reason} ->
-        {:error, reason}
+        {:error, reason, state, IO.iodata_to_binary(acc)}
     end
   end
 
@@ -783,11 +820,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Build a recording accumulator capturing whatever request body bytes we
   # managed to read before the inbound read failed, so a partial-upload
   # failure still records a non-zero `request_body_size`.
-  defp drain_recording_for_failed_body(state, parsed) do
-    {_outcome, acc, _state} =
-      drain_request_body_to_acc(state, parsed, start_recording(state, parsed))
+  #
+  # The bytes come from the failed read itself. Re-draining the body from the
+  # socket instead would make the client wait out a second read budget before
+  # its 400/413, and — because the failed read already consumed and discarded
+  # bytes — would splice the pre- and post-loss halves together as if they
+  # were contiguous.
+  defp recording_for_failed_body(state, parsed, partial_body) do
+    acc = start_recording(state, parsed)
 
-    acc
+    if byte_size(partial_body) > 0,
+      do: Recording.capture_request_data(acc, partial_body),
+      else: acc
   end
 
   ## ── T101: URL/header-only mock dispatch (Phase G) ─────────────────────
@@ -829,19 +873,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       case match_result do
         {:ok, test, match_info} ->
-          {state, parsed, rule_request, captured_body} =
-            capture_request_body_for_assertions(state, parsed, rule_request, test)
+          case capture_request_body_for_assertions(state, parsed, rule_request, test) do
+            {:refused, state} ->
+              # The body read failed and a 400/413 was already sent — the
+              # exchange is over; the connection must close (unread body
+              # bytes may still be on the wire).
+              {:refused, state}
 
-          run_matched_mock(
-            state,
-            parsed,
-            rule_request,
-            test,
-            match_info,
-            exchange_record_id,
-            captured_body,
-            lookup_us
-          )
+            {state, parsed, rule_request, captured_body} ->
+              run_matched_mock(
+                state,
+                parsed,
+                rule_request,
+                test,
+                match_info,
+                exchange_record_id,
+                captured_body,
+                lookup_us
+              )
+          end
 
         {:error, miss} when miss in [:no_match, :no_tests, :no_host_tests] ->
           # Ordinary misses, not failures: TestMatcher returns :no_match for
@@ -985,15 +1035,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         emit_body_inspection_skipped(state, parsed, byte_size(prefix_raw), :over_cap)
         {%{state | recv_buffer: prefix_raw <> state.recv_buffer}, parsed, rule_request, :none}
 
-      {:error, reason} ->
+      {:error, reason, state, partial_body} ->
+        # Body bytes have already been consumed and discarded by the failed
+        # read — proceeding would restart the forward pump mid-body (bogus
+        # 400s blamed on the wrong bytes, a desynced body upstream, or a hang
+        # until read_timeout_ms). Refuse here with the same status the
+        # non-assertion inspection path answers for the same bytes.
         _ = InspectionBuffer.release(buf)
 
         Logger.warning(
           "[H1PoolForwarder] could not read request body for assertions " <>
-            "(#{parsed.method} #{parsed.host}): #{inspect(reason)}"
+            "(#{parsed.method} #{parsed.host}): #{inspect(reason)} — refusing"
         )
 
-        {state, parsed, rule_request, :none}
+        status = if reason == :body_too_large, do: 413, else: 400
+        acc = recording_for_failed_body(state, parsed, partial_body)
+        emit_failure_recording(state, parsed, acc, status)
+        send_error_safe(state, status)
+        {:refused, state}
     end
   end
 
@@ -1114,8 +1173,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # client's body bytes don't get parsed as the start of the next
     # request on a keep-alive socket. Best-effort — on socket errors
     # we abandon keep-alive.
-    {acc0, state, drain_ok?} = drain_request_body_for_mock(state, parsed)
+    {acc0, state, drain_outcome} = drain_request_body_for_mock(state, parsed)
 
+    if drain_outcome == :refused do
+      # Malformed chunked framing in the request body: the forward path
+      # answers 400 for these bytes — the mock's success must not mask the
+      # refusal (and a mock-backed test could otherwise never observe it).
+      emit_failure_recording(state, parsed, acc0, 400)
+      send_error_safe(state, 400)
+      {:served, :close, state}
+    else
+      serve_url_header_mock_response(
+        state,
+        parsed,
+        mock_response,
+        acc0,
+        response_bytes,
+        status_int,
+        resp_headers,
+        body_bin,
+        keep_alive? and drain_outcome == :complete
+      )
+    end
+  end
+
+  defp serve_url_header_mock_response(
+         state,
+         parsed,
+         mock_response,
+         acc0,
+         response_bytes,
+         status_int,
+         resp_headers,
+         body_bin,
+         keep_alive?
+       ) do
     case send_inbound(state, response_bytes) do
       :ok ->
         :telemetry.execute(
@@ -1135,7 +1227,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         emit_mock_recording(acc, state, stash_mock_test_meta(parsed, mock_response))
 
-        decision = if keep_alive? and drain_ok?, do: :keep_alive, else: :close
+        decision = if keep_alive?, do: :keep_alive, else: :close
         {:served, decision, state}
 
       {:error, reason} ->
@@ -1158,24 +1250,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Drain the request body into a recording accumulator for a mock-served
   # exchange (no upstream connection). We reuse the existing drain helpers
   # so chunked / content-length / no-body cases are handled identically
-  # to the early-failure path. Returns `{acc, state, drain_ok?}` —
-  # `drain_ok?` is false when the body couldn't be fully consumed
-  # (`:incomplete` — drain budget expired / socket error / malformed
-  # chunked framing); the caller drops keep-alive in that case so the
-  # next request on the socket doesn't start mid-body. A `:complete`
-  # drain with leftover bytes in `recv_buffer` is a legally pipelined
-  # next request — keep-alive stands and the bytes are parsed on the
-  # next loop iteration.
+  # to the early-failure path. Returns `{acc, state, outcome}` — on
+  # `:incomplete` (drain budget expired / socket error) the caller drops
+  # keep-alive so the next request on the socket doesn't start mid-body;
+  # on `:refused` (malformed chunked framing) the caller must answer 400
+  # instead of the mock — the forward path refuses the same bytes, and a
+  # mock must not mask that. A `:complete` drain with leftover bytes in
+  # `recv_buffer` is a legally pipelined next request — keep-alive stands
+  # and the bytes are parsed on the next loop iteration.
   defp drain_request_body_for_mock(state, parsed) do
     acc = start_mock_recording(state, parsed)
 
     case parsed.body_mode do
       :none ->
-        {acc, state, true}
+        {acc, state, :complete}
 
       _ ->
-        {outcome, acc2, state2} = drain_request_body_to_acc(state, parsed, acc)
-        {acc2, state2, outcome == :complete}
+        drain_request_body_to_acc(state, parsed, acc)
+        |> then(fn {outcome, acc2, state2} -> {acc2, state2, outcome} end)
     end
   end
 
@@ -2099,58 +2191,81 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp do_read_request_head(state, buffer) do
     case :binary.match(buffer, "\r\n\r\n") do
-      {pos, 4} ->
-        head = binary_part(buffer, 0, pos + 4)
-        rest = binary_part(buffer, pos + 4, byte_size(buffer) - pos - 4)
+      {pos, 4} -> serve_complete_head(state, buffer, pos)
+      :nomatch -> keep_reading_head(state, buffer)
+    end
+  end
 
-        case parse_request_head(head, state.inbound_transport) do
-          {:ok, parsed} ->
-            # When the proxy had the complete request. Everything the exchange
-            # is timed against hangs off this: a mock's response delay is slept
-            # before the recording starts, so a recorder that stamps its own
-            # clock reports the tail after the sleep instead of what the client
-            # waited for.
-            parsed =
-              parsed
-              |> Map.put(:arrived_at, DateTime.utc_now())
-              |> Map.put(:arrived_mono, System.monotonic_time(:microsecond))
-              # One exchange id per inbound request, minted here rather than
-              # inside `start_recording/2`. The pool retries a transaction by
-              # re-running `do_proxy_exchange/3` (and with it `start_recording`)
-              # against a fresh worker; a per-call id would broadcast a second
-              # pending row and strand the first one, since only the last
-              # attempt ever emits a completed exchange.
-              |> Map.put(:exchange_record_id, Uniq.UUID.uuid7())
+  # F12. The size cap used to live ONLY in the "keep reading" branch below, so
+  # it measured a head that was still arriving and never one that had arrived.
+  # A client that wrote its whole head in one packet — or split it so the
+  # terminator landed in the second — was never measured at all, which is how
+  # a 100 KB method walked through a 64 KB limit.
+  defp serve_complete_head(_state, buffer, pos) when pos + 4 > @max_request_head_size do
+    {:error, head_too_large_reason(buffer)}
+  end
 
-            {:ok, parsed, %{state | recv_buffer: rest}}
+  defp serve_complete_head(state, buffer, pos) do
+    head = binary_part(buffer, 0, pos + 4)
+    rest = binary_part(buffer, pos + 4, byte_size(buffer) - pos - 4)
 
-          {:error, reason} ->
-            {:error, reason}
+    case parse_request_head(head, state.inbound_transport) do
+      {:ok, parsed} ->
+        # When the proxy had the complete request. Everything the exchange
+        # is timed against hangs off this: a mock's response delay is slept
+        # before the recording starts, so a recorder that stamps its own
+        # clock reports the tail after the sleep instead of what the client
+        # waited for.
+        parsed =
+          parsed
+          |> Map.put(:arrived_at, DateTime.utc_now())
+          |> Map.put(:arrived_mono, System.monotonic_time(:microsecond))
+          # One exchange id per inbound request, minted here rather than
+          # inside `start_recording/2`. The pool retries a transaction by
+          # re-running `do_proxy_exchange/3` (and with it `start_recording`)
+          # against a fresh worker; a per-call id would broadcast a second
+          # pending row and strand the first one, since only the last
+          # attempt ever emits a completed exchange.
+          |> Map.put(:exchange_record_id, Uniq.UUID.uuid7())
+
+        {:ok, parsed, %{state | recv_buffer: rest}}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp keep_reading_head(state, buffer) do
+    cond do
+      # HTTP/0.9 style "GET <uri>\r\n" — only one CRLF, never the
+      # second one. Detect by checking the first line: if it doesn't
+      # have an `HTTP/x.y` version token after the URI, the request
+      # is malformed and waiting for more bytes is pointless. Reject
+      # with `:invalid_request_line` so the caller sends 400.
+      malformed_first_line?(buffer) ->
+        log_unparseable_head(state, buffer)
+        {:error, :invalid_request_line}
+
+      byte_size(buffer) > @max_request_head_size ->
+        {:error, head_too_large_reason(buffer)}
+
+      true ->
+        case do_recv_inbound(state, 0, state.read_timeout_ms) do
+          {:ok, bytes} -> do_read_request_head(state, buffer <> bytes)
+          {:error, _} = err -> err
         end
+    end
+  end
 
-      :nomatch ->
-        cond do
-          # HTTP/0.9 style "GET <uri>\r\n" — only one CRLF, never the
-          # second one. Detect by checking the first line: if it doesn't
-          # have an `HTTP/x.y` version token after the URI, the request
-          # is malformed and waiting for more bytes is pointless. Reject
-          # with `:invalid_request_line` so the caller sends 400.
-          malformed_first_line?(buffer) ->
-            log_unparseable_head(state, buffer)
-            {:error, :invalid_request_line}
-
-          byte_size(buffer) > @max_request_head_size ->
-            {:error, :request_head_too_large}
-
-          true ->
-            case do_recv_inbound(state, 0, state.read_timeout_ms) do
-              {:ok, bytes} ->
-                do_read_request_head(state, buffer <> bytes)
-
-              {:error, _} = err ->
-                err
-            end
-        end
+  # `431 Request Header Fields Too Large` is only honest once there ARE header
+  # fields. If the request line itself did not finish inside the cap, the
+  # method or target is what is oversized and RFC 9112 §3 answers that with
+  # `400` — the same split `ReverseProxy.Ingress` makes, and the reason
+  # `MAL-LONG-METHOD` expects a 400 rather than a 431.
+  defp head_too_large_reason(buffer) do
+    case Http1Head.head_too_large_kind(buffer) do
+      :header_fields -> :request_head_too_large
+      :request_line -> :request_line_too_large
     end
   end
 
@@ -2181,7 +2296,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     case :binary.split(raw, "\r\n") do
       [request_line, rest] ->
         with {:ok, method, target, version} <- parse_request_line(request_line),
-             headers when is_list(headers) <- parse_headers(rest) do
+             :ok <- validate_request_line_syntax(request_line, method, target),
+             headers when is_list(headers) <- parse_headers(rest),
+             # F12. The header-bomb limits an operator configures
+             # (`:max_header_count` / `:max_header_size_bytes`) were enforced
+             # only by `HttpProxyServer.peek_request_headers/1`, which runs on
+             # the FIRST read and gives up with `:incomplete` when the head is
+             # not all there — so splitting the head across two packets walked
+             # 10,000 headers straight past them. Enforce where the head is
+             # assembled, which is here, and which is also the reverse door's
+             # path: both front doors now measure the same head the same way.
+             :ok <- Http1Head.validate_head_limits(Http1Head.header_lines(rest), headers),
+             :ok <- validate_request_field_syntax(rest) do
           # Strip proxy-control headers BEFORE anything reads them so they
           # never reach the upstream: the proxy hop is the consumer of
           # `proxy-authorization` (carries the client's proxy credentials /
@@ -2221,36 +2347,150 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # Reject framing that would desync the pooled keep-alive upstream or the
-  # H1->H2 bridge (CL:CL smuggling, TE+CL, non-chunked TE, duplicate/NUL Host).
-  # Returns `:ok` or `{:error, reason}`.
-  defp validate_request_head_framing(headers, extracted) do
+  # F5/F7 at the forward door. `upstream_request_line/4` re-emits the client's
+  # request line VERBATIM for every non-absolute target, so whatever we accept
+  # here we also hand to the origin unchanged — the same shape as the field
+  # lines below, one line up. `ReverseProxy.Ingress` has refused these since
+  # F5; this is the forward door catching up.
+  #
+  # Host-field syntax (userinfo, a path, a comma list) is deliberately NOT
+  # here: the reverse door ROUTES on Host, while the forward door routes an
+  # absolute-form target by its authority and ignores Host entirely (N2), so
+  # the two doors are not making the same decision about that field and
+  # sharing the guard would need its own call.
+  defp validate_request_line_syntax(request_line, method, target) do
     cond do
-      # CL:CL request smuggling: a duplicate Content-Length, or a single
-      # but malformed value ("5, 10", non-numeric, negative), would let a
-      # lenient H1 upstream read a different byte count than we stream,
-      # desyncing the pooled keep-alive connection. Reject (→ 400 + close)
-      # rather than guess a count.
-      invalid_content_length?(headers) ->
-        {:error, :invalid_content_length}
+      # RFC 9112 §2.3: `HTTP-version = "HTTP/" DIGIT "." DIGIT`. Read the RAW
+      # line — `parse_request_line/1` matches a bare `"HTTP/" <> v` prefix, so
+      # `HTTP/1`, `HTTP/ 1.1` and `HTTP/01.01` all reach here intact.
+      malformed_version_token?(request_line) ->
+        {:error, :invalid_http_version}
 
+      # A well-formed version whose MAJOR is not 1 gets `505`, which is what
+      # it means, rather than `400`, which would claim the client's syntax was
+      # broken. Same answer the reverse door gives the same bytes — including
+      # a bare `PRI * HTTP/2.0` that is not followed by the rest of the HTTP/2
+      # preface (a real one never reaches here; `H2PrefaceDetector` takes it
+      # 24 bytes earlier).
+      unsupported_version_major?(request_line) ->
+        {:error, :unsupported_http_version}
+
+      # RFC 9112 §3.1: the request-target is visible US-ASCII. A raw UTF-8
+      # byte means we route on one target and the next hop parses another.
+      not ascii_request_target?(target) ->
+        {:error, :invalid_request_target}
+
+      # RFC 9112 §3.2.4: asterisk-form is a request for the server itself and
+      # OPTIONS is the only method it is defined for.
+      Http1Head.asterisk_form_misuse?(method, target) ->
+        {:error, :invalid_request_target}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp malformed_version_token?(request_line) do
+    case H1Grammar.version_token(request_line) do
+      nil -> true
+      <<"HTTP/", major, ?., minor>> when major in ?0..?9 and minor in ?0..?9 -> false
+      _ -> true
+    end
+  end
+
+  defp unsupported_version_major?(request_line) do
+    case H1Grammar.version_token(request_line) do
+      <<"HTTP/", major, ?., _minor>> -> major != ?1
+      _ -> false
+    end
+  end
+
+  defp ascii_request_target?(target) when is_binary(target) do
+    for(<<c <- target>>, c < 0x21 or c > 0x7E, do: c) == []
+  end
+
+  defp ascii_request_target?(_), do: false
+
+  # F7. Refuse a header line we cannot faithfully represent — see
+  # `Http1Head.invalid_field_line?/1` for the three shapes and why each one
+  # matters. `ReverseProxy.Ingress` has enforced this at the reverse door
+  # since F3/F4; running it here brings the FORWARD door to the same place,
+  # which is candidate #14 ("share the validator").
+  #
+  # **This narrows the F3 scope decision, deliberately.** That decision said
+  # the forward proxy stays lenient because its value is showing exactly what
+  # a client sent. That still holds for everything we can represent — obs-text
+  # in values, unusual-but-parseable requests, anything an origin might
+  # dislike all still go through untouched. It does NOT hold for these three,
+  # because for these the forward door was not showing what the client sent:
+  # it recorded one request and forwarded a different one, or lost the
+  # exchange to a poison row. Refusing loudly, with the offending bytes in the
+  # log, shows the operator strictly more than silently forwarding did.
+  defp validate_request_field_syntax(headers_block) do
+    headers_block
+    |> Http1Head.header_lines()
+    |> Enum.find(&Http1Head.invalid_field_line?/1)
+    |> case do
+      nil -> :ok
+      _bad_line -> {:error, :invalid_field_line}
+    end
+  end
+
+  # Reject framing that would desync the pooled keep-alive upstream or the
+  # H1->H2 bridge (CL:CL smuggling, TE+CL, malformed/duplicate TE,
+  # duplicate/NUL Host). Returns `:ok` or `{:error, reason}`; the caller
+  # turns any error into 400 + close.
+  defp validate_request_head_framing(headers, extracted) do
+    with :ok <- validate_content_length_framing(headers),
+         :ok <- validate_transfer_encoding_framing(headers, extracted) do
+      validate_host_framing(headers, extracted)
+    end
+  end
+
+  # CL:CL request smuggling: a duplicate Content-Length, or a single but
+  # malformed value ("5, 10", non-numeric, negative), would let a lenient H1
+  # upstream read a different byte count than we stream, desyncing the pooled
+  # keep-alive connection. Reject rather than guess a count.
+  defp validate_content_length_framing(headers) do
+    if invalid_content_length?(headers), do: {:error, :invalid_content_length}, else: :ok
+  end
+
+  defp validate_transfer_encoding_framing(headers, extracted) do
+    cond do
       # Transfer-Encoding + Content-Length together (RFC 7230 §3.3.3): if
       # we forward both, a TE-framing peer and a CL-framing peer disagree
       # on the message boundary → request smuggling on the pooled upstream.
       # `body_mode_from/1` frames by TE (chunked wins), but the verbatim
-      # send still carries the Content-Length. Reject (→ 400 + close).
+      # send still carries the Content-Length.
       is_binary(extracted.transfer_encoding) and not is_nil(extracted.content_length) ->
         {:error, :te_and_content_length}
 
-      # Transfer-Encoding whose final coding isn't "chunked" (e.g.
-      # "identity", "gzip", or "chunked, gzip"): the body length is
-      # undeterminable, so `body_mode_from/1` classifies it :none and the
-      # body bytes are left on the socket to be misparsed as the next
-      # request line — smuggling / keep-alive desync. Reject.
+      # F2. RFC 9112 §6.1 lets a recipient treat repeated `Transfer-Encoding`
+      # fields as one comma-joined list — but forwarding two copies hands the
+      # next hop the same "which one frames the body" question we just
+      # answered, and every reference proxy (haproxy, nginx, pound) refuses
+      # it. `extract_routing_headers/1` keeps the LAST value, so the framing
+      # we apply is not even the one a first-wins hop would apply. Reject,
+      # alongside the duplicate-Content-Length rule above.
+      duplicate_transfer_encoding?(headers) ->
+        {:error, :duplicate_transfer_encoding}
+
+      # A coding list that does not parse, or whose final coding isn't
+      # "chunked" (e.g. "identity", "gzip", ",chunked", "chunked, gzip"):
+      # the body length is undeterminable, so `body_mode_from/1` classifies
+      # it :none and the body bytes are left on the socket to be misparsed
+      # as the next request line — smuggling / keep-alive desync.
       is_binary(extracted.transfer_encoding) and
           not chunked_final_te?(extracted.transfer_encoding) ->
         {:error, :unsupported_transfer_encoding}
 
+      true ->
+        :ok
+    end
+  end
+
+  defp validate_host_framing(headers, extracted) do
+    cond do
       # RFC 7230 §5.4: a request with multiple Host header fields MUST be
       # rejected with 400. Different hops could disagree on which value
       # wins (host-confusion / request-smuggling), and the H1->H2 bridge
@@ -2258,9 +2498,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       duplicate_host?(headers) ->
         {:error, :duplicate_host}
 
-      # NUL in the Host value reaches the `:authority` pseudo on the
-      # H1->H2 bridge (CR/LF are already excluded by line parsing).
-      is_binary(extracted.host) and String.contains?(extracted.host, <<0>>) ->
+      # F9 at the forward door. A Host carrying userinfo, a path, a comma
+      # list, whitespace or a control byte is one we route on AND forward
+      # verbatim, so every hop downstream gets to disagree about which half
+      # is the authority. `host_from_value/2` splits at the first `:`, which
+      # already discarded the `/path` before anything looked — so the RAW
+      # value is the only place the problem is still visible.
+      #
+      # Origin-form is the case that matters: the forward door routes it by
+      # Host exactly as the reverse door does. Absolute-form routes by the
+      # target's authority and merely relays this field (N2) — still worth
+      # refusing, since we relay it.
+      is_binary(extracted.host) and not H1Grammar.valid_host_field?(extracted.host) ->
         {:error, :invalid_host}
 
       true ->
@@ -2402,16 +2651,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp body_mode_from(_), do: :none
 
-  # RFC 7230 §3.3.1: `chunked` MUST be the final transfer-coding for a request
-  # body whose length is otherwise undetermined. We accept a request body only
-  # when the last coding in the (possibly comma-separated) list is `chunked`.
-  defp chunked_final_te?(te) do
-    te
-    |> String.downcase()
-    |> String.split(",")
-    |> List.last()
-    |> String.trim() == "chunked"
-  end
+  # RFC 9112 §6.1: `chunked` MUST be the final transfer-coding of a request
+  # body whose length is otherwise undetermined, and MUST NOT be applied more
+  # than once. We accept a request body only when the whole coding list parses
+  # and ends in exactly one `chunked` — `H1Grammar.chunked_final?/1`, the same
+  # classification the response side and the reverse door use. The caller
+  # turns `false` into 400 + close.
+  #
+  # F2: this used to take only the LAST comma-separated element and `trim` it,
+  # which read `,chunked` — whose first coding is the empty string — as plain
+  # `chunked`. We then framed the body as chunked and forwarded the field
+  # unchanged, so a hop that does not read `,chunked` as chunked saw an
+  # unframed body (haproxy answers 400, nginx 501). `String.trim/1` was the
+  # second leak: it strips CR, form feed and vertical tab, so `chunked\v`
+  # framed as chunked here and as an unknown coding one hop later.
+  defp chunked_final_te?(te), do: H1Grammar.chunked_final?(te)
 
   defp parse_content_length(nil), do: 0
 
@@ -2422,16 +2676,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  defp duplicate_host?(headers) do
+    Enum.count(headers, fn {k, _} -> String.downcase(k) == "host" end) > 1
+  end
+
+  defp duplicate_transfer_encoding?(headers) do
+    Enum.count(headers, fn {k, _} -> String.downcase(k) == "transfer-encoding" end) > 1
+  end
+
   # True when the request's Content-Length is ambiguous or malformed: more than
   # one Content-Length header (RFC 7230 §3.3.3), or a single value that isn't a
   # clean non-negative decimal integer (e.g. the comma-list "5, 10", which
   # `Integer.parse/1` happily reads as 5). Either lets a lenient H1 upstream read
   # a different byte count than we stream → CL:CL request smuggling on the pooled
   # keep-alive connection. The caller rejects such requests (400 + close).
-  defp duplicate_host?(headers) do
-    Enum.count(headers, fn {k, _} -> String.downcase(k) == "host" end) > 1
-  end
-
   defp invalid_content_length?(headers) do
     case for {k, v} <- headers, String.downcase(k) == "content-length", do: v do
       [] -> false
@@ -2440,12 +2698,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp clean_content_length?(v) do
-    case Integer.parse(String.trim(v)) do
-      {n, ""} when n >= 0 -> true
-      _ -> false
-    end
-  end
+  # RFC 9112 §6.2: `Content-Length = 1*DIGIT`, OWS around it and nothing else.
+  # `H1Grammar.content_length_value/1` owns the rule — `Integer.parse/1`
+  # accepts a leading sign and `String.trim/1` strips Unicode whitespace, so
+  # `+5` and `5\u00A0` used to read as clean values here and then be forwarded
+  # verbatim: a hop that refuses them and a hop that ignores them disagree
+  # about where this body ends on a pooled keep-alive connection, which is
+  # exactly the framing split request smuggling is made of.
+  defp clean_content_length?(v), do: H1Grammar.content_length_value(v) != :error
 
   defp keep_alive_from("HTTP/1.0", "keep-alive"), do: true
 
@@ -4074,11 +4334,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   #   * `:complete` — every request-body byte was consumed. Any bytes
   #     remaining in `state.recv_buffer` are PIPELINED next-request bytes
   #     (legal HTTP/1.1) and are preserved for the next loop iteration.
-  #   * `:incomplete` — the drain budget expired, the socket errored, or
-  #     the chunked framing was malformed: unconsumed body bytes may
-  #     still be on the wire. A caller that keeps the connection alive
-  #     after `:incomplete` would parse leftover body bytes as the next
-  #     request line (request smuggling) — it MUST close instead.
+  #   * `:incomplete` — the drain budget expired or the socket errored:
+  #     unconsumed body bytes may still be on the wire. A caller that
+  #     keeps the connection alive after `:incomplete` would parse
+  #     leftover body bytes as the next request line (request smuggling)
+  #     — it MUST close instead.
+  #   * `:refused` — the chunked framing was malformed. The connection
+  #     must close AND the caller should answer 400 rather than a
+  #     synthesized success, matching the forward path's refusal for the
+  #     same bytes.
   #
   # The previous heuristic (`recv_buffer == <<>>` ⇒ drained) was wrong in
   # both directions: a budget-expired partial drain ends with an empty
@@ -4105,7 +4369,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # standing up the full mock-serving loop.
   @doc false
   @spec drain_request_body_to_acc(map(), map(), term()) ::
-          {:complete | :incomplete, term(), map()}
+          {:complete | :incomplete | :refused, term(), map()}
   def drain_request_body_to_acc(state, %{body_mode: :none}, acc), do: {:complete, acc, state}
 
   def drain_request_body_to_acc(state, %{body_mode: :content_length} = parsed, acc) do
@@ -4181,13 +4445,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
               {:ok, more} ->
                 do_drain_chunked(%{state | recv_buffer: more}, new_decoder, acc, deadline)
 
-              {:error, _} ->
+              {:error, reason} ->
+                Logger.debug(
+                  "[H1PoolForwarder] stopped draining a chunked request body for recording: " <>
+                    "#{inspect(reason)}"
+                )
+
                 {:incomplete, acc, %{state | recv_buffer: <<>>}}
             end
         end
 
-      {:error, _} ->
-        {:incomplete, acc, state}
+      {:error, reason} ->
+        # Malformed chunked framing — a refusal, not a mere partial drain:
+        # the forward path answers 400 for these same bytes, and the mock
+        # path must not serve a 200 over them (F10 status parity between
+        # the mocked and unmocked doors). The caller answers 400 and closes,
+        # so this log line is the only record of WHICH framing rule the
+        # client broke.
+        Logger.warning(
+          "[H1PoolForwarder] malformed chunked request body while draining for a " <>
+            "mocked response: #{inspect(reason)} — refusing with 400"
+        )
+
+        {:refused, acc, state}
     end
   end
 
@@ -4267,8 +4547,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # returning the error here. Do NOT re-emit at this layer — that
         # would double-record. The body matches what the inner phase
         # recorded: both derive from the same `reason` via
-        # `upstream_502_body/2`.
-        send_error_safe(state, 502, upstream_502_body(parsed, reason))
+        # `request_failure_status/1` + `request_failure_body/2`.
+        send_error_safe(
+          state,
+          request_failure_status(reason),
+          request_failure_body(parsed, reason)
+        )
+
         emit_request_stop(state, parsed, started_us, nil, {:error, reason})
         {:error, reason}
     end
@@ -4283,6 +4568,46 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     "Upstream request failed for #{parsed.host}:#{parsed.port} - " <>
       UpstreamFailure.describe(reason)
   end
+
+  # `H1ChunkedDecoder` framing errors, tagged with the side of the exchange
+  # they came from. The SAME reasons arise reading the client's request body
+  # and reading the upstream's response body, and they mean opposite things:
+  # the request side is the client's fault (400), the response side is the
+  # upstream's (502). Only the request-body pump calls this, so an untagged
+  # reason reaching `request_failure_status/1` is by construction not a client
+  # framing error.
+  @client_framing_reasons [
+    :invalid_chunk_size,
+    :invalid_chunk_ext,
+    :chunk_size_line_too_long,
+    :missing_chunk_crlf,
+    :malformed_trailer,
+    :trailer_section_too_long
+  ]
+
+  defp classify_request_body_error(reason) when reason in @client_framing_reasons do
+    {:client_framing, reason}
+  end
+
+  defp classify_request_body_error(reason), do: reason
+
+  defp request_failure_status({:client_framing, _}), do: 400
+  defp request_failure_status(_), do: 502
+
+  # Two things were wrong with answering `502 upstream unreachable` here, and
+  # they are separable (F10 in docs/CONFORMANCE_FINDINGS.md). The request
+  # should have been refused — that is the chunk-size grammar, fixed in
+  # `H1ChunkedDecoder.parse_chunk_size/1`. But even with a malformed body we
+  # forwarded, blaming a named backend for bytes the CLIENT sent is misleading
+  # in a log — it makes a client-side defect look like an infrastructure
+  # incident, which is how real outages get misdiagnosed — and the 502 body
+  # quotes the upstream's address, a small information leak on a failure the
+  # upstream had no part in.
+  defp request_failure_body(_parsed, {:client_framing, reason}) do
+    "Bad request - invalid chunked message framing (#{reason})"
+  end
+
+  defp request_failure_body(parsed, reason), do: upstream_502_body(parsed, reason)
 
   # Runs inside the NimblePool checkout fn — this IS the codec process.
   # Threads the H1Connection struct through every operation; socket I/O
@@ -4500,7 +4825,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         if parsed.body_mode == :none and transient_transport_error?(reason) do
           {:retry, reason}
         else
-          emit_failure_recording(state, parsed, acc, 502, upstream_502_body(parsed, reason))
+          # These bytes came from the CLIENT. A framing error in them is a
+          # 400, and `run_transaction`'s error arm has to know that too —
+          # it is what puts the status on the wire, and the same decoder
+          # reasons arise on the RESPONSE side, where they genuinely are a
+          # 502. Wrapping is what tells the two apart; a bare reason there
+          # is indistinguishable from an upstream that framed badly.
+          reason = classify_request_body_error(reason)
+          status = request_failure_status(reason)
+
+          emit_failure_recording(
+            state,
+            parsed,
+            acc,
+            status,
+            request_failure_body(parsed, reason)
+          )
+
           {:error, reason}
         end
     end
@@ -5188,11 +5529,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # asked to participate in the same negotiation. Returns the parsed
   # request with Expect stripped from both the decoded headers list and
   # the raw `headers_block` byte buffer.
+  #
+  # F11. RFC 9110 §10.1.1: "A server that receives a 100-continue expectation
+  # in an HTTP/1.0 request MUST ignore that expectation." HTTP/1.0 has no
+  # interim responses, so a 1.0 client that does not know `100 Continue` reads
+  # it AS the response — a status line it cannot match, with the real response
+  # still on the wire behind it. That is a desynchronised response stream, the
+  # expensive kind of bug. The expectation is IGNORED, not honoured, so the
+  # header is stripped either way: the upstream must not be asked to answer an
+  # expectation we already declined to negotiate.
   defp maybe_handle_100_continue(state, parsed) do
     case header_value(parsed.headers, "expect") do
       value when is_binary(value) ->
         if String.downcase(String.trim(value)) == "100-continue" do
-          _ = send_inbound(state, "HTTP/1.1 100 Continue\r\n\r\n")
+          if parsed.version == "HTTP/1.0" do
+            Logger.debug(
+              "[H1PoolForwarder] ignoring Expect: 100-continue from an HTTP/1.0 client " <>
+                "(RFC 9110 §10.1.1) — no interim sent, header stripped"
+            )
+          else
+            _ = send_inbound(state, "HTTP/1.1 100 Continue\r\n\r\n")
+          end
 
           headers = Enum.reject(parsed.headers, fn {k, _} -> String.downcase(k) == "expect" end)
           headers_block = strip_header_line(parsed.headers_block, "expect")

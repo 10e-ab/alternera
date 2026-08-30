@@ -18,6 +18,12 @@ defmodule ReactiveProxy.Conformance.OkUpstream do
   def call(conn, _opts) do
     conn
     |> drain_body()
+    # testssl-reverse grades the response it gets THROUGH the listener, and
+    # two of its findings are about this origin, not the proxy: `HSTS` asks
+    # for the header, and `BREACH` flags any compressed body. Send the header
+    # and (below) turn Bandit's default compression off so neither is
+    # permanent fixture noise in the TLS matrix.
+    |> Plug.Conn.put_resp_header("strict-transport-security", "max-age=31536000")
     |> Plug.Conn.send_resp(200, "OK")
   end
 
@@ -38,7 +44,8 @@ defmodule ReactiveProxy.Conformance.OkUpstream do
              scheme: :http,
              ip: {127, 0, 0, 1},
              port: 0,
-             startup_log: false
+             startup_log: false,
+             http_options: [compress: false]
            ),
          {:ok, {_ip, port}} <- ThousandIsland.listener_info(pid) do
       {:ok, pid, port}

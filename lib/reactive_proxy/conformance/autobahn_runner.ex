@@ -48,6 +48,7 @@ defmodule ReactiveProxy.Conformance.AutobahnRunner do
   alias ReactiveProxy.Conformance.AutobahnReport
   alias ReactiveProxy.Conformance.EchoWsUpstream
   alias ReactiveProxy.Conformance.Fixtures
+  alias ReactiveProxy.Conformance.Waivers
 
   require Logger
 
@@ -211,6 +212,7 @@ defmodule ReactiveProxy.Conformance.AutobahnRunner do
            :ok <- check_listener(opts),
            {:ok, cases, output, meta} <- with_fixtures(opts, image, paths, log) do
         File.write!(paths.log, output)
+        cases = waive(cases, suite, log)
         summary = AutobahnReport.summary(cases)
 
         {:ok,
@@ -441,10 +443,72 @@ defmodule ReactiveProxy.Conformance.AutobahnRunner do
   # only. The site is created once against a fixed port; the CONTAINER is
   # started and stopped per slice by `execute/5`, because each slice needs
   # its own case list and its own report directory.
-  defp with_upstream(:client, opts, _image, _paths, _log, fun) do
+  defp with_upstream(:client, opts, _image, paths, log, fun) do
     port = Keyword.get(opts, :fuzzingserver_port, @fuzzingserver_port)
 
-    with :ok <- port_free(port), do: fun.(port)
+    with :ok <- claim_port(port, paths.stamp, log), do: fun.(port)
+  end
+
+  # `--rm` only fires when a container EXITS, so a run whose BEAM is killed
+  # mid-slice leaves its fuzzingserver running and holding the published
+  # port — and then every later client run refuses to start. Observed
+  # 2026-08-25: the scheduled sweep died on a container from the previous
+  # afternoon, up for twelve hours, and the suite had been unmeasurable
+  # ever since (CONFORMANCE_FINDINGS.md F32).
+  #
+  # Reap what is provably not ours and try again. The container name
+  # carries the run's own stamp, so the filter can only ever match a
+  # DIFFERENT run's leftovers — never a container this run started, which
+  # is why the guard is the stamp and not an age. It would take a second
+  # client run in parallel to lose anything, and two conformance suites at
+  # once already fight over tenant settings.
+  defp claim_port(port, stamp, log) do
+    case port_free(port) do
+      :ok ->
+        :ok
+
+      {:error, _} = refusal ->
+        case stale_fuzzingservers(stamp) do
+          [] ->
+            refusal
+
+          names ->
+            log.(
+              "[autobahn-client] :#{port} held by leftover container(s) from an earlier run — " <>
+                "removing #{Enum.join(names, ", ")}"
+            )
+
+            Enum.each(names, &System.cmd("docker", ["rm", "-f", &1], stderr_to_stdout: true))
+            await_port_free(port, 10_000)
+        end
+    end
+  end
+
+  # RUNNING only. An exited leftover holds no port, so reaping it cannot free
+  # one — but `-a` listed it anyway, which sent the "something else owns this
+  # port" case down the reap branch: it would `rm -f` a container that was
+  # never the cause, wait the full 10s for a port that nobody was going to
+  # release, and then refuse with the same message it started with.
+  defp stale_fuzzingservers(stamp) do
+    args = [
+      "ps",
+      "--filter",
+      "status=running",
+      "--filter",
+      "name=^rp-autobahn-fuzzingserver-",
+      "--format",
+      "{{.Names}}"
+    ]
+
+    case System.cmd("docker", args, stderr_to_stdout: true) do
+      {output, 0} ->
+        output
+        |> String.split("\n", trim: true)
+        |> Enum.reject(&String.contains?(&1, stamp))
+
+      _ ->
+        []
+    end
   end
 
   defp port_free(port) do
@@ -494,9 +558,9 @@ defmodule ReactiveProxy.Conformance.AutobahnRunner do
         "-p",
         "127.0.0.1:#{port}:#{port}",
         "-v",
-        "#{paths.config}:/config",
+        "#{ReactiveProxy.Conformance.docker_mount_path(paths.config)}:/config",
         "-v",
-        "#{paths.reports}:/reports",
+        "#{ReactiveProxy.Conformance.docker_mount_path(paths.reports)}:/reports",
         image,
         "wstest",
         "--mode",
@@ -734,7 +798,12 @@ defmodule ReactiveProxy.Conformance.AutobahnRunner do
     # the docker pipe and a long case family looks wedged for minutes
     # while it is in fact working.
     ["run", "--rm", "--name", container, "-e", "PYTHONUNBUFFERED=1"] ++
-      ["-v", "#{paths.config}:/config", "-v", "#{paths.reports}:/reports"] ++
+      [
+        "-v",
+        "#{ReactiveProxy.Conformance.docker_mount_path(paths.config)}:/config",
+        "-v",
+        "#{ReactiveProxy.Conformance.docker_mount_path(paths.reports)}:/reports"
+      ] ++
       host_gateway ++ [image]
   end
 
@@ -802,6 +871,31 @@ defmodule ReactiveProxy.Conformance.AutobahnRunner do
   end
 
   # ── Report collection ────────────────────────────────────────────────
+
+  # ── Waived cases ────────────────────────────────────────────────────────
+  #
+  # The register is `ReactiveProxy.Conformance.Waivers` — what qualifies, the
+  # long-form reasons, and the deliberate reds that are pointedly NOT waived.
+  # Applied once, after the slices are merged, so a waived case is counted the
+  # same way whether the run was sliced or not.
+  defp waive(cases, suite, log) do
+    waivers = Waivers.for_suite(suite)
+
+    if waivers == %{} do
+      cases
+    else
+      Enum.map(cases, fn c ->
+        case Map.fetch(waivers, c.id) do
+          {:ok, reason} when c.status != :skip ->
+            log.("[#{suite}] #{c.id} waived: #{reason}")
+            %{c | status: :skip, detail: reason}
+
+          _ ->
+            c
+        end
+      end)
+    end
+  end
 
   defp collect_cases(outdir, output, status, suite, log, log_path, opts \\ []) do
     index = Path.join(outdir, "index.json")

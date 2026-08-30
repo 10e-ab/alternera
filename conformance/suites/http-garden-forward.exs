@@ -13,9 +13,10 @@
 #   - conformance/http_garden_prepare.sh run once on this machine
 #   - HTTP_GARDEN_SOURCE_IP bound to a proxy user in TEST_TENANT_ID
 #     (system_test/setup_tenants.exs; macOS: sudo ifconfig lo0 alias 127.0.0.3 up)
-#   - `127.0.0.1 a` in /etc/hosts on the proxy host
+#   - `172.31.244.10 a` in /etc/hosts on the proxy host (a containerised
+#     proxy copies that file at creation — recreate it after an edit)
 #   - `a` on the proxy's SSRF allowlist (ssrf_connect_allowlist / SSRF_CONNECT_ALLOWLIST)
-#   - port 80 free on the proxy host (the echo is published there)
+#   - NOT port 80 on the host: the echo owns 80 on a bridge of its own
 #
 # Everything interesting lives in ReactiveProxy.Conformance.HttpGardenRunner
 # (compiled, unit-tested), including the environment mapping — see

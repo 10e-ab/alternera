@@ -53,7 +53,7 @@ defmodule ReactiveProxy.Conformance do
 
       {
         "schema": 1,
-        "suite": "h2spec",
+        "suite": "h2spec-reverse",
         "status": "completed" | "error",
         "error": null | "human message",
         "runner": "…",                       # binary path or docker image
@@ -77,13 +77,18 @@ defmodule ReactiveProxy.Conformance do
 
   @suites [
     %{
-      id: "h2spec",
-      # The id stays `h2spec`: it names every report file on disk, the
-      # Observatory's run history and the baseline the forward suite diffs
-      # against. Only the display name gains the door.
+      id: "h2spec-reverse",
+      # Renamed from the bare `h2spec` on 2026-08-23 so the id names its door
+      # the way every other paired suite does (`testssl-reverse`,
+      # `http11probe-reverse`, `http-garden-reverse`). The id names every
+      # report file on disk, the Observatory's run history and the baseline
+      # the forward suite diffs against — a rename moves all three, so
+      # existing `conformance_h2spec_*.json` reports and `test_runs` rows
+      # with `protocol = "h2spec"` have to be renamed with it or the run
+      # history and the forward suite's baseline lookup both go blank.
       name: "h2spec (reverse proxy)",
       description: "HTTP/2 (RFC 7540) + HPACK (RFC 7541) server conformance",
-      script: "conformance/suites/h2spec.exs",
+      script: "conformance/suites/h2spec-reverse.exs",
       # Where the suite connects: the TLS reverse listener. The plain
       # reverse listener has no h2c prior-knowledge path, and the forward
       # port needs the whole split-horizon topology of `h2spec-forward` —
@@ -316,6 +321,56 @@ defmodule ReactiveProxy.Conformance do
 
   defp requirement_name(:docker), do: "docker"
   defp requirement_name(other), do: to_string(other)
+
+  @doc """
+  Rewrites an in-process absolute path to the path the HOST's Docker daemon
+  must use for a `docker run -v` bind mount source.
+
+  Every docker-based runner (h2spec, Autobahn, HTTP Garden, Http11Probe,
+  testssl.sh) bind-mounts a reports/work directory it just wrote to and
+  expects the spawned container to see the same files. That holds when this
+  process's `docker` CLI talks to a *local* daemon — the CLI and the daemon
+  share a filesystem. It breaks under Docker-outside-of-Docker: when this
+  app itself runs inside a container (dev container, CI) and reaches the
+  HOST's daemon over the bind-mounted socket, `docker run` spawns a
+  *sibling* container, and any `-v` source is resolved by the daemon against
+  the HOST filesystem — not this process's. An absolute path like
+  `/app/conformance/reports` then means "create an empty `/app` on the
+  host," not "the directory I just wrote."
+
+  `HOST_PROJECT_DIR` (set in docker-compose.yml to the host's project
+  checkout path) names where this container's `/app` actually lives on the
+  host; every write under `/app` reaches the host at the same relative
+  offset because of the `.:/app` bind mount. Set it only when running this
+  way. Outside a container (bare-metal CI, a developer's host) it's unset
+  and paths pass through unchanged.
+  """
+  @spec docker_mount_path(Path.t()) :: Path.t()
+  def docker_mount_path(path) do
+    expanded = Path.expand(path)
+
+    case System.get_env("HOST_PROJECT_DIR") do
+      nil ->
+        expanded
+
+      host_root ->
+        # Rewrite by PATH SEGMENT, not by string prefix. `/app` is a prefix of
+        # `/apparmor` and `/app_data` too, and a plain
+        # `String.replace_prefix/3` would happily turn those into
+        # `<host_root>armor` — a path that does not exist, handed to `docker
+        # -v` where it silently becomes an empty directory.
+        cond do
+          expanded == "/app" ->
+            host_root
+
+          String.starts_with?(expanded, "/app/") ->
+            host_root <> binary_part(expanded, 4, byte_size(expanded) - 4)
+
+          true ->
+            expanded
+        end
+    end
+  end
 
   @doc """
   The section a case id belongs to: the id minus its last segment.

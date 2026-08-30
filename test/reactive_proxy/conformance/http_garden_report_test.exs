@@ -629,6 +629,107 @@ defmodule ReactiveProxy.Conformance.HttpGardenReportTest do
     end
   end
 
+  describe "validity_problems/2" do
+    # F29, measured 2026-08-25: the scheduled run recorded 38 / 15 while all
+    # three references were proxying to a dead backend — every case
+    # canary-failed and the "failures" were just the cases where we answered
+    # and they 502'd. A comparison against nothing must be an error.
+    defp cases_with_canaries(canaries) do
+      %{
+        "cases" =>
+          Enum.with_index(canaries, fn canary, i ->
+            %{"id" => "trophy/#{i}", "canary" => canary}
+          end)
+      }
+    end
+
+    test "a reference whose canary failed on every case invalidates the run" do
+      doc = cases_with_canaries(List.duplicate(%{@us => true, "haproxy" => false}, 3))
+
+      assert [problem] = Report.validity_problems(doc, @refs)
+      assert problem =~ "haproxy's canary failed on all 3 case(s)"
+    end
+
+    test "every broken reference is named" do
+      canary = %{@us => true, "haproxy" => false, "nginx_proxy" => false, "pound" => false}
+      doc = cases_with_canaries(List.duplicate(canary, 3))
+
+      assert length(Report.validity_problems(doc, @refs)) == 3
+    end
+
+    # `execute/4` keeps partial results when the driver times out. Two cases
+    # that both poisoned haproxy say nothing about whether its backend was
+    # up, so the run stays diffable rather than being discarded.
+    test "a run too short to tell a dead fixture from a poisoned payload stays valid" do
+      doc = cases_with_canaries(List.duplicate(%{@us => true, "haproxy" => false}, 2))
+
+      assert Report.validity_problems(doc, @refs) == []
+    end
+
+    test "one poisoned case is a finding, not an invalid run" do
+      doc =
+        cases_with_canaries([
+          %{@us => true, "haproxy" => false},
+          %{@us => true, "haproxy" => true}
+        ])
+
+      assert Report.validity_problems(doc, @refs) == []
+    end
+
+    # Our own canary failing on ONE case is the `fail [poisoned]` verdict — a
+    # result about that payload, which the matrix is entitled to carry. Failing
+    # on EVERY case is not about any payload: it is our own fixture never
+    # having been up, and it is worse than a broken reference because every
+    # case then reads as our regression. Measured 2026-08-29: 0 / 53 passed,
+    # 51 `[poisoned]`, while the answers underneath agreed with all three
+    # references.
+    test "a run that poisons US on every case invalidates the run too" do
+      doc = cases_with_canaries(List.duplicate(%{@us => false, "haproxy" => true}, 3))
+
+      assert [problem] = Report.validity_problems(doc, @refs)
+      assert problem =~ "OUR canary failed on all 3 case(s)"
+    end
+
+    test "one case that poisons US is still a finding, not an invalid run" do
+      doc =
+        cases_with_canaries([
+          %{@us => false, "haproxy" => true},
+          %{@us => true, "haproxy" => true},
+          %{@us => true, "haproxy" => true}
+        ])
+
+      assert Report.validity_problems(doc, @refs) == []
+    end
+
+    # The document names the transducer under test; the gate must follow it
+    # rather than assume the default name.
+    test "our identity is read from the document, not assumed" do
+      doc =
+        %{"us" => "rp_under_test"}
+        |> Map.merge(cases_with_canaries(List.duplicate(%{"rp_under_test" => false}, 3)))
+
+      assert [problem] = Report.validity_problems(doc, @refs)
+      assert problem =~ "OUR canary failed on all 3 case(s)"
+    end
+
+    test "a short run that poisons US stays diffable" do
+      doc = cases_with_canaries(List.duplicate(%{@us => false, "haproxy" => true}, 2))
+
+      assert Report.validity_problems(doc, @refs) == []
+    end
+
+    test "a reference nobody asked about is not broken" do
+      doc = cases_with_canaries(List.duplicate(%{@us => true}, 3))
+
+      assert Report.validity_problems(doc, @refs) == []
+    end
+
+    test "an empty document has nothing to disbelieve" do
+      assert Report.validity_problems(%{"cases" => []}, @refs) == []
+      assert Report.validity_problems(%{}, @refs) == []
+    end
+  end
+
   describe "annotate_with_reverse/3" do
     defp kase(id, status, tags) do
       %{

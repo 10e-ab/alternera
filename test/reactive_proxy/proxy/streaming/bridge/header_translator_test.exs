@@ -529,7 +529,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
     end
 
     test "accepts asterisk-form :path (OPTIONS *)" do
-      decoded = [{":method", "OPTIONS"}, {":path", "*"}, {":authority", "h.test"}]
+      # `:scheme` is required for every non-CONNECT request (RFC 9113 §8.3.1),
+      # so a fixture without one is malformed for a different reason (F22).
+      decoded = [
+        {":method", "OPTIONS"},
+        {":scheme", "https"},
+        {":path", "*"},
+        {":authority", "h.test"}
+      ]
+
       assert HeaderTranslator.validate_request_pseudo(decoded) == :ok
     end
 
@@ -539,6 +547,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
         decoded = [{":method", "GET"}, {":path", "/"}, {":authority", bad}]
         assert HeaderTranslator.validate_request_pseudo(decoded) == {:error, :invalid_authority}
       end
+    end
+
+    test "rejects a present-but-empty :authority" do
+      # HPACK static index 1 is an empty `:authority`, and the codec pair
+      # normalizes the decoded `nil` to `""` — so an empty string here means
+      # the peer really sent one, not that the field was absent.
+      decoded = [{":method", "GET"}, {":path", "/"}, {":authority", ""}]
+      assert HeaderTranslator.validate_request_pseudo(decoded) == {:error, :invalid_authority}
     end
 
     test "rejects CR/LF/NUL in :authority (Host header injection)" do
@@ -576,6 +592,116 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
 
       assert HeaderTranslator.validate_request_pseudo(decoded) ==
                {:error, :invalid_header_value}
+    end
+  end
+
+  # ── F22 — the nine h2spec cases the validator did not see ──────────────
+  #
+  # Every one of these was served with a normal 200 where RFC 9113 requires
+  # RST_STREAM(PROTOCOL_ERROR). `validate_request/1` is the grown validator;
+  # `validate_request_pseudo/1` delegates to it, so the bridge picks all of
+  # this up, and `H2HolderCodec.do_open_holder_stream/8` now calls it too so
+  # the direct H2→H2 path enforces the same rules.
+  describe "validate_request/1 — RFC 9113 §8.2 / §8.3 request shape (F22)" do
+    defp valid_request(extra \\ []) do
+      [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", "api.example.com"},
+        {":path", "/v1/items"}
+      ] ++ extra
+    end
+
+    test "accepts a well-formed request" do
+      assert HeaderTranslator.validate_request(valid_request()) == :ok
+    end
+
+    test "rejects a pseudo-header after a regular field (h2spec 8.1.2.1/4)" do
+      decoded = [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", "api.example.com"},
+        {"accept", "*/*"},
+        {":path", "/late"}
+      ]
+
+      assert HeaderTranslator.validate_request(decoded) == {:error, :pseudo_after_regular}
+    end
+
+    test "rejects an unknown pseudo-header (h2spec 8.1.2.1/1)" do
+      # Ordering is checked first, so the unknown pseudo goes among the
+      # pseudo-headers — otherwise this would report :pseudo_after_regular.
+      decoded = [{":foo", "bar"} | valid_request()]
+
+      assert HeaderTranslator.validate_request(decoded) == {:error, :unknown_pseudo_header}
+    end
+
+    test "rejects a response pseudo-header in a request (h2spec 8.1.2.1/2)" do
+      decoded = [{":status", "200"} | valid_request()]
+
+      assert HeaderTranslator.validate_request(decoded) == {:error, :unknown_pseudo_header}
+    end
+
+    test "rejects a missing :scheme (h2spec 8.1.2.3/3)" do
+      decoded = [
+        {":method", "GET"},
+        {":authority", "api.example.com"},
+        {":path", "/v1/items"}
+      ]
+
+      assert HeaderTranslator.validate_request(decoded) == {:error, :missing_scheme}
+    end
+
+    test "allows a missing :scheme for CONNECT (RFC 9113 §8.3.1)" do
+      decoded = [{":method", "CONNECT"}, {":authority", "h.test:443"}, {":path", "/"}]
+
+      assert HeaderTranslator.validate_request(decoded) == :ok
+    end
+
+    test "rejects an uppercase field name (h2spec 8.1.2/1)" do
+      assert HeaderTranslator.validate_request(valid_request([{"X-Test", "1"}])) ==
+               {:error, :uppercase_field_name}
+    end
+
+    test "rejects connection-specific fields (h2spec 8.1.2.2/1)" do
+      for name <- ~w(connection keep-alive proxy-connection transfer-encoding upgrade) do
+        assert HeaderTranslator.validate_request(valid_request([{name, "keep-alive"}])) ==
+                 {:error, :connection_specific_field},
+               "#{name} must be refused"
+      end
+    end
+
+    test "rejects te with a value other than trailers (h2spec 8.1.2.2/2)" do
+      assert HeaderTranslator.validate_request(valid_request([{"te", "trailers, deflate"}])) ==
+               {:error, :invalid_te}
+
+      assert HeaderTranslator.validate_request(valid_request([{"te", "trailers"}])) == :ok
+    end
+
+    test "te is matched case-insensitively (RFC 9110 §10.1.4)" do
+      # Transfer-coding names are case-insensitive, and the scrub this
+      # validator replaced downcased before comparing — a byte-exact match
+      # turned `te: Trailers` into a reset stream.
+      assert HeaderTranslator.validate_request(valid_request([{"te", "Trailers"}])) == :ok
+      assert HeaderTranslator.validate_request(valid_request([{"te", "TRAILERS"}])) == :ok
+    end
+
+    test "an injecting field NAME is reported as an injection, not as an uppercase letter" do
+      # Both rules match `x-evil\r\nInjected`; the security-relevant one wins.
+      decoded = valid_request([{"x-evil\r\nInjected", "1"}])
+
+      assert HeaderTranslator.validate_request(decoded) == {:error, :invalid_header_value}
+    end
+  end
+
+  describe "validate_trailers/1 (F22)" do
+    test "rejects a pseudo-header in trailers (h2spec 8.1.2.1/3)" do
+      assert HeaderTranslator.validate_trailers([{":method", "GET"}, {"x-checksum", "abc"}]) ==
+               {:error, :pseudo_in_trailers}
+    end
+
+    test "accepts a regular trailer section" do
+      assert HeaderTranslator.validate_trailers([{"x-checksum", "abc"}]) == :ok
     end
   end
 end

@@ -168,6 +168,77 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyAssertionTest do
     end
   end
 
+  describe "a request body that never fully arrives" do
+    test "is answered 400 and recorded from the bytes that DID arrive" do
+      # The failed prebuffer has already taken bytes off the socket and they
+      # are gone from the connection. Re-draining the body for the recording
+      # made the client wait out a second read budget for its 400 and spliced
+      # the pre- and post-loss halves together as if contiguous; the partial
+      # bytes now come back with the error instead.
+      tenant = create_tenant()
+
+      # The client keeps the connection open, so the refusal is driven by the
+      # inbound read timeout — keep it short.
+      {:ok, tenant} =
+        tenant
+        |> Ash.Changeset.for_update(:update_pool_settings, %{read_timeout_ms: 1000})
+        |> Ash.update(authorize?: false)
+
+      _mock = create_mock_with_request_assertion(tenant, "not_empty")
+
+      {client_sock, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+      partial = "partialXY"
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "POST /assert-body HTTP/1.1\r\n" <>
+            "Host: assert.test\r\n" <>
+            "Content-Type: application/json\r\n" <>
+            "Content-Length: 50\r\n" <>
+            "Connection: close\r\n\r\n" <> partial
+        )
+
+      # The rest of the declared body never comes, and the client does NOT
+      # close — the proxy must answer once its own read budget expires.
+      started = System.monotonic_time(:millisecond)
+      response = recv_all(client_sock)
+      elapsed = System.monotonic_time(:millisecond) - started
+
+      assert Task.await(task, 10_000) == :ok
+
+      # Re-draining the body for the recording made the client wait out a
+      # second budget (@drain_budget_ms, 1.5s) on top of the read timeout.
+      assert elapsed < 2_000,
+             "the 400 took #{elapsed}ms — the refusal is draining the body again"
+
+      assert String.starts_with?(response, "HTTP/1.1 400"),
+             "expected a 400 for the truncated body, got: #{inspect(response)}"
+
+      assert wait_for_recorded_request_body(tenant.id, partial),
+             "the recorded exchange lost the body bytes the client did send"
+    end
+
+    defp wait_for_recorded_request_body(tenant_id, expected, attempts \\ 100) do
+      {:ok, %{rows: rows}} =
+        ReactiveProxy.TrafficRepo.query(
+          "SELECT request_text_body FROM http_exchanges WHERE tenant_id = $1",
+          [Ecto.UUID.dump!(tenant_id)]
+        )
+
+      cond do
+        Enum.any?(rows, fn [body] -> body == expected end) ->
+          true
+
+        attempts == 0 ->
+          false
+
+        true ->
+          Process.sleep(20) && wait_for_recorded_request_body(tenant_id, expected, attempts - 1)
+      end
+    end
+  end
+
   describe "a spy asserting on the request body" do
     test "sees the payload and still forwards it upstream verbatim" do
       tenant = create_tenant()

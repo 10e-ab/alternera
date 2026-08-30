@@ -24,6 +24,7 @@ defmodule ReactiveProxy.SystemTest.ProbeHostAuthTest do
   """
 
   use ExUnit.Case, async: false
+  require Ash.Query
   require Logger
 
   @moduletag :system_test
@@ -112,6 +113,15 @@ defmodule ReactiveProxy.SystemTest.ProbeHostAuthTest do
         rpc_invalidate(tenant.id, profile.id)
       end
 
+      # The probes too. They cannot intercept traffic (`TestMatcher` rejects
+      # `:probe` before matching), so leaving them behind breaks nothing — but
+      # a run killed mid-file leaves rows named "Host Auth Probe N" with empty
+      # conditions sitting in the shared tenant, which is exactly what a
+      # catch-all mock looks like to anyone triaging a later suite.
+      for probe <- list_probes(tenant.id) do
+        Ash.destroy!(probe, tenant: tenant.id, authorize?: false)
+      end
+
       rpc_invalidate(tenant.id, nil)
     end)
 
@@ -123,6 +133,13 @@ defmodule ReactiveProxy.SystemTest.ProbeHostAuthTest do
   defp list_profiles(tenant_id) do
     AuthProfile
     |> Ash.Query.for_read(:read)
+    |> Ash.read!(tenant: tenant_id, authorize?: false)
+  end
+
+  defp list_probes(tenant_id) do
+    ProbeTest
+    |> Ash.Query.for_read(:read)
+    |> Ash.Query.filter(type == :probe)
     |> Ash.read!(tenant: tenant_id, authorize?: false)
   end
 

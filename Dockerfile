@@ -7,13 +7,19 @@
 # This file is based on these images:
 #
 #   - https://hub.docker.com/r/hexpm/elixir/tags - for the build image
-#   - https://hub.docker.com/_/debian/tags?name=bookworm-20260623-slim - for the release image
+#   - https://hub.docker.com/_/debian/tags?name=trixie-20260623-slim - for the release image
 #   - https://pkgs.org/ - resource for finding needed packages
-#   - Ex: docker.io/hexpm/elixir:1.20.2-erlang-29.0.3-debian-bookworm-20260623-slim
+#   - Ex: docker.io/hexpm/elixir:1.20.2-erlang-29.0.3-debian-trixie-20260623-slim
 #
+# DEBIAN_VERSION is trixie, not bookworm, for OpenSSL: bookworm ships 3.0,
+# whose `crypto:supports()` reports NO KEMs, so `ssl:groups(:default)` has no
+# `x25519mlkem768` and neither TLS listener can offer a post-quantum key
+# exchange (CONFORMANCE_FINDINGS.md F28 — testssl `FS_KEMs`). Trixie ships
+# OpenSSL 3.5, which has ML-KEM. Builder and runner must move together: the
+# release links the runner image's libcrypto at run time.
 ARG ELIXIR_VERSION=1.20.2
 ARG OTP_VERSION=29.0.3
-ARG DEBIAN_VERSION=bookworm-20260623-slim
+ARG DEBIAN_VERSION=trixie-20260623-slim
 
 ARG BUILDER_IMAGE="docker.io/hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"
 ARG RUNNER_IMAGE="docker.io/debian:${DEBIAN_VERSION}"
@@ -194,7 +200,7 @@ FROM ${RUNNER_IMAGE} AS final-base
 # curl + netcat are used by the runner scripts (health probes, ntfy); they are
 # tiny and harmless in the slim variant, so they stay in the shared base.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends libstdc++6 openssl libncurses5 locales ca-certificates curl netcat-openbsd \
+  && apt-get install -y --no-install-recommends libstdc++6 openssl libncurses6 locales ca-certificates curl netcat-openbsd \
   && rm -rf /var/lib/apt/lists/*
 
 # Set the locale

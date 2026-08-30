@@ -1,7 +1,11 @@
 # Development Dockerfile for ReactiveProxy
 # This provides a development environment with hot reload
 
-FROM hexpm/elixir:1.20.2-erlang-29.0.3-debian-bookworm-20260623-slim
+# Trixie, not bookworm, for OpenSSL 3.5: bookworm's 3.0 has no ML-KEM, so the
+# BEAM offers no post-quantum key exchange on either TLS listener
+# (CONFORMANCE_FINDINGS.md F28 — testssl `FS_KEMs`). Keep in step with
+# `Dockerfile`'s DEBIAN_VERSION and `Dockerfile.ci`.
+FROM hexpm/elixir:1.20.2-erlang-29.0.3-debian-trixie-20260623-slim
 
 # Build args for host UID/GID matching (set via .env or environment)
 ARG USER_UID=1000
@@ -20,14 +24,40 @@ RUN apt-get update && \
     lsof \
     netcat-openbsd \
     iproute2 \
-    watchman \
+    gnupg \
+    python3 \
+    iputils-ping \
     && rm -rf /var/lib/apt/lists/*
 
 # Note: Node.js is not required as the project uses standalone esbuild and tailwind binaries
 
+# Docker-outside-of-Docker: let the app exec `docker` against the host's daemon
+# via the bind-mounted socket (docker-compose.yml). Debian's own `docker.io`
+# package is too old to talk to a modern host daemon (bookworm shipped client
+# API 1.41 vs the daemon's minimum-supported 1.44), so pull the CLI from
+# Docker's own apt repo.
+#
+# `watchman` was in the list above until 2026-08-24 and is NOT in trixie.
+# Nothing here needed it: Phoenix's file_system watches via `inotify-tools`
+# on Linux, which is installed.
+RUN install -m 0755 -d /etc/apt/keyrings && \
+    curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc && \
+    chmod a+r /etc/apt/keyrings/docker.asc && \
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian trixie stable" \
+      > /etc/apt/sources.list.d/docker.list && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends docker-ce-cli docker-compose-plugin && \
+    rm -rf /var/lib/apt/lists/*
+
+# GID must match the host's `docker` group so the non-root deploy user can
+# access the bind-mounted socket.
+ARG DOCKER_GID=989
+
 # Create non-root user matching host deploy user
 RUN groupadd --gid $USER_GID deploy && \
-    useradd --uid $USER_UID --gid $USER_GID --create-home deploy
+    useradd --uid $USER_UID --gid $USER_GID --create-home deploy && \
+    groupadd --gid $DOCKER_GID docker && \
+    usermod --append --groups docker deploy
 
 # Set working directory and give ownership to deploy user
 WORKDIR /app

@@ -73,6 +73,7 @@ defmodule ReactiveProxy.Conformance.Http11ProbeRunner do
   alias ReactiveProxy.Conformance.Http11ProbeReport
   alias ReactiveProxy.Conformance.LoopbackRelay
   alias ReactiveProxy.Conformance.ProbeUpstream
+  alias ReactiveProxy.Conformance.Waivers
 
   require Logger
 
@@ -341,7 +342,8 @@ defmodule ReactiveProxy.Conformance.Http11ProbeRunner do
          {:ok, cases, retry_info} <- retry_errors(opts, cases, gateway, log) do
       case Http11ProbeReport.validity_problems(cases) do
         [] ->
-          {annotated, base_extra} = annotate(opts, cases, reports_dir, log)
+          waived = waive(cases, suite(opts), log)
+          {annotated, base_extra} = annotate(opts, waived, reports_dir, log)
           extra = Map.merge(base_extra, retry_info)
           summary = Http11ProbeReport.summary(annotated)
 
@@ -479,6 +481,41 @@ defmodule ReactiveProxy.Conformance.Http11ProbeRunner do
   # The forward suite reads the newest reverse report and tags every case
   # that behaved differently at the two doors — the single most useful
   # output of having two suites, and the reason they share a corpus.
+  # ── Waived cases ────────────────────────────────────────────────────────
+  #
+  # The register is `ReactiveProxy.Conformance.Waivers` — what qualifies, the
+  # long-form reasons, and the deliberate reds that are pointedly NOT waived.
+  #
+  # Applied BEFORE annotation so the two survive together: annotation prepends
+  # its `[differs-from-reverse]` note to `detail`, and running it second would
+  # otherwise overwrite the waiver reason with it. Note this does NOT take the
+  # case out of the `differing` set — unlike h2spec, this suite's annotator
+  # compares statuses, and a `skip` here against a `pass` at the reverse door
+  # is still a difference. That is the honest answer for
+  # `COMP-METHOD-CONNECT`: the doors really do differ on CONNECT, and a
+  # waiver says "not a failure", not "not a difference".
+  #
+  # `validity_problems/1` has already run on the UNWAIVED cases — a waiver
+  # must never be able to hide a run that cannot be believed.
+  defp waive(cases, suite, log) do
+    waivers = Waivers.for_suite(suite)
+
+    if waivers == %{} do
+      cases
+    else
+      Enum.map(cases, fn c ->
+        case Map.fetch(waivers, c.id) do
+          {:ok, reason} when c.status != :skip ->
+            log.("[#{suite}] #{c.id} waived: #{reason}")
+            %{c | status: :skip, detail: reason}
+
+          _ ->
+            c
+        end
+      end)
+    end
+  end
+
   defp annotate(opts, cases, reports_dir, log) do
     case Keyword.fetch!(opts, :listener) do
       :reverse ->
@@ -1163,7 +1200,12 @@ defmodule ReactiveProxy.Conformance.Http11ProbeRunner do
       "rp-http11probe-#{paths.stamp}-#{System.unique_integer([:positive])}"
 
     ["run", "--rm", "--name", container] ++
-      ["-v", "#{Path.expand(paths.work)}:/work", "--workdir", "/work"] ++
+      [
+        "-v",
+        "#{ReactiveProxy.Conformance.docker_mount_path(paths.work)}:/work",
+        "--workdir",
+        "/work"
+      ] ++
       ["--add-host", "#{target_name(opts)}:#{gateway}"] ++
       [Keyword.fetch!(opts, :image)] ++
       ["--host", target_name(opts), "--port", to_string(probe_target_port(opts))] ++

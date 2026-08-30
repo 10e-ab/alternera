@@ -17,6 +17,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1Head do
   the same reason rule matching shares `ConditionEvaluator`.
   """
 
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
+
   @doc """
   True when the first line is COMPLETE and can never begin a servable
   request, so waiting for more bytes is pointless.
@@ -69,10 +71,153 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1Head do
   def parse_header_lines(lines) do
     Enum.flat_map(lines, fn line ->
       case String.split(line, ":", parts: 2) do
-        [k, v] -> [{String.downcase(String.trim(k)), String.trim(v)}]
+        [k, v] -> [{String.downcase(H1Grammar.trim_ows(k)), H1Grammar.trim_ows(v)}]
         _ -> []
       end
     end)
+  end
+
+  @doc """
+  The configured request-head size limits, in one place.
+
+  `:max_header_count` and `:max_header_size_bytes` are the pre-auth
+  header-bomb guards (Apache-shaped defaults, `config/config.exs`, overridable
+  by env var); `max_head_bytes/0` is the total head cap. Read through here
+  rather than inline so the peek and the serving path cannot enforce different
+  numbers — the whole reason this module exists.
+  """
+  @spec max_header_count() :: pos_integer()
+  def max_header_count, do: security_config(:max_header_count, 100)
+
+  @doc "See `max_header_count/0`."
+  @spec max_header_size_bytes() :: pos_integer()
+  def max_header_size_bytes, do: security_config(:max_header_size_bytes, 8192)
+
+  @doc "See `max_header_count/0`."
+  @spec max_head_bytes() :: pos_integer()
+  def max_head_bytes, do: 64 * 1024
+
+  @doc """
+  Why a head blew `max_head_bytes/0`: the HEADER FIELDS (`431`) or the
+  REQUEST LINE (`400`/`414`).
+
+  `:erlang.decode_packet` hands the forward door string methods and the
+  reverse door atoms for the methods it knows, and the two doors had grown
+  their own copies of this classification that disagreed — a request line
+  longer than the cap read as "header fields too large" at one door and
+  "request line too large" at the other. One rule, one answer.
+  """
+  @spec head_too_large_kind(binary()) :: :header_fields | :request_line
+  def head_too_large_kind(buffer) do
+    case :binary.match(buffer, "\r\n") do
+      # The request line ended INSIDE the cap, so it is the fields that grew.
+      {pos, 2} -> if pos < max_head_bytes(), do: :header_fields, else: :request_line
+      :nomatch -> :request_line
+    end
+  end
+
+  @doc """
+  True when the request target is asterisk-form (`*`) with a method other
+  than `OPTIONS` (RFC 9112 §3.2.4).
+
+  Accepts the method as an atom or a binary, because the two doors' parsers
+  hand it over differently.
+  """
+  @spec asterisk_form_misuse?(term(), term()) :: boolean()
+  def asterisk_form_misuse?(method, "*"), do: not options_method?(method)
+  def asterisk_form_misuse?(_method, _target), do: false
+
+  @doc "True for `OPTIONS` as either an atom or a binary."
+  @spec options_method?(term()) :: boolean()
+  def options_method?(:OPTIONS), do: true
+  def options_method?("OPTIONS"), do: true
+  def options_method?(_), do: false
+
+  defp security_config(key, default) do
+    proxy = Application.get_env(:reactive_proxy, :proxy, [])
+    defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+
+    Keyword.get(proxy, key, Keyword.get(defaults, key, default))
+  end
+
+  @doc """
+  Enforce the header-bomb limits on an assembled head.
+
+  Takes the RAW lines and the parsed pairs because the two limits count
+  different things: the count limit counts LINES the client sent (counting
+  surviving pairs would let a bomb dodge it entirely by padding with
+  colon-less junk, which the lenient parse discards before it is ever
+  counted), while the size limit measures the parsed name+value.
+
+  **Call this where the head is ASSEMBLED, not only where it is still
+  incomplete.** Both front doors used to check their caps inside the
+  "keep reading" branch of the read loop, so a head that arrived complete —
+  in one `recv`, or split so that the terminator landed in the second — was
+  never measured at all. Writing the head in two packets was enough to walk
+  a 10,000-header request straight past a limit the operator had configured.
+  """
+  @spec validate_head_limits([binary()], [{binary(), binary()}]) ::
+          :ok | {:error, :too_many_headers | :header_too_large}
+  def validate_head_limits(lines, headers) do
+    cond do
+      length(lines) > max_header_count() ->
+        {:error, :too_many_headers}
+
+      oversized_field?(headers, max_header_size_bytes()) ->
+        {:error, :header_too_large}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp oversized_field?(headers, max_size) do
+    Enum.any?(headers, fn {k, v} -> byte_size(k) + byte_size(v) > max_size end)
+  end
+
+  @doc """
+  True when a RAW header line is one we must not forward.
+
+  Three shapes, one principle — **never emit a line we cannot faithfully
+  represent** (F7):
+
+    * **No colon.** `parse_header_lines/1` DROPS such a line, and the pool
+      path then sends the original `headers_block` bytes upstream. So the
+      line is absent from what we record, absent from what rules and mocks
+      match, absent from what the operator sees in the monitor — and present
+      on the wire. A client that can put a line on the wire that we drop and
+      the origin honours has a header-injection primitive, and an
+      interception proxy that shows you one request while sending another has
+      failed at the one job it exists for.
+    * **A field name that is not a token.** Whitespace before the colon is
+      the dangerous member: `parse_header_lines/1` trims the name, so
+      `Content-Length : 34` reads as `content-length` HERE and as a junk line
+      at any hop that follows RFC 9112 §5.1 — we wait for a 34-byte body
+      nobody is sending, and that is a request-boundary disagreement. Check
+      the RAW name for exactly that reason; the trimmed one cannot see it.
+      (The same trap as `strip_port/1` and the raw `Host` value in F9.)
+    * **A C0 control or DEL in the value.** CR and LF are response-splitting
+      primitives. NUL additionally cannot be RECORDED — Postgres text rejects
+      it, so those exchanges were quarantined as poison rows and lost
+      entirely, which is the case you most want in the log.
+
+  obs-text (`0x80`-`0xFF`) in a VALUE stays legal, per RFC 9110 §5.5 — this
+  is not an ASCII check, and refusing it would break real clients.
+  """
+  @spec invalid_field_line?(binary()) :: boolean()
+  def invalid_field_line?(line) do
+    case :binary.split(line, ":") do
+      [_no_colon] -> true
+      [raw_name, raw_value] -> not token?(raw_name) or control_char_in_value?(raw_value)
+    end
+  end
+
+  defdelegate token?(bin), to: ReactiveProxy.Proxy.Streaming.H1Grammar
+
+  # HTAB (0x09) is legal inside a field value; every other C0 control, and
+  # DEL, is not.
+  defp control_char_in_value?(value) do
+    for(<<c <- value>>, (c < 0x20 and c != 0x09) or c == 0x7F, do: c) != []
   end
 
   @doc """

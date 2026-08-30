@@ -181,4 +181,275 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
                String.duplicate("Quick brown fox jumps over the lazy dog. ", 40)
     end
   end
+
+  describe "chunk-size grammar (RFC 9112 §7.1) — F1" do
+    # `chunk-size = 1*HEXDIG`. Each of these was accepted before, and then the
+    # ORIGINAL bytes were forwarded to the upstream unchanged — accepting
+    # leniently and forwarding verbatim is what hands the framing disagreement
+    # to the backend. All three reference proxies in the HTTP Garden answer 400.
+    test "refuses a signed chunk size" do
+      # `Integer.parse/2` accepts a leading sign: `+5` read as 5 and `-0` as 0,
+      # i.e. as the terminating chunk. (`-1` was already refused, but only by
+      # the `n >= 0` guard, not by the grammar.)
+      for size <- ["+5", "-0", "-1", "+0"] do
+        assert {:error, :invalid_chunk_size} =
+                 H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), size <> "\r\nhello\r\n0\r\n\r\n"),
+               "expected #{inspect(size)} to be refused as a chunk size"
+      end
+    end
+
+    test "refuses whitespace around the chunk size, including a bare CR" do
+      # `String.trim/1` stripped leading and trailing whitespace INCLUDING
+      # `\r`, so `2\r\r;a` parsed as size 2. That is `trophy/03-cr-in-chunk-ext`,
+      # which hides a second request behind exactly that line.
+      for size <- ["\t5", "           0", " 5", "5 ", "2\r"] do
+        assert {:error, :invalid_chunk_size} =
+                 H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), size <> "\r\nhello\r\n0\r\n\r\n"),
+               "expected #{inspect(size)} to be refused as a chunk size"
+      end
+    end
+
+    test "refuses a chunk size that is not pure hex" do
+      # NB "0b1" belongs on the ACCEPT side — it is three hex digits (0xB1),
+      # not a binary literal.
+      for size <- ["5_", "0x5", "5xyz", "", "5g", "٥"] do
+        assert {:error, :invalid_chunk_size} =
+                 H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), size <> "\r\nhello\r\n0\r\n\r\n"),
+               "expected #{inspect(size)} to be refused as a chunk size"
+      end
+    end
+
+    test "accepts hex in either case, and a chunk extension" do
+      assert {:done, _, <<>>, _} =
+               H1ChunkedDecoder.feed(
+                 H1ChunkedDecoder.new(unwrap: true),
+                 "A\r\n0123456789\r\n0\r\n\r\n"
+               )
+
+      assert {:done, "hello", <<>>, _} =
+               H1ChunkedDecoder.feed(
+                 H1ChunkedDecoder.new(unwrap: true),
+                 "5;name=value\r\nhello\r\n0\r\n\r\n"
+               )
+
+      assert {:done, "hello", <<>>, _} =
+               H1ChunkedDecoder.feed(
+                 H1ChunkedDecoder.new(unwrap: true),
+                 "5;n=\"v;x\"\r\nhello\r\n0\r\n\r\n"
+               )
+    end
+
+    test "caps the chunk-size line whether or not the CRLF arrives with it" do
+      # The 4 KiB cap was enforced only on the "still arriving" branch, so a
+      # peer that wrote the whole line AND its CRLF in one go skipped it: this
+      # 80 KB of syntactically VALID extensions was accepted and forwarded.
+      # Read boundaries are not a security boundary — both paths must refuse.
+      line = "5" <> String.duplicate(";a=b", 20_000)
+      whole = line <> "\r\nhello\r\n0\r\n\r\n"
+
+      assert {:error, :chunk_size_line_too_long} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), whole)
+
+      # Split so the CRLF lands in a later feed — the branch that always
+      # worked. The first part must stay UNDER the cap, or it is refused on
+      # the "still arriving" branch and the second branch is never reached.
+      {head, tail} = String.split_at(whole, 3_000)
+      {:more, _, d} = H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), head)
+      assert {:error, :chunk_size_line_too_long} = H1ChunkedDecoder.feed(d, tail)
+    end
+
+    test "refuses a control character inside a chunk extension" do
+      # A CTL inside an extension is where a stricter or sloppier hop would end
+      # the line somewhere else than we do.
+      for ext <- [";a\rb", ";a\0b", ";a\x7Fb"] do
+        assert {:error, :invalid_chunk_ext} =
+                 H1ChunkedDecoder.feed(
+                   H1ChunkedDecoder.new(),
+                   "5" <> ext <> "\r\nhello\r\n0\r\n\r\n"
+                 ),
+               "expected #{inspect(ext)} to be refused as a chunk extension"
+      end
+    end
+
+    test "refuses a chunk extension that is not the RFC 9112 §7.1.1 grammar" do
+      # `;` with no name is SMUG-CHUNK-BARE-SEMICOLON; `;bad[=x` is
+      # SMUG-CHUNK-EXT-INVALID-TOKEN. Both were forwarded with a 200 until
+      # 2026-08-24 — see the note above `scan_trailer_section/1`.
+      refusals = [
+        ";",
+        ";;a",
+        ";a;",
+        ";bad[=x",
+        # `=` with no value, and a value that is neither token nor quoted-string
+        ";a=",
+        ";a=b[c",
+        # unterminated quoted-string, and a quoted-string with a bare CR in it
+        ";a=\"unterminated",
+        ";a=\"v\rx\"",
+        # a token may not be quoted halfway through
+        ";a=b\"c\"",
+        # trailing junk after a complete quoted-string value
+        ";a=\"v\"x"
+      ]
+
+      for ext <- refusals do
+        assert {:error, :invalid_chunk_ext} =
+                 H1ChunkedDecoder.feed(
+                   H1ChunkedDecoder.new(),
+                   "5" <> ext <> "\r\nhello\r\n0\r\n\r\n"
+                 ),
+               "expected #{inspect(ext)} to be refused as a chunk extension"
+      end
+    end
+
+    test "accepts every chunk extension the grammar allows" do
+      accepted = [
+        ";a",
+        ";a=b",
+        ";a;b",
+        ";a=b;c=d",
+        # quoted-string values, including a quoted `;` and a quoted-pair
+        ";a=\"v;x\"",
+        ";a=\"v\\\"x\"",
+        ";a=\"\"",
+        # BWS is in the ABNF for chunk-ext (unlike the chunk-size itself, N6)
+        ";a = b",
+        "; a ; b = \"c\"",
+        # the one extension deployed at scale: AWS SigV4 streaming uploads
+        ";chunk-signature=1a2b3c"
+      ]
+
+      for ext <- accepted do
+        assert {:done, "hello", <<>>, []} =
+                 H1ChunkedDecoder.feed(
+                   H1ChunkedDecoder.new(unwrap: true),
+                   "5" <> ext <> "\r\nhello\r\n0\r\n\r\n"
+                 ),
+               "expected #{inspect(ext)} to be accepted as a chunk extension"
+      end
+    end
+  end
+
+  describe "trailer section" do
+    test "refuses a bare LF where the trailer section should be" do
+      # SMUG-CHUNK-LF-TRAILER. This used to buffer the `\n` and wait for bytes
+      # that never arrive, so the client timed out instead of getting an answer.
+      assert {:error, :malformed_trailer} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "5\r\nhello\r\n0\r\n\n")
+    end
+
+    test "refuses a bare CR or LF inside a trailer line, and obs-fold" do
+      for tail <- [
+            "X-A: b\r\n\n",
+            "X-A: b\nX-B: c\r\n\r\n",
+            "X-A: b\rX-B: c\r\n\r\n",
+            " X-A: b\r\n\r\n"
+          ] do
+        assert {:error, :malformed_trailer} =
+                 H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "0\r\n" <> tail),
+               "expected trailer section #{inspect(tail)} to be refused"
+      end
+    end
+
+    test "still accepts a valid trailer section, whole or split" do
+      assert {:done, _, <<>>, [{"x-a", "b"}]} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "0\r\nX-A: b\r\n\r\n")
+
+      # A partial line, and a `\r` whose `\n` has not arrived yet, are not
+      # errors — the scan has to say "valid so far" or byte-at-a-time input
+      # would be refused.
+      {:more, _, d} = H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "0\r\nX-A: b\r")
+      assert {:done, _, <<>>, [{"x-a", "b"}]} = H1ChunkedDecoder.feed(d, "\n\r\n")
+    end
+
+    test "caps the trailer section however the reads happen to split" do
+      # The cap used to be checked only on the "still arriving" branch, so a
+      # section whose terminator landed in the SAME feed was never measured:
+      # the identical bytes were accepted or refused depending on where TCP
+      # split the read — the wrong-side-of-the-branch shape F12 fixed for the
+      # chunk-size line.
+      line = "x-pad: " <> String.duplicate("a", 100) <> "\r\n"
+      oversized = "0\r\n" <> String.duplicate(line, 200) <> "\r\n"
+
+      assert byte_size(oversized) > 16 * 1024
+
+      assert {:error, :trailer_section_too_long} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), oversized)
+
+      # Split across two feeds: the same answer.
+      half = div(byte_size(oversized), 2)
+      {first, second} = String.split_at(oversized, half)
+
+      assert {:error, :trailer_section_too_long} =
+               (case H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), first) do
+                  {:more, _, d} -> H1ChunkedDecoder.feed(d, second)
+                  other -> other
+                end)
+    end
+
+    test "accepts a message with no trailers at all" do
+      assert {:done, _, <<>>, []} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "5\r\nhello\r\n0\r\n\r\n")
+    end
+  end
+
+  describe "trailer-section field-line grammar" do
+    # The scan used to check line endings and the first byte only, so these
+    # lines were ACCEPTED and replayed verbatim to the other hop while
+    # `parse_trailer_lines/1` dropped them — the proxy forwarding a field that
+    # nothing it records, matches or reports could ever see.
+    defp trailered(trailer_section) do
+      "0\r\n" <> trailer_section <> "\r\n"
+    end
+
+    test "refuses a colon-less trailer line" do
+      d = H1ChunkedDecoder.new()
+
+      assert {:error, :malformed_trailer} =
+               H1ChunkedDecoder.feed(d, trailered("X-Injected\r\nTrailer: v\r\n"))
+    end
+
+    test "refuses a space before the colon" do
+      d = H1ChunkedDecoder.new()
+
+      assert {:error, :malformed_trailer} =
+               H1ChunkedDecoder.feed(d, trailered("Trailer : v\r\n"))
+    end
+
+    test "refuses a NUL in a trailer value" do
+      d = H1ChunkedDecoder.new()
+
+      assert {:error, :malformed_trailer} =
+               H1ChunkedDecoder.feed(d, trailered("Trailer: a\0b\r\n"))
+    end
+
+    test "accepts an ordinary trailer section" do
+      d = H1ChunkedDecoder.new()
+
+      assert {:done, _consumed, <<>>, trailers} =
+               H1ChunkedDecoder.feed(d, trailered("Trailer: v\r\nX-Other: 1\r\n"))
+
+      assert trailers == [{"trailer", "v"}, {"x-other", "1"}]
+    end
+
+    test "obs-text in a trailer value is still allowed" do
+      d = H1ChunkedDecoder.new()
+
+      assert {:done, _consumed, <<>>, [{"trailer", value}]} =
+               H1ChunkedDecoder.feed(d, trailered("Trailer: caf\xC3\xA9\r\n"))
+
+      assert value == "caf\xC3\xA9"
+    end
+
+    test "the incremental scan reaches the same verdict byte by byte" do
+      # `trailer_scan_pos` resumes the scan at the last validated line
+      # boundary; a per-byte feed is what proves the resume point is right.
+      wire = trailered("Trailer: v\r\nX-Other: 1\r\n")
+
+      assert {:done, _consumed, <<>>} = feed_byte_by_byte(H1ChunkedDecoder.new(), wire)
+
+      bad = trailered("Trailer: v\r\nX-Injected\r\n")
+      assert {:error, :malformed_trailer} = feed_byte_by_byte(H1ChunkedDecoder.new(), bad)
+    end
+  end
 end

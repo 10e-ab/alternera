@@ -34,6 +34,49 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPairTest do
              ]
     end
 
+    test "an INDEXED static-table entry with an empty value decodes as \"\", not nil (F17)" do
+      # 0x82 = static index 2 (:method GET), 0xba = index 58 (user-agent, empty
+      # value), 0x81 = index 1 (:authority, empty value). HPAX hands both empty
+      # ones back as `nil`; the H2->H1 translator builds the H1 head as iodata
+      # and raised on them ("not an iodata term"), which the rescue turned into
+      # a refused stream. h2spec `generic/5/1` is exactly this block.
+      assert {:ok, headers, _state} = H2HpackCodecPair.decode(pair(), <<0x82, 0xBA, 0x81>>)
+
+      assert headers == [
+               {":method", "GET"},
+               {"user-agent", ""},
+               {":authority", ""}
+             ]
+
+      assert Enum.all?(headers, fn {_k, v} -> is_binary(v) end)
+    end
+
+    test "malformed Huffman returns an error tuple instead of raising (F18)" do
+      # The three shapes h2spec `hpack/5.2` sends. HPAX returns `{:error, _}` for
+      # a bad index, an over-limit table-size update and — as it turns out —
+      # Huffman padding that is not all ones, but RAISES on the other two. The
+      # unrescued raise closed the whole connection (every multiplexed stream)
+      # with no GOAWAY. The suite could not see it: a closed connection
+      # satisfies its "GOAWAY(COMPRESSION_ERROR) / Connection closed" check.
+      # Either shape is now a connection error of type COMPRESSION_ERROR at the
+      # callers (RFC 9113 §4.3).
+      raising = [
+        # padding longer than 7 bits
+        <<0x40, 0x01, 0x61, 0x83, 0xFF, 0xFF, 0xFF>>,
+        # the EOS symbol encoded explicitly
+        <<0x40, 0x01, 0x61, 0x84, 0xFF, 0xFF, 0xFF, 0xFF>>
+      ]
+
+      for block <- raising do
+        assert {:error, {:compression_error, _detail}} = H2HpackCodecPair.decode(pair(), block)
+      end
+
+      # HPAX detects this one itself; it must keep flowing through the same
+      # `{:error, _}` branch rather than being swallowed by the rescue.
+      assert {:error, {:protocol_error, :invalid_huffman_encoding}} =
+               H2HpackCodecPair.decode(pair(), <<0x40, 0x01, 0x61, 0x81, 0x00>>)
+    end
+
     test "preserves header field byte values verbatim (no normalization)" do
       raw_value = "abc; q=0.5, def"
       headers = [{":method", "POST"}, {"x-custom", raw_value}]

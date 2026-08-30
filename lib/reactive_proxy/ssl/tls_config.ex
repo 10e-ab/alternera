@@ -53,6 +53,106 @@ defmodule ReactiveProxy.SSL.TLSConfig do
     "AES128-SHA"
   ]
 
+  # RFC 4492 static-ECDH: the certificate's key IS the key-agreement key.
+  @static_ecdh_key_exchanges [:ecdh_ecdsa, :ecdh_rsa]
+
+  @doc """
+  The cipher suites our TLS listeners (secure ingress, reverse listener)
+  offer: OTP's defaults for TLS 1.3 + 1.2, minus the four **static ECDH**
+  suites (`TLS_ECDH_ECDSA_*`, `TLS_ECDH_RSA_*`).
+
+  Static ECDH does key agreement with the certificate's own key, which (a)
+  has no forward secrecy and (b) requires `keyUsage: keyAgreement` on the
+  certificate. Public-CA EC certificates (Let's Encrypt, for one) carry
+  `keyUsage: digitalSignature` only, so negotiating one of those suites
+  uses the certificate contrary to its own extension — testssl grades that
+  `cert_keyUsage: HIGH` (CONFORMANCE_FINDINGS.md F27). An RSA certificate
+  never reached those suites, which is why this was invisible until an EC
+  certificate was served. Everything else in the default list (all AEAD,
+  all ECDHE/DHE) stays exactly as OTP orders it.
+  """
+  @spec server_cipher_suites() :: [:ssl.erl_cipher_suite()]
+  def server_cipher_suites do
+    :ssl.cipher_suites(:default, :"tlsv1.3")
+    |> Enum.reject(&(&1.key_exchange in @static_ecdh_key_exchanges))
+  end
+
+  # Belt and braces, and known to be a no-op today: on OTP 29 the TLS 1.3
+  # *default* list already excludes both SHA-1 schemes — they survive only in
+  # `:ssl.signature_algs(:all, _)`. It stays because RFC 8446 still lists them
+  # as permitted legacy schemes, so the day OTP moves them back into its
+  # default set is the day F34 returns without a line of our code changing.
+  @sha1_signature_schemes [:rsa_pkcs1_sha1, :ecdsa_sha1]
+
+  @doc """
+  The signature schemes our TLS listeners accept for handshake signatures:
+  OTP's TLS 1.3 defaults, minus the SHA-1 legacy schemes should OTP ever put
+  them back there.
+
+  **What fixes F34 is pinning the option at all — not the subtraction.**
+  Leaving `signature_algs` unset does NOT get you
+  `:ssl.signature_algs(:default, _)`: OTP's unset default is the wider `:all`
+  list, which still carries `rsa_pkcs1_sha1`, `ecdsa_sha1`, `{:sha224, :rsa}`
+  and `{:sha224, :ecdsa}`. So a TLS 1.2 client whose `signature_algorithms`
+  extension offers nothing better gets a ServerKeyExchange signed with
+  `RSA+SHA1`. Measured on the wire against a SHA-1-signed chain, OTP 29
+  (CONFORMANCE_FINDINGS.md F34, `testssl-reverse` `fs/FS_TLS12_sig_algs`):
+
+      signature_algs unset              -> {:signed_with, :rsa_pkcs1_sha1}
+      signature_algs = the 1.3 default  -> {:alert, 2, 71}  # insufficient_security
+
+  Both rows are the same code path; only the option differs. Do not "simplify"
+  this to the unset default on the grounds that the subtraction is a no-op —
+  the subtraction is, the pin is not.
+
+  The TLS **1.3** default list is the right base even for TLS 1.2: it
+  carries `rsa_pkcs1_sha256/384/512` and the ECDSA/EdDSA schemes, and OTP
+  maps them onto TLS 1.2's hash/sign pairs. Pinning the TLS **1.2** default
+  list instead is the trap this replaced — it has no TLS 1.3 scheme at all,
+  so every ECDSA/Ed25519 certificate fails over TLS 1.3.
+
+  It does NOT cover a TLS 1.2 client that omits `signature_algorithms`
+  entirely: RFC 5246 §7.4.1.4.1 makes `{sha1, rsa}` the mandated default
+  there, and OTP applies it below the option layer.
+  """
+  @spec server_signature_algs() :: [atom() | {atom(), atom()}]
+  def server_signature_algs do
+    :ssl.signature_algs(:default, :"tlsv1.3") -- @sha1_signature_schemes
+  end
+
+  @doc """
+  The signature schemes our TLS listeners accept **in certificates** — OTP's
+  full list, SHA-1 included.
+
+  `signature_algs` alone would cover certificates too (RFC 8446: with no
+  `signature_algorithms_cert`, `signature_algorithms` applies to both), so
+  pinning it without this would silently start refusing SHA-1-signed client
+  certificates and CA chains that worked yesterday. What F34 is about is the
+  signature WE produce in the handshake, not what a peer's certificate was
+  signed with years ago.
+
+  ⚠️ The two are NOT cleanly separated in OTP: whatever is in this list can
+  also be chosen as the handshake signature, so a door that sets it can still
+  be walked down by a client that narrows its offer. Measured against a
+  SHA-1-signed chain on OTP 29, with the legacy-only offer `testssl.sh` ends
+  its walk on:
+
+      reverse door (this option unset)  -> {:alert, 2, 71}  # refused
+      ingress door (this option set)    -> {:signed_with, {:sha224, :rsa}}
+
+  So F34 is closed at the reverse door and only narrowed at the ingress:
+  SHA-1 is gone from both, SHA-224 is still reachable here. `RSA+SHA1` did
+  not come back in that measurement, but nothing in OTP's selection rules
+  promises it cannot — the list is the list. That is the price of
+  authenticating SHA-1-signed client certificates, and it is why only the
+  secure ingress sets this; the reverse listener requests no client
+  certificate, leaves it unset, and gets a SHA-2-only list.
+  """
+  @spec server_signature_algs_cert() :: [atom() | {atom(), atom()}]
+  def server_signature_algs_cert do
+    :ssl.signature_algs(:all, :"tlsv1.3")
+  end
+
   @doc """
   Get SSL options for server-side TLS (accepting client connections)
   """

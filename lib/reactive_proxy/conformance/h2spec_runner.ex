@@ -71,10 +71,11 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
   alias ReactiveProxy.Conformance.LoopbackRelay
   alias ReactiveProxy.Conformance.OkUpstream
   alias ReactiveProxy.Conformance.ProbeUpstream
+  alias ReactiveProxy.Conformance.Waivers
 
   require Logger
 
-  @suites %{reverse: "h2spec", forward: "h2spec-forward"}
+  @suites %{reverse: "h2spec-reverse", forward: "h2spec-forward"}
   @listeners Map.keys(@suites)
 
   @local_hostname "localhost"
@@ -124,6 +125,10 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
           case_timeout_s: pos_integer(),
           log: (String.t() -> any())
         ]
+
+  # What `h2spec-reverse` was called before 2026-08-23. Reports written under
+  # the old id are still valid baselines — see `reverse_baseline/1`.
+  @legacy_reverse_suite_id "h2spec"
 
   @doc "Suite id for a listener, as registered in `ReactiveProxy.Conformance`."
   @spec suite_id(listener()) :: String.t()
@@ -278,6 +283,7 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
            {:ok, cases, runner_desc, output} <- with_fixtures(opts, runner, gateway, paths, log),
            :ok <- check_validity(opts, cases, log) do
         File.write!(paths.log, output)
+        cases = waive(cases, suite, log)
         {annotated, observations} = annotate(opts, cases, reports_dir, log)
         summary = H2specJunit.summary(annotated)
 
@@ -924,7 +930,8 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
         :reverse -> host_gateway_args()
       end
 
-    ["run", "--rm", "-v", "#{mount_dir}:/reports"] ++ add_host ++ [image]
+    ["run", "--rm", "-v", "#{ReactiveProxy.Conformance.docker_mount_path(mount_dir)}:/reports"] ++
+      add_host ++ [image]
   end
 
   # ── validity and annotation ──────────────────────────────────────────
@@ -946,6 +953,31 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
   # The forward suite reads the newest reverse report and tags every case
   # that behaved differently at the two doors — the single most useful
   # output of having two suites, and the reason they share a corpus.
+  # ── Waived cases ────────────────────────────────────────────────────────
+  #
+  # The register itself is `ReactiveProxy.Conformance.Waivers` — what qualifies
+  # as a waiver, the long-form reasons, and the deliberate reds that are
+  # pointedly NOT waived. Applied here, before annotation, so a waived case is
+  # never counted as a difference from the reverse listener either.
+  defp waive(cases, suite, log) do
+    waivers = Waivers.for_suite(suite)
+
+    if waivers == %{} do
+      cases
+    else
+      Enum.map(cases, fn c ->
+        case Map.fetch(waivers, c.id) do
+          {:ok, reason} when c.status != :skip ->
+            log.("[#{suite}] #{c.id} waived: #{reason}")
+            %{c | status: :skip, detail: reason}
+
+          _ ->
+            c
+        end
+      end)
+    end
+  end
+
   defp annotate(opts, cases, reports_dir, log) do
     case Keyword.fetch!(opts, :listener) do
       :reverse ->
@@ -1008,11 +1040,19 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
   def reverse_baseline(reports_dir) do
     regex = Conformance.report_file_regex(suite_id(:reverse))
 
+    # The suite was renamed from the bare `h2spec` on 2026-08-23. The rename
+    # moved the DB rows but NOT the reports already on disk, so on any
+    # deployment whose reports predate it the current-name filter matched
+    # nothing and the forward suite's per-case annotations went blank with no
+    # error to explain it. Legacy-named reports are the same format — read them
+    # as baselines too.
+    legacy_regex = Conformance.report_file_regex(@legacy_reverse_suite_id)
+
     case File.ls(reports_dir) do
       {:ok, files} ->
         completed =
           files
-          |> Enum.filter(&Regex.match?(regex, &1))
+          |> Enum.filter(&(Regex.match?(regex, &1) or Regex.match?(legacy_regex, &1)))
           |> Enum.flat_map(fn name ->
             path = Path.join(reports_dir, name)
 
@@ -1025,7 +1065,7 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
             end
           end)
 
-        case Enum.max_by(completed, &baseline_rank/1, fn -> nil end) do
+        case pick_baseline(completed) do
           nil -> :none
           {path, report} -> {:ok, path, report}
         end
@@ -1035,9 +1075,42 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
     end
   end
 
-  defp baseline_rank({path, report}) do
-    full = if declared_full_run?(report), do: 1, else: 0
-    {full, length(Map.get(report, "cases", [])), Path.basename(path)}
+  # A DECLARED-full report is picked on recency alone — the same rule
+  # `HttpGardenRunner.reverse_baseline/1` uses, and the one F33 is about. Case
+  # count must NOT outrank the stamp here: a full run that legitimately reports
+  # one case fewer than an older full run (h2spec's own case list moves between
+  # versions) would otherwise keep the stale report as the baseline and
+  # re-introduce exactly the phantom-diff storm F33 records.
+  #
+  # Only when nothing declares itself full does the count get a say: a report
+  # written before `selection` existed claims nothing about what it ran, so its
+  # case count is the sole evidence of fullness (see `declared_full_run?/1`).
+  defp pick_baseline(completed) do
+    case Enum.filter(completed, fn {_path, report} -> declared_full_run?(report) end) do
+      [] -> Enum.max_by(completed, &undeclared_rank/1, fn -> nil end)
+      declared -> Enum.max_by(declared, &stamp_of/1)
+    end
+  end
+
+  defp undeclared_rank({path, report}) do
+    {length(Map.get(report, "cases", [])), report_stamp(Path.basename(path))}
+  end
+
+  defp stamp_of({path, _report}), do: report_stamp(Path.basename(path))
+
+  # "Newest" is the STAMP the filename carries, not the filename. Ranking on
+  # the basename looks equivalent and is not: the legacy id `h2spec` and the
+  # current `h2spec-reverse` share the prefix `conformance_h2spec` and then
+  # differ on `_` (0x5F) against `-` (0x2D), so EVERY legacy-named report
+  # sorts above EVERY current-named one, whatever its date. Measured
+  # 2026-08-25, when the forward suite diffed a 144/0/3 run against the
+  # pre-fix 101/45/1 baseline from the previous morning and reported 46
+  # phantom differing cases — CONFORMANCE_FINDINGS.md F33.
+  defp report_stamp(basename) do
+    case Regex.run(~r/_(\d{8}_\d{6})\.json$/, basename) do
+      [_, stamp] -> stamp
+      _ -> ""
+    end
   end
 
   # A report written before `selection` existed claims nothing about what

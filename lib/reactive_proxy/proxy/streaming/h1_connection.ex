@@ -33,6 +33,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
+  alias ReactiveProxy.Proxy.Streaming.Http1Head
   alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
   alias ReactiveProxy.Proxy.TlsInfoExtractor
   alias ReactiveProxy.SSL.CertificateVerifier
@@ -218,30 +220,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       {:ok, raw_headers, leftover, conn} ->
         case parse_response_head(raw_headers) do
           {:ok, status, version, headers} ->
-            {body_mode, remaining} = determine_response_body(status, headers)
+            case determine_response_body(status, headers) do
+              {:error, reason} ->
+                # Refuse-what-we-cannot-faithfully-represent, response
+                # direction: the raw head is relayed to the client verbatim,
+                # so a Content-Length/Transfer-Encoding we would have to
+                # parse leniently to frame is a framing split between us and
+                # the client (client-direction keep-alive desync / response
+                # smuggling). The caller answers 502.
+                {:error, {:invalid_response_framing, reason}, %{conn | discard?: true}}
 
-            # W8.7: upstream announced it will close after this response
-            # (`Connection: close`, or HTTP/1.0 without keep-alive) — the
-            # worker must NOT re-enter the pool, or the next request on it
-            # races the upstream FIN into a 502. `discard?` drives
-            # `confirm_drain/1` → `:discard` → the pool drops the worker.
-            # Interim (1xx) heads never carry connection disposition for
-            # the final response — leave them alone.
-            discard? =
-              conn.discard? or
-                (status not in 100..199 and
-                   not response_head_keep_alive?(version, headers))
-
-            {:ok, status, headers, raw_headers,
-             %{
-               conn
-               | phase: :response_head_recv,
-                 recv_buffer: leftover,
-                 response_status: status,
-                 response_body_mode: body_mode,
-                 response_body_remaining: remaining,
-                 discard?: discard?
-             }}
+              {body_mode, remaining} ->
+                recv_response_head_ok(
+                  conn,
+                  status,
+                  version,
+                  headers,
+                  raw_headers,
+                  leftover,
+                  body_mode,
+                  remaining
+                )
+            end
 
           {:error, reason} ->
             {:error, reason, %{conn | discard?: true}}
@@ -250,6 +250,40 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       {:error, reason, conn} ->
         {:error, reason, %{conn | discard?: true}}
     end
+  end
+
+  defp recv_response_head_ok(
+         conn,
+         status,
+         version,
+         headers,
+         raw_headers,
+         leftover,
+         body_mode,
+         remaining
+       ) do
+    # W8.7: upstream announced it will close after this response
+    # (`Connection: close`, or HTTP/1.0 without keep-alive) — the
+    # worker must NOT re-enter the pool, or the next request on it
+    # races the upstream FIN into a 502. `discard?` drives
+    # `confirm_drain/1` → `:discard` → the pool drops the worker.
+    # Interim (1xx) heads never carry connection disposition for
+    # the final response — leave them alone.
+    discard? =
+      conn.discard? or
+        (status not in 100..199 and
+           not response_head_keep_alive?(version, headers))
+
+    {:ok, status, headers, raw_headers,
+     %{
+       conn
+       | phase: :response_head_recv,
+         recv_buffer: leftover,
+         response_status: status,
+         response_body_mode: body_mode,
+         response_body_remaining: remaining,
+         discard?: discard?
+     }}
   end
 
   # A drip-feeding upstream could emit interim 1xx responses indefinitely;
@@ -1327,15 +1361,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
+  # OWS only, not `String.trim/1`'s Unicode set — a response
+  # `Content-Length: 5\u00A0` would otherwise frame as 5 bytes here while the
+  # client receives the raw field and reads it differently. `Http1Head` owns
+  # that rule for both doors and both directions.
   defp parse_headers(bin) do
     bin
     |> String.split("\r\n", trim: true)
-    |> Enum.flat_map(fn line ->
-      case String.split(line, ":", parts: 2) do
-        [k, v] -> [{String.downcase(String.trim(k)), String.trim(v)}]
-        _ -> []
-      end
-    end)
+    |> Http1Head.parse_header_lines()
   end
 
   defp determine_response_body(status, _headers)
@@ -1344,28 +1377,55 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
        when status == 304,
        do: {:none, 0}
 
+  # Refuse-what-we-cannot-faithfully-represent, response direction — the
+  # same H1Grammar rules the request side enforces (`chunked` must be the
+  # sole, final transfer coding; `Content-Length = 1*DIGIT`, one header).
+  # `Integer.parse/1`'s leniency (`5xyz`, `5, 10`, `+5` all read as 5) and
+  # substring-`chunked` classification framed the body from a reading the
+  # client — which receives the same raw head verbatim — need not share.
   defp determine_response_body(_status, headers) do
+    te_values = for {k, v} <- headers, k == "transfer-encoding", do: v
+    cl_values = for {k, v} <- headers, k == "content-length", do: v
+
     cond do
-      Enum.any?(headers, fn {k, v} ->
-        k == "transfer-encoding" and String.contains?(String.downcase(v), "chunked")
-      end) ->
-        {:chunked, 0}
-
-      cl = find_header(headers, "content-length") ->
-        case Integer.parse(cl) do
-          {0, _} -> {:none, 0}
-          {n, _} when n > 0 -> {:content_length, n}
-          _ -> {:close_delimited, 0}
-        end
-
-      true ->
-        {:close_delimited, 0}
+      te_values != [] -> response_te_body_mode(te_values)
+      cl_values != [] -> response_cl_body_mode(cl_values)
+      true -> {:close_delimited, 0}
     end
   end
 
-  defp find_header(headers, name) do
-    Enum.find_value(headers, fn {k, v} -> if k == name, do: v end)
+  defp response_te_body_mode([te]) do
+    case H1Grammar.chunked_coding(te) do
+      :final ->
+        {:chunked, 0}
+
+      # Non-final or repeated chunked (RFC 9112 §6.1).
+      :non_final ->
+        {:error, :invalid_transfer_encoding}
+
+      # A response whose Transfer-Encoding does not end in chunked is
+      # delimited by connection close (RFC 9112 §6.3).
+      :absent ->
+        {:close_delimited, 0}
+
+      :error ->
+        {:error, :invalid_transfer_encoding}
+    end
   end
+
+  defp response_te_body_mode(_multiple), do: {:error, :invalid_transfer_encoding}
+
+  defp response_cl_body_mode([cl]) do
+    # OWS only (SP/HTAB) around the value is legitimate (RFC 9110 §5.5);
+    # anything but digits inside it is not ours to guess about.
+    case H1Grammar.content_length_value(cl) do
+      {:ok, 0} -> {:none, 0}
+      {:ok, n} -> {:content_length, n}
+      :error -> {:error, :invalid_content_length}
+    end
+  end
+
+  defp response_cl_body_mode(_multiple), do: {:error, :invalid_content_length}
 
   ## ── content-length recv loop ─────────────────────────────────────────
 

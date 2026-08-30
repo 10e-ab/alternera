@@ -37,10 +37,47 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
   def decode(%__MODULE__{} = state, header_block) when is_binary(header_block) do
     case HPAX.decode(header_block, state.decoder) do
       {:ok, headers, new_decoder} ->
-        {:ok, headers, %{state | decoder: new_decoder}}
+        {:ok, normalize_decoded_values(headers), %{state | decoder: new_decoder}}
 
       {:error, _} = error ->
         error
+    end
+  rescue
+    # `HPAX.decode/2` returns `{:error, _}` for a bad index or an over-limit
+    # dynamic-table size update, but RAISES on malformed Huffman
+    # (`FunctionClauseError` in `HPAX.Huffman.decode/1` — h2spec `hpack/5.2`
+    # sends exactly this: over-long padding, padding that is not all ones, an
+    # encoded EOS symbol). Unrescued, the exception unwound through the codec's
+    # `step/1` catch-all and closed the connection — every multiplexed stream
+    # on it, with no GOAWAY. RFC 9113 §4.3: an HPACK processing error is a
+    # CONNECTION error of type COMPRESSION_ERROR, which the callers' existing
+    # `{:error, reason}` branch now sends.
+    e ->
+      Logger.warning("[H2HpackCodecPair] HPACK decode raised: #{Exception.message(e)}")
+      {:error, {:compression_error, Exception.message(e)}}
+  catch
+    kind, reason ->
+      Logger.warning("[H2HpackCodecPair] HPACK decode threw: #{inspect({kind, reason})}")
+      {:error, {:compression_error, {kind, reason}}}
+  end
+
+  # `HPAX.decode/2` returns `nil` — not `""` — as the value of a static-table
+  # entry that has an empty value (index 1 `:authority`, index 58
+  # `user-agent`, …) when the client sends it in INDEXED form. Nothing forbids
+  # that: any encoder that finds a static match for name *and* value may use
+  # it. Downstream every consumer treats a header value as iodata, so the
+  # `nil` raised in the H2→H1 translator ("not an iodata term"), which the
+  # translator's rescue turned into a refused stream (h2spec `generic/5/1`).
+  # The literal form of the same header (`{"user-agent", ""}`) was served
+  # normally — normalise so both forms mean what the wire meant.
+  defp normalize_decoded_values(headers) do
+    if Enum.all?(headers, fn {_k, v} -> is_binary(v) end) do
+      headers
+    else
+      Enum.map(headers, fn
+        {k, nil} -> {k, ""}
+        kv -> kv
+      end)
     end
   end
 

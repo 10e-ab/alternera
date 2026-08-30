@@ -24,12 +24,12 @@ defmodule ReactiveProxy.Observatory.TestWorkerConformanceTest do
     target_name = Map.get(attrs, :target_name, "local-#{System.unique_integer([:positive])}")
 
     config =
-      %{"suite" => "h2spec", "target_snapshot" => %{"name" => target_name}}
+      %{"suite" => "h2spec-reverse", "target_snapshot" => %{"name" => target_name}}
       |> Map.merge(Map.get(attrs, :config, %{}))
 
     base = %{
       type: :conformance,
-      protocol: "h2spec",
+      protocol: "h2spec-reverse",
       trigger: :manual,
       git_sha: "abc123",
       git_branch: "main",
@@ -72,7 +72,7 @@ defmodule ReactiveProxy.Observatory.TestWorkerConformanceTest do
     Map.merge(
       %{
         "schema" => 1,
-        "suite" => "h2spec",
+        "suite" => "h2spec-reverse",
         "status" => "completed",
         "error" => nil,
         "total" => length(cases),
@@ -91,7 +91,7 @@ defmodule ReactiveProxy.Observatory.TestWorkerConformanceTest do
         create_run(%{
           trigger: :scheduled,
           config: %{
-            "suites" => ["h2spec", "testssl-reverse"],
+            "suites" => ["h2spec-reverse", "testssl-reverse"],
             "triggered_by" => %{"via" => "dashboard"}
           }
         })
@@ -123,7 +123,7 @@ defmodule ReactiveProxy.Observatory.TestWorkerConformanceTest do
       assert follow_on.git_sha == "abc123"
       assert follow_on.git_branch == "main"
       assert follow_on.config["suite"] == "testssl-reverse"
-      assert follow_on.config["suites"] == ["h2spec", "testssl-reverse"]
+      assert follow_on.config["suites"] == ["h2spec-reverse", "testssl-reverse"]
       assert follow_on.config["triggered_by"] == %{"via" => "dashboard"}
       assert follow_on.config["target_snapshot"] == first.config["target_snapshot"]
       refute Map.has_key?(follow_on.config, "diff")
@@ -132,7 +132,11 @@ defmodule ReactiveProxy.Observatory.TestWorkerConformanceTest do
 
     test "a missing first run is an error, not a crash" do
       assert :error =
-               TestWorker.create_follow_on_conformance_run(Ash.UUID.generate(), "h2spec", @actor)
+               TestWorker.create_follow_on_conformance_run(
+                 Ash.UUID.generate(),
+                 "h2spec-reverse",
+                 @actor
+               )
     end
   end
 
@@ -207,7 +211,7 @@ defmodule ReactiveProxy.Observatory.TestWorkerConformanceTest do
              "fixed" => ["http2/5.1/2", "http2/6.9/2"]
            }
 
-    assert result.failure_summary == "2 failing case(s) (+1 new, −2 fixed)"
+    assert result.failure_summary == "2 failing case(s) (+1 new, +2 fixed)"
   end
 
   test "unchanged failing set is reported as such" do

@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   """
 
   alias ReactiveProxy.Proxy.HeaderUtils
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
 
   defstruct state: :awaiting_request_line,
             buffer: <<>>,
@@ -228,9 +229,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   defp parse_content_length(nil), do: nil
 
   defp parse_content_length(value) do
-    case Integer.parse(String.trim(value)) do
-      {n, ""} when n >= 0 -> n
-      _ -> nil
+    # `H1Grammar.content_length_value/1` owns the rule (RFC 9112 §6.2:
+    # `1*DIGIT`, OWS around it and nothing else) for every door.
+    case H1Grammar.content_length_value(value) do
+      {:ok, n} -> n
+      :error -> nil
     end
   end
 
