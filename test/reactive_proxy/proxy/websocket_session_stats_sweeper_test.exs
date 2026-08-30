@@ -94,23 +94,34 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionStatsSweeperTest do
     assert %{bytes_sent: 500, messages_sent: 9} = stats_row(session.db_id)
   end
 
-  test "a counters row with no session row is harmless and retried later" do
-    # The session INSERT is still parked in WebSocketSessionBuffer: the row
-    # matches nothing, and no error is raised.
+  test "a session whose row has not landed yet is retried until it does" do
+    # The session INSERT is still parked in WebSocketSessionBuffer: the bulk
+    # UPDATE matches nothing for it, but the statement still succeeds. Such a
+    # session must NOT be counted as written — otherwise it is retired from the
+    # diff, and if it then goes quiet (no further messages to change its ETS
+    # counters) its stats would never be written at all.
     tenant = create_tenant(%{})
 
-    absent = %{
-      session_id: "not-inserted-#{System.unique_integer([:positive])}",
+    pending = %{
+      session_id: "late-insert-#{System.unique_integer([:positive])}",
       db_id: Uniq.UUID.uuid7()
     }
 
     present = insert_session!(tenant.id)
 
-    put_counters(absent, tenant.id, bytes_sent: 1)
+    put_counters(pending, tenant.id, bytes_sent: 1)
     put_counters(present, tenant.id, bytes_sent: 2)
 
-    assert {:ok, 2} = WebSocketSessionStatsSweeper.sweep_now()
+    # Only the session that exists is written; the other raises no error.
+    assert {:ok, 1} = WebSocketSessionStatsSweeper.sweep_now()
     assert %{bytes_sent: 2} = stats_row(present.db_id)
+
+    # The buffered INSERT lands. The counters have NOT changed since the last
+    # sweep, so only an un-retired baseline entry can bring this row up to date.
+    insert_session!(tenant.id, pending.session_id, pending.db_id)
+
+    assert {:ok, 1} = WebSocketSessionStatsSweeper.sweep_now()
+    assert %{bytes_sent: 1} = stats_row(pending.db_id)
   end
 
   test "rows without identity slots are skipped" do
@@ -155,8 +166,14 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionStatsSweeperTest do
   end
 
   defp insert_session!(tenant_id) do
-    db_id = Uniq.UUID.uuid7()
-    session_id = "sweeper-test-#{System.unique_integer([:positive])}"
+    insert_session!(
+      tenant_id,
+      "sweeper-test-#{System.unique_integer([:positive])}",
+      Uniq.UUID.uuid7()
+    )
+  end
+
+  defp insert_session!(tenant_id, session_id, db_id) do
     now = DateTime.utc_now()
 
     record = %{

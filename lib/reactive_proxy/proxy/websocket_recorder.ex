@@ -287,19 +287,28 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         0
 
       _ ->
-        session_id = session.session_id
-
-        # Slots 7/8 are set once, by whichever bump creates the row: the
-        # sweeper needs the partition key (tenant_id) AND the row id to
-        # target the right partition through the (tenant_id, session_id)
-        # index without a lookup.
-        default =
-          {session_id, 0, 0, 0, 0, 0, dump_uuid(session.tenant_id),
-           dump_uuid(Map.get(session, :id))}
-
-        results = :ets.update_counter(@counters_table, session_id, ops, default)
+        results = bump_existing_or_create(session, ops)
         if count_message?, do: hd(results), else: 0
     end
+  end
+
+  # The 3-arg form first: it needs no default tuple, and building one costs two
+  # `Ecto.UUID.dump!/1` parses that only the FIRST message of a session can
+  # use. On a path targeted at 1000+ msg/s and dominated by long-lived
+  # sessions, paying that on every message is pure waste. `update_counter/3`
+  # raises when the row is absent, which is exactly the create case.
+  defp bump_existing_or_create(session, ops) do
+    :ets.update_counter(@counters_table, session.session_id, ops)
+  rescue
+    ArgumentError ->
+      # Slots 7/8 are set once, by whichever bump creates the row: the sweeper
+      # needs the partition key (tenant_id) AND the row id to target the right
+      # partition without a lookup.
+      default =
+        {session.session_id, 0, 0, 0, 0, 0, dump_uuid(session.tenant_id),
+         dump_uuid(Map.get(session, :id))}
+
+      :ets.update_counter(@counters_table, session.session_id, ops, default)
   end
 
   defp counters_snapshot(session_id) do

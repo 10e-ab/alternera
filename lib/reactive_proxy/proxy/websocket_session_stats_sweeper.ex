@@ -132,18 +132,15 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionStatsSweeper do
     written =
       changed
       |> Enum.chunk_every(@chunk_size)
-      |> Enum.reduce([], fn chunk, acc ->
-        case write_chunk(chunk) do
-          :ok -> acc ++ chunk
-          :error -> acc
-        end
-      end)
+      |> Enum.flat_map(&write_chunk/1)
 
-    # The baseline tracks what the ROW is believed to hold. Sessions still in
-    # ETS keep their previous entry, then everything just written overwrites
-    # it. A chunk that failed therefore keeps its stale entry and is seen as
-    # changed again next tick (= retried); sessions gone from ETS (closed)
-    # drop out because only ids seen this tick are carried over.
+    # The baseline tracks what the ROW is believed to hold, so ONLY sessions
+    # the UPDATE actually matched go into it. Sessions still in ETS keep their
+    # previous entry; a chunk that failed, or a session whose INSERT is still
+    # parked in WebSocketSessionBuffer (matched nothing), keeps its stale entry
+    # and is seen as changed again next tick — that is what makes it retried.
+    # Sessions gone from ETS (closed) drop out because only ids seen this tick
+    # are carried over.
     live_ids = Enum.map(rows, &elem(&1, 0))
     baseline = state.last |> Map.take(live_ids) |> Map.merge(Map.new(written))
 
@@ -184,6 +181,13 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionStatsSweeper do
   # keep the query text stable so Postgres reuses a single prepared plan.
   # Matching on (tenant_id, id) hits the partition key first — the table is LIST
   # partitioned by tenant_id — so each row is a primary-key hit in one partition.
+  #
+  # Returns the `{session_id, stats}` entries the UPDATE actually matched.
+  # `RETURNING` is load-bearing, not decoration: a row count alone cannot say
+  # WHICH sessions landed, and a session whose INSERT is still parked in the
+  # session buffer matches nothing while the statement still succeeds. Marking
+  # such a session as written would retire it from the diff, and if it then went
+  # quiet its stats would never be written at all.
   defp write_chunk(chunk) do
     {tenant_ids, row_ids, sent, received, msg_sent, msg_received} = unzip_chunk(chunk)
 
@@ -199,6 +203,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionStatsSweeper do
         FROM unnest($1::uuid[], $2::uuid[], $3::bigint[], $4::bigint[], $5::bigint[], $6::bigint[])
              AS v(tenant_id, id, bytes_sent, bytes_received, messages_sent, messages_received)
         WHERE s.tenant_id = v.tenant_id AND s.id = v.id
+        RETURNING s.id
         """,
         [
           tenant_ids,
@@ -212,8 +217,9 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionStatsSweeper do
       )
 
     case result do
-      {:ok, _} ->
-        :ok
+      {:ok, %{rows: returned}} ->
+        matched = MapSet.new(returned, fn [row_id] -> row_id end)
+        Enum.filter(chunk, fn {_id, {_tid, row_id, _, _, _, _}} -> row_id in matched end)
 
       {:error, error} ->
         # Best-effort by design: the counters are absolute, so the next tick
@@ -223,7 +229,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionStatsSweeper do
             "session(s), retrying on the next sweep: #{inspect(error)}"
         )
 
-        :error
+        []
     end
   end
 
