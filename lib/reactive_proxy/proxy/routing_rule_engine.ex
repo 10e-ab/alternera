@@ -990,18 +990,22 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   # vanished with it (docs/WS_RECORDER_DROP_RETHINK.md).
   defp insert_rule_executions(db_records, broadcast_records, exchange_id, tenant_id) do
     case RecordingRetry.insert_with_retry("rule_executions", db_records, repo: traffic_repo()) do
-      # A zero count is `on_conflict: :nothing` reporting the ids are already
-      # there — a retry after an insert that landed but was not acknowledged.
-      # The rows are durable, so the broadcast is still owed.
-      {:ok, _count} ->
+      # insert_with_retry/3 reports rows an earlier attempt already landed at
+      # their real count, so a positive count is the only durable answer and a
+      # zero means nothing is there. Never broadcast an execution the tenant's
+      # stream cannot then find.
+      {:ok, count} when count > 0 ->
         Enum.each(broadcast_records, &broadcast_rule_execution(&1, tenant_id))
+
+      {:ok, 0} ->
+        log_no_rows_inserted(length(db_records), exchange_id)
 
       # One row the database — or the client-side encoder — will never accept
       # must not take its batchmates with it. The buffered writers salvage a
       # poison batch row by row (RecordingRetry.handle_failed_batch/4); a
       # direct writer owes the same guarantee, and an exchange that matched
       # several rules routinely sends several rows.
-      {:error, :poison, error} when length(db_records) > 1 ->
+      {:error, :poison, error} ->
         salvage_rule_executions(db_records, broadcast_records, exchange_id, tenant_id, error)
 
       {:error, class, error} ->
@@ -1011,6 +1015,13 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
   # Insert one at a time so the good rows land and only the genuinely bad ones
   # are reported lost. Each row is broadcast only once it is durable.
+  #
+  # `backoffs: []` deliberately: this mirrors RecordingRetry.salvage_row_by_row/3,
+  # whose per-row inserts do not retry either. A poison verdict never enters the
+  # ladder anyway, but a batch can hold a poison row AND meet a struggling pool,
+  # and paying a full ladder per row would make an exchange that matched many
+  # rules burn N × the ladder serially inside this Task — slowest exactly when
+  # the database is already in trouble.
   defp salvage_rule_executions(db_records, broadcast_records, exchange_id, tenant_id, error) do
     Logger.warning(
       "[RoutingRuleEngine] Bulk insert of #{length(db_records)} rule executions for exchange " <>
@@ -1020,14 +1031,29 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     db_records
     |> Enum.zip(broadcast_records)
     |> Enum.each(fn {db_record, broadcast_record} ->
-      case RecordingRetry.insert_with_retry("rule_executions", [db_record], repo: traffic_repo()) do
-        {:ok, _count} ->
+      opts = [repo: traffic_repo(), backoffs: []]
+
+      case RecordingRetry.insert_with_retry("rule_executions", [db_record], opts) do
+        {:ok, count} when count > 0 ->
           broadcast_rule_execution(broadcast_record, tenant_id)
+
+        {:ok, 0} ->
+          log_no_rows_inserted(1, exchange_id)
 
         {:error, class, row_error} ->
           log_lost_rule_executions(1, exchange_id, class, row_error)
       end
     end)
+  end
+
+  # A successful insert that moved no rows. Not an exception, so it does not go
+  # through log_lost_row/4 — but it is still a lost recording row, so it is
+  # still error level (docs/WS_RECORDER_DROP_RETHINK.md).
+  defp log_no_rows_inserted(count, exchange_id) do
+    Logger.error(
+      "[RoutingRuleEngine] insert of #{count} rule executions for exchange #{exchange_id} " <>
+        "reported no rows inserted — not recorded"
+    )
   end
 
   defp log_lost_rule_executions(count, exchange_id, class, error) do

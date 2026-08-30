@@ -172,7 +172,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
 
       # Rule executions are saved asynchronously after exchange creation
       exchange_id = Ecto.UUID.generate()
-      :ok = RoutingRuleEngine.save_rule_executions(applied_rules, exchange_id, tenant_id)
+      {:ok, _pid} = RoutingRuleEngine.save_rule_executions(applied_rules, exchange_id, tenant_id)
 
       # Verify execution was logged (async, so use assert_eventually)
       assert_eventually(fn ->
@@ -315,7 +315,9 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
       }
 
       {:ok, _transformed, applied_rules} = RoutingRuleEngine.apply_rules(request, tenant_id)
-      :ok = RoutingRuleEngine.save_rule_executions(applied_rules, Ecto.UUID.generate(), tenant_id)
+
+      {:ok, _pid} =
+        RoutingRuleEngine.save_rule_executions(applied_rules, Ecto.UUID.generate(), tenant_id)
 
       assert_eventually(fn ->
         %{rows: [[count]]} =

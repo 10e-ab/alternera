@@ -222,19 +222,20 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   Bounded retry is strictly weaker than a buffer, which is why a direct write
   is the fallback and not the design.
 
-  Returns `{:ok, count}` once the row is durable, or `{:error, class,
-  exception}` when the ladder is spent (`:retriable`) or the database rejected
-  the bytes (`:poison`). BOTH error returns mean the row will never be
+  Returns `{:ok, count}` once the rows are durable, or `{:error, class,
+  exception}` when the ladder is spent (`:retriable`) or the bytes were
+  rejected (`:poison`). BOTH error returns mean the rows will never be
   recorded, so every caller must log them — a lost recording row is never
   silent (docs/WS_RECORDER_DROP_RETHINK.md).
 
-  One `:retriable` exception skips the ladder outright:
-  `DBConnection.OwnershipError`, a write from a process that owns no sandbox
-  connection. It is not a database fault and no delay fixes it — the same
-  process is refused identically on every attempt — so sleeping only costs the
-  suite time. It stays `:retriable` for the CLASSIFIER, because a buffered row
-  can still land after a later `Sandbox.allow/3`; what changes here is the
-  retry BUDGET, which is the only thing that sleeps.
+  `count` is unambiguous, which is the point: a positive count means the rows
+  are in the table, and `{:ok, 0}` means NOTHING landed. Rows that were already
+  present because an earlier attempt committed and lost its acknowledgement are
+  reported at their real count, not as zero — callers never have to infer
+  whether a retry happened from the options they passed in.
+
+  `retry_budget_applies?/1` decides which `:retriable` exceptions are worth
+  sleeping on.
 
   Options: `:backoffs` — ms to sleep before each retry, one entry per retry
   (default `direct_backoffs_ms/0`); `:repo` — as in `insert_classified/3`;
@@ -245,13 +246,21 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   def insert_with_retry(pg_table, db_records, opts \\ []) do
     repo = Keyword.get(opts, :repo, TrafficRepo)
     insert = Keyword.get(opts, :insert, &insert_classified(&1, &2, repo: repo))
-    backoffs = Keyword.get(opts, :backoffs, direct_backoffs_ms())
+    backoffs = Keyword.get_lazy(opts, :backoffs, &direct_backoffs_ms/0)
 
-    do_insert_with_retry(pg_table, db_records, backoffs, insert)
+    do_insert_with_retry(pg_table, db_records, backoffs, insert, false)
   end
 
-  defp do_insert_with_retry(pg_table, db_records, backoffs, insert) do
+  defp do_insert_with_retry(pg_table, db_records, backoffs, insert, retried?) do
     case insert.(pg_table, db_records) do
+      # `on_conflict: :nothing` reporting zero rows on a RETRY means these ids
+      # are already in the table: a previous attempt committed and lost its
+      # acknowledgement (nothing else inserts these freshly-minted ids). The
+      # rows are durable, so report them as such — callers must not have to
+      # reconstruct "did it retry?" from the options they passed in.
+      {:ok, 0} when retried? ->
+        {:ok, length(db_records)}
+
       {:ok, count} ->
         {:ok, count}
 
@@ -262,15 +271,38 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
 
       {:error, :retriable, error} ->
         case backoffs do
-          [delay | rest] when not is_struct(error, DBConnection.OwnershipError) ->
-            Process.sleep(delay)
-            do_insert_with_retry(pg_table, db_records, rest, insert)
+          [delay | rest] ->
+            if retry_budget_applies?(error) do
+              Process.sleep(delay)
+              do_insert_with_retry(pg_table, db_records, rest, insert, true)
+            else
+              {:error, :retriable, error}
+            end
 
-          _ ->
+          [] ->
             {:error, :retriable, error}
         end
     end
   end
+
+  @doc """
+  Whether a `:retriable` exception is worth spending retry BUDGET on, i.e.
+  whether waiting can change the outcome.
+
+  Companion to `classify/1`, and the place to add the next exception of this
+  kind — the distinction belongs here, next to the taxonomy it refines, not
+  inline in the retry loop.
+
+  `DBConnection.OwnershipError` is a write from a process that owns no sandbox
+  connection. It stays `:retriable` for `classify/1` because a BUFFERED row can
+  still land after a later `Sandbox.allow/3` — the buffer keeps it and costs
+  nothing to hold. What no delay ever fixes is the in-place, sleeping ladder:
+  the same process is refused identically on every attempt, so the sleeps only
+  cost the test suite time.
+  """
+  @spec retry_budget_applies?(Exception.t()) :: boolean()
+  def retry_budget_applies?(%DBConnection.OwnershipError{}), do: false
+  def retry_budget_applies?(_), do: true
 
   @doc """
   Log a recording row that will never reach the database.
