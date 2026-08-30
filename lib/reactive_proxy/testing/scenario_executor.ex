@@ -474,7 +474,10 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          _scenario_execution_id,
          _environment_id
        ) do
-    Logger.error("[ScenarioExecutor] Invalid wait_ms step: #{inspect(step)}")
+    # Warning, not error: a tenant authored this step, and ScenarioScheduler
+    # retries scheduled scenarios every minute. The tenant sees the :error
+    # step result below.
+    Logger.warning("[ScenarioExecutor] Invalid wait_ms step: #{inspect(step)}")
     %{result: :error, details: %{}, error_message: "Invalid duration_ms configuration"}
   end
 
@@ -486,7 +489,10 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          _scenario_execution_id,
          _environment_id
        ) do
-    Logger.error("[ScenarioExecutor] Unknown step type: #{inspect(step)}")
+    # Warning, not error: a tenant authored this step, and ScenarioScheduler
+    # retries scheduled scenarios every minute. The tenant sees the :error
+    # step result below.
+    Logger.warning("[ScenarioExecutor] Unknown step type: #{inspect(step)}")
     %{result: :error, details: %{}, error_message: "Unknown step type: #{step["step_type"]}"}
   end
 
