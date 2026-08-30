@@ -268,8 +268,8 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
-**032-staleness-comparability** (Part 1 COMMITTED on branch 032-…: 432e15f5
-status-class/content-type gates + candidate sweeper, 613f58ca Oban uniqueness.
+**032-staleness-comparability** (Part 1 COMMITTED on branch 032-…: 6c26d75d
+status-class/content-type gates + candidate sweeper, 9cc7a81d Oban uniqueness.
 Part 2 T001–T019 DONE test-first; T020 quickstart walk OPEN and user-gated) —
 staleness relevance & drift. NO migrations: everything rides
 `TestUpdateCandidate.diff_summary`, discriminated by `"comparison"` (absent =
@@ -432,7 +432,8 @@ identities were not presented (observed live 19:47). Fixed with a
 tests in test/unit/ssl/client_identity_store_boot_test.exs — NOTE that file
 allows itself exactly ONE GenServer.stop of the store: repeated bounces trip
 the supervisor restart intensity and tear the app down mid-suite).
-COMMITTED as 2c112d00 on branch 028-upstream-mtls-client — not pushed, not merged) — Upstream mTLS client
+MERGED to main as bb92f0d3 via PR #85; the 028-upstream-mtls-client branch is
+deleted) — Upstream mTLS client
 certificates: tenant-uploaded identities (leaf+chain+key PEM, optional key password)
 presented to upstreams matching `host_patterns`. Task list + checkboxes:
 `specs/028-upstream-mtls-client/tasks.md` (single source of progress truth); design
@@ -641,11 +642,14 @@ without that a forward `http://` dial takes h2c prior knowledge and 502s
 against an H1-only origin (finding F14). ⚠️ The probe's origin
 (`Conformance.ProbeUpstream`) never answers 4xx/5xx by design — a strict origin
 made 11 cases score as OUR pass. See `docs/CONFORMANCE_TESTING.md`.
-⚠️ The suites FOUND defects and those are being fixed on branch
-`conformance-fixes` (unmerged; plan for the H2 group:
-`docs/H2_CODEC_CONFORMANCE_PLAN.md`): the register is
-`docs/CONFORMANCE_FINDINGS.md` (F1–F5/F7–F13/F16–F18 fixed; F19–F23 open) —
-READ IT before touching H1 request parsing or the H2 codec.
+⚠️ The suites FOUND defects; the fixing arc landed on `main` 2026-08-29 (the
+`conformance-fixes` branch is merged and deleted — do not look for it; plan
+for the H2 group: `docs/H2_CODEC_CONFORMANCE_PLAN.md`): the register is
+`docs/CONFORMANCE_FINDINGS.md` (FIXED F1–F5, F7–F13, F15–F23, F25–F28; OPEN
+in the proxy: F6 `Connection` forwarded upstream, F14 h2c prior knowledge on
+a cleartext upstream, F24 `Connection: keep-alive` on a closing error
+response; OPEN in the HARNESS: F30, the forward garden needing host port 80)
+— READ IT before touching H1 request parsing or the H2 codec.
 **Every addressable HTTP/1.1 finding is closed at BOTH front doors**, and as
 of 2026-08-24 both normative suites are **0 failed**:
 `http11probe-reverse` **159/0/54**, `http11probe-forward` **158/0/55**
