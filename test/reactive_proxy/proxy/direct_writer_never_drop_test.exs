@@ -21,6 +21,7 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
   import ReactiveProxy.TestHelpers, only: [create_tenant: 1, assert_eventually: 2]
 
   alias ReactiveProxy.FlakyTrafficRepo
+  alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.RoutingRuleFactory
   alias ReactiveProxy.Testing.TestExecutionRecorder
@@ -28,13 +29,17 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
 
   setup do
     # The test env runs at `level: :none`, so nothing would reach capture_log.
-    # Module-scoped so other files keep their own level.
-    Logger.put_module_level(TestExecutionRecorder, :warning)
-    Logger.put_module_level(RoutingRuleEngine, :warning)
+    # Module-scoped so other files keep their own level. RecordingRetry is in
+    # the list because the lost-row lines are emitted from there now, not from
+    # the writer that called it.
+    for mod <- [RecordingRetry, TestExecutionRecorder, RoutingRuleEngine] do
+      Logger.put_module_level(mod, :warning)
+    end
 
     on_exit(fn ->
-      Logger.delete_module_level(TestExecutionRecorder)
-      Logger.delete_module_level(RoutingRuleEngine)
+      for mod <- [RecordingRetry, TestExecutionRecorder, RoutingRuleEngine] do
+        Logger.delete_module_level(mod)
+      end
     end)
 
     %{tenant: create_tenant(%{})}
@@ -55,11 +60,11 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
       assert test_execution_count(id) == 1
     end
 
-    test "callers on the client-facing path can opt out of the retry ladder", ctx do
-      # The mock/scenario call sites run inline on a connection process and
-      # pass backoffs: [] so a struggling database costs the client latency
-      # instead of a mock. The row still records on the happy path.
-      assert {:ok, id} = TestExecutionRecorder.create(execution_attrs(ctx), backoffs: [])
+    test "a caller on a path proven safe to sleep on can opt into the ladder", ctx do
+      # The default is no retry: every current caller is either inline on a
+      # connection process or inside ExchangeBuffer's flush loop. The option
+      # stays for a future caller that is neither.
+      assert {:ok, id} = TestExecutionRecorder.create(execution_attrs(ctx), backoffs: [0, 0])
       assert test_execution_count(id) == 1
     end
 
@@ -74,8 +79,8 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
           assert {:error, %Jason.EncodeError{}} = TestExecutionRecorder.create(attrs)
         end)
 
-      assert log =~ "test execution insert permanently rejected by the database"
-      assert log =~ "row lost"
+      assert log =~ "test execution insert was permanently rejected by the database"
+      assert log =~ "not recorded"
     end
 
     test "a record that cannot even be built is reported, not raised", ctx do
@@ -146,8 +151,9 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
           Process.sleep(500)
         end)
 
-      assert log =~ "permanently rejected by the database"
-      assert log =~ "rows lost"
+      assert log =~ "rule executions for exchange"
+      assert log =~ "was permanently rejected by the database"
+      assert log =~ "not recorded"
       assert rule_execution_count(ctx.exchange_id) == 0
     end
   end

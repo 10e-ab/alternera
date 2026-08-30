@@ -15,26 +15,35 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
   @doc """
   Creates a test execution record using direct database insert.
 
-  Retries transient failures on a bounded backoff ladder: callers that reach
-  this directly (rather than through `TestExecutionBuffer`) hold the only copy
-  of the row, so a pool `queue_timeout` used to lose it with one log line.
+  Attempts the insert ONCE by default. Every caller of this function is on a
+  path that must not sleep:
+
+    * the mock and scenario paths run inline on a connection process, between
+      a matched test and the response the client is waiting for — the rule
+      stated above `TestExecutor.record_mock_execution/7` is that nothing
+      there may cost the client the mock, and a retry ladder would cost it
+      latency instead;
+    * the spy-assertion path is reached from `ExchangeBuffer`'s flush loop
+      (`create_test_execution_from_result/1` runs in that GenServer, not in
+      its insert Task), where sleeping stalls the draining of every other
+      buffered exchange — during exactly the database trouble that provoked
+      the retry.
+
+  Durable-with-retry recording of an execution is `TestExecutionBuffer`'s job:
+  it parks the row in crash-surviving ETS and retries across flushes without
+  blocking anyone. Pass `:backoffs` only from a path proven to be neither
+  client-facing nor inside a flusher.
 
   Returns `{:ok, execution_id}` on success, `{:error, reason}` on failure — and
   a failure here means the execution will never be recorded, so it is always
   logged (docs/WS_RECORDER_DROP_RETHINK.md).
-
-  `:backoffs` overrides that ladder, and `[]` disables retrying altogether.
-  Callers that run INLINE on a connection process, between a matched test and
-  the response the client is waiting for, must pass `[]`: sleeping there buys
-  a recording row with client latency, and for the mock path the project has
-  already decided the client wins (see `TestExecutor.record_mock_execution/7`).
   """
   def create(attrs, opts \\ []) when is_map(attrs) do
     record_id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
 
     db_record = attrs_to_db_record(attrs, record_id, now)
-    retry_opts = Keyword.take(opts, [:backoffs])
+    retry_opts = [backoffs: Keyword.get(opts, :backoffs, [])]
 
     case RecordingRetry.insert_with_retry("test_executions", [db_record], retry_opts) do
       # A zero count is `on_conflict: :nothing` reporting that this id is
@@ -43,18 +52,12 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
       {:ok, _count} ->
         {:ok, record_id}
 
-      {:error, :retriable, error} ->
-        Logger.error(
-          "[TestExecutionRecorder] test execution insert failed after retries — " <>
-            "row lost: #{inspect(error)}"
-        )
-
-        {:error, error}
-
-      {:error, :poison, error} ->
-        Logger.error(
-          "[TestExecutionRecorder] test execution insert permanently rejected by the " <>
-            "database — row lost: #{inspect(error)}"
+      {:error, class, error} ->
+        RecordingRetry.log_lost_row(
+          "[TestExecutionRecorder]",
+          "test execution insert",
+          class,
+          error
         )
 
         {:error, error}

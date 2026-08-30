@@ -27,14 +27,24 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderFailedInsertTest do
 
   alias ReactiveProxy.Proxy.ExchangeBuffer
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
+  alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.StreamBuffer
   alias ReactiveProxy.TrafficRepo
 
   setup do
     # The test env runs at `level: :none`, so nothing would reach capture_log.
     # Module-scoped so other files keep their own level.
-    Logger.put_module_level(HttpExchangeRecorder, :warning)
-    on_exit(fn -> Logger.delete_module_level(HttpExchangeRecorder) end)
+    # RecordingRetry too: the lost-row lines are emitted from there now, not
+    # from the recorder that called it.
+    for mod <- [HttpExchangeRecorder, RecordingRetry] do
+      Logger.put_module_level(mod, :warning)
+    end
+
+    on_exit(fn ->
+      for mod <- [HttpExchangeRecorder, RecordingRetry] do
+        Logger.delete_module_level(mod)
+      end
+    end)
 
     # Restore whatever the suite runs with (test.exs pins it off) rather than
     # assuming — a test that flips it must not leak the flip into the next one.
@@ -86,8 +96,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderFailedInsertTest do
           record_failure!(tenant, record_id: record_id, headers: %{"x-broken\x85" => "v"})
         end)
 
-      assert log =~ "direct failed-exchange insert permanently rejected by the database"
-      assert log =~ "row lost"
+      assert log =~ "direct failed-exchange insert was permanently rejected by the database"
+      assert log =~ "not recorded"
       assert exchange_count(record_id) == 0
     end
 

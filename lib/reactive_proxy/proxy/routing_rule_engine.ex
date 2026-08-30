@@ -994,16 +994,12 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
       {:ok, _count} ->
         Enum.each(broadcast_records, &broadcast_rule_execution(&1, tenant_id))
 
-      {:error, :retriable, error} ->
-        Logger.error(
-          "[RoutingRuleEngine] insert of #{length(db_records)} rule executions for exchange " <>
-            "#{exchange_id} failed after retries — rows lost: #{inspect(error)}"
-        )
-
-      {:error, :poison, error} ->
-        Logger.error(
-          "[RoutingRuleEngine] insert of #{length(db_records)} rule executions for exchange " <>
-            "#{exchange_id} permanently rejected by the database — rows lost: #{inspect(error)}"
+      {:error, class, error} ->
+        RecordingRetry.log_lost_row(
+          "[RoutingRuleEngine]",
+          "insert of #{length(db_records)} rule executions for exchange #{exchange_id}",
+          class,
+          error
         )
     end
   end

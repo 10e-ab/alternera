@@ -1309,9 +1309,9 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
     if scenario_execution_id do
       # Scenario request - record synchronously so verify steps can find the
-      # execution. Runs inline on the connection process, so no retry ladder:
-      # the request must not wait on the recording (see create/2).
-      case TestExecutionRecorder.create(execution_data, backoffs: []) do
+      # execution. Runs inline on the connection process, so it must not sleep
+      # on a struggling database — create/2 does not retry by default.
+      case TestExecutionRecorder.create(execution_data) do
         {:ok, execution_id} ->
           broadcast_fn.(execution_id, execution_data)
 
@@ -1379,11 +1379,12 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       response_snapshot: build_response_snapshot(test)
     }
 
-    # No retry ladder: this runs inline on the connection process and its
-    # execution_id is folded into the mock response the client is waiting for.
-    # Same rule as record_mock_execution/7 above — nothing here may cost the
-    # client the mock, and a retry ladder would cost it latency instead.
-    case TestExecutionRecorder.create(execution_data, backoffs: []) do
+    # Runs inline on the connection process, and this execution_id is folded
+    # into the mock response the client is waiting for. Same rule as
+    # record_mock_execution/7 above — nothing here may cost the client the
+    # mock, and a retry ladder would cost it latency instead. create/2 does
+    # not retry by default.
+    case TestExecutionRecorder.create(execution_data) do
       {:ok, execution_id} ->
         execution_map = TestExecutionRecorder.build_execution_map(execution_data, execution_id)
 

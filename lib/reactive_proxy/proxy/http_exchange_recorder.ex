@@ -596,24 +596,13 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         handle_direct_insert_success(exchange, prepared_request, attrs, exchange.tenant_id)
 
       {:error, class, error} ->
-        log_lost_row(kind, class, error)
+        RecordingRetry.log_lost_row(
+          "[HttpExchangeRecorder]",
+          "direct #{kind} insert",
+          class,
+          error
+        )
     end
-  end
-
-  # A recording row that will never be written is an error-level event, never
-  # a silent drop (docs/WS_RECORDER_DROP_RETHINK.md).
-  defp log_lost_row(kind, :retriable, error) do
-    Logger.error(
-      "[HttpExchangeRecorder] direct #{kind} insert failed after retries — " <>
-        "row lost: #{inspect(error)}"
-    )
-  end
-
-  defp log_lost_row(kind, :poison, error) do
-    Logger.error(
-      "[HttpExchangeRecorder] direct #{kind} insert permanently rejected by the " <>
-        "database — row lost: #{inspect(error)}"
-    )
   end
 
   # Post-insert side effects for a successful direct exchange insert: spy-test
@@ -1802,6 +1791,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           response_snapshot: spy_test_info[:response_snapshot] || %{}
         }
 
+        # Reached from ExchangeBuffer's flush loop as well as from the async
+        # recording task: `create_test_execution_from_result/1` runs in that
+        # GenServer, not in its insert Task, so this must never sleep — a
+        # retry here would stall the draining of every other buffered
+        # exchange. create/2 attempts once by default.
         case TestExecutionRecorder.create(execution_data) do
           {:ok, execution_id} ->
             Logger.info(

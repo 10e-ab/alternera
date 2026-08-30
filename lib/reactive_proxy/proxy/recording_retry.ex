@@ -267,6 +267,32 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   end
 
   @doc """
+  Log a recording row that will never reach the database.
+
+  Both failure classes of `insert_with_retry/3` mean the same thing to an
+  operator — this row is gone — so they are reported the same way, from one
+  place, rather than re-worded at each writer. `what` names the write
+  ("test execution insert", "insert of 3 rule executions for exchange …").
+
+  Never silent: a lost recording row is always error level
+  (docs/WS_RECORDER_DROP_RETHINK.md).
+  """
+  @spec log_lost_row(String.t(), String.t(), classification(), Exception.t()) :: :ok
+  def log_lost_row(log_prefix, what, :retriable, error) do
+    Logger.error(
+      "#{log_prefix} #{what} could not be written after retries — " <>
+        "not recorded: #{inspect(error)}"
+    )
+  end
+
+  def log_lost_row(log_prefix, what, :poison, error) do
+    Logger.error(
+      "#{log_prefix} #{what} was permanently rejected by the database — " <>
+        "not recorded: #{inspect(error)}"
+    )
+  end
+
+  @doc """
   Classify an insert exception as `:retriable` or `:poison`.
 
   SQLSTATE classes 08 (connection exception), 40 (transaction rollback —
