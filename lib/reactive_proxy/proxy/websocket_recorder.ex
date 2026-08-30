@@ -58,7 +58,16 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   # application tree so counters survive recorder restarts.
   #
   # Row shape: {session_id, seq, bytes_sent, bytes_received,
-  #             messages_sent, messages_received}
+  #             messages_sent, messages_received, tenant_id_bin, row_id_bin}
+  #
+  # Slots 7/8 carry the DUMPED (binary) `websocket_sessions` primary key —
+  # (tenant_id, id) — so `WebSocketSessionStatsSweeper` can write the live
+  # tallies straight from this table in one bulk UPDATE without a session
+  # lookup. They are never touched by `:ets.update_counter` (it only writes
+  # integer slots), so they keep whatever the inserting default put there;
+  # `update_stats/3` can create a row before any message is recorded, in
+  # which case they stay nil and the sweeper skips the row (the close path
+  # still writes its final tallies).
   @counters_table :websocket_recorder_counters
 
   # Closes that arrived before their session row landed in the DB (the
@@ -77,7 +86,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   # these tables before this GenServer starts; init/1 asserts they exist.
   def ets_table_specs do
     [
-      {@counters_table, [:named_table, :public, :set, {:write_concurrency, true}]},
+      {@counters_table,
+       [:named_table, :public, :set, {:write_concurrency, true}, {:read_concurrency, true}]},
       {@pending_closes_table, [:named_table, :public, :set]}
     ]
   end
@@ -220,7 +230,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       )
 
       total_size = Map.get(meta, :total_size) || byte_size(payload)
-      _ = bump_counters(session.session_id, direction, total_size, false)
+      _ = bump_counters(session, direction, total_size, false)
       :ok
     else
       do_record_message_admitted(session, direction, message_type, payload, meta)
@@ -232,7 +242,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       {:ok, :record} ->
         total_size = Map.get(meta, :total_size) || byte_size(payload)
         truncated? = Map.get(meta, :truncated?, false)
-        seq = bump_counters(session.session_id, direction, total_size, true)
+        seq = bump_counters(session, direction, total_size, true)
 
         record_message_async(
           session,
@@ -244,7 +254,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
           seq
         )
 
-        maybe_refresh_session_row_stats(session, seq)
         :ok
 
       {:error, :rate_limited, reason} ->
@@ -255,7 +264,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         # Bytes still count toward session totals; the message row is a
         # tenant-configured skip (visible via rate-limit events, L2).
         total_size = Map.get(meta, :total_size) || byte_size(payload)
-        _ = bump_counters(session.session_id, direction, total_size, false)
+        _ = bump_counters(session, direction, total_size, false)
         :ok
     end
   end
@@ -263,7 +272,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   # Atomically bump the per-session counters. Returns the new sequence
   # number for recorded messages (0 for byte-only bumps). Runs in the relay
   # process — ETS update_counter keeps c2s/s2c (separate processes) atomic.
-  defp bump_counters(session_id, direction, payload_size, count_message?) do
+  defp bump_counters(session, direction, payload_size, count_message?) do
     ops =
       case {direction, count_message?} do
         {:client_to_server, true} -> [{2, 1}, {4, payload_size}, {6, 1}]
@@ -278,7 +287,16 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         0
 
       _ ->
-        default = {session_id, 0, 0, 0, 0, 0}
+        session_id = session.session_id
+
+        # Slots 7/8 are set once, by whichever bump creates the row: the
+        # sweeper needs the partition key (tenant_id) AND the row id to
+        # target the right partition through the (tenant_id, session_id)
+        # index without a lookup.
+        default =
+          {session_id, 0, 0, 0, 0, 0, dump_uuid(session.tenant_id),
+           dump_uuid(Map.get(session, :id))}
+
         results = :ets.update_counter(@counters_table, session_id, ops, default)
         if count_message?, do: hd(results), else: 0
     end
@@ -286,7 +304,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   defp counters_snapshot(session_id) do
     case :ets.lookup(@counters_table, session_id) do
-      [{_key, _seq, bytes_sent, bytes_received, messages_sent, messages_received}] ->
+      [{_key, _seq, bytes_sent, bytes_received, messages_sent, messages_received, _tid, _rid}] ->
         %{
           bytes_sent: bytes_sent,
           bytes_received: bytes_received,
@@ -298,17 +316,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         %{}
     end
   end
-
-  # Refresh the session row's live stats every 10th message so the monitor
-  # shows progress mid-session. Snapshot in the caller, write in a task —
-  # the relay must not block on the UPDATE.
-  defp maybe_refresh_session_row_stats(session, seq) when rem(seq, 10) == 0 do
-    stats = counters_snapshot(session.session_id)
-    Task.start(fn -> update_session_stats(session, stats) end)
-    :ok
-  end
-
-  defp maybe_refresh_session_row_stats(_session, _seq), do: :ok
 
   @doc """
   Record session closure.
@@ -348,7 +355,10 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   — no GenServer hop.
   """
   def update_stats(session_id, bytes_sent, bytes_received) do
-    default = {session_id, 0, 0, 0, 0, 0}
+    # No session struct here (the relay finalizer knows only the session_id),
+    # so identity slots stay nil — see @counters_table. A row created here is
+    # invisible to the sweeper; the close that follows writes the final row.
+    default = {session_id, 0, 0, 0, 0, 0, nil, nil}
 
     :ets.update_counter(
       @counters_table,
@@ -822,58 +832,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       """,
       [now, headers, session_id_bin]
     )
-  end
-
-  defp update_session_stats(session, stats) do
-    if ash_struct?(session) do
-      changeset = Ash.Changeset.for_update(session, :update_stats, stats)
-
-      case Ash.update(changeset,
-             tenant: session.tenant_id,
-             actor: ReactiveProxy.SystemActor.new()
-           ) do
-        {:ok, session} ->
-          {:ok, session}
-
-        {:error, error} ->
-          Logger.error("Failed to update session stats: #{inspect(error)}")
-          {:error, error}
-      end
-    else
-      # Buffered path: use raw SQL update
-      update_session_stats_raw(session, stats)
-    end
-  end
-
-  defp update_session_stats_raw(session, stats) do
-    now = DateTime.utc_now()
-
-    case TrafficRepo.query(
-           """
-           UPDATE websocket_sessions
-           SET bytes_sent = COALESCE($1, bytes_sent),
-               bytes_received = COALESCE($2, bytes_received),
-               messages_sent = COALESCE($3, messages_sent),
-               messages_received = COALESCE($4, messages_received),
-               updated_at = $5
-           WHERE id = $6
-           """,
-           [
-             stats[:bytes_sent],
-             stats[:bytes_received],
-             stats[:messages_sent],
-             stats[:messages_received],
-             now,
-             Ecto.UUID.dump!(session.id)
-           ]
-         ) do
-      {:ok, _} ->
-        {:ok, session}
-
-      {:error, error} ->
-        Logger.error("Failed to update session stats (raw): #{inspect(error)}")
-        {:error, error}
-    end
   end
 
   # Gap visibility (L1.2): bump the skip counter / stamp the stop reason on

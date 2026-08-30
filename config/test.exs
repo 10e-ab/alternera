@@ -41,6 +41,12 @@ config :reactive_proxy, ReactiveProxy.SSL.ClientIdentityStore, refresh_interval_
 # refresh, which runs in the writing (= test) process.
 config :reactive_proxy, ReactiveProxy.SSL.ProxyClientCertStore, refresh_interval_ms: :disabled
 
+# The WebSocket session-stats sweeper's periodic tick would bulk-UPDATE from
+# its own process — outside every test's sandbox connection. Tests drive it
+# with WebSocketSessionStatsSweeper.sweep_now/0 instead.
+config :reactive_proxy, ReactiveProxy.Proxy.WebSocketSessionStatsSweeper,
+  sweep_interval_ms: :disabled
+
 # Same rationale again for the 029 endpoint-certificate boot provisioner: a
 # boot-time Task calling EndpointCertificateProvisioner.ensure_provisioned/1
 # would commit OUTSIDE the ExUnit sandbox and leak a row into the test DB —

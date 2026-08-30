@@ -38,6 +38,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
   @checkout [:reactive_proxy, :pool, :checkout]
   @ssl_handshake [:reactive_proxy, :ssl, :client_handshake]
   @repo_query [:reactive_proxy, :repo, :query]
+  @traffic_repo_query [:reactive_proxy, :traffic_repo, :query]
   @secure_handshake [:reactive_proxy, :secure_ingress, :handshake]
   @buffer_depth [:reactive_proxy, :recording_buffer, :depth]
 
@@ -722,6 +723,75 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
       assert row.checkout_avg == 700.0
       assert row.ssl_handshake_samples == 1
       assert row.ssl_handshake_avg == 4_200.0
+    end
+  end
+
+  # ── DB pool saturation ────────────────────────────────────────────────
+
+  describe "db pool saturation" do
+    test "a checkout dropped from the queue is counted, per repo" do
+      # db_connection keeps the meter when a checkout is dropped, so Ecto
+      # still emits the query event — with an error result and no query_time.
+      # That event is the ONLY observable trace of shed work; before this it
+      # was indistinguishable from a fast successful query.
+      timeout = %DBConnection.ConnectionError{
+        message: "connection not available",
+        reason: :queue_timeout
+      }
+
+      :telemetry.execute(@repo_query, %{queue_time: 10_000_000}, %{result: {:error, timeout}})
+
+      :telemetry.execute(@traffic_repo_query, %{queue_time: 10_000_000}, %{
+        result: {:error, timeout}
+      })
+
+      :telemetry.execute(@traffic_repo_query, %{queue_time: 10_000_000}, %{
+        result: {:error, timeout}
+      })
+
+      # A healthy query on the same repo must not count.
+      :telemetry.execute(@traffic_repo_query, %{queue_time: 500}, %{result: {:ok, %{}}})
+
+      flush!()
+
+      system = List.last(system_rows())
+      assert system.db_main_queue_timeouts == 1
+      assert system.db_traffic_queue_timeouts == 2
+    end
+
+    test "traffic-repo queue time is tracked separately from the combined series" do
+      # The combined db_queue_* series mixes in main-repo queries, which
+      # dilutes exactly the signal a saturated recording pool produces.
+      :telemetry.execute(@repo_query, %{queue_time: 1_000}, %{result: {:ok, %{}}})
+      :telemetry.execute(@traffic_repo_query, %{queue_time: 8_000_000}, %{result: {:ok, %{}}})
+
+      flush!()
+
+      system = List.last(system_rows())
+      # The combined series also picks up this test's own main-repo queries,
+      # which is precisely the dilution the split exists to avoid — assert the
+      # relationship, not an exact count.
+      assert system.db_queue_samples > system.db_traffic_queue_samples
+      assert system.db_traffic_queue_samples == 1
+      # The traffic-only max is the traffic sample, not the cheap main query.
+      assert system.db_traffic_queue_max > system.db_traffic_queue_avg / 2
+      assert system.db_traffic_queue_max >= 8_000.0
+    end
+
+    test "the traffic pool checkout backlog reaches the snapshot" do
+      # Sampled every 500ms by :sample_queues; folded into the window so the
+      # backlog survives past the in-memory 60s history.
+      :sys.replace_state(PerformanceMetrics, fn state ->
+        update_in(state.metrics.system.db_traffic_pool_queue, fn gauge ->
+          %{gauge | min: 0, max: 12, sum: 18, count: 3}
+        end)
+      end)
+
+      flush!()
+
+      system = List.last(system_rows())
+      assert system.db_traffic_pool_queue_max == 12
+      assert system.db_traffic_pool_queue_avg == 6.0
     end
   end
 

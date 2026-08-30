@@ -34,6 +34,13 @@ UPDATE every 10th message — runs serially in ONE process. At ~26–31k msg/s t
 process saturates a core, its mailbox passes 1_000, and `record_message/4` starts
 shedding at the front door. Batching the DB even harder changes nothing.
 
+> Since 2026-08-30 the per-10-messages stats UPDATE is gone entirely.
+> `WebSocketSessionStatsSweeper` writes the live tallies for ALL changed
+> sessions in one bulk UPDATE per tick, straight from the L3 counters table —
+> a fixed ~1 checkout/second instead of a checkout per 10 messages per
+> session. It was the largest unbatched TrafficRepo writer left, and under WS
+> load it was taking `:queue_timeout` errors of its own.
+
 Structural consequence: `WebSocketFrameRecorder` is not a process — it's a struct
 `feed/2`-driven **inside each relay process**. So the per-message CPU work can move
 into the relay processes (parallel across sessions, natural per-session

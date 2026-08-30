@@ -328,6 +328,38 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert html =~ "node-a@127.0.0.1"
     end
 
+    test "a pool that shed checkouts is not badged as an idle window", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      # The database box lives inside the Recording Pipeline section, whose
+      # state only counted buffer errors and depth. A pool timing out
+      # checkouts while the buffers happen to be empty was badged "no activity
+      # in this window" — the one window where something definitely happened.
+      seed_tenant_snapshot(tenant.id, populated_snapshot_attrs())
+
+      system = %{
+        PerformanceMetrics.empty_system_metrics()
+        | db_traffic_queue_timeouts: 4,
+          db_traffic_pool_queue_max: 19,
+          snapshot_count: 1
+      }
+
+      assert %{recording: :data} = MetricsTab.section_states(%{}, system)
+
+      seed_system_snapshot(%{
+        recording_errors: 0,
+        exchange_depth_max: 0,
+        db_traffic_queue_timeouts: 4,
+        db_traffic_pool_queue_max: 19
+      })
+
+      html = render(mount_metrics_tab(conn))
+
+      assert html =~ "DB Queue Timeouts (traffic)"
+      assert html =~ "Traffic pool backlog (max)"
+    end
+
     test "the mixed front-door cards tag every row with the population it describes", %{
       conn: conn,
       tenant: tenant

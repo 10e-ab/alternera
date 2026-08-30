@@ -890,10 +890,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         ),
       recording:
         section_state(
-          num(system, :recording_errors) > 0 or max_depth(system) > 0,
+          num(system, :recording_errors) > 0 or max_depth(system) > 0 or
+            db_signal?(system),
           system_count
         )
     }
+  end
+
+  # The database box lives in the recording section, so a pool that is
+  # queueing or shedding checkouts while buffers happen to be empty would
+  # otherwise render as "no data" — the exact state worth looking at.
+  defp db_signal?(system) do
+    num(system, :db_queue_samples) > 0 or num(system, :db_main_queue_timeouts) > 0 or
+      num(system, :db_traffic_queue_timeouts) > 0
   end
 
   defp max_depth(system) do
