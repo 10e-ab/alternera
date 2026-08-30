@@ -671,7 +671,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Add an IP address to a proxy user for IP-based authentication.
   If the IP is already in use, delete it first and recreate.
   """
-  # NOTE: 127.0.0.1 is OFF LIMITS - used by ACME tenant
+  # NOTE: 127.0.0.1 is OFF LIMITS - used by the customer tenant
   def add_test_ip_address(proxy_user, ip_address \\ "127.0.0.3") do
     # First, try to delete any existing IP address with this value
     # This handles the case where previous test cleanup failed

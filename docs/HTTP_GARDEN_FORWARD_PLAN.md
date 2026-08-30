@@ -42,7 +42,7 @@ lenient, forwarded verbatim" is the shape every High-risk garden trophy has.
 
 The driver must stay in a container (the garden addresses references by
 compose-bridge IP, which macOS cannot route), and a container reaching
-`host.docker.internal` arrives at the proxy as `127.0.0.1` — ACME's IP.
+`host.docker.internal` arrives at the proxy as `127.0.0.1` — the customer tenant's IP.
 Changing the **source** address of the proxy-facing connection is the whole
 problem, and the runner's BEAM is already sitting on the host with
 `:gen_tcp`:
@@ -57,7 +57,7 @@ driver (container) ──► host.docker.internal:18888   LoopbackRelay (runner 
 | host-side driver (handoff #1) | `docker` SDK + `pyyaml` on the host (`targets.py` enumerates containers at import time, even for external services **(verified)**), compose port publishing, a `source_address` wrapper | three new host dependencies for one socket option |
 | JSON:API on `ProxyUser` (#2) | product auth surface for a test | policies to think through; wrong reason |
 | manual prerequisite (#3) | operator binds an alias | **this is what the relay reduces to** — and the alias is already a system-test prerequisite |
-| ACME attribution (#4) | none | ACME has 33 enabled rules **(verified via MCP)** — a naive run would measure *those* |
+| customer-tenant attribution (#4) | none | that tenant has 33 enabled rules **(verified via MCP)** — a naive run would measure *those* |
 
 ### 2.2 `ReactiveProxy.Conformance.LoopbackRelay`
 
@@ -161,7 +161,7 @@ So `a` must resolve on the proxy host, and the proxy will dial `a:80`:
 
 `SelfLoopGuard` matches the reverse ports only on loopback hosts and the
 forward port by number; `a:80` is neither **(verified)**. The H1 pool key
-includes the tenant, so nothing is shared with ACME's pooled connections.
+includes the tenant, so nothing is shared with the customer tenant's pooled connections.
 
 ## 4. Tenant fixtures — almost none
 

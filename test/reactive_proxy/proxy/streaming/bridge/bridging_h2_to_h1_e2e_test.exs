@@ -440,10 +440,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
   end
 
   describe "RFC 7540 §8.1.2.5 — cookie coalescing on H2→H1" do
-    # Regression for the ERP Cloud OAuth-callback 500: the H2 inbound
+    # Regression for a customer OAuth-callback 500: the H2 inbound
     # split `Cookie` into 3 HPACK entries for compression, the bridge
-    # forwarded them as 3 separate `cookie:` H1 header lines, and ERP's
-    # strict `erp-sticky-ingress` parsed only the first → missing
+    # forwarded them as 3 separate `cookie:` H1 header lines, and the
+    # upstream's strict sticky-session ingress parsed only the first → missing
     # `session=...` and `XSRF-TOKEN=...` → 500 on `/redirect?code=...`.
     # The fix concatenates with `; ` so the upstream sees a single
     # Cookie header with all values.
@@ -476,7 +476,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
         {":scheme", "http"},
         {":authority", "127.0.0.1:#{upstream_port}"},
         {":path", "/oauth/callback"},
-        {"cookie", "erp-sticky=abc|def"},
+        {"cookie", "app-sticky=abc|def"},
         {"cookie", "XSRF-TOKEN=token-uuid"},
         {"cookie", "session=opaque-jwt"}
       ]
@@ -507,7 +507,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
              "Bridge must coalesce H2 cookie headers; upstream saw #{cookie_count} cookie headers"
 
       assert cookie_value ==
-               "erp-sticky=abc|def; XSRF-TOKEN=token-uuid; session=opaque-jwt",
+               "app-sticky=abc|def; XSRF-TOKEN=token-uuid; session=opaque-jwt",
              "Coalesced cookie value must use `; ` separator in original order; got: #{inspect(cookie_value)}"
 
       :gen_tcp.close(test_sock)

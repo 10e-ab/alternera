@@ -2,7 +2,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderRuleRewriteMockTest do
   # Regression lock: mock/spy matching must run against the ORIGINAL
   # client-facing request, not the target a `rewrite_host` rule redirected to.
   #
-  # The ACME setup is `mule.local:443 -> localhost:81xx` rewrite rules. Tests
+  # The customer setup is `mule.local:443 -> localhost:81xx` rewrite rules. Tests
   # are authored (and auto-created) from the recorded exchange, which records
   # the original client URL — commit 9a8baf10 made recording + auto-mock use
   # that identity. Matching was left on the rewritten target, so a mock/spy

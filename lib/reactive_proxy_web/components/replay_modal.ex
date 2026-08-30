@@ -833,10 +833,11 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   # Each row also carries `raw` — the verbatim "key=value" substring the pair
   # arrived with (recorded wire bytes on load, the user's literal typing on URL
   # edits). `outgoing_url/1` re-emits it untouched: re-encoding a query nobody
-  # edited breaks picky upstreams (OData rejects `+` for space — ERP answers
-  # "The URI is malformed"). When the decoded value is unchanged from the
-  # previous row, the previous `raw` wins — the display URL re-encodes values,
-  # so a path-only edit must not launder the query through display encoding.
+  # edited breaks picky upstreams (OData rejects `+` for space — one upstream
+  # answers "The URI is malformed"). When the decoded value is unchanged from
+  # the previous row, the previous `raw` wins — the display URL re-encodes
+  # values, so a path-only edit must not launder the query through display
+  # encoding.
   # Public for unit tests (like `resolve_outgoing_headers/4`); not part of any API.
   @doc false
   def derive_params(url, assigns, prev_params) do

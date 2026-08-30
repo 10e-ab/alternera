@@ -488,6 +488,6 @@ runner code exists. The reverse baseline to diff against is
 Gotchas already paid for: a run during a proxy restart is uniform `EOF`
 (check the log timestamp); `--add-host` needs the gateway resolved from
 inside a container, not `host-gateway`; the h2spec image is amd64 under
-emulation here and that is fine; the MCP session defaults to the ACME
+emulation here and that is fine; the MCP session defaults to the customer
 tenant — fixtures go to the System Test tenant via `TEST_TENANT_ID`;
 `config/*.exs` edits 500 the running dashboard until the user restarts.

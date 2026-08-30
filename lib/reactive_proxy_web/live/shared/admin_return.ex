@@ -4,7 +4,7 @@ defmodule ReactiveProxyWeb.Live.Shared.AdminReturn do
   link takes you back there instead of dropping you on the list.
 
   Without this, a super admin configuring one tenant pays a detour on every
-  round trip: ACME tenant → Monitor → Admin lands on the tenant *list*, because
+  round trip: customer tenant → Monitor → Admin lands on the tenant *list*, because
   the tenant lives in the path (`/tenants/:id`) while the only state the navbar
   carries between pages is the query string (see `ReactiveProxyWeb.Layouts.app/1`,
   which re-appends the current query to every nav link). Tenant admins never see

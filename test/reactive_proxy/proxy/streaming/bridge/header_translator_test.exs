@@ -115,8 +115,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
     # RFC 7540 §8.1.2.5: an H2 client may split its Cookie header into
     # multiple HPACK entries for compression. On conversion to H1 the
     # proxy MUST concatenate them into a single Cookie header using `0x3B
-    # 0x20` (`; `). Without this, a strict H1 server (e.g. ERP Cloud's
-    # `erp-sticky-ingress`) parses only the first Cookie line and drops
+    # 0x20` (`; `). Without this, a strict H1 server (e.g. a sticky-session
+    # ingress controller) parses only the first Cookie line and drops
     # every cookie after it — observed in production as 500s on OAuth
     # callbacks where `session=...` and `XSRF-TOKEN=...` were missing.
     test "concatenates multiple cookie headers with `; ` per RFC 7540 §8.1.2.5" do
@@ -125,7 +125,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
         {":scheme", "https"},
         {":authority", "h.test"},
         {":path", "/"},
-        {"cookie", "erp-sticky=abc|def"},
+        {"cookie", "app-sticky=abc|def"},
         {"cookie", "XSRF-TOKEN=token-uuid"},
         {"cookie", "session=opaque-jwt-value"}
       ]
@@ -138,7 +138,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       assert [{"cookie", value}] = cookies
 
       assert value ==
-               "erp-sticky=abc|def; XSRF-TOKEN=token-uuid; session=opaque-jwt-value",
+               "app-sticky=abc|def; XSRF-TOKEN=token-uuid; session=opaque-jwt-value",
              "Cookies must be `; `-joined in original order; got: #{inspect(value)}"
     end
 

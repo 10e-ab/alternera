@@ -412,7 +412,7 @@ harness test/support/secure_ingress_test_helpers.ex. AuthRateLimiter
 accumulates 407s across integration files → `clear_all()` in setups.
 
 **028-upstream-mtls-client** (COMPLETE — ALL 31 TASKS DONE incl. live system
-test 5/5 (6.2s) and the T030 manual quickstart (2026-08-13, ACME tenant —
+test 5/5 (6.2s) and the T030 manual quickstart (2026-08-13, customer tenant —
 outcomes + 2 findings recorded in quickstart.md: openssl s_server single-
 connection wedge vs H1 pool keep-alive; identity-LESS dials to cert-demanding
 TLS1.3 upstreams used to fail SLOW/unclassified — FIXED as a rider: they now

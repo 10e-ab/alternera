@@ -419,7 +419,7 @@ defmodule ReactiveProxy.Testing.AuthProfile do
     attribute :name, :string do
       allow_nil? false
       public? true
-      description "Display name (e.g. \"ERP QA Keycloak\")"
+      description "Display name (e.g. \"Acme QA Keycloak\")"
     end
 
     attribute :host_pattern, :string do

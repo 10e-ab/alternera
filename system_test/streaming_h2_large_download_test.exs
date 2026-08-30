@@ -15,7 +15,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2LargeDownloadTest do
   exercised across both inbound HTTP/2 flavours.
 
   Symptom (caught in production 2026-04-29 against
-  `https://api-monitor.acme.com/assets/js/app.js`): large JS bundles
+  `https://api-monitor.example.com/assets/js/app.js`): large JS bundles
   delivered over byte-faithful H2 hung in the browser after the first
   ~64 KB. Root cause: the proxy received DATA from upstream, forwarded
   it to the inbound peer, but never emitted WINDOW_UPDATE back to

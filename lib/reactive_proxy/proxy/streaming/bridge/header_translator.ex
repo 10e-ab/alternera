@@ -361,7 +361,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   # be concatenated into a single Cookie header using `0x3B 0x20` (`; `).
   # Without this, an H1 upstream that accepts only one Cookie header (per
   # RFC 6265 §5.4) loses every cookie after the first — which broke OAuth
-  # callbacks against ERP Cloud's ingress in feature 024.
+  # callbacks against a customer's ERP-cloud ingress in feature 024.
   defp coalesce_cookies(headers) do
     case Enum.split_with(headers, fn {k, _} -> k == "cookie" end) do
       {[], _} ->

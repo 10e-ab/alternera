@@ -14,7 +14,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRuleHostRewriteTlsTest do
        listener on a non-"x443" port (e.g. a local Mule HTTPS listener on
        8112).
 
-  Regression for the ACME `mule.local:443 -> localhost:81xx` rules. Two bugs
+  Regression for a customer's `mule.local:443 -> localhost:81xx` rules. Two bugs
   were in play:
     * the rewrite changed only the Host header while the proxy kept dialing the
       original host (`:econnrefused` against mule.local:443), and

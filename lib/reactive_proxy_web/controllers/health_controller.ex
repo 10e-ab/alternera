@@ -19,8 +19,8 @@ defmodule ReactiveProxyWeb.HealthController do
     without (DB unreachable, proxy listener dead, recording-buffer table
     missing). HTTP 503.
 
-  The body shape mirrors acme_monitor's `/health` convention so monitoring
-  dashboards can treat both services uniformly:
+  The body shape follows a conventional `/health` payload so monitoring
+  dashboards can treat this and sibling services uniformly:
   `{status, apiName, timestamp, dependencies: [...]}`.
 
   Dependencies checked:

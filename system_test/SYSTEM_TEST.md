@@ -210,7 +210,7 @@ Reports include:
 | 127.0.0.2 | Legacy integration tests |
 | 127.0.0.3 | System Test tenant (local only) |
 | 127.0.0.5 | System Test 2 tenant (local only) |
-| 127.0.0.97 | Companion relay `tls+ip` mode — ACME tenant (`dial_bind`) |
+| 127.0.0.97 | Companion relay `tls+ip` mode — customer tenant (`dial_bind`) |
 | 127.0.0.98 | Companion relay `tls+ip` mode — System Test tenant |
 | 127.0.0.99 | Unauthorized IP (auth rejection tests) — **must never map to a proxy user** |
 

@@ -51,20 +51,20 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
     test "transforms request from port 8082 to 8089", %{tenant_id: tenant_id} do
       request = %{
         method: "GET",
-        url: "http://localhost:8082/erp-sapi/v1/customers",
+        url: "http://localhost:8082/orders-sapi/v1/customers",
         headers: %{
           "Host" => "localhost:8082",
           "X-Tenant-ID" => tenant_id
         },
-        path: "/erp-sapi/v1/customers"
+        path: "/orders-sapi/v1/customers"
       }
 
       # Process the request through the rule engine
       {:ok, transformed, _applied_rules} = RoutingRuleEngine.apply_rules(request, tenant_id)
 
-      assert transformed.url == "http://localhost:8089/erp-sapi/v1/customers"
+      assert transformed.url == "http://localhost:8089/orders-sapi/v1/customers"
       assert transformed.headers["Host"] == "localhost:8089"
-      assert transformed.path == "/erp-sapi/v1/customers"
+      assert transformed.path == "/orders-sapi/v1/customers"
     end
 
     test "preserves path and query parameters during port transformation", %{tenant_id: tenant_id} do
@@ -232,7 +232,7 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
 
     test "preserves inbound https when rewriting to a TLS listener on a non-443 port",
          %{tenant_id: tenant_id} do
-      # Regression (ACME mule.local:443 -> localhost:81xx): a local Mule HTTPS
+      # Regression (customer setup mule.local:443 -> localhost:81xx): a local Mule HTTPS
       # listener on a non-"x443" port (e.g. 8112). rewrite_host used to force
       # internal-host targets on such ports to plaintext http, which made the
       # proxy speak plaintext to a TLS upstream (connection closed -> 502). The

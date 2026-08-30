@@ -17,7 +17,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH2ToH1Test do
     1. **Cookie coalescing** — RFC 7540 §8.1.2.5: H2 clients may split
        Cookie into multiple HPACK entries; on H1 conversion the bridge
        MUST concatenate with `; ` so strict ingress servers (e.g.
-       ERP Cloud `erp-sticky-ingress`) see a single Cookie header.
+       sticky-session ingress controllers) see a single Cookie header.
 
     2. **DATA frame size split** — RFC 7540 §6.5.2 default
        `SETTINGS_MAX_FRAME_SIZE` is 16384. H1 body chunks may be larger
@@ -175,7 +175,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH2ToH1Test do
       end)
 
       cookies = [
-        {"cookie", "erp-sticky=abc|def"},
+        {"cookie", "app-sticky=abc|def"},
         {"cookie", "XSRF-TOKEN=token-uuid"},
         {"cookie", "session=opaque-jwt-value"}
       ]
@@ -199,7 +199,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH2ToH1Test do
              "Upstream must see exactly one Cookie header; saw #{header_value.("x-cookie-count")}"
 
       assert header_value.("x-cookie-value") ==
-               "erp-sticky=abc|def; XSRF-TOKEN=token-uuid; session=opaque-jwt-value",
+               "app-sticky=abc|def; XSRF-TOKEN=token-uuid; session=opaque-jwt-value",
              "Coalesced Cookie value must use `; ` separator in original order; got " <>
                inspect(header_value.("x-cookie-value"))
     end

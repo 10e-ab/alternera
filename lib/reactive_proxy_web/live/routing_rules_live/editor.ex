@@ -1153,7 +1153,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             phx-value-field="pattern"
                             phx-target={@myself}
                             value={Map.get(condition, "pattern", "")}
-                            placeholder="e.g., /api/* or /erp-sapi/v1/ping"
+                            placeholder="e.g., /api/* or /orders-sapi/v1/ping"
                             class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                           />
                           <select
