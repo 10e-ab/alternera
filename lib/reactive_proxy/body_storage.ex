@@ -657,11 +657,13 @@ defmodule ReactiveProxy.BodyStorage do
 
       {:error, reason} ->
         Logger.error("Failed to create directory #{dir}: #{inspect(reason)}")
-        # Try to create parent directories one by one
-        with :ok <- File.mkdir_p(storage_dir()),
-             :ok <- mkdir_ancestors(dir) do
-          :ok
-        else
+
+        # Try to create parent directories one by one. The walk starts at the
+        # root, so it covers the storage directory itself.
+        case mkdir_ancestors(dir) do
+          :ok ->
+            :ok
+
           {:error, err} ->
             Logger.error("Failed to create storage directory structure: #{inspect(err)}")
             raise "Cannot create storage directory: #{dir}"
