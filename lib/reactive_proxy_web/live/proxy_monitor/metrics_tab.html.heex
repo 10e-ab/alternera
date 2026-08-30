@@ -1173,7 +1173,51 @@
               tone="text-gray-600 dark:text-gray-300"
               divider
             />
+            <%!-- Traffic pool only: the recording path. The rows above mix in
+                 the main repo, which dilutes exactly this signal. --%>
+            <.stat_row
+              scope={:installation}
+              label="Traffic P95"
+              value={__MODULE__.format_microseconds(@system_metrics.db_traffic_queue_p95)}
+              tone="text-yellow-600 dark:text-yellow-400"
+              divider
+            />
+            <.stat_row
+              scope={:installation}
+              label="Traffic pool backlog (max)"
+              value={__MODULE__.format_number(@system_metrics.db_traffic_pool_queue_max)}
+              tone={
+                if @system_metrics.db_traffic_pool_queue_max > 0,
+                  do: "text-yellow-600 dark:text-yellow-400",
+                  else: "text-gray-600 dark:text-gray-300"
+              }
+            />
           </div>
+        </div>
+
+        <%!-- Checkouts the pool SHED, not merely delayed: every one of these
+             is a caller that got an error back. --%>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <.stat_tile
+            label="DB Queue Timeouts (traffic)"
+            value={__MODULE__.format_number(@system_metrics.db_traffic_queue_timeouts)}
+            tone={
+              if @system_metrics.db_traffic_queue_timeouts > 0,
+                do: "text-red-600 dark:text-red-400",
+                else: "text-gray-900 dark:text-white"
+            }
+            hint="recording-pool checkouts dropped from the queue — raise the pool size or lower flusher concurrency"
+          />
+          <.stat_tile
+            label="DB Queue Timeouts (main)"
+            value={__MODULE__.format_number(@system_metrics.db_main_queue_timeouts)}
+            tone={
+              if @system_metrics.db_main_queue_timeouts > 0,
+                do: "text-red-600 dark:text-red-400",
+                else: "text-gray-900 dark:text-white"
+            }
+            hint="main-pool checkouts dropped from the queue"
+          />
         </div>
 
         <%!-- This node's current buffer depth, so a shared database does not

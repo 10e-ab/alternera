@@ -74,6 +74,14 @@ defmodule ReactiveProxy.Telemetry.SystemMetricSnapshot do
         :db_queue_p95,
         :db_queue_max,
         :db_queue_samples,
+        :db_traffic_queue_avg,
+        :db_traffic_queue_p95,
+        :db_traffic_queue_max,
+        :db_traffic_queue_samples,
+        :db_main_queue_timeouts,
+        :db_traffic_queue_timeouts,
+        :db_traffic_pool_queue_avg,
+        :db_traffic_pool_queue_max,
         # Recording pipeline
         :exchange_depth_min,
         :exchange_depth_avg,
@@ -215,6 +223,43 @@ defmodule ReactiveProxy.Telemetry.SystemMetricSnapshot do
     attribute :db_queue_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
     attribute :db_queue_max, :float, default: 0.0, public?: true, constraints: [min: 0]
     attribute :db_queue_samples, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    # Same series narrowed to TrafficRepo — the recording pool. The combined
+    # figures above mix in the main repo (dashboard/Ash reads), which dilutes
+    # exactly the signal a saturated recording path produces.
+    attribute :db_traffic_queue_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :db_traffic_queue_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :db_traffic_queue_max, :float, default: 0.0, public?: true, constraints: [min: 0]
+
+    attribute :db_traffic_queue_samples, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    # Checkouts DROPPED from the pool queue (DBConnection :queue_timeout) —
+    # work the pool shed rather than merely delayed. Non-zero means a caller
+    # got an error, not a slow query.
+    attribute :db_main_queue_timeouts, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :db_traffic_queue_timeouts, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    # Depth of the TrafficRepo checkout queue, sampled every 500ms and folded
+    # over the flush interval: the leading indicator that precedes timeouts.
+    attribute :db_traffic_pool_queue_avg, :float,
+      default: 0.0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :db_traffic_pool_queue_max, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
 
     # Recording pipeline — per-buffer depth gauges (sampled every 1s,
     # folded into min/avg/max for the flush interval), plus a combined

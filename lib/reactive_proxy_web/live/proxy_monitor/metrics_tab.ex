@@ -890,10 +890,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         ),
       recording:
         section_state(
-          num(system, :recording_errors) > 0 or max_depth(system) > 0,
+          num(system, :recording_errors) > 0 or max_depth(system) > 0 or
+            db_signal?(system),
           system_count
         )
     }
+  end
+
+  # The database box lives in the recording section, so a pool SHEDDING
+  # checkouts while the buffers happen to be empty would otherwise be badged
+  # "no activity in this window" — the exact window worth looking at.
+  #
+  # Deliberately only the timeout counters: `db_queue_samples` counts every
+  # query on both repos, so it is non-zero in any window that served anything
+  # at all, and including it would mark this section active unconditionally
+  # rather than when the pool is actually in trouble.
+  defp db_signal?(system) do
+    num(system, :db_main_queue_timeouts) > 0 or num(system, :db_traffic_queue_timeouts) > 0
   end
 
   defp max_depth(system) do

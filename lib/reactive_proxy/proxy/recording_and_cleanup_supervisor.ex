@@ -83,6 +83,11 @@ defmodule ReactiveProxy.Proxy.RecordingAndCleanupSupervisor do
           # Must start before WebSocketSessionCleanupWorker (which calls
           # cleanup_stale_memory/1 on it).
           ReactiveProxy.Proxy.WebSocketRecorder,
+          # Bulk-writes live session tallies from the recorder's counters ETS
+          # table (one UPDATE per tick for ALL changed sessions, replacing a
+          # per-10-messages single-row UPDATE per session). Must follow the
+          # recorder: it asserts the recorder's counters table exists.
+          ReactiveProxy.Proxy.WebSocketSessionStatsSweeper,
           # WebSocket session cleanup worker for periodic stale session removal
           ReactiveProxy.Proxy.WebSocketSessionCleanupWorker,
           # Connection cleanup worker: closes orphaned connection rows on boot

@@ -574,7 +574,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           end)
       },
       "db" => %{
-        "queue_time" => summarize_timing(system.db_queue)
+        "queue_time" => summarize_timing(system.db_queue),
+        "traffic_queue_time" => summarize_timing(system.db_traffic_queue),
+        "main_queue_timeouts" => system.db_main_queue_timeouts,
+        "traffic_queue_timeouts" => system.db_traffic_queue_timeouts,
+        "traffic_pool_queue" => fold_gauge(system.db_traffic_pool_queue)
       }
     }
   end
@@ -800,6 +804,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     if state.queue_sample_timer do
       now = System.monotonic_time(:millisecond)
       snapshot = capture_queue_snapshot()
+
+      # The rolling queue_history below is in-memory and 60s wide, so the
+      # traffic pool's checkout backlog — the leading indicator of a
+      # saturated recording path — used to vanish before anyone could look
+      # at it after the fact. Fold it into the window that gets persisted.
+      state =
+        update_in(
+          state.metrics.system.db_traffic_pool_queue,
+          &bump_gauge(&1, snapshot.db_traffic)
+        )
 
       # Enqueue newest at rear; drop oldest from front once we exceed the
       # window. Using :queue (two-list deque) + explicit size counter avoids
@@ -1106,6 +1120,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       admission_rejected: 0,
       accept_worker_rejected: 0,
       db_queue: [],
+      db_traffic_queue: [],
+      db_main_queue_timeouts: 0,
+      db_traffic_queue_timeouts: 0,
+      db_traffic_pool_queue: new_gauge(),
       depth: Map.new(Map.values(@buffer_prefixes), &{&1, new_gauge()}),
       recording_errors: 0
     }
@@ -1345,14 +1363,18 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     do: {:tenant, &bump(&1, :tenant_quota_rejections)}
 
   # Ecto reports times in native units; the rest of this module is µs.
-  defp classify([:reactive_proxy, repo, :query], measurements, _meta)
-       when repo in [:repo, :traffic_repo] do
-    queue_us =
-      measurements
-      |> Map.get(:queue_time, 0)
-      |> System.convert_time_unit(:native, :microsecond)
+  #
+  # A checkout DROPPED from the pool queue reaches us here too: db_connection
+  # keeps the meter on a checkout error, so Ecto still emits this event with
+  # `queue_time` set and `result` an error. That is the only place the shed
+  # work is observable — count it, or a saturated pool looks like nothing but
+  # a slightly worse percentile.
+  defp classify([:reactive_proxy, :traffic_repo, :query], measurements, meta) do
+    {:system, db_query_update(:db_traffic_queue, :db_traffic_queue_timeouts, measurements, meta)}
+  end
 
-    {:system, &prepend(&1, :db_queue, queue_us)}
+  defp classify([:reactive_proxy, :repo, :query], measurements, meta) do
+    {:system, db_query_update(nil, :db_main_queue_timeouts, measurements, meta)}
   end
 
   defp classify([:reactive_proxy, :recording_buffer, :depth], measurements, meta) do
@@ -1382,6 +1404,31 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # A subscribed event with no clause above would silently vanish; the
   # subscribed-events guard test makes that impossible to reach unnoticed.
   defp classify(_event, _measurements, _meta), do: :ignore
+
+  # Every DB query lands in `db_queue`; a repo with its own series also lands
+  # there, and a dropped checkout bumps that repo's timeout counter. Kept as
+  # one builder so adding a pool means adding a clause above, not another
+  # conditional inside a shared one.
+  defp db_query_update(own_series, timeout_key, measurements, meta) do
+    queue_us =
+      measurements
+      |> Map.get(:queue_time, 0)
+      |> System.convert_time_unit(:native, :microsecond)
+
+    timed_out? = queue_timeout?(meta)
+
+    fn window ->
+      window
+      |> prepend(:db_queue, queue_us)
+      |> then(&if own_series, do: prepend(&1, own_series, queue_us), else: &1)
+      |> then(&if timed_out?, do: bump(&1, timeout_key), else: &1)
+    end
+  end
+
+  defp queue_timeout?(%{result: {:error, %DBConnection.ConnectionError{reason: :queue_timeout}}}),
+    do: true
+
+  defp queue_timeout?(_meta), do: false
 
   defp bump(window, key), do: Map.update!(window, key, &(&1 + 1))
   defp prepend(window, key, value), do: Map.update!(window, key, &[value | &1])
@@ -1573,6 +1620,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp write_system_snapshot(system, snapshot_at, interval_seconds) do
     secure = calculate_stats(system.secure_handshake)
     db_queue = calculate_stats(system.db_queue)
+    db_traffic_queue = calculate_stats(system.db_traffic_queue)
+    pool_queue = fold_gauge(system.db_traffic_pool_queue)
 
     attrs =
       %{
@@ -1596,6 +1645,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         db_queue_p95: db_queue.p95,
         db_queue_max: db_queue.max,
         db_queue_samples: db_queue.count,
+        db_traffic_queue_avg: db_traffic_queue.avg,
+        db_traffic_queue_p95: db_traffic_queue.p95,
+        db_traffic_queue_max: db_traffic_queue.max,
+        db_traffic_queue_samples: db_traffic_queue.count,
+        db_main_queue_timeouts: system.db_main_queue_timeouts,
+        db_traffic_queue_timeouts: system.db_traffic_queue_timeouts,
+        db_traffic_pool_queue_avg: pool_queue.avg,
+        db_traffic_pool_queue_max: pool_queue.max,
         recording_errors: system.recording_errors
       }
       |> Map.merge(depth_attrs(system.depth))
@@ -1892,7 +1949,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           :admission_rejected,
           :accept_worker_rejected,
           :recording_errors,
-          :db_queue_samples
+          :db_queue_samples,
+          :db_traffic_queue_samples,
+          :db_main_queue_timeouts,
+          :db_traffic_queue_timeouts
         ],
         &{&1, sum_field(snapshots, &1)}
       )
@@ -1914,6 +1974,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       db_queue_avg: weighted_avg(snapshots, :db_queue_avg, :db_queue_samples),
       db_queue_p95: weighted_avg(snapshots, :db_queue_p95, :db_queue_samples),
       db_queue_max: max_field(snapshots, :db_queue_max),
+      db_traffic_queue_avg:
+        weighted_avg(snapshots, :db_traffic_queue_avg, :db_traffic_queue_samples),
+      db_traffic_queue_p95:
+        weighted_avg(snapshots, :db_traffic_queue_p95, :db_traffic_queue_samples),
+      db_traffic_queue_max: max_field(snapshots, :db_traffic_queue_max),
+      # Backlog is a gauge: averaging the per-minute averages is the honest
+      # summary, and the worst sample in the range is what a reader wants.
+      db_traffic_pool_queue_avg: simple_avg(snapshots, :db_traffic_pool_queue_avg),
+      db_traffic_pool_queue_max: snapshots |> max_field(:db_traffic_pool_queue_max) |> trunc(),
       depth: depth,
       nodes: snapshots |> Enum.map(& &1.node) |> Enum.uniq() |> Enum.sort(),
       snapshot_count: length(snapshots)
@@ -1941,6 +2010,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       db_queue_p95: 0.0,
       db_queue_max: 0.0,
       db_queue_samples: 0,
+      db_traffic_queue_avg: 0.0,
+      db_traffic_queue_p95: 0.0,
+      db_traffic_queue_max: 0.0,
+      db_traffic_queue_samples: 0,
+      db_main_queue_timeouts: 0,
+      db_traffic_queue_timeouts: 0,
+      db_traffic_pool_queue_avg: 0.0,
+      db_traffic_pool_queue_max: 0,
       recording_errors: 0,
       depth: Map.new(Map.values(@buffer_prefixes), &{&1, %{min: 0, avg: 0.0, max: 0}}),
       nodes: [],
@@ -2234,6 +2311,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       plaintext_refusals: system.plaintext_refusals,
       client_cert_refusals: system.client_cert_refusals,
       recording_errors: system.recording_errors,
+      db_main_queue_timeouts: system.db_main_queue_timeouts,
+      db_traffic_queue_timeouts: system.db_traffic_queue_timeouts,
       depth: Map.new(system.depth, fn {prefix, gauge} -> {prefix, fold_gauge(gauge)} end)
     }
   end
@@ -2508,6 +2587,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     IO.puts("\n  DATABASE QUEUE TIME")
     IO.puts("  " <> String.duplicate("-", 40))
     report_timing_line("Queue time", s.db_queue)
+    report_timing_line("Queue time (traffic)", s.db_traffic_queue)
+
+    backlog = fold_gauge(s.db_traffic_pool_queue)
+    IO.puts("  Traffic pool backlog: avg=#{Float.round(backlog.avg, 1)} max=#{backlog.max}")
+
+    IO.puts(
+      "  Checkout timeouts: traffic=#{s.db_traffic_queue_timeouts} main=#{s.db_main_queue_timeouts}"
+    )
   end
 
   defp report_timing_line(label, []), do: IO.puts("  #{label}: no samples")
