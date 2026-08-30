@@ -10,59 +10,47 @@ defmodule ReactiveProxy.Proxy.CertificateErrorRecorder do
 
   alias ReactiveProxy.Proxy.RecordingRetry
 
-  # Certificate errors are rare and the connection is already failing, so a
-  # short synchronous backoff is an acceptable price for not losing the
-  # record to transient DB pressure (L1.6, docs/WS_RECORDER_DROP_RETHINK.md).
-  @insert_backoffs_ms [50, 150, 400, 1000]
-
   @doc """
   Creates a certificate error record using direct database insert.
 
-  Retries transient failures with backoff; giving up (or a permanent data
-  rejection) is logged loudly. Returns `{:ok, error_id}` on success,
-  `{:error, reason}` on failure.
+  Retries transient failures on `RecordingRetry`'s shared ladder; giving up (or
+  a permanent data rejection) is logged loudly. Returns `{:ok, error_id}` on
+  success, `{:error, reason}` on failure.
+
+  Certificate errors are rare and the connection is already failing, so the
+  synchronous backoff is an acceptable price for not losing the record to
+  transient DB pressure (L1.6, docs/WS_RECORDER_DROP_RETHINK.md). Callers that
+  cannot afford it — anything on a live connection or codec process — pass
+  `backoffs: []` to attempt exactly once, or spawn the call (see
+  `SecureIngress`, which wraps it in a `Task` for that reason).
   """
-  def create(attrs) when is_map(attrs) do
+  def create(attrs, opts \\ []) when is_map(attrs) do
     record_id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
 
     db_record = attrs_to_db_record(attrs, record_id, now)
+    retry_opts = Keyword.take(opts, [:backoffs])
 
-    insert_with_retry(db_record, record_id, @insert_backoffs_ms)
-  rescue
-    # attrs_to_db_record raises on invalid UUIDs — a data bug, not retriable.
-    error ->
-      Logger.error("Failed to insert certificate error: #{inspect(error)}")
-      {:error, error}
-  end
-
-  defp insert_with_retry(db_record, record_id, backoffs) do
-    case RecordingRetry.insert_classified("certificate_errors", [db_record]) do
-      {:ok, _} ->
+    case RecordingRetry.insert_with_retry("certificate_errors", [db_record], retry_opts) do
+      {:ok, _count} ->
         {:ok, record_id}
 
-      {:error, :retriable, error} ->
-        case backoffs do
-          [delay | rest] ->
-            Process.sleep(delay)
-            insert_with_retry(db_record, record_id, rest)
-
-          [] ->
-            Logger.error(
-              "Failed to insert certificate error after retries — record lost: #{inspect(error)}"
-            )
-
-            {:error, error}
-        end
-
-      {:error, :poison, error} ->
-        Logger.error(
-          "Certificate error insert permanently rejected by the database — record lost: " <>
-            inspect(error)
+      {:error, class, error} ->
+        RecordingRetry.log_lost_row(
+          "[CertificateErrorRecorder]",
+          "certificate error insert",
+          class,
+          error
         )
 
         {:error, error}
     end
+  rescue
+    # attrs_to_db_record raises on invalid UUIDs — a data bug, not retriable.
+    # insert_with_retry/3 itself never raises.
+    error ->
+      Logger.error("Failed to insert certificate error: #{inspect(error)}")
+      {:error, error}
   end
 
   @doc """

@@ -510,8 +510,9 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   # RecordingRetry.classify/1). A fresh attempt after a short backoff usually
   # lands; only permanent data rejections (poison) and exhausted retries are
   # given up on, and both are logged loudly (L1.6,
-  # docs/WS_RECORDER_DROP_RETHINK.md).
-  @writer_backoffs_ms [50, 150, 400, 1000]
+  # docs/WS_RECORDER_DROP_RETHINK.md). The ladder itself is
+  # RecordingRetry.direct_backoffs_ms/0 — one policy for every direct writer,
+  # tunable by config, rather than a fourth private copy of the same list.
 
   # id -> pid of the writer inserting that row. Owned by
   # `RecordingBufferTables`; see `spawn_open_writer/3`.
@@ -564,7 +565,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         receive do
           :run ->
             try do
-              run_writer_with_retry(label, fun, @writer_backoffs_ms)
+              run_writer_with_retry(label, fun)
             after
               if table, do: :ets.delete(table, id)
             end
@@ -593,7 +594,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     spawn(fn ->
       Process.put(:"$callers", callers)
       await_open_writer(id, label)
-      run_writer_with_retry(label, fun, @writer_backoffs_ms)
+      run_writer_with_retry(label, fun)
     end)
 
     :ok
@@ -630,26 +631,14 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     end
   end
 
-  defp run_writer_with_retry(label, fun, backoffs) do
-    fun.()
-  rescue
-    error ->
-      case {RecordingRetry.classify(error), backoffs} do
-        {:retriable, [delay | rest]} ->
-          Process.sleep(delay)
-          run_writer_with_retry(label, fun, rest)
+  defp run_writer_with_retry(label, fun) do
+    case RecordingRetry.run_with_retry(fun) do
+      {:ok, result} ->
+        result
 
-        {:retriable, []} ->
-          Logger.error(
-            "[ConnectionRecorder] #{label} failed after retries — record lost: #{inspect(error)}"
-          )
-
-        {:poison, _} ->
-          Logger.error(
-            "[ConnectionRecorder] #{label} permanently rejected by the database — " <>
-              "record lost: #{inspect(error)}"
-          )
-      end
+      {:error, class, error} ->
+        RecordingRetry.log_lost_row("[ConnectionRecorder]", label, class, error)
+    end
   end
 
   defp dump_uuid(nil), do: nil

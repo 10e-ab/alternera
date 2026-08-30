@@ -290,6 +290,60 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   end
 
   @doc """
+  Run `fun` under the same ladder, classification and budget policy as
+  `insert_with_retry/3`, for a direct writer whose work is NOT a single
+  `insert_all` — an `UPDATE` of an existing row, or a write that goes through
+  Ash rather than the repo.
+
+  `fun` fails by raising, by exiting (a pool checkout that never came back),
+  or by returning `{:error, reason}`; anything else it returns is success and
+  comes back as `{:ok, result}`. Returning the error rather than logging it
+  keeps the wording at the call site, where the operator-facing subject of the
+  write is known — pair it with `log_lost_row/4`.
+
+  `fun` MUST be idempotent or safe to repeat: a retry re-runs it whole.
+
+  Same bound and the same reason as `insert_with_retry/3`: a direct writer
+  holds the only copy of the row, so it retries in place, and that ladder must
+  stay bounded or an outage pins one sleeping process per unrecorded row.
+  """
+  @spec run_with_retry((-> result), keyword()) ::
+          {:ok, result} | {:error, classification(), Exception.t()}
+        when result: term()
+  def run_with_retry(fun, opts \\ []) when is_function(fun, 0) do
+    do_run_with_retry(fun, Keyword.get_lazy(opts, :backoffs, &direct_backoffs_ms/0))
+  end
+
+  defp do_run_with_retry(fun, backoffs) do
+    case fun.() do
+      {:error, reason} -> retry_or_give_up(fun, backoffs, reason)
+      result -> {:ok, result}
+    end
+  rescue
+    error -> retry_or_give_up(fun, backoffs, error)
+  catch
+    # A checkout that exited rather than returned. `insert_classified/3`
+    # already treats this as transient; a thunk-based writer that did not
+    # catch it just died, taking its row with it and logging NOTHING.
+    :exit, reason -> retry_or_give_up(fun, backoffs, %PoolExitError{reason: reason})
+  end
+
+  defp retry_or_give_up(fun, backoffs, error) do
+    case {classify(error), backoffs} do
+      {:retriable, [delay | rest]} ->
+        if retry_budget_applies?(error) do
+          Process.sleep(delay)
+          do_run_with_retry(fun, rest)
+        else
+          {:error, :retriable, error}
+        end
+
+      {class, _} ->
+        {:error, class, error}
+    end
+  end
+
+  @doc """
   Whether a `:retriable` exception is worth spending retry BUDGET on, i.e.
   whether waiting can change the outcome.
 

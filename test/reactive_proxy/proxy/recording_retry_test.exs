@@ -176,6 +176,107 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
     end
   end
 
+  describe "run_with_retry/2" do
+    # The thunk-shaped sibling of insert_with_retry/3, for the direct writers
+    # whose work is not one insert_all: ConnectionRecorder's UPDATEs and
+    # RateLimitEventLogger's Ash create.
+
+    test "a returned value is success and is handed back untouched" do
+      assert {:ok, {1, nil}} = RecordingRetry.run_with_retry(fn -> {1, nil} end)
+    end
+
+    test "a raised transient error is retried until the work succeeds" do
+      attempts = :counters.new(1, [])
+
+      fun = fn ->
+        :counters.add(attempts, 1, 1)
+
+        if :counters.get(attempts, 1) <= 2 do
+          raise DBConnection.ConnectionError, "queue timeout"
+        else
+          :done
+        end
+      end
+
+      assert {:ok, :done} = RecordingRetry.run_with_retry(fun, backoffs: [0, 0, 0])
+      assert :counters.get(attempts, 1) == 3
+    end
+
+    test "the ladder is bounded, and the caller is handed the error to log" do
+      attempts = :counters.new(1, [])
+
+      fun = fn ->
+        :counters.add(attempts, 1, 1)
+        raise DBConnection.ConnectionError, "queue timeout"
+      end
+
+      assert {:error, :retriable, %DBConnection.ConnectionError{}} =
+               RecordingRetry.run_with_retry(fun, backoffs: [0, 0])
+
+      assert :counters.get(attempts, 1) == 3
+    end
+
+    test "a poison failure returns at once — the ladder is not entered" do
+      attempts = :counters.new(1, [])
+
+      fun = fn ->
+        :counters.add(attempts, 1, 1)
+        raise %Postgrex.Error{postgres: %{pg_code: "23502"}}
+      end
+
+      assert {:error, :poison, %Postgrex.Error{}} =
+               RecordingRetry.run_with_retry(fun, backoffs: [0, 0, 0])
+
+      assert :counters.get(attempts, 1) == 1
+    end
+
+    test "an {:error, reason} return is a failure, not a value" do
+      # RateLimitEventLogger's Ash create reports failure this way rather than
+      # raising, so the runner has to treat it as one or it would "succeed".
+      attempts = :counters.new(1, [])
+
+      fun = fn ->
+        :counters.add(attempts, 1, 1)
+        {:error, %DBConnection.ConnectionError{message: "queue timeout"}}
+      end
+
+      assert {:error, :retriable, %DBConnection.ConnectionError{}} =
+               RecordingRetry.run_with_retry(fun, backoffs: [0])
+
+      assert :counters.get(attempts, 1) == 2
+    end
+
+    test "a checkout that exits is caught and classified, not left to kill the writer" do
+      # These writers run in bare spawns; before this an exit took the row with
+      # it and logged nothing at all.
+      attempts = :counters.new(1, [])
+
+      fun = fn ->
+        :counters.add(attempts, 1, 1)
+        exit(:timeout)
+      end
+
+      assert {:error, :retriable, %PoolExitError{reason: :timeout}} =
+               RecordingRetry.run_with_retry(fun, backoffs: [0])
+
+      assert :counters.get(attempts, 1) == 2
+    end
+
+    test "an ownership error skips the ladder — no delay can fix it" do
+      attempts = :counters.new(1, [])
+
+      fun = fn ->
+        :counters.add(attempts, 1, 1)
+        raise DBConnection.OwnershipError, "cannot find ownership process"
+      end
+
+      assert {:error, :retriable, %DBConnection.OwnershipError{}} =
+               RecordingRetry.run_with_retry(fun, backoffs: [0, 0, 0])
+
+      assert :counters.get(attempts, 1) == 1
+    end
+  end
+
   describe "insert_classified/2 with bytes Postgrex cannot encode" do
     setup do
       tenant = create_tenant(%{})
