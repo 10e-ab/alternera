@@ -583,29 +583,20 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   # any failed insert raised CaseClauseError into the caller's rescue and the
   # row was lost with just a log line (L1.6,
   # docs/WS_RECORDER_DROP_RETHINK.md).
-  defp do_direct_insert(db_record, exchange, prepared_request, attrs) do
-    case RecordingRetry.insert_with_retry("http_exchanges", [db_record]) do
-      {:ok, _} ->
-        handle_direct_insert_success(exchange, prepared_request, attrs, exchange.tenant_id)
-
-      {:error, class, error} ->
-        log_lost_row("exchange", class, error)
-    end
-  end
-
-  # The failure twin of do_direct_insert/4. Its callers are on the CONNECT
+  # `kind` only labels the log line: a completed exchange and a failed one
+  # persist and broadcast identically. The failure callers are on the CONNECT
   # path (cert generation for a mocked host, upstream dial), and dial failures
-  # do not trickle: an upstream going down fails every CONNECT to that host at
-  # full request rate, so these rows arrive as a burst at the moment the pool
-  # is most contended — the rows documenting the outage are exactly the ones a
-  # bare insert loses.
-  defp do_failed_direct_insert(db_record, exchange, prepared_request, attrs) do
+  # do not trickle — an upstream going down fails every CONNECT to that host at
+  # full request rate, so those rows arrive as a burst at the moment the pool
+  # is most contended, which is what makes them worth naming separately in the
+  # logs.
+  defp do_direct_insert(db_record, exchange, prepared_request, attrs, kind \\ "exchange") do
     case RecordingRetry.insert_with_retry("http_exchanges", [db_record]) do
       {:ok, _} ->
         handle_direct_insert_success(exchange, prepared_request, attrs, exchange.tenant_id)
 
       {:error, class, error} ->
-        log_lost_row("failed-exchange", class, error)
+        log_lost_row(kind, class, error)
     end
   end
 
@@ -796,7 +787,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         build_buffer_opts(prepared_request, attrs)
       )
     else
-      do_failed_direct_insert(db_record, exchange, prepared_request, attrs)
+      do_direct_insert(db_record, exchange, prepared_request, attrs, "failed-exchange")
     end
   rescue
     error ->

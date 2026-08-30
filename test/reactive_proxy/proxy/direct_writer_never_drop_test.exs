@@ -55,6 +55,14 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
       assert test_execution_count(id) == 1
     end
 
+    test "callers on the client-facing path can opt out of the retry ladder", ctx do
+      # The mock/scenario call sites run inline on a connection process and
+      # pass backoffs: [] so a struggling database costs the client latency
+      # instead of a mock. The row still records on the happy path.
+      assert {:ok, id} = TestExecutionRecorder.create(execution_attrs(ctx), backoffs: [])
+      assert test_execution_count(id) == 1
+    end
+
     test "a poison row is reported as lost instead of retried forever", ctx do
       log =
         capture_log(fn ->

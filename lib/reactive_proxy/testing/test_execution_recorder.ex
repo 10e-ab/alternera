@@ -22,14 +22,21 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
   Returns `{:ok, execution_id}` on success, `{:error, reason}` on failure — and
   a failure here means the execution will never be recorded, so it is always
   logged (docs/WS_RECORDER_DROP_RETHINK.md).
+
+  `:backoffs` overrides that ladder, and `[]` disables retrying altogether.
+  Callers that run INLINE on a connection process, between a matched test and
+  the response the client is waiting for, must pass `[]`: sleeping there buys
+  a recording row with client latency, and for the mock path the project has
+  already decided the client wins (see `TestExecutor.record_mock_execution/7`).
   """
-  def create(attrs) when is_map(attrs) do
+  def create(attrs, opts \\ []) when is_map(attrs) do
     record_id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
 
     db_record = attrs_to_db_record(attrs, record_id, now)
+    retry_opts = Keyword.take(opts, [:backoffs])
 
-    case RecordingRetry.insert_with_retry("test_executions", [db_record]) do
+    case RecordingRetry.insert_with_retry("test_executions", [db_record], retry_opts) do
       # A zero count is `on_conflict: :nothing` reporting that this id is
       # already in the table — the row landed on an earlier attempt whose
       # acknowledgement was lost. Durable either way.
