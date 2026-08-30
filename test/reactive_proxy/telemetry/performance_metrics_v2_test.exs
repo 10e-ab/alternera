@@ -30,6 +30,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
 
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
+  alias ReactiveProxy.Proxy.MemoryPressure
+  alias ReactiveProxy.StreamBuffer
+  alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
@@ -800,6 +804,241 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
       assert system.db_traffic_pool_queue_max == 12
       assert system.db_traffic_pool_queue_avg == 6.0
     end
+  end
+
+  # ── 035: node-scoped gauges (contracts/sampling_behavior.md S1, S2) ────
+
+  describe "(i) the 500ms queue sample folds every node gauge" do
+    setup [:quiesce_queue_sampler]
+
+    test "one tick folds the inbound, outbound and DB queue depths" do
+      tick_queue_sample()
+
+      system = system_window()
+
+      # Values are all-but-certainly 0 on an idle test node — what matters is
+      # that each gauge was SAMPLED, so a quiet minute persists as a measured
+      # zero rather than as "no data".
+      for gauge <- [
+            :inbound_queue,
+            :outbound_http1_queue,
+            :outbound_http2_streams,
+            :db_main_pool_queue,
+            :db_traffic_pool_queue
+          ] do
+        assert system[gauge].count > 0, "#{gauge} was not sampled by the tick"
+      end
+    end
+
+    test "the effective H2 inbound window is sampled" do
+      tick_queue_sample()
+
+      system = system_window()
+
+      assert system.h2_window_bytes.count > 0
+      assert system.h2_window_bytes.max == FlowControlConfig.effective_window_bytes()
+    end
+
+    test "available RAM folds once MemoryPressure has polled" do
+      put_system_memory({3_000_000, 8_000_000})
+
+      tick_queue_sample()
+
+      system = system_window()
+
+      assert system.memory_available.count > 0
+      assert system.memory_available.max >= 3_000_000
+      assert system.memory_total_bytes > 0
+    end
+  end
+
+  describe "(j) the pre-first-poll memory sentinel is skipped" do
+    setup [:quiesce_queue_sampler]
+
+    test "a {0, 0} reading contributes no sample" do
+      put_system_memory({0, 0})
+
+      tick_queue_sample()
+
+      system = system_window()
+
+      # Folding the sentinel would record "0 bytes available" — an OOM claim
+      # for every minute between boot and MemoryPressure's first poll.
+      assert system.memory_available.count == 0
+      assert system.h2_window_bytes.count > 0, "the window is still sampled"
+    end
+
+    test "an interval of only sentinel readings writes nil, not zero" do
+      put_system_memory({0, 0})
+      tick_queue_sample()
+
+      flush!()
+
+      row = List.last(system_rows())
+      assert is_nil(row.memory_available_min)
+      assert row.memory_available_avg == 0.0
+    end
+  end
+
+  # ── 035: tenant-scoped gauges (S3, S4, S5) ────────────────────────────
+
+  describe "(k) the 5s pool/budget sample folds per tenant without a subscriber" do
+    test "a tenant holding stream claims gets its budget gauges folded", %{tenant: tenant} do
+      seed_stream_claims(tenant.id, 7)
+
+      tick_pool_stats()
+
+      window = tenant_window(tenant.id)
+      assert window, "no window was created for a tenant with active claims"
+      assert window.stream_budget_active.max == 7
+      assert window.stream_budget_budget.count > 0
+    end
+
+    test "no monitor tab is needed — the fold runs ahead of the subscriber check",
+         %{tenant: tenant} do
+      # Nobody is watching this tenant, so the BROADCAST is skipped. History
+      # must not be: an incident nobody had open still has to be diagnosable.
+      tenant_id_str = Ecto.UUID.cast!(tenant.id)
+      refute tenant_id_str in StreamBuffer.get_tenants_with_active_subscribers(:pool_stats)
+
+      seed_stream_claims(tenant.id, 2)
+      tick_pool_stats()
+
+      assert tenant_window(tenant.id).stream_budget_active.max == 2
+    end
+
+    test "a tenant with nothing to sample folds nothing", %{tenant: tenant} do
+      tick_pool_stats()
+
+      # Folding zeros would defeat empty_window? and mint a row per minute for
+      # every tenant that ever existed.
+      refute tenant_window(tenant.id)
+    end
+
+    test "a disabled aggregator with nobody watching samples nothing at all",
+         %{tenant: tenant} do
+      seed_stream_claims(tenant.id, 4)
+      PerformanceMetrics.disable()
+
+      tick_pool_stats()
+
+      # Sampling walks the pool registries and calls every H2 holder. An
+      # operator who turned metrics off gets none of that, and neither does the
+      # rest of the test suite — this tick runs every 5s for the whole run.
+      assert :sys.get_state(PerformanceMetrics).metrics.tenants == %{}
+    end
+  end
+
+  describe "(l) empty_window? understands gauges" do
+    test "gauge-only activity is not an empty window — the row is written", %{tenant: tenant} do
+      seed_stream_claims(tenant.id, 5)
+      tick_pool_stats()
+
+      flush!()
+
+      row = only_tenant_row(tenant.id)
+      assert row.stream_budget_active_max == 5
+      assert row.total_requests == 0
+    end
+
+    test "a fully idle tenant still writes no row", %{tenant: tenant} do
+      tick_pool_stats()
+
+      flush!()
+
+      assert tenant_rows(tenant.id) == []
+    end
+  end
+
+  # ── 035: live broadcast payload (S9, S10) ─────────────────────────────
+
+  describe "(m) the live payload carries the folded node queues" do
+    setup [:quiesce_queue_sampler]
+
+    test "the broadcast payload's system slice exposes every queue gauge", %{tenant: tenant} do
+      tenant_id_str = Ecto.UUID.cast!(tenant.id)
+      stream = StreamTypes.pool_stats(tenant_id_str)
+      StreamBuffer.subscribe([stream], self(), active_tab: "metrics")
+      on_exit(fn -> StreamBuffer.unsubscribe(self()) end)
+
+      tick_queue_sample()
+      tick_pool_stats()
+
+      assert_receive {:stream_batch, ^stream, %{messages: messages}}, 3_000
+      assert [{:pool_stats_update, stats} | _] = messages
+      assert %{system: %{queues: queues}} = stats
+
+      for key <- [:inbound, :outbound_http1, :outbound_http2_streams, :db_main, :db_traffic] do
+        assert %{min: _, avg: _, max: _} = queues[key], "missing live queue gauge #{key}"
+      end
+    end
+
+    test "no new telemetry events were introduced (S10)" do
+      # Everything 035 records is SAMPLED, not emitted. Any new event here
+      # would also have to land in contracts/telemetry_events.md.
+      refute Enum.any?(PerformanceMetrics.subscribed_events(), fn event ->
+               List.last(event) in [:pool_gauge, :stream_budget_gauge, :memory_gauge]
+             end)
+    end
+  end
+
+  # ── 035 harness ───────────────────────────────────────────────────────
+
+  # The real 500ms timer keeps folding live samples while a test asserts on
+  # gauge contents. Park it far enough out that only the test's own explicit
+  # ticks land, while leaving it non-nil so `handle_info(:sample_queues, …)`
+  # still processes them.
+  defp quiesce_queue_sampler(_context) do
+    :sys.replace_state(PerformanceMetrics, fn state ->
+      if state.queue_sample_timer, do: Process.cancel_timer(state.queue_sample_timer)
+
+      %{
+        state
+        | queue_sample_timer: Process.send_after(PerformanceMetrics, :sample_queues, 60_000)
+      }
+    end)
+
+    :ok
+  end
+
+  defp tick_queue_sample do
+    send(PerformanceMetrics, :sample_queues)
+    sync()
+  end
+
+  defp tick_pool_stats do
+    send(PerformanceMetrics, :broadcast_pool_stats)
+    sync()
+  end
+
+  defp system_window, do: :sys.get_state(PerformanceMetrics).metrics.system
+
+  defp tenant_window(tenant_id) do
+    :sys.get_state(PerformanceMetrics).metrics.tenants[tenant_id]
+  end
+
+  defp put_system_memory(value) do
+    key = {MemoryPressure, :system_memory}
+    previous = :persistent_term.get(key, :absent)
+    :persistent_term.put(key, value)
+
+    on_exit(fn ->
+      case previous do
+        :absent -> :persistent_term.erase(key)
+        restored -> :persistent_term.put(key, restored)
+      end
+    end)
+  end
+
+  defp seed_stream_claims(tenant_id, count) do
+    :ets.insert(:stream_budget_counts, {tenant_id, count})
+    on_exit(fn -> safe_ets_delete(:stream_budget_counts, tenant_id) end)
+  end
+
+  defp safe_ets_delete(table, key) do
+    :ets.delete(table, key)
+  rescue
+    ArgumentError -> :ok
   end
 
   defp seed_snapshot!(tenant_id, attrs) do

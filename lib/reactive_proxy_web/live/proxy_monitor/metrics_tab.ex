@@ -68,8 +68,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     {"errors_refusals", "Errors", "hero-exclamation-triangle"},
     {"websocket_throughput", "WebSocket", "hero-arrows-right-left"},
     {"ssl_handshake", "TLS Handshake", "hero-lock-closed"},
-    {"recording_depth", "Recording Queue", "hero-circle-stack"}
+    {"recording_depth", "Recording Queue", "hero-circle-stack"},
+    {"queue_pressure", "Queues", "hero-queue-list"},
+    {"pools", "Pools", "hero-square-3-stack-3d"},
+    {"stream_budget", "Stream Budget", "hero-scale"},
+    {"memory_window", "Memory / Window", "hero-cpu-chip"}
   ]
+
+  # Series read from `SystemMetricSnapshot` (per node) rather than from the
+  # tenant's rows.
+  @system_timeline_graphs ~w(recording_depth queue_pressure memory_window)
+
+  # Series whose current-minute point comes from live node/tenant STATE —
+  # pool registries, budget counters, RAM — rather than from the aggregator's
+  # in-memory traffic window.
+  @live_state_graphs ~w(recording_depth queue_pressure pools stream_budget memory_window)
 
   @timeline_graph_keys Enum.map(@timeline_graphs, &elem(&1, 0))
   @default_timeline_graph "response_time"
@@ -113,7 +126,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         "recording buffer — the deepest each queue got within the minute. " <>
         "The buffers are shared by every tenant, so this is the whole " <>
         "installation's recording backlog, not this tenant's. Flat and low " <>
-        "means recording is keeping up with traffic."
+        "means recording is keeping up with traffic.",
+    "queue_pressure" =>
+      "Where work piled up, one line per queue — the deepest each got within " <>
+        "the minute. Inbound is connections waiting to be accepted, outbound " <>
+        "is requests waiting for an upstream connection, and the two database " <>
+        "lines are the recording path. Every queue is shared by all tenants on " <>
+        "this node, so this is the node's backlog, not this tenant's.",
+    "pools" =>
+      "This tenant's upstream connection pools: how many were alive versus how " <>
+        "many were still registered. Registered outlives alive until the idle " <>
+        "timeout, so a persistent gap between the two lines is churn. Counted " <>
+        "across every node sharing this database.",
+    "stream_budget" =>
+      "Concurrent upstream streams this tenant held, against the budget " <>
+        "allowed at the time. The budget halves when streams are refused and " <>
+        "recovers gradually, so a dip below the dashed starting value is the " <>
+        "proxy backing off under pressure. Across all nodes the budget shown " <>
+        "is the most constrained one.",
+    "memory_window" =>
+      "Available system RAM and the HTTP/2 inbound window it sets, for this " <>
+        "node. The window follows RAM in fixed steps — when RAM falls past a " <>
+        "threshold the window drops to the next tier, which caps how much " <>
+        "each connection can buffer. Both are shared by every tenant here."
   }
 
   @doc "The timeline series this tab can chart, as `{key, label, icon}`."
@@ -123,11 +158,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   def timeline_caption(graph), do: Map.get(@timeline_captions, graph)
 
   @doc """
-  Which population the given timeline graph describes. Recording depth reads
-  the shared per-node buffers — every tenant's rows — while the other five
-  series are the selected tenant's alone.
+  Which population the given timeline graph describes. The node-scoped series
+  read shared per-node state — every tenant's rows, queues and RAM — while the
+  rest are the selected tenant's alone.
   """
-  def timeline_scope("recording_depth"), do: :installation
+  def timeline_scope(graph) when graph in @system_timeline_graphs, do: :installation
   def timeline_scope(_graph), do: :tenant
 
   @doc "Recording buffers in render order, as `{prefix, label}`."
@@ -1250,7 +1285,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       # in it — appending one would draw a bar outside the range that was asked
       # for. A frozen window is pinned for the same reason.
       skip_provisional? = socket.assigns[:paused_at] != nil or not live_window?(socket)
-      live_depth = socket.assigns[:system_live] && Map.get(socket.assigns.system_live, :depth)
+      live = live_state(socket)
 
       socket
       |> assign(:timeline_loading, true)
@@ -1259,7 +1294,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
           {:ok, snapshots} ->
             buckets =
               format_snapshots_as_buckets(graph_type, snapshots) ++
-                provisional_buckets(graph_type, tenant_id, skip_provisional?, live_depth)
+                provisional_buckets(graph_type, tenant_id, skip_provisional?, live)
 
             {:ok, %{graph_type: graph_type, buckets: buckets, from: from, to: to}}
 
@@ -1304,9 +1339,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     end
   end
 
-  # Recording depth is installation-global: it lives in the system table, not
-  # in the tenant's rows.
-  defp load_metric_snapshots("recording_depth", _tenant_id, from, to) do
+  # The node-scoped series are installation-global: they live in the system
+  # table, not in the tenant's rows.
+  defp load_metric_snapshots(graph_type, _tenant_id, from, to)
+       when graph_type in @system_timeline_graphs do
     {:ok,
      SystemMetricSnapshot.in_range!(%{from_time: from, to_time: to}, actor: SystemActor.new())}
   rescue
@@ -1330,20 +1366,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   # rows always trails the tiles by up to a minute. Append it as a marked
   # provisional bucket instead — unless the window is pinned (paused, or a
   # custom range), where the current minute is simply not part of the view.
-  defp provisional_buckets(_graph_type, _tenant_id, true, _live_depth), do: []
+  defp provisional_buckets(_graph_type, _tenant_id, true, _live), do: []
 
-  defp provisional_buckets("recording_depth", _tenant_id, false, nil), do: []
-
-  defp provisional_buckets("recording_depth", _tenant_id, false, live_depth) do
-    [
-      live_depth
-      |> peak_depth_by_buffer()
-      |> Map.put(:t, DateTime.to_iso8601(current_minute()))
-      |> Map.put(:provisional, true)
-    ]
+  # The state-backed series read the same live values the 5s tick pushes, so
+  # the full load and the tick agree on the current minute.
+  defp provisional_buckets(graph_type, _tenant_id, false, live)
+       when graph_type in @live_state_graphs do
+    case live_bucket(graph_type, live) do
+      nil -> []
+      bucket -> [bucket]
+    end
   end
 
-  defp provisional_buckets(graph_type, tenant_id, false, _live_depth) do
+  defp provisional_buckets(graph_type, tenant_id, false, _live) do
     # `from: now` puts the lower id bound past every flushed row, so this
     # returns the in-memory window alone.
     case PerformanceMetrics.get_metrics_for_tenant(tenant_id, from: DateTime.utc_now()) do
@@ -1369,6 +1404,42 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     now = DateTime.utc_now()
     %{now | second: 0, microsecond: {0, 0}}
   end
+
+  defp provisional_at(bucket) do
+    bucket
+    |> Map.put(:t, DateTime.to_iso8601(current_minute()))
+    |> Map.put(:provisional, true)
+  end
+
+  defp gauge_peak(gauges, key) do
+    case Map.get(gauges, key) do
+      %{max: max} -> max
+      _ -> 0
+    end
+  end
+
+  # The live values the state-backed series plot for the current minute. Shaped
+  # like the 5s broadcast payload so the tick and a full load build the
+  # provisional point through the same clauses.
+  defp live_state(socket) do
+    %{
+      system: socket.assigns[:system_live],
+      stream_budget: socket.assigns[:stream_budget],
+      memory_pressure: socket.assigns[:memory_pressure],
+      summary: pool_summary(socket.assigns[:tenant_pools])
+    }
+  end
+
+  defp pool_summary(pools) when is_list(pools) do
+    %{
+      total_http1_pools: Enum.sum(Enum.map(pools, &num(&1, :http1_count))),
+      total_http1_registered: Enum.sum(Enum.map(pools, &num(&1, :http1_registered))),
+      total_http2_pools: Enum.sum(Enum.map(pools, &num(&1, :http2_count))),
+      total_http2_registered: Enum.sum(Enum.map(pools, &num(&1, :http2_registered)))
+    }
+  end
+
+  defp pool_summary(_pools), do: nil
 
   # The 5s live broadcast doubles as the timeline's tick: the payload already
   # carries this node's current window aggregated in snapshot-row shape
@@ -1402,11 +1473,61 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   defp live_bucket("recording_depth", %{system: %{depth: depth}}) when is_map(depth) do
     depth
     |> peak_depth_by_buffer()
-    |> Map.put(:t, DateTime.to_iso8601(current_minute()))
-    |> Map.put(:provisional, true)
+    |> provisional_at()
   end
 
   defp live_bucket("recording_depth", _stats), do: nil
+
+  defp live_bucket("queue_pressure", %{system: %{queues: queues}}) when is_map(queues) do
+    %{
+      inbound: gauge_peak(queues, :inbound),
+      outbound_http1: gauge_peak(queues, :outbound_http1),
+      outbound_http2_streams: gauge_peak(queues, :outbound_http2_streams),
+      db_main: gauge_peak(queues, :db_main),
+      db_traffic: gauge_peak(queues, :db_traffic)
+    }
+    |> provisional_at()
+  end
+
+  defp live_bucket("queue_pressure", _stats), do: nil
+
+  defp live_bucket("pools", %{summary: summary}) when is_map(summary) do
+    %{
+      http1_live: Map.get(summary, :total_http1_pools, 0),
+      http1_registered: Map.get(summary, :total_http1_registered, 0),
+      http2_live: Map.get(summary, :total_http2_pools, 0),
+      http2_registered: Map.get(summary, :total_http2_registered, 0)
+    }
+    |> provisional_at()
+  end
+
+  defp live_bucket("pools", _stats), do: nil
+
+  defp live_bucket("stream_budget", %{stream_budget: budget}) when is_map(budget) do
+    %{
+      active: Map.get(budget, :active_streams, 0),
+      budget: Map.get(budget, :budget),
+      initial: Map.get(budget, :initial, 0)
+    }
+    |> provisional_at()
+  end
+
+  defp live_bucket("stream_budget", _stats), do: nil
+
+  # `{0, 0}` is MemoryPressure's pre-first-poll sentinel — plotting it would
+  # draw a node that has run out of memory.
+  defp live_bucket("memory_window", %{memory_pressure: %{available_bytes: 0, total_bytes: 0}}),
+    do: nil
+
+  defp live_bucket("memory_window", %{memory_pressure: memory}) when is_map(memory) do
+    %{
+      memory_available: Map.get(memory, :available_bytes),
+      h2_window: Map.get(memory, :window_bytes)
+    }
+    |> provisional_at()
+  end
+
+  defp live_bucket("memory_window", _stats), do: nil
 
   defp live_bucket(graph_type, %{perf_metrics: perf}) when is_map(perf) do
     if lacks_samples_for?(graph_type, perf) do
@@ -1513,6 +1634,63 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     end)
   end
 
+  def format_snapshots_as_buckets("queue_pressure", snapshots) do
+    Enum.map(snapshots, fn snapshot ->
+      # The peak, not the average: a backlog that cleared inside the minute is
+      # still the backlog that made requests wait.
+      %{
+        t: bucket_time(snapshot),
+        inbound: num(snapshot, :inbound_queue_max),
+        outbound_http1: num(snapshot, :outbound_http1_queue_max),
+        outbound_http2_streams: num(snapshot, :outbound_http2_streams_max),
+        db_main: num(snapshot, :db_main_pool_queue_max),
+        db_traffic: num(snapshot, :db_traffic_pool_queue_max)
+      }
+    end)
+  end
+
+  def format_snapshots_as_buckets("memory_window", snapshots) do
+    Enum.map(snapshots, fn snapshot ->
+      # Both columns are nil when the interval had no samples, and both are
+      # plotted straight through: 0 would claim the machine ran out of RAM and
+      # the window collapsed.
+      %{
+        t: bucket_time(snapshot),
+        memory_available: Map.get(snapshot, :memory_available_min),
+        h2_window: Map.get(snapshot, :h2_window_bytes_min)
+      }
+    end)
+  end
+
+  def format_snapshots_as_buckets("pools", snapshots) do
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
+      %{
+        t: DateTime.to_iso8601(at),
+        http1_live: sum_across_nodes(rows, :pool_http1_live_avg),
+        http1_registered: sum_across_nodes(rows, :pool_http1_registered_max),
+        http2_live: sum_across_nodes(rows, :pool_http2_live_avg),
+        http2_registered: sum_across_nodes(rows, :pool_http2_registered_max)
+      }
+    end)
+  end
+
+  def format_snapshots_as_buckets("stream_budget", snapshots) do
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
+      %{
+        t: DateTime.to_iso8601(at),
+        active: sum_across_nodes(rows, :stream_budget_active_max),
+        # The most constrained node is the story — averaging would hide one
+        # node backing off hard while the others idled.
+        budget: min_across_nodes(rows, :stream_budget_min),
+        initial: Enum.reduce(rows, 0, &max(num(&1, :stream_budget_initial), &2))
+      }
+    end)
+  end
+
   def format_snapshots_as_buckets(graph_type, _snapshots) do
     message = "[MetricsTab] unknown timeline graph type: #{inspect(graph_type)}"
 
@@ -1526,6 +1704,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   defp bucket_time(snapshot), do: DateTime.to_iso8601(Map.fetch!(snapshot, :snapshot_at))
 
+  # Every node writes its own row for the same tenant-minute, so a tenant-scoped
+  # series has to fold them into one point. Two points stacked on one timestamp
+  # draw a sawtooth that never happened.
+  defp group_by_minute(snapshots) do
+    snapshots
+    |> Enum.group_by(&Map.fetch!(&1, :snapshot_at))
+    |> Enum.sort_by(fn {at, _rows} -> at end, DateTime)
+  end
+
+  defp sum_across_nodes(rows, field), do: Enum.reduce(rows, 0, &(num(&1, field) + &2))
+
+  # nil is "this node did not measure it", not zero — one silent node must not
+  # drag the cluster's low-water mark down to nothing.
+  defp min_across_nodes(rows, field) do
+    rows
+    |> Enum.map(&Map.get(&1, field))
+    |> Enum.reject(&is_nil/1)
+    |> case do
+      [] -> nil
+      values -> Enum.min(values)
+    end
+  end
+
   defp interval_seconds(snapshot) do
     case Map.get(snapshot, :interval_seconds) do
       seconds when is_number(seconds) and seconds > 0 -> seconds
@@ -1537,7 +1738,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   # Live append of a freshly flushed minute. The broadcast payload carries the
   # tenant series only — recording depth is global and has no place in it.
-  defp format_snapshot_for_graph("recording_depth", _snapshot_data), do: :skip
+  defp format_snapshot_for_graph(graph_type, _snapshot_data)
+       when graph_type in @system_timeline_graphs,
+       do: :skip
 
   defp format_snapshot_for_graph(graph_type, snapshot_data) do
     case format_snapshots_as_buckets(graph_type, [snapshot_data]) do

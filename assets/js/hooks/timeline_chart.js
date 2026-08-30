@@ -62,6 +62,17 @@ const TimelineChart = {
     websocket_throughput: ["#0072B2", "#E69F00"],  // Blue (messages/sec), Orange (bytes/sec)
     // One line per recording buffer, in @recording_buffers order.
     recording_depth: ["#0072B2", "#E69F00", "#009E73", "#CC79A7"],
+    // Inbound, outbound H1, outbound H2, then the two database queues. Warm =
+    // outbound, cool = inbound and storage; the palette differs from
+    // recording_depth's on purpose, since an operator flips between the two.
+    queue_pressure: ["#56B4E9", "#E69F00", "#D55E00", "#0072B2", "#CC79A7"],
+    // Cool = HTTP/1.1, warm = HTTP/2; the lighter shade of each pair is the
+    // registered count that its live count sits inside.
+    pools: ["#0072B2", "#56B4E9", "#D55E00", "#E69F00"],
+    // Active, the budget it is spending against, and the starting reference.
+    stream_budget: ["#0072B2", "#E69F00", "#9CA3AF"],
+    // RAM and the window it sets, on their own axes.
+    memory_window: ["#009E73", "#CC79A7"],
     // Cool = request, warm = response; the second shade of each pair is its max.
     body_size: ["#0072B2", "#E69F00", "#56B4E9", "#D55E00"]
   },
@@ -178,6 +189,10 @@ const TimelineChart = {
       case "errors_refusals":
       case "websocket_throughput":
       case "recording_depth":
+      case "queue_pressure":
+      case "pools":
+      case "stream_budget":
+      case "memory_window":
         return "line";
       case "body_size":
         return "line";
@@ -196,6 +211,13 @@ const TimelineChart = {
     switch (graphType) {
       case "response_time":
       case "ssl_handshake":
+      // A pool count, a stream budget, an amount of free RAM and a window size
+      // are all real at 0 — "no pools", "budget exhausted", "out of memory",
+      // "the window collapsed". None of those may be invented for a minute
+      // nobody measured.
+      case "pools":
+      case "stream_budget":
+      case "memory_window":
         return null;
       default:
         return 0;
@@ -248,6 +270,32 @@ const TimelineChart = {
           { name: "WebSocket sessions", data: [] },
           { name: "Test executions", data: [] }
         ];
+      case "queue_pressure":
+        return [
+          { name: "Inbound", data: [] },
+          { name: "Outbound HTTP/1.1", data: [] },
+          { name: "Outbound HTTP/2 streams", data: [] },
+          { name: "Database", data: [] },
+          { name: "Recording database", data: [] }
+        ];
+      case "pools":
+        return [
+          { name: "HTTP/1.1 live", data: [] },
+          { name: "HTTP/1.1 registered", data: [] },
+          { name: "HTTP/2 live", data: [] },
+          { name: "HTTP/2 registered", data: [] }
+        ];
+      case "stream_budget":
+        return [
+          { name: "Active streams", data: [] },
+          { name: "Budget", data: [] },
+          { name: "Starting budget", data: [] }
+        ];
+      case "memory_window":
+        return [
+          { name: "RAM available", data: [] },
+          { name: "H2 window", data: [] }
+        ];
       case "body_size":
         return [
           { name: "Avg Request", data: [] },
@@ -289,6 +337,24 @@ const TimelineChart = {
             : `${val} messages/sec`;
       case "recording_depth":
         return (val) => `${val} rows queued (peak)`;
+      case "queue_pressure":
+        return (val, { seriesIndex }) => {
+          const units = ["connections", "checkouts", "streams", "checkouts", "checkouts"];
+          return `${val} ${units[seriesIndex]} waiting (peak)`;
+        };
+      case "pools":
+        return (val, { seriesIndex }) =>
+          seriesIndex % 2 === 0 ? `${val} live` : `${val} registered`;
+      case "stream_budget":
+        return (val, { seriesIndex }) => {
+          const labels = ["active streams", "budget", "starting budget"];
+          return `${val} ${labels[seriesIndex]}`;
+        };
+      case "memory_window":
+        return (val, { seriesIndex }) =>
+          seriesIndex === 0
+            ? `${this.formatBytes(val)} available`
+            : `${this.formatBytes(val)} window`;
       case "body_size":
         return (val) => this.formatBytes(val);
       default:
@@ -336,10 +402,32 @@ const TimelineChart = {
     return Number.isInteger(val) ? String(val) : val.toFixed(1);
   },
 
+  // Per-series stroke, where one line in a chart is a different KIND of thing
+  // from the others.
+  strokeConfig(graphType) {
+    switch (graphType) {
+      case "memory_window":
+        // The window is a tier function: it holds a value until RAM crosses a
+        // threshold, then jumps. A straight segment between two tiers draws
+        // window sizes that never existed.
+        return { curve: ["straight", "stepline"], width: 2 };
+      case "stream_budget":
+        // The starting budget is configuration, not a measurement — dashed, so
+        // it reads as the line the other two are judged against.
+        return { curve: "straight", width: 2, dashArray: [0, 0, 4] };
+      default:
+        return { curve: "straight", width: 2 };
+    }
+  },
+
   getYAxisFormatter(graphType) {
     switch (graphType) {
       case "body_size":
+      case "memory_window":
         return (val) => this.formatBytes(val);
+      case "pools":
+        // A pool count averaged over the minute is genuinely fractional.
+        return (val) => this.rateAxisLabel(val);
       case "response_time":
       case "ssl_handshake":
         return (val) => this.formatMicroseconds(val);
@@ -350,29 +438,40 @@ const TimelineChart = {
     }
   },
 
-  // WebSocket throughput charts two different units at once, so it gets a
-  // second (opposite) axis instead of squashing bytes/sec and messages/sec
-  // onto one scale.
+  // A two-axis chart is unreadable until each axis says which line it belongs
+  // to: the numbers alone give no clue which side to read a series against.
+  // Both the title and the tick labels take the series colour, so the mapping
+  // is visible without consulting the legend.
+  dualAxis(name, color, formatter, opts = {}) {
+    return {
+      seriesName: name,
+      min: 0,
+      opposite: !!opts.opposite,
+      title: { text: name, style: { color: color, fontSize: "10px", fontWeight: 500 } },
+      labels: { show: true, style: { colors: color, fontSize: "10px" }, formatter: formatter }
+    };
+  },
+
+  // Charts that plot two different units at once get a second (opposite) axis
+  // instead of squashing both onto one scale.
   getYAxisConfig(graphType) {
     const labelStyle = { colors: "#9CA3AF", fontSize: "10px" };
+    const bytes = (val) => this.formatBytes(val);
+
+    // Both series are bytes, but a machine's free RAM is three orders of
+    // magnitude above a per-connection window: on one linear axis the window
+    // is a flat line pinned to zero.
+    if (graphType === "memory_window") {
+      return [
+        this.dualAxis("RAM available", "#009E73", bytes),
+        this.dualAxis("H2 window", "#CC79A7", bytes, { opposite: true })
+      ];
+    }
 
     if (graphType === "websocket_throughput") {
       return [
-        {
-          seriesName: "Messages/sec",
-          min: 0,
-          labels: {
-            show: true,
-            style: labelStyle,
-            formatter: (val) => this.rateAxisLabel(val)
-          }
-        },
-        {
-          seriesName: "Bytes/sec",
-          opposite: true,
-          min: 0,
-          labels: { show: true, style: labelStyle, formatter: (val) => this.formatBytes(val) }
-        }
+        this.dualAxis("Messages/sec", "#0072B2", (val) => this.rateAxisLabel(val)),
+        this.dualAxis("Bytes/sec", "#E69F00", bytes, { opposite: true })
       ];
     }
 
@@ -459,10 +558,7 @@ const TimelineChart = {
       // points among sixty nulls it emitted `M 0 y L 0 y` and no markers, so a
       // latency graph on a quiet tenant rendered as nothing. Straight segments
       // draw the same data correctly and only claim what was measured.
-      stroke: chartType === "line" ? {
-        curve: 'straight',
-        width: 2
-      } : {},
+      stroke: chartType === "line" ? this.strokeConfig(graphType) : {},
       xaxis: this.buildXAxisConfig(),
       yaxis: this.getYAxisConfig(graphType),
       markers: { size: this.markerSize(graphType), strokeWidth: 0 },
@@ -889,6 +985,44 @@ const TimelineChart = {
         );
       case "recording_depth":
         return this.transformRecordingDepthData(buckets, mode);
+      case "queue_pressure":
+        return this.transformSeriesData(
+          buckets,
+          mode,
+          ["inbound", "outbound_http1", "outbound_http2_streams", "db_main", "db_traffic"],
+          [
+            "Inbound",
+            "Outbound HTTP/1.1",
+            "Outbound HTTP/2 streams",
+            "Database",
+            "Recording database"
+          ],
+          graphType
+        );
+      case "pools":
+        return this.transformSeriesData(
+          buckets,
+          mode,
+          ["http1_live", "http1_registered", "http2_live", "http2_registered"],
+          ["HTTP/1.1 live", "HTTP/1.1 registered", "HTTP/2 live", "HTTP/2 registered"],
+          graphType
+        );
+      case "stream_budget":
+        return this.transformSeriesData(
+          buckets,
+          mode,
+          ["active", "budget", "initial"],
+          ["Active streams", "Budget", "Starting budget"],
+          graphType
+        );
+      case "memory_window":
+        return this.transformSeriesData(
+          buckets,
+          mode,
+          ["memory_available", "h2_window"],
+          ["RAM available", "H2 window"],
+          graphType
+        );
       case "body_size":
         return this.transformBodySizeData(buckets, mode);
       default:

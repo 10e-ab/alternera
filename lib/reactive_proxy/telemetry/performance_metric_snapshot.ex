@@ -51,6 +51,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
       accept [
         :snapshot_at,
         :interval_seconds,
+        # Provenance
+        :node,
         # Traffic
         :total_requests,
         :http1_requests,
@@ -122,7 +124,20 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
         :tenant_quota_rejections,
         :upstream_handshake_avg,
         :upstream_handshake_p95,
-        :upstream_handshake_samples
+        :upstream_handshake_samples,
+        # Connection pools
+        :pool_hosts_max,
+        :pool_http1_live_avg,
+        :pool_http1_live_max,
+        :pool_http1_registered_max,
+        :pool_http2_live_avg,
+        :pool_http2_live_max,
+        :pool_http2_registered_max,
+        # Stream budget
+        :stream_budget_active_avg,
+        :stream_budget_active_max,
+        :stream_budget_min,
+        :stream_budget_initial
       ]
     end
 
@@ -200,6 +215,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
 
     attribute :tenant_id, :uuid do
       allow_nil? false
+      public? true
+    end
+
+    # The node that wrote this row (`Node.self()`). Nullable ONLY because
+    # rows written before this column existed have a genuinely unknown
+    # writer; those are never backfilled with a guess. The sibling
+    # `SystemMetricSnapshot` resource has the same column.
+    attribute :node, :string do
+      allow_nil? true
       public? true
     end
 
@@ -390,6 +414,54 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
       constraints: [min: 0]
 
     attribute :upstream_handshake_samples, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    # Connection pools & stream budget — sampled every 5s and folded over the
+    # flush interval into min/avg/max gauges, the same way the in-memory
+    # PerformanceMetrics GenServer folds everything else.
+    attribute :pool_hosts_max, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    attribute :pool_http1_live_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :pool_http1_live_max, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    attribute :pool_http1_registered_max, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :pool_http2_live_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :pool_http2_live_max, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    attribute :pool_http2_registered_max, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :stream_budget_active_avg, :float,
+      default: 0.0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :stream_budget_active_max, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    # The LOWEST stream budget seen in the interval; nil means the interval
+    # had no samples. A defaulted 0 would read as "budget exhausted", which
+    # is the opposite of "not measured".
+    attribute :stream_budget_min, :integer do
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    # The configured initial budget at flush time, stored per row so a
+    # historical chart's reference line stays correct if the configuration
+    # later changes.
+    attribute :stream_budget_initial, :integer,
       default: 0,
       public?: true,
       constraints: [min: 0]

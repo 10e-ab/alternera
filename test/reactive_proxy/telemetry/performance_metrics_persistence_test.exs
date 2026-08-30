@@ -21,7 +21,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsPersistenceTest do
   use ReactiveProxy.DataCase, async: false
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Telemetry.PerformanceMetrics
+  alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
+  alias ReactiveProxy.Telemetry.SystemMetricSnapshot
 
   @total_request [:reactive_proxy, :hot_path, :total_request]
 
@@ -143,5 +146,133 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsPersistenceTest do
     assert aggregated.h2_acquire_samples == 1
     assert aggregated.h2_acquire_max == 4_000
     assert aggregated.h2_acquire_avg == 4_000
+  end
+
+  # ── Feature 035 (contracts/sampling_behavior.md S6, S7, S8) ───────────
+
+  describe "row provenance (S8)" do
+    test "every tenant row records the node that wrote it", %{tenant: tenant} do
+      emit_total_request(tenant.id, :http1)
+      flush!()
+
+      assert [row] = tenant_rows(tenant.id)
+      assert row.node == to_string(Node.self())
+    end
+
+    test "the system row keeps recording its node too" do
+      flush!()
+
+      assert List.last(system_rows()).node == to_string(Node.self())
+    end
+  end
+
+  describe "unsampled minimums are nil, not zero (S6)" do
+    test "a tenant minute with traffic but no budget samples", %{tenant: tenant} do
+      emit_total_request(tenant.id, :http1)
+      flush!()
+
+      assert [row] = tenant_rows(tenant.id)
+      # 0 here would read as "this tenant's stream budget was exhausted".
+      assert is_nil(row.stream_budget_min)
+      assert row.stream_budget_active_max == 0
+    end
+  end
+
+  describe "stream-budget reclaims are a per-interval delta (S7)" do
+    test "each flush reports only what was reclaimed inside that interval", %{tenant: tenant} do
+      emit_total_request(tenant.id, :http1)
+      flush!()
+
+      bump_reclaimed(3)
+      emit_total_request(tenant.id, :http1)
+      flush!()
+
+      assert List.last(system_rows()).stream_budget_reclaimed == 3
+
+      # Nothing new reclaimed — the since-boot total is still 3, but this
+      # interval saw none of it.
+      emit_total_request(tenant.id, :http1)
+      flush!()
+
+      assert List.last(system_rows()).stream_budget_reclaimed == 0
+    end
+
+    test "a restarted aggregator does not re-report the whole boot history" do
+      bump_reclaimed(17)
+      total = StreamBudget.total_reclaimed()
+
+      restart_aggregator!()
+
+      # init/1 seeds the tracker from the LIVE counter; seeding it with 0
+      # would make the first flush after every restart claim the entire
+      # since-boot history happened in one minute.
+      assert :sys.get_state(PerformanceMetrics).last_reclaimed == total
+
+      flush!()
+      assert List.last(system_rows()).stream_budget_reclaimed == 0
+    end
+  end
+
+  # ── 035 harness ───────────────────────────────────────────────────────
+
+  defp flush!(age_ms \\ 1_100) do
+    PerformanceMetrics.get_metrics()
+
+    :sys.replace_state(PerformanceMetrics, fn state ->
+      %{state | start_time: state.start_time - age_ms}
+    end)
+
+    assert {:ok, _count} = PerformanceMetrics.flush_to_db()
+  end
+
+  defp tenant_rows(tenant_id) do
+    Ash.read!(PerformanceMetricSnapshot, authorize?: false, tenant: tenant_id)
+  end
+
+  defp system_rows, do: Ash.read!(SystemMetricSnapshot, authorize?: false)
+
+  defp bump_reclaimed(count) do
+    key = {StreamBudget, :reclaimed_counter}
+
+    ref =
+      case :persistent_term.get(key, nil) do
+        nil ->
+          fresh = :counters.new(1, [])
+          :persistent_term.put(key, fresh)
+          on_exit(fn -> :persistent_term.erase(key) end)
+          fresh
+
+        existing ->
+          existing
+      end
+
+    :counters.add(ref, 1, count)
+  end
+
+  # Exactly ONE stop per file: repeated bounces trip the supervisor's restart
+  # intensity and tear the whole application down mid-suite.
+  defp restart_aggregator! do
+    pid = Process.whereis(PerformanceMetrics)
+    ref = Process.monitor(pid)
+    GenServer.stop(PerformanceMetrics)
+    assert_receive {:DOWN, ^ref, :process, ^pid, _}, 2_000
+
+    wait_for_restart(pid, 50)
+    PerformanceMetrics.enable()
+  end
+
+  defp wait_for_restart(_old_pid, 0), do: flunk("PerformanceMetrics did not restart")
+
+  defp wait_for_restart(old_pid, attempts) do
+    case Process.whereis(PerformanceMetrics) do
+      nil -> retry_restart(old_pid, attempts)
+      ^old_pid -> retry_restart(old_pid, attempts)
+      _new_pid -> :ok
+    end
+  end
+
+  defp retry_restart(old_pid, attempts) do
+    Process.sleep(20)
+    wait_for_restart(old_pid, attempts - 1)
   end
 end

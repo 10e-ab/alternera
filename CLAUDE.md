@@ -268,6 +268,40 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
+**035-metrics-history-graphs** (T001–T025 DONE, UNCOMMITTED on branch
+035-metrics-history-graphs — cut FROM the 033 branch, so 033/PR #101 lands
+first. T003's DEV-DB migration and T026's quickstart walk are USER-GATED and
+OPEN; the test DB is migrated) — history + timeline graphs for the signals the
+Metrics tab only ever showed live. Spec/plan/contracts:
+`specs/035-metrics-history-graphs/` (`technical-design.md` has the file:line
+anchors). **Storage:** ~25 additive columns, migration 20260830133953, NO new
+tables — the 033 aggregator was already gauge-capable (`new_gauge/fold_gauge/
+bump_gauge` → min/avg/max), so this rides it. `system_metric_snapshots` gains
+queue-pressure gauges (inbound accept-worker mailbox, outbound H1 checkout
+queue, outbound H2 active streams, db_main pool queue) + `h2_window_bytes_*`,
+`memory_available_*`, `memory_total_bytes`, `stream_budget_reclaimed`;
+`performance_metric_snapshots` gains `node` (nullable, NEVER backfilled) +
+`pool_*` and `stream_budget_*` gauges. **Sampling: no new processes** — the
+existing 500ms `:sample_queues` tick folds the node gauges (it already computed
+them and threw them away into the 60s ring), and the 5s `:broadcast_pool_stats`
+tick now samples + folds per-tenant gauges BEFORE the subscriber check, so
+history no longer depends on someone having the tab open. **4 new graphs**
+(picker 6→10): `queue_pressure`, `pools`, `stream_budget`, `memory_window`.
+⚠️ **Traps (all fixed, all load-bearing):** (1) `empty_window?/1` needed a gauge
+clause (`{_k, %{count: c}} -> c == 0`) — a gauge is a map, never `== 0`, so
+without it EVERY tenant window reads non-empty and writes a row per tenant per
+minute forever; all-zero tenant samples are also skipped for the same reason.
+(2) Nullable mins (`stream_budget_min`, `h2_window_bytes_min`,
+`memory_available_min`) — a defaulted 0 reads as "budget exhausted"/"no RAM";
+`MemoryPressure.read_system_memory/0`'s pre-first-poll `{0,0}` sentinel is
+SKIPPED, not folded. (3) `StreamBudget.total_reclaimed/0` is since-boot, so the
+row stores a per-interval delta and `last_reclaimed` is seeded from the LIVE
+counter in `init/1` (0 would make the first flush after every restart claim the
+whole boot history); `do_flush/1` now returns a 4-tuple carrying it. (4) The
+tenant-graph bucket formatters merge same-minute rows across nodes — sum for
+counts, nil-ignoring MIN for budget, max for initial. Test gotcha: the
+metrics_tab seed helper derives the row id from `snapshot_at`, so two nodes'
+rows for one minute COLLIDE on the PK — merge tests pass plain maps.
 **034-critical-system-event** (ALL 30 tasks DONE test-first incl. two live
 walks; COMMITTED fa7d4860 on branch 034-critical-system-event, PR #108 open)
 — self-monitoring findings become operator

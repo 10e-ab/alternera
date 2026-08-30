@@ -494,7 +494,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
             total_pools: 3
           }
         ],
-        summary: %{total_http1_pools: 2, total_http2_pools: 1, total_hosts: 1},
+        summary: %{
+          total_http1_pools: 2,
+          total_http1_registered: 3,
+          total_http2_pools: 1,
+          total_http2_registered: 1,
+          total_hosts: 1
+        },
         pool_config: Defaults.pool_defaults(),
         perf_metrics: perf_metrics,
         stream_budget: %{
@@ -527,6 +533,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
             ws_message: %{min: 0, avg: 0.0, max: 0},
             ws_session: %{min: 0, avg: 0.0, max: 0},
             test_execution: %{min: 0, avg: 0.0, max: 0}
+          },
+          queues: %{
+            inbound: %{min: 0, avg: 0.5, max: 2},
+            outbound_http1: %{min: 0, avg: 1.0, max: 4},
+            outbound_http2_streams: %{min: 0, avg: 9.0, max: 17},
+            db_main: %{min: 0, avg: 0.0, max: 0},
+            db_traffic: %{min: 0, avg: 2.0, max: 8}
           }
         }
       }
@@ -674,6 +687,90 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       # Peak per buffer, from the payload's system.depth gauges.
       assert bucket.exchange == 6
       assert bucket.ws_message == 0
+    end
+
+    # ── Feature 035: the state-backed series tick from live state ───────
+
+    test "queue_pressure appends the peak of each live queue gauge", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      view = select_graph(conn, "queue_pressure")
+
+      send_pool_stats_update(view, broadcast_payload(tenant.id, :no_update))
+
+      assert_push_event(view, "timeline:append", %{graph_type: "queue_pressure", bucket: bucket})
+      assert bucket.provisional == true
+      assert bucket.inbound == 2
+      assert bucket.outbound_http1 == 4
+      assert bucket.outbound_http2_streams == 17
+      assert bucket.db_traffic == 8
+    end
+
+    test "pools appends live and registered counts from the summary", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      view = select_graph(conn, "pools")
+
+      send_pool_stats_update(view, broadcast_payload(tenant.id, :no_update))
+
+      assert_push_event(view, "timeline:append", %{graph_type: "pools", bucket: bucket})
+      assert bucket.http1_live == 2
+      assert bucket.http1_registered == 3
+      assert bucket.http2_live == 1
+      assert bucket.http2_registered == 1
+    end
+
+    test "stream_budget appends active, budget and the reference line", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      view = select_graph(conn, "stream_budget")
+
+      send_pool_stats_update(view, broadcast_payload(tenant.id, :no_update))
+
+      assert_push_event(view, "timeline:append", %{graph_type: "stream_budget", bucket: bucket})
+      assert bucket.active == 7
+      assert bucket.budget == 100
+      assert bucket.initial == 100
+    end
+
+    test "memory_window appends RAM and the adaptive window", %{conn: conn, tenant: tenant} do
+      view = select_graph(conn, "memory_window")
+
+      send_pool_stats_update(view, broadcast_payload(tenant.id, :no_update))
+
+      assert_push_event(view, "timeline:append", %{graph_type: "memory_window", bucket: bucket})
+      assert bucket.memory_available == 1_048_576
+      assert bucket.h2_window == 65_535
+    end
+
+    test "memory_window skips the pre-first-poll sentinel", %{conn: conn, tenant: tenant} do
+      view = select_graph(conn, "memory_window")
+
+      payload =
+        put_in(
+          broadcast_payload(tenant.id, :no_update).memory_pressure,
+          %{window_bytes: 65_535, available_bytes: 0, total_bytes: 0}
+        )
+
+      send_pool_stats_update(view, payload)
+
+      # A point at 0 bytes available would read as a node that ran out of RAM.
+      refute_push_event(view, "timeline:append", %{graph_type: "memory_window", bucket: _})
+    end
+
+    defp select_graph(conn, graph) do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      view
+      |> element(~s{button[phx-value-graph="#{graph}"]})
+      |> render_click()
+
+      render_async(view)
+      view
     end
 
     test "no provisional append while paused", %{conn: conn, tenant: tenant} do
@@ -982,9 +1079,175 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
     test "an empty snapshot list yields no buckets" do
       for graph <- ~w(requests_per_sec response_time errors_refusals websocket_throughput
-                      ssl_handshake recording_depth) do
+                      ssl_handshake recording_depth queue_pressure pools stream_budget
+                      memory_window) do
         assert MetricsTab.format_snapshots_as_buckets(graph, []) == []
       end
+    end
+
+    # ── Feature 035 (contracts/timeline_buckets.md) ─────────────────────
+
+    test "queue_pressure carries the deepest each queue got in the minute" do
+      snapshot =
+        seed_system_snapshot(%{
+          inbound_queue_avg: 0.5,
+          inbound_queue_max: 3,
+          outbound_http1_queue_avg: 1.0,
+          outbound_http1_queue_max: 7,
+          outbound_http2_streams_avg: 20.0,
+          outbound_http2_streams_max: 41,
+          db_main_pool_queue_max: 2,
+          db_traffic_pool_queue_max: 5
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("queue_pressure", [snapshot])
+      assert bucket.inbound == 3
+      assert bucket.outbound_http1 == 7
+      assert bucket.outbound_http2_streams == 41
+      assert bucket.db_main == 2
+      assert bucket.db_traffic == 5
+      assert bucket.t == DateTime.to_iso8601(snapshot.snapshot_at)
+    end
+
+    test "queue_pressure reports a quiet minute as a measured zero" do
+      snapshot = seed_system_snapshot(%{})
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("queue_pressure", [snapshot])
+      assert bucket.inbound == 0
+      assert bucket.db_traffic == 0
+    end
+
+    test "memory_window plots RAM and the adaptive window from the interval minimums" do
+      snapshot =
+        seed_system_snapshot(%{
+          memory_available_min: 6_000_000_000,
+          memory_available_avg: 6_500_000_000.0,
+          memory_total_bytes: 34_359_738_368,
+          h2_window_bytes_min: 2_097_152,
+          h2_window_bytes_max: 4_194_304
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("memory_window", [snapshot])
+      assert bucket.memory_available == 6_000_000_000
+      assert bucket.h2_window == 2_097_152
+    end
+
+    test "memory_window gaps an unsampled minute instead of drawing zero" do
+      # 0 here would read as "no RAM left" and "the window collapsed".
+      snapshot = seed_system_snapshot(%{})
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("memory_window", [snapshot])
+      assert is_nil(bucket.memory_available)
+      assert is_nil(bucket.h2_window)
+    end
+
+    test "pools carries live and registered counts per protocol", %{tenant: tenant} do
+      snapshot =
+        seed_tenant_snapshot(tenant.id, %{
+          pool_http1_live_avg: 3.0,
+          pool_http1_live_max: 4,
+          pool_http1_registered_max: 6,
+          pool_http2_live_avg: 1.0,
+          pool_http2_live_max: 1,
+          pool_http2_registered_max: 2
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("pools", [snapshot])
+      assert bucket.http1_live == 3.0
+      assert bucket.http1_registered == 6
+      assert bucket.http2_live == 1.0
+      assert bucket.http2_registered == 2
+    end
+
+    test "stream_budget plots active, the low-water budget and the reference line",
+         %{tenant: tenant} do
+      snapshot =
+        seed_tenant_snapshot(tenant.id, %{
+          stream_budget_active_avg: 40.0,
+          stream_budget_active_max: 80,
+          stream_budget_min: 5_000,
+          stream_budget_initial: 10_000
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("stream_budget", [snapshot])
+      assert bucket.active == 80
+      assert bucket.budget == 5_000
+      assert bucket.initial == 10_000
+    end
+
+    test "stream_budget gaps a minute with no budget samples", %{tenant: tenant} do
+      snapshot = seed_tenant_snapshot(tenant.id, %{total_requests: 5})
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("stream_budget", [snapshot])
+      # 0 would read as "budget exhausted" — the opposite of "not measured".
+      assert is_nil(bucket.budget)
+    end
+
+    # Multi-node merging is a property of the formatter, and two rows for the
+    # SAME tenant-minute cannot be seeded here: the harness derives the row id
+    # from the timestamp, so they collide on the primary key. Real nodes each
+    # generate their own UUIDv7 and never collide. The column names these rows
+    # use are pinned by the seeded single-row tests above.
+    defp node_row(node, attrs) do
+      Map.merge(%{snapshot_at: ~U[2026-08-30 12:34:00.000000Z], node: node}, attrs)
+    end
+
+    test "two nodes reporting the same minute merge into one cluster bucket" do
+      node_a =
+        node_row("node-a@127.0.0.1", %{
+          pool_http1_live_avg: 2.0,
+          pool_http1_registered_max: 3,
+          pool_http2_live_avg: 1.0,
+          pool_http2_registered_max: 1
+        })
+
+      node_b =
+        node_row("node-b@127.0.0.1", %{
+          pool_http1_live_avg: 5.0,
+          pool_http1_registered_max: 6,
+          pool_http2_live_avg: 0.0,
+          pool_http2_registered_max: 2
+        })
+
+      # Counts are cluster totals — two points stacked on one timestamp would
+      # read as a sawtooth that never happened.
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("pools", [node_a, node_b])
+      assert bucket.http1_live == 7.0
+      assert bucket.http1_registered == 9
+      assert bucket.http2_registered == 3
+    end
+
+    test "the merged budget is the most constrained node, not the average" do
+      roomy =
+        node_row("node-a@127.0.0.1", %{
+          stream_budget_active_max: 10,
+          stream_budget_min: 9_000,
+          stream_budget_initial: 10_000
+        })
+
+      constrained =
+        node_row("node-b@127.0.0.1", %{
+          stream_budget_active_max: 30,
+          stream_budget_min: 1_250,
+          stream_budget_initial: 10_000
+        })
+
+      assert [bucket] =
+               MetricsTab.format_snapshots_as_buckets("stream_budget", [roomy, constrained])
+
+      assert bucket.active == 40
+      assert bucket.budget == 1_250
+      assert bucket.initial == 10_000
+    end
+
+    test "a node with no budget samples does not erase another node's" do
+      measured = node_row("node-a@127.0.0.1", %{stream_budget_min: 7_500})
+      unmeasured = node_row("node-b@127.0.0.1", %{total_requests: 3})
+
+      assert [bucket] =
+               MetricsTab.format_snapshots_as_buckets("stream_budget", [measured, unmeasured])
+
+      assert bucket.budget == 7_500
     end
 
     test "an unknown graph key raises instead of silently reshaping as req/sec" do
@@ -997,7 +1260,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
   end
 
   describe "timeline series selector" do
-    test "offers all six series", %{conn: conn} do
+    test "offers every series", %{conn: conn} do
       view = mount_metrics_tab(conn)
 
       for {key, _label, _icon} <- MetricsTab.timeline_graphs() do
@@ -1005,7 +1268,49 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
                "expected the timeline selector to offer #{key}"
       end
 
-      assert length(MetricsTab.timeline_graphs()) == 6
+      assert length(MetricsTab.timeline_graphs()) == 10
+    end
+
+    test "every series names its lines in the legend", %{conn: conn} do
+      # The legend is rendered per graph in the chart component, which is a
+      # separate registration step from the graph list itself — the four 035
+      # series shipped without one until this test existed. An unlabelled
+      # multi-line chart is unreadable: the colours mean nothing on their own.
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      for {key, label, _icon} <- MetricsTab.timeline_graphs(), key != "requests" do
+        view
+        |> element(~s{button[phx-value-graph="#{key}"]})
+        |> render_click()
+
+        render_async(view)
+
+        assert has_element?(view, ~s{button[data-series="0"]}),
+               "#{label} (#{key}) renders no legend"
+      end
+    end
+
+    test "every series has a caption and a scope" do
+      for {key, _label, _icon} <- MetricsTab.timeline_graphs() do
+        assert MetricsTab.timeline_caption(key), "#{key} has no caption"
+        assert MetricsTab.timeline_scope(key) in [:tenant, :installation]
+      end
+    end
+
+    test "the 035 series are registered with the scope their signal lives at" do
+      keys = Enum.map(MetricsTab.timeline_graphs(), &elem(&1, 0))
+
+      for key <- ~w(queue_pressure pools stream_budget memory_window) do
+        assert key in keys, "expected the timeline selector to offer #{key}"
+      end
+
+      # RAM, the adaptive window and the queues belong to the node; pools and
+      # the stream budget are asked per tenant.
+      assert MetricsTab.timeline_scope("queue_pressure") == :installation
+      assert MetricsTab.timeline_scope("memory_window") == :installation
+      assert MetricsTab.timeline_scope("pools") == :tenant
+      assert MetricsTab.timeline_scope("stream_budget") == :tenant
     end
 
     test "the timeline chip says which population the selected graph describes", %{conn: conn} do
