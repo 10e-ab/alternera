@@ -46,17 +46,12 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
     backoffs = Keyword.get(opts, :backoffs, [])
 
     case RecordingRetry.insert_with_retry("test_executions", [db_record], backoffs: backoffs) do
-      {:ok, count} when count > 0 ->
+      # Any {:ok, _} means the row is in the table — insert_with_retry/3 counts
+      # a conflict-skipped row as durable, because the only unique index is the
+      # id itself. Callers fold this id into the mock response the client is
+      # waiting for, so it must name a row that exists; it does.
+      {:ok, _count} ->
         {:ok, record_id}
-
-      # insert_with_retry/3 reports rows that an earlier attempt already landed
-      # at their real count, so a zero here means the row is NOT there. Callers
-      # fold this id into the mock response the client is waiting for and
-      # broadcast it to the Executions tab — never hand them an id for a row
-      # that does not exist.
-      {:ok, 0} ->
-        Logger.error("Failed to insert test execution #{record_id}: no rows inserted")
-        {:error, :insert_failed}
 
       {:error, class, error} ->
         RecordingRetry.log_lost_row(

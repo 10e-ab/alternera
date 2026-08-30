@@ -228,11 +228,12 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   recorded, so every caller must log them — a lost recording row is never
   silent (docs/WS_RECORDER_DROP_RETHINK.md).
 
-  `count` is unambiguous, which is the point: a positive count means the rows
-  are in the table, and `{:ok, 0}` means NOTHING landed. Rows that were already
-  present because an earlier attempt committed and lost its acknowledgement are
-  reported at their real count, not as zero — callers never have to infer
-  whether a retry happened from the options they passed in.
+  `count` is "rows now durable", not "rows this statement wrote": under
+  `on_conflict: :nothing` a skipped row is one whose id is ALREADY in the
+  table, so it is counted too. Any `{:ok, _}` therefore means the rows are
+  recorded, and callers neither need to special-case zero nor infer whether a
+  retry happened from the options they passed in. A replay of an
+  already-recorded id is a no-op, never data loss.
 
   `retry_budget_applies?/1` decides which `:retriable` exceptions are worth
   sleeping on.
@@ -248,17 +249,20 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
     insert = Keyword.get(opts, :insert, &insert_classified(&1, &2, repo: repo))
     backoffs = Keyword.get_lazy(opts, :backoffs, &direct_backoffs_ms/0)
 
-    do_insert_with_retry(pg_table, db_records, backoffs, insert, false)
+    do_insert_with_retry(pg_table, db_records, backoffs, insert)
   end
 
-  defp do_insert_with_retry(pg_table, db_records, backoffs, insert, retried?) do
+  defp do_insert_with_retry(pg_table, db_records, backoffs, insert) do
     case insert.(pg_table, db_records) do
-      # `on_conflict: :nothing` reporting zero rows on a RETRY means these ids
-      # are already in the table: a previous attempt committed and lost its
-      # acknowledgement (nothing else inserts these freshly-minted ids). The
-      # rows are durable, so report them as such — callers must not have to
-      # reconstruct "did it retry?" from the options they passed in.
-      {:ok, 0} when retried? ->
+      # Zero rows inserted under `on_conflict: :nothing` means every row was
+      # skipped for a conflict, and `(tenant_id, id)` is the ONLY unique index
+      # on the recording tables — so the conflict can only be this row's own
+      # id. The rows are already in the table: durable, not lost.
+      #
+      # It does not matter whether the earlier insert was a retry inside this
+      # call or a separate replay of the same caller-supplied id; both are
+      # no-ops, and neither may be reported as data loss.
+      {:ok, 0} ->
         {:ok, length(db_records)}
 
       {:ok, count} ->
@@ -274,7 +278,7 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
           [delay | rest] ->
             if retry_budget_applies?(error) do
               Process.sleep(delay)
-              do_insert_with_retry(pg_table, db_records, rest, insert, true)
+              do_insert_with_retry(pg_table, db_records, rest, insert)
             else
               {:error, :retriable, error}
             end

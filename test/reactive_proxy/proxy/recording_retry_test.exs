@@ -167,7 +167,11 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
 
       # Inherits insert_classified/2's on_conflict: :nothing — replaying a row
       # that already landed is a no-op, not a unique_violation read as poison.
-      assert {:ok, 0} = RecordingRetry.insert_with_retry("websocket_messages", [record])
+      # The count is "rows now durable", so the replay reports 1, not 0: the
+      # only unique index is (tenant_id, id), so a skipped row is one whose own
+      # id is already there. Callers log a lost row on {:error, _}, and a
+      # zero-count success would make an idempotent replay look like data loss.
+      assert {:ok, 1} = RecordingRetry.insert_with_retry("websocket_messages", [record])
       assert message_count(record.id) == 1
     end
   end

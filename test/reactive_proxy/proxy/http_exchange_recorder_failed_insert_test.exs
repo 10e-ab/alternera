@@ -82,6 +82,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderFailedInsertTest do
       # is idempotent now (on_conflict: :nothing), and nothing is rescued.
       refute log =~ "Failed to record failed HTTP exchange"
       assert exchange_count(record_id) == 1
+
+      # A replay is a no-op, and a no-op must not be reported as data loss:
+      # `(tenant_id, id)` is the only unique index, so the second insert's zero
+      # count means the row is already there — not that it went missing.
+      refute log =~ "not recorded"
+      refute log =~ "no rows inserted"
     end
 
     test "a poison row is reported as lost instead of retried forever", %{tenant: tenant} do

@@ -990,15 +990,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   # vanished with it (docs/WS_RECORDER_DROP_RETHINK.md).
   defp insert_rule_executions(db_records, broadcast_records, exchange_id, tenant_id) do
     case RecordingRetry.insert_with_retry("rule_executions", db_records, repo: traffic_repo()) do
-      # insert_with_retry/3 reports rows an earlier attempt already landed at
-      # their real count, so a positive count is the only durable answer and a
-      # zero means nothing is there. Never broadcast an execution the tenant's
-      # stream cannot then find.
-      {:ok, count} when count > 0 ->
+      # Any {:ok, _} means the rows are in the table: insert_with_retry/3 counts
+      # a conflict-skipped row as durable, so a replay is a no-op and not a
+      # loss. The broadcast is still owed either way.
+      {:ok, _count} ->
         Enum.each(broadcast_records, &broadcast_rule_execution(&1, tenant_id))
-
-      {:ok, 0} ->
-        log_no_rows_inserted(length(db_records), exchange_id)
 
       # One row the database — or the client-side encoder — will never accept
       # must not take its batchmates with it. The buffered writers salvage a
@@ -1034,26 +1030,13 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
       opts = [repo: traffic_repo(), backoffs: []]
 
       case RecordingRetry.insert_with_retry("rule_executions", [db_record], opts) do
-        {:ok, count} when count > 0 ->
+        {:ok, _count} ->
           broadcast_rule_execution(broadcast_record, tenant_id)
-
-        {:ok, 0} ->
-          log_no_rows_inserted(1, exchange_id)
 
         {:error, class, row_error} ->
           log_lost_rule_executions(1, exchange_id, class, row_error)
       end
     end)
-  end
-
-  # A successful insert that moved no rows. Not an exception, so it does not go
-  # through log_lost_row/4 — but it is still a lost recording row, so it is
-  # still error level (docs/WS_RECORDER_DROP_RETHINK.md).
-  defp log_no_rows_inserted(count, exchange_id) do
-    Logger.error(
-      "[RoutingRuleEngine] insert of #{count} rule executions for exchange #{exchange_id} " <>
-        "reported no rows inserted — not recorded"
-    )
   end
 
   defp log_lost_rule_executions(count, exchange_id, class, error) do

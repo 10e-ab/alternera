@@ -620,18 +620,14 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       if Keyword.get(opts, :inline?, false), do: [], else: RecordingRetry.direct_backoffs_ms()
 
     case RecordingRetry.insert_with_retry("http_exchanges", [db_record], backoffs: backoffs) do
-      {:ok, count} when count > 0 ->
+      # Any {:ok, _} means the row is in the table; insert_with_retry/3 counts a
+      # conflict-skipped row as durable, so replaying a record_id is a no-op.
+      {:ok, _count} ->
         handle_direct_insert_success(
           exchange,
           broadcast_exchange,
           prepared_request,
           exchange.tenant_id
-        )
-
-      {:ok, 0} ->
-        Logger.error(
-          "[HttpExchangeRecorder] direct #{Keyword.get(opts, :kind, "exchange")} insert " <>
-            "reported no rows inserted — not recorded"
         )
 
       {:error, class, error} ->
