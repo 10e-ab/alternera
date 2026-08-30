@@ -1524,6 +1524,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> assign(:date_from, mount_params.date_from)
     |> assign(:date_to, mount_params.date_to)
     |> assign(:active_tab, mount_params.active_tab)
+    # Counts entries into a tab, so a stream tab can tell a fresh component
+    # from one whose state outlived a trip to another tab (see TabVisit).
+    |> assign(:tab_visit, 0)
     |> assign(:stats_collapsed, mount_params.stats_collapsed)
     |> assign(:filters_collapsed, mount_params.filters_collapsed)
     |> assign(:time_range, mount_params.time_range)
@@ -1700,6 +1703,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     socket
     |> assign(:active_tab, new_tab)
+    |> update(:tab_visit, &(&1 + 1))
     |> assign(:url_params, url_params)
     |> assign(:current_uri, current_uri)
     |> assign(:return_to, current_uri)

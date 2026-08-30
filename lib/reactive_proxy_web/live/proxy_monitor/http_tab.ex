@@ -32,6 +32,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
 
   # URL param carrying this tab's expanded rows (see RowExpansion).
   @expanded_param "http_expanded"
@@ -348,6 +349,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   defp maybe_initialize(socket, assigns) do
+    socket = TabVisit.reset_on_revisit(socket, assigns)
+
     if socket.assigns.initialized do
       socket
     else

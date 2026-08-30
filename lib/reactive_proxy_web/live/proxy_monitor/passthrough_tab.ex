@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
 
   import ReactiveProxyWeb.Components.PassthroughStatsComponent
   import ReactiveProxyWeb.NotificationHelpers
@@ -121,6 +122,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   end
 
   defp maybe_initialize(socket, assigns) do
+    socket = TabVisit.reset_on_revisit(socket, assigns)
+
     if socket.assigns.initialized, do: socket, else: do_initialize(socket, assigns)
   end
 

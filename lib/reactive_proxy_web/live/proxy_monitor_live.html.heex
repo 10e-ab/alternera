@@ -61,6 +61,7 @@
     <.live_component
       :if={@active_tab == "http"}
       module={ReactiveProxyWeb.ProxyMonitor.HttpTab}
+      tab_visit={@tab_visit}
       id="http-tab"
       tenant_id={@current_tenant_id}
       current_user={@current_user}
@@ -92,6 +93,7 @@
     <.live_component
       :if={@active_tab == "passthrough"}
       module={ReactiveProxyWeb.ProxyMonitor.PassthroughTab}
+      tab_visit={@tab_visit}
       id="passthrough-tab"
       tenant_id={@current_tenant_id}
       current_user={@current_user}
@@ -131,6 +133,7 @@
     <.live_component
       :if={@active_tab == "websocket"}
       module={ReactiveProxyWeb.ProxyMonitor.WebSocketTab}
+      tab_visit={@tab_visit}
       id="websocket-tab"
       tenant_id={@current_tenant_id}
       current_user={@current_user}
@@ -155,6 +158,7 @@
     <.live_component
       :if={@active_tab == "websocket_messages"}
       module={ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab}
+      tab_visit={@tab_visit}
       id="websocket-messages-tab"
       tenant_id={@current_tenant_id}
       current_user={@current_user}
@@ -176,6 +180,7 @@
     <.live_component
       :if={@active_tab == "ssl_errors"}
       module={ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab}
+      tab_visit={@tab_visit}
       id="ssl-errors-tab"
       tenant_id={@current_tenant_id}
       current_user={@current_user}
@@ -202,6 +207,7 @@
     <.live_component
       :if={@active_tab == "connections"}
       module={ReactiveProxyWeb.ProxyMonitor.ConnectionsTab}
+      tab_visit={@tab_visit}
       id="connections-tab"
       tenant_id={@current_tenant_id}
       current_user={@current_user}
