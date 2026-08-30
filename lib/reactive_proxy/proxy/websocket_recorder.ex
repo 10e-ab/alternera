@@ -298,17 +298,31 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   # sessions, paying that on every message is pure waste. `update_counter/3`
   # raises when the row is absent, which is exactly the create case.
   defp bump_existing_or_create(session, ops) do
-    :ets.update_counter(@counters_table, session.session_id, ops)
-  rescue
-    ArgumentError ->
-      # Slots 7/8 are set once, by whichever bump creates the row: the sweeper
-      # needs the partition key (tenant_id) AND the row id to target the right
-      # partition without a lookup.
-      default =
-        {session.session_id, 0, 0, 0, 0, 0, dump_uuid(session.tenant_id),
-         dump_uuid(Map.get(session, :id))}
+    case bump_existing(session.session_id, ops) do
+      :missing ->
+        :ets.update_counter(@counters_table, session.session_id, ops, new_counters_row(session))
 
-      :ets.update_counter(@counters_table, session.session_id, ops, default)
+      results ->
+        results
+    end
+  end
+
+  # The rescue covers the ETS call and NOTHING else: a `rescue` does not catch
+  # what its own clause raises, so building the default in there would leave
+  # `dump_uuid/1` unprotected under a structure that reads as if it were
+  # handled.
+  defp bump_existing(session_id, ops) do
+    :ets.update_counter(@counters_table, session_id, ops)
+  rescue
+    ArgumentError -> :missing
+  end
+
+  # Slots 7/8 are set once, by whichever bump creates the row: the sweeper
+  # needs the partition key (tenant_id) AND the row id to target the right
+  # partition without a lookup.
+  defp new_counters_row(session) do
+    {session.session_id, 0, 0, 0, 0, 0, dump_uuid(session.tenant_id),
+     dump_uuid(Map.get(session, :id))}
   end
 
   defp counters_snapshot(session_id) do
