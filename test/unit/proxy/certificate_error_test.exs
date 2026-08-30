@@ -511,8 +511,10 @@ defmodule ReactiveProxy.Proxy.CertificateErrorTest do
 
       error = Ash.load!(error, [:remediation_suggestion, :can_skip_verification])
 
-      # Not the "Review error details for ..." catch-all.
-      assert error.remediation_suggestion =~ "refused the client certificate"
+      # The value-specific clause fired, not the "Review error details for ..."
+      # catch-all that swallowed it before it was declared.
+      refute error.remediation_suggestion =~ "Review error details"
+      assert error.remediation_suggestion =~ "registration"
       assert error.remediation_suggestion =~ "203.0.113.7"
       refute error.can_skip_verification
     end

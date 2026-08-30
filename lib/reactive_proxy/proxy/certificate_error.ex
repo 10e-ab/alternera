@@ -392,8 +392,13 @@ defmodule ReactiveProxy.Proxy.CertificateError do
             {:client_handshake, :cipher_mismatch} ->
               "Update client cipher suite support or adjust proxy SSL cipher configuration for #{record.host}"
 
+            # An unregistered certificate never reaches this table: the
+            # recorder resolves the tenant from the same store the handshake
+            # matched against, so an unknown fingerprint is logged and
+            # dropped. Every row here therefore HAS a registration, and the
+            # error message already names which of its checks failed.
             {:client_handshake, :proxy_client_cert_rejected} ->
-              "The proxy refused the client certificate presented from #{record.host}. Register the certificate for this tenant and check that it is active, assigned to an active proxy user with client_cert enabled, and within its validity window - the specific reason is in the error message."
+              "The certificate presented from #{record.host} is registered but failed a check - the error message names which one. Review its registration and the proxy user it is assigned to."
 
             {_, :unknown} ->
               "Review error details and contact support if issue persists"
