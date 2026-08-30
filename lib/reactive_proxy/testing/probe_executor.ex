@@ -544,6 +544,11 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   end
 
   # Create a failed execution record when host-auth token acquisition fails.
+  # Logged at warning, not error: the cause is always tenant configuration (bad
+  # client credentials, wrong token_url), which an operator reading logs/error.log
+  # cannot act on -- and a scheduled probe retries every minute, so error level here
+  # floods the log until the tenant fixes their own profile. The tenant-visible
+  # signal is the :error execution record and the PubSub broadcast below.
   defp create_auth_failure_execution(
          test,
          tenant_id,
@@ -553,7 +558,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
          actor,
          scenario_execution_id
        ) do
-    Logger.error(
+    Logger.warning(
       "[ProbeExecutor] Host-auth token acquisition failed for test #{test.id} (#{test.name}): #{detail}"
     )
 
@@ -600,7 +605,12 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     end
   end
 
-  # Create a failed execution record when a variable is missing
+  # Create a failed execution record when a variable is missing.
+  # Logged at warning, not error: the cause is always tenant configuration (a
+  # variable that is unset or typo'd in the test), which an operator reading
+  # logs/error.log cannot act on -- and a scheduled probe retries every minute, so
+  # error level here floods the log until the tenant fixes their own test. The
+  # tenant-visible signal is the :error execution record and the PubSub broadcast below.
   defp create_missing_variable_execution(
          test,
          tenant_id,
@@ -610,7 +620,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
          actor,
          scenario_execution_id
        ) do
-    Logger.error(
+    Logger.warning(
       "[ProbeExecutor] Missing variable '#{missing_var}' in test #{test.id} (#{test.name})"
     )
 
