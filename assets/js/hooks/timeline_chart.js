@@ -32,18 +32,15 @@ const TimelineChart = {
   // Past this many buckets we fall back to padding the data's own extent.
   MAX_WINDOW_BUCKETS: 2000,
 
-  // Colour schemes, and the dash patterns that back them up.
+  // Colour schemes.
   //
-  // Hue on its own is not enough. The line palette is the Okabe–Ito set, which
-  // is built to stay separable under the common colour-vision deficiencies, and
-  // every line series ALSO gets its own dash pattern — so two lines differ in
-  // shape whether or not the reader can tell their colours apart. Where a pair
-  // of series belong together (client vs upstream, avg vs max) the pairing is
-  // carried by hue and the member by lightness + dash.
+  // The line palette is the Okabe–Ito set, which is built to stay separable
+  // under the common colour-vision deficiencies. Where a pair of series belong
+  // together (client vs upstream, avg vs max) the pairing is carried by hue and
+  // the member by lightness.
   //
   // Bar charts keep their conventional colours: the bars are stacked and
-  // positioned, so they are not read by hue alone, and a dash means nothing on
-  // a filled rectangle.
+  // positioned, so they are not read by hue alone.
   OKABE_ITO: {
     blue: "#0072B2",
     sky: "#56B4E9",
@@ -59,39 +56,75 @@ const TimelineChart = {
     // Bar, stacked: conventional status colours, read by position not hue.
     status_codes: ["#10B981", "#3B82F6", "#F59E0B", "#EF4444"],  // 2xx, 3xx, 4xx, 5xx
     response_time: ["#0072B2", "#E69F00", "#D55E00"],  // Blue (avg), Orange (p95), Vermillion (max)
-    // Cool = the client leg, warm = upstream; lighter + dashed = the P95 of each pair.
+    // Cool = the client leg, warm = upstream; the second shade of each pair is its P95.
     ssl_handshake: ["#0072B2", "#56B4E9", "#E69F00", "#D55E00"],
     errors_refusals: ["#D55E00", "#0072B2"],  // Vermillion (5xx), Blue (refusals)
     websocket_throughput: ["#0072B2", "#E69F00"],  // Blue (messages/sec), Orange (bytes/sec)
     // One line per recording buffer, in @recording_buffers order.
     recording_depth: ["#0072B2", "#E69F00", "#009E73", "#CC79A7"],
-    // Cool = request, warm = response; dashed = the max of each pair.
+    // Cool = request, warm = response; the second shade of each pair is its max.
     body_size: ["#0072B2", "#E69F00", "#56B4E9", "#D55E00"]
   },
 
-  // Stroke dash length per series, in the same order as `colors`. 0 is solid;
-  // 2 reads as dotted, 6 as dashed, 10 as a long dash.
-  dashes: {
-    requests_per_sec: [0, 6],
-    response_time: [0, 6, 2],
-    ssl_handshake: [0, 6, 0, 6],
-    errors_refusals: [0, 6],
-    websocket_throughput: [0, 6],
-    recording_depth: [0, 6, 2, 10],
-    body_size: [0, 0, 6, 6]
+  // Past this many points a window packs its minutes closer together than a
+  // marker is wide: the dots merge into a band, there is nothing left to aim
+  // at, and the marker elements cost more than the whole rest of the chart.
+  // Measured on a 7-day window (10,080 minutes) at four series: 80,746 SVG
+  // nodes and 2.5s to render with markers, against 118 nodes and 0.36s
+  // without.
+  MAX_HOVERABLE_POINTS: 400,
+
+  windowPointCount() {
+    const bucketMs = this.bucketMs();
+    return bucketMs > 0 && this.windowSpanMs > 0 ? this.windowSpanMs / bucketMs : 0;
   },
 
-  dashArrayFor(graphType) {
-    return this.dashes[graphType] || 0;
+  hoverableWindow() {
+    const points = this.windowPointCount();
+    return points > 0 && points <= this.MAX_HOVERABLE_POINTS;
   },
 
-  // A series that gaps needs its points drawn, not just connected. Latency is
+  // Markers do two jobs.
+  //
+  // A series that gaps needs its points DRAWN, not just connected: latency is
   // only sampled in the minutes that served traffic, and those minutes are
   // often isolated — a lone point has no neighbour to draw a line to, so with
-  // markers off the measurement is simply invisible. The continuous series
-  // never have that problem and stay clean.
-  baseMarkerSize(graphType) {
-    return this.gapValueFor(graphType) === null ? 3 : 0;
+  // markers off the measurement is simply invisible. That holds at any
+  // density, which is why those series always keep their markers.
+  //
+  // And a marker is the only thing the tooltip can be aimed at, so the
+  // continuous series — which used to draw none, and stayed clean that way —
+  // now get them too, but only while the window is sparse enough to both
+  // afford them and read as separate points.
+  markerSize(graphType) {
+    if (this.gapValueFor(graphType) === null) return 3;
+    if (!this.hoverableWindow()) return 0;
+
+    return this.windowPointCount() > 150 ? 2 : 3;
+  },
+
+  // On the measurement, not everywhere. A shared tooltip opens wherever the
+  // cursor happens to be inside the plot and then sits on top of the data the
+  // reader came to look at — including on top of a drag-to-zoom selection
+  // while it is being made. Intersect mode opens it only when the cursor is on
+  // a point, which needs a marker to aim at: a window too dense for markers
+  // keeps the shared tooltip, because at that density there is no single point
+  // to hover anyway.
+  //
+  // `shared` must be false wherever `intersect` is on: ApexCharts throws if
+  // both are enabled.
+  tooltipConfig(graphType) {
+    const intersect = this.markerSize(graphType) > 0;
+
+    return {
+      shared: !intersect,
+      intersect,
+      x: { formatter: this.getTooltipDateFormatter() },
+      theme: "dark",
+      y: {
+        formatter: this.getTooltipFormatter(graphType)
+      }
+    };
   },
 
   mounted() {
@@ -428,12 +461,11 @@ const TimelineChart = {
       // draw the same data correctly and only claim what was measured.
       stroke: chartType === "line" ? {
         curve: 'straight',
-        width: 2,
-        dashArray: this.dashArrayFor(graphType)
+        width: 2
       } : {},
       xaxis: this.buildXAxisConfig(),
       yaxis: this.getYAxisConfig(graphType),
-      markers: { size: this.baseMarkerSize(graphType), strokeWidth: 0 },
+      markers: { size: this.markerSize(graphType), strokeWidth: 0 },
       colors: this.colors[graphType] || this.colors.requests,
       dataLabels: { enabled: false },
       // An empty window says so, rather than autoscaling an all-zero series
@@ -447,13 +479,7 @@ const TimelineChart = {
       legend: {
         show: false  // Legend shown in footer instead
       },
-      tooltip: {
-        x: { format: "MMM dd, HH:mm:ss" },
-        theme: "dark",
-        y: {
-          formatter: this.getTooltipFormatter(graphType)
-        }
-      },
+      tooltip: this.tooltipConfig(graphType),
       grid: {
         borderColor: "#374151",
         strokeDashArray: 3,
@@ -499,39 +525,77 @@ const TimelineChart = {
     return xaxis;
   },
 
-  getTimeFormat() {
-    if (!this.config) return "HH:mm";
+  // Axis and tooltip labels are rendered in the viewer's configured timezone —
+  // the same one the range filters are written and read in. Formatting from the
+  // browser's own zone (`getHours()`) put the two in different zones whenever
+  // they disagreed, so the labels and the From/To fields described the same
+  // window with times an offset apart, and a zoom looked like it had jumped.
+  getDateParts(value) {
+    const opts = {
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false
+    };
 
-    const resolution = this.config.resolution;
-    if (resolution === "one_second") return "HH:mm:ss";
-    if (resolution === "seconds") return "HH:mm:ss";
-    if (resolution === "minutes") return "HH:mm";
-    if (resolution === "quarter_hours") return "HH:mm";
-    if (resolution === "hours") return "HH:mm";
-    if (resolution === "four_hours") return "MMM dd HH:mm";
-    if (resolution === "days") return "MMM dd";
-    return "HH:mm";
+    const tz = this.config?.timezone;
+    if (tz) opts.timeZone = tz;
+
+    let parts;
+    try {
+      parts = new Intl.DateTimeFormat("en-US", opts).formatToParts(new Date(value));
+    } catch (_e) {
+      // A zone name this browser does not know must not take the axis down with
+      // it: an exception thrown inside a label formatter leaves the chart blank.
+      delete opts.timeZone;
+      parts = new Intl.DateTimeFormat("en-US", opts).formatToParts(new Date(value));
+    }
+
+    const get = (type) => parts.find(p => p.type === type)?.value || "";
+    const hour = get("hour");
+
+    return {
+      month: get("month"),
+      day: parseInt(get("day"), 10),
+      // `hour12: false` renders midnight as "24" on some engines.
+      hour: hour === "24" ? "00" : hour,
+      minute: get("minute"),
+      second: get("second")
+    };
   },
 
   getTimeFormatter() {
-    const resolution = this.config?.resolution;
-
     return (value) => {
-      const date = new Date(value);
-      const hours = date.getHours().toString().padStart(2, '0');
-      const mins = date.getMinutes().toString().padStart(2, '0');
-      const secs = date.getSeconds().toString().padStart(2, '0');
-      const day = date.getDate();
-      const month = date.toLocaleString('en-US', { month: 'short' });
+      const resolution = this.config?.resolution;
+      const d = this.getDateParts(value);
 
-      if (resolution === "one_second") return `${hours}:${mins}:${secs}`;
-      if (resolution === "seconds") return `${hours}:${mins}:${secs}`;
-      if (resolution === "minutes") return `${hours}:${mins}`;
-      if (resolution === "quarter_hours") return `${hours}:${mins}`;
-      if (resolution === "hours") return `${hours}:${mins}`;
-      if (resolution === "four_hours") return `${month} ${day} ${hours}:${mins}`;
-      if (resolution === "days") return `${month} ${day}`;
-      return `${hours}:${mins}`;
+      if (resolution === "one_second" || resolution === "seconds") {
+        return `${d.hour}:${d.minute}:${d.second}`;
+      }
+      if (resolution === "four_hours") return `${d.month} ${d.day} ${d.hour}:${d.minute}`;
+      if (resolution === "days") return `${d.month} ${d.day}`;
+      return `${d.hour}:${d.minute}`;
+    };
+  },
+
+  getTooltipDateFormatter() {
+    return (value) => {
+      // A point is drawn at the CENTRE of its bucket, so that a bar covers the
+      // minute it measures rather than starting at it. The tooltip names the
+      // bucket, not the pixel, so floor it back: a 1-minute bucket otherwise
+      // reads "09:57:30", a time nothing was ever measured at.
+      const bucketMs = this.bucketMs();
+      const start = bucketMs > 0 ? Math.floor(value / bucketMs) * bucketMs : value;
+      const d = this.getDateParts(start);
+      const resolution = this.config?.resolution;
+      const clock =
+        resolution === "one_second" || resolution === "seconds"
+          ? `${d.hour}:${d.minute}:${d.second}`
+          : `${d.hour}:${d.minute}`;
+
+      return `${d.month} ${d.day}, ${clock}`;
     };
   },
 
@@ -611,10 +675,13 @@ const TimelineChart = {
       {
         xaxis: this.buildXAxisConfig(),
         markers: {
-          size: this.baseMarkerSize(this.graphType),
+          size: this.markerSize(this.graphType),
           strokeWidth: 0,
           discrete: this.provisionalMarkers(series)
         },
+        // A range change moves the window across the density threshold without
+        // recreating the chart, so the tooltip mode has to travel with it.
+        tooltip: this.tooltipConfig(this.graphType),
         series
       },
       false,
@@ -767,11 +834,17 @@ const TimelineChart = {
       this.provisionalTimestamps.delete(bucketStart);
     }
 
+    // Only a window that follows the clock may be moved by an arriving point.
+    // A pinned window — a custom range, and a zoom selection is one — stays
+    // where the server put it: advancing it here dragged the axis back to now
+    // on the very first live append after a zoom, scrolling the minutes the
+    // operator had just selected off the left edge.
+    //
     // Floor before moving the axis. A flushed row's snapshot_at carries
     // fractional seconds, so extending to the raw timestamp put the edge off
     // the bucket grid — and the next provisional push snapped it back, giving
     // two differently aligned axis jumps every minute.
-    this.advanceWindowTo(bucketStart);
+    if (this.live && !this.paused) this.advanceWindowTo(bucketStart);
 
     // Appends go through the same merge-and-fill path as a load. Writing
     // straight into the rendered series left `rawData` behind, so the next

@@ -121,6 +121,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
     view
   end
 
+  # A window the operator pinned: an explicit range that ended in the past.
+  defp mount_pinned_metrics_tab(conn) do
+    PerformanceMetrics.enable()
+    now = DateTime.utc_now()
+
+    params = [
+      monitor_tab: "metrics",
+      time_range: "custom",
+      date_from: local_input(DateTime.add(now, -120, :minute)),
+      date_to: local_input(DateTime.add(now, -60, :minute))
+    ]
+
+    {:ok, view, _html} = live(conn, ~p"/monitor?#{params}")
+    view
+  end
+
+  defp local_input(%DateTime{} = dt), do: Calendar.strftime(dt, "%Y-%m-%dT%H:%M")
+
   # ── existing coverage ─────────────────────────────────────────────────
 
   describe "metrics tab rendering" do
@@ -687,6 +705,67 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
         live: true,
         paused: false
       })
+    end
+
+    test "a custom range is pinned, not marked live", %{conn: conn} do
+      view = mount_pinned_metrics_tab(conn)
+      render_async(view)
+
+      assert_push_event(view, "timeline:init", %{live: false})
+    end
+
+    test "zooming pins the window it selected", %{conn: conn} do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      # What the chart's drag-select pushes: an absolute UTC window.
+      now = DateTime.utc_now()
+
+      render_hook(view, "timeline_zoom", %{
+        "from" => DateTime.to_iso8601(DateTime.add(now, -30, :minute)),
+        "to" => DateTime.to_iso8601(DateTime.add(now, -20, :minute))
+      })
+
+      render_async(view)
+
+      # A live window here would be dragged back to now by the first append
+      # after the zoom, taking the selected minutes off the left edge.
+      assert_push_event(view, "timeline:init", %{live: false})
+    end
+
+    test "the current minute is not appended to a pinned window", %{conn: conn, tenant: tenant} do
+      view = mount_pinned_metrics_tab(conn)
+      render_async(view)
+
+      current_window =
+        Map.merge(PerformanceMetrics.empty_aggregated_metrics(), %{
+          total_requests: 3,
+          snapshot_count: 1,
+          latency_avg: 111_000.0,
+          latency_p95: 222_000.0,
+          latency_max: 333_000.0,
+          latency_samples: 3
+        })
+
+      send_pool_stats_update(view, broadcast_payload(tenant.id, current_window))
+
+      refute_push_event(view, "timeline:append", %{graph_type: _, bucket: _})
+    end
+
+    test "the window carries the viewer's timezone, not the browser's", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      user = create_user(%{current_tenant_id: tenant.id, timezone: "Europe/Stockholm"})
+
+      view =
+        conn
+        |> log_in_user(user)
+        |> mount_metrics_tab()
+
+      render_async(view)
+
+      assert_push_event(view, "timeline:init", %{timezone: "Europe/Stockholm"})
     end
   end
 

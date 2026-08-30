@@ -676,11 +676,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         bucket_duration_seconds: 60,
         from: DateTime.to_iso8601(from),
         to: DateTime.to_iso8601(to),
-        # This window follows the wall clock, so the chart advances it every
-        # minute on its own — a minute with no traffic produces no snapshot
-        # and no broadcast, and the graph would otherwise stall there.
-        live: true,
+        # A relative window follows the wall clock, so the chart advances it
+        # every minute on its own — a minute with no traffic produces no
+        # snapshot and no broadcast, and the graph would otherwise stall there.
+        # A custom range must NOT advance: every zoom lands there, and a window
+        # that walks back to now takes the zoomed-in minutes off the left edge
+        # the moment the next live point arrives.
+        live: live_window?(socket),
         paused: socket.assigns[:paused_at] != nil,
+        # The axis is labelled in the same zone the range filters are written
+        # in, which is the viewer's setting — never the browser's guess.
+        timezone: socket.assigns.timezone,
         theme: "light"
       })
       |> push_event("timeline:data", %{
@@ -1227,7 +1233,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     if tenant_id && connected?(socket) do
       graph_type = socket.assigns.timeline_graph
       {from, to} = get_timeline_date_range(socket)
-      paused? = socket.assigns[:paused_at] != nil
+      # A pinned window ends in the past, so the current minute is not a point
+      # in it — appending one would draw a bar outside the range that was asked
+      # for. A frozen window is pinned for the same reason.
+      skip_provisional? = socket.assigns[:paused_at] != nil or not live_window?(socket)
       live_depth = socket.assigns[:system_live] && Map.get(socket.assigns.system_live, :depth)
 
       socket
@@ -1237,7 +1246,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
           {:ok, snapshots} ->
             buckets =
               format_snapshots_as_buckets(graph_type, snapshots) ++
-                provisional_buckets(graph_type, tenant_id, paused?, live_depth)
+                provisional_buckets(graph_type, tenant_id, skip_provisional?, live_depth)
 
             {:ok, %{graph_type: graph_type, buckets: buckets, from: from, to: to}}
 
@@ -1249,6 +1258,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       socket
     end
   end
+
+  # A window that follows the wall clock. A custom range is pinned where the
+  # operator put it — by typing dates, or by dragging a zoom, which is the same
+  # thing once `handle_timeline_zoom/3` has written the selection into the date
+  # fields.
+  defp live_window?(socket), do: socket.assigns.time_range != :custom
 
   # While paused the timeline ends at the pause anchor, so reopening the tab
   # redraws the same window instead of scrolling on to fresh snapshots.
@@ -1300,7 +1315,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   # The current minute has not been flushed yet, so a chart built only from
   # rows always trails the tiles by up to a minute. Append it as a marked
-  # provisional bucket instead.
+  # provisional bucket instead — unless the window is pinned (paused, or a
+  # custom range), where the current minute is simply not part of the view.
   defp provisional_buckets(_graph_type, _tenant_id, true, _live_depth), do: []
 
   defp provisional_buckets("recording_depth", _tenant_id, false, nil), do: []
@@ -1353,7 +1369,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   # the event would be dropped; expanding reloads instead).
   defp push_provisional_bucket(socket, stats) do
     if socket.assigns[:paused_at] != nil or socket.assigns.timeline_loading or
-         socket.assigns.timeline_collapsed do
+         socket.assigns.timeline_collapsed or not live_window?(socket) do
       socket
     else
       graph_type = socket.assigns.timeline_graph

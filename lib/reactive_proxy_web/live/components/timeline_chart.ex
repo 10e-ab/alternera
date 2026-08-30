@@ -194,7 +194,6 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
             id={@id}
             phx-hook="TimelineChart"
             phx-update="ignore"
-            data-timezone="UTC"
             class="h-44 w-full relative"
             style="touch-action: none;"
           >
@@ -243,14 +242,14 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               <.legend_button
                 series="1"
                 color="border-[#E69F00]"
-                dash="border-dashed"
+                dash="border-solid"
                 label="P95"
                 chart_id={@id}
               />
               <.legend_button
                 series="2"
                 color="border-[#D55E00]"
-                dash="border-dotted"
+                dash="border-solid"
                 label="Max"
                 chart_id={@id}
               />
@@ -265,7 +264,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               <.legend_button
                 series="1"
                 color="border-[#56B4E9]"
-                dash="border-dashed"
+                dash="border-solid"
                 label="Client P95"
                 chart_id={@id}
               />
@@ -279,7 +278,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               <.legend_button
                 series="3"
                 color="border-[#D55E00]"
-                dash="border-dashed"
+                dash="border-solid"
                 label="Upstream P95"
                 chart_id={@id}
               />
@@ -294,7 +293,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               <.legend_button
                 series="1"
                 color="border-[#0072B2]"
-                dash="border-dashed"
+                dash="border-solid"
                 label="Front-door Refusals"
                 chart_id={@id}
               />
@@ -309,7 +308,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               <.legend_button
                 series="1"
                 color="border-[#E69F00]"
-                dash="border-dashed"
+                dash="border-solid"
                 label="Bytes/sec"
                 chart_id={@id}
               />
@@ -324,21 +323,21 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               <.legend_button
                 series="1"
                 color="border-[#E69F00]"
-                dash="border-dashed"
+                dash="border-solid"
                 label="WebSocket messages"
                 chart_id={@id}
               />
               <.legend_button
                 series="2"
                 color="border-[#009E73]"
-                dash="border-dotted"
+                dash="border-solid"
                 label="WebSocket sessions"
                 chart_id={@id}
               />
               <.legend_button
                 series="3"
                 color="border-[#CC79A7]"
-                dash="border-dashed"
+                dash="border-solid"
                 label="Test executions"
                 chart_id={@id}
               />
@@ -360,14 +359,14 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               <.legend_button
                 series="2"
                 color="border-[#56B4E9]"
-                dash="border-dashed"
+                dash="border-solid"
                 label="Max Request"
                 chart_id={@id}
               />
               <.legend_button
                 series="3"
                 color="border-[#D55E00]"
-                dash="border-dashed"
+                dash="border-solid"
                 label="Max Response"
                 chart_id={@id}
               />
@@ -382,7 +381,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               <.legend_button
                 series="1"
                 color="border-[#E69F00]"
-                dash="border-dashed"
+                dash="border-solid"
                 label="Peak Req/sec"
                 chart_id={@id}
               />
@@ -424,9 +423,8 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   # Renders a clickable legend button that toggles series visibility.
   #
   # `dash` mirrors the chart's own stroke pattern, so the swatch is a line the
-  # same shape as the one it names. Two series a reader cannot tell apart by
-  # colour are still told apart by their dashes — which only works if the legend
-  # shows the dash too. Bar charts pass no `dash` and keep a plain dot.
+  # same shape as the one it names — solid everywhere, now that the lines are.
+  # Bar charts pass no `dash` and keep a plain dot.
   attr :series, :string, required: true
   attr :color, :string, required: true
   attr :label, :string, required: true

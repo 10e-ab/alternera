@@ -4353,6 +4353,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       bucket_duration_seconds: bucket_duration,
       from: DateTime.to_iso8601(from),
       to: DateTime.to_iso8601(to),
+      timezone: socket.assigns.timezone,
       theme: "dark"
     })
   end

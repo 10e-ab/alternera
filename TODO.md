@@ -1,7 +1,9 @@
 # TODO List
-- [ ] In exanded Exchange: The sub collapsible sections like: Summary, Transport. Their links needs have a tooltip/data for command-k so they say: Collapse Summary/Expand Summary
-- [ ] Not sure: The create mock/spies from Exchgnes. Should those really create directly or just show a Modal and let the user create it
-- [ ] Collapsing a exanded view does not work all the time, and we should a progress indicator
+- [ ] We should improve the notification system to include critical events such as: 
+   - Our error logging for "CRITICAL: 3192 ports open (threshold: 1000)
+   - Have the system call its own health check and report errors
+- [x] Zooming in the Metrics graphs does not work
+- [ ] Not sure: The create mock/spies from Exchanges. Should those really create directly or just show a Modal and let the user create it
 - [ ] Investigate whether the recording queues should be per tenant
   - Today the recording pipeline batches ALL tenants' rows through four shared
     per-node buffers (exchange / ws_message / ws_session / test_execution), so
@@ -16,92 +18,19 @@
     metrics/graphs look like per tenant, and what's the cost (buffer + writer +
     gauge per tenant per buffer type)?
 - [ ] Should we "copy" claude codes command-k: Press "Tab" for actions?
-- [x] When creating a Spies from an exchagne we should suggest a REACTIVE-PROXY-TEST-ID, just like we do for mock
-- [x] When creating a Mock/Spy from Exchange we should detect if the request sends a REACTIVE-PROXY-TEST-ID header and use that. And the detection must be case-insentive
-- [x] Unify the four create-from-exchange surfaces
-  - DONE 2026-08-28/29 (uncommitted) — the monitor HTTP tab, Search, the
-    `Test.create_from_exchange` action (JSON:API) and the MCP
-    `create_test_from_exchange` tool (which does NOT route through that action)
-    all build through `Testing.TestFromExchange.params/4`; each keeps only its own
-    fetch/authorize/notify. Test-id rules live in `Testing.TestIdHeader`. Net −390
-    lines. Parity pinned by `test/live/create_from_exchange_parity_test.exs`: one
-    exchange through all four surfaces must produce identical tests.
-  - Defects it fixed: **"Create Probe" from Search created nothing** (no
-    `target_url`, which the resource requires — every click failed validation);
-    **no `source_exchange_snapshot` from the UI or MCP** (only the Ash action wrote
-    it); **no metadata capping outside the Ash action** (long `user_agent` /
-    content type = 22001 on the varchar(255) columns); **two contradictory test-id
-    conditions** in the monitor when the request already carried the header.
-  - Behavior settled where the four disagreed: probes get NO conditions
-    (`TestMatcher` rejects probes — dead data) but DO get the recorded status code
-    as an assertion; name is `"<METHOD> <url>"` everywhere (Search dropped its type
-    prefix); description is `"Created from exchange <id>"`; response headers are one
-    flat filtered map (the monitor wrote the legacy structured shape).
-  - Conditions = method + URL + test id + identifying `reactive-proxy-*` headers.
-    Creation instructions (CREATE/UPDATE/DELETE/SPY-URL/MOCK-URL/SPY-SEQ/LABELS/
-    COUNT-EXCLUDE-PATH/DELAY/ASSERT-REQUEST-BODY*) are excluded — the monitor used
-    to condition on them, so a mock built from a `TEST-CREATE: true` request could
-    only ever be matched by another creation request. `TEST-SEQ` and labels stay.
-  - The adopted id is taken VERBATIM (no trimming): it is both the condition value
-    and the header on the stored request, and `ConditionEvaluator` compares header
-    values byte-for-byte, so trimming one side left a test unable to match its own
-    recorded request. `HeaderUtils.put_header_case_insensitive/3` collapses every
-    case-variant, so a row already holding the header twice stops carrying a stale
-    second value.
-  - ⚠️ OPEN, needs a decision — the test-id condition defeats the staleness gate:
-    `RequestIdentity.evaluate/3` runs `ConditionEvaluator.conditions_match?` first,
+- [ ] Generated test ids defeat the staleness relevance gate (split out of the
+  completed "Unify the four create-from-exchange surfaces" item, 2026-08-29)
+  - `RequestIdentity.evaluate/3` runs `ConditionEvaluator.conditions_match?` first,
     so a mock or spy whose id was GENERATED (the request sent none) can never be
-    `:adoptable` — always `{:drift, :conditions}`. The snapshot this work started
-    writing on the UI/MCP surfaces is necessary but not sufficient for those tests.
+    `:adoptable` — always `{:drift, :conditions}`. The `source_exchange_snapshot`
+    the UI/MCP surfaces now write is necessary but not sufficient for those tests.
     Long-standing for mocks, now true for spies too. Adopted-id tests are fine (the
     client keeps sending the header), which is why auto-mock staleness works.
-  - RESOLVED 2026-08-29 (credential headers): the four surfaces copying
-    `Authorization`/`Cookie` into `tests.request_headers` verbatim is now the
-    ONLY behavior — `AutoMockCreator.strip_sensitive_headers/1` and its
-    hardcoded six-name list are DELETED, so all five producers agree. Decision:
-    what is too sensitive to store is the tenant's call and is already owned,
-    once, by `DataRedactor` at record time (destructive, pre-storage) with
-    `DataMasker` deciding what the UI shows. That ordering is deliberate, not
-    incidental: `streaming/recording.ex:865` redacts specifically because "the
-    synchronous thin view handed to auto-mock creation consumes this map
-    directly". Redaction always runs before a mock or spy can exist, so there is
-    no later moment at which filtering could add anything; a sixth rule in auto mode only made
-    it disagree with the operator-driven surfaces about the same exchange while
-    protecting nothing the source row did not already hold. Rejected
-    alternatives: (a) strip on mocks/spies using `DataMasker.sensitive_key?/2` —
-    that predicate SUBSTRING-matches ("auth" hits `X-Author`, "private" hits
-    anything containing it), fine for a password field, too destructive for
-    deletion; (b) strip everywhere including probes — `ProbeExecutor` REPLAYS
-    `tests.request_headers` to `target_url` (`probe_executor.ex:234`), so that
-    breaks every probe built from authenticated traffic.
-    ⚠️ Known consequence, accepted: tests are NOT retention-managed (retention
-    covers the traffic tables only), so a credential in a test outlives the
-    window governing the exchange it came from. Redaction is the answer for a
-    tenant that cares.
-  - RESOLVED 2026-08-29 (fifth header list): `tests_live/editor.ex` no longer
-    keeps its own copy — both its `filter_illegal_headers/1` and
-    `valid_header_name?/1` call the new public `TestFromExchange.reserved_header?/1`
-    (proxy-managed names + the `reactive-proxy-*` prefix, one downcased check),
-    which `response_headers/1` uses too. `AutoMockCreator` remains a fifth params
-    builder (it shares `TestIdHeader` and `default_labels/2`, not the builder).
 - [ ] Validate switching a certificate on a live system — swap the active cert (tenant MITM CA, reverse-proxy server certificate, secure-ingress endpoint cert, upstream client identity) on a running server and confirm new connections pick it up without a restart: cache/ETS refresh actually fires, on-disk cert/key files are rewritten, in-flight connections keep the old cert cleanly, and no handshake failures appear during the swap window.
 - [ ] UUIDv7 codegen cycle: Observatory tables. (`performance_metric_snapshots.id` and the `protocol_version` → `upstream_protocol` rename are both DONE 2026-08-22 and no longer part of this.)
   - Investigated 2026-08-22: the old "Now" was stale. `performance_metric_snapshots.id` has had `DEFAULT uuidv7()` (native PG18) in dev AND test since `20260321170634_switch_traffic_tables_to_native_uuidv7` — it's a partitioned traffic table and was swept up with the rest. The resource is already `uuid_v7_primary_key`. DONE 2026-08-22 (uncommitted): redundant `writable?: true` + `:id` accept + explicit `Uniq.UUID.uuid7()` removed from PerformanceMetricSnapshot AND PassthroughStats (`uuid_v7_primary_key` defaults app-side to `Ash.UUIDv7.generate/0`); comments corrected.
   - ⚠️ Codegen trap: `Repo.min_pg_version` is 16, so `use_builtin_uuidv7_function?` is false and codegen emits `fragment("uuid_generate_v7()")` — a function `20260321170634` DROPPED. The July snapshot (`performance_metric_snapshots/20260711182909.json`) already records that dead default (no migration ever applied it; live DB differs). Any `uuid_v7_primary_key` migration generated as-is would FAIL on apply. DONE 2026-08-22 (uncommitted): `min_pg_version` bumped to 18 in Repo (SearchRepo delegates); codegen now emits `uuidv7()`; snapshots reconciled via no-op migration `20260822073127` (a real `SET DEFAULT` would ACCESS-EXCLUSIVE-lock ~1,100 partitions for nothing). ⚠️ Side effect accepted: AshPostgres gates `merge_upsert?` on `>= 17`, so `Notification :create` / `InstanceRegistry :heartbeat` upserts now render `MERGE` (no ON CONFLICT speculative-insert retry under a true insert race; `upsert_with_merge?: false` restores the old path).
   - Observatory (5 tables, all `gen_random_uuid()`): stated motivation is weak — `LimitDefaultDateRange` is used by traffic resources only; Observatory reads sort/filter on `inserted_at`/`started_at` (`observatory_test_runs` has an `inserted_at DESC` index), and the tables have NO retention, so the existing v4 rows (dev: 1.8k runs / 13.7k results / 134k metrics) stay v4 forever — any future id-range filter must tolerate pre-cutover rows. Still worth doing for insert locality, but don't expect time-pruning wins.
-- [x] Add an "HTTP/2 Connection Acquire" latency tile to the Live Monitor Metrics tab
-  - DONE 2026-08-29 (uncommitted): `H2ConnectionHolder.acquire/5` now emits
-    `[:reactive_proxy, :streaming, :h2_holder, :acquire]` (`%{duration}` µs +
-    tenant/host/port/scheme/`result`) around the whole span — registry fast path
-    AND coordinator wait + dial. `PerformanceMetrics` samples successful acquires
-    into `h2_acquire` (failures excluded, parity with the H1 checkout tile),
-    persists `h2_acquire_latency_{avg,p95,max,samples}` on
-    `performance_metric_snapshots` (migration `20260829075603`), and the Metrics
-    tab renders the tile right after "HTTP/1.1 Pool Checkout". Also in the
-    load-report timing summary / Observatory as `h2_acquire`.
-  - Context: the Latency Metrics section has "HTTP/1.1 Pool Checkout" (NimblePool connection acquire) but no H2 equivalent, because H2 multiplexes streams over one held connection (`H2ConnectionHolder`) — there's no per-request pool checkout.
-  - What: emit a telemetry duration for acquiring/establishing a holder connection (and/or opening a stream) on the streaming H2 path, aggregate it in `PerformanceMetrics`, and render a tile next to Pool Checkout. Different concept from H1 checkout — it's connection establishment + stream open, not per-request pool acquisition.
-  - Note: the legacy outbound H2 connect metrics were removed with the dead Mint-pool dashboard sections, so this is net-new instrumentation on the holder path.
 - [ ] H2→H1 bridge request-body throughput floor (slow-drip / R.U.D.Y. hardening)
   - Context: `H2ToH1Translator.loop_request_body` now uses an idle-since-last-progress deadline (top-of-loop `remaining <= 0` check; empty-DATA no-op frames no longer advance it), closing the zero-effort empty-frame drip. This bounds the IDLE gap between progress, NOT total upload time.
   - Remaining gap: a client dripping 1 real byte just under each idle window can still hold an H1 holder stream open indefinitely. This matches nginx's baseline (`client_body_timeout` is idle-only); the recognized defense is a minimum data rate — Apache `mod_reqtimeout` `body=…,MinRate=N` (typ. ~500 B/s).
@@ -179,19 +108,6 @@
   that keep decompression ON (the default) and still want faithful replays.
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
 - [ ] Record exchange disposition for client-abandoned/aborted exchanges. `status_code` stays whatever upstream actually said (nullable — null if the head never arrived), plus new fields: `disposition` (`:delivered` | `:client_aborted` | `:upstream_aborted` | `:proxy_error`), `abort_phase` (`:request_body` | `:awaiting_response_head` | `:response_body`, nil when delivered), and delivered-bytes vs advertised (content-length). It's the only shape that would have let us read `019e9cf4-f069` (page-11 attempt 1, 2026-06-06) at a glance: "200, 7.9 MB advertised, 0 delivered, client aborted while awaiting head." Today that row records as a plain 200 with 0 bytes — indistinguishable from a real empty 200. Bonus: lets latency percentiles/UI exclude aborted exchanges (its 41 s "response time" was time-until-a-head-nobody-waited-for). Prior art: HAProxy termination flags / Envoy response flags (not nginx-style fake 499 in `status_code`, which destroys the real upstream status).
-- [x] (PR #63 review, low-sev — left open as tracked) `h1_connection_pool.ex:~50` — `acquire/5` returns a pool pid via `Registry.lookup`, then `transaction/3` does `NimblePool.checkout!` as a separate step. If `stop_tenant/1` tears the pool down in that window, `checkout!` exits `{:noproc,_}`. Handled gracefully today (clean 502 / RST_STREAM, no crash), so low priority. Fix if it recurs: one-shot re-acquire+retry on `:noproc` in `do_transaction`.
-  - DONE 2026-08-29 (uncommitted). Key finding: `NimblePool.checkout!/4` only
-    exits on a dead pool BEFORE it hands over a worker (it demonitors the pool
-    before running the fun; check-in is a plain `send`), so `{:error, :noproc}`
-    from `transaction/3` always means the exchange fun never ran and nothing went
-    upstream. `transaction/3` now (a) converts exits raised INSIDE the fun to
-    `{:error, reason}` so a dead GenServer/call-timeout in the exchange can't
-    masquerade as `:noproc`/`:pool_full`, and (b) collapses every pool-side
-    checkout exit (`:noproc`, `:shutdown`, `:killed`, crash reason) to
-    `:noproc`. `H1PoolForwarder.run_transaction` re-acquires once and retries;
-    `H2ToH1Translator` already did but only for idempotent methods — the
-    "indistinguishable" premise was wrong, so the gate (and the
-    `{:noproc, :exchange_state_unknown}` failure) is gone.
 - [ ] Export/import does not cover all tenant settings — four whole groups are silently dropped
   - Surveyed 2026-08-29. `ExportImport.Exporter` writes nine settings sections
     (`recording`, `protocol`, `ssl`, `rate_limits`, `pool`, `masking`,
@@ -231,13 +147,6 @@
   - Same guard idea as the export item: assert every field group has an MCP
     action, so the two cannot drift.
 ### Database
-- [x] Wire up compiled-module pruning — nothing ever deletes old compiled rule/test versions
-  - DONE 2026-08-29 (uncommitted): option (b). `ReactiveProxy.CompiledVersionPruner` runs from `DataCleanupWorker` on the per-tenant tick, bounded by the new tenant setting `compiled_versions_to_keep` (Storage/Retention tab, MCP `update_tenant_retention`, JSON:API, export; default 200, 0 = keep all; not gated). Per kind (rules / mocks / spies) the newest N survive PLUS the active version PLUS every version pinned on a proxy user (`rule_version`/`mock_version`/`spy_version`) — the caveat below is enforced, not assumed. `available_versions` / `available_versions_by_type` are re-derived from the surviving rows after each prune. Migration `20260829074108`. (c) is just the first cleanup tick: System Test drops 7,922 → ~200.
-  - Now: `RoutingRules.Storage.cleanup_old_versions/2` (`keep_count \\ 10`, delegating to the `:cleanup_old_versions` action on `RoutingRules.Resources.CompiledModule`) has **zero callers** in `lib/` or `test/`. Same for `Testing.Resources.CompiledTestModule`'s `cleanup_old_versions` / `cleanup_old_versions_by_type`. No worker touches compiled modules — `data_cleanup_worker.ex` covers exchange retention only. The capability was built and never called.
-  - Measured 2026-08-16 (dev DB): `compiled_rule_modules` **7,945 rows / 185 MB** — System Test 7,922, ACME 22, Load Test 1. Every listed version has a real module row (no orphans); `rule_compilation_status.available_versions` mirrors them exactly. The system-test suite compiles rules on every run, so it grows without bound. NB `pg_stat_user_tables.n_live_tup` reports "43" here — a stale estimate, use `COUNT(*)`.
-  - Why it bit: the proxy-users tab rendered one `<option>` per available version **per row** — 7,922 × 30 users = 237,660 options (~10 MB of HTML), rebuilt on every `stream(:proxy_users, …, reset: true)`, which froze the browser renderer for ~a minute after each delete. Mitigated in the UI (versions capped to the newest 25 in `load_version_data/2` + `version_options/2` re-adds a row's pinned version), so this item is now about the underlying growth, not the symptom.
-  - Options: (a) call `Storage.cleanup_old_versions/2` after each successful compile — self-limiting, smallest change; (b) add it to `DataCleanupWorker` behind a per-tenant retention setting, consistent with the other retention knobs; (c) one-off prune to reclaim the 185 MB now. (a)+(c) or (b)+(c).
-  - ⚠️ Caveat: naive "keep newest N" is NOT safe on its own. `compilation_status.active_version` must stay inside `available_versions` (validated at `compilation_status.ex:165`), and proxy users can pin `rule_version`/`mock_version`/`spy_version` to an old version — pruning a pinned version silently breaks that user's routing. Any pruning must preserve referenced versions.
 - [ ] Migrate Observatory tables (test_runs, test_results, performance_metrics) to UUIDv7 — currently use random UUIDs so `LimitDefaultDateRange` can't apply time-based filtering. Need UUIDv7 IDs to enable partition pruning and time-range queries like the traffic tables. (The `performance_metric_snapshots.id` default and the `upstream_protocol` rename, once batched here, are DONE 2026-08-22.)
 
 ## Code Quality & Refactoring
@@ -317,6 +226,8 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - Done 2026-08-13: the tab is gone; `ServerCertificatesTab` renders as a section below the site list in the Reverse Sites tab. `?tenants_tab=server_certificates` is NOT aliased (falls through to "Unknown tab") — deliberate.
 - [x] Should we remember where we where in admin(e.i show ACME Tenant) when we navigate between tabs?
   - Done 2026-08-13: yes, for tenant AND user detail pages. `Live.Shared.AdminReturn` stamps `admin_tenant`/`admin_user` into the query the navbar already carries between pages, so "Admin" returns to the page you were on. Cleared on landing at `/admin`, by "← Back to Admin", and by the not-found redirects. Deliberately NOT stored on `current_user.current_tenant_id` — that attribute is load-bearing for tenant scoping.
+- [x] In expanded Exchange: The sub collapsible sections like: Summary, Transport. Their links needs have a tooltip/data for command-k so they say: Collapse Summary/Expand Summary
+- [x] Collapsing a expanded view does not work all the time, and we should a progress indicator
 
 ## Features
 - [x] `CertificateExpiryChecker` does not cover reverse-proxy server certificates — DONE 2026-08-22 (uncommitted): `find_expiring_server_certs/3` (filters `not_after`, no active flag — every stored cert is reported, same stance as upstream CA certs; skipped when `:reverse_proxy` is unlicensed), `format_cert_type(:server_cert)` = "Server certificate", `cert_link/2` → `?tenants_tab=reverse_sites`; moduledoc type list corrected. Tests: "reverse-proxy server certificates (feature 026)" describe in `test/unit/workers/certificate_expiry_checker_test.exs`; doc paragraph in `docs/REVERSE_PROXY.md` §3a.
@@ -375,10 +286,106 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - **The SIGTERM 503 window now exists**, closing the correction above: `Application.prep_stop/1` sets the drain flag while the whole tree is still up, then holds for `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS` (`Defaults.shutdown_drain_hold_seconds/0`) so the LB can poll and act. Default **0** — a hold is only useful behind an LB, and paying it on every `mix phx.server` restart and at the end of every test run would be a tax for nothing. Keep the orchestrator's stop grace period above hold + `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS` + 5s. `prep_stop/1` never raises; a crash there would abort the orderly stop.
   - ⚠️ Behavior change: `/up` now checks the drain flags BEFORE the `DISABLE_PROXY_SERVER` branch, so a drained **web-only** node also reports 503 (it is still behind the LB, and `prep_stop/1` drains every node). `/up` distinguishes `reason: "draining"` from `reason: "shutting down"`; `/health` reports a drained node as `UP` with `draining: true` rather than DOWN — the listener is healthy, an operator took it out of rotation on purpose, and calling that an error would page someone mid-deploy.
   - Not built (deliberate): an authenticated HTTP endpoint for the same lever. RPC is this project's documented ops path and needs no new auth surface on an action that takes a node out of production. Tests: `test/reactive_proxy/proxy/preemptive_drain_test.exs`.
+- [x] When creating a Spies from an exchange we should suggest a REACTIVE-PROXY-TEST-ID, just like we do for mock
+- [x] When creating a Mock/Spy from Exchange we should detect if the request sends a REACTIVE-PROXY-TEST-ID header and use that. And the detection must be case-insentive
+- [x] Unify the four create-from-exchange surfaces
+  - DONE 2026-08-28/29 (uncommitted) — the monitor HTTP tab, Search, the
+    `Test.create_from_exchange` action (JSON:API) and the MCP
+    `create_test_from_exchange` tool (which does NOT route through that action)
+    all build through `Testing.TestFromExchange.params/4`; each keeps only its own
+    fetch/authorize/notify. Test-id rules live in `Testing.TestIdHeader`. Net −390
+    lines. Parity pinned by `test/live/create_from_exchange_parity_test.exs`: one
+    exchange through all four surfaces must produce identical tests.
+  - Defects it fixed: **"Create Probe" from Search created nothing** (no
+    `target_url`, which the resource requires — every click failed validation);
+    **no `source_exchange_snapshot` from the UI or MCP** (only the Ash action wrote
+    it); **no metadata capping outside the Ash action** (long `user_agent` /
+    content type = 22001 on the varchar(255) columns); **two contradictory test-id
+    conditions** in the monitor when the request already carried the header.
+  - Behavior settled where the four disagreed: probes get NO conditions
+    (`TestMatcher` rejects probes — dead data) but DO get the recorded status code
+    as an assertion; name is `"<METHOD> <url>"` everywhere (Search dropped its type
+    prefix); description is `"Created from exchange <id>"`; response headers are one
+    flat filtered map (the monitor wrote the legacy structured shape).
+  - Conditions = method + URL + test id + identifying `reactive-proxy-*` headers.
+    Creation instructions (CREATE/UPDATE/DELETE/SPY-URL/MOCK-URL/SPY-SEQ/LABELS/
+    COUNT-EXCLUDE-PATH/DELAY/ASSERT-REQUEST-BODY*) are excluded — the monitor used
+    to condition on them, so a mock built from a `TEST-CREATE: true` request could
+    only ever be matched by another creation request. `TEST-SEQ` and labels stay.
+  - The adopted id is taken VERBATIM (no trimming): it is both the condition value
+    and the header on the stored request, and `ConditionEvaluator` compares header
+    values byte-for-byte, so trimming one side left a test unable to match its own
+    recorded request. `HeaderUtils.put_header_case_insensitive/3` collapses every
+    case-variant, so a row already holding the header twice stops carrying a stale
+    second value.
+  - ⚠️ The one thing this did NOT settle is split out as its own open item
+    ("Generated test ids defeat the staleness relevance gate", above).
+  - RESOLVED 2026-08-29 (credential headers): the four surfaces copying
+    `Authorization`/`Cookie` into `tests.request_headers` verbatim is now the
+    ONLY behavior — `AutoMockCreator.strip_sensitive_headers/1` and its
+    hardcoded six-name list are DELETED, so all five producers agree. Decision:
+    what is too sensitive to store is the tenant's call and is already owned,
+    once, by `DataRedactor` at record time (destructive, pre-storage) with
+    `DataMasker` deciding what the UI shows. That ordering is deliberate, not
+    incidental: `streaming/recording.ex:865` redacts specifically because "the
+    synchronous thin view handed to auto-mock creation consumes this map
+    directly". Redaction always runs before a mock or spy can exist, so there is
+    no later moment at which filtering could add anything; a sixth rule in auto mode only made
+    it disagree with the operator-driven surfaces about the same exchange while
+    protecting nothing the source row did not already hold. Rejected
+    alternatives: (a) strip on mocks/spies using `DataMasker.sensitive_key?/2` —
+    that predicate SUBSTRING-matches ("auth" hits `X-Author`, "private" hits
+    anything containing it), fine for a password field, too destructive for
+    deletion; (b) strip everywhere including probes — `ProbeExecutor` REPLAYS
+    `tests.request_headers` to `target_url` (`probe_executor.ex:234`), so that
+    breaks every probe built from authenticated traffic.
+    ⚠️ Known consequence, accepted: tests are NOT retention-managed (retention
+    covers the traffic tables only), so a credential in a test outlives the
+    window governing the exchange it came from. Redaction is the answer for a
+    tenant that cares.
+  - RESOLVED 2026-08-29 (fifth header list): `tests_live/editor.ex` no longer
+    keeps its own copy — both its `filter_illegal_headers/1` and
+    `valid_header_name?/1` call the new public `TestFromExchange.reserved_header?/1`
+    (proxy-managed names + the `reactive-proxy-*` prefix, one downcased check),
+    which `response_headers/1` uses too. `AutoMockCreator` remains a fifth params
+    builder (it shares `TestIdHeader` and `default_labels/2`, not the builder).
+- [x] Add an "HTTP/2 Connection Acquire" latency tile to the Live Monitor Metrics tab
+  - DONE 2026-08-29 (uncommitted): `H2ConnectionHolder.acquire/5` now emits
+    `[:reactive_proxy, :streaming, :h2_holder, :acquire]` (`%{duration}` µs +
+    tenant/host/port/scheme/`result`) around the whole span — registry fast path
+    AND coordinator wait + dial. `PerformanceMetrics` samples successful acquires
+    into `h2_acquire` (failures excluded, parity with the H1 checkout tile),
+    persists `h2_acquire_latency_{avg,p95,max,samples}` on
+    `performance_metric_snapshots` (migration `20260829075603`), and the Metrics
+    tab renders the tile right after "HTTP/1.1 Pool Checkout". Also in the
+    load-report timing summary / Observatory as `h2_acquire`.
+  - Context: the Latency Metrics section has "HTTP/1.1 Pool Checkout" (NimblePool connection acquire) but no H2 equivalent, because H2 multiplexes streams over one held connection (`H2ConnectionHolder`) — there's no per-request pool checkout.
+  - What: emit a telemetry duration for acquiring/establishing a holder connection (and/or opening a stream) on the streaming H2 path, aggregate it in `PerformanceMetrics`, and render a tile next to Pool Checkout. Different concept from H1 checkout — it's connection establishment + stream open, not per-request pool acquisition.
+  - Note: the legacy outbound H2 connect metrics were removed with the dead Mint-pool dashboard sections, so this is net-new instrumentation on the holder path.
+- [x] (PR #63 review, low-sev — left open as tracked) `h1_connection_pool.ex:~50` — `acquire/5` returns a pool pid via `Registry.lookup`, then `transaction/3` does `NimblePool.checkout!` as a separate step. If `stop_tenant/1` tears the pool down in that window, `checkout!` exits `{:noproc,_}`. Handled gracefully today (clean 502 / RST_STREAM, no crash), so low priority. Fix if it recurs: one-shot re-acquire+retry on `:noproc` in `do_transaction`.
+  - DONE 2026-08-29 (uncommitted). Key finding: `NimblePool.checkout!/4` only
+    exits on a dead pool BEFORE it hands over a worker (it demonitors the pool
+    before running the fun; check-in is a plain `send`), so `{:error, :noproc}`
+    from `transaction/3` always means the exchange fun never ran and nothing went
+    upstream. `transaction/3` now (a) converts exits raised INSIDE the fun to
+    `{:error, reason}` so a dead GenServer/call-timeout in the exchange can't
+    masquerade as `:noproc`/`:pool_full`, and (b) collapses every pool-side
+    checkout exit (`:noproc`, `:shutdown`, `:killed`, crash reason) to
+    `:noproc`. `H1PoolForwarder.run_transaction` re-acquires once and retries;
+    `H2ToH1Translator` already did but only for idempotent methods — the
+    "indistinguishable" premise was wrong, so the gate (and the
+    `{:noproc, :exchange_state_unknown}` failure) is gone.
 
 ## Database
 - [x] Fix misleading `http_exchanges` protocol column naming (DONE 2026-08-22, uncommitted: column + attribute + all readers/writers/tests renamed to `upstream_protocol`; legacy recorder never set it — constant "HTTP/1.1", correct since legacy forwarding is H1-only). `protocol_version` was NOT a generic "request/response version" (as its description in `http_exchange.ex:712` claims) — on the streaming path it's assigned the **upstream** protocol (`streaming/recording.ex:430,451` → `protocol_version: upstream_protocol`), paired with `client_protocol` (the inbound side, `recording.ex:394`). The Observatory "Protocol Flow" line reads them as exactly that Client→Upstream pair. Rename the column to `upstream_protocol` to mirror `client_protocol`, and fix the schema description. Before relying on it, verify the legacy `http_proxy_server.ex` recording path stamps it with the same "upstream" meaning (not the request's HTTP version) — possible cross-path inconsistency.
   - ~~Related: remove the redundant/incoherent `forwarding_mode` field~~ **DONE (2026-05-29)** — attribute + Postgres column dropped (`20260529093008_drop_forwarding_mode`), all writers removed, Observatory now derives topology in `protocol_flow/1`, ~13 system tests + 1 unit test updated. Mock is NOT derivable from protocols (records `protocol_version "HTTP/1.1"` like a real forward) — the reliable mock signal is `test_executed`/`executed_test_id`. See `docs/FORWARDING_MODE_CLEANUP_PLAN.md`. The `protocol_version → upstream_protocol` rename above is DONE 2026-08-22.
+- [x] Wire up compiled-module pruning — nothing ever deletes old compiled rule/test versions
+  - DONE 2026-08-29 (uncommitted): option (b). `ReactiveProxy.CompiledVersionPruner` runs from `DataCleanupWorker` on the per-tenant tick, bounded by the new tenant setting `compiled_versions_to_keep` (Storage/Retention tab, MCP `update_tenant_retention`, JSON:API, export; default 200, 0 = keep all; not gated). Per kind (rules / mocks / spies) the newest N survive PLUS the active version PLUS every version pinned on a proxy user (`rule_version`/`mock_version`/`spy_version`) — the caveat below is enforced, not assumed. `available_versions` / `available_versions_by_type` are re-derived from the surviving rows after each prune. Migration `20260829074108`. (c) is just the first cleanup tick: System Test drops 7,922 → ~200.
+  - Now: `RoutingRules.Storage.cleanup_old_versions/2` (`keep_count \\ 10`, delegating to the `:cleanup_old_versions` action on `RoutingRules.Resources.CompiledModule`) has **zero callers** in `lib/` or `test/`. Same for `Testing.Resources.CompiledTestModule`'s `cleanup_old_versions` / `cleanup_old_versions_by_type`. No worker touches compiled modules — `data_cleanup_worker.ex` covers exchange retention only. The capability was built and never called.
+  - Measured 2026-08-16 (dev DB): `compiled_rule_modules` **7,945 rows / 185 MB** — System Test 7,922, ACME 22, Load Test 1. Every listed version has a real module row (no orphans); `rule_compilation_status.available_versions` mirrors them exactly. The system-test suite compiles rules on every run, so it grows without bound. NB `pg_stat_user_tables.n_live_tup` reports "43" here — a stale estimate, use `COUNT(*)`.
+  - Why it bit: the proxy-users tab rendered one `<option>` per available version **per row** — 7,922 × 30 users = 237,660 options (~10 MB of HTML), rebuilt on every `stream(:proxy_users, …, reset: true)`, which froze the browser renderer for ~a minute after each delete. Mitigated in the UI (versions capped to the newest 25 in `load_version_data/2` + `version_options/2` re-adds a row's pinned version), so this item is now about the underlying growth, not the symptom.
+  - Options: (a) call `Storage.cleanup_old_versions/2` after each successful compile — self-limiting, smallest change; (b) add it to `DataCleanupWorker` behind a per-tenant retention setting, consistent with the other retention knobs; (c) one-off prune to reclaim the 185 MB now. (a)+(c) or (b)+(c).
+  - ⚠️ Caveat: naive "keep newest N" is NOT safe on its own. `compilation_status.active_version` must stay inside `available_versions` (validated at `compilation_status.ex:165`), and proxy users can pin `rule_version`/`mock_version`/`spy_version` to an old version — pruning a pinned version silently breaks that user's routing. Any pruning must preserve referenced versions.
 
 ## Testing Infrastructure
 - [x] Fix pre-existing `mix test --only integration` failures. **GREEN 2026-08-23: 339 passed / 1 skipped / 0 failures** (was 6/338 on 2026-08-22, and 40/193 on 2026-05-31 at `8b2f6701`). All five originally-listed causes stay fixed:
