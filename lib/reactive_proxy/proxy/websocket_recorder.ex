@@ -1246,31 +1246,16 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   # Generate file path for WebSocket message payload
-  # Uses similar structure to HTTP body storage: tenants/<tenant_id>/ws/<year>/<month>/<day>/<message_id>_<endpoint>.dat
+  # Path: tenants/<tenant_id>/ws/<year>/<month>/<day>/<message_id>_<endpoint>.dat
+  #
+  # The directory comes from `BodyStorage.date_dir/3` so that
+  # `Partition.FileCleanup` sweeps these payloads when a websocket_messages
+  # partition is dropped or truncated.
   defp generate_file_path(tenant_id, upstream_url, message_id) do
-    storage_dir =
-      Application.get_env(:reactive_proxy, :storage_paths, [])[:body_storage_dir] ||
-        "priv/body_storage"
-
-    date = Date.utc_today()
-    year = to_string(date.year)
-    month = date.month |> to_string() |> String.pad_leading(2, "0")
-    day = date.day |> to_string() |> String.pad_leading(2, "0")
-
-    # Convert binary UUID to string if necessary
-    tenant_id_str =
-      case tenant_id do
-        nil -> "system"
-        <<_::128>> = uuid -> Ecto.UUID.cast!(uuid)
-        id when is_binary(id) -> id
-        _ -> "system"
-      end
+    dir = BodyStorage.date_dir(tenant_id, Date.utc_today(), "ws")
 
     # Extract endpoint from URL for meaningful filename
     endpoint = BodyStorage.extract_endpoint_from_url(upstream_url)
-
-    # Build path: /tenants/<tenant_id>/ws/<year>/<month>/<day>/<message_id>_<endpoint>.dat
-    dir = Path.join([storage_dir, "tenants", tenant_id_str, "ws", year, month, day])
     filename = "#{message_id}_#{endpoint}.dat"
 
     Path.join(dir, filename)

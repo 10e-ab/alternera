@@ -243,13 +243,13 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
             case PartitionManager.drop_time_partition(table_type, tenant.id, period) do
               :ok ->
                 Logger.info("Dropped partition #{partition_name} for tenant #{tenant.id}")
-                FileCleanup.delete_period_files(table_type, tenant.id, period)
+                files = FileCleanup.delete_period_files(table_type, tenant.id, period)
 
                 socket =
                   update_partition_in_stats(socket, table_type, partition_name, :remove)
 
                 send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
-                notify_parent({:success, "Partition #{partition_name} dropped successfully"})
+                notify_parent(partition_action_result("dropped", partition_name, files))
                 {:noreply, socket}
 
               {:error, reason} ->
@@ -290,11 +290,15 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
               :ok ->
                 Logger.info("Truncated partition #{partition_name} for tenant #{tenant.id}")
 
+                # The rows are gone, so their body files are unreachable —
+                # reclaim them here as dropping the partition does.
+                files = FileCleanup.delete_period_files(table_type, tenant.id, period)
+
                 socket =
                   update_partition_in_stats(socket, table_type, partition_name, :zero)
 
                 send(self(), {:load_storage_tab_data, tenant.id, analyze: true})
-                notify_parent({:success, "Partition #{partition_name} truncated successfully"})
+                notify_parent(partition_action_result("truncated", partition_name, files))
                 {:noreply, socket}
 
               {:error, reason} ->
@@ -339,15 +343,15 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       end
 
     case ReactiveProxy.BodyStorage.cleanup_tenant_files(tenant_id) do
-      {:ok, file_count} ->
-        Logger.info("Successfully cleaned up #{file_count} files for tenant #{tenant_id}")
+      :ok ->
+        Logger.info("Successfully cleaned up stored files for tenant #{tenant_id}")
 
         socket =
           socket
           |> assign(:show_cleanup_confirmation, false)
           |> load_storage_stats()
 
-        notify_parent({:success, "Cleaned up #{file_count} files successfully"})
+        notify_parent({:success, "Stored body files cleaned up successfully"})
         {:noreply, socket}
 
       {:error, reason} ->
@@ -476,6 +480,19 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
         {:noreply, socket}
     end
   end
+
+  # The partition itself is gone either way — that statement committed — so a
+  # file failure is a partial success. Say so rather than reporting a clean
+  # run: leaving stored bodies behind without a word is the exact failure mode
+  # this cleanup path exists to end. FileCleanup has already logged the reason.
+  defp partition_action_result(verb, partition_name, :ok),
+    do: {:success, "Partition #{partition_name} #{verb} successfully"}
+
+  defp partition_action_result(verb, partition_name, {:error, _reason}),
+    do:
+      {:error,
+       "Partition #{partition_name} #{verb}, but some body files could not be deleted — " <>
+         "see server logs for details"}
 
   defp update_partition_in_stats(socket, table_type, partition_name, mode) do
     with data_stats when is_map(data_stats) <- socket.assigns[:data_stats],

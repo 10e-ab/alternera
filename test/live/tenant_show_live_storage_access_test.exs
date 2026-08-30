@@ -16,6 +16,11 @@ defmodule ReactiveProxyWeb.TenantShowLiveStorageAccessTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Partition.FileCleanup
+  alias ReactiveProxy.Partition.Manager
+  alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Partition.Period
   alias ReactiveProxy.Repo
   alias ReactiveProxyWeb.TenantShow.StorageTab
 
@@ -120,6 +125,83 @@ defmodule ReactiveProxyWeb.TenantShowLiveStorageAccessTest do
       assert updated.http_exchanges_retention == 5
       assert updated.cleanup_interval_hours == 12
     end
+
+    # Dropping emptied the table and left every body file the partition's rows
+    # pointed at on disk, unreachable and never reclaimed.
+    test "dropping a partition reclaims its body files", %{user: user, tenant: tenant} do
+      # An elapsed week: droppable, and every one of its days is eligible.
+      period = Period.from_date(:week, Date.add(Date.utc_today(), -14))
+      :ok = Manager.create_tenant_partition(tenant.id)
+      :ok = Manager.create_time_partition(:http_exchanges, tenant.id, period)
+      on_exit(fn -> remove_tenant_files(tenant.id) end)
+
+      dir = BodyStorage.date_dir(tenant.id, period.start_date)
+      File.mkdir_p!(dir)
+      body_path = Path.join(dir, "#{Ecto.UUID.generate()}_body.json")
+      File.write!(body_path, ~s({"order": 1}))
+
+      assert {:noreply, _socket} =
+               StorageTab.handle_event(
+                 "drop_partition",
+                 %{"partition" => Naming.partition_name(:http_exchanges, tenant.id, period)},
+                 storage_socket(tenant, user)
+               )
+
+      assert_received {:storage_tab_notify, {:success, message}}
+      assert message =~ "dropped"
+
+      refute File.exists?(body_path)
+    end
+
+    # Truncate is offered for the CURRENT partition, which the proxy is still
+    # recording into: a body written after the TRUNCATE commits belongs to a
+    # row that survived it, and an in-flight body still has its file open.
+    test "truncating the current partition spares today's body files", %{
+      user: user,
+      tenant: tenant
+    } do
+      period = Period.from_date(:week, Date.utc_today())
+      :ok = Manager.create_tenant_partition(tenant.id)
+      :ok = Manager.create_time_partition(:http_exchanges, tenant.id, period)
+      on_exit(fn -> remove_tenant_files(tenant.id) end)
+
+      body_path =
+        BodyStorage.generate_file_path(
+          Ecto.UUID.generate(),
+          tenant.id,
+          "http://example.com/orders",
+          "application/json"
+        )
+
+      File.write!(body_path, ~s({"order": 1}))
+
+      assert {:noreply, _socket} =
+               StorageTab.handle_event(
+                 "truncate_partition",
+                 %{"partition" => Naming.partition_name(:http_exchanges, tenant.id, period)},
+                 storage_socket(tenant, user)
+               )
+
+      assert_received {:storage_tab_notify, {:success, message}}
+      assert message =~ "truncated"
+
+      assert File.exists?(body_path)
+    end
+  end
+
+  defp storage_socket(tenant, user) do
+    tenant
+    |> component_socket(user, true)
+    |> Phoenix.Component.assign(:current_week, current_week())
+  end
+
+  defp remove_tenant_files(tenant_id) do
+    File.rm_rf(Path.join([BodyStorage.storage_root(), "tenants", tenant_id]))
+    File.rm_rf(Path.join(FileCleanup.get_storage_dir(), tenant_id))
+  end
+
+  defp current_week do
+    :calendar.iso_week_number(Date.to_erl(Date.utc_today()))
   end
 
   describe "server-side guards" do
