@@ -81,14 +81,21 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
       (`:bulk_insert_retrying`, `:bulk_insert_retry_exhausted`,
       `:bulk_insert_rejected`, `:poison_row_quarantined`,
       `:retry_exhausted_quarantined`). Defaults to a no-op.
-    * `:insert` / `:now_ms` — test seams.
+    * `:row_subject` — optional; names a row for `salvage_direct/2`'s
+      lost-row log. Defaults to the row id.
+    * `:insert` / `:now_ms` — test seams. `:insert` doubles as the repo
+      indirection for a writer that runs off an unlinked `Task`.
+
+  `:discard` is required of a buffer and meaningless to a direct writer, which
+  has no buffer table to delete from; it defaults to a no-op.
   """
   @type ctx :: %{
           required(:table) => String.t(),
           required(:log_prefix) => String.t(),
           required(:durable) => (term() -> any()),
-          required(:discard) => (term() -> any()),
+          optional(:discard) => (term() -> any()),
           optional(:telemetry) => (atom() -> any()),
+          optional(:row_subject) => (term() -> String.t()),
           optional(:insert) => (String.t(), [map()] -> term()),
           optional(:now_ms) => integer()
         }
@@ -410,6 +417,11 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   (CONFORMANCE_FINDINGS.md F8): a `\\x85` in a header name made
   `ExchangeBuffer` retry the same batch once a second, forever.
 
+  Ash writers (`run_with_retry/2` with a resource action) never surface those
+  shapes: Ash boxes the failure into an error class. `Ash.Error.Invalid` and
+  `Ash.Error.Forbidden` are its verdicts on the data — poison, unless a
+  wrapped error says the database never judged the row at all.
+
   Unknown exception types default to `:retriable`: keeping a row too long is
   recoverable, deleting it is not. They are the only `:retriable` failures
   the `max_age_ms/0` budget applies to — see `known_transient?/1`.
@@ -427,7 +439,29 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
       do: :retriable
 
   def classify(%Postgrex.Error{postgres: %{}}), do: :poison
+
+  # A writer that goes through Ash never raises the shapes above: Ash catches
+  # the failure and hands back an error CLASS struct instead. `Invalid` and
+  # `Forbidden` are its two verdicts on the data itself — a validation
+  # failure, a constraint, a bad tenant, a policy denial — and the same attrs
+  # earn the same verdict on every attempt, so they are poison. The wrapped
+  # errors are still checked: an outage that Ash boxed up must keep meaning
+  # "the database never judged this row".
+  def classify(%Ash.Error.Invalid{errors: errors}), do: classify_ash(errors)
+  def classify(%Ash.Error.Forbidden{errors: errors}), do: classify_ash(errors)
+
   def classify(_), do: :retriable
+
+  defp classify_ash(errors) when is_list(errors) do
+    if Enum.any?(errors, &ash_child_transient?/1), do: :retriable, else: :poison
+  end
+
+  defp classify_ash(_), do: :poison
+
+  # `Ash.Error.Unknown.UnknownError` and friends carry the original exception
+  # in `:error`; every other child is judged on its own struct.
+  defp ash_child_transient?(%{error: %_{} = wrapped}), do: known_transient?(wrapped)
+  defp ash_child_transient?(child), do: known_transient?(child)
 
   @doc """
   Apply a FAILED bulk insert to the batch it failed on. Returns the number of
@@ -496,8 +530,14 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   every row that will never be recorded — a poison row, or a row in `overdue`
   that failed again. Rows that hit a transient error and are not overdue are
   left in the buffer for the next tick.
+
+  `overdue` is a `MapSet` of ids for a BUFFERED writer, or `:all` for a DIRECT
+  one (`salvage_direct/2`): a writer with no buffer table behind it has no
+  next tick to keep a row for, so every failure there is a lost row. The
+  policy — insert one at a time, land what lands, report what does not — is
+  the same one either way, and lives only here.
   """
-  @spec salvage_row_by_row([row()], ctx(), MapSet.t()) :: non_neg_integer()
+  @spec salvage_row_by_row([row()], ctx(), MapSet.t() | :all) :: non_neg_integer()
   def salvage_row_by_row(rows, ctx, overdue \\ MapSet.new()) do
     insert = Map.get(ctx, :insert, &insert_classified/2)
 
@@ -507,39 +547,87 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
           ctx.durable.(id)
           durable + 1
 
-        {:error, :retriable, e} ->
-          # An overdue row is only discarded for an error we still do not
-          # recognise — a pool that went down mid-salvage must not consume the
-          # budget it was exempt from a moment ago.
-          if MapSet.member?(overdue, id) and not known_transient?(e) do
-            Logger.error(
-              "#{ctx.log_prefix} QUARANTINED row #{format_id(id)} — it kept failing with an " <>
-                "unrecognised error for longer than the #{max_age_ms()}ms retry window " <>
-                "and will NOT be recorded: #{Exception.message(e)}"
-            )
-
-            telemetry(ctx, :retry_exhausted_quarantined)
-            ctx.discard.(id)
-          else
-            Logger.warning(
-              "#{ctx.log_prefix} row #{format_id(id)} hit a transient error during salvage, " <>
-                "keeping for retry: #{Exception.message(e)}"
-            )
-          end
-
-          durable
-
-        {:error, :poison, e} ->
-          Logger.error(
-            "#{ctx.log_prefix} QUARANTINED poison row #{format_id(id)} — the database " <>
-              "rejected it permanently and it will NOT be recorded: #{Exception.message(e)}"
-          )
-
-          telemetry(ctx, :poison_row_quarantined)
-          ctx.discard.(id)
+        {:error, class, e} ->
+          salvage_failure(class, id, e, ctx, overdue)
           durable
       end
     end)
+  end
+
+  @doc """
+  `salvage_row_by_row/3` for a writer with NO buffer table behind it: a
+  rejected batch is retried row by row, exactly once each, and every row that
+  still fails is reported lost through `log_lost_row/4`.
+
+  Exactly once, deliberately: a poison verdict never enters the ladder anyway,
+  but a batch can hold a poison row AND meet a struggling pool, and paying a
+  full ladder per row would burn N × the ladder serially in the writer's
+  process — slowest exactly when the database is already in trouble.
+
+  `ctx` is the buffer contract minus `:discard` (there is no buffer table to
+  delete from), plus `:row_subject` — an optional `(id -> String.t())` naming
+  the row for the lost-row log, so the operator-facing wording stays at the
+  writer.
+  """
+  @spec salvage_direct([row()], ctx()) :: non_neg_integer()
+  def salvage_direct(rows, ctx), do: salvage_row_by_row(rows, ctx, :all)
+
+  # A direct writer holds the only copy of the row, so a failure of either
+  # class is a lost row and is logged as one. A buffered writer keeps a
+  # transient row for the next tick and only quarantines it once its retry
+  # budget is spent.
+  defp salvage_failure(class, id, e, ctx, :all) do
+    log_lost_row(ctx.log_prefix, row_subject(ctx, id), class, e)
+    telemetry(ctx, telemetry_event(class))
+    discard(ctx, id)
+  end
+
+  defp salvage_failure(:retriable, id, e, ctx, overdue) do
+    # An overdue row is only discarded for an error we still do not
+    # recognise — a pool that went down mid-salvage must not consume the
+    # budget it was exempt from a moment ago.
+    if MapSet.member?(overdue, id) and not known_transient?(e) do
+      Logger.error(
+        "#{ctx.log_prefix} QUARANTINED row #{format_id(id)} — it kept failing with an " <>
+          "unrecognised error for longer than the #{max_age_ms()}ms retry window " <>
+          "and will NOT be recorded: #{Exception.message(e)}"
+      )
+
+      telemetry(ctx, :retry_exhausted_quarantined)
+      discard(ctx, id)
+    else
+      Logger.warning(
+        "#{ctx.log_prefix} row #{format_id(id)} hit a transient error during salvage, " <>
+          "keeping for retry: #{Exception.message(e)}"
+      )
+    end
+  end
+
+  defp salvage_failure(:poison, id, e, ctx, _overdue) do
+    Logger.error(
+      "#{ctx.log_prefix} QUARANTINED poison row #{format_id(id)} — the database " <>
+        "rejected it permanently and it will NOT be recorded: #{Exception.message(e)}"
+    )
+
+    telemetry(ctx, :poison_row_quarantined)
+    discard(ctx, id)
+  end
+
+  defp telemetry_event(:poison), do: :poison_row_quarantined
+  defp telemetry_event(:retriable), do: :retry_exhausted_quarantined
+
+  defp row_subject(ctx, id) do
+    case Map.get(ctx, :row_subject) do
+      nil -> "row #{format_id(id)}"
+      fun -> fun.(id)
+    end
+  end
+
+  defp discard(ctx, id) do
+    case Map.get(ctx, :discard) do
+      nil -> :ok
+      fun -> fun.(id)
+    end
   end
 
   defp telemetry(ctx, event) do

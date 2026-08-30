@@ -516,8 +516,10 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
        when is_binary(tenant_id) do
     {error_type, error_message} = UpstreamFailure.classify_tls_error(reason)
 
+    # Async: this runs on the WS connection process, and the retry ladder
+    # must not delay the failure the client is waiting for.
     _ =
-      CertificateErrorRecorder.create(%{
+      CertificateErrorRecorder.create_async(%{
         tenant_id: tenant_id,
         host: parsed.host,
         port: parsed.port,

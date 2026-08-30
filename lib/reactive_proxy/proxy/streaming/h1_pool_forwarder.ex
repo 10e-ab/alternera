@@ -3700,8 +3700,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     if state.tenant_id do
       {error_type, error_message} = UpstreamFailure.classify_tls_error(reason)
 
+      # Async: the retry ladder sleeps, and this is the forwarder process
+      # the inbound client is waiting on for its 502.
       _ =
-        CertificateErrorRecorder.create(%{
+        CertificateErrorRecorder.create_async(%{
           tenant_id: state.tenant_id,
           host: parsed.host,
           port: parsed.port,
@@ -4714,8 +4716,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     {error_type, error_message} = classify_upstream_tls_error(ssl_reason)
 
     if state.tenant_id do
+      # Async: the retry ladder sleeps, and this is the forwarder process
+      # the inbound client is waiting on for its 502.
       _ =
-        CertificateErrorRecorder.create(%{
+        CertificateErrorRecorder.create_async(%{
           tenant_id: state.tenant_id,
           host: parsed.host,
           port: parsed.port,

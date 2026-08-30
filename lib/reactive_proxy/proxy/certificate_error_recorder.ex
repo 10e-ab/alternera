@@ -20,9 +20,8 @@ defmodule ReactiveProxy.Proxy.CertificateErrorRecorder do
   Certificate errors are rare and the connection is already failing, so the
   synchronous backoff is an acceptable price for not losing the record to
   transient DB pressure (L1.6, docs/WS_RECORDER_DROP_RETHINK.md). Callers that
-  cannot afford it — anything on a live connection or codec process — pass
-  `backoffs: []` to attempt exactly once, or spawn the call (see
-  `SecureIngress`, which wraps it in a `Task` for that reason).
+  cannot afford it — anything on a live connection or codec process — use
+  `create_async/1` instead, or pass `backoffs: []` to attempt exactly once.
   """
   def create(attrs, opts \\ []) when is_map(attrs) do
     record_id = Uniq.UUID.uuid7()
@@ -51,6 +50,26 @@ defmodule ReactiveProxy.Proxy.CertificateErrorRecorder do
     error ->
       Logger.error("Failed to insert certificate error: #{inspect(error)}")
       {:error, error}
+  end
+
+  @doc """
+  `create/2` off the caller's process, for a caller that must not sleep.
+
+  The ladder is worth ~1.6s of `Process.sleep` in the worst case. On a live
+  connection process that delays the error response the client is waiting for;
+  on a codec that multiplexes streams (`H2HolderCodec`) it stalls frame
+  processing for every other stream on the connection, none of which had
+  anything to do with the failed handshake. The retries themselves are still
+  worth having — the row is the operator's only record of the failure — so
+  they move to an unlinked `Task` rather than being given up.
+
+  Fire-and-forget by design: failures are already logged loudly by `create/2`.
+  Returns `Task.start/1`'s `{:ok, pid}`, which tests monitor instead of
+  sleeping a guess at how long the write needs.
+  """
+  @spec create_async(map(), keyword()) :: {:ok, pid()} | {:error, term()}
+  def create_async(attrs, opts \\ []) when is_map(attrs) do
+    Task.start(fn -> create(attrs, opts) end)
   end
 
   @doc """

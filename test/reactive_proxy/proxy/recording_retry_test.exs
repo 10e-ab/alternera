@@ -10,8 +10,10 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
   @moduletag :use_traffic_repo
 
   import Ecto.Query
+  import ExUnit.CaptureLog
   import ReactiveProxy.TestHelpers, only: [create_tenant: 1]
 
+  alias Ash.Error.Changes.InvalidAttribute
   alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Proxy.RecordingRetry.PoolExitError
   alias ReactiveProxy.Proxy.WebSocketMessageBuffer
@@ -52,6 +54,32 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
     test "unknown exceptions default to retriable" do
       # Keeping a row too long is recoverable; deleting it is not.
       assert RecordingRetry.classify(%RuntimeError{message: "?"}) == :retriable
+    end
+
+    test "an Ash writer's rejected data is poison, not a retriable unknown" do
+      # RateLimitEventLogger creates through Ash, which returns an error class
+      # struct instead of raising — so none of the shapes above are what the
+      # classifier actually sees on that path. Before this it fell to the
+      # catch-all and a validation failure burned the whole ladder before
+      # being logged, exactly the case its comment claims is fixed.
+      invalid =
+        Ash.Error.to_error_class(
+          InvalidAttribute.exception(field: :tenant_id, message: "is required")
+        )
+
+      assert %Ash.Error.Invalid{} = invalid
+      assert RecordingRetry.classify(invalid) == :poison
+    end
+
+    test "an Ash error that wraps an outage is still retriable" do
+      # The row is fine and the pool is not: quarantining it would delete a
+      # good recording because the database was down.
+      wrapped =
+        Ash.Error.to_error_class(%Ash.Error.Unknown.UnknownError{
+          error: %DBConnection.ConnectionError{message: "queue timeout"}
+        })
+
+      assert RecordingRetry.classify(%Ash.Error.Invalid{errors: wrapped.errors}) == :retriable
     end
   end
 
@@ -260,6 +288,27 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
                RecordingRetry.run_with_retry(fun, backoffs: [0])
 
       assert :counters.get(attempts, 1) == 2
+    end
+
+    test "an Ash validation failure returns on the first attempt" do
+      # The whole point of classifying an Ash writer's error: identical attrs
+      # earn an identical verdict, so the three sleeps would only delay the
+      # log line that tells the operator the event is gone.
+      attempts = :counters.new(1, [])
+
+      fun = fn ->
+        :counters.add(attempts, 1, 1)
+
+        {:error,
+         Ash.Error.to_error_class(
+           InvalidAttribute.exception(field: :traffic_type, message: "invalid")
+         )}
+      end
+
+      assert {:error, :poison, %Ash.Error.Invalid{}} =
+               RecordingRetry.run_with_retry(fun, backoffs: [0, 0, 0])
+
+      assert :counters.get(attempts, 1) == 1
     end
 
     test "an ownership error skips the ladder — no delay can fix it" do
@@ -497,6 +546,60 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
 
       assert RecordingRetry.handle_failed_batch(:poison, %RuntimeError{message: "?"}, [], ctx) ==
                0
+    end
+  end
+
+  describe "salvage_direct/2" do
+    # The same row-by-row policy for a writer with no buffer table behind it
+    # (RoutingRuleEngine's rule executions). What differs is only what a
+    # failure means: there is no next tick, so the row is lost either way.
+
+    setup do
+      # The test env runs at `level: :none`; the lost-row lines are the whole
+      # point here, so raise the level for this module only.
+      Logger.put_module_level(RecordingRetry, :warning)
+      on_exit(fn -> Logger.delete_module_level(RecordingRetry) end)
+    end
+
+    test "good rows land and each lost row is reported once" do
+      insert = fn _table, [%{id: id}] ->
+        case id do
+          :good -> {:ok, 1}
+          :bad -> {:error, :poison, %Postgrex.Error{postgres: %{pg_code: "23502"}}}
+          :down -> {:error, :retriable, %DBConnection.ConnectionError{message: "queue timeout"}}
+        end
+      end
+
+      rows = for id <- [:good, :bad, :down], do: {id, %{id: id}, nil}
+
+      log =
+        capture_log(fn ->
+          assert RecordingRetry.salvage_direct(rows, ctx(insert: insert, now_ms: 0)) == 1
+        end)
+
+      assert_received {:durable, :good}
+      refute_received {:durable, _}
+
+      # A transient failure is a lost row HERE — the caller holds the only
+      # copy — where a buffer would have kept it for the next flush.
+      assert log =~ "row :bad was permanently rejected"
+      assert log =~ "row :down could not be written after retries"
+    end
+
+    test "the row subject is the writer's, so the operator reads its wording" do
+      insert = fn _, _ -> {:error, :poison, %Jason.EncodeError{message: "invalid byte"}} end
+
+      ctx =
+        ctx(insert: insert, now_ms: 0)
+        |> Map.put(:row_subject, fn _id -> "rule execution for exchange abc" end)
+        |> Map.delete(:discard)
+
+      log =
+        capture_log(fn ->
+          assert RecordingRetry.salvage_direct([{:bad, %{id: :bad}, nil}], ctx) == 0
+        end)
+
+      assert log =~ "rule execution for exchange abc was permanently rejected"
     end
   end
 

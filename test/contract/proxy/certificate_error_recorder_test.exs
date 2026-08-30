@@ -85,4 +85,30 @@ defmodule ReactiveProxy.Proxy.CertificateErrorRecorderTest do
       assert map.instance_id == InstanceIdentity.id()
     end
   end
+
+  describe "create_async/2" do
+    test "records off the caller's process", %{tenant_id: tenant_id} do
+      # The codec and connection call sites (H2HolderCodec, H1PoolForwarder,
+      # WebSocketUpgrade, SecureIngress) record a handshake failure while a
+      # client waits on that very process. The retries are worth having; the
+      # ~1.6s of sleeps they can cost on the way are not, and on an H2
+      # connection they would stall every other stream on it too.
+      host = "async-#{System.unique_integer([:positive])}.example.com"
+      attrs = Map.put(base_attrs(tenant_id), :host, host)
+
+      assert {:ok, pid} = CertificateErrorRecorder.create_async(attrs)
+      refute pid == self()
+
+      # Await the writer instead of sleeping a guess at how long it needs.
+      ref = Process.monitor(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 5_000
+
+      assert count_for_host(host) == 1
+    end
+  end
+
+  defp count_for_host(host) do
+    from(e in "certificate_errors", where: e.host == ^host, select: count())
+    |> TrafficRepo.one()
+  end
 end

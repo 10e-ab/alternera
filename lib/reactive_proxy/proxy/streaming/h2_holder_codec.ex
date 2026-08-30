@@ -4600,8 +4600,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     if state.tenant_id do
       {error_type, error_message} = UpstreamFailure.classify_tls_error(reason)
 
+      # Async: one H2 connection multiplexes many streams, so sleeping the
+      # ladder here would stall frame processing for every other stream on it.
       _ =
-        CertificateErrorRecorder.create(%{
+        CertificateErrorRecorder.create_async(%{
           tenant_id: state.tenant_id,
           host: host,
           port: port,

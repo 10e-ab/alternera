@@ -1045,20 +1045,13 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         occurred_at: DateTime.utc_now()
       }
 
-      # Fire-and-forget: CertificateErrorRecorder.create/1 retries with
-      # sleeps totalling ~1.6s worst case, and this runs on the connection
-      # process right before the socket closes. Replaying an inactive
-      # registration must not buy an attacker a blocking write per refusal
-      # (ConnectionRecorder spawns its writers for the same reason).
-      Task.start(fn ->
-        case CertificateErrorRecorder.create(attrs) do
-          {:ok, _id} ->
-            :ok
-
-          {:error, error} ->
-            Logger.error("[SecureIngress] failed to record cert refusal: #{inspect(error)}")
-        end
-      end)
+      # Fire-and-forget: the recorder retries with sleeps totalling ~1.6s
+      # worst case, and this runs on the connection process right before the
+      # socket closes. Replaying an inactive registration must not buy an
+      # attacker a blocking write per refusal (ConnectionRecorder spawns its
+      # writers for the same reason). A row that is lost anyway is logged by
+      # the recorder itself.
+      _ = CertificateErrorRecorder.create_async(attrs)
 
       :ok
     else
