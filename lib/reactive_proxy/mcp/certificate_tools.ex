@@ -15,6 +15,8 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
   require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Mcp.ErrorLog
+
   actions do
     # --- Tenant Certificates ---
 
@@ -37,7 +39,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
               {:ok, %{certificates: Enum.map(certs, &format_tenant_cert/1), count: length(certs)}}
 
             {:error, error} ->
-              Logger.error("Failed to list tenant certificates: #{inspect(error)}")
+              ErrorLog.log("list tenant certificates", error)
               {:error, "Failed to list certificates: #{inspect(error)}"}
           end
         rescue
@@ -68,7 +70,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
               {:ok, format_tenant_cert_full(cert)}
 
             {:error, error} ->
-              Logger.error("Failed to get certificate: #{inspect(error)}")
+              ErrorLog.log("get certificate", error)
               {:error, "Failed to get certificate: #{inspect(error)}"}
           end
         rescue
@@ -101,12 +103,12 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
                   {:ok, format_tenant_cert(updated)}
 
                 {:error, error} ->
-                  Logger.error("Failed to activate certificate: #{inspect(error)}")
+                  ErrorLog.log("activate certificate", error)
                   {:error, "Failed to activate: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get certificate: #{inspect(error)}")
+              ErrorLog.log("get certificate", error)
               {:error, "Failed to get certificate: #{inspect(error)}"}
           end
         rescue
@@ -139,12 +141,12 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
                   {:ok, format_tenant_cert(updated)}
 
                 {:error, error} ->
-                  Logger.error("Failed to deactivate certificate: #{inspect(error)}")
+                  ErrorLog.log("deactivate certificate", error)
                   {:error, "Failed to deactivate: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get certificate: #{inspect(error)}")
+              ErrorLog.log("get certificate", error)
               {:error, "Failed to get certificate: #{inspect(error)}"}
           end
         rescue
@@ -177,12 +179,12 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
                   {:ok, %{deleted: true, certificate_id: input.arguments[:certificate_id]}}
 
                 {:error, error} ->
-                  Logger.error("Failed to delete certificate: #{inspect(error)}")
+                  ErrorLog.log("delete certificate", error)
                   {:error, "Failed to delete: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get certificate: #{inspect(error)}")
+              ErrorLog.log("get certificate", error)
               {:error, "Failed to get certificate: #{inspect(error)}"}
           end
         rescue
@@ -218,7 +220,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
                }}
 
             {:error, error} ->
-              Logger.error("Failed to list upstream CA certs: #{inspect(error)}")
+              ErrorLog.log("list upstream CA certs", error)
               {:error, "Failed to list upstream CA certificates: #{inspect(error)}"}
           end
         rescue
@@ -266,7 +268,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
               {:ok, format_upstream_cert(cert)}
 
             {:error, error} ->
-              Logger.error("Failed to create upstream CA cert: #{inspect(error)}")
+              ErrorLog.log("create upstream CA cert", error)
               {:error, "Failed to create: #{inspect(error)}"}
           end
         rescue
@@ -299,12 +301,12 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
                   {:ok, %{deleted: true, certificate_id: input.arguments[:certificate_id]}}
 
                 {:error, error} ->
-                  Logger.error("Failed to delete upstream CA cert: #{inspect(error)}")
+                  ErrorLog.log("delete upstream CA cert", error)
                   {:error, "Failed to delete: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get certificate: #{inspect(error)}")
+              ErrorLog.log("get certificate", error)
               {:error, "Failed to get certificate: #{inspect(error)}"}
           end
         rescue
@@ -339,7 +341,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
                }}
 
             {:error, error} ->
-              Logger.error("Failed to list upstream client certs: #{inspect(error)}")
+              ErrorLog.log("list upstream client certs", error)
               {:error, "Failed to list upstream client certificates: #{inspect(error)}"}
           end
         rescue
@@ -429,7 +431,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
             {:error, error} ->
               # inspect/1 is safe here: the typed SSL errors carry no key
               # material, and sensitive changeset arguments are redacted.
-              Logger.error("Failed to create upstream client cert: #{inspect(error)}")
+              ErrorLog.log("create upstream client cert", error)
               {:error, "Failed to create: #{describe_error(error)}"}
           end
         rescue
@@ -467,12 +469,12 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
                   {:ok, %{deleted: true, certificate_id: input.arguments[:certificate_id]}}
 
                 {:error, error} ->
-                  Logger.error("Failed to delete upstream client cert: #{inspect(error)}")
+                  ErrorLog.log("delete upstream client cert", error)
                   {:error, "Failed to delete: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get upstream client cert: #{inspect(error)}")
+              ErrorLog.log("get upstream client cert", error)
               {:error, "Failed to get certificate: #{inspect(error)}"}
           end
         rescue
@@ -533,7 +535,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
                }}
 
             {:error, error} ->
-              Logger.error("Failed to list proxy client certs: #{inspect(error)}")
+              ErrorLog.log("list proxy client certs", error)
               {:error, "Failed to list proxy client certificates: #{inspect(error)}"}
           end
         rescue
@@ -593,7 +595,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
             {:error, error} ->
               # inspect/1 is safe here: the typed SSL errors carry no key
               # material (there is no key on this resource at all).
-              Logger.error("Failed to create proxy client cert: #{inspect(error)}")
+              ErrorLog.log("create proxy client cert", error)
               {:error, "Failed to create: #{describe_error(error)}"}
           end
         rescue
@@ -660,7 +662,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
               # Safe to inspect: generation failures never carry key material
               # (the key exists only in changeset context, which typed SSL
               # errors do not embed).
-              Logger.error("Failed to generate proxy client cert: #{inspect(error)}")
+              ErrorLog.log("generate proxy client cert", error)
               {:error, "Failed to generate: #{describe_error(error)}"}
           end
         rescue
@@ -698,12 +700,12 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
                   {:ok, %{deleted: true, certificate_id: input.arguments[:certificate_id]}}
 
                 {:error, error} ->
-                  Logger.error("Failed to delete proxy client cert: #{inspect(error)}")
+                  ErrorLog.log("delete proxy client cert", error)
                   {:error, "Failed to delete: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get proxy client cert: #{inspect(error)}")
+              ErrorLog.log("get proxy client cert", error)
               {:error, "Failed to get certificate: #{inspect(error)}"}
           end
         rescue
@@ -781,7 +783,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
                }}
 
             {:error, error} ->
-              Logger.error("Failed to list tenants: #{inspect(error)}")
+              ErrorLog.log("list tenants", error)
               {:error, "Failed to list tenants: #{inspect(error)}"}
           end
         rescue
@@ -810,7 +812,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
               {:ok, %{id: tenant.id, name: tenant.name, inserted_at: tenant.inserted_at}}
 
             {:error, error} ->
-              Logger.error("Failed to create tenant: #{inspect(error)}")
+              ErrorLog.log("create tenant", error)
               {:error, "Failed to create tenant: #{inspect(error)}"}
           end
         rescue
@@ -844,12 +846,12 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
                   {:ok, %{deleted: true, tenant_id: input.arguments[:tenant_id]}}
 
                 {:error, error} ->
-                  Logger.error("Failed to delete tenant: #{inspect(error)}")
+                  ErrorLog.log("delete tenant", error)
                   {:error, "Failed to delete tenant: #{describe_error(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get tenant: #{inspect(error)}")
+              ErrorLog.log("get tenant", error)
               {:error, "Failed to get tenant: #{inspect(error)}"}
           end
         rescue
@@ -948,12 +950,12 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
             {:ok, format_client_cert(updated)}
 
           {:error, error} ->
-            Logger.error("Failed to #{action} upstream client cert: #{inspect(error)}")
+            ErrorLog.log("#{action} upstream client cert", error)
             {:error, "Failed to #{action}: #{inspect(error)}"}
         end
 
       {:error, error} ->
-        Logger.error("Failed to get upstream client cert: #{inspect(error)}")
+        ErrorLog.log("get upstream client cert", error)
         {:error, "Failed to get certificate: #{inspect(error)}"}
     end
   rescue
@@ -977,12 +979,12 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
             {:ok, format_proxy_client_cert(updated)}
 
           {:error, error} ->
-            Logger.error("Failed to #{action} proxy client cert: #{inspect(error)}")
+            ErrorLog.log("#{action} proxy client cert", error)
             {:error, "Failed to #{action}: #{inspect(error)}"}
         end
 
       {:error, error} ->
-        Logger.error("Failed to get proxy client cert: #{inspect(error)}")
+        ErrorLog.log("get proxy client cert", error)
         {:error, "Failed to get certificate: #{inspect(error)}"}
     end
   rescue

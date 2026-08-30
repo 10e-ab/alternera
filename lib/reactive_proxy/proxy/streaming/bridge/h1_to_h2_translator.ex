@@ -347,12 +347,46 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       {:ok, holder}
     else
       {:error, reason} ->
-        Logger.error(
-          "[H1ToH2Translator] failed to acquire H2 holder for #{host}:#{port}: #{inspect(reason)}"
-        )
+        log_acquire_failure(host, port, reason)
 
         {:error, {:holder_acquire_failed, reason}}
     end
+  end
+
+  # Failing to start or hand off our own holder is our fault. An upstream that
+  # refuses, closes, or speaks no h2 — and a dial the SSRF guard refused — is
+  # not, and logging those at :error buried the error log under every load test
+  # and conformance run.
+  @our_fault_acquire_failures [:supervisor_start_failed, :socket_handoff_failed]
+
+  defp log_acquire_failure(_host, _port, {:client_identity_unavailable, _} = reason) do
+    # ClientIdentityStore already logged the poisoned identity at :error.
+    Logger.debug("[H1ToH2Translator] holder acquire refused: #{inspect(reason)}")
+  end
+
+  defp log_acquire_failure(host, port, {:alpn_no_h2_cached, cached_reason}) do
+    # Not a failure: H1PoolForwarder falls back to the H1 pool and the request
+    # completes (it logs its own :info line). H2AlpnCache serves this answer
+    # from ETS, so anything above debug repeats per request to an H1-only
+    # upstream — the very noise the cache exists to prevent. Same call as
+    # H2HolderCodec makes on the opposite direction.
+    Logger.debug(
+      "[H1ToH2Translator] upstream known no-h2 (cached #{inspect(cached_reason)}) " <>
+        "for #{host}:#{port}; caller falls back to H1"
+    )
+  end
+
+  defp log_acquire_failure(host, port, {tag, _} = reason)
+       when tag in @our_fault_acquire_failures do
+    Logger.error(
+      "[H1ToH2Translator] failed to start H2 holder for #{host}:#{port}: #{inspect(reason)}"
+    )
+  end
+
+  defp log_acquire_failure(host, port, reason) do
+    Logger.warning(
+      "[H1ToH2Translator] failed to acquire H2 holder for #{host}:#{port}: #{inspect(reason)}"
+    )
   end
 
   # Feature 028: fold the upstream client identity's fingerprint into the

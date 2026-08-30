@@ -353,6 +353,11 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
       assert data["value"] == "test_value"
       var_id = data["id"]
 
+      # Cleanup runs even if an assertion below fails — a leaked variable
+      # stays in the tenant forever, and a leaked *secret* one logs a decrypt
+      # failure on every variable load once the CLOAK_KEY rotates.
+      on_exit(fn -> mcp_call("delete_variable", %{variable_id: var_id}, api_key) end)
+
       # Get
       resp = mcp_call("get_variable", %{variable_id: var_id}, api_key)
       data = assert_mcp_success(resp)
@@ -389,8 +394,9 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
       assert data["value"] == "********"
       var_id = data["id"]
 
-      # Cleanup
-      mcp_call("delete_variable", %{variable_id: var_id}, api_key)
+      # Cleanup via on_exit: an interrupted run must not leave an encrypted
+      # value behind that no later CLOAK_KEY can decrypt.
+      on_exit(fn -> mcp_call("delete_variable", %{variable_id: var_id}, api_key) end)
     end
   end
 

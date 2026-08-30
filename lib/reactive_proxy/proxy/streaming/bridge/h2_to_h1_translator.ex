@@ -334,12 +334,23 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         send(owner_pid, {:translator, ref, {:exchange_done, summary.status, summary}})
 
       {:error, reason} ->
-        Logger.error(
-          "[H2ToH1Translator] exchange failed (ref #{inspect(ref)}): #{inspect(reason)}"
-        )
+        log_exchange_failure(ref, reason)
 
         send(owner_pid, {:translator, ref, {:exchange_failed, reason}})
     end
+  end
+
+  # A crash in this process is ours and has to stand out. Everything else that
+  # reaches here is a request we correctly refused (`:malformed_request` — the
+  # conformance suites produce these by the hundred) or an upstream that failed
+  # the exchange. Those are peer-caused: warning, so they stop burying the one
+  # line that means we have a bug.
+  defp log_exchange_failure(ref, {:translator_crash, _} = reason) do
+    Logger.error("[H2ToH1Translator] exchange crashed (ref #{inspect(ref)}): #{inspect(reason)}")
+  end
+
+  defp log_exchange_failure(ref, reason) do
+    Logger.warning("[H2ToH1Translator] exchange failed (ref #{inspect(ref)}): #{inspect(reason)}")
   end
 
   # The exchange function runs inside the H1ConnectionPool transaction with

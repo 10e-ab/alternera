@@ -444,33 +444,30 @@ defmodule ReactiveProxy.Testing.Variable do
   end
 
   @doc """
-  Get the decrypted value for a variable.
+  Fetch the decrypted value for a variable.
 
   This function should only be used when substituting variables in test execution,
   never for API responses.
+
+  Returns `{:error, :decrypt_failed}` when a secret's stored ciphertext no longer
+  decrypts (the `CLOAK_KEY` changed since it was saved) and `{:error, :no_value}`
+  when the variable holds nothing to substitute. The caller reports the failure:
+  undecryptable keys are stale data that never fix themselves, so they are logged
+  once per variable load rather than once per read.
   """
-  def get_decrypted_value(variable) do
+  def fetch_decrypted_value(variable) do
     cond do
       variable.is_secret && variable.encrypted_value ->
         case ReactiveProxy.Vault.safe_decrypt(variable.encrypted_value) do
-          {:ok, plaintext} ->
-            plaintext
-
-          {:error, reason} ->
-            Logger.error(
-              "[Variable] Cannot decrypt secret variable #{inspect(variable.key)} " <>
-                "(#{inspect(reason)}) — the CLOAK_KEY encryption key likely changed " <>
-                "since the value was saved; re-enter the value"
-            )
-
-            nil
+          {:ok, plaintext} -> {:ok, plaintext}
+          {:error, _reason} -> {:error, :decrypt_failed}
         end
 
-      !variable.is_secret ->
-        variable.value
+      !variable.is_secret && not is_nil(variable.value) ->
+        {:ok, variable.value}
 
       true ->
-        nil
+        {:error, :no_value}
     end
   end
 end

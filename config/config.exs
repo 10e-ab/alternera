@@ -375,6 +375,9 @@ config :reactive_proxy,
     socket_check_interval_ms: 30_000,
     socket_warning_threshold: 500,
     socket_critical_threshold: 1_000,
+    # Consecutive samples that must ALL exceed the critical threshold before it
+    # is reported as a leak — a busy proxy spikes and drains, a leak does not.
+    socket_sustained_samples: 20,
     # Connection tracker idle reaping
     connection_idle_timeout_s: 300,
     # Passthrough stats collection

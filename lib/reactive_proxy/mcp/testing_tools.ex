@@ -18,6 +18,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
   require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Mcp.ErrorLog
+
   actions do
     action :list_tests, :map do
       description """
@@ -63,7 +65,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               {:ok, %{tests: results, count: length(results)}}
 
             {:error, error} ->
-              Logger.error("Failed to list tests: #{inspect(error)}")
+              ErrorLog.log("list tests", error)
               {:error, "Failed to list tests: #{inspect(error)}"}
           end
         rescue
@@ -106,7 +108,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               {:ok, format_test(test)}
 
             {:error, error} ->
-              Logger.error("Failed to get test: #{inspect(error)}")
+              ErrorLog.log("get test", error)
               {:error, "Failed to get test: #{inspect(error)}"}
           end
         rescue
@@ -221,7 +223,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               {:ok, format_test(test)}
 
             {:error, error} ->
-              Logger.error("Failed to create test: #{inspect(error)}")
+              ErrorLog.log("create test", error)
               {:error, "Failed to create test: #{inspect(error)}"}
           end
         rescue
@@ -321,12 +323,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                   {:ok, format_test(updated_test)}
 
                 {:error, error} ->
-                  Logger.error("Failed to update test: #{inspect(error)}")
+                  ErrorLog.log("update test", error)
                   {:error, "Failed to update test: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get test for update: #{inspect(error)}")
+              ErrorLog.log("get test for update", error)
               {:error, "Failed to get test: #{inspect(error)}"}
           end
         rescue
@@ -373,12 +375,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                   {:ok, %{deleted: true, test_id: input.arguments[:test_id]}}
 
                 {:error, error} ->
-                  Logger.error("Failed to delete test: #{inspect(error)}")
+                  ErrorLog.log("delete test", error)
                   {:error, "Failed to delete test: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get test for deletion: #{inspect(error)}")
+              ErrorLog.log("get test for deletion", error)
               {:error, "Failed to get test: #{inspect(error)}"}
           end
         rescue
@@ -434,7 +436,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               {:ok, %{executions: results, count: length(results)}}
 
             {:error, error} ->
-              Logger.error("Failed to list test executions: #{inspect(error)}")
+              ErrorLog.log("list test executions", error)
               {:error, "Failed to list test executions: #{inspect(error)}"}
           end
         rescue
@@ -524,12 +526,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                   {:ok, format_test_with_exchange_info(test, exchange)}
 
                 {:error, error} ->
-                  Logger.error("Failed to create test from exchange: #{inspect(error)}")
+                  ErrorLog.log("create test from exchange", error)
                   {:error, "Failed to create test: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get exchange: #{inspect(error)}")
+              ErrorLog.log("get exchange", error)
               {:error, "Failed to get exchange: #{inspect(error)}"}
           end
         rescue
@@ -588,7 +590,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               {:ok, %{scenarios: results, count: length(results)}}
 
             {:error, error} ->
-              Logger.error("Failed to list scenarios: #{inspect(error)}")
+              ErrorLog.log("list scenarios", error)
               {:error, "Failed to list scenarios: #{inspect(error)}"}
           end
         rescue
@@ -631,7 +633,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               {:ok, format_scenario(scenario)}
 
             {:error, error} ->
-              Logger.error("Failed to get scenario: #{inspect(error)}")
+              ErrorLog.log("get scenario", error)
               {:error, "Failed to get scenario: #{inspect(error)}"}
           end
         rescue
@@ -728,7 +730,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               {:ok, format_scenario(scenario)}
 
             {:error, error} ->
-              Logger.error("Failed to create scenario: #{inspect(error)}")
+              ErrorLog.log("create scenario", error)
               {:error, "Failed to create scenario: #{inspect(error)}"}
           end
         rescue
@@ -815,12 +817,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                   {:ok, format_scenario(updated_scenario)}
 
                 {:error, error} ->
-                  Logger.error("Failed to update scenario: #{inspect(error)}")
+                  ErrorLog.log("update scenario", error)
                   {:error, "Failed to update scenario: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get scenario for update: #{inspect(error)}")
+              ErrorLog.log("get scenario for update", error)
               {:error, "Failed to get scenario: #{inspect(error)}"}
           end
         rescue
@@ -867,12 +869,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                   {:ok, %{deleted: true, scenario_id: input.arguments[:scenario_id]}}
 
                 {:error, error} ->
-                  Logger.error("Failed to delete scenario: #{inspect(error)}")
+                  ErrorLog.log("delete scenario", error)
                   {:error, "Failed to delete scenario: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get scenario for deletion: #{inspect(error)}")
+              ErrorLog.log("get scenario for deletion", error)
               {:error, "Failed to get scenario: #{inspect(error)}"}
           end
         rescue
@@ -924,12 +926,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                   {:ok, format_scenario_execution(execution)}
 
                 {:error, error} ->
-                  Logger.error("Failed to execute scenario: #{inspect(error)}")
+                  ErrorLog.log("execute scenario", error)
                   {:error, "Failed to execute scenario: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get scenario: #{inspect(error)}")
+              ErrorLog.log("get scenario", error)
               {:error, "Failed to get scenario: #{inspect(error)}"}
           end
         rescue
@@ -987,7 +989,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               {:ok, %{executions: results, count: length(results)}}
 
             {:error, error} ->
-              Logger.error("Failed to list scenario executions: #{inspect(error)}")
+              ErrorLog.log("list scenario executions", error)
               {:error, "Failed to list scenario executions: #{inspect(error)}"}
           end
         rescue
@@ -1176,7 +1178,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                }}
 
             {:error, error} ->
-              Logger.error("Failed to get compilation status: #{inspect(error)}")
+              ErrorLog.log("get compilation status", error)
               {:error, "Failed to get compilation status: #{inspect(error)}"}
           end
         rescue
@@ -1225,7 +1227,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                }}
 
             {:error, error} ->
-              Logger.error("Failed to set compiled_enabled: #{inspect(error)}")
+              ErrorLog.log("set compiled_enabled", error)
               {:error, "Failed to update setting: #{inspect(error)}"}
           end
         rescue
@@ -1301,7 +1303,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               {:error, "No compilation status found. Compile tests first."}
 
             {:error, error} ->
-              Logger.error("Failed to set active version: #{inspect(error)}")
+              ErrorLog.log("set active version", error)
               {:error, "Failed to set active version: #{inspect(error)}"}
           end
         rescue
@@ -1347,7 +1349,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                }}
 
             {test_type, {:error, error}} ->
-              Logger.error("Failed to list #{test_type} versions: #{inspect(error)}")
+              ErrorLog.log("list #{test_type} versions", error)
               {:error, "Failed to list #{test_type} versions: #{inspect(error)}"}
           end
         rescue

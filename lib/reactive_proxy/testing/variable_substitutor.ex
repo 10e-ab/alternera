@@ -261,11 +261,9 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
       end
 
     # Build variable map with environment overriding global
-    {variables, secret_keys} =
+    {variables, secret_keys, undecryptable} =
       (global_vars ++ env_vars)
-      |> Enum.reduce({%{}, []}, fn var, {vars_acc, secrets_acc} ->
-        value = Variable.get_decrypted_value(var)
-
+      |> Enum.reduce({%{}, [], []}, fn var, {vars_acc, secrets_acc, bad_acc} ->
         new_secrets =
           if var.is_secret && var.key not in secrets_acc do
             [var.key | secrets_acc]
@@ -279,17 +277,43 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
         # treat it as resolved. Deleting the key (including a global value
         # this variable overrides) makes consumers report it as missing and
         # fail loudly instead.
-        vars_acc =
-          if is_nil(value) do
-            Map.delete(vars_acc, var.key)
-          else
-            Map.put(vars_acc, var.key, value)
-          end
+        case Variable.fetch_decrypted_value(var) do
+          {:ok, value} ->
+            {Map.put(vars_acc, var.key, value), new_secrets, bad_acc}
 
-        {vars_acc, new_secrets}
+          {:error, :decrypt_failed} ->
+            {Map.delete(vars_acc, var.key), new_secrets, [var.key | bad_acc]}
+
+          {:error, :no_value} ->
+            {Map.delete(vars_acc, var.key), new_secrets, bad_acc}
+        end
       end)
 
+    # An environment variable overrides a global one of the same key, so a
+    # global that failed to decrypt may have been repopulated by a working
+    # env copy — reporting it as missing would send an operator chasing a
+    # failure that isn't there. Keep only keys absent from the final map, and
+    # dedupe: a key that failed in BOTH scopes was accumulated twice.
+    log_undecryptable_secrets(
+      tenant_id,
+      undecryptable |> Enum.reject(&Map.has_key?(variables, &1)) |> Enum.uniq()
+    )
+
     {variables, secret_keys}
+  end
+
+  # One line per variable load, not one per undecryptable key. These keys are
+  # stale data that never fixes itself, so a per-key log repeats the same
+  # message on every cache build and drowns the error log.
+  defp log_undecryptable_secrets(_tenant_id, []), do: :ok
+
+  defp log_undecryptable_secrets(tenant_id, keys) do
+    Logger.error(
+      "[VariableSubstitutor] #{length(keys)} secret variable(s) cannot be decrypted for " <>
+        "tenant #{tenant_id} and will resolve as missing: #{Enum.join(Enum.sort(keys), ", ")} " <>
+        "— the CLOAK_KEY encryption key likely changed since the values were saved; " <>
+        "re-enter them"
+    )
   end
 
   defp load_global_variables(tenant_id) do

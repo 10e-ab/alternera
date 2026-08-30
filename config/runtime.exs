@@ -537,6 +537,9 @@ monitoring_overrides =
     if(val = env_int.("REACTIVE_PROXY_SOCKET_CRITICAL_THRESHOLD"),
       do: {:socket_critical_threshold, val}
     ),
+    if(val = env_int.("REACTIVE_PROXY_SOCKET_SUSTAINED_SAMPLES"),
+      do: {:socket_sustained_samples, val}
+    ),
     if(val = env_int.("REACTIVE_PROXY_CONNECTION_IDLE_TIMEOUT_S"),
       do: {:connection_idle_timeout_s, val}
     ),

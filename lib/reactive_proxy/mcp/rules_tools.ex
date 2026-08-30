@@ -12,6 +12,8 @@ defmodule ReactiveProxy.Mcp.RulesTools do
   require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Mcp.ErrorLog
+
   actions do
     action :list_rules, :map do
       description """
@@ -52,7 +54,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
               {:ok, %{rules: results, count: length(results)}}
 
             {:error, error} ->
-              Logger.error("Failed to list rules: #{inspect(error)}")
+              ErrorLog.log("list rules", error)
               {:error, "Failed to list rules: #{inspect(error)}"}
           end
         rescue
@@ -95,7 +97,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
               {:ok, format_rule_full(rule)}
 
             {:error, error} ->
-              Logger.error("Failed to get rule: #{inspect(error)}")
+              ErrorLog.log("get rule", error)
               {:error, "Failed to get rule: #{inspect(error)}"}
           end
         rescue
@@ -217,7 +219,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
               {:ok, format_rule_full(rule)}
 
             {:error, error} ->
-              Logger.error("Failed to create rule: #{inspect(error)}")
+              ErrorLog.log("create rule", error)
               {:error, "Failed to create rule: #{inspect(error)}"}
           end
         rescue
@@ -310,12 +312,12 @@ defmodule ReactiveProxy.Mcp.RulesTools do
                   {:ok, format_rule_full(updated_rule)}
 
                 {:error, error} ->
-                  Logger.error("Failed to update rule: #{inspect(error)}")
+                  ErrorLog.log("update rule", error)
                   {:error, "Failed to update rule: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get rule for update: #{inspect(error)}")
+              ErrorLog.log("get rule for update", error)
               {:error, "Failed to get rule: #{inspect(error)}"}
           end
         rescue
@@ -362,12 +364,12 @@ defmodule ReactiveProxy.Mcp.RulesTools do
                   {:ok, %{deleted: true, rule_id: input.arguments[:rule_id]}}
 
                 {:error, error} ->
-                  Logger.error("Failed to delete rule: #{inspect(error)}")
+                  ErrorLog.log("delete rule", error)
                   {:error, "Failed to delete rule: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get rule for deletion: #{inspect(error)}")
+              ErrorLog.log("get rule for deletion", error)
               {:error, "Failed to get rule: #{inspect(error)}"}
           end
         rescue
@@ -412,7 +414,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
                }}
 
             {:error, error} ->
-              Logger.error("Failed to compile rules: #{inspect(error)}")
+              ErrorLog.log("compile rules", error)
               {:error, "Failed to compile rules: #{inspect(error)}"}
           end
         rescue
@@ -456,7 +458,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
               {:ok, %{status: "idle", message: "No compilation status found"}}
 
             {:error, error} ->
-              Logger.error("Failed to get compilation status: #{inspect(error)}")
+              ErrorLog.log("get compilation status", error)
               {:error, "Failed to get compilation status: #{inspect(error)}"}
           end
         rescue
@@ -512,7 +514,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
                   {:ok, format_compilation_status(updated)}
 
                 {:error, error} ->
-                  Logger.error("Failed to set active version: #{inspect(error)}")
+                  ErrorLog.log("set active version", error)
                   {:error, "Failed to set active version: #{inspect(error)}"}
               end
 
@@ -520,7 +522,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
               {:error, "No compilation status found for tenant"}
 
             {:error, error} ->
-              Logger.error("Failed to get compilation status: #{inspect(error)}")
+              ErrorLog.log("get compilation status", error)
               {:error, "Failed to get compilation status: #{inspect(error)}"}
           end
         rescue
@@ -573,7 +575,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
                    })}
 
                 {:error, error} ->
-                  Logger.error("Failed to deactivate rules: #{inspect(error)}")
+                  ErrorLog.log("deactivate rules", error)
                   {:error, "Failed to deactivate rules: #{inspect(error)}"}
               end
 
@@ -581,7 +583,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
               {:ok, %{status: "idle", message: "No compiled rules to deactivate"}}
 
             {:error, error} ->
-              Logger.error("Failed to get compilation status: #{inspect(error)}")
+              ErrorLog.log("get compilation status", error)
               {:error, "Failed to get compilation status: #{inspect(error)}"}
           end
         rescue
@@ -633,7 +635,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
               {:ok, %{executions: results, count: length(results)}}
 
             {:error, error} ->
-              Logger.error("Failed to list rule executions: #{inspect(error)}")
+              ErrorLog.log("list rule executions", error)
               {:error, "Failed to list rule executions: #{inspect(error)}"}
           end
         rescue

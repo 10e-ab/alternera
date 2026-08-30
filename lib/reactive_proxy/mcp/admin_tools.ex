@@ -14,6 +14,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
   require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Mcp.ErrorLog
+
   @auth_profile_grant_types [
     :oauth2_client_credentials,
     :oauth2_password,
@@ -97,7 +99,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                }}
 
             {:error, error} ->
-              Logger.error("Failed to search users: #{inspect(error)}")
+              ErrorLog.log("search users", error)
               {:error, "Failed to search users: #{inspect(error)}"}
           end
         rescue
@@ -185,7 +187,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               {:ok, result}
 
             {:error, error} ->
-              Logger.error("Failed to create user: #{inspect(error)}")
+              ErrorLog.log("create user", error)
               {:error, "Failed to create user: #{inspect(error)}"}
           end
         rescue
@@ -248,7 +250,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                    }}
 
                 {:error, error} ->
-                  Logger.error("Failed to update user admin status: #{inspect(error)}")
+                  ErrorLog.log("update user admin status", error)
                   {:error, "Failed to update: #{inspect(error)}"}
               end
 
@@ -305,7 +307,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               {:ok, %{proxy_users: Enum.map(users, &format_proxy_user/1), count: length(users)}}
 
             {:error, error} ->
-              Logger.error("Failed to list proxy users: #{inspect(error)}")
+              ErrorLog.log("list proxy users", error)
               {:error, "Failed to list proxy users: #{inspect(error)}"}
           end
         rescue
@@ -378,7 +380,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               {:ok, result}
 
             {:error, error} ->
-              Logger.error("Failed to create proxy user: #{inspect(error)}")
+              ErrorLog.log("create proxy user", error)
               {:error, "Failed to create proxy user: #{inspect(error)}"}
           end
         rescue
@@ -445,12 +447,12 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                   {:ok, result}
 
                 {:error, error} ->
-                  Logger.error("Failed to update proxy user: #{inspect(error)}")
+                  ErrorLog.log("update proxy user", error)
                   {:error, "Failed to update proxy user: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get proxy user: #{inspect(error)}")
+              ErrorLog.log("get proxy user", error)
               {:error, "Failed to get proxy user: #{inspect(error)}"}
           end
         rescue
@@ -486,12 +488,12 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                   {:ok, %{deleted: true, proxy_user_id: input.arguments[:proxy_user_id]}}
 
                 {:error, error} ->
-                  Logger.error("Failed to delete proxy user: #{inspect(error)}")
+                  ErrorLog.log("delete proxy user", error)
                   {:error, "Failed to delete proxy user: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get proxy user: #{inspect(error)}")
+              ErrorLog.log("get proxy user", error)
               {:error, "Failed to get proxy user: #{inspect(error)}"}
           end
         rescue
@@ -535,12 +537,12 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                   {:ok, result}
 
                 {:error, error} ->
-                  Logger.error("Failed to regenerate proxy user: #{inspect(error)}")
+                  ErrorLog.log("regenerate proxy user", error)
                   {:error, "Failed to regenerate: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get proxy user: #{inspect(error)}")
+              ErrorLog.log("get proxy user", error)
               {:error, "Failed to get proxy user: #{inspect(error)}"}
           end
         rescue
@@ -577,7 +579,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                }}
 
             {:error, error} ->
-              Logger.error("Failed to list members: #{inspect(error)}")
+              ErrorLog.log("list members", error)
               {:error, "Failed to list members: #{inspect(error)}"}
           end
         rescue
@@ -622,7 +624,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               {:ok, format_membership(membership)}
 
             {:error, error} ->
-              Logger.error("Failed to add member: #{inspect(error)}")
+              ErrorLog.log("add member", error)
               {:error, "Failed to add member: #{inspect(error)}"}
           end
         rescue
@@ -671,7 +673,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                     {:ok, format_membership(updated)}
 
                   {:error, error} ->
-                    Logger.error("Failed to update member: #{inspect(error)}")
+                    ErrorLog.log("update member", error)
                     {:error, "Failed to update member"}
                 end
               end
@@ -713,7 +715,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                     {:ok, %{deleted: true, membership_id: input.arguments[:membership_id]}}
 
                   {:error, error} ->
-                    Logger.error("Failed to remove member: #{inspect(error)}")
+                    ErrorLog.log("remove member", error)
                     {:error, "Failed to remove member"}
                 end
               end
@@ -761,7 +763,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               {:ok, %{variables: Enum.map(vars, &format_variable/1), count: length(vars)}}
 
             {:error, error} ->
-              Logger.error("Failed to list variables: #{inspect(error)}")
+              ErrorLog.log("list variables", error)
               {:error, "Failed to list variables: #{inspect(error)}"}
           end
         rescue
@@ -792,7 +794,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               {:ok, format_variable(var)}
 
             {:error, error} ->
-              Logger.error("Failed to get variable: #{inspect(error)}")
+              ErrorLog.log("get variable", error)
               {:error, "Failed to get variable: #{inspect(error)}"}
           end
         rescue
@@ -846,7 +848,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               {:ok, format_variable(var)}
 
             {:error, error} ->
-              Logger.error("Failed to create variable: #{inspect(error)}")
+              ErrorLog.log("create variable", error)
               {:error, "Failed to create variable: #{inspect(error)}"}
           end
         rescue
@@ -891,12 +893,12 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                   {:ok, format_variable(updated)}
 
                 {:error, error} ->
-                  Logger.error("Failed to update variable: #{inspect(error)}")
+                  ErrorLog.log("update variable", error)
                   {:error, "Failed to update variable: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get variable: #{inspect(error)}")
+              ErrorLog.log("get variable", error)
               {:error, "Failed to get variable: #{inspect(error)}"}
           end
         rescue
@@ -929,12 +931,12 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                   {:ok, %{deleted: true, variable_id: input.arguments[:variable_id]}}
 
                 {:error, error} ->
-                  Logger.error("Failed to delete variable: #{inspect(error)}")
+                  ErrorLog.log("delete variable", error)
                   {:error, "Failed to delete variable: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get variable: #{inspect(error)}")
+              ErrorLog.log("get variable", error)
               {:error, "Failed to get variable: #{inspect(error)}"}
           end
         rescue
@@ -982,7 +984,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                }}
 
             {:error, error} ->
-              Logger.error("Failed to list auth profiles: #{inspect(error)}")
+              ErrorLog.log("list auth profiles", error)
               {:error, "Failed to list auth profiles: #{inspect(error)}"}
           end
         rescue
@@ -1027,7 +1029,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                )}
 
             {:error, error} ->
-              Logger.error("Failed to get auth profile: #{inspect(error)}")
+              ErrorLog.log("get auth profile", error)
               {:error, "Failed to get auth profile: #{inspect(error)}"}
           end
         rescue
@@ -1088,7 +1090,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               {:ok, format_auth_profile(load_auth_profile_masks!(profile, opts))}
 
             {:error, error} ->
-              Logger.error("Failed to create auth profile: #{inspect(error)}")
+              ErrorLog.log("create auth profile", error)
               {:error, "Failed to create auth profile: #{inspect(error)}"}
           end
         rescue
@@ -1150,12 +1152,12 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                   {:ok, format_auth_profile(load_auth_profile_masks!(updated, opts))}
 
                 {:error, error} ->
-                  Logger.error("Failed to update auth profile: #{inspect(error)}")
+                  ErrorLog.log("update auth profile", error)
                   {:error, "Failed to update auth profile: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get auth profile: #{inspect(error)}")
+              ErrorLog.log("get auth profile", error)
               {:error, "Failed to get auth profile: #{inspect(error)}"}
           end
         rescue
@@ -1188,12 +1190,12 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                   {:ok, %{deleted: true, auth_profile_id: input.arguments[:auth_profile_id]}}
 
                 {:error, error} ->
-                  Logger.error("Failed to delete auth profile: #{inspect(error)}")
+                  ErrorLog.log("delete auth profile", error)
                   {:error, "Failed to delete auth profile: #{inspect(error)}"}
               end
 
             {:error, error} ->
-              Logger.error("Failed to get auth profile: #{inspect(error)}")
+              ErrorLog.log("get auth profile", error)
               {:error, "Failed to get auth profile: #{inspect(error)}"}
           end
         rescue
@@ -1245,7 +1247,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                   {:ok, format_auth_profile(load_auth_profile_masks!(updated, opts))}
 
                 {:error, error} ->
-                  Logger.error("Failed to set auth profile token: #{inspect(error)}")
+                  ErrorLog.log("set auth profile token", error)
                   {:error, "Failed to set auth profile token: #{inspect(error)}"}
               end
 
@@ -1253,7 +1255,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               {:error, "set_auth_profile_token is only valid for grant_type: static_token"}
 
             {:error, error} ->
-              Logger.error("Failed to get auth profile: #{inspect(error)}")
+              ErrorLog.log("get auth profile", error)
               {:error, "Failed to get auth profile: #{inspect(error)}"}
           end
         rescue
@@ -1298,7 +1300,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               end
 
             {:error, error} ->
-              Logger.error("Failed to get auth profile: #{inspect(error)}")
+              ErrorLog.log("get auth profile", error)
               {:error, "Failed to get auth profile: #{inspect(error)}"}
           end
         rescue
