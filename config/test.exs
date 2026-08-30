@@ -39,12 +39,12 @@ config :reactive_proxy, observatory_seed_local_target: false
 # tests that start the buffer themselves.
 config :reactive_proxy, exchange_buffer_enabled: false
 
-# Direct recording writers attempt exactly once here. A write from a process
-# that does not own a sandbox connection raises DBConnection.OwnershipError,
-# which the classifier cannot tell apart from a real transient fault — so with
-# a ladder every such write sleeps ~1.6s inside a Task, adding latency and load
-# to a suite whose LiveView assertions are waiting on unrelated work.
-config :reactive_proxy, :recording_retry, direct_backoffs_ms: []
+# A real ladder for direct recording writers, zeroed: the retries actually run,
+# so the suite exercises the production shape, but no test pays wall-clock for
+# them. The failure that used to make this expensive — DBConnection.Ownership-
+# Error from a process that owns no sandbox connection — is now skipped by
+# RecordingRetry.insert_with_retry/3 itself rather than papered over here.
+config :reactive_proxy, :recording_retry, direct_backoffs_ms: [0, 0, 0]
 
 # ClientIdentityStore's periodic reload (028) would query the DB from the
 # store's own process — outside every test's sandbox connection. Tests rely

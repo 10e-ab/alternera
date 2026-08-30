@@ -79,7 +79,7 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
           assert {:error, %Jason.EncodeError{}} = TestExecutionRecorder.create(attrs)
         end)
 
-      assert log =~ "test execution insert was permanently rejected by the database"
+      assert log =~ "test execution insert was permanently rejected"
       assert log =~ "not recorded"
     end
 
@@ -143,16 +143,18 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
 
       log =
         capture_log(fn ->
-          RoutingRuleEngine.save_rule_executions([poison], ctx.exchange_id, ctx.tenant.id)
+          {:ok, pid} =
+            RoutingRuleEngine.save_rule_executions([poison], ctx.exchange_id, ctx.tenant.id)
 
-          # save_rule_executions/3 returns :ok without a handle on its Task, so
-          # there is nothing to await. A poison row takes exactly one attempt
-          # (no backoff ladder), so the log is emitted almost immediately.
-          Process.sleep(500)
+          # save_rule_executions/3 hands back its Task, and the lost-row log is
+          # that Task's last act before it exits — so await the exit instead of
+          # sleeping a guess at how long it needs.
+          ref = Process.monitor(pid)
+          assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 5_000
         end)
 
       assert log =~ "rule executions for exchange"
-      assert log =~ "was permanently rejected by the database"
+      assert log =~ "was permanently rejected"
       assert log =~ "not recorded"
       assert rule_execution_count(ctx.exchange_id) == 0
     end
@@ -171,9 +173,9 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
     FlakyTrafficRepo.fail_next(failures)
     Application.put_env(:reactive_proxy, :traffic_repo, FlakyTrafficRepo)
 
-    # The suite runs direct writers with an empty ladder (config/test.exs), so
-    # this test has to hand back a real one — zero-sleep, since what is under
-    # test is that the retries happen at all, not how long they wait.
+    # Pin the ladder this test needs rather than inheriting whatever
+    # config/test.exs carries — zero-sleep, since what is under test is that
+    # the retries happen at all, not how long they wait.
     Application.put_env(
       :reactive_proxy,
       :recording_retry,
@@ -183,6 +185,9 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
     on_exit(fn ->
       Application.put_env(:reactive_proxy, :traffic_repo, previous)
       Application.put_env(:reactive_proxy, :recording_retry, previous_retry)
+      # :persistent_term outlives the test — leaving the budget set would hand
+      # the next user of this repo two unexplained pool failures.
+      FlakyTrafficRepo.reset()
     end)
   end
 

@@ -199,11 +199,9 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   The ladder `insert_with_retry/3` sleeps through, in ms, one entry per retry.
   `config :reactive_proxy, :recording_retry, direct_backoffs_ms: […]`.
 
-  Set it to `[]` to make direct writers attempt exactly once. The test suite
-  does: writes from a process that does not own a sandbox connection raise
-  `DBConnection.OwnershipError`, which the classifier cannot distinguish from a
-  real transient fault, so every one of them would otherwise sleep the full
-  ladder inside a Task while the suite waits on unrelated assertions.
+  Set it to `[]` to make direct writers attempt exactly once. Prefer zeroed
+  entries over an empty ladder in the test suite: the retries then still run,
+  so the production shape is exercised, at no wall-clock cost.
   """
   @spec direct_backoffs_ms() :: [non_neg_integer()]
   def direct_backoffs_ms do
@@ -230,9 +228,17 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   recorded, so every caller must log them — a lost recording row is never
   silent (docs/WS_RECORDER_DROP_RETHINK.md).
 
+  One `:retriable` exception skips the ladder outright:
+  `DBConnection.OwnershipError`, a write from a process that owns no sandbox
+  connection. It is not a database fault and no delay fixes it — the same
+  process is refused identically on every attempt — so sleeping only costs the
+  suite time. It stays `:retriable` for the CLASSIFIER, because a buffered row
+  can still land after a later `Sandbox.allow/3`; what changes here is the
+  retry BUDGET, which is the only thing that sleeps.
+
   Options: `:backoffs` — ms to sleep before each retry, one entry per retry
   (default `direct_backoffs_ms/0`); `:repo` — as in `insert_classified/3`;
-  `:insert` — test seam with the same contract as `insert_classified/2`.
+  `:insert` — test seam with the same contract as `insert_classified/3`.
   """
   @spec insert_with_retry(String.t(), [map()], keyword()) ::
           {:ok, non_neg_integer()} | {:error, classification(), Exception.t()}
@@ -256,11 +262,11 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
 
       {:error, :retriable, error} ->
         case backoffs do
-          [delay | rest] ->
+          [delay | rest] when not is_struct(error, DBConnection.OwnershipError) ->
             Process.sleep(delay)
             do_insert_with_retry(pg_table, db_records, rest, insert)
 
-          [] ->
+          _ ->
             {:error, :retriable, error}
         end
     end
@@ -285,10 +291,14 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
     )
   end
 
+  # Deliberately does NOT say "by the database": the dominant poison classes
+  # (`Jason.EncodeError`, `DBConnection.EncodeError` — see `classify/1`) are
+  # raised client-side and the server never sees the row, so an operator sent
+  # looking for a rejected statement in the Postgres log would find nothing.
   def log_lost_row(log_prefix, what, :poison, error) do
     Logger.error(
-      "#{log_prefix} #{what} was permanently rejected by the database — " <>
-        "not recorded: #{inspect(error)}"
+      "#{log_prefix} #{what} was permanently rejected — by the database, or by the " <>
+        "client-side encoder before the row was sent — not recorded: #{inspect(error)}"
     )
   end
 

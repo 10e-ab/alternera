@@ -21,21 +21,40 @@ defmodule ReactiveProxy.FlakyTrafficRepo do
   @doc """
   Fail the next `n` insert_all/3 calls before delegating. Stored in
   `:persistent_term` because the caller is a Task, not the test process.
+
+  `:persistent_term` outlives the test that set it, so every caller owes a
+  `reset/0` on exit — otherwise the next user of this repo inherits a failure
+  budget it never asked for.
   """
   def fail_next(n) when is_integer(n) and n >= 0 do
     :persistent_term.put(@failures_key, n)
+  end
+
+  @doc "Clear the failure budget. Call from `on_exit/1` after `fail_next/1`."
+  def reset do
+    :persistent_term.erase(@failures_key)
+    :ok
   end
 
   @doc "How many insert_all/3 calls this repo has seen since the Agent started."
   def attempts, do: Agent.get(__MODULE__, & &1)
 
   def insert_all(table, records, opts) do
-    attempt = Agent.get_and_update(__MODULE__, &{&1 + 1, &1 + 1})
+    attempt = count_attempt()
 
-    if attempt <= :persistent_term.get(@failures_key, 0) do
+    if attempt != :not_counted and attempt <= :persistent_term.get(@failures_key, 0) do
       raise DBConnection.ConnectionError, "queue timeout (simulated)"
     else
       ReactiveProxy.Repo.insert_all(table, records, opts)
     end
+  end
+
+  # The Agent is linked to the test process, so a straggler Task that outlives
+  # the test reaches this with no counter to bump. Counting is diagnostics, not
+  # behaviour — a dead counter must not turn a delegated write into an exit.
+  defp count_attempt do
+    Agent.get_and_update(__MODULE__, &{&1 + 1, &1 + 1})
+  catch
+    :exit, _ -> :not_counted
   end
 end

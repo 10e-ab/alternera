@@ -96,7 +96,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderFailedInsertTest do
           record_failure!(tenant, record_id: record_id, headers: %{"x-broken\x85" => "v"})
         end)
 
-      assert log =~ "direct failed-exchange insert was permanently rejected by the database"
+      assert log =~ "direct failed-exchange insert was permanently rejected"
       assert log =~ "not recorded"
       assert exchange_count(record_id) == 0
     end
@@ -151,19 +151,41 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderFailedInsertTest do
     test "the row is parked for the flusher, not inserted inline", %{tenant: tenant} do
       Application.put_env(:reactive_proxy, :exchange_buffer_enabled, true)
 
+      # The flusher has to be ALIVE before the recorder will route to the
+      # buffer — a row parked in a table nobody drains is a lost row, so the
+      # recorder falls back to a direct insert when it is not. Suspending it
+      # keeps the parking assertion below deterministic: the process exists,
+      # but its :flush_tick stays queued until we resume it.
+      start_supervised!(ExchangeBuffer)
+      :sys.suspend(ExchangeBuffer)
+
       record_id = record_failure!(tenant)
       raw_id = Ecto.UUID.dump!(record_id)
 
-      # Ingest writes straight to ETS with no GenServer hop, so this is
-      # deterministic even with no flusher running yet.
+      # Ingest writes straight to ETS with no GenServer hop.
       assert [{^raw_id, _}] = :ets.lookup(:exchange_buffer, raw_id)
       assert exchange_count(record_id) == 0
 
-      start_supervised!(ExchangeBuffer)
+      :sys.resume(ExchangeBuffer)
       {:ok, _flushed} = ExchangeBuffer.flush()
 
       assert exchange_count(record_id) == 1
       assert :ets.lookup(:exchange_buffer, raw_id) == []
+    end
+
+    test "an enabled-but-absent buffer falls back to the direct insert", %{tenant: tenant} do
+      # The flag alone is not a promise that the row can become durable: the
+      # buffer table is owned outside the recorder's supervision island, and
+      # the flusher's child spec is decided once at supervisor init. With the
+      # flag on and no flusher, the row must still land — never be parked for
+      # a drain that will not come.
+      Application.put_env(:reactive_proxy, :exchange_buffer_enabled, true)
+      refute ExchangeBuffer.available?()
+
+      record_id = record_failure!(tenant)
+
+      assert exchange_count(record_id) == 1
+      assert :ets.lookup(:exchange_buffer, Ecto.UUID.dump!(record_id)) == []
     end
 
     test "the buffered exchange still reaches the live stream, with body previews", %{
@@ -174,9 +196,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderFailedInsertTest do
       StreamBuffer.subscribe([stream_type], self(), [])
       on_exit(fn -> StreamBuffer.unsubscribe(self()) end)
 
-      record_id = record_failure!(tenant)
-
+      # Before the recording, so the row actually takes the buffered route
+      # rather than the recorder's absent-buffer fallback.
       start_supervised!(ExchangeBuffer)
+
+      record_id = record_failure!(tenant)
       {:ok, _flushed} = ExchangeBuffer.flush()
 
       assert_receive {:stream_batch, ^stream_type, batch}, 3_000

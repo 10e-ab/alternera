@@ -180,8 +180,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # This function is only called when recording is allowed
 
     # Check if this is a scenario request - if so, record synchronously
-    headers = prepared_request[:headers] || %{}
-    scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
+    scenario_execution_id = scenario_execution_id(prepared_request)
 
     record_fn = fn ->
       with_exch_id(prepared_request[:record_id], fn ->
@@ -245,8 +244,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     record_id = prepared_request.record_id
     exchange = build_thin_view(prepared_request, response, response_time_us, retry_count)
 
-    headers = prepared_request[:headers] || %{}
-    scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
+    scenario_execution_id = scenario_execution_id(prepared_request)
 
     commit_fn = fn ->
       with_exch_id(record_id, fn ->
@@ -272,17 +270,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           now = DateTime.utc_now()
           db_record = attrs_to_db_record(attrs, record_id, now)
           full_exchange = build_exchange_from_attrs(attrs, record_id, now)
-          buffer_opts = build_buffer_opts(prepared_request, attrs)
 
-          if exchange_buffer_enabled?() do
-            ExchangeBuffer.record_exchange_async(
-              db_record,
-              build_exchange_for_broadcast(full_exchange, attrs),
-              buffer_opts
-            )
-          else
-            do_direct_insert(db_record, full_exchange, prepared_request, attrs)
-          end
+          route_exchange(db_record, full_exchange, prepared_request, attrs,
+            inline?: scenario_execution_id != nil
+          )
         rescue
           error ->
             Logger.error("Error committing HTTP exchange: #{inspect(error)}")
@@ -557,19 +548,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # Build exchange map for downstream use (broadcasts, rule executions, etc.)
     exchange = build_exchange_from_attrs(attrs, record_id, now)
 
-    # Build options for post-insert handling
-    buffer_opts = build_buffer_opts(prepared_request, attrs)
-
-    # Buffer when it is running, otherwise insert inline (with retries)
-    if exchange_buffer_enabled?() do
-      ExchangeBuffer.record_exchange_async(
-        db_record,
-        build_exchange_for_broadcast(exchange, attrs),
-        buffer_opts
-      )
-    else
-      do_direct_insert(db_record, exchange, prepared_request, attrs)
-    end
+    # A scenario request is recorded on the connection process (see
+    # record_exchange_async/4), so the direct insert must not sleep there.
+    route_exchange(db_record, exchange, prepared_request, attrs,
+      inline?: scenario_execution_id(prepared_request) != nil
+    )
   rescue
     error ->
       Logger.error("Failed to record HTTP exchange: #{inspect(error)}")
@@ -577,32 +560,73 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       {:error, error}
   end
 
-  # Direct insert path, used when the ExchangeBuffer is not running. Runs in
-  # the async commit task — retrying with backoff here blocks nothing. Both
-  # this and the failure path below used to have only a `{1, _}` clause, so
-  # any failed insert raised CaseClauseError into the caller's rescue and the
-  # row was lost with just a log line (L1.6,
-  # docs/WS_RECORDER_DROP_RETHINK.md).
-  # `kind` only labels the log line: a completed exchange and a failed one
-  # persist and broadcast identically. The failure callers are on the CONNECT
-  # path (cert generation for a mocked host, upstream dial), and dial failures
-  # do not trickle — an upstream going down fails every CONNECT to that host at
-  # full request rate, so those rows arrive as a burst at the moment the pool
-  # is most contended, which is what makes them worth naming separately in the
-  # logs.
-  defp do_direct_insert(db_record, exchange, prepared_request, attrs, kind \\ "exchange") do
-    case RecordingRetry.insert_with_retry("http_exchanges", [db_record]) do
+  # THE routing decision for every exchange row — completed, failed, or
+  # thin-view — so the three commit paths cannot drift apart.
+  #
+  # The buffer is preferred but only when it can actually make the row durable:
+  # `available?/0` checks the table AND a live flusher, and a parked row still
+  # reports failure if the table vanishes underneath it. Either way the row
+  # falls back to the direct insert rather than being dropped — the buffer is
+  # the stronger never-drop path, not a licence to lose the row when it is
+  # absent (docs/WS_RECORDER_DROP_RETHINK.md).
+  #
+  # Options: `:kind` labels the log line (a completed exchange and a failed one
+  # persist and broadcast identically; the failure callers are on the CONNECT
+  # path, where an upstream going down fails every CONNECT to that host at full
+  # request rate, so those rows arrive as a burst at the moment the pool is
+  # most contended — worth naming separately in the logs). `:inline?` says the
+  # caller is a connection process, which forbids sleeping; see
+  # `do_direct_insert/5`.
+  defp route_exchange(db_record, exchange, prepared_request, attrs, opts) do
+    buffered? =
+      exchange_buffer_enabled?() and ExchangeBuffer.available?() and
+        ExchangeBuffer.record_exchange_async(
+          db_record,
+          build_exchange_for_broadcast(exchange, attrs),
+          build_buffer_opts(prepared_request, attrs)
+        ) == :ok
+
+    if buffered? do
+      :ok
+    else
+      do_direct_insert(db_record, exchange, prepared_request, attrs, opts)
+    end
+  end
+
+  # Direct insert path, used when the ExchangeBuffer cannot take the row. It
+  # used to have only a `{1, _}` clause, so any failed insert raised
+  # CaseClauseError into the caller's rescue and the row was lost with just a
+  # log line (L1.6, docs/WS_RECORDER_DROP_RETHINK.md).
+  #
+  # The retry ladder is only free on the async commit Task. A scenario request
+  # is recorded SYNCHRONOUSLY (record_exchange_async/4 — verify steps must find
+  # the execution), so on that path this runs on the connection process and a
+  # spent ladder would bill the client 1.6s of sleeps against a struggling
+  # pool. `inline?: true` therefore attempts exactly once, the same rule
+  # `TestExecutionRecorder.create/2` follows for the same callers.
+  defp do_direct_insert(db_record, exchange, prepared_request, attrs, opts) do
+    retry_opts = if Keyword.get(opts, :inline?, false), do: [backoffs: []], else: []
+
+    case RecordingRetry.insert_with_retry("http_exchanges", [db_record], retry_opts) do
       {:ok, _} ->
         handle_direct_insert_success(exchange, prepared_request, attrs, exchange.tenant_id)
 
       {:error, class, error} ->
         RecordingRetry.log_lost_row(
           "[HttpExchangeRecorder]",
-          "direct #{kind} insert",
+          "direct #{Keyword.get(opts, :kind, "exchange")} insert",
           class,
           error
         )
     end
+  end
+
+  # The scenario header is what makes recording synchronous (see
+  # record_exchange_async/4), so it is also what forbids sleeping in the
+  # commit that follows.
+  defp scenario_execution_id(prepared_request) do
+    headers = prepared_request[:headers] || %{}
+    Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
   end
 
   # Post-insert side effects for a successful direct exchange insert: spy-test
@@ -766,18 +790,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
     exchange = build_exchange_from_attrs(attrs, record_id, now)
 
-    # Same two routes as a successful exchange (record_exchange/4): the buffer
-    # when it is running, an inline retrying insert otherwise. Neither ever
-    # loses the row silently.
-    if exchange_buffer_enabled?() do
-      ExchangeBuffer.record_exchange_async(
-        db_record,
-        build_exchange_for_broadcast(exchange, attrs),
-        build_buffer_opts(prepared_request, attrs)
-      )
-    else
-      do_direct_insert(db_record, exchange, prepared_request, attrs, "failed-exchange")
-    end
+    # Same routing as a successful exchange (record_exchange/4). Always reached
+    # from record_failed_exchange_async/6's Task, so the ladder is free here.
+    route_exchange(db_record, exchange, prepared_request, attrs, kind: "failed-exchange")
   rescue
     error ->
       Logger.error("Failed to record failed HTTP exchange: #{inspect(error)}")
