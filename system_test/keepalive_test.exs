@@ -517,10 +517,11 @@ defmodule ReactiveProxy.SystemTest.KeepaliveTest do
       TestServer.add("/chunked-keepalive",
         via: :get,
         to: fn conn ->
-          conn =
-            conn
-            |> Plug.Conn.put_resp_header("transfer-encoding", "chunked")
-            |> Plug.Conn.send_chunked(200)
+          # NOTE: do NOT set transfer-encoding by hand — Bandit prepends its
+          # own `transfer-encoding: chunked` in send_chunked/2, so the upstream
+          # would emit the field twice (chunked applied twice, RFC 9112 6.1)
+          # and the proxy correctly refuses the response framing with a 502.
+          conn = Plug.Conn.send_chunked(conn, 200)
 
           {:ok, conn} = Plug.Conn.chunk(conn, "chunk1")
           {:ok, conn} = Plug.Conn.chunk(conn, "chunk2")
