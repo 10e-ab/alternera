@@ -973,7 +973,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       %{reason: reason}
     )
 
-    record_cert_refusal(fingerprint, reason, client_ip)
+    record_cert_refusal(fingerprint, reason, client_ip, ssl_socket)
     :ssl.close(ssl_socket)
     {:error, {:client_cert_refused, reason}}
   end
@@ -986,7 +986,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   # loop turns into unbounded unsupervised processes (each holding a DB
   # checkout through ~1.6s of retries) plus a row storm on the victim tenant's
   # certificate-error surface.
-  defp record_cert_refusal(fingerprint, reason, client_ip) do
+  defp record_cert_refusal(fingerprint, reason, client_ip, ssl_socket) do
     # Read the verdict BEFORE recording this attempt, so the handshake that
     # crosses the threshold is still written; only the ones after it are shed.
     already_blocked? = AuthRateLimiter.blocked?(client_ip)
@@ -994,20 +994,50 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
     if already_blocked? do
       # The throttled warning in refuse_unmatched_cert/4 remains the trail.
+      # Nothing is read off the socket here either: a replay flood should buy
+      # an attacker as little work as possible, port lookup included.
       :ok
     else
-      do_record_cert_refusal(fingerprint, reason, client_ip)
+      do_record_cert_refusal(fingerprint, reason, client_ip, peer_port(ssl_socket))
     end
   end
 
-  defp do_record_cert_refusal(fingerprint, reason, client_ip) do
+  # The recorded row pairs `host` (the client's IP) with the client's own
+  # source port, so both halves come from the same end of the connection —
+  # the pairing `record_tls_leg_inbound/3` uses for the accepted leg.
+  #
+  # Every caller must stay on the synchronous path that runs before
+  # `refuse_unmatched_cert/4` closes the socket: the database write is handed
+  # to a spawned task that outlives it and could not read the port for itself.
+  defp peer_port(ssl_socket) do
+    case ProxyHelpers.get_socket_peername_port(ssl_socket) do
+      {port, :ok} -> port
+      {_, :error} -> nil
+    end
+  end
+
+  # No peer port means the client is already gone, and `certificate_errors`
+  # has no legal value for "no port" (NOT NULL, constrained to 1..65535).
+  # Rather than write a row the resource does not permit, fall back to the
+  # same trail the unknown-fingerprint branch relies on: the warning logged
+  # by refuse_unmatched_cert/4.
+  defp do_record_cert_refusal(fingerprint, reason, client_ip, nil) do
+    Logger.warning(
+      "[SecureIngress] peer port unavailable while recording a refusal for " <>
+        "#{inspect(fingerprint)} from #{client_ip} (#{reason}); the refusal is logged but not recorded"
+    )
+
+    :ok
+  end
+
+  defp do_record_cert_refusal(fingerprint, reason, client_ip, client_port) do
     tenant_id = tenant_for_refusal(fingerprint)
 
     if tenant_id do
       attrs = %{
         tenant_id: tenant_id,
         host: client_ip,
-        port: 0,
+        port: client_port,
         error_direction: :client_handshake,
         error_type: :proxy_client_cert_rejected,
         error_message:

@@ -295,6 +295,7 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
         :alert_unknown_ca -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
         :alert_bad_certificate -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
         :alert_certificate_expired -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+        :proxy_client_cert_rejected -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
         _ -> "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
       end
     ]}>
@@ -320,6 +321,7 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
   defp format_error_type(:alert_unknown_ca), do: "Client: Unknown CA"
   defp format_error_type(:alert_bad_certificate), do: "Client: Bad Certificate"
   defp format_error_type(:alert_certificate_expired), do: "Client: Expired"
+  defp format_error_type(:proxy_client_cert_rejected), do: "Client Cert Rejected"
   defp format_error_type(:unknown), do: "Unknown"
 
   defp format_error_type(type),

@@ -21,10 +21,12 @@ defmodule ReactiveProxy.Integration.SecureIngressCertAuthTest do
 
   use ReactiveProxy.DataCase, async: false
 
+  import ExUnit.CaptureLog
   import ReactiveProxy.SecureIngressTestHelpers
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Proxy.AuthRateLimiter
+  alias ReactiveProxy.Proxy.SecureIngress
   alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.SSL.X509
   alias ReactiveProxy.Test.MtlsFixtures
@@ -160,6 +162,25 @@ defmodule ReactiveProxy.Integration.SecureIngressCertAuthTest do
       refresh_cert_store!()
 
       assert_cert_refused(ctx, identity: :stranger)
+    end
+
+    # The refusal row pairs `host` (the client IP) with the client's own
+    # source port, read off the live socket just before it is closed. The
+    # database write is fire-and-forget in a spawned task, so a port that
+    # failed to resolve would silently stop recording refusals rather than
+    # fail anything — the fallback clause's warning is the only signal, and
+    # this pins it to never fire on the real handshake path.
+    test "a refused dial resolves the client's peer port for the recorded row", ctx do
+      Logger.put_module_level(SecureIngress, :warning)
+      on_exit(fn -> Logger.delete_module_level(SecureIngress) end)
+
+      assert_happy_baseline(ctx)
+      deactivate_registration!(ctx.registration, ctx.tenant)
+
+      log = capture_log(fn -> assert_cert_refused(ctx, identity: :client) end)
+
+      assert log =~ "refusing client certificate"
+      refute log =~ "peer port unavailable"
     end
 
     test "an EXPIRED cert cannot become a registration (create refuses it)", ctx do
