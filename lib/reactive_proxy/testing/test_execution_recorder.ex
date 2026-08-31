@@ -2,40 +2,72 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
   @moduledoc """
   Handles direct database inserts for test executions.
 
-  Uses TrafficRepo.insert_all for performance, bypassing Ash overhead
-  for system-only write operations in the hot path.
+  Uses a bulk insert for performance, bypassing Ash overhead for system-only
+  write operations in the hot path. Inserts go through
+  `ReactiveProxy.Proxy.RecordingRetry` so a transient database failure retries
+  instead of dropping the execution.
   """
 
   require Logger
 
-  alias ReactiveProxy.TrafficRepo
+  alias ReactiveProxy.Proxy.RecordingRetry
 
   @doc """
   Creates a test execution record using direct database insert.
 
-  Returns `{:ok, execution_id}` on success, `{:error, reason}` on failure.
+  Attempts the insert ONCE by default. Every caller of this function is on a
+  path that must not sleep:
+
+    * the mock and scenario paths run inline on a connection process, between
+      a matched test and the response the client is waiting for — the rule
+      stated above `TestExecutor.record_mock_execution/7` is that nothing
+      there may cost the client the mock, and a retry ladder would cost it
+      latency instead;
+    * the spy-assertion path is reached from `ExchangeBuffer`'s flush loop
+      (`create_test_execution_from_result/1` runs in that GenServer, not in
+      its insert Task), where sleeping stalls the draining of every other
+      buffered exchange — during exactly the database trouble that provoked
+      the retry.
+
+  Durable-with-retry recording of an execution is `TestExecutionBuffer`'s job:
+  it parks the row in crash-surviving ETS and retries across flushes without
+  blocking anyone. Pass `:backoffs` only from a path proven to be neither
+  client-facing nor inside a flusher.
+
+  Returns `{:ok, execution_id}` on success, `{:error, reason}` on failure — and
+  a failure here means the execution will never be recorded, so it is always
+  logged (docs/WS_RECORDER_DROP_RETHINK.md).
   """
-  def create(attrs) when is_map(attrs) do
+  def create(attrs, opts \\ []) when is_map(attrs) do
     record_id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
 
     db_record = attrs_to_db_record(attrs, record_id, now)
+    backoffs = Keyword.get(opts, :backoffs, [])
 
-    case TrafficRepo.insert_all("test_executions", [db_record]) do
-      {1, _} ->
+    case RecordingRetry.insert_with_retry("test_executions", [db_record], backoffs: backoffs) do
+      # Any {:ok, _} means the row is in the table — insert_with_retry/3 counts
+      # a conflict-skipped row as durable, because the only unique index is the
+      # id itself. Callers fold this id into the mock response the client is
+      # waiting for, so it must name a row that exists; it does.
+      {:ok, _count} ->
         {:ok, record_id}
 
-      {0, _} ->
-        Logger.error("Failed to insert test execution: no rows inserted")
-        {:error, :insert_failed}
+      {:error, class, error} ->
+        RecordingRetry.log_lost_row(
+          "[TestExecutionRecorder]",
+          "test execution insert",
+          class,
+          error
+        )
 
-      error ->
-        Logger.error("Failed to insert test execution: #{inspect(error)}")
         {:error, error}
     end
   rescue
+    # attrs_to_db_record raises on an invalid UUID — a data bug, not retriable.
+    # insert_with_retry/3 itself never raises.
     error ->
-      Logger.error("Failed to insert test execution: #{inspect(error)}")
+      Logger.error("Failed to build test execution record: #{inspect(error)}")
       {:error, error}
   end
 
@@ -91,7 +123,7 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
     |> Map.put_new(:environment_id, nil)
   end
 
-  # Convert attrs map to a database-ready record for TrafficRepo.insert_all
+  # Convert attrs map to a database-ready record for the bulk insert
   defp attrs_to_db_record(attrs, record_id, now) do
     attrs
     |> Map.put(:id, dump_uuid(record_id))

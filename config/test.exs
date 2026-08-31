@@ -31,6 +31,21 @@ config :reactive_proxy,
 # sandbox and leak a row into the test DB — seeder tests call seed/1 directly.
 config :reactive_proxy, observatory_seed_local_target: false
 
+# Same rationale for the exchange buffer (on everywhere else): its flusher is a
+# long-lived GenServer, so buffered rows would be inserted from a process that
+# is not the test's sandbox owner, and only after a flush tick — tests that
+# record an exchange and read it back would see nothing. Off, HttpExchangeRecorder
+# inserts inline on the caller's connection; the buffered path is covered by
+# tests that start the buffer themselves.
+config :reactive_proxy, exchange_buffer_enabled: false
+
+# A real ladder for direct recording writers, zeroed: the retries actually run,
+# so the suite exercises the production shape, but no test pays wall-clock for
+# them. The failure that used to make this expensive — DBConnection.Ownership-
+# Error from a process that owns no sandbox connection — is now skipped by
+# RecordingRetry.insert_with_retry/3 itself rather than papered over here.
+config :reactive_proxy, :recording_retry, direct_backoffs_ms: [0, 0, 0]
+
 # ClientIdentityStore's periodic reload (028) would query the DB from the
 # store's own process — outside every test's sandbox connection. Tests rely
 # on the write-hook refresh, which runs in the writing (= test) process.

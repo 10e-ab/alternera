@@ -10,59 +10,66 @@ defmodule ReactiveProxy.Proxy.CertificateErrorRecorder do
 
   alias ReactiveProxy.Proxy.RecordingRetry
 
-  # Certificate errors are rare and the connection is already failing, so a
-  # short synchronous backoff is an acceptable price for not losing the
-  # record to transient DB pressure (L1.6, docs/WS_RECORDER_DROP_RETHINK.md).
-  @insert_backoffs_ms [50, 150, 400, 1000]
-
   @doc """
   Creates a certificate error record using direct database insert.
 
-  Retries transient failures with backoff; giving up (or a permanent data
-  rejection) is logged loudly. Returns `{:ok, error_id}` on success,
-  `{:error, reason}` on failure.
+  Retries transient failures on `RecordingRetry`'s shared ladder; giving up (or
+  a permanent data rejection) is logged loudly. Returns `{:ok, error_id}` on
+  success, `{:error, reason}` on failure.
+
+  Certificate errors are rare and the connection is already failing, so the
+  synchronous backoff is an acceptable price for not losing the record to
+  transient DB pressure (L1.6, docs/WS_RECORDER_DROP_RETHINK.md). Callers that
+  cannot afford it — anything on a live connection or codec process — use
+  `create_async/1` instead, or pass `backoffs: []` to attempt exactly once.
   """
-  def create(attrs) when is_map(attrs) do
+  def create(attrs, opts \\ []) when is_map(attrs) do
     record_id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
 
     db_record = attrs_to_db_record(attrs, record_id, now)
+    retry_opts = Keyword.take(opts, [:backoffs])
 
-    insert_with_retry(db_record, record_id, @insert_backoffs_ms)
+    case RecordingRetry.insert_with_retry("certificate_errors", [db_record], retry_opts) do
+      {:ok, _count} ->
+        {:ok, record_id}
+
+      {:error, class, error} ->
+        RecordingRetry.log_lost_row(
+          "[CertificateErrorRecorder]",
+          "certificate error insert",
+          class,
+          error
+        )
+
+        {:error, error}
+    end
   rescue
     # attrs_to_db_record raises on invalid UUIDs — a data bug, not retriable.
+    # insert_with_retry/3 itself never raises.
     error ->
       Logger.error("Failed to insert certificate error: #{inspect(error)}")
       {:error, error}
   end
 
-  defp insert_with_retry(db_record, record_id, backoffs) do
-    case RecordingRetry.insert_classified("certificate_errors", [db_record]) do
-      {:ok, _} ->
-        {:ok, record_id}
+  @doc """
+  `create/2` off the caller's process, for a caller that must not sleep.
 
-      {:error, :retriable, error} ->
-        case backoffs do
-          [delay | rest] ->
-            Process.sleep(delay)
-            insert_with_retry(db_record, record_id, rest)
+  The ladder is worth ~1.6s of `Process.sleep` in the worst case. On a live
+  connection process that delays the error response the client is waiting for;
+  on a codec that multiplexes streams (`H2HolderCodec`) it stalls frame
+  processing for every other stream on the connection, none of which had
+  anything to do with the failed handshake. The retries themselves are still
+  worth having — the row is the operator's only record of the failure — so
+  they move to an unlinked `Task` rather than being given up.
 
-          [] ->
-            Logger.error(
-              "Failed to insert certificate error after retries — record lost: #{inspect(error)}"
-            )
-
-            {:error, error}
-        end
-
-      {:error, :poison, error} ->
-        Logger.error(
-          "Certificate error insert permanently rejected by the database — record lost: " <>
-            inspect(error)
-        )
-
-        {:error, error}
-    end
+  Fire-and-forget by design: failures are already logged loudly by `create/2`.
+  Returns `Task.start/1`'s `{:ok, pid}`, which tests monitor instead of
+  sleeping a guess at how long the write needs.
+  """
+  @spec create_async(map(), keyword()) :: {:ok, pid()} | {:error, term()}
+  def create_async(attrs, opts \\ []) when is_map(attrs) do
+    Task.start(fn -> create(attrs, opts) end)
   end
 
   @doc """

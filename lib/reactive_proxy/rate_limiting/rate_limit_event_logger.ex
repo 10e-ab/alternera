@@ -8,11 +8,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitEventLogger do
   recording gaps, so losing one silently would hide a gap's cause.
   """
 
-  require Logger
-
+  alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.RateLimiting.RateLimitEvent
-
-  @writer_backoffs_ms [50, 150, 400, 1000]
 
   @doc """
   Log that a rate limit was exceeded and passthrough mode activated.
@@ -76,36 +73,40 @@ defmodule ReactiveProxy.RateLimiting.RateLimitEventLogger do
   # ── retried async writer ──────────────────────────────────────────────────
 
   defp log_event_async(event_type, attrs) do
-    Task.start(fn -> create_with_retry(event_type, attrs, @writer_backoffs_ms) end)
+    Task.start(fn -> create_with_retry(event_type, attrs) end)
     :ok
   end
 
-  defp create_with_retry(event_type, attrs, backoffs) do
-    # RateLimitEvent is attribute-multitenant — Ash requires the tenant
-    # context alongside the actor (every attrs map carries :tenant_id).
-    case RateLimitEvent.create(attrs,
-           actor: ReactiveProxy.SystemActor.new(),
-           tenant: attrs.tenant_id
-         ) do
+  # Runs inside the Task above, so the ladder blocks nothing. It is
+  # RecordingRetry's shared one: same bound, same classification, and the same
+  # `config :reactive_proxy, :recording_retry, direct_backoffs_ms:` lever as
+  # every other direct writer.
+  #
+  # Classification is what this writer previously lacked entirely: it retried
+  # ANY failure four times, so an event the database will never accept — a
+  # validation error, a bad tenant_id — cost four attempts and ~1.6s of sleeps
+  # before being logged. Poison now returns on the first attempt.
+  defp create_with_retry(event_type, attrs) do
+    create = fn ->
+      # RateLimitEvent is attribute-multitenant — Ash requires the tenant
+      # context alongside the actor (every attrs map carries :tenant_id).
+      RateLimitEvent.create(attrs,
+        actor: ReactiveProxy.SystemActor.new(),
+        tenant: attrs.tenant_id
+      )
+    end
+
+    case RecordingRetry.run_with_retry(create) do
       {:ok, _event} ->
         :ok
 
-      {:error, error} ->
-        retry_or_give_up(event_type, attrs, backoffs, error)
+      {:error, class, error} ->
+        RecordingRetry.log_lost_row(
+          "[RateLimitEventLogger]",
+          "#{event_type} event",
+          class,
+          error
+        )
     end
-  rescue
-    error -> retry_or_give_up(event_type, attrs, backoffs, error)
-  end
-
-  defp retry_or_give_up(event_type, attrs, [delay | rest], _error) do
-    Process.sleep(delay)
-    create_with_retry(event_type, attrs, rest)
-  end
-
-  defp retry_or_give_up(event_type, _attrs, [], error) do
-    Logger.error(
-      "[RateLimitEventLogger] Failed to log #{event_type} event after retries — " <>
-        "event lost: #{inspect(error)}"
-    )
   end
 end

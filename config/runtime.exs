@@ -157,6 +157,13 @@ if env = System.get_env("OBAN_DASHBOARD_ENABLED") do
   config :reactive_proxy, oban_dashboard_enabled: env == "true"
 end
 
+# HTTP exchange recording through the ExchangeBuffer (on by default). Setting
+# this to false makes HttpExchangeRecorder insert each exchange inline instead
+# — a kill switch for the buffer that needs no rebuild.
+if env = System.get_env("EXCHANGE_BUFFER_ENABLED") do
+  config :reactive_proxy, exchange_buffer_enabled: env == "true"
+end
+
 # Feature flags from environment variables
 # These override the compile-time defaults in dev.exs/prod.exs
 feature_overrides =

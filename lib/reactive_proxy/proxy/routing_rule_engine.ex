@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
   alias ReactiveProxy.RoutingRules
@@ -956,12 +957,14 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   This allows us to correlate rule executions with the exchange ID.
   Uses bulk insert for better performance when multiple rules match.
   """
+  # Hands back `Task.start/1`'s `{:ok, pid}` — same shape as
+  # `HttpExchangeRecorder.record_failed_exchange_async/6` — so the write can be
+  # awaited. Every production caller ignores it; tests monitor it instead of
+  # sleeping a guess at how long the unlinked Task needs.
   def save_rule_executions(matching_rules, exchange_id, tenant_id) when is_list(matching_rules) do
     Task.start(fn ->
       bulk_create_rule_executions(matching_rules, exchange_id, tenant_id)
     end)
-
-    :ok
   end
 
   def save_rule_executions(_, _, _), do: :ok
@@ -977,17 +980,74 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
       |> Enum.unzip()
 
     if db_records != [] do
-      case traffic_repo().insert_all("rule_executions", db_records) do
-        {count, _} when count > 0 ->
-          # Broadcast all executions after successful insert
-          Enum.each(broadcast_records, &broadcast_rule_execution(&1, tenant_id))
-
-        _ ->
-          Logger.warning(
-            "Failed to bulk insert #{length(db_records)} rule executions for exchange #{exchange_id}"
-          )
-      end
+      insert_rule_executions(db_records, broadcast_records, exchange_id, tenant_id)
     end
+  end
+
+  # Runs inside the unlinked Task above, so retrying with backoff blocks
+  # nothing. Before this the bare insert_all raised a pool `queue_timeout`
+  # straight through the Task, and every rule execution for the exchange
+  # vanished with it (docs/WS_RECORDER_DROP_RETHINK.md).
+  defp insert_rule_executions(db_records, broadcast_records, exchange_id, tenant_id) do
+    case RecordingRetry.insert_with_retry("rule_executions", db_records, repo: traffic_repo()) do
+      # Any {:ok, _} means the rows are in the table: insert_with_retry/3 counts
+      # a conflict-skipped row as durable, so a replay is a no-op and not a
+      # loss. The broadcast is still owed either way.
+      {:ok, _count} ->
+        Enum.each(broadcast_records, &broadcast_rule_execution(&1, tenant_id))
+
+      # One row the database — or the client-side encoder — will never accept
+      # must not take its batchmates with it. The buffered writers salvage a
+      # poison batch row by row (RecordingRetry.handle_failed_batch/4); a
+      # direct writer owes the same guarantee, and an exchange that matched
+      # several rules routinely sends several rows.
+      {:error, :poison, error} ->
+        salvage_rule_executions(db_records, broadcast_records, exchange_id, tenant_id, error)
+
+      {:error, class, error} ->
+        log_lost_rule_executions(length(db_records), exchange_id, class, error)
+    end
+  end
+
+  # Insert one at a time so the good rows land and only the genuinely bad ones
+  # are reported lost. Each row is broadcast only once it is durable.
+  #
+  # The loop itself is RecordingRetry's — `salvage_direct/2` is the same
+  # policy the buffers salvage a poison batch with, minus the overdue/keep
+  # machinery a writer with no buffer table has no use for. One row-by-row
+  # policy, one place to change it.
+  defp salvage_rule_executions(db_records, broadcast_records, exchange_id, tenant_id, error) do
+    Logger.warning(
+      "[RoutingRuleEngine] Bulk insert of #{length(db_records)} rule executions for exchange " <>
+        "#{exchange_id} was rejected (#{Exception.message(error)}) — salvaging row-by-row"
+    )
+
+    broadcasts =
+      db_records
+      |> Enum.zip(broadcast_records)
+      |> Map.new(fn {db_record, broadcast_record} -> {db_record.id, broadcast_record} end)
+
+    rows = Enum.map(db_records, &{&1.id, &1, nil})
+    repo = traffic_repo()
+
+    RecordingRetry.salvage_direct(rows, %{
+      table: "rule_executions",
+      log_prefix: "[RoutingRuleEngine]",
+      insert: &RecordingRetry.insert_classified(&1, &2, repo: repo),
+      row_subject: fn _id -> "insert of 1 rule executions for exchange #{exchange_id}" end,
+      durable: fn id -> broadcast_rule_execution(Map.fetch!(broadcasts, id), tenant_id) end
+    })
+
+    :ok
+  end
+
+  defp log_lost_rule_executions(count, exchange_id, class, error) do
+    RecordingRetry.log_lost_row(
+      "[RoutingRuleEngine]",
+      "insert of #{count} rule executions for exchange #{exchange_id}",
+      class,
+      error
+    )
   end
 
   # Rule executions are written from an unlinked `Task`, so a process-dictionary

@@ -56,18 +56,38 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
   end
 
   @doc """
+  Whether a row handed to `record_exchange_async/3` can actually become durable:
+  the buffer table must exist AND a flusher must be alive to drain it.
+
+  Both halves are load-bearing and neither is implied by the config flag. The
+  table is owned by `RecordingBufferTables`, OUTSIDE this process's supervision
+  island, so it can be gone while the flag says yes; and the flusher's child
+  spec is decided once at supervisor init, so a flag flipped afterwards would
+  otherwise park rows in a table nobody drains. Producers consult this and fall
+  back to a direct insert — a parked row nobody drains is a lost row.
+  """
+  @spec available?() :: boolean()
+  def available? do
+    :ets.whereis(@buffer_table) != :undefined and Process.whereis(__MODULE__) != nil
+  end
+
+  @doc """
   Buffer an HTTP exchange for durable insert. Writes straight into the ETS buffer
-  table (no GenServer round-trip); the flusher drains it. Fire-and-forget.
+  table (no GenServer round-trip); the flusher drains it.
+
+  Returns `:ok` when the row is parked, `:error` when it could not be — the
+  caller owes the row a direct insert in that case, never a drop.
   """
   def record_exchange_async(db_record, exchange, opts \\ []) do
     buffer_insert(db_record, exchange, opts)
-    :ok
   end
 
   @doc "Synchronous alias — buffers the row and returns immediately."
   def record_exchange(db_record, exchange, opts \\ []) do
-    buffer_insert(db_record, exchange, opts)
-    {:ok, :buffered}
+    case buffer_insert(db_record, exchange, opts) do
+      :ok -> {:ok, :buffered}
+      :error -> {:error, :not_buffered}
+    end
   end
 
   @doc "Current buffer statistics."
@@ -185,9 +205,13 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
 
     :ok
   rescue
+    # The table can vanish between `available?/0` and this insert (its owner,
+    # RecordingBufferTables, sits outside this process's supervision island).
+    # Report the failure instead of swallowing it: the producer's fallback is
+    # what keeps the row (docs/WS_RECORDER_DROP_RETHINK.md).
     ArgumentError ->
       Logger.error("[ExchangeBuffer] buffer table missing on insert — exchange not buffered")
-      :ok
+      :error
   end
 
   # Drain up to `max_rows` from the buffer in bounded parallel batches. Only the
@@ -375,8 +399,20 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       response_body_decompressed: Map.get(exchange, :response_body_decompressed, false),
       rules_applied: Map.get(exchange, :rules_applied, false),
       applied_rule_ids: Map.get(exchange, :applied_rule_ids, []),
+      # The rest of what HttpTab.exchange_base_fields/0 takes off a live row.
+      # Map.take/2 drops silently, so a field missing here is not an error —
+      # it is a column that renders blank until the operator reloads the page
+      # and the row is refetched from the DB. Keep this map a superset of that
+      # list.
+      proxy_user_id: Map.get(exchange, :proxy_user_id),
+      rule_evaluation_mode: Map.get(exchange, :rule_evaluation_mode),
+      rule_evaluation_time_us: Map.get(exchange, :rule_evaluation_time_us),
+      compiled_rules_version: Map.get(exchange, :compiled_rules_version),
+      inbound_connection_id: Map.get(exchange, :inbound_connection_id),
+      outbound_connection_id: Map.get(exchange, :outbound_connection_id),
       test_executed: Map.get(exchange, :test_executed, false),
       executed_test_id: Map.get(exchange, :executed_test_id),
+      test_execution_id: Map.get(exchange, :test_execution_id),
       test_assertion_failed: Map.get(exchange, :test_assertion_failed, false),
       # Traffic direction (feature 026): lets the monitor's live-stream
       # handler apply the direction filter and render the in/out badge
