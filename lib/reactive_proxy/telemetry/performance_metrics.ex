@@ -170,6 +170,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     :queue_sample_timer,
     # Track tenants that have been active (for broadcasting zeros when idle)
     :active_tenants,
+    # Last-seen value of StreamBudget's since-boot reclaim counter. The system
+    # row stores the per-interval DELTA; seeded from the live counter at
+    # startup so the first flush after a restart reports what happened in that
+    # interval, not the whole boot history.
+    last_reclaimed: 0,
     # When true, periodic flush skips reset so metrics accumulate (for load testing)
     hold_metrics: false
     # Note: flush_timer is NOT stored in state - we use fire-and-forget scheduling
@@ -274,10 +279,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   - `:from` - Start time (DateTime), required
   - `:to` - End time (DateTime), optional, defaults to now
   - `:include_current` - Include current in-memory buffer, defaults to true
+  - `:node` - Restrict to rows written by one node, or nil (default) for every
+    node sharing this database
 
   Returns the aggregate map described in `data-model.md` §4: counts summed,
   averages and percentiles sample-weighted, plus a `*_worst` key per
   percentile carrying the worst single minute in the range.
+
+  Narrowing to a node that is not this one also drops the current in-memory
+  window: that buffer is THIS node's, so folding it into another node's
+  aggregate would attribute local traffic to a machine that never served it.
   """
   def get_metrics_for_tenant(tenant_id, opts \\ []) do
     case ensure_started() do
@@ -287,9 +298,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       :ok ->
         from_time = Keyword.fetch!(opts, :from)
         to_time = Keyword.get(opts, :to)
-        include_current = Keyword.get(opts, :include_current, true)
+        node = Keyword.get(opts, :node)
 
-        db_snapshots = load_db_snapshots(tenant_id, from_time, to_time)
+        include_current =
+          Keyword.get(opts, :include_current, true) and own_node?(node)
+
+        db_snapshots = load_db_snapshots(tenant_id, from_time, to_time, node)
 
         current =
           if include_current do
@@ -315,6 +329,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   ## Options
   - `:from` - Start time (DateTime), required
   - `:to` - End time (DateTime), optional
+  - `:node` - Restrict to rows written by one node, or nil (default) for every
+    node sharing this database
   """
   def get_global_metrics(opts \\ []) do
     case ensure_started() do
@@ -324,10 +340,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       :ok ->
         from_time = Keyword.fetch!(opts, :from)
         to_time = Keyword.get(opts, :to)
-        include_current = Keyword.get(opts, :include_current, true)
+        node = Keyword.get(opts, :node)
 
-        db_snapshots = load_all_db_snapshots(from_time, to_time)
-        system_snapshots = load_system_snapshots(from_time, to_time)
+        include_current =
+          Keyword.get(opts, :include_current, true) and own_node?(node)
+
+        db_snapshots = from_time |> load_all_db_snapshots(to_time) |> for_node(node)
+        system_snapshots = load_system_snapshots(from_time, to_time, node)
 
         current =
           if include_current do
@@ -360,6 +379,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   ## Options
   - `:from` - Start time (DateTime), required
   - `:to` - End time (DateTime), optional
+  - `:node` - Restrict to rows written by one node, or nil (default) for every
+    node sharing this database
   """
   def get_system_metrics(opts \\ []) do
     case ensure_started() do
@@ -369,8 +390,37 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       :ok ->
         opts
         |> Keyword.fetch!(:from)
-        |> load_system_snapshots(Keyword.get(opts, :to))
+        |> load_system_snapshots(Keyword.get(opts, :to), Keyword.get(opts, :node))
         |> aggregate_system_snapshots()
+    end
+  end
+
+  @doc """
+  Every node that wrote a system snapshot in the window, sorted.
+
+  This is the authority on "which instances exist" for a time range, and it
+  reads the SYSTEM table on purpose: a system row is written on every flush
+  while a node runs, whereas `performance_metric_snapshots.node` is nullable
+  and was never backfilled, so a tenant with only pre-column rows would look
+  like a single-node installation.
+
+  ## Options
+  - `:from` - Start time (DateTime), required
+  - `:to` - End time (DateTime), optional
+  """
+  def list_nodes(opts \\ []) do
+    case ensure_started() do
+      :disabled ->
+        []
+
+      :ok ->
+        opts
+        |> Keyword.fetch!(:from)
+        |> load_system_snapshots(Keyword.get(opts, :to))
+        |> Enum.map(& &1.node)
+        |> Enum.reject(&is_nil/1)
+        |> Enum.uniq()
+        |> Enum.sort()
     end
   end
 
@@ -631,7 +681,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       queue_history: :queue.new(),
       queue_history_size: 0,
       queue_sample_timer: queue_timer,
-      active_tenants: MapSet.new()
+      active_tenants: MapSet.new(),
+      last_reclaimed: StreamBudget.total_reclaimed()
     }
 
     Logger.info("PerformanceMetrics started - flush every #{div(@flush_interval_ms, 1000)}s")
@@ -674,7 +725,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Note: We don't cancel flush_timer since we use fire-and-forget scheduling.
     # The periodic flush will continue to fire but will be a no-op with empty metrics.
 
-    {count, snapshots, _updated_active_tenants} = do_flush(state)
+    {count, snapshots, _updated_active_tenants, reclaimed_now} = do_flush(state)
 
     if count > 0 do
       Logger.info("PerformanceMetrics disabled: flushed #{count} tenant snapshots to DB")
@@ -689,14 +740,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         metrics: reset_metrics(),
         periodic_timer: nil,
         queue_sample_timer: nil,
-        active_tenants: MapSet.new()
+        active_tenants: MapSet.new(),
+        last_reclaimed: reclaimed_now
     }
 
     {:reply, :ok, new_state}
   end
 
   def handle_call(:reset, _from, state) do
-    {count, snapshots, updated_active_tenants} = do_flush(state)
+    {count, snapshots, updated_active_tenants, reclaimed_now} = do_flush(state)
 
     Logger.debug("PerformanceMetrics reset: flushed #{count} tenant snapshots to DB")
 
@@ -706,7 +758,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       state
       | metrics: reset_metrics(),
         start_time: System.monotonic_time(:millisecond),
-        active_tenants: updated_active_tenants
+        active_tenants: updated_active_tenants,
+        last_reclaimed: reclaimed_now
     }
 
     {:reply, :ok, new_state}
@@ -729,19 +782,20 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Under `hold_metrics` the rows are still written but the window is NOT
     # reset: a load-test run asked to accumulate, and a manual flush silently
     # clearing that accumulation would defeat the reason it was turned on.
-    {count, snapshots, updated_active_tenants} = do_flush(state)
+    {count, snapshots, updated_active_tenants, reclaimed_now} = do_flush(state)
 
     if snapshots != [], do: broadcast_metrics_snapshot(snapshots)
 
     new_state =
       if state.hold_metrics do
-        %{state | active_tenants: updated_active_tenants}
+        %{state | active_tenants: updated_active_tenants, last_reclaimed: reclaimed_now}
       else
         %{
           state
           | metrics: reset_metrics(),
             start_time: System.monotonic_time(:millisecond),
-            active_tenants: updated_active_tenants
+            active_tenants: updated_active_tenants,
+            last_reclaimed: reclaimed_now
         }
       end
 
@@ -805,15 +859,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       now = System.monotonic_time(:millisecond)
       snapshot = capture_queue_snapshot()
 
-      # The rolling queue_history below is in-memory and 60s wide, so the
-      # traffic pool's checkout backlog — the leading indicator of a
-      # saturated recording path — used to vanish before anyone could look
-      # at it after the fact. Fold it into the window that gets persisted.
-      state =
-        update_in(
-          state.metrics.system.db_traffic_pool_queue,
-          &bump_gauge(&1, snapshot.db_traffic)
-        )
+      # The rolling queue_history below is in-memory and 60s wide, so every
+      # backlog this tick measures — the leading indicators of a saturated
+      # recording path, a starved connection pool, a stalled acceptor — used
+      # to vanish before anyone could look at it after the fact. Fold them
+      # into the window that gets persisted.
+      state = update_in(state.metrics.system, &fold_system_gauges(&1, snapshot))
 
       # Enqueue newest at rear; drop oldest from front once we exceed the
       # window. Using :queue (two-list deque) + explicit size counter avoids
@@ -845,7 +896,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Use try/rescue to ensure we ALWAYS reschedule, even if flush fails.
     new_state =
       try do
-        {count, snapshots, updated_active_tenants} = do_flush(state)
+        {count, snapshots, updated_active_tenants, reclaimed_now} = do_flush(state)
 
         if snapshots != [] do
           Logger.debug(
@@ -858,13 +909,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
         # When hold_metrics is true (for load testing), skip reset to accumulate data
         if state.hold_metrics do
-          %{state | active_tenants: updated_active_tenants}
+          %{state | active_tenants: updated_active_tenants, last_reclaimed: reclaimed_now}
         else
           %{
             state
             | metrics: reset_metrics(),
               start_time: System.monotonic_time(:millisecond),
-              active_tenants: updated_active_tenants
+              active_tenants: updated_active_tenants,
+              last_reclaimed: reclaimed_now
           }
         end
       rescue
@@ -898,17 +950,40 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Use try/catch (not just try/rescue) to handle both exceptions AND exits.
     # GenServer.call timeouts raise an :exit signal, not an Elixir exception,
     # so rescue alone would not catch them — causing PerformanceMetrics to crash.
-    try do
-      broadcast_pool_stats_for_active_tenants(state.metrics)
-    rescue
-      error ->
-        Logger.error("PerformanceMetrics pool stats broadcast failed: #{inspect(error)}")
-    catch
-      :exit, reason ->
-        Logger.warning(
-          "PerformanceMetrics pool stats broadcast exited (StreamBuffer overloaded?): #{inspect(reason)}"
-        )
-    end
+    state =
+      try do
+        # Broadcast to tenants VIEWING the metrics tab, not just those with
+        # traffic — an idle tenant's tab still needs the live pool tables.
+        tenant_ids = StreamBuffer.get_tenants_with_active_subscribers(:pool_stats)
+
+        # Nothing to record and nobody watching: don't walk the registries at
+        # all. Sampling on a disabled aggregator would be work an operator
+        # explicitly turned off.
+        if state.enabled or tenant_ids != [] do
+          # Sample ONCE and fold before broadcasting: the fold is what history
+          # is made of, and it must not depend on somebody having the Metrics
+          # tab open. The broadcast stays subscriber-gated.
+          samples = sample_pool_gauges()
+          new_state = if state.enabled, do: fold_tenant_gauges(state, samples), else: state
+
+          broadcast_pool_stats(tenant_ids, new_state.metrics, samples)
+
+          new_state
+        else
+          state
+        end
+      rescue
+        error ->
+          Logger.error("PerformanceMetrics pool stats broadcast failed: #{inspect(error)}")
+          state
+      catch
+        :exit, reason ->
+          Logger.warning(
+            "PerformanceMetrics pool stats broadcast exited (StreamBuffer overloaded?): #{inspect(reason)}"
+          )
+
+          state
+      end
 
     schedule_pool_stats_broadcast()
 
@@ -1101,7 +1176,17 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       tenant_quota_rejections: 0,
       # Outbound TLS negotiation with upstreams (the inbound twin is
       # `ssl_handshake`, which is the CONNECT interception handshake).
-      upstream_handshake: []
+      upstream_handshake: [],
+      # Pool occupancy and stream-budget usage, sampled on the 5s pool tick.
+      # Registered outlives live until the idle timeout, so the pair together
+      # shows churn that neither number shows alone.
+      pool_hosts: new_gauge(),
+      pool_http1_live: new_gauge(),
+      pool_http1_registered: new_gauge(),
+      pool_http2_live: new_gauge(),
+      pool_http2_registered: new_gauge(),
+      stream_budget_active: new_gauge(),
+      stream_budget_budget: new_gauge()
     }
   end
 
@@ -1124,6 +1209,18 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       db_main_queue_timeouts: 0,
       db_traffic_queue_timeouts: 0,
       db_traffic_pool_queue: new_gauge(),
+      db_main_pool_queue: new_gauge(),
+      # Where work piles up, sampled on the same 500ms tick as the DB pools.
+      # The tick already computed all three for the in-memory 60s ring; folding
+      # them here is what lets an operator see a backlog after it drained.
+      inbound_queue: new_gauge(),
+      outbound_http1_queue: new_gauge(),
+      outbound_http2_streams: new_gauge(),
+      # Adaptive systems: the H2 inbound window follows available RAM, so the
+      # two are only interpretable side by side.
+      h2_window_bytes: new_gauge(),
+      memory_available: new_gauge(),
+      memory_total_bytes: 0,
       depth: Map.new(Map.values(@buffer_prefixes), &{&1, new_gauge()}),
       recording_errors: 0
     }
@@ -1147,6 +1244,36 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       sum: gauge.sum + value,
       count: gauge.count + 1
     }
+  end
+
+  defp bump(window, key, value), do: Map.update!(window, key, &bump_gauge(&1, value))
+
+  # A gauge nobody sampled has no minimum. Returning 0 would be a measurement
+  # on these series — "the H2 window collapsed", "no RAM left", "the stream
+  # budget is exhausted" — so the column stays nil instead.
+  defp gauge_min_or_nil(%{count: 0}), do: nil
+  defp gauge_min_or_nil(gauge), do: gauge.min
+
+  defp fold_system_gauges(system, snapshot) do
+    system
+    |> bump(:db_traffic_pool_queue, snapshot.db_traffic)
+    |> bump(:db_main_pool_queue, snapshot.db_main)
+    |> bump(:inbound_queue, snapshot.inbound)
+    |> bump(:outbound_http1_queue, snapshot.outbound_http1)
+    |> bump(:outbound_http2_streams, snapshot.outbound_http2_streams)
+    |> bump(:h2_window_bytes, FlowControlConfig.effective_window_bytes())
+    |> fold_memory(MemoryPressure.read_system_memory())
+  end
+
+  # `{0, 0}` is MemoryPressure's pre-first-poll sentinel, not a reading. Folding
+  # it would record "no RAM available" for every minute between boot and that
+  # first poll.
+  defp fold_memory(system, {0, 0}), do: system
+
+  defp fold_memory(system, {available, total}) do
+    system
+    |> bump(:memory_available, available)
+    |> Map.put(:memory_total_bytes, if(total > 0, do: total, else: system.memory_total_bytes))
   end
 
   # ------------------------------------------------------------------
@@ -1466,12 +1593,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # Flush (data-model.md §1, §2)
   # ------------------------------------------------------------------
 
-  # Returns {tenant_rows_written, broadcast_payloads, updated_active_tenants}.
+  # Returns {tenant_rows_written, broadcast_payloads, updated_active_tenants,
+  # reclaim_counter_value}. The last element is the since-boot reclaim total as
+  # of this flush; the caller stores it so the next flush can report a delta.
   #
   # `hold_metrics` is NOT checked here: its contract is "flushes still save to
   # the DB, they just don't reset the in-memory window", so the decision to
   # reset belongs to the caller.
-  defp do_flush(%__MODULE__{start_time: nil} = state), do: {0, [], state.active_tenants}
+  defp do_flush(%__MODULE__{start_time: nil} = state),
+    do: {0, [], state.active_tenants, state.last_reclaimed}
 
   defp do_flush(%__MODULE__{} = state) do
     elapsed_ms = System.monotonic_time(:millisecond) - state.start_time
@@ -1480,7 +1610,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Skip sub-second intervals. Production flushes every 60s so this never
     # bites there; it stops a burst of reset/flush calls writing degenerate rows.
     if interval_seconds < 1 do
-      {0, [], state.active_tenants}
+      {0, [], state.active_tenants, state.last_reclaimed}
     else
       # `snapshot_at` is the START of the interval. Deriving it by subtracting
       # the measured elapsed time (rather than stamping "now") is what makes
@@ -1496,7 +1626,18 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       {count, snapshots} =
         write_tenant_snapshots(tenants_with_data, snapshot_at, interval_seconds)
 
-      write_system_snapshot(state.metrics.system, snapshot_at, interval_seconds)
+      # The reclaim counter is cumulative since boot (the monitor card's
+      # "has anything ever leaked" signal). History wants the rate, so store
+      # what this interval alone reclaimed.
+      reclaimed_now = StreamBudget.total_reclaimed()
+      reclaimed_delta = max(reclaimed_now - state.last_reclaimed, 0)
+
+      write_system_snapshot(
+        state.metrics.system,
+        snapshot_at,
+        interval_seconds,
+        reclaimed_delta
+      )
 
       updated_active_tenants =
         MapSet.union(state.active_tenants, MapSet.new(Map.keys(tenants_with_data)))
@@ -1509,7 +1650,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         |> MapSet.difference(MapSet.new(Map.keys(tenants_with_data)))
         |> Enum.map(&zero_broadcast_payload(&1, snapshot_at))
 
-      {count, snapshots ++ zero_snapshots, updated_active_tenants}
+      {count, snapshots ++ zero_snapshots, updated_active_tenants, reclaimed_now}
     end
   end
 
@@ -1545,8 +1686,17 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     ws_upgrade = calculate_stats(window.ws_upgrade)
     reverse = calculate_stats(window.reverse_handshake)
     upstream = calculate_stats(window.upstream_handshake)
+    pool_hosts = fold_gauge(window.pool_hosts)
+    http1_live = fold_gauge(window.pool_http1_live)
+    http1_registered = fold_gauge(window.pool_http1_registered)
+    http2_live = fold_gauge(window.pool_http2_live)
+    http2_registered = fold_gauge(window.pool_http2_registered)
+    budget_active = fold_gauge(window.stream_budget_active)
 
     %{
+      # Which node wrote this row. Every node flushes its own row per tenant
+      # per minute; without this they were indistinguishable.
+      node: to_string(Node.self()),
       snapshot_at: snapshot_at,
       interval_seconds: interval_seconds,
       total_requests: window.total_requests,
@@ -1610,18 +1760,35 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       tenant_quota_rejections: window.tenant_quota_rejections,
       upstream_handshake_avg: upstream.avg,
       upstream_handshake_p95: upstream.p95,
-      upstream_handshake_samples: upstream.count
+      upstream_handshake_samples: upstream.count,
+      pool_hosts_max: pool_hosts.max,
+      pool_http1_live_avg: http1_live.avg,
+      pool_http1_live_max: http1_live.max,
+      pool_http1_registered_max: http1_registered.max,
+      pool_http2_live_avg: http2_live.avg,
+      pool_http2_live_max: http2_live.max,
+      pool_http2_registered_max: http2_registered.max,
+      stream_budget_active_avg: budget_active.avg,
+      stream_budget_active_max: budget_active.max,
+      stream_budget_min: gauge_min_or_nil(window.stream_budget_budget),
+      stream_budget_initial: StreamBudget.initial_budget()
     }
   end
 
   # ALWAYS written, even on an idle node: the gauges (recording depth) and the
   # front-door counters always have a meaningful value, and a missing row is
   # indistinguishable from a stopped node in the timeline.
-  defp write_system_snapshot(system, snapshot_at, interval_seconds) do
+  defp write_system_snapshot(system, snapshot_at, interval_seconds, reclaimed_delta) do
     secure = calculate_stats(system.secure_handshake)
     db_queue = calculate_stats(system.db_queue)
     db_traffic_queue = calculate_stats(system.db_traffic_queue)
     pool_queue = fold_gauge(system.db_traffic_pool_queue)
+    main_pool_queue = fold_gauge(system.db_main_pool_queue)
+    inbound = fold_gauge(system.inbound_queue)
+    outbound_http1 = fold_gauge(system.outbound_http1_queue)
+    outbound_http2 = fold_gauge(system.outbound_http2_streams)
+    h2_window = fold_gauge(system.h2_window_bytes)
+    memory = fold_gauge(system.memory_available)
 
     attrs =
       %{
@@ -1653,6 +1820,20 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         db_traffic_queue_timeouts: system.db_traffic_queue_timeouts,
         db_traffic_pool_queue_avg: pool_queue.avg,
         db_traffic_pool_queue_max: pool_queue.max,
+        db_main_pool_queue_avg: main_pool_queue.avg,
+        db_main_pool_queue_max: main_pool_queue.max,
+        inbound_queue_avg: inbound.avg,
+        inbound_queue_max: inbound.max,
+        outbound_http1_queue_avg: outbound_http1.avg,
+        outbound_http1_queue_max: outbound_http1.max,
+        outbound_http2_streams_avg: outbound_http2.avg,
+        outbound_http2_streams_max: outbound_http2.max,
+        h2_window_bytes_min: gauge_min_or_nil(system.h2_window_bytes),
+        h2_window_bytes_max: h2_window.max,
+        memory_available_min: gauge_min_or_nil(system.memory_available),
+        memory_available_avg: memory.avg,
+        memory_total_bytes: system.memory_total_bytes,
+        stream_budget_reclaimed: reclaimed_delta,
         recording_errors: system.recording_errors
       }
       |> Map.merge(depth_attrs(system.depth))
@@ -1687,6 +1868,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     Enum.all?(window, fn
       {:rps_buckets, buckets} -> buckets == %{}
       {_key, value} when is_list(value) -> value == []
+      # A gauge is a map, so without this clause it would never compare equal
+      # to 0 and EVERY tenant window would read as non-empty — a row per
+      # tenant per minute, forever. An unsampled gauge is empty; a sampled one
+      # is real activity even with no requests (a live-but-idle pool is
+      # exactly the occupancy history this table exists to keep).
+      {_key, %{count: count}} -> count == 0
       {_key, value} -> value == 0
     end)
   end
@@ -2061,7 +2248,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # Database queries
   # ------------------------------------------------------------------
 
-  defp load_db_snapshots(tenant_id, from_time, to_time) do
+  defp load_db_snapshots(tenant_id, from_time, to_time, node) do
     opts = [actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id]
 
     case PerformanceMetricSnapshot.for_tenant_in_range(
@@ -2069,13 +2256,29 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
            opts
          ) do
       {:ok, snapshots} ->
-        snapshots
+        for_node(snapshots, node)
 
       {:error, error} ->
         Logger.error("Failed to load performance metric snapshots: #{inspect(error)}")
         []
     end
   end
+
+  # Narrow a loaded row set to one node.
+  #
+  # `node` is nullable on `performance_metric_snapshots` and was never
+  # backfilled, so a row predating the column has a genuinely unknown writer.
+  # Those rows are dropped by an equality filter, which is the honest answer:
+  # they cannot be claimed for the selected node. They stay visible under the
+  # unfiltered view.
+  defp for_node(snapshots, nil), do: snapshots
+  defp for_node(snapshots, node), do: Enum.filter(snapshots, &(Map.get(&1, :node) == node))
+
+  # Is the selection this very node (or no selection at all)? Live, in-memory
+  # state belongs to this node only, so everything derived from it is valid
+  # exactly when this holds.
+  defp own_node?(nil), do: true
+  defp own_node?(node), do: node == to_string(Node.self())
 
   defp load_all_db_snapshots(from_time, to_time) do
     import Ash.Query
@@ -2107,12 +2310,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end
   end
 
-  defp load_system_snapshots(from_time, to_time) do
+  defp load_system_snapshots(from_time, to_time, node \\ nil) do
     case SystemMetricSnapshot.in_range(%{from_time: from_time, to_time: to_time},
            actor: ReactiveProxy.SystemActor.new()
          ) do
       {:ok, snapshots} ->
-        snapshots
+        for_node(snapshots, node)
 
       {:error, error} ->
         Logger.error("Failed to load system metric snapshots: #{inspect(error)}")
@@ -2192,70 +2395,143 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end)
   end
 
-  defp broadcast_pool_stats_for_active_tenants(metrics) do
-    # Broadcast to tenants VIEWING the metrics tab, not just those with
-    # traffic — an idle tenant's tab still needs the live pool tables.
-    tenant_ids = StreamBuffer.get_tenants_with_active_subscribers(:pool_stats)
+  # One sample of everything the 5s tick needs, taken before the subscriber
+  # check so the gauge fold never depends on someone watching. The registry
+  # walks and per-holder capacity calls are paid once and shared with the
+  # broadcast below.
+  defp sample_pool_gauges do
+    pool_stats = PoolStats.get_stats()
+    http2_stats = PoolStats.get_http2_connection_stats()
+    budget_by_tenant = Map.new(StreamBudget.stats(), &{&1.tenant_id, &1})
 
-    if tenant_ids == [] do
-      :ok
-    else
-      pool_stats = PoolStats.get_stats()
-      http2_stats = PoolStats.get_http2_connection_stats()
+    rows_by_tenant =
+      pool_stats.pools
+      |> Enum.map(& &1.tenant_id)
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+      |> Map.new(&{&1, tenant_pool_rows(&1, pool_stats, http2_stats)})
 
-      Enum.each(tenant_ids, fn tenant_id_str ->
-        stream_type = ReactiveProxy.StreamTypes.pool_stats(tenant_id_str)
-
-        tenant_pool_stats =
-          build_tenant_pool_stats(tenant_id_str, pool_stats, http2_stats, metrics)
-
-        StreamBuffer.add_message(
-          stream_type,
-          {:pool_stats_update, tenant_pool_stats},
-          %{tenant_id: tenant_id_str}
-        )
-      end)
-    end
+    %{
+      pool_stats: pool_stats,
+      http2_stats: http2_stats,
+      budget_by_tenant: budget_by_tenant,
+      rows_by_tenant: rows_by_tenant
+    }
   end
 
-  defp build_tenant_pool_stats(tenant_id, pool_stats, http2_stats, metrics) do
-    tenant_pools =
-      pool_stats.pools
-      |> Enum.filter(fn pool -> pool.tenant_id == tenant_id end)
-      |> Enum.group_by(&{&1.host, &1.port})
-      |> Enum.map(fn {{host, port}, pools} ->
-        http1_pools = Enum.filter(pools, &(&1.protocol == :http1))
+  defp fold_tenant_gauges(state, samples) do
+    tenant_ids =
+      (Map.keys(samples.rows_by_tenant) ++ Map.keys(samples.budget_by_tenant)) |> Enum.uniq()
 
-        # Count live HTTP/1.1 pools (check if process exists)
-        http1_live = Enum.count(http1_pools, fn pool -> pool_pid(pool.pool_name) != nil end)
+    Enum.reduce(tenant_ids, state, fn tenant_id, acc ->
+      counts = samples.rows_by_tenant |> Map.get(tenant_id, []) |> pool_counts()
+      budget = Map.get(samples.budget_by_tenant, tenant_id)
 
-        http2_host_stats =
-          Enum.find(http2_stats.hosts, fn h ->
-            h.tenant_id == tenant_id && h.host == host && h.port == port
+      if empty_pool_sample?(counts, budget) do
+        acc
+      else
+        update_in(
+          acc.metrics,
+          &update_tenant(&1, tenant_id, fn window ->
+            apply_pool_gauges(window, counts, budget)
           end)
+        )
+      end
+    end)
+  end
 
-        # HTTP/2 counts from the detailed stats (more accurate than pool_stats)
-        {http2_live, http2_total} =
-          if http2_host_stats do
-            live =
-              Enum.count(http2_host_stats.pools, fn p -> p.capacity[:status] == :connected end)
+  defp pool_counts(rows) do
+    %{
+      hosts: length(rows),
+      http1_live: Enum.sum(Enum.map(rows, & &1.http1_count)),
+      http1_registered: Enum.sum(Enum.map(rows, & &1.http1_registered)),
+      http2_live: Enum.sum(Enum.map(rows, & &1.http2_count)),
+      http2_registered: Enum.sum(Enum.map(rows, & &1.http2_registered))
+    }
+  end
 
-            {live, length(http2_host_stats.pools)}
-          else
-            {0, 0}
-          end
+  # An all-zero sample is NOT folded. A gauge with samples makes the window
+  # non-empty, so folding zeros would mint a snapshot row every minute for
+  # every tenant that has ever existed.
+  defp empty_pool_sample?(counts, budget) do
+    counts.hosts == 0 and counts.http1_registered == 0 and counts.http2_registered == 0 and
+      (is_nil(budget) or budget.active == 0)
+  end
 
-        %{
-          host: host,
-          port: port,
-          http1_count: http1_live,
-          http1_registered: length(http1_pools),
-          http2_count: http2_live,
-          http2_registered: http2_total,
-          total_pools: http1_live + http2_live
-        }
-      end)
-      |> Enum.sort_by(& &1.total_pools, :desc)
+  defp apply_pool_gauges(window, counts, budget) do
+    window
+    |> bump(:pool_hosts, counts.hosts)
+    |> bump(:pool_http1_live, counts.http1_live)
+    |> bump(:pool_http1_registered, counts.http1_registered)
+    |> bump(:pool_http2_live, counts.http2_live)
+    |> bump(:pool_http2_registered, counts.http2_registered)
+    |> apply_budget_gauges(budget)
+  end
+
+  defp apply_budget_gauges(window, nil), do: window
+
+  defp apply_budget_gauges(window, budget) do
+    window
+    |> bump(:stream_budget_active, budget.active)
+    |> bump(:stream_budget_budget, budget.budget)
+  end
+
+  defp broadcast_pool_stats(tenant_ids, metrics, samples) do
+    Enum.each(tenant_ids, fn tenant_id_str ->
+      stream_type = ReactiveProxy.StreamTypes.pool_stats(tenant_id_str)
+
+      tenant_pool_stats = build_tenant_pool_stats(tenant_id_str, samples, metrics)
+
+      StreamBuffer.add_message(
+        stream_type,
+        {:pool_stats_update, tenant_pool_stats},
+        %{tenant_id: tenant_id_str}
+      )
+    end)
+  end
+
+  # The per-host rows for one tenant. Single source of truth: the live pane
+  # and the persisted gauges are both counted here, so they can never disagree.
+  defp tenant_pool_rows(tenant_id, pool_stats, http2_stats) do
+    pool_stats.pools
+    |> Enum.filter(fn pool -> pool.tenant_id == tenant_id end)
+    |> Enum.group_by(&{&1.host, &1.port})
+    |> Enum.map(fn {{host, port}, pools} ->
+      http1_pools = Enum.filter(pools, &(&1.protocol == :http1))
+
+      # Count live HTTP/1.1 pools (check if process exists)
+      http1_live = Enum.count(http1_pools, fn pool -> pool_pid(pool.pool_name) != nil end)
+
+      http2_host_stats =
+        Enum.find(http2_stats.hosts, fn h ->
+          h.tenant_id == tenant_id && h.host == host && h.port == port
+        end)
+
+      # HTTP/2 counts from the detailed stats (more accurate than pool_stats)
+      {http2_live, http2_total} =
+        if http2_host_stats do
+          live = Enum.count(http2_host_stats.pools, fn p -> p.capacity[:status] == :connected end)
+
+          {live, length(http2_host_stats.pools)}
+        else
+          {0, 0}
+        end
+
+      %{
+        host: host,
+        port: port,
+        http1_count: http1_live,
+        http1_registered: length(http1_pools),
+        http2_count: http2_live,
+        http2_registered: http2_total,
+        total_pools: http1_live + http2_live
+      }
+    end)
+    |> Enum.sort_by(& &1.total_pools, :desc)
+  end
+
+  defp build_tenant_pool_stats(tenant_id, samples, metrics) do
+    tenant_pools = Map.get(samples.rows_by_tenant, tenant_id, [])
 
     pool_config =
       if tenant_id do
@@ -2264,10 +2540,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         SettingsDefaults.pool_defaults()
       end
 
+    counts = pool_counts(tenant_pools)
+
     summary = %{
-      total_http1_pools: Enum.sum(Enum.map(tenant_pools, & &1.http1_count)),
-      total_http2_pools: Enum.sum(Enum.map(tenant_pools, & &1.http2_count)),
-      total_hosts: length(tenant_pools)
+      total_http1_pools: counts.http1_live,
+      total_http2_pools: counts.http2_live,
+      # Registered outlives live until the idle timeout; the timeline's live
+      # tick plots both, so carry both rather than re-deriving them there.
+      total_http1_registered: counts.http1_registered,
+      total_http2_registered: counts.http2_registered,
+      total_hosts: counts.hosts
     }
 
     # Computed from the passed-in accumulator rather than a GenServer call —
@@ -2313,7 +2595,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       recording_errors: system.recording_errors,
       db_main_queue_timeouts: system.db_main_queue_timeouts,
       db_traffic_queue_timeouts: system.db_traffic_queue_timeouts,
-      depth: Map.new(system.depth, fn {prefix, gauge} -> {prefix, fold_gauge(gauge)} end)
+      depth: Map.new(system.depth, fn {prefix, gauge} -> {prefix, fold_gauge(gauge)} end),
+      # The current minute's backlogs, so the Queues timeline has a live point
+      # before the flush settles it.
+      queues: %{
+        inbound: fold_gauge(system.inbound_queue),
+        outbound_http1: fold_gauge(system.outbound_http1_queue),
+        outbound_http2_streams: fold_gauge(system.outbound_http2_streams),
+        db_main: fold_gauge(system.db_main_pool_queue),
+        db_traffic: fold_gauge(system.db_traffic_pool_queue)
+      }
     }
   end
 

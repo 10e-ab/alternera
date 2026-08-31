@@ -134,8 +134,15 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           </h3>
         </button>
 
-        <%!-- Graph Type Tabs (only when expanded) --%>
-        <div :if={!@collapsed} data-palette-section="Navigation" class="flex items-center gap-1 ml-2">
+        <%!-- Graph Type Tabs (only when expanded).
+             Wraps: ten series do not fit one row on a narrow viewport, and the
+             row neither scrolls nor clips gracefully — the overflowing series
+             were simply unreachable on a phone. --%>
+        <div
+          :if={!@collapsed}
+          data-palette-section="Navigation"
+          class="flex flex-wrap items-center gap-1 ml-2 min-w-0"
+        >
           <button
             :for={{id, label, _icon} <- @graph_types}
             type="button"
@@ -162,7 +169,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           phx-click="toggle_timeline"
           phx-target={@target}
           data-palette-exclude
-          class="flex-1 flex items-center justify-end gap-1.5 h-6 cursor-pointer"
+          class="flex flex-1 items-center justify-end gap-1.5 h-6 cursor-pointer"
           aria-label={if @collapsed, do: "Expand timeline", else: "Collapse timeline"}
         >
           <%!-- Scope chip: which population the selected graph describes --%>
@@ -383,6 +390,109 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
                 color="border-[#E69F00]"
                 dash="border-solid"
                 label="Peak Req/sec"
+                chart_id={@id}
+              />
+            <% "queue_pressure" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#56B4E9]"
+                dash="border-solid"
+                label="Inbound"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#E69F00]"
+                dash="border-solid"
+                label="Outbound HTTP/1.1"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="2"
+                color="border-[#D55E00]"
+                dash="border-solid"
+                label="Outbound HTTP/2 streams"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="3"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Database"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="4"
+                color="border-[#CC79A7]"
+                dash="border-solid"
+                label="Recording database"
+                chart_id={@id}
+              />
+            <% "pools" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="HTTP/1.1 live"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#56B4E9]"
+                dash="border-solid"
+                label="HTTP/1.1 registered"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="2"
+                color="border-[#D55E00]"
+                dash="border-solid"
+                label="HTTP/2 live"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="3"
+                color="border-[#E69F00]"
+                dash="border-solid"
+                label="HTTP/2 registered"
+                chart_id={@id}
+              />
+            <% "stream_budget" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Active streams"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#E69F00]"
+                dash="border-solid"
+                label="Budget"
+                chart_id={@id}
+              />
+              <%!-- Dashed here as on the chart: configuration, not a measurement. --%>
+              <.legend_button
+                series="2"
+                color="border-[#9CA3AF]"
+                dash="border-dashed"
+                label="Starting budget"
+                chart_id={@id}
+              />
+            <% "memory_window" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#009E73]"
+                dash="border-solid"
+                label="RAM available"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#CC79A7]"
+                dash="border-solid"
+                label="H2 window"
                 chart_id={@id}
               />
             <% _ -> %>

@@ -95,7 +95,23 @@ defmodule ReactiveProxy.Telemetry.SystemMetricSnapshot do
         :test_execution_depth_min,
         :test_execution_depth_avg,
         :test_execution_depth_max,
-        :recording_errors
+        :recording_errors,
+        # Queue pressure
+        :inbound_queue_avg,
+        :inbound_queue_max,
+        :outbound_http1_queue_avg,
+        :outbound_http1_queue_max,
+        :outbound_http2_streams_avg,
+        :outbound_http2_streams_max,
+        :db_main_pool_queue_avg,
+        :db_main_pool_queue_max,
+        # Adaptive systems
+        :h2_window_bytes_min,
+        :h2_window_bytes_max,
+        :memory_available_min,
+        :memory_available_avg,
+        :memory_total_bytes,
+        :stream_budget_reclaimed
       ]
     end
 
@@ -314,6 +330,91 @@ defmodule ReactiveProxy.Telemetry.SystemMetricSnapshot do
       constraints: [min: 0]
 
     attribute :recording_errors, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    # Queue pressure — sampled every 500ms and folded over the flush interval,
+    # same contract as `db_traffic_pool_queue_avg`/`_max` above: the leading
+    # indicator of saturation in each stage of the pipeline, before requests
+    # start failing outright.
+
+    # Accept-worker mailbox depth, summed across all running workers.
+    attribute :inbound_queue_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :inbound_queue_max, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    # HTTP/1.1 pool process message-queue depth, summed across pools.
+    attribute :outbound_http1_queue_avg, :float,
+      default: 0.0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :outbound_http1_queue_max, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    # Active HTTP/2 streams summed across pool processes — in-flight
+    # requests, not queuing, so this gauge measures load rather than delay.
+    attribute :outbound_http2_streams_avg, :float,
+      default: 0.0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :outbound_http2_streams_max, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    # Main Repo checkout queue depth — the twin of `db_traffic_pool_queue_*`
+    # above, for the primary (non-traffic) pool.
+    attribute :db_main_pool_queue_avg, :float,
+      default: 0.0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :db_main_pool_queue_max, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    # Adaptive systems — H2 flow control and the memory-pressure governor
+    # both scale their limits at runtime, so these gauges track the moving
+    # target rather than a fixed configuration value.
+
+    # Effective H2 inbound window in bytes. `nil` means the interval had no
+    # samples — never store a defaulted 0 here, since a real 0 would read as
+    # "the window collapsed to nothing," which never actually happens.
+    attribute :h2_window_bytes_min, :integer do
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :h2_window_bytes_max, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    # Available system RAM in bytes. `MemoryPressure` returns `{0, 0}` before
+    # its first poll, and those sentinel reads are skipped rather than folded
+    # into the interval, so a boot interval reports `nil` here — not "no
+    # RAM" — the same way `h2_window_bytes_min` does above.
+    attribute :memory_available_min, :integer do
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :memory_available_avg, :float,
+      default: 0.0,
+      public?: true,
+      constraints: [min: 0]
+
+    # Last non-zero total-RAM reading in the interval.
+    attribute :memory_total_bytes, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    # Stream-budget claims the janitor reclaimed from dead claimants DURING
+    # this interval — a per-interval delta of a since-boot counter. Nonzero
+    # means something is killing handlers while they hold budget slots.
+    attribute :stream_budget_reclaimed, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
 
     timestamps()
   end

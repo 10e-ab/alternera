@@ -268,6 +268,60 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
+**035-metrics-history-graphs** (COMPLETE — T001–T032 DONE incl. both quickstart
+walks; branch 035-metrics-history-graphs rebased onto main, no PR yet. Test and
+dev DBs both migrated) — history + timeline graphs for the signals the
+Metrics tab only ever showed live. Spec/plan/contracts:
+`specs/035-metrics-history-graphs/` (`technical-design.md` has the file:line
+anchors). **Storage:** ~25 additive columns, migration 20260830133953, NO new
+tables — the 033 aggregator was already gauge-capable (`new_gauge/fold_gauge/
+bump_gauge` → min/avg/max), so this rides it. `system_metric_snapshots` gains
+queue-pressure gauges (inbound accept-worker mailbox, outbound H1 checkout
+queue, outbound H2 active streams, db_main pool queue) + `h2_window_bytes_*`,
+`memory_available_*`, `memory_total_bytes`, `stream_budget_reclaimed`;
+`performance_metric_snapshots` gains `node` (nullable, NEVER backfilled) +
+`pool_*` and `stream_budget_*` gauges. **Sampling: no new processes** — the
+existing 500ms `:sample_queues` tick folds the node gauges (it already computed
+them and threw them away into the 60s ring), and the 5s `:broadcast_pool_stats`
+tick now samples + folds per-tenant gauges BEFORE the subscriber check, so
+history no longer depends on someone having the tab open. **4 new graphs**
+(picker 6→10): `queue_pressure`, `pools`, `stream_budget`, `memory_window`.
+⚠️ **Traps (all fixed, all load-bearing):** (1) `empty_window?/1` needed a gauge
+clause (`{_k, %{count: c}} -> c == 0`) — a gauge is a map, never `== 0`, so
+without it EVERY tenant window reads non-empty and writes a row per tenant per
+minute forever; all-zero tenant samples are also skipped for the same reason.
+(2) Nullable mins (`stream_budget_min`, `h2_window_bytes_min`,
+`memory_available_min`) — a defaulted 0 reads as "budget exhausted"/"no RAM";
+`MemoryPressure.read_system_memory/0`'s pre-first-poll `{0,0}` sentinel is
+SKIPPED, not folded. (3) `StreamBudget.total_reclaimed/0` is since-boot, so the
+row stores a per-interval delta and `last_reclaimed` is seeded from the LIVE
+counter in `init/1` (0 would make the first flush after every restart claim the
+whole boot history); `do_flush/1` now returns a 4-tuple carrying it. (4) The
+EVERY bucket formatter merges same-minute rows across nodes — sum for counts
+and queues, nil-ignoring MIN for stream budget AND for memory/window (free RAM
+does not add up across machines: the total is true of no node), max for the
+initial-budget reference. Test gotcha: the metrics_tab seed helper derives the
+row id from `snapshot_at`, so two nodes' rows for one minute COLLIDE on the PK
+— merge tests pass plain maps. A **page-wide node picker**
+(`metric_timeline_node`, "All nodes" default) sits in the FILTER PANEL beside
+the time range and appears only when >1 node wrote rows in the window; it
+narrows every timeline series AND every aggregated tile. Its node list is read
+from the SYSTEM table (`PerformanceMetrics.list_nodes/1`), never from the rows
+the selected graph loaded — a system row lands on every flush while a node
+runs, `performance_metric_snapshots.node` is nullable and never backfilled, and
+deriving it per-graph made a page-wide control appear and vanish as the operator
+flipped graphs. ⚠️ The `:live` sections CANNOT follow the filter (node-local ETS
+and registries), so they split three ways: the two provisional
+current-minute sub-cards are SUPPRESSED under a foreign node — sharing
+`live_excluded`, the same flag as the chart's `skip_provisional?`, so the two
+can never disagree; Adaptive Systems / Pool Statistics / Pools by Host stay
+RENDERED, amber-framed and badged `<node>, live — not filtered`, with values at
+FULL contrast (dimming would assert "stale" about a reading that is neither);
+everything aggregated is FILTERED. Every live badge names its node — behind a
+load balancer a sticky cookie picks the backend, so "this instance" cannot be
+acted on. A foreign node also forces `include_current: false`: the in-memory
+window is this node's.
+
 **034-critical-system-event** (ALL 30 tasks DONE test-first incl. two live
 walks; COMMITTED fa7d4860 on branch 034-critical-system-event, PR #108 open)
 — self-monitoring findings become operator

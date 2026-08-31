@@ -202,6 +202,71 @@ defmodule ReactiveProxy.Telemetry.SystemMetricSnapshotTest do
     end
   end
 
+  # Feature 035 — history columns for queue pressure and the adaptive systems.
+  describe "035 history columns" do
+    test "round-trip the queue-pressure gauges" do
+      snapshot =
+        create!(%{
+          inbound_queue_avg: 1.5,
+          inbound_queue_max: 4,
+          outbound_http1_queue_avg: 0.5,
+          outbound_http1_queue_max: 2,
+          outbound_http2_streams_avg: 12.25,
+          outbound_http2_streams_max: 30,
+          db_main_pool_queue_avg: 0.25,
+          db_main_pool_queue_max: 1
+        })
+
+      assert snapshot.inbound_queue_avg == 1.5
+      assert snapshot.inbound_queue_max == 4
+      assert snapshot.outbound_http1_queue_avg == 0.5
+      assert snapshot.outbound_http1_queue_max == 2
+      assert snapshot.outbound_http2_streams_avg == 12.25
+      assert snapshot.outbound_http2_streams_max == 30
+      assert snapshot.db_main_pool_queue_avg == 0.25
+      assert snapshot.db_main_pool_queue_max == 1
+    end
+
+    test "round-trip the adaptive-system columns" do
+      snapshot =
+        create!(%{
+          h2_window_bytes_min: 65_535,
+          h2_window_bytes_max: 4_194_304,
+          memory_available_min: 1_073_741_824,
+          memory_available_avg: 2_147_483_648.0,
+          memory_total_bytes: 34_359_738_368,
+          stream_budget_reclaimed: 3
+        })
+
+      assert snapshot.h2_window_bytes_min == 65_535
+      assert snapshot.h2_window_bytes_max == 4_194_304
+      assert snapshot.memory_available_min == 1_073_741_824
+      assert snapshot.memory_available_avg == 2_147_483_648.0
+      assert snapshot.memory_total_bytes == 34_359_738_368
+      assert snapshot.stream_budget_reclaimed == 3
+    end
+
+    # The whole point of these two being nullable: an unsampled interval must
+    # be distinguishable from a measured zero, which would read as "the window
+    # collapsed" / "no RAM left".
+    test "the unsampled minimums are nil, not zero" do
+      snapshot = create!()
+
+      assert is_nil(snapshot.h2_window_bytes_min)
+      assert is_nil(snapshot.memory_available_min)
+    end
+
+    test "the queue gauges default to zero — a running sampler measured quiet" do
+      snapshot = create!()
+
+      assert snapshot.inbound_queue_max == 0
+      assert snapshot.outbound_http1_queue_max == 0
+      assert snapshot.outbound_http2_streams_max == 0
+      assert snapshot.db_main_pool_queue_max == 0
+      assert snapshot.stream_budget_reclaimed == 0
+    end
+  end
+
   test "is registered in the Telemetry domain" do
     assert SystemMetricSnapshot in DomainInfo.resources(ReactiveProxy.Telemetry)
   end
