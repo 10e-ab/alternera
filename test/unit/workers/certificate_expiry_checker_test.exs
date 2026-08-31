@@ -6,8 +6,8 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
     * an active client certificate whose `valid_until` falls inside the
       30-day warning window produces a `:certificate_expiry` notification
       of the new `upstream_client_cert` type
-    * deleting the certificate resolves (destroys) the notification on
-      the next run
+    * deleting the certificate resolves the notification on the next run
+      (marked recovered and kept as history, not destroyed)
 
   T028 (029) — the same coverage for proxy-ingress client certificate
   registrations (`proxy_client_cert` type; links to the Proxy Users tab,
@@ -154,7 +154,104 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
     |> Ash.destroy!()
 
     run_checker!()
-    assert [] = expiry_notifications(tenant, cert.id)
+    assert [%{resolved_at: resolved_at}] = expiry_notifications(tenant, cert.id)
+    assert resolved_at != nil
+  end
+
+  describe "acknowledged notifications" do
+    # The upsert is refused against an acknowledged row (upsert_condition
+    # acknowledged == false), which ash_postgres raises as StaleRecord. That
+    # is the acknowledgement working, not a failure — logging it would put an
+    # error in logs/error.log on every run, forever, indistinguishable from a
+    # real database problem.
+    test "an ongoing condition stays silenced without an error log", %{tenant: tenant} do
+      cert = create_cert!(tenant, expiring_in_params(10))
+      run_checker!()
+
+      [notification] = expiry_notifications(tenant, cert.id)
+      acknowledge!(notification, tenant)
+
+      # The test env silences Logger entirely, so raise the level for the
+      # duration or the assertion below passes without proving anything.
+      previous_level = Logger.level()
+      Logger.configure(level: :info)
+
+      log =
+        try do
+          ExUnit.CaptureLog.capture_log(fn -> run_checker!() end)
+        after
+          Logger.configure(level: previous_level)
+        end
+
+      refute log =~ "Failed to create notification"
+
+      assert [still] = expiry_notifications(tenant, cert.id)
+      assert still.acknowledged
+    end
+
+    # The trap this closes: acknowledging silenced the row, the sweep skipped
+    # acknowledged rows, so the silenced row survived the certificate being
+    # renewed. When the renewed certificate later neared expiry the upsert hit
+    # that row and was refused — the operator was never told again.
+    test "a renewed certificate that later nears expiry notifies again", %{tenant: tenant} do
+      cert = create_cert!(tenant, expiring_in_params(10))
+      run_checker!()
+
+      [notification] = expiry_notifications(tenant, cert.id)
+      acknowledge!(notification, tenant)
+
+      # The certificate leaves the expiring set (deactivated here; a renewal
+      # does the same), so the run marks the notification recovered.
+      # Thread the returned record: Ash compares against the struct it is
+      # given, so reactivating a stale `active: true` copy is a silent no-op.
+      deactivated = set_active!(cert, false, tenant)
+      run_checker!()
+
+      assert [recovered] = expiry_notifications(tenant, cert.id)
+      assert recovered.resolved_at != nil
+
+      # The same certificate is expiring again.
+      reactivated = set_active!(deactivated, true, tenant)
+      assert reactivated.active, "precondition: the cert must be back in the expiring set"
+      run_checker!()
+
+      assert [revived] = expiry_notifications(tenant, cert.id)
+      assert revived.resolved_at == nil
+      assert revived.acknowledged == false, "a recurrence must be visible again"
+    end
+
+    test "recovery keeps the row as history rather than deleting it", %{tenant: tenant} do
+      cert = create_cert!(tenant, expiring_in_params(10))
+      run_checker!()
+      assert [_notification] = expiry_notifications(tenant, cert.id)
+
+      set_active!(cert, false, tenant)
+      run_checker!()
+
+      assert [recovered] = expiry_notifications(tenant, cert.id)
+      assert recovered.resolved_at != nil
+    end
+  end
+
+  # The proxy-client registration test deletes its cert outright; the row is
+  # kept as recovered history rather than removed.
+
+  defp acknowledge!(notification, tenant) do
+    user = TestHelpers.create_user(%{current_tenant_id: tenant.id})
+
+    Ash.update!(notification, %{acknowledged_by_id: user.id},
+      action: :acknowledge,
+      tenant: tenant.id,
+      authorize?: false
+    )
+  end
+
+  defp set_active!(cert, active?, tenant) do
+    action = if active?, do: :activate, else: :deactivate
+
+    cert
+    |> Ash.Changeset.for_update(action, %{}, tenant: tenant.id, authorize?: false)
+    |> Ash.update!()
   end
 
   describe "proxy client certificates (T028, feature 029)" do
@@ -207,7 +304,11 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
       |> Ash.destroy!()
 
       run_checker!()
-      assert [] = expiry_notifications(tenant, cert.id, "proxy_client_cert")
+
+      assert [%{resolved_at: resolved_at}] =
+               expiry_notifications(tenant, cert.id, "proxy_client_cert")
+
+      assert resolved_at != nil
     end
   end
 
@@ -256,7 +357,8 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
       |> Ash.destroy!()
 
       run_checker!()
-      assert [] = expiry_notifications(tenant, cert.id, "server_cert")
+      assert [%{resolved_at: resolved_at}] = expiry_notifications(tenant, cert.id, "server_cert")
+      assert resolved_at != nil
     end
 
     test "without the reverse-proxy license the finder is skipped and a stale warning is retired",
@@ -273,7 +375,8 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
       Licensing.put_test_override(:features, Map.put(global, :reverse_proxy, false))
 
       run_checker!()
-      assert [] = expiry_notifications(tenant, cert.id, "server_cert")
+      assert [%{resolved_at: resolved_at}] = expiry_notifications(tenant, cert.id, "server_cert")
+      assert resolved_at != nil
     end
   end
 
@@ -375,7 +478,8 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
 
       run_checker!()
 
-      assert [] = installation_expiry_notifications(orphan_id)
+      assert [%{resolved_at: resolved_at}] = installation_expiry_notifications(orphan_id)
+      assert resolved_at != nil
     end
 
     test "the sweep leaves installation notifications from other producers alone" do
@@ -403,8 +507,10 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
 
       run_checker!()
 
-      assert [] = installation_expiry_notifications(cert.id),
+      assert [%{resolved_at: resolved_at}] = installation_expiry_notifications(cert.id),
              "a certificate that no longer serves the port must not keep warning"
+
+      assert resolved_at != nil, "the row is kept as history, marked recovered"
     end
   end
 

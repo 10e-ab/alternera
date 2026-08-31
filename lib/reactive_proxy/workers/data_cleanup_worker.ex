@@ -317,13 +317,20 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     end
   end
 
+  # Rows that are finished with: acknowledged, or recovered (kept as history
+  # since feature 034 rather than deleted on recovery). A notification still
+  # describing a live, unhandled condition is never swept, however old.
   defp cleanup_old_notifications(tenant, stats) do
     cutoff = DateTime.utc_now() |> DateTime.add(-30, :day)
 
     total_deleted =
       delete_in_batches(
         ReactiveProxy.Accounts.Notification,
-        expr(tenant_id == ^tenant.id and acknowledged == true and acknowledged_at < ^cutoff),
+        expr(
+          tenant_id == ^tenant.id and
+            ((acknowledged == true and acknowledged_at < ^cutoff) or
+               (not is_nil(resolved_at) and resolved_at < ^cutoff))
+        ),
         tenant.id,
         "acknowledged notifications"
       )

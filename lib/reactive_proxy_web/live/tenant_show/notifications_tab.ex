@@ -155,7 +155,7 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
               :for={notification <- @notifications}
               class={[
                 "px-6 py-4 flex items-start gap-4",
-                notification.acknowledged && "opacity-60"
+                (notification.acknowledged || notification.resolved_at) && "opacity-60"
               ]}
             >
               <%!-- Severity icon --%>
@@ -187,6 +187,14 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
                   <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400">
                     {format_category(notification.category)}
                   </span>
+                  <%= if notification.resolved_at do %>
+                    <span
+                      id={"tenant-notification-#{notification.id}-resolved"}
+                      class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400"
+                    >
+                      <.icon name="hero-arrow-uturn-left" class="w-3 h-3 mr-1" /> Recovered
+                    </span>
+                  <% end %>
                   <%= if notification.acknowledged do %>
                     <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400">
                       <.icon name="hero-check" class="w-3 h-3 mr-1" /> Acknowledged
@@ -196,6 +204,9 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
                 <p class="mt-1 text-sm text-gray-700 dark:text-gray-300">{notification.message}</p>
                 <div class="mt-1 flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
                   <span>Created {format_datetime(notification.inserted_at, @timezone)}</span>
+                  <span :if={notification.resolved_at}>
+                    Recovered {format_datetime(notification.resolved_at, @timezone)}
+                  </span>
                   <%= if notification.acknowledged do %>
                     <span>
                       Acknowledged {format_datetime(notification.acknowledged_at, @timezone)}

@@ -91,7 +91,12 @@ defmodule ReactiveProxy.Accounts.Notification do
     read :pending_for_tenant do
       argument :tenant_id, :uuid, allow_nil?: false
 
-      filter expr(tenant_id == ^arg(:tenant_id) and acknowledged == false)
+      # Recovered rows are history: they stay in the tenant's notifications
+      # tab but must not keep nagging from the banner.
+      filter expr(
+               tenant_id == ^arg(:tenant_id) and acknowledged == false and
+                 is_nil(resolved_at)
+             )
 
       prepare fn query, _context ->
         query

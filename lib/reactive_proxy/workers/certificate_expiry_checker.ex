@@ -270,7 +270,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
     case Ash.read(
            Notification
            |> Ash.Query.filter(
-             expr(is_nil(tenant_id) and category == :certificate_expiry and acknowledged == false)
+             expr(is_nil(tenant_id) and category == :certificate_expiry and is_nil(resolved_at))
            ),
            actor: actor
          ) do
@@ -281,8 +281,8 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
           |> Enum.reject(&MapSet.member?(active_refs, &1.reference_id))
 
         Enum.each(stale, fn notification ->
-          case Ash.destroy(notification, actor: actor) do
-            :ok ->
+          case Ash.update(notification, %{}, action: :resolve, actor: actor) do
+            {:ok, _resolved} ->
               :ok
 
             {:error, error} ->
@@ -456,36 +456,102 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
           "#{format_cert_type(type)} \"#{name}\" expires in #{days_until} days"
       end
 
-    case Ash.create(
-           Notification,
-           %{
-             tenant_id: tenant_id,
-             category: :certificate_expiry,
-             severity: severity,
-             title: title,
-             message: message,
-             reference_id: reference_id,
-             link: cert_link(tenant_id, type),
-             link_text: "View Certificates",
-             metadata: %{
-               "cert_type" => to_string(type),
-               "cert_id" => cert_id,
-               "valid_until" => DateTime.to_iso8601(valid_until),
-               "days_until_expiry" => days_until
-             }
-           },
+    attrs = %{
+      tenant_id: tenant_id,
+      category: :certificate_expiry,
+      severity: severity,
+      title: title,
+      message: message,
+      reference_id: reference_id,
+      link: cert_link(tenant_id, type),
+      link_text: "View Certificates",
+      metadata: %{
+        "cert_type" => to_string(type),
+        "cert_id" => cert_id,
+        "valid_until" => DateTime.to_iso8601(valid_until),
+        "days_until_expiry" => days_until
+      }
+    }
+
+    case find_notification(reference_id, tenant_id, actor) do
+      %{resolved_at: resolved_at} = existing when not is_nil(resolved_at) ->
+        revive_notification(existing, attrs, reference_id, tenant_id, actor)
+
+      _absent_or_active ->
+        create_notification(attrs, reference_id, tenant_id, actor)
+    end
+  end
+
+  # This certificate was expiring, stopped (renewed, replaced, deactivated),
+  # and is now expiring again. Reusing the row means explicitly undoing both
+  # the recovery and any earlier acknowledgement — otherwise the resurrected
+  # notification inherits the old one's silence and the operator is never told.
+  defp revive_notification(existing, attrs, reference_id, tenant_id, actor) do
+    revive_attrs = Map.take(attrs, [:severity, :title, :message, :link, :link_text, :metadata])
+
+    case Ash.update(existing, revive_attrs,
+           action: :revive,
            actor: actor,
            tenant: tenant_id
          ) do
-      {:ok, _notification} ->
+      {:ok, _revived} ->
         true
 
       {:error, error} ->
         Logger.error(
-          "[CertificateExpiryChecker] Failed to create notification for #{reference_id}: #{inspect(error)}"
+          "[CertificateExpiryChecker] Failed to revive notification for #{reference_id}: #{inspect(error)}"
         )
 
         false
+    end
+  end
+
+  defp create_notification(attrs, reference_id, tenant_id, actor) do
+    case Ash.create(Notification, attrs, actor: actor, tenant: tenant_id) do
+      {:ok, _notification} ->
+        true
+
+      # The :create upsert carries `upsert_condition acknowledged == false`, so
+      # a row a user has acknowledged matches zero rows and ash_postgres raises
+      # StaleRecord. That is the acknowledgement working as designed — logging
+      # it as a failure would put an error in logs/error.log on every run,
+      # forever, indistinguishable from a real database problem.
+      {:error, %Ash.Error.Invalid{errors: errors}} = error ->
+        if Enum.any?(errors, &match?(%Ash.Error.Changes.StaleRecord{}, &1)) do
+          false
+        else
+          log_create_failure(reference_id, error)
+        end
+
+      {:error, _} = error ->
+        log_create_failure(reference_id, error)
+    end
+  end
+
+  defp log_create_failure(reference_id, error) do
+    Logger.error(
+      "[CertificateExpiryChecker] Failed to create notification for #{reference_id}: #{inspect(error)}"
+    )
+
+    false
+  end
+
+  defp find_notification(reference_id, tenant_id, actor) do
+    query = Ash.Query.filter(Notification, expr(reference_id == ^reference_id))
+
+    case Ash.read(query, actor: actor, tenant: tenant_id) do
+      {:ok, [notification | _]} ->
+        notification
+
+      {:ok, []} ->
+        nil
+
+      {:error, error} ->
+        Logger.error(
+          "[CertificateExpiryChecker] Failed to read notification #{reference_id}: #{inspect(error)}"
+        )
+
+        nil
     end
   end
 
@@ -496,28 +562,34 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
         "cert_expiry:#{type}:#{cert_id}"
       end)
 
-    # Find existing cert_expiry notifications for this tenant
+    # Acknowledged rows are deliberately included. Skipping them used to leave
+    # a silenced notification behind after the certificate was renewed, and
+    # when that certificate later neared expiry again the upsert hit the
+    # acknowledged row and was refused — the operator was never told twice.
+    # Marking it recovered frees the slot for the recurrence to revive.
     case Ash.read(
            Notification
            |> Ash.Query.filter(
              expr(
                tenant_id == ^tenant_id and category == :certificate_expiry and
-                 acknowledged == false
+                 is_nil(resolved_at)
              )
            ),
            actor: actor,
            tenant: tenant_id
          ) do
       {:ok, notifications} ->
-        # Destroy notifications whose certs are no longer expiring
+        # Retire notifications whose certs are no longer expiring. The row is
+        # kept as history so an operator can still see that a certificate was
+        # once close to expiry and was dealt with.
         stale =
           Enum.filter(notifications, fn n ->
             not MapSet.member?(active_refs, n.reference_id)
           end)
 
         Enum.each(stale, fn notification ->
-          case Ash.destroy(notification, actor: actor, tenant: tenant_id) do
-            :ok ->
+          case Ash.update(notification, %{}, action: :resolve, actor: actor, tenant: tenant_id) do
+            {:ok, _resolved} ->
               :ok
 
             {:error, error} ->
