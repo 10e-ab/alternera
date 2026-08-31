@@ -690,11 +690,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
       send_pool_stats_update(view, broadcast_payload(tenant.id, :no_update))
 
-      assert_push_event(view, "timeline:append", %{graph_type: "recording_depth", bucket: bucket})
+      # The payload's own values are in the PATTERN, not asserted after a
+      # match-anything bind. The tab subscribes to real `:pool_stats`
+      # broadcasts, so a live 5s tick can land during the wait carrying this
+      # machine's actual numbers; a loose `bucket: bucket` accepts that foreign
+      # event and then fails on the fields. Matching the values makes
+      # `assert_push_event` skip it and keep waiting for ours.
+      assert_push_event(view, "timeline:append", %{
+        graph_type: "recording_depth",
+        bucket: %{exchange: 6, ws_message: 0} = bucket
+      })
+
       assert bucket.provisional == true
-      # Peak per buffer, from the payload's system.depth gauges.
-      assert bucket.exchange == 6
-      assert bucket.ws_message == 0
     end
 
     # ── Feature 035: the state-backed series tick from live state ───────
@@ -707,12 +714,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
       send_pool_stats_update(view, broadcast_payload(tenant.id, :no_update))
 
-      assert_push_event(view, "timeline:append", %{graph_type: "queue_pressure", bucket: bucket})
+      assert_push_event(view, "timeline:append", %{
+        graph_type: "queue_pressure",
+        bucket:
+          %{inbound: 2, outbound_http1: 4, outbound_http2_streams: 17, db_traffic: 8} = bucket
+      })
+
       assert bucket.provisional == true
-      assert bucket.inbound == 2
-      assert bucket.outbound_http1 == 4
-      assert bucket.outbound_http2_streams == 17
-      assert bucket.db_traffic == 8
     end
 
     test "pools appends live and registered counts from the summary", %{
@@ -723,11 +731,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
       send_pool_stats_update(view, broadcast_payload(tenant.id, :no_update))
 
-      assert_push_event(view, "timeline:append", %{graph_type: "pools", bucket: bucket})
-      assert bucket.http1_live == 2
-      assert bucket.http1_registered == 3
-      assert bucket.http2_live == 1
-      assert bucket.http2_registered == 1
+      assert_push_event(view, "timeline:append", %{
+        graph_type: "pools",
+        bucket: %{http1_live: 2, http1_registered: 3, http2_live: 1, http2_registered: 1}
+      })
     end
 
     test "stream_budget appends active, budget and the reference line", %{
@@ -738,10 +745,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
       send_pool_stats_update(view, broadcast_payload(tenant.id, :no_update))
 
-      assert_push_event(view, "timeline:append", %{graph_type: "stream_budget", bucket: bucket})
-      assert bucket.active == 7
-      assert bucket.budget == 100
-      assert bucket.initial == 100
+      assert_push_event(view, "timeline:append", %{
+        graph_type: "stream_budget",
+        bucket: %{active: 7, budget: 100, initial: 100}
+      })
     end
 
     test "memory_window appends RAM and the adaptive window", %{conn: conn, tenant: tenant} do
@@ -749,9 +756,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
       send_pool_stats_update(view, broadcast_payload(tenant.id, :no_update))
 
-      assert_push_event(view, "timeline:append", %{graph_type: "memory_window", bucket: bucket})
-      assert bucket.memory_available == 1_048_576
-      assert bucket.h2_window == 65_535
+      assert_push_event(view, "timeline:append", %{
+        graph_type: "memory_window",
+        bucket: %{memory_available: 1_048_576, h2_window: 65_535}
+      })
     end
 
     test "memory_window skips the pre-first-poll sentinel", %{conn: conn, tenant: tenant} do
@@ -766,7 +774,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       send_pool_stats_update(view, payload)
 
       # A point at 0 bytes available would read as a node that ran out of RAM.
-      refute_push_event(view, "timeline:append", %{graph_type: "memory_window", bucket: _})
+      # Refute THAT bucket specifically: a real `:pool_stats` broadcast can land
+      # during the wait carrying this machine's actual RAM, and refuting every
+      # memory_window append fails on it while saying nothing about the sentinel.
+      refute_push_event(view, "timeline:append", %{bucket: %{memory_available: 0}})
     end
 
     defp select_graph(conn, graph) do
