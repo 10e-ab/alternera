@@ -268,9 +268,9 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
-**034-critical-system-event** (T001–T019 DONE test-first, UNCOMMITTED on
-branch 034-critical-system-event; T020 `mix precommit` + T021 quickstart walk
-OPEN, T021 user-gated) — self-monitoring findings become operator
+**034-critical-system-event** (ALL 30 tasks DONE test-first incl. two live
+walks; COMMITTED fa7d4860 on branch 034-critical-system-event, PR #108 open)
+— self-monitoring findings become operator
 notifications. Rides `Accounts.Notification`'s already-present `:system`
 category (was unused) + nullable `tenant_id` + NULLS-NOT-DISTINCT identity;
 ONE additive migration (`20260830122408` `resolved_at`, applied to the TEST
