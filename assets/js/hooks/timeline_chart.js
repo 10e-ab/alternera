@@ -77,59 +77,77 @@ const TimelineChart = {
     body_size: ["#0072B2", "#E69F00", "#56B4E9", "#D55E00"]
   },
 
-  // Past this many points a window packs its minutes closer together than a
-  // marker is wide: the dots merge into a band, there is nothing left to aim
-  // at, and the marker elements cost more than the whole rest of the chart.
-  // Measured on a 7-day window (10,080 minutes) at four series: 80,746 SVG
-  // nodes and 2.5s to render with markers, against 118 nodes and 0.36s
-  // without.
-  MAX_HOVERABLE_POINTS: 400,
-
-  windowPointCount() {
-    const bucketMs = this.bucketMs();
-    return bucketMs > 0 && this.windowSpanMs > 0 ? this.windowSpanMs / bucketMs : 0;
-  },
-
-  hoverableWindow() {
-    const points = this.windowPointCount();
-    return points > 0 && points <= this.MAX_HOVERABLE_POINTS;
-  },
-
-  // Markers do two jobs.
+  // No dot per bucket, on any series, at any width. A minute is a point on a
+  // line, and at the densities these windows reach — twelve hours is 720
+  // minutes across a plot a few hundred pixels wide — the dots pack tighter
+  // than they are wide, merge into a band and hide the line they were drawn
+  // on. They are not cheap either: a 7-day window at four series measured
+  // 80,746 SVG nodes and 2.5s to render with markers, against 118 nodes and
+  // 0.36s without.
   //
-  // A series that gaps needs its points DRAWN, not just connected: latency is
-  // only sampled in the minutes that served traffic, and those minutes are
-  // often isolated — a lone point has no neighbour to draw a line to, so with
-  // markers off the measurement is simply invisible. That holds at any
-  // density, which is why those series always keep their markers.
-  //
-  // And a marker is the only thing the tooltip can be aimed at, so the
-  // continuous series — which used to draw none, and stayed clean that way —
-  // now get them too, but only while the window is sparse enough to both
-  // afford them and read as separate points.
-  markerSize(graphType) {
-    if (this.gapValueFor(graphType) === null) return 3;
-    if (!this.hoverableWindow()) return 0;
-
-    return this.windowPointCount() > 150 ? 2 : 3;
-  },
-
-  // On the measurement, not everywhere. A shared tooltip opens wherever the
-  // cursor happens to be inside the plot and then sits on top of the data the
-  // reader came to look at — including on top of a drag-to-zoom selection
-  // while it is being made. Intersect mode opens it only when the cursor is on
-  // a point, which needs a marker to aim at: a window too dense for markers
-  // keeps the shared tooltip, because at that density there is no single point
-  // to hover anyway.
-  //
-  // `shared` must be false wherever `intersect` is on: ApexCharts throws if
-  // both are enabled.
-  tooltipConfig(graphType) {
-    const intersect = this.markerSize(graphType) > 0;
-
+  // Two kinds of point are still marked, both through `markers.discrete`, so
+  // that a handful of dots mean something instead of every bucket meaning
+  // nothing: an isolated measurement, which has no neighbour to draw a
+  // segment to and would otherwise render as nothing at all, and the
+  // provisional current minute, which is an estimate rather than a reading.
+  markerConfig(series) {
     return {
-      shared: !intersect,
-      intersect,
+      size: 0,
+      strokeWidth: 0,
+      discrete: series ? this.discreteMarkers(series) : []
+    };
+  },
+
+  // Provisional entries come last on purpose: ApexCharts lets the last
+  // matching discrete entry win, so an isolated point that is also the
+  // current minute reads as provisional.
+  discreteMarkers(series) {
+    return [...this.isolatedMarkers(series), ...this.provisionalMarkers(series)];
+  },
+
+  // A measured minute with a gap on either side. Drawing a line needs two
+  // points, so a lone sample has nothing to connect to and disappears — which
+  // is exactly the shape a latency graph takes on a quiet tenant, since those
+  // series are only sampled in the minutes that served traffic. Only the
+  // gapping series can produce one; the count-shaped series are continuous by
+  // construction, so they never enter the loop.
+  isolatedMarkers(series) {
+    if (this.gapValueFor(this.graphType) !== null) return [];
+
+    const colors = this.colors[this.graphType] || this.colors.requests;
+    const discrete = [];
+
+    series.forEach((s, seriesIndex) => {
+      const points = s.data || [];
+      const color = colors[seriesIndex] || colors[0];
+
+      points.forEach((p, dataPointIndex) => {
+        if (p.y == null) return;
+
+        const prev = points[dataPointIndex - 1];
+        const next = points[dataPointIndex + 1];
+        if ((prev && prev.y != null) || (next && next.y != null)) return;
+
+        discrete.push({
+          seriesIndex,
+          dataPointIndex,
+          fillColor: color,
+          strokeColor: color,
+          size: 3
+        });
+      });
+    });
+
+    return discrete;
+  },
+
+  // Cursor-following and shared: with nothing drawn to aim at, a tooltip that
+  // opens only on a point would never open. It names every series at the
+  // hovered minute, which is also how the reader compares two lines.
+  tooltipConfig(graphType) {
+    return {
+      shared: true,
+      intersect: false,
       x: { formatter: this.getTooltipDateFormatter() },
       theme: "dark",
       y: {
@@ -561,7 +579,7 @@ const TimelineChart = {
       stroke: chartType === "line" ? this.strokeConfig(graphType) : {},
       xaxis: this.buildXAxisConfig(),
       yaxis: this.getYAxisConfig(graphType),
-      markers: { size: this.markerSize(graphType), strokeWidth: 0 },
+      markers: this.markerConfig(),
       colors: this.colors[graphType] || this.colors.requests,
       dataLabels: { enabled: false },
       // An empty window says so, rather than autoscaling an all-zero series
@@ -734,7 +752,7 @@ const TimelineChart = {
       this.chart.updateOptions(
         {
           xaxis: this.buildXAxisConfig(),
-          markers: { discrete: [] },
+          markers: this.markerConfig(),
           series: this.getSeriesConfig(graphType)
         },
         false,
@@ -770,13 +788,7 @@ const TimelineChart = {
     this.chart.updateOptions(
       {
         xaxis: this.buildXAxisConfig(),
-        markers: {
-          size: this.markerSize(this.graphType),
-          strokeWidth: 0,
-          discrete: this.provisionalMarkers(series)
-        },
-        // A range change moves the window across the density threshold without
-        // recreating the chart, so the tooltip mode has to travel with it.
+        markers: this.markerConfig(series),
         tooltip: this.tooltipConfig(this.graphType),
         series
       },
