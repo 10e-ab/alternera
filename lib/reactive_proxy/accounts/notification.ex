@@ -84,7 +84,29 @@ defmodule ReactiveProxy.Accounts.Notification do
 
       upsert? true
       upsert_identity :unique_reference_per_tenant
-      upsert_fields [:severity, :title, :message, :link, :link_text, :metadata, :updated_at]
+
+      # Raising a notification asserts the condition is happening NOW, so the
+      # row must not stay marked recovered. The facade routes a resolved row
+      # to `:revive` instead, but that decision is made from a separate read:
+      # if a concurrent `resolve` lands in between, the upsert runs against a
+      # row it believed was active. Clearing `resolved_at` here makes that
+      # race harmless — without it the row keeps fresh, active content while
+      # every "active" filter excludes it, which is silence about a live
+      # condition, the one outcome this whole feature exists to prevent.
+      # `:revive` is still what clears an ACKNOWLEDGEMENT; this does not.
+      change set_attribute(:resolved_at, nil)
+
+      upsert_fields [
+        :severity,
+        :title,
+        :message,
+        :link,
+        :link_text,
+        :metadata,
+        :resolved_at,
+        :updated_at
+      ]
+
       upsert_condition expr(acknowledged == false)
     end
 

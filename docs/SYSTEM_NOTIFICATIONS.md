@@ -99,6 +99,31 @@ unaffected. The count also resets when a node restarts, which is deliberate: a
 genuinely degraded dependency re-qualifies within two checks, and a durable
 count would keep a stale streak across a deploy that fixed the problem.
 
+**Known limitation — node-local findings are filed installation-wide.** Some
+of what the check reports is true of one node rather than the installation:
+the proxy listener process, this BEAM's memory and process counts, this
+node's recording buffers. The notification reference (`system:health:<dep>`)
+carries no node identity, and the job is deduplicated cluster-wide, so:
+
+* a dependency that is down on node A is raised under the shared reference;
+* the next tick may execute on node B, where the same dependency is healthy;
+* node B's run resolves the row, and the banner shows it as recovered while
+  node A is still broken.
+
+The reverse also holds — a single sick node keeps raising a row that reads as
+though it were installation-wide. The `node` field in the notification's
+metadata records which node actually made the observation, so the row can be
+read correctly, but it does not stop the flip-flop. Treat health notifications
+in a multi-node deployment as "at least one node saw this", and use
+`GET /health` per node to find out which. On a single-node installation —
+which is the common case — none of this applies.
+
+Closing this properly means running the check on every node rather than once
+per cluster, and giving node-local dependencies per-node references. That is a
+change to how the check is scheduled, not a tweak to the notification; doing
+only half of it (per-node references under a cluster-wide job) would be worse,
+leaving rows that no later tick ever clears.
+
 ## Tuning
 
 Port monitor (`:reactive_proxy, :monitoring` config):

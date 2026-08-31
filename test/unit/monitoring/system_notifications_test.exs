@@ -238,6 +238,45 @@ defmodule ReactiveProxy.Monitoring.SystemNotificationsTest do
     end
   end
 
+  # The facade decides revive-vs-refresh from a read taken before the write,
+  # so a concurrent resolve between the two leaves the refresh running against
+  # a row it believed was active. Driven directly here, since the interleaving
+  # cannot be staged through the facade.
+  describe "a refresh that races a resolve" do
+    test "does not leave a resolved row carrying a live condition" do
+      assert :created = raise_condition()
+      assert :resolved = SystemNotifications.resolve(@ref)
+
+      # Exactly what the facade's refresh branch would do, had the resolve
+      # landed after its read.
+      {:ok, _} =
+        Ash.create(
+          Notification,
+          %{
+            tenant_id: nil,
+            category: :system,
+            severity: :error,
+            title: "Test condition",
+            message: "still happening",
+            reference_id: @ref,
+            link: "/admin?admin_tab=notifications",
+            link_text: "View system notifications",
+            metadata: %{}
+          },
+          actor: system(),
+          authorize?: false
+        )
+
+      notification = fetch()
+      assert notification.message == "still happening"
+
+      # The row describes something happening now, so it must not still be
+      # filed as recovered — that combination is invisible everywhere.
+      assert notification.resolved_at == nil
+      assert SystemNotifications.fetch_active(@ref) != nil
+    end
+  end
+
   describe "isolation from other producers" do
     test "only touches its own reference" do
       assert :created = raise_condition(reference: "system:one")

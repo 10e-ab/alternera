@@ -173,7 +173,15 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
           metadata: %{
             "dependency" => to_string(key),
             "status" => dependency.status,
-            "streak" => streak
+            "streak" => streak,
+            # Several of these dependencies are facts about ONE node — the
+            # listener process, this BEAM's memory, this node's ETS buffers —
+            # but the reference they are filed under is installation-wide.
+            # Recording the observer is the difference between "the listener
+            # is down" and "the listener was down on the node that ran the
+            # check". See the multi-instance section of
+            # docs/SYSTEM_NOTIFICATIONS.md.
+            "node" => to_string(Node.self())
           }
         )
 

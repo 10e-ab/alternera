@@ -264,18 +264,42 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)
   end
 
-  defp assign_notifications(socket, tenant_id) do
-    tenant_notifications = if tenant_id, do: load_pending_notifications(tenant_id), else: []
+  # `scope` names which list a broadcast actually changed, so an event on one
+  # does not pay for a read of the other. A super admin sits on both topics,
+  # and the tenant one fires on every ordinary certificate acknowledgement.
+  # `:all` is the initial load, where neither list is in the socket yet.
+  defp assign_notifications(socket, tenant_id, scope \\ :all) do
+    tenant_notifications =
+      if reload?(socket, scope, :tenant_notifications, scope != :installation) do
+        if tenant_id, do: load_pending_notifications(tenant_id), else: []
+      else
+        socket.assigns[:tenant_notifications] || []
+      end
 
     installation_notifications =
-      if installation_scope?(socket), do: load_installation_notifications(), else: []
+      if reload?(socket, scope, :installation_notifications, scope == :installation) do
+        if installation_scope?(socket), do: load_installation_notifications(), else: []
+      else
+        socket.assigns[:installation_notifications] || []
+      end
 
     socket
+    |> assign(:tenant_notifications, tenant_notifications)
+    |> assign(:installation_notifications, installation_notifications)
     |> assign(
       :persistent_notifications,
       order_notifications(installation_notifications ++ tenant_notifications)
     )
     |> assign(:notifications_revision, socket.assigns[:notifications_revision] || 0)
+  end
+
+  # Always load on `:all`, and always load a list the socket has never held —
+  # skipping that would leave the banner permanently missing half its content
+  # if the first event to arrive happened to be scoped to the other half.
+  defp reload?(_socket, :all, _key, _scoped?), do: true
+
+  defp reload?(socket, _scope, key, scoped?) do
+    scoped? or not Map.has_key?(socket.assigns, key)
   end
 
   # A LiveComponent cannot subscribe to PubSub, and this hook halts the
@@ -450,11 +474,11 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   defp broadcast_notification_change(tenant_id),
     do: SystemNotifications.broadcast_change(tenant_id)
 
-  defp handle_notification_info({:notifications_updated, _scope}, socket) do
+  defp handle_notification_info({:notifications_updated, scope}, socket) do
     tenant_id =
       socket.assigns[:current_tenant_id] || socket.assigns.current_user.current_tenant_id
 
-    {:halt, socket |> assign_notifications(tenant_id) |> bump_revision()}
+    {:halt, socket |> assign_notifications(tenant_id, scope) |> bump_revision()}
   end
 
   defp handle_notification_info(_msg, socket) do
