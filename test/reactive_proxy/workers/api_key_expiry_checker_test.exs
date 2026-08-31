@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryCheckerTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.Notification
+  alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.Workers.ApiKeyExpiryChecker
 
   setup do
@@ -53,9 +54,19 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryCheckerTest do
     key
   end
 
+  # Live rows only. A key that was renewed or removed keeps its notification
+  # as recovered history rather than having it deleted, so "retired" means no
+  # UNRESOLVED row.
   defp api_key_notifications do
     Notification
-    |> Ash.Query.filter(expr(category == :security))
+    |> Ash.Query.filter(expr(category == :security and is_nil(resolved_at)))
+    |> Ash.read!(authorize?: false)
+    |> Enum.filter(&String.starts_with?(&1.reference_id, "api_key_expiry:"))
+  end
+
+  defp recovered_api_key_notifications do
+    Notification
+    |> Ash.Query.filter(expr(category == :security and not is_nil(resolved_at)))
     |> Ash.read!(authorize?: false)
     |> Enum.filter(&String.starts_with?(&1.reference_id, "api_key_expiry:"))
   end
@@ -127,6 +138,7 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryCheckerTest do
 
       assert :ok = run()
       assert api_key_notifications() == []
+      assert [_kept_as_history] = recovered_api_key_notifications()
     end
 
     test "upserts rather than duplicating across runs", %{tenant: tenant, user: user} do
@@ -221,6 +233,31 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryCheckerTest do
       # operator back to the page they were standing on. A tenantless key is
       # a super-admin key, managed on its owner's own API keys page.
       assert notification.link == "/settings?settings_tab=api"
+    end
+
+    # `broadcast(nil)` used to be a no-op, so a super admin watching the
+    # banner learned about a tenantless key's expiry only on the next reload.
+    test "announces on the installation topic", %{user: user} do
+      key =
+        ReactiveProxy.Accounts.ApiKey
+        |> Ash.Changeset.for_create(:create, %{
+          user_id: user.id,
+          tenant_id: nil,
+          name: "Broadcasting installation key",
+          expires_at: DateTime.add(DateTime.utc_now(), 365, :day)
+        })
+        |> Ash.create!(authorize?: false)
+
+      set_expiry(key, 5)
+
+      Phoenix.PubSub.subscribe(
+        ReactiveProxy.PubSub,
+        SystemNotifications.topic()
+      )
+
+      assert :ok = run()
+
+      assert_receive {:notifications_updated, :installation}
     end
   end
 

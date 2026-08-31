@@ -179,20 +179,13 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
             else: MapSet.new()
 
         {:ok,
-         %{
-           created: created,
-           resolved: resolve_stale_endpoint_cert_notifications(active_refs, actor)
-         }}
+         endpoint_stats(created, resolve_stale_endpoint_cert_notifications(active_refs, actor))}
 
       :no_active_certificate ->
         # Nothing serves the port right now. Any surviving warning is stale —
         # "no endpoint certificate at all" is the boot log's job, not a
         # lingering expiry notice about a certificate that is gone.
-        {:ok,
-         %{
-           created: 0,
-           resolved: resolve_stale_endpoint_cert_notifications(MapSet.new(), actor)
-         }}
+        {:ok, endpoint_stats(0, resolve_stale_endpoint_cert_notifications(MapSet.new(), actor))}
 
       {:error, error} ->
         Logger.error(
@@ -201,6 +194,21 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
 
         {:ok, %{created: 0, resolved: 0}}
     end
+  end
+
+  # The per-tenant path announces its own changes; this one has to as well, or
+  # a super admin watching the banner learns that the certificate fronting the
+  # port for every tenant is expiring only when they next reload the page.
+  defp endpoint_stats(created, resolved) do
+    if created > 0 or resolved > 0 do
+      Phoenix.PubSub.broadcast(
+        ReactiveProxy.PubSub,
+        SystemNotifications.topic(),
+        {:notifications_updated, :installation}
+      )
+    end
+
+    %{created: created, resolved: resolved}
   end
 
   # Renew only when this installation actually provisions its own endpoint
@@ -287,17 +295,11 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
           |> Enum.filter(&String.starts_with?(&1.reference_id, @endpoint_cert_ref_prefix))
           |> Enum.reject(&MapSet.member?(active_refs, &1.reference_id))
 
+        # Through the facade, like the raise path: it owns the resolve action,
+        # the already-resolved no-op and the error logging. `broadcast: false`
+        # because `endpoint_stats/2` announces once for the whole run.
         Enum.each(stale, fn notification ->
-          case Ash.update(notification, %{}, action: :resolve, actor: actor) do
-            {:ok, _resolved} ->
-              :ok
-
-            {:error, error} ->
-              Logger.error(
-                "[CertificateExpiryChecker] Failed to resolve installation notification " <>
-                  "#{notification.id}: #{inspect(error)}"
-              )
-          end
+          SystemNotifications.resolve(notification.reference_id, broadcast: false)
         end)
 
         length(stale)

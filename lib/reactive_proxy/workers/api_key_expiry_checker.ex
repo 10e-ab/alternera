@@ -42,6 +42,7 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
   import Ash.Expr
 
   alias ReactiveProxy.Accounts.{ApiKey, Notification}
+  alias ReactiveProxy.Monitoring.SystemNotifications
 
   @error_threshold_days 7
   @warning_threshold_days 30
@@ -240,14 +241,14 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
   # away has nothing in `keys` to drive a per-tenant sweep.
   #
   # Returns {count, tenants_changed}.
-  defp resolve_stale_notifications(keys, existing, actor) do
+  defp resolve_stale_notifications(keys, existing, _actor) do
     active_refs = MapSet.new(keys, &(@ref_prefix <> &1.id))
 
     existing
     |> Map.values()
     |> Enum.reject(&MapSet.member?(active_refs, &1.reference_id))
     |> Enum.reduce({0, MapSet.new()}, fn notification, {count, tenants} ->
-      if destroy(notification, actor) do
+      if retire(notification) do
         {count + 1, MapSet.put(tenants, notification.tenant_id)}
       else
         {count, tenants}
@@ -264,36 +265,19 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
 
     Ash.Query.filter(
       Notification,
-      expr(category == ^@category and acknowledged == false and like(reference_id, ^like))
+      expr(category == ^@category and is_nil(resolved_at) and like(reference_id, ^like))
     )
   end
 
-  # Ash.destroy/2 can answer :ok, {:ok, record} or {:ok, record, notifications}
-  # depending on options and defaults; match all three so a future default flip
-  # cannot turn this into a CaseClauseError that discards the job.
-  defp destroy(notification, actor) do
-    case Ash.destroy(notification,
-           actor: actor,
-           tenant: notification.tenant_id,
-           authorize?: false
-         ) do
-      :ok ->
-        true
-
-      {:ok, _} ->
-        true
-
-      {:ok, _, _} ->
-        true
-
-      {:error, error} ->
-        Logger.error(
-          "[ApiKeyExpiryChecker] Failed to resolve notification " <>
-            "#{notification.id}: #{inspect(error)}"
-        )
-
-        false
-    end
+  # Recovery keeps the row as history rather than deleting it, matching every
+  # other producer in this feature: the key was renewed or removed, and an
+  # operator should still be able to see that it had been about to lapse.
+  # `broadcast: false` because this worker announces once per tenant per run.
+  defp retire(notification) do
+    SystemNotifications.resolve(notification.reference_id,
+      tenant_id: notification.tenant_id,
+      broadcast: false
+    ) == :resolved
   end
 
   # A key with no tenant is a super-admin key, managed on its owner's own API
@@ -303,9 +287,16 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
   defp link(nil), do: @user_api_keys_path
   defp link(tenant_id), do: "/tenants/#{tenant_id}?tenants_tab=api"
 
-  # Installation-scoped rows have no tenant topic to publish on; super admins
-  # pick them up on the next page load.
-  defp broadcast(nil), do: :ok
+  # Installation-scoped rows publish on the installation topic, which the
+  # layout banner subscribes super admins to. This used to be a no-op, so a
+  # tenantless key's warning only appeared on the next page load.
+  defp broadcast(nil) do
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      SystemNotifications.topic(),
+      {:notifications_updated, :installation}
+    )
+  end
 
   defp broadcast(tenant_id) do
     Phoenix.PubSub.broadcast(

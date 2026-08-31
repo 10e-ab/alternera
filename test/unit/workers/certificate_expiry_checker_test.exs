@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
 
   alias ReactiveProxy.Accounts.Notification
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.ReverseProxyTestHelpers
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner, as: Provisioner
   alias ReactiveProxy.SSL.ProxyClientCertificate
@@ -508,6 +509,23 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
 
       assert {:ok, _} = Ash.get(Notification, other.id, authorize?: false),
              "a notification this check does not own must survive its sweep"
+    end
+
+    # This certificate fronts the port for every tenant, so a super admin
+    # watching the banner must not have to reload to learn it is expiring.
+    test "raising and resolving it announces on the installation topic" do
+      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, SystemNotifications.topic())
+
+      cert = create_endpoint_cert!(10)
+      run_checker!()
+      assert_receive {:notifications_updated, :installation}
+
+      cert
+      |> Ash.Changeset.for_update(:deactivate, %{}, authorize?: false)
+      |> Ash.update!()
+
+      run_checker!()
+      assert_receive {:notifications_updated, :installation}
     end
 
     test "deactivating the certificate resolves the notification" do

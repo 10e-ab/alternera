@@ -131,6 +131,22 @@ defmodule ReactiveProxy.Workers.HealthCheckWorkerTest do
       assert notification(:beam) == nil
     end
 
+    # The other direction: the condition improved. The debounce exists to stop
+    # a NEW notification appearing for transient pressure, not to leave a
+    # stale one standing — the banner must not keep saying "down" about a
+    # dependency that has already recovered to degraded.
+    test "a dependency that improves from DOWN to DEGRADED is corrected at once" do
+      assert :ok = HealthCheckWorker.run(result(database: "DOWN"))
+      assert notification(:database).severity == :error
+
+      assert :ok = HealthCheckWorker.run(result(database: "DEGRADED"))
+
+      corrected = notification(:database)
+      assert corrected.severity == :warning
+      assert corrected.title =~ "degraded"
+      refute corrected.title =~ "down"
+    end
+
     test "a DOWN observation supersedes an in-progress degraded streak" do
       assert :ok = HealthCheckWorker.run(result(oban: "DEGRADED"))
       assert notification(:oban) == nil

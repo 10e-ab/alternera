@@ -102,12 +102,18 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
 
   defp reconcile(key, %{status: "DEGRADED"} = dependency, previous) do
     streak = streak(previous) + 1
+    already_raised? = raised?(previous, key)
 
-    if streak >= @degraded_streak_required do
+    # The debounce exists to avoid raising a NEW notification for transient
+    # pressure — not to leave a stale one standing. A dependency that was
+    # DOWN and is now merely DEGRADED has improved, so its notification is
+    # refreshed at once; otherwise the banner would keep saying "down" for
+    # another tick about a condition that had already recovered to degraded.
+    if streak >= @degraded_streak_required or already_raised? do
       notify(key, dependency, :warning, streak)
       %{streak: streak, raised?: true}
     else
-      %{streak: streak, raised?: raised?(previous, key)}
+      %{streak: streak, raised?: already_raised?}
     end
   end
 

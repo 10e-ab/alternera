@@ -43,6 +43,12 @@ return them — both are tenant-scoped by construction.
 Recovered and acknowledged notifications are deleted after 30 days. One
 describing a live, unacknowledged condition is never deleted, however old.
 
+This is how every producer behaves — the resource monitors, the health check,
+and the certificate and API-key expiry checkers alike. A renewed certificate
+or a replaced API key leaves its warning behind as recovered history, and if
+the same certificate or key later approaches expiry again, the notification
+comes back rather than being swallowed by the earlier acknowledgement.
+
 ## What raises a notification
 
 | Reference | Severity | Raised when | Marked recovered when |
