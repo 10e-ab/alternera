@@ -19,6 +19,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
     H2HpackCodecPair
   }
 
+  # Generous: this waits on a full proxied round trip and a loaded runner is
+  # slow, not broken. Split into slices so a dead upgrade process is noticed
+  # long before the whole budget is spent.
+  @frame_recv_timeout_ms 30_000
+  @recv_slice_ms 250
+
   setup do
     # The request path reads settings/rules and the dial gets recorded; own
     # both sandbox connections so neither depends on another test's owner.
@@ -81,8 +87,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
     parent = self()
     ref = make_ref()
 
+    # Liveness bounds, not correctness ones: a loopback accept is instant when
+    # the machine is idle and can be much slower when it is not, so these are
+    # sized to outlast a loaded runner rather than to assert promptness.
     spawn(fn ->
-      {:ok, sock} = :gen_tcp.accept(listener, 1_000)
+      {:ok, sock} = :gen_tcp.accept(listener, 10_000)
       :gen_tcp.close(listener)
       :ok = :gen_tcp.controlling_process(sock, parent)
       send(parent, {ref, sock})
@@ -94,7 +103,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
       receive do
         {^ref, s} -> s
       after
-        2_000 -> raise "loopback accept timeout"
+        10_000 -> raise "loopback accept timeout"
       end
 
     {client, server}
@@ -115,7 +124,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
     # Generous: this waits on a full proxied round trip, and the assertions
     # here are about protocol correctness, not latency. A tight budget just
     # turns a loaded CI runner into a spurious "frame recv failed: timeout".
-    case :gen_tcp.recv(sock, 0, 30_000) do
+    case recv_while_upgrade_lives(sock, @frame_recv_timeout_ms) do
       {:ok, bytes} ->
         case H2FrameRouter.feed(ps.router, bytes) do
           {:ok, frames, router} ->
@@ -130,6 +139,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
 
       err ->
         raise "frame recv failed: #{inspect(err)}"
+    end
+  end
+
+  # The upgrade runs in a linked process and this test traps exits, so a crash
+  # there is delivered as a message rather than taking the test down — and the
+  # test would then sit in recv for the full timeout and report the crash as
+  # "frame recv failed: timeout", throwing away the reason. That is what a
+  # previous round of raising this timeout was chasing. Poll in slices and
+  # surface the exit instead, so a real failure names itself and fails fast.
+  defp recv_while_upgrade_lives(_sock, remaining_ms) when remaining_ms <= 0 do
+    {:error, :timeout}
+  end
+
+  defp recv_while_upgrade_lives(sock, remaining_ms) do
+    receive do
+      {:EXIT, pid, reason} when reason != :normal ->
+        raise "the upgrade process #{inspect(pid)} died before answering: #{inspect(reason)}"
+    after
+      0 -> :ok
+    end
+
+    slice = min(remaining_ms, @recv_slice_ms)
+
+    case :gen_tcp.recv(sock, 0, slice) do
+      {:error, :timeout} -> recv_while_upgrade_lives(sock, remaining_ms - slice)
+      other -> other
     end
   end
 
