@@ -140,13 +140,7 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
 
   # Acknowledging or deleting here removes the row from every super admin's
   # banner too, so it has to leave this session.
-  defp broadcast_change do
-    Phoenix.PubSub.broadcast(
-      ReactiveProxy.PubSub,
-      SystemNotifications.topic(),
-      {:notifications_updated, :installation}
-    )
-  end
+  defp broadcast_change, do: SystemNotifications.broadcast_change(nil)
 
   defp load_notifications(socket) do
     query =

@@ -15,7 +15,9 @@ defmodule ReactiveProxy.Accounts.NotificationTest do
   import ReactiveProxy.TestHelpers,
     only: [create_user: 1, create_tenant: 1, create_membership: 3]
 
+  alias Ash.Resource.Info
   alias ReactiveProxy.Accounts.Notification
+  alias ReactiveProxy.SystemActor
 
   defp system, do: ReactiveProxy.SystemActor.new()
 
@@ -293,6 +295,43 @@ defmodule ReactiveProxy.Accounts.NotificationTest do
         |> length()
 
       assert count == 2
+    end
+  end
+
+  describe "severity_rank" do
+    # The Elixir function and the Ash calculation are two spellings of one
+    # table — one sorts the merged banner list in memory, the other sorts
+    # Ash-side reads. Adding a severity to the `one_of` constraint without
+    # updating both would sort those two paths differently.
+    test "the function and the Ash calculation agree for every allowed severity" do
+      severities =
+        Notification
+        |> Info.attribute(:severity)
+        |> Map.fetch!(:constraints)
+        |> Keyword.fetch!(:one_of)
+
+      for severity <- severities do
+        notification =
+          Notification
+          |> Ash.Changeset.for_create(:create, %{
+            tenant_id: nil,
+            category: :system,
+            severity: severity,
+            title: "rank #{severity}",
+            message: "rank check",
+            reference_id: "system:rank:#{severity}"
+          })
+          |> Ash.create!(actor: SystemActor.new())
+          |> Ash.load!([:severity_rank], actor: SystemActor.new())
+
+        assert notification.severity_rank == Notification.severity_rank(severity),
+               "severity_rank disagrees for #{severity}"
+      end
+    end
+
+    test "errors outrank warnings, which outrank info" do
+      assert Notification.severity_rank(:error) > Notification.severity_rank(:warning)
+      assert Notification.severity_rank(:warning) > Notification.severity_rank(:info)
     end
   end
 end

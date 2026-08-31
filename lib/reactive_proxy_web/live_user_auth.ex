@@ -290,15 +290,14 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   # Same ordering the tenant-scoped read applies, so a merged list does not
   # look arbitrary: worst first, then newest.
   #
-  # Sorting the atom directly would be wrong: term order is alphabetical, so
+  # Ranked, not sorted on the atom: term order is alphabetical, so
   # `:error < :info < :warning` and a descending sort would put warnings above
-  # errors. Rank explicitly — matching the resource's `severity_rank`.
-  @severity_rank %{error: 2, warning: 1, info: 0}
-
+  # errors. The weights live on the resource so this and every Ash-side sort
+  # share one table.
   defp order_notifications(notifications) do
     Enum.sort_by(
       notifications,
-      &{Map.get(@severity_rank, &1.severity, 0), &1.inserted_at},
+      &{Notification.severity_rank(&1.severity), &1.inserted_at},
       :desc
     )
   end
@@ -448,21 +447,8 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     end
   end
 
-  defp broadcast_notification_change(nil) do
-    Phoenix.PubSub.broadcast(
-      ReactiveProxy.PubSub,
-      SystemNotifications.topic(),
-      {:notifications_updated, :installation}
-    )
-  end
-
-  defp broadcast_notification_change(tenant_id) do
-    Phoenix.PubSub.broadcast(
-      ReactiveProxy.PubSub,
-      "notifications:#{tenant_id}",
-      {:notifications_updated, tenant_id}
-    )
-  end
+  defp broadcast_notification_change(tenant_id),
+    do: SystemNotifications.broadcast_change(tenant_id)
 
   defp handle_notification_info({:notifications_updated, _scope}, socket) do
     tenant_id =

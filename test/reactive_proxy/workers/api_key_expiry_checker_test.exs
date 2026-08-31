@@ -141,6 +141,29 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryCheckerTest do
       assert [_kept_as_history] = recovered_api_key_notifications()
     end
 
+    # The trap: retiring sets `resolved_at`, which no upsert clears — it is not
+    # in `upsert_fields`. A raise that went straight to `Ash.create` would
+    # refresh a retired row while leaving it resolved, so it stayed filtered
+    # out of every read: invisible and unacknowledgeable forever.
+    test "a key that re-enters the window is visible again", %{tenant: tenant, user: user} do
+      key = key_expiring_in(user, tenant, 3)
+
+      assert :ok = run()
+      assert [_] = api_key_notifications()
+
+      set_expiry(key, 365)
+      assert :ok = run()
+      assert api_key_notifications() == []
+
+      set_expiry(key, 3)
+      assert :ok = run()
+
+      assert [revived] = api_key_notifications()
+      assert revived.resolved_at == nil
+      assert revived.acknowledged == false
+      assert recovered_api_key_notifications() == []
+    end
+
     test "upserts rather than duplicating across runs", %{tenant: tenant, user: user} do
       key_expiring_in(user, tenant, 10)
 

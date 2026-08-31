@@ -295,11 +295,23 @@ defmodule ReactiveProxy.Accounts.Notification do
     end
   end
 
+  @severity_rank %{error: 2, warning: 1, info: 0}
+
+  @doc """
+  Worst-first ordering weight for a severity.
+
+  Severity is an atom, and both Elixir's term order and Postgres's text order
+  sort these alphabetically — `:error < :info < :warning` — so sorting the
+  attribute descending puts warnings ABOVE errors, the exact opposite of
+  "worst first". Rank by this instead, in Elixir; the `:severity_rank`
+  calculation below is the same table for Ash-side sorts, and
+  `notification_test.exs` pins the two against every value the `one_of`
+  constraint allows so they cannot drift.
+  """
+  @spec severity_rank(atom()) :: integer()
+  def severity_rank(severity), do: Map.get(@severity_rank, severity, 0)
+
   calculations do
-    # Severity is an atom, and both Elixir's term order and Postgres's text
-    # order sort these alphabetically — `:error < :info < :warning`. Sorting
-    # the attribute descending therefore puts warnings ABOVE errors, the exact
-    # opposite of "worst first". Sort by this rank instead.
     calculate :severity_rank,
               :integer,
               expr(

@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
 
   alias ReactiveProxy.Accounts.Notification
   alias ReactiveProxy.Mcp.QueryGuards
+  alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.InboundConnection
@@ -813,11 +814,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
                   # web session for this tenant. Without the broadcast those
                   # sessions kept showing a notification nobody could dismiss
                   # again until they reloaded the page.
-                  Phoenix.PubSub.broadcast(
-                    ReactiveProxy.PubSub,
-                    "notifications:#{notification.tenant_id}",
-                    {:notifications_updated, notification.tenant_id}
-                  )
+                  SystemNotifications.broadcast_change(notification.tenant_id)
 
                   {:ok,
                    %{

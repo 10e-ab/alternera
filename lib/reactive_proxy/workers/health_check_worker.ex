@@ -95,9 +95,8 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
   @spec reset_streaks() :: :ok
   def reset_streaks, do: :persistent_term.put(@state_key, %{})
 
-  defp reconcile(key, %{status: "DOWN"} = dependency, _previous) do
-    notify(key, dependency, :error, 0)
-    %{streak: 0, raised?: true}
+  defp reconcile(key, %{status: "DOWN"} = dependency, previous) do
+    %{streak: 0, raised?: true, message: notify(key, dependency, :error, 0, previous)}
   end
 
   defp reconcile(key, %{status: "DEGRADED"} = dependency, previous) do
@@ -110,10 +109,13 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
     # refreshed at once; otherwise the banner would keep saying "down" for
     # another tick about a condition that had already recovered to degraded.
     if streak >= @degraded_streak_required or already_raised? do
-      notify(key, dependency, :warning, streak)
-      %{streak: streak, raised?: true}
+      %{
+        streak: streak,
+        raised?: true,
+        message: notify(key, dependency, :warning, streak, previous)
+      }
     else
-      %{streak: streak, raised?: already_raised?}
+      %{streak: streak, raised?: already_raised?, message: message(previous)}
     end
   end
 
@@ -127,7 +129,7 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
       SystemNotifications.resolve(reference(key))
     end
 
-    %{streak: 0, raised?: false}
+    %{streak: 0, raised?: false, message: nil}
   end
 
   defp streak(nil), do: 0
@@ -138,21 +140,37 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
   defp raised?(nil, key), do: notified?(key)
   defp raised?(%{raised?: raised?}, _key), do: raised?
 
-  defp notify(key, dependency, severity, streak) do
-    SystemNotifications.upsert(
-      reference(key),
-      severity,
-      title(key, dependency),
-      message(key, dependency),
-      link: @link,
-      link_text: "View system notifications",
-      metadata: %{
-        "dependency" => to_string(key),
-        "status" => dependency.status,
-        "streak" => streak
-      }
-    )
+  # Returns the rendered message so the next tick can tell whether anything an
+  # operator reads has changed. An outage that persists for hours would
+  # otherwise pay a read and a write every five minutes to restate itself —
+  # the same churn `SocketMonitor` avoids with its own `last_message`.
+  defp notify(key, dependency, severity, streak, previous) do
+    rendered = message(key, dependency)
+
+    if rendered == message(previous) and raised?(previous, key) do
+      rendered
+    else
+      SystemNotifications.upsert(
+        reference(key),
+        severity,
+        title(key, dependency),
+        rendered,
+        link: @link,
+        link_text: "View system notifications",
+        metadata: %{
+          "dependency" => to_string(key),
+          "status" => dependency.status,
+          "streak" => streak
+        }
+      )
+
+      rendered
+    end
   end
+
+  defp message(nil), do: nil
+  defp message(%{message: message}), do: message
+  defp message(_previous), do: nil
 
   # No copula: half these labels are plural ("Host resources", "Recording
   # buffers") and half singular, so "is"/"are" cannot both be right.

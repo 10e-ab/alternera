@@ -117,11 +117,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
 
     # Broadcast update if any changes
     if created > 0 || resolved > 0 do
-      Phoenix.PubSub.broadcast(
-        ReactiveProxy.PubSub,
-        "notifications:#{tenant.id}",
-        {:notifications_updated, tenant.id}
-      )
+      SystemNotifications.broadcast_change(tenant.id)
     end
 
     {:ok, %{expiring: length(expiring_certs), created: created, resolved: resolved}}
@@ -201,11 +197,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   # port for every tenant is expiring only when they next reload the page.
   defp endpoint_stats(created, resolved) do
     if created > 0 or resolved > 0 do
-      Phoenix.PubSub.broadcast(
-        ReactiveProxy.PubSub,
-        SystemNotifications.topic(),
-        {:notifications_updated, :installation}
-      )
+      SystemNotifications.broadcast_change(nil)
     end
 
     %{created: created, resolved: resolved}
@@ -523,16 +515,13 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
             not MapSet.member?(active_refs, n.reference_id)
           end)
 
+        # Through the facade, like the endpoint sweep and the raise path — the
+        # two retirement paths in this file must not drift apart.
         Enum.each(stale, fn notification ->
-          case Ash.update(notification, %{}, action: :resolve, actor: actor, tenant: tenant_id) do
-            {:ok, _resolved} ->
-              :ok
-
-            {:error, error} ->
-              Logger.error(
-                "[CertificateExpiryChecker] Failed to resolve notification #{notification.id}: #{inspect(error)}"
-              )
-          end
+          SystemNotifications.resolve(notification.reference_id,
+            tenant_id: tenant_id,
+            broadcast: false
+          )
         end)
 
         length(stale)

@@ -238,12 +238,17 @@ defmodule ReactiveProxy.Monitoring.SystemNotifications do
   defp resolved?(nil), do: false
   defp resolved?(notification), do: notification.resolved_at != nil
 
-  # A scope may opt out (`broadcast: false`) when the caller batches its own
-  # announcement — CertificateExpiryChecker sends one per tenant per run
-  # rather than one per certificate.
-  defp broadcast(%{broadcast?: false}), do: :ok
+  @doc """
+  Announce that notifications changed in a scope: `nil` for installation-wide,
+  a tenant id otherwise.
 
-  defp broadcast(%{tenant_id: nil}) do
+  The one place that knows the topic names and the payload shape. Producers
+  and UI paths that batch their own announcements call this directly rather
+  than restating `Phoenix.PubSub.broadcast/3` — the topic naming has to be
+  changeable in one edit.
+  """
+  @spec broadcast_change(String.t() | nil) :: :ok
+  def broadcast_change(nil) do
     Phoenix.PubSub.broadcast(
       ReactiveProxy.PubSub,
       @topic,
@@ -251,13 +256,19 @@ defmodule ReactiveProxy.Monitoring.SystemNotifications do
     )
   end
 
-  defp broadcast(%{tenant_id: tenant_id}) do
+  def broadcast_change(tenant_id) do
     Phoenix.PubSub.broadcast(
       ReactiveProxy.PubSub,
       "notifications:#{tenant_id}",
       {:notifications_updated, tenant_id}
     )
   end
+
+  # A scope may opt out (`broadcast: false`) when the caller batches its own
+  # announcement — CertificateExpiryChecker sends one per tenant per run
+  # rather than one per certificate.
+  defp broadcast(%{broadcast?: false}), do: :ok
+  defp broadcast(%{tenant_id: tenant_id}), do: broadcast_change(tenant_id)
 
   # Installation rows are addressed by the ABSENCE of a tenant; a tenant-scoped
   # read has its tenant injected by Ash multitenancy from `ash_opts/2`.

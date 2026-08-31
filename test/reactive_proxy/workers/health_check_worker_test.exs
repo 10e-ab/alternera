@@ -188,6 +188,27 @@ defmodule ReactiveProxy.Workers.HealthCheckWorkerTest do
            "healthy runs must not touch the database once the state is known"
   end
 
+  # The healthy path was already free; a sustained outage was not. An incident
+  # lasting hours paid a read and a write every five minutes to restate text
+  # nobody had seen change — in exactly the situation where the monitor should
+  # stay out of the way.
+  test "a dependency that stays DOWN is not rewritten every tick" do
+    ReactiveProxy.Repo.query!("SELECT 1")
+    HealthCheckWorker.run(result(database: "DOWN"))
+
+    before = query_count()
+    assert before > 0, "the query counter must be wired up, or this test proves nothing"
+
+    HealthCheckWorker.run(result(database: "DOWN"))
+    HealthCheckWorker.run(result(database: "DOWN"))
+
+    assert query_count() == before,
+           "an unchanged ongoing outage must not rewrite the notification"
+
+    # ...and the notification is still standing.
+    assert notification(:database).severity == :error
+  end
+
   test "a healthy run writes nothing" do
     assert :ok = HealthCheckWorker.run(result([]))
 
