@@ -145,7 +145,7 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
   # otherwise pay a read and a write every five minutes to restate itself —
   # the same churn `SocketMonitor` avoids with its own `last_message`.
   defp notify(key, dependency, severity, streak, previous) do
-    rendered = message(key, dependency)
+    rendered = message(key, dependency, streak)
 
     if rendered == message(previous) and raised?(previous, key) do
       rendered
@@ -177,15 +177,22 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
   defp title(key, %{status: "DOWN"}), do: "#{label(key)} down"
   defp title(key, _dependency), do: "#{label(key)} degraded"
 
-  defp message(key, %{status: "DOWN"} = dependency) do
+  defp message(key, %{status: "DOWN"} = dependency, _streak) do
     "Health check reports #{label(key)} as DOWN#{detail(dependency)}. " <>
       "See GET /health for the full report."
   end
 
-  defp message(key, dependency) do
-    "Health check reports #{label(key)} as DEGRADED on #{@degraded_streak_required} " <>
-      "consecutive checks#{detail(dependency)}. See GET /health for the full report."
+  # The real observation count, not the threshold. A dependency that improved
+  # from DOWN to DEGRADED is refreshed on its FIRST degraded observation, so
+  # rendering the configured minimum would tell the operator two consecutive
+  # checks had been seen when only one had.
+  defp message(key, dependency, streak) do
+    "Health check reports #{label(key)} as DEGRADED on #{checks(streak)}" <>
+      "#{detail(dependency)}. See GET /health for the full report."
   end
+
+  defp checks(1), do: "1 check"
+  defp checks(streak), do: "#{streak} consecutive checks"
 
   # The dependency's own error string when it has one — it is the difference
   # between "Oban is down" and "Oban is down: connection refused".

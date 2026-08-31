@@ -112,9 +112,16 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
           log_port_sample()
           raise_notification(state, count, critical, minutes)
 
+        # Still elevated, but the window is no longer all-critical: a sample
+        # dipped under the threshold, so the count IS draining. The
+        # notification's own claim — "has not dropped below N" — is false the
+        # moment that happens, so it clears here too. Leaving it standing left
+        # stale text (old count, old duration) in the banner until the count
+        # either fell all the way to the warning threshold or climbed back into
+        # a fresh critical window.
         count > warning ->
           Logger.warning("[SocketMonitor] High port count: #{count} (threshold: #{warning})")
-          state
+          clear_notification(state)
 
         true ->
           Logger.debug("[SocketMonitor] Port count normal: #{count}")

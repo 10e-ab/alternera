@@ -58,6 +58,34 @@ defmodule ReactiveProxy.Mcp.ObservabilityToolsNotificationsTest do
     refute_receive {:notifications_updated, _}, 100
   end
 
+  describe "list_notifications" do
+    # "Pending" has to mean the same thing to MCP as it does to the banner:
+    # not acknowledged AND not recovered. Filtering on `acknowledged` alone
+    # reported conditions that had already cleared as if they were live.
+    test "a recovered notification is not listed as pending", %{
+      tenant: tenant,
+      notification: notification
+    } do
+      assert {:ok, %{notifications: [_listed]}} = run(:list_notifications, %{}, tenant)
+
+      Ash.update!(notification, %{}, action: :resolve, actor: system(), tenant: tenant.id)
+
+      assert {:ok, %{notifications: [], count: 0}} = run(:list_notifications, %{}, tenant)
+    end
+
+    test "include_acknowledged surfaces it, with its recovered timestamp", %{
+      tenant: tenant,
+      notification: notification
+    } do
+      Ash.update!(notification, %{}, action: :resolve, actor: system(), tenant: tenant.id)
+
+      assert {:ok, %{notifications: [listed]}} =
+               run(:list_notifications, %{include_acknowledged: true}, tenant)
+
+      assert listed.resolved_at != nil
+    end
+  end
+
   defp run(action, args, tenant) do
     actor = %{
       tenant

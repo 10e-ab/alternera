@@ -736,11 +736,16 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
             |> sort(inserted_at: :desc)
             |> limit(input.arguments[:limit] || 50)
 
+          # "Pending" must mean the same thing here as in the UI: not
+          # acknowledged AND not recovered. Filtering on `acknowledged` alone
+          # returned conditions that had already cleared, so MCP and the
+          # banner disagreed about what was live for the whole 30 days a
+          # recovered row is kept as history.
           query =
             if input.arguments[:include_acknowledged] do
               query
             else
-              filter query, acknowledged == false
+              filter query, acknowledged == false and is_nil(resolved_at)
             end
 
           case Ash.read(query, opts) do
@@ -758,6 +763,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
                        link: n.link,
                        acknowledged: n.acknowledged,
                        acknowledged_at: n.acknowledged_at,
+                       resolved_at: n.resolved_at,
                        metadata: n.metadata,
                        inserted_at: n.inserted_at
                      }

@@ -145,6 +145,18 @@ defmodule ReactiveProxy.Workers.HealthCheckWorkerTest do
       assert corrected.severity == :warning
       assert corrected.title =~ "degraded"
       refute corrected.title =~ "down"
+
+      # One degraded observation, so say one — the configured minimum would
+      # claim two consecutive checks had been seen when only one had.
+      assert corrected.message =~ "on 1 check"
+      refute corrected.message =~ "2 consecutive"
+    end
+
+    test "the message reports the real consecutive count" do
+      HealthCheckWorker.run(result(os: "DEGRADED"))
+      HealthCheckWorker.run(result(os: "DEGRADED"))
+
+      assert notification(:os).message =~ "on 2 consecutive checks"
     end
 
     test "a DOWN observation supersedes an in-progress degraded streak" do

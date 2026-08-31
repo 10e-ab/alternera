@@ -262,7 +262,16 @@ defmodule ReactiveProxy.Accounts.Notification do
 
     attribute :tenant_id, :uuid do
       allow_nil? true
-      public? false
+
+      # Public for the same reason as ServerCertificate.tenant_id: the nested
+      # JSON:API routes `/tenants/:tenant_id/notifications/:id` (get and the
+      # acknowledge patch) scope the single-record lookup on this field, and
+      # AshJsonApi builds that path filter with `Ash.Filter.parse_input`,
+      # which refuses a private attribute — raising a bare CaseClauseError
+      # from inside ash_json_api rather than a routing error. Both routes were
+      # therefore dead on arrival. Not in `default_fields`, so responses are
+      # unchanged.
+      public? true
 
       description """
       The tenant this notification belongs to. nil means the notification is

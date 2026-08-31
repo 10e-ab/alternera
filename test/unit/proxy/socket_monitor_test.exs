@@ -46,6 +46,12 @@ defmodule ReactiveProxy.Proxy.SocketMonitorTest do
     put_monitoring(socket_warning_threshold: count * 10, socket_critical_threshold: count * 10)
   end
 
+  # Above the warning threshold but below critical: elevated, yet draining.
+  defp thresholds(:elevated) do
+    count = SocketMonitor.port_count()
+    put_monitoring(socket_warning_threshold: 0, socket_critical_threshold: count * 10)
+  end
+
   defp put_monitoring(overrides) do
     existing = Application.get_env(:reactive_proxy, :monitoring, [])
     Application.put_env(:reactive_proxy, :monitoring, Keyword.merge(existing, overrides))
@@ -126,6 +132,22 @@ defmodule ReactiveProxy.Proxy.SocketMonitorTest do
       assert notification() != nil
 
       thresholds(:normal)
+      state = tick(state)
+
+      assert notification() == nil
+      assert state.notified? == false
+    end
+
+    # The middle branch: one sample dipped under critical, so the window is no
+    # longer all-critical even though the count is still high. The alarm says
+    # the count "has not dropped below" the threshold — which just became
+    # false — so it must not keep standing with stale numbers.
+    test "clears once the count starts draining, even while still elevated" do
+      thresholds(:critical)
+      state = tick(%{recent: []}, sustained())
+      assert notification() != nil
+
+      thresholds(:elevated)
       state = tick(state)
 
       assert notification() == nil
