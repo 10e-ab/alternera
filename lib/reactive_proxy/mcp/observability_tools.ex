@@ -793,17 +793,32 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
               {:error, "Notification not found"}
 
             {:ok, notification} ->
+              # Credit a person only when there is one. An MCP call is
+              # normally authenticated by an API key, whose actor is the
+              # tenant — writing that id would point the user reference at a
+              # row that is not a user.
               actor = Map.get(context, :actor)
-              actor_id = if is_map(actor), do: Map.get(actor, :id), else: nil
 
-              attrs = %{
-                acknowledged: true,
-                acknowledged_at: DateTime.utc_now(),
-                acknowledged_by_id: actor_id
-              }
+              actor_id =
+                if is_struct(actor, ReactiveProxy.Accounts.User), do: actor.id, else: nil
+
+              # Only the actor: the `:acknowledge` action sets `acknowledged`
+              # and `acknowledged_at` itself and accepts neither as input, so
+              # passing them made every call fail with NoSuchInput.
+              attrs = %{acknowledged_by_id: actor_id}
 
               case Ash.update(notification, attrs, Keyword.put(opts, :action, :acknowledge)) do
                 {:ok, _updated} ->
+                  # An acknowledgement here removes the banner in every open
+                  # web session for this tenant. Without the broadcast those
+                  # sessions kept showing a notification nobody could dismiss
+                  # again until they reloaded the page.
+                  Phoenix.PubSub.broadcast(
+                    ReactiveProxy.PubSub,
+                    "notifications:#{notification.tenant_id}",
+                    {:notifications_updated, notification.tenant_id}
+                  )
+
                   {:ok,
                    %{
                      acknowledged: true,

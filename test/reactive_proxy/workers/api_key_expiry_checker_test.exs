@@ -215,7 +215,12 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryCheckerTest do
 
       assert [notification] = api_key_notifications()
       assert notification.tenant_id == nil
-      assert notification.link == "/admin?admin_tab=notifications"
+
+      # Not the installation notifications tab: that is where this
+      # notification is already being read, so linking there sent the
+      # operator back to the page they were standing on. A tenantless key is
+      # a super-admin key, managed on its owner's own API keys page.
+      assert notification.link == "/settings?settings_tab=api"
     end
   end
 

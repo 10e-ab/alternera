@@ -1,0 +1,160 @@
+defmodule ReactiveProxy.Proxy.SocketMonitorTest do
+  @moduledoc """
+  Contract for the port monitor's operator notification
+  (`specs/034-critical-system-event/contracts/system_notifications.md` §3).
+
+  The monitor's own alarm logic — a sustained window, not an instantaneous
+  count — is what makes this notification trustworthy, so the tests drive
+  `handle_info(:check_ports, state)` through real windows rather than calling
+  the notification path directly.
+
+  Note the config gate: notifications are OFF in the test environment because
+  the supervised monitor keeps ticking for the whole suite and its writes
+  would come from a process the sandbox never checked out. Each test here
+  turns the gate back on for itself.
+  """
+  use ReactiveProxy.DataCase, async: false
+
+  require Ash.Query
+
+  alias ReactiveProxy.Accounts.Notification
+  alias ReactiveProxy.Proxy.SocketMonitor
+
+  @ref "system:ports_not_draining"
+
+  defp system, do: ReactiveProxy.SystemActor.new()
+
+  # Active only. A recovered condition keeps its row as history, so "the
+  # monitor is not currently alarming" means no UNRESOLVED row.
+  defp notification do
+    Notification
+    |> Ash.Query.filter(is_nil(tenant_id) and reference_id == ^@ref and is_nil(resolved_at))
+    |> Ash.read!(actor: system(), authorize?: false)
+    |> List.first()
+  end
+
+  # The real port count is whatever the test VM happens to hold, so the
+  # thresholds move instead: "critical" below the live count means every
+  # sample is over it, "warning" above means every sample is normal.
+  defp thresholds(:critical) do
+    put_monitoring(socket_warning_threshold: 0, socket_critical_threshold: 0)
+  end
+
+  defp thresholds(:normal) do
+    count = SocketMonitor.port_count()
+    put_monitoring(socket_warning_threshold: count * 10, socket_critical_threshold: count * 10)
+  end
+
+  defp put_monitoring(overrides) do
+    existing = Application.get_env(:reactive_proxy, :monitoring, [])
+    Application.put_env(:reactive_proxy, :monitoring, Keyword.merge(existing, overrides))
+  end
+
+  # Feed n ticks through the handler, threading state as the GenServer would.
+  defp tick(state, n \\ 1) do
+    Enum.reduce(1..n, state, fn _, acc ->
+      {:noreply, next} = SocketMonitor.handle_info(:check_ports, acc)
+      next
+    end)
+  end
+
+  defp sustained, do: Application.get_env(:reactive_proxy, :monitoring)[:socket_sustained_samples]
+
+  setup do
+    original = Application.get_env(:reactive_proxy, :monitoring, [])
+
+    put_monitoring(
+      socket_monitor_notifications: true,
+      socket_sustained_samples: 3,
+      socket_check_interval_ms: 30_000
+    )
+
+    on_exit(fn -> Application.put_env(:reactive_proxy, :monitoring, original) end)
+    :ok
+  end
+
+  describe "sustained critical" do
+    test "raises an error notification once the window is full" do
+      thresholds(:critical)
+
+      state = tick(%{recent: []}, sustained())
+
+      assert state.notified? == true
+
+      notification = notification()
+      assert notification.severity == :error
+      assert notification.category == :system
+      assert notification.tenant_id == nil
+      assert notification.title =~ "Port"
+      assert notification.metadata["count"] == SocketMonitor.port_count()
+    end
+
+    test "does not raise before the window is full" do
+      thresholds(:critical)
+
+      tick(%{recent: []}, sustained() - 1)
+
+      assert notification() == nil
+    end
+  end
+
+  describe "recovery" do
+    test "clears the notification when the count returns to normal" do
+      thresholds(:critical)
+      state = tick(%{recent: []}, sustained())
+      assert notification() != nil
+
+      thresholds(:normal)
+      state = tick(state)
+
+      assert notification() == nil
+      assert state.notified? == false
+    end
+
+    # A leak that ended while the node was down would otherwise leave a
+    # notification nobody can clear — the producer is the only thing that
+    # knows the condition is over.
+    test "reconciles a row left behind by a previous run, once, at boot" do
+      thresholds(:critical)
+      tick(%{recent: []}, sustained())
+      assert notification() != nil
+
+      thresholds(:normal)
+      fresh_state = tick(%{recent: []})
+
+      assert notification() == nil
+      assert fresh_state.boot_reconciled? == true
+    end
+
+    test "healthy ticks after the boot reconcile do not touch the database" do
+      thresholds(:normal)
+      state = tick(%{recent: []})
+      assert state.boot_reconciled? == true
+
+      # Nothing raised, nothing to clear: a healthy node runs this forever.
+      state = tick(state, 5)
+      assert Map.get(state, :notified?, false) == false
+      assert notification() == nil
+    end
+  end
+
+  describe "the notification gate" do
+    test "no notification is written when disabled" do
+      put_monitoring(socket_monitor_notifications: false)
+      thresholds(:critical)
+
+      tick(%{recent: []}, sustained())
+
+      assert notification() == nil
+    end
+  end
+
+  test "the sustained-window logic itself is unchanged" do
+    thresholds(:critical)
+
+    state = tick(%{recent: []}, sustained() + 2)
+
+    # The window never grows past the configured sample count.
+    assert length(state.recent) == sustained()
+  end
+end

@@ -26,6 +26,7 @@ defmodule ReactiveProxyWeb.AdminNotificationsTabTest do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.Notification
+  alias ReactiveProxy.Monitoring.SystemNotifications
 
   @path "/admin?admin_tab=notifications"
   @tab_button "#admin-tabs [data-tab-item][phx-value-tab='notifications']"
@@ -249,6 +250,84 @@ defmodule ReactiveProxyWeb.AdminNotificationsTabTest do
       |> render_click("delete", %{"id" => tenant_scoped.id})
 
       assert {:ok, _still_there} = Ash.get(Notification, tenant_scoped.id, actor: system())
+    end
+  end
+
+  describe "real-time refresh" do
+    setup %{conn: conn, super_admin: super_admin} do
+      {:ok, conn: log_in_user(conn, super_admin)}
+    end
+
+    # The tab used to refresh only on page load, so a notification raised by a
+    # monitor while an operator sat on this page stayed invisible. A
+    # LiveComponent cannot subscribe to PubSub itself; the parent's revision
+    # assign is how the broadcast reaches this list.
+    test "a notification raised elsewhere appears without a reload", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+      assert has_element?(view, "#installation-notifications-empty")
+
+      SystemNotifications.upsert(
+        "system:tab_refresh_test",
+        :error,
+        "Port count not draining",
+        "3192 ports are open."
+      )
+
+      assert render(view) =~ "Port count not draining"
+      refute has_element?(view, "#installation-notifications-empty")
+    end
+
+    # Unlike the banner, this list keeps the row — it just gains a
+    # "Recovered" marker, live, so an operator watching sees the condition
+    # resolve rather than a row vanishing under them.
+    test "a notification resolved elsewhere is marked Recovered without a reload", %{conn: conn} do
+      notification =
+        create_notification(%{
+          reference_id: "system:tab_refresh_test",
+          category: :system,
+          title: "Port count not draining"
+        })
+
+      {:ok, view, _html} = live(conn, @path)
+      assert render(view) =~ "Port count not draining"
+      refute has_element?(view, "#notification-#{notification.id}-resolved")
+
+      SystemNotifications.resolve("system:tab_refresh_test")
+
+      assert has_element?(view, "#notification-#{notification.id}-resolved")
+      assert render(view) =~ "Port count not draining"
+    end
+
+    # The point of keeping the row: an operator who was away can still see
+    # that something broke and then came back.
+    test "a recovered notification stays listed, marked Recovered", %{conn: conn} do
+      notification =
+        create_notification(%{
+          reference_id: "system:tab_refresh_test",
+          category: :system,
+          title: "Port count not draining"
+        })
+
+      SystemNotifications.resolve("system:tab_refresh_test")
+
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(view, "#notification-#{notification.id}")
+      assert has_element?(view, "#notification-#{notification.id}-resolved")
+      refute has_element?(view, "#installation-notifications-empty")
+    end
+
+    test "acknowledging here reaches another open session", %{conn: conn, super_admin: admin} do
+      notification = create_notification(%{})
+
+      {:ok, view, _html} = live(conn, @path)
+      {:ok, other, _html} = live(log_in_user(build_conn(), admin), @path)
+
+      assert has_element?(other, "#acknowledge-notification-#{notification.id}")
+
+      view |> element("#acknowledge-notification-#{notification.id}") |> render_click()
+
+      refute has_element?(other, "#acknowledge-notification-#{notification.id}")
     end
   end
 end

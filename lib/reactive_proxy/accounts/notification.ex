@@ -54,6 +54,8 @@ defmodule ReactiveProxy.Accounts.Notification do
     define :create
     define :pending_for_tenant, args: [:tenant_id]
     define :acknowledge, args: [:acknowledged_by_id]
+    define :resolve
+    define :revive
     define :resolve_by_reference, args: [:reference_id]
     define :cleanup_old_acknowledged
   end
@@ -101,7 +103,10 @@ defmodule ReactiveProxy.Accounts.Notification do
       accept []
       require_atomic? false
 
-      argument :acknowledged_by_id, :uuid, allow_nil?: false
+      # Nullable because not every acknowledgement comes from a person: the
+      # MCP tool acts as an API key, which has no user to credit. The web UI
+      # always supplies one.
+      argument :acknowledged_by_id, :uuid, allow_nil?: true
 
       change set_attribute(:acknowledged, true)
       change set_attribute(:acknowledged_at, &DateTime.utc_now/0)
@@ -115,6 +120,31 @@ defmodule ReactiveProxy.Accounts.Notification do
     destroy :resolve_by_reference do
       argument :reference_id, :string, allow_nil?: false
       require_atomic? false
+    end
+
+    # Recovery, for conditions a producer watches continuously (see
+    # `ReactiveProxy.Monitoring.SystemNotifications`). The row is kept as
+    # history rather than destroyed: an operator who was away should still
+    # be able to see that something broke and then came back.
+    update :resolve do
+      accept []
+      require_atomic? false
+
+      change set_attribute(:resolved_at, &DateTime.utc_now/0)
+    end
+
+    # The condition came back after having recovered. Reusing the row (the
+    # reference is unique) means explicitly undoing both the resolution and
+    # any earlier acknowledgement — otherwise the resurrected row would stay
+    # invisible, which is exactly the silence this feature exists to prevent.
+    update :revive do
+      accept [:severity, :title, :message, :link, :link_text, :metadata]
+      require_atomic? false
+
+      change set_attribute(:resolved_at, nil)
+      change set_attribute(:acknowledged, false)
+      change set_attribute(:acknowledged_at, nil)
+      change set_attribute(:acknowledged_by_id, nil)
     end
 
     action :cleanup_old_acknowledged, :integer do
@@ -214,6 +244,11 @@ defmodule ReactiveProxy.Accounts.Notification do
     attribute :acknowledged_at, :utc_datetime_usec
 
     attribute :acknowledged_by_id, :uuid
+
+    attribute :resolved_at, :utc_datetime_usec do
+      description "Set when the underlying condition recovered. The row is " <>
+                    "kept as history; a recurrence revives it."
+    end
 
     attribute :metadata, :map do
       default %{}

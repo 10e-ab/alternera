@@ -144,3 +144,8 @@ config :reactive_proxy, Oban,
   testing: :inline,
   queues: false,
   plugins: false
+
+# SocketMonitor keeps ticking for the whole suite. Its notification writes
+# would come from a process the ExUnit sandbox never checked out, so the
+# notification side is off here; the unit test turns it back on per-test.
+config :reactive_proxy, :monitoring, socket_monitor_notifications: false

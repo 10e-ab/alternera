@@ -1,0 +1,167 @@
+defmodule ReactiveProxy.Workers.HealthCheckWorkerTest do
+  @moduledoc """
+  Contract for the health self-check worker
+  (`specs/034-critical-system-event/contracts/health_self_check.md` §2,
+  invariants H2–H6).
+
+  The worker's whole job is deciding *when* a finding deserves an operator's
+  attention: a hard failure immediately, resource pressure only once it
+  persists, and nothing at all once it clears. Health results are injected
+  here so those decisions can be tested without contriving a real outage.
+  """
+  use ReactiveProxy.DataCase, async: false
+
+  require Ash.Query
+
+  alias ReactiveProxy.Accounts.Notification
+  alias ReactiveProxy.Workers.HealthCheckWorker
+
+  defp system, do: ReactiveProxy.SystemActor.new()
+
+  # Active only. A recovered dependency keeps its row as history, so "not
+  # notifying" means no UNRESOLVED row.
+  defp notification(key) do
+    ref = "system:health:#{key}"
+
+    Notification
+    |> Ash.Query.filter(is_nil(tenant_id) and reference_id == ^ref and is_nil(resolved_at))
+    |> Ash.read!(actor: system(), authorize?: false)
+    |> List.first()
+  end
+
+  # Minimal stand-ins for a HealthCheck result: only name/status are read.
+  defp result(overrides) do
+    deps =
+      [
+        database: "UP",
+        os: "UP",
+        beam: "UP",
+        oban: "UP",
+        proxy_listener: "UP",
+        recording_buffers: "UP"
+      ]
+      |> Keyword.merge(overrides)
+      |> Enum.map(fn {key, status} ->
+        {key, %{name: key |> to_string() |> String.upcase(), status: status}}
+      end)
+
+    overall =
+      cond do
+        Enum.any?(deps, fn {_k, d} -> d.status == "DOWN" end) -> "DOWN"
+        Enum.any?(deps, fn {_k, d} -> d.status == "DEGRADED" end) -> "DEGRADED"
+        true -> "OK"
+      end
+
+    %{status: overall, dependencies: deps}
+  end
+
+  setup do
+    HealthCheckWorker.reset_streaks()
+    on_exit(&HealthCheckWorker.reset_streaks/0)
+    :ok
+  end
+
+  describe "DOWN dependencies" do
+    # H2: a hard failure is not something to sit on for two ticks.
+    test "notify on the first observation, at :error severity" do
+      assert :ok = HealthCheckWorker.run(result(proxy_listener: "DOWN"))
+
+      notification = notification(:proxy_listener)
+      assert notification.severity == :error
+      assert notification.category == :system
+      assert notification.tenant_id == nil
+      assert notification.metadata["dependency"] == "proxy_listener"
+    end
+
+    test "clear once the dependency recovers" do
+      assert :ok = HealthCheckWorker.run(result(database: "DOWN"))
+      assert notification(:database) != nil
+
+      assert :ok = HealthCheckWorker.run(result([]))
+      assert notification(:database) == nil
+    end
+  end
+
+  describe "DEGRADED dependencies" do
+    # H3: CPU load and queue depth wobble constantly under load. One sample is
+    # noise; two in a row is a trend worth an operator's time.
+    test "stay silent on the first observation and notify on the second" do
+      assert :ok = HealthCheckWorker.run(result(os: "DEGRADED"))
+      assert notification(:os) == nil
+
+      assert :ok = HealthCheckWorker.run(result(os: "DEGRADED"))
+      assert notification(:os).severity == :warning
+    end
+
+    test "do not duplicate on a third consecutive observation" do
+      for _ <- 1..3, do: HealthCheckWorker.run(result(os: "DEGRADED"))
+
+      assert Notification
+             |> Ash.Query.filter(is_nil(tenant_id) and reference_id == "system:health:os")
+             |> Ash.read!(actor: system(), authorize?: false)
+             |> length() == 1
+    end
+
+    # H4: the streak must reset on recovery, or intermittent wobble
+    # accumulates into a notification that never reflected a real trend.
+    test "alternating with OK never notifies" do
+      for _ <- 1..3 do
+        HealthCheckWorker.run(result(beam: "DEGRADED"))
+        HealthCheckWorker.run(result([]))
+      end
+
+      assert notification(:beam) == nil
+    end
+
+    test "a DOWN observation supersedes an in-progress degraded streak" do
+      assert :ok = HealthCheckWorker.run(result(oban: "DEGRADED"))
+      assert notification(:oban) == nil
+
+      assert :ok = HealthCheckWorker.run(result(oban: "DOWN"))
+      assert notification(:oban).severity == :error
+    end
+  end
+
+  # H5: one dependency recovering must not silence another that is still
+  # failing — that is the reason each gets its own reference.
+  test "dependencies raise and clear independently" do
+    assert :ok = HealthCheckWorker.run(result(database: "DOWN", proxy_listener: "DOWN"))
+    assert notification(:database) != nil
+    assert notification(:proxy_listener) != nil
+
+    assert :ok = HealthCheckWorker.run(result(proxy_listener: "DOWN"))
+    assert notification(:database) == nil
+    assert notification(:proxy_listener) != nil
+  end
+
+  test "a healthy run writes nothing" do
+    assert :ok = HealthCheckWorker.run(result([]))
+
+    assert Notification
+           |> Ash.Query.filter(is_nil(tenant_id))
+           |> Ash.read!(actor: system(), authorize?: false)
+           |> Enum.filter(&String.starts_with?(&1.reference_id, "system:health:")) == []
+  end
+
+  # H6: the run is a report, not a transaction. One dependency's write failing
+  # must not cost the operator visibility into the others.
+  test "reports every dependency even when one notification write fails" do
+    result =
+      result(database: "DOWN", proxy_listener: "DOWN")
+      |> update_in([:dependencies], fn deps ->
+        # A title/message this long is refused by the resource's length
+        # validation, so this dependency's write fails while the other's
+        # succeeds.
+        Keyword.update!(deps, :database, &Map.put(&1, :name, String.duplicate("x", 300)))
+      end)
+
+    assert :ok = HealthCheckWorker.run(result)
+    assert notification(:proxy_listener) != nil
+  end
+
+  describe "perform/1" do
+    test "runs the real health check and returns :ok" do
+      assert :ok = Oban.Testing.perform_job(HealthCheckWorker, %{}, repo: Repo)
+    end
+  end
+end

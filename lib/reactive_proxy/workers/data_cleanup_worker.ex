@@ -98,6 +98,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     # Installation-global tables have no tenant to fan out to, so they are
     # pruned once here rather than in the per-tenant job.
     prune_system_metric_snapshots()
+    prune_installation_notifications()
 
     # Queue individual cleanup jobs for each tenant
     tenants = Tenant |> Ash.read!(actor: ReactiveProxy.SystemActor.new())
@@ -109,6 +110,36 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     end)
 
     :ok
+  end
+
+  # Installation-scoped notifications (`tenant_id: nil`) are invisible to the
+  # per-tenant sweep, which filters on a concrete tenant. Since feature 034 a
+  # recovered system notification is KEPT as history rather than deleted, so
+  # without this they would accumulate for the life of the installation.
+  #
+  # Only rows that are finished with are eligible: recovered ones, and ones an
+  # operator acknowledged. A notification still describing a live, unhandled
+  # condition is never swept, however old it is.
+  defp prune_installation_notifications do
+    cutoff = DateTime.utc_now() |> DateTime.add(-30, :day)
+
+    deleted =
+      delete_in_batches(
+        ReactiveProxy.Accounts.Notification,
+        expr(
+          is_nil(tenant_id) and
+            ((not is_nil(resolved_at) and resolved_at < ^cutoff) or
+               (acknowledged == true and acknowledged_at < ^cutoff))
+        ),
+        nil,
+        "installation notifications"
+      )
+
+    if deleted > 0 do
+      Logger.info("Cleanup: deleted #{deleted} old installation notifications")
+    end
+
+    deleted
   end
 
   # `system_metric_snapshots` (feature 033) is installation-global and NOT

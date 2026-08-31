@@ -378,6 +378,10 @@ config :reactive_proxy,
     # Consecutive samples that must ALL exceed the critical threshold before it
     # is reported as a leak — a busy proxy spikes and drains, a leak does not.
     socket_sustained_samples: 20,
+    # Whether a sustained port-leak also raises an operator notification.
+    # Disabled in test: the monitor ticks for the whole suite and its writes
+    # would land outside the ExUnit sandbox.
+    socket_monitor_notifications: true,
     # Connection tracker idle reaping
     connection_idle_timeout_s: 300,
     # Passthrough stats collection

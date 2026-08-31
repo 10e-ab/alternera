@@ -56,7 +56,7 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
   # :security notifications (SSL.CaNotifications writes "no_active_ca").
   @ref_prefix "api_key_expiry:"
 
-  @installation_notifications_path "/admin?admin_tab=notifications"
+  @user_api_keys_path "/settings?settings_tab=api"
 
   @impl Oban.Worker
   def perform(%Oban.Job{}) do
@@ -296,7 +296,11 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
     end
   end
 
-  defp link(nil), do: @installation_notifications_path
+  # A key with no tenant is a super-admin key, managed on its owner's own API
+  # keys page — the one surface that lists tenantless keys. It used to point
+  # at the installation notifications tab, which is where the notification is
+  # already being read: a link back to the page you are standing on.
+  defp link(nil), do: @user_api_keys_path
   defp link(tenant_id), do: "/tenants/#{tenant_id}?tenants_tab=api"
 
   # Installation-scoped rows have no tenant topic to publish on; super admins

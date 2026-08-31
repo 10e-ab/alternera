@@ -1,0 +1,254 @@
+defmodule ReactiveProxyWeb.InstallationBannerTest do
+  @moduledoc """
+  Coverage for installation-scoped notifications in the global layout banner
+  (`specs/034-critical-system-event/contracts/system_notifications.md` §4,
+  invariant I7).
+
+  A system notification that only appears at `/admin?admin_tab=notifications`
+  is one an operator finds after they already went looking. The banner is what
+  makes a port leak or a dead listener reach someone who was doing something
+  else — so what matters here is who sees it, that it arrives without a
+  reload, and that acknowledging it works from the banner.
+
+  The tenant-row assertions are the regression guard: the acknowledge handler
+  had to stop being tenant-scoped to reach these rows at all, and tenant rows
+  must keep behaving exactly as they did.
+  """
+
+  use ReactiveProxyWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  require Ash.Query
+
+  alias ReactiveProxy.Accounts.Notification
+  alias ReactiveProxy.Monitoring.SystemNotifications
+
+  @path "/monitor"
+  @ref "system:banner_test"
+
+  defp system, do: ReactiveProxy.SystemActor.new()
+
+  defp create_installation_notification(overrides \\ %{}) do
+    attrs =
+      Map.merge(
+        %{
+          tenant_id: nil,
+          category: :system,
+          severity: :error,
+          title: "Port count not draining",
+          message: "3192 ports are open and the count has not dropped.",
+          reference_id: @ref,
+          link: "/admin?admin_tab=notifications",
+          link_text: "View system notifications"
+        },
+        overrides
+      )
+
+    Notification
+    |> Ash.Changeset.for_create(:create, attrs)
+    |> Ash.create!(actor: system())
+  end
+
+  defp create_tenant_notification(tenant_id) do
+    Notification
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant_id,
+      category: :security,
+      severity: :warning,
+      title: "Tenant scoped warning",
+      message: "This one belongs to a tenant.",
+      reference_id: "tenant_banner_test"
+    })
+    |> Ash.create!(actor: system(), tenant: tenant_id)
+  end
+
+  # Committed installation rows from non-sandboxed runs would otherwise leak
+  # into the banner; the delete rolls back with the test.
+  defp clear_installation_notifications do
+    Notification
+    |> Ash.Query.filter(is_nil(tenant_id))
+    |> Ash.bulk_destroy!(:destroy, %{}, actor: system(), return_errors?: true)
+  end
+
+  setup do
+    clear_installation_notifications()
+
+    unique_id = System.unique_integer([:positive])
+    tenant = create_tenant()
+
+    super_admin =
+      create_user(%{
+        email: "banner-admin-#{unique_id}@test.com",
+        name: "Banner Admin #{unique_id}",
+        is_super_admin: true,
+        current_tenant_id: tenant.id
+      })
+
+    member =
+      create_user(%{
+        email: "banner-member-#{unique_id}@test.com",
+        name: "Banner Member #{unique_id}",
+        current_tenant_id: tenant.id
+      })
+
+    {:ok, tenant: tenant, super_admin: super_admin, member: member}
+  end
+
+  describe "who sees installation notifications" do
+    test "a super admin sees them in the banner", %{conn: conn, super_admin: super_admin} do
+      notification = create_installation_notification()
+
+      {:ok, view, _html} = live(log_in_user(conn, super_admin), @path)
+
+      assert render(view) =~ "Port count not draining"
+      assert has_element?(view, "[phx-value-id='#{notification.id}']")
+    end
+
+    # These are properties of the node, not of anyone's traffic. A tenant user
+    # can neither act on them nor should they see the node's internals.
+    test "a tenant member never sees them", %{conn: conn, member: member} do
+      create_installation_notification()
+
+      {:ok, view, _html} = live(log_in_user(conn, member), @path)
+
+      refute render(view) =~ "Port count not draining"
+    end
+
+    test "a tenant member still sees their own tenant's notifications", %{
+      conn: conn,
+      member: member,
+      tenant: tenant
+    } do
+      create_tenant_notification(tenant.id)
+
+      {:ok, view, _html} = live(log_in_user(conn, member), @path)
+
+      assert render(view) =~ "Tenant scoped warning"
+    end
+  end
+
+  describe "real-time updates" do
+    test "a raised notification reaches an open session without a reload", %{
+      conn: conn,
+      super_admin: super_admin
+    } do
+      {:ok, view, _html} = live(log_in_user(conn, super_admin), @path)
+      refute render(view) =~ "Port count not draining"
+
+      SystemNotifications.upsert(
+        @ref,
+        :error,
+        "Port count not draining",
+        "3192 ports are open and the count has not dropped."
+      )
+
+      assert render(view) =~ "Port count not draining"
+    end
+
+    test "a resolved notification disappears without a reload", %{
+      conn: conn,
+      super_admin: super_admin
+    } do
+      create_installation_notification()
+
+      {:ok, view, _html} = live(log_in_user(conn, super_admin), @path)
+      assert render(view) =~ "Port count not draining"
+
+      SystemNotifications.resolve(@ref)
+
+      refute render(view) =~ "Port count not draining"
+    end
+
+    # The row is kept as history for the admin list, but a recovered
+    # condition is not something to keep nagging an operator about.
+    test "a resolved notification never reappears in the banner on a fresh mount", %{
+      conn: conn,
+      super_admin: super_admin
+    } do
+      create_installation_notification()
+      SystemNotifications.resolve(@ref)
+
+      {:ok, view, _html} = live(log_in_user(conn, super_admin), @path)
+
+      refute render(view) =~ "Port count not draining"
+    end
+
+    test "a recurrence after recovery is shown again", %{conn: conn, super_admin: super_admin} do
+      create_installation_notification()
+      SystemNotifications.resolve(@ref)
+
+      {:ok, view, _html} = live(log_in_user(conn, super_admin), @path)
+      refute render(view) =~ "Port count not draining"
+
+      SystemNotifications.upsert(
+        @ref,
+        :error,
+        "Port count not draining",
+        "it is back"
+      )
+
+      assert render(view) =~ "Port count not draining"
+    end
+  end
+
+  describe "acknowledging from the banner" do
+    test "an installation notification can be dismissed", %{
+      conn: conn,
+      super_admin: super_admin
+    } do
+      notification = create_installation_notification()
+
+      {:ok, view, _html} = live(log_in_user(conn, super_admin), @path)
+
+      view
+      |> element("[phx-click='acknowledge_notification'][phx-value-id='#{notification.id}']")
+      |> render_click()
+
+      refute render(view) =~ "Port count not draining"
+
+      assert Ash.get!(Notification, notification.id, actor: system(), authorize?: false).acknowledged
+    end
+
+    test "dismissing reaches a second open session", %{conn: conn, super_admin: super_admin} do
+      notification = create_installation_notification()
+
+      {:ok, first, _html} = live(log_in_user(conn, super_admin), @path)
+      {:ok, second, _html} = live(log_in_user(build_conn(), super_admin), @path)
+
+      assert render(second) =~ "Port count not draining"
+
+      first
+      |> element("[phx-click='acknowledge_notification'][phx-value-id='#{notification.id}']")
+      |> render_click()
+
+      refute render(second) =~ "Port count not draining"
+    end
+
+    # Regression guard: the handler stopped being tenant-scoped so it could
+    # reach installation rows. Tenant rows must not have changed at all.
+    test "a tenant notification is still dismissed the way it always was", %{
+      conn: conn,
+      member: member,
+      tenant: tenant
+    } do
+      notification = create_tenant_notification(tenant.id)
+
+      {:ok, view, _html} = live(log_in_user(conn, member), @path)
+      assert render(view) =~ "Tenant scoped warning"
+
+      view
+      |> element("[phx-click='acknowledge_notification'][phx-value-id='#{notification.id}']")
+      |> render_click()
+
+      refute render(view) =~ "Tenant scoped warning"
+
+      assert Ash.get!(Notification, notification.id,
+               actor: system(),
+               authorize?: false,
+               tenant: tenant.id
+             ).acknowledged
+    end
+  end
+end

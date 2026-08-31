@@ -16,12 +16,32 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
   only when *every* sample in the trailing window is above the threshold — the
   count went up and stayed up. A spike, however large, is reported at `:warning`
   by the high-port-count branch instead.
+
+  ## Notifying the operator
+
+  Because that CRITICAL means "this will not fix itself", it also raises a
+  persistent notification (`ReactiveProxy.Monitoring.SystemNotifications`) so
+  it reaches someone who is not tailing logs, and clears it when the count
+  comes back down.
+
+  Only *transitions* touch the database. A healthy node ticks this every 30
+  seconds forever and must not pay for a write each time; the exception is one
+  reconciling clear on the first healthy tick after boot, which retires a
+  notification left behind by a previous run whose leak is gone.
+
+  The notification side is disabled in the test environment
+  (`:socket_monitor_notifications`): the monitor is supervised for the whole
+  suite, and its writes would come from a process the ExUnit sandbox never
+  checked out.
   """
 
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.Settings.Defaults
+
+  @notification_ref "system:ports_not_draining"
 
   defp check_interval,
     do: Defaults.monitoring(:socket_check_interval_ms, 30_000)
@@ -40,6 +60,9 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
   defp sustained_samples,
     do: max(Defaults.monitoring(:socket_sustained_samples, 20), 1)
 
+  defp notifications_enabled?,
+    do: Defaults.monitoring(:socket_monitor_notifications, true)
+
   def start_link(_opts) do
     GenServer.start_link(__MODULE__, %{}, name: __MODULE__)
   end
@@ -55,7 +78,7 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
   def init(_state) do
     # Schedule first check
     Process.send_after(self(), :check_ports, check_interval())
-    {:ok, %{recent: []}}
+    {:ok, %{recent: [], notified?: false, boot_reconciled?: false}}
   end
 
   @impl true
@@ -69,23 +92,27 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
     # Map.get, not state.recent: a hot reload can hand us the pre-window state.
     window = Enum.take([count | Map.get(state, :recent, [])], sustained)
 
-    cond do
-      sustained_over?(window, sustained, critical) ->
-        minutes = div(sustained * interval, 60_000)
+    state =
+      cond do
+        sustained_over?(window, sustained, critical) ->
+          minutes = div(sustained * interval, 60_000)
 
-        Logger.error(
-          "[SocketMonitor] CRITICAL: #{count} ports open and never below " <>
-            "#{critical} for the last #{sustained} samples (~#{minutes} min) — not draining"
-        )
+          Logger.error(
+            "[SocketMonitor] CRITICAL: #{count} ports open and never below " <>
+              "#{critical} for the last #{sustained} samples (~#{minutes} min) — not draining"
+          )
 
-        log_port_sample()
+          log_port_sample()
+          raise_notification(state, count, critical, minutes)
 
-      count > warning ->
-        Logger.warning("[SocketMonitor] High port count: #{count} (threshold: #{warning})")
+        count > warning ->
+          Logger.warning("[SocketMonitor] High port count: #{count} (threshold: #{warning})")
+          state
 
-      true ->
-        Logger.debug("[SocketMonitor] Port count normal: #{count}")
-    end
+        true ->
+          Logger.debug("[SocketMonitor] Port count normal: #{count}")
+          clear_notification(state)
+      end
 
     # Schedule next check
     Process.send_after(self(), :check_ports, interval)
@@ -101,6 +128,48 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
   # that has run for under a window is still climbing and will trip the next one.
   defp sustained_over?(window, sustained, critical) do
     length(window) >= sustained and Enum.min(window) > critical
+  end
+
+  defp raise_notification(state, count, critical, minutes) do
+    if notifications_enabled?() do
+      # The count is in the message on purpose: a climbing leak is a visible
+      # change, so the operator sees it move rather than reading a figure
+      # frozen at whenever the alarm first fired.
+      SystemNotifications.upsert(
+        @notification_ref,
+        :error,
+        "Port count not draining",
+        "#{count} ports are open and the count has not dropped below #{critical} " <>
+          "for ~#{minutes} minutes. A proxy holds connections, so a spike is normal — " <>
+          "one that never drains is a leak.",
+        metadata: %{"count" => count, "threshold" => critical, "window_minutes" => minutes}
+      )
+
+      Map.put(state, :notified?, true)
+    else
+      state
+    end
+  end
+
+  # Two reasons to write: this process raised and the condition ended, or this
+  # is the first healthy tick after a boot and a previous run may have left a
+  # row behind. Every other healthy tick is free.
+  defp clear_notification(state) do
+    cond do
+      not notifications_enabled?() ->
+        state
+
+      Map.get(state, :notified?, false) ->
+        SystemNotifications.resolve(@notification_ref)
+        state |> Map.put(:notified?, false) |> Map.put(:boot_reconciled?, true)
+
+      not Map.get(state, :boot_reconciled?, false) ->
+        SystemNotifications.resolve(@notification_ref)
+        Map.put(state, :boot_reconciled?, true)
+
+      true ->
+        state
+    end
   end
 
   defp log_port_sample do

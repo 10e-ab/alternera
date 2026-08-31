@@ -268,6 +268,60 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
+**034-critical-system-event** (T001–T019 DONE test-first, UNCOMMITTED on
+branch 034-critical-system-event; T020 `mix precommit` + T021 quickstart walk
+OPEN, T021 user-gated) — self-monitoring findings become operator
+notifications. Rides `Accounts.Notification`'s already-present `:system`
+category (was unused) + nullable `tenant_id` + NULLS-NOT-DISTINCT identity;
+ONE additive migration (`20260830122408` `resolved_at`, applied to the TEST
+db — the USER migrates dev). New `Monitoring.SystemNotifications` facade
+(`upsert/5` → `:created|:updated|:unchanged|:acknowledged|:error`,
+`resolve/1`, `fetch/1`, `fetch_active/1`, `topic/0`) is THE producer API — it
+owns upsert-dedup, the acknowledged-`StaleRecord` rescue (returns
+`:acknowledged`, never error-logs — the bug `CertificateExpiryChecker` still
+has), and broadcast-only-on-visible-change (`{severity, title, message}`;
+metadata moves every tick). ⚠️ **Recovery KEEPS the row** (operator request):
+`resolve/1` stamps `resolved_at` via the `:resolve` action instead of
+destroying, so the admin tab shows it as "Recovered" history while the banner
+filters it out. That makes REVIVAL mandatory — a raise against a resolved row
+routes to the `:revive` action (clears resolved_at + acknowledged + ack
+metadata) because the upsert deliberately leaves acknowledgement alone and a
+resolved+acknowledged row would be refused SILENTLY. Producers must ask
+`fetch_active/1`, never `fetch/1`. Retention: `DataCleanupWorker`'s
+once-per-run installation pass sweeps recovered/acknowledged rows >30d (the
+per-tenant sweep cannot see `tenant_id: nil`); a live unacknowledged row is
+never swept. New topic
+`"notifications:installation"` / `{:notifications_updated, :installation}`.
+Producers: `SocketMonitor`'s sustained CRITICAL raises
+`system:ports_not_draining` and clears on normal — TRANSITIONS ONLY (healthy
+ticks make zero DB calls; one boot-reconcile clear retires a row left by a
+previous run), gated by `:socket_monitor_notifications` (false in
+`config/test.exs` — the monitor ticks all suite long and would write outside
+the sandbox). `HealthController`'s checks MOVED VERBATIM to
+`Monitoring.HealthCheck.check/1` (statuses stay STRINGS "UP"/"DEGRADED"/
+"DOWN"; deps are an ordered `[{key, dep}]` so the key never reaches the JSON —
+`health_controller_test.exs` is the behavior pin and passes unweakened);
+new `Workers.HealthCheckWorker` (`*/5`, :maintenance, `unique: [period: 240,
+states: :incomplete]`) raises `system:health:<dep>` — DOWN immediately at
+`:error`, DEGRADED at `:warning` only after 2 consecutive ticks (streak in
+per-node `:persistent_term`, reset-on-restart by design; multi-instance
+caveat documented). Surfacing: `LiveUserAuth` loads + subscribes installation
+rows ONLY for `is_super_admin`, merges into the existing banner assign; its
+ack handler is now UNTENANTED (`Ash.get` as SystemActor — a tenant-scoped get
+can never see `tenant_id: nil` rows) and broadcasts on the row's own scope.
+⚠️ The admin tab is a LiveComponent and the LiveUserAuth `handle_info` hook
+HALTS the message, so the tab refreshes via a `notifications_revision` assign
+bumped by that hook and passed down from `AdminLive` — not by subscribing.
+**Two real pre-existing bugs fixed en route:** MCP `acknowledge_notification`
+passed `acknowledged`/`acknowledged_at`, which the `:acknowledge` action does
+not accept → NoSuchInput on EVERY call (the tool had never worked); and its
+actor is an API key/tenant, not a user, so `acknowledged_by_id` (argument was
+`allow_nil?: false`) pointed the user FK at a tenant id — the argument is now
+nullable, meaning "acknowledged by an API client". Operator doc:
+`docs/SYSTEM_NOTIFICATIONS.md`. Contracts:
+`specs/034-critical-system-event/contracts/` (health one carries an
+in-file amendment recording the string-status decision).
+
 **032-staleness-comparability** (Part 1 COMMITTED on branch 032-…: 6c26d75d
 status-class/content-type gates + candidate sweeper, 9cc7a81d Oban uniqueness.
 Part 2 T001–T019 DONE test-first; T020 quickstart walk OPEN and user-gated) —
