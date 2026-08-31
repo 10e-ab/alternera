@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Proxy.SocketMonitorTest do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.Notification
+  alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.Proxy.SocketMonitor
 
   @ref "system:ports_not_draining"
@@ -95,6 +96,26 @@ defmodule ReactiveProxy.Proxy.SocketMonitorTest do
       tick(%{recent: []}, sustained() - 1)
 
       assert notification() == nil
+    end
+
+    # A steady leak used to rewrite the row and broadcast on every tick,
+    # because the exact port count moves constantly and any message change
+    # counts as a visible one. That re-rendered every super-admin banner every
+    # 30 seconds during exactly the incident where the monitor should be
+    # cheapest.
+    test "an ongoing leak does not rewrite the notification on every tick" do
+      thresholds(:critical)
+      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, SystemNotifications.topic())
+
+      state = tick(%{recent: []}, sustained())
+      assert_receive {:notifications_updated, :installation}
+
+      updated_at = notification().updated_at
+
+      tick(state, 5)
+
+      refute_receive {:notifications_updated, :installation}, 100
+      assert notification().updated_at == updated_at
     end
   end
 

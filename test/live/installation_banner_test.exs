@@ -129,6 +129,31 @@ defmodule ReactiveProxyWeb.InstallationBannerTest do
     end
   end
 
+  # `:error` must outrank `:warning`. Both Elixir term order and Postgres text
+  # order put these alphabetically (`:error < :info < :warning`), so a plain
+  # descending sort on the atom would list warnings first.
+  test "an error is banner-ordered above a warning", %{conn: conn, super_admin: super_admin} do
+    create_installation_notification(%{
+      severity: :warning,
+      title: "Host resources degraded",
+      reference_id: "system:ordering_warning"
+    })
+
+    create_installation_notification(%{
+      severity: :error,
+      title: "Proxy listener down",
+      reference_id: "system:ordering_error"
+    })
+
+    {:ok, view, _html} = live(log_in_user(conn, super_admin), @path)
+    html = render(view)
+
+    error_at = :binary.match(html, "Proxy listener down") |> elem(0)
+    warning_at = :binary.match(html, "Host resources degraded") |> elem(0)
+
+    assert error_at < warning_at, "the error must render above the warning"
+  end
+
   describe "real-time updates" do
     test "a raised notification reaches an open session without a reload", %{
       conn: conn,
@@ -224,6 +249,53 @@ defmodule ReactiveProxyWeb.InstallationBannerTest do
       |> render_click()
 
       refute render(second) =~ "Port count not draining"
+    end
+
+    # The fetch behind this handler is untenanted and runs as the system
+    # actor, which bypasses every Ash policy — so the handler's own scope
+    # check is the only thing standing between a tenant member and everyone
+    # else's notifications. These pin it.
+    test "a tenant member cannot acknowledge an installation notification", %{
+      conn: conn,
+      member: member
+    } do
+      notification = create_installation_notification()
+
+      {:ok, view, _html} = live(log_in_user(conn, member), @path)
+
+      render_hook(view, "acknowledge_notification", %{"id" => notification.id})
+
+      refute Ash.get!(Notification, notification.id, actor: system(), authorize?: false).acknowledged
+    end
+
+    test "a tenant member cannot acknowledge another tenant's notification", %{
+      conn: conn,
+      member: member,
+      tenant: tenant
+    } do
+      other_tenant = create_tenant()
+      theirs = create_tenant_notification(other_tenant.id)
+      mine = create_tenant_notification(tenant.id)
+
+      {:ok, view, _html} = live(log_in_user(conn, member), @path)
+
+      render_hook(view, "acknowledge_notification", %{"id" => theirs.id})
+
+      refute Ash.get!(Notification, theirs.id,
+               actor: system(),
+               authorize?: false,
+               tenant: other_tenant.id
+             ).acknowledged
+
+      # Positive control: the same event on their OWN notification must work,
+      # or the refusals above would pass simply because nothing was wired up.
+      render_hook(view, "acknowledge_notification", %{"id" => mine.id})
+
+      assert Ash.get!(Notification, mine.id,
+               actor: system(),
+               authorize?: false,
+               tenant: tenant.id
+             ).acknowledged
     end
 
     # Regression guard: the handler stopped being tenant-scoped so it could

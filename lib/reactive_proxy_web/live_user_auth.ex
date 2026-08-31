@@ -279,8 +279,18 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
 
   # Same ordering the tenant-scoped read applies, so a merged list does not
   # look arbitrary: worst first, then newest.
+  #
+  # Sorting the atom directly would be wrong: term order is alphabetical, so
+  # `:error < :info < :warning` and a descending sort would put warnings above
+  # errors. Rank explicitly — matching the resource's `severity_rank`.
+  @severity_rank %{error: 2, warning: 1, info: 0}
+
   defp order_notifications(notifications) do
-    Enum.sort_by(notifications, &{&1.severity, &1.inserted_at}, :desc)
+    Enum.sort_by(
+      notifications,
+      &{Map.get(@severity_rank, &1.severity, 0), &1.inserted_at},
+      :desc
+    )
   end
 
   # An already-connected LiveView never re-runs get_by_subject, so without
@@ -332,35 +342,27 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     user_id = socket.assigns.current_user.id
     actor = ReactiveProxy.SystemActor.new()
 
-    # Untenanted fetch: the banner now carries both tenant-scoped and
+    # Untenanted fetch: the banner carries both tenant-scoped and
     # installation-scoped rows, and a tenant-scoped `Ash.get` can never see
-    # the latter. The resource is `global? true`, so this reaches both, and
-    # the row's own `tenant_id` then decides who to tell.
-    case Ash.get(Notification, notification_id, actor: actor, authorize?: false) do
-      {:ok, notification} ->
-        case Ash.update(notification, %{acknowledged_by_id: user_id},
-               action: :acknowledge,
-               actor: actor,
-               tenant: notification.tenant_id,
-               authorize?: false
-             ) do
-          {:ok, _updated} ->
-            # Remove from local list
-            notifications =
-              Enum.reject(socket.assigns.persistent_notifications, &(&1.id == notification_id))
+    # the latter. The resource is `global? true`, so this reaches both.
+    #
+    # That makes the authorization check below LOAD-BEARING. The actor is the
+    # system actor, which bypasses every Ash policy, and this hook is attached
+    # for every authenticated user — so without it any tenant member could
+    # acknowledge any other tenant's notification, or a super-admin-only
+    # installation one, just by pushing this event with an arbitrary UUID.
+    with {:ok, notification} <-
+           Ash.get(Notification, notification_id, actor: actor, authorize?: false),
+         :ok <- authorize_acknowledge(notification, socket) do
+      acknowledge_notification(notification, user_id, actor, socket)
+    else
+      {:error, :unauthorized} ->
+        Logger.warning(
+          "User #{user_id} attempted to acknowledge notification #{notification_id} " <>
+            "outside their scope"
+        )
 
-            # Broadcast so other sessions seeing this row also update
-            broadcast_notification_change(notification.tenant_id)
-
-            {:halt, assign(socket, :persistent_notifications, notifications)}
-
-          {:error, error} ->
-            Logger.error(
-              "Failed to acknowledge notification #{notification_id}: #{inspect(error)}"
-            )
-
-            {:halt, socket}
-        end
+        {:halt, socket}
 
       {:error, error} ->
         Logger.error("Failed to find notification #{notification_id}: #{inspect(error)}")
@@ -372,6 +374,50 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     {:cont, socket}
   end
 
+  # A user may only silence what they can see: their current tenant's rows,
+  # and — for a super admin — the installation-scoped ones. Mirrors exactly
+  # what `assign_notifications/2` puts in the banner.
+  defp authorize_acknowledge(%{tenant_id: nil}, socket) do
+    if installation_scope?(socket), do: :ok, else: {:error, :unauthorized}
+  end
+
+  defp authorize_acknowledge(%{tenant_id: tenant_id}, socket) do
+    current =
+      socket.assigns[:current_tenant_id] || socket.assigns.current_user.current_tenant_id
+
+    if to_string(tenant_id) == to_string(current) do
+      :ok
+    else
+      {:error, :unauthorized}
+    end
+  end
+
+  defp acknowledge_notification(notification, user_id, actor, socket) do
+    notification_id = notification.id
+
+    case Ash.update(notification, %{acknowledged_by_id: user_id},
+           action: :acknowledge,
+           actor: actor,
+           tenant: notification.tenant_id,
+           authorize?: false
+         ) do
+      {:ok, _updated} ->
+        # Remove from local list
+        notifications =
+          Enum.reject(socket.assigns.persistent_notifications, &(&1.id == notification_id))
+
+        # Broadcast so other sessions seeing this row also update
+        broadcast_notification_change(notification.tenant_id)
+
+        {:halt, assign(socket, :persistent_notifications, notifications)}
+
+      {:error, error} ->
+        Logger.error("Failed to acknowledge notification #{notification_id}: #{inspect(error)}")
+
+        {:halt, socket}
+    end
+  end
+
   # Installation rows are readable only through the system actor: the read
   # policy walks tenant memberships, and a row with no tenant has nothing to
   # walk. Gating on `is_super_admin` is what authorizes this — see
@@ -380,7 +426,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     query =
       Notification
       |> Ash.Query.filter(is_nil(tenant_id) and acknowledged == false and is_nil(resolved_at))
-      |> Ash.Query.sort(severity: :desc, inserted_at: :desc)
+      |> Ash.Query.sort(severity_rank: :desc, inserted_at: :desc)
 
     case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), authorize?: false) do
       {:ok, notifications} ->

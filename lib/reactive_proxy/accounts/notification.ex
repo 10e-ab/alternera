@@ -100,7 +100,7 @@ defmodule ReactiveProxy.Accounts.Notification do
 
       prepare fn query, _context ->
         query
-        |> Ash.Query.sort(severity: :desc, inserted_at: :desc)
+        |> Ash.Query.sort(severity_rank: :desc, inserted_at: :desc)
       end
     end
 
@@ -293,6 +293,22 @@ defmodule ReactiveProxy.Accounts.Notification do
       define_attribute? false
       source_attribute :acknowledged_by_id
     end
+  end
+
+  calculations do
+    # Severity is an atom, and both Elixir's term order and Postgres's text
+    # order sort these alphabetically — `:error < :info < :warning`. Sorting
+    # the attribute descending therefore puts warnings ABOVE errors, the exact
+    # opposite of "worst first". Sort by this rank instead.
+    calculate :severity_rank,
+              :integer,
+              expr(
+                cond do
+                  severity == :error -> 2
+                  severity == :warning -> 1
+                  true -> 0
+                end
+              )
   end
 
   identities do

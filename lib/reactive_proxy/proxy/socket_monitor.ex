@@ -24,10 +24,13 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
   it reaches someone who is not tailing logs, and clears it when the count
   comes back down.
 
-  Only *transitions* touch the database. A healthy node ticks this every 30
-  seconds forever and must not pay for a write each time; the exception is one
-  reconciling clear on the first healthy tick after boot, which retires a
-  notification left behind by a previous run whose leak is gone.
+  Only *changes* touch the database — in both directions. A healthy node ticks
+  this every 30 seconds forever and must not pay for a write each time, and
+  neither should a node in the middle of a leak: the reported count is
+  bucketed, so a steady leak writes once rather than on every tick. The one
+  extra write is a reconciling clear on the first healthy tick after boot,
+  which retires a notification left behind by a previous run whose leak is
+  gone.
 
   The notification side is disabled in the test environment
   (`:socket_monitor_notifications`): the monitor is supervised for the whole
@@ -42,6 +45,10 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
   alias ReactiveProxy.Settings.Defaults
 
   @notification_ref "system:ports_not_draining"
+
+  # The notification message reports the count rounded down to this, so a
+  # count that jitters within a bucket does not rewrite the row every tick.
+  @count_bucket 500
 
   defp check_interval,
     do: Defaults.monitoring(:socket_check_interval_ms, 30_000)
@@ -132,23 +139,39 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
 
   defp raise_notification(state, count, critical, minutes) do
     if notifications_enabled?() do
-      # The count is in the message on purpose: a climbing leak is a visible
-      # change, so the operator sees it move rather than reading a figure
-      # frozen at whenever the alarm first fired.
-      SystemNotifications.upsert(
-        @notification_ref,
-        :error,
-        "Port count not draining",
-        "#{count} ports are open and the count has not dropped below #{critical} " <>
-          "for ~#{minutes} minutes. A proxy holds connections, so a spike is normal — " <>
-          "one that never drains is a leak.",
-        metadata: %{"count" => count, "threshold" => critical, "window_minutes" => minutes}
-      )
+      message = leak_message(count, critical, minutes)
 
-      Map.put(state, :notified?, true)
+      # Write only when what the operator reads would actually change. The
+      # exact count moves on nearly every tick even during a steady leak, so
+      # embedding it verbatim meant a DB write and a PubSub broadcast every
+      # 30 seconds for the whole incident — every super-admin banner
+      # re-rendering each time — in precisely the situation where the monitor
+      # should be cheapest. The count is bucketed for the message and kept
+      # exact in the log line.
+      if message == Map.get(state, :last_message) do
+        state
+      else
+        SystemNotifications.upsert(
+          @notification_ref,
+          :error,
+          "Port count not draining",
+          message,
+          metadata: %{"count" => count, "threshold" => critical, "window_minutes" => minutes}
+        )
+
+        state |> Map.put(:notified?, true) |> Map.put(:last_message, message)
+      end
     else
       state
     end
+  end
+
+  defp leak_message(count, critical, minutes) do
+    bucket = div(count, @count_bucket) * @count_bucket
+
+    "More than #{bucket} ports are open and the count has not dropped below " <>
+      "#{critical} for ~#{minutes} minutes. A proxy holds connections, so a spike " <>
+      "is normal — one that never drains is a leak."
   end
 
   # Two reasons to write: this process raised and the condition ended, or this
@@ -161,7 +184,11 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
 
       Map.get(state, :notified?, false) ->
         SystemNotifications.resolve(@notification_ref)
-        state |> Map.put(:notified?, false) |> Map.put(:boot_reconciled?, true)
+
+        state
+        |> Map.put(:notified?, false)
+        |> Map.put(:last_message, nil)
+        |> Map.put(:boot_reconciled?, true)
 
       not Map.get(state, :boot_reconciled?, false) ->
         SystemNotifications.resolve(@notification_ref)
