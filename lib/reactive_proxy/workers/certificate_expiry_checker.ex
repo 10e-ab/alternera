@@ -32,6 +32,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   import Ash.Expr
 
   alias ReactiveProxy.Accounts.{Notification, Tenant}
+  alias ReactiveProxy.Monitoring.SystemNotifications
 
   alias ReactiveProxy.Proxy.SecureIngress
 
@@ -99,10 +100,16 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
         find_expiring_proxy_client_certs(tenant, threshold, actor) ++
         find_expiring_server_certs(tenant, threshold, actor)
 
-    # Create/update notifications for expiring certs
+    # Create/update notifications for expiring certs. Only a genuine change
+    # counts: the facade also returns `:unchanged` for a refresh that a reader
+    # would not notice, and counting those would broadcast on every run for as
+    # long as any certificate sits inside the warning window.
     created =
       Enum.count(expiring_certs, fn {type, cert_id, name, valid_until} ->
-        upsert_expiry_notification(tenant.id, type, cert_id, name, valid_until, now, actor)
+        upsert_expiry_notification(tenant.id, type, cert_id, name, valid_until, now, actor) in [
+          :created,
+          :updated
+        ]
       end)
 
     # Resolve notifications for certs no longer expiring
@@ -110,11 +117,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
 
     # Broadcast update if any changes
     if created > 0 || resolved > 0 do
-      Phoenix.PubSub.broadcast(
-        ReactiveProxy.PubSub,
-        "notifications:#{tenant.id}",
-        {:notifications_updated, tenant.id}
-      )
+      SystemNotifications.broadcast_change(tenant.id)
     end
 
     {:ok, %{expiring: length(expiring_certs), created: created, resolved: resolved}}
@@ -152,7 +155,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
                  cert.valid_until,
                  now,
                  actor
-               ),
+               ) in [:created, :updated],
              do: 1,
              else: 0
 
@@ -172,20 +175,13 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
             else: MapSet.new()
 
         {:ok,
-         %{
-           created: created,
-           resolved: resolve_stale_endpoint_cert_notifications(active_refs, actor)
-         }}
+         endpoint_stats(created, resolve_stale_endpoint_cert_notifications(active_refs, actor))}
 
       :no_active_certificate ->
         # Nothing serves the port right now. Any surviving warning is stale —
         # "no endpoint certificate at all" is the boot log's job, not a
         # lingering expiry notice about a certificate that is gone.
-        {:ok,
-         %{
-           created: 0,
-           resolved: resolve_stale_endpoint_cert_notifications(MapSet.new(), actor)
-         }}
+        {:ok, endpoint_stats(0, resolve_stale_endpoint_cert_notifications(MapSet.new(), actor))}
 
       {:error, error} ->
         Logger.error(
@@ -194,6 +190,17 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
 
         {:ok, %{created: 0, resolved: 0}}
     end
+  end
+
+  # The per-tenant path announces its own changes; this one has to as well, or
+  # a super admin watching the banner learns that the certificate fronting the
+  # port for every tenant is expiring only when they next reload the page.
+  defp endpoint_stats(created, resolved) do
+    if created > 0 or resolved > 0 do
+      SystemNotifications.broadcast_change(nil)
+    end
+
+    %{created: created, resolved: resolved}
   end
 
   # Renew only when this installation actually provisions its own endpoint
@@ -270,7 +277,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
     case Ash.read(
            Notification
            |> Ash.Query.filter(
-             expr(is_nil(tenant_id) and category == :certificate_expiry and acknowledged == false)
+             expr(is_nil(tenant_id) and category == :certificate_expiry and is_nil(resolved_at))
            ),
            actor: actor
          ) do
@@ -280,17 +287,11 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
           |> Enum.filter(&String.starts_with?(&1.reference_id, @endpoint_cert_ref_prefix))
           |> Enum.reject(&MapSet.member?(active_refs, &1.reference_id))
 
+        # Through the facade, like the raise path: it owns the resolve action,
+        # the already-resolved no-op and the error logging. `broadcast: false`
+        # because `endpoint_stats/2` announces once for the whole run.
         Enum.each(stale, fn notification ->
-          case Ash.destroy(notification, actor: actor) do
-            :ok ->
-              :ok
-
-            {:error, error} ->
-              Logger.error(
-                "[CertificateExpiryChecker] Failed to resolve installation notification " <>
-                  "#{notification.id}: #{inspect(error)}"
-              )
-          end
+          SystemNotifications.resolve(notification.reference_id, broadcast: false)
         end)
 
         length(stale)
@@ -429,7 +430,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
     end
   end
 
-  defp upsert_expiry_notification(tenant_id, type, cert_id, name, valid_until, now, actor) do
+  defp upsert_expiry_notification(tenant_id, type, cert_id, name, valid_until, now, _actor) do
     days_until = DateTime.diff(valid_until, now, :day)
 
     severity =
@@ -456,37 +457,30 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
           "#{format_cert_type(type)} \"#{name}\" expires in #{days_until} days"
       end
 
-    case Ash.create(
-           Notification,
-           %{
-             tenant_id: tenant_id,
-             category: :certificate_expiry,
-             severity: severity,
-             title: title,
-             message: message,
-             reference_id: reference_id,
-             link: cert_link(tenant_id, type),
-             link_text: "View Certificates",
-             metadata: %{
-               "cert_type" => to_string(type),
-               "cert_id" => cert_id,
-               "valid_until" => DateTime.to_iso8601(valid_until),
-               "days_until_expiry" => days_until
-             }
-           },
-           actor: actor,
-           tenant: tenant_id
-         ) do
-      {:ok, _notification} ->
-        true
-
-      {:error, error} ->
-        Logger.error(
-          "[CertificateExpiryChecker] Failed to create notification for #{reference_id}: #{inspect(error)}"
-        )
-
-        false
-    end
+    # Through the shared facade: it already owns the fetch -> revive-or-upsert
+    # branching, the acknowledged-StaleRecord rescue and the visible-change
+    # test. This checker used to hand-roll all three, which is exactly the
+    # duplication the facade exists to remove.
+    #
+    # `broadcast: false` because this worker announces once per tenant per run
+    # rather than once per certificate.
+    SystemNotifications.upsert(
+      reference_id,
+      severity,
+      title,
+      message,
+      tenant_id: tenant_id,
+      category: :certificate_expiry,
+      broadcast: false,
+      link: cert_link(tenant_id, type),
+      link_text: "View Certificates",
+      metadata: %{
+        "cert_type" => to_string(type),
+        "cert_id" => cert_id,
+        "valid_until" => DateTime.to_iso8601(valid_until),
+        "days_until_expiry" => days_until
+      }
+    )
   end
 
   defp resolve_stale_notifications(tenant_id, expiring_certs, actor) do
@@ -496,35 +490,38 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
         "cert_expiry:#{type}:#{cert_id}"
       end)
 
-    # Find existing cert_expiry notifications for this tenant
+    # Acknowledged rows are deliberately included. Skipping them used to leave
+    # a silenced notification behind after the certificate was renewed, and
+    # when that certificate later neared expiry again the upsert hit the
+    # acknowledged row and was refused — the operator was never told twice.
+    # Marking it recovered frees the slot for the recurrence to revive.
     case Ash.read(
            Notification
            |> Ash.Query.filter(
              expr(
                tenant_id == ^tenant_id and category == :certificate_expiry and
-                 acknowledged == false
+                 is_nil(resolved_at)
              )
            ),
            actor: actor,
            tenant: tenant_id
          ) do
       {:ok, notifications} ->
-        # Destroy notifications whose certs are no longer expiring
+        # Retire notifications whose certs are no longer expiring. The row is
+        # kept as history so an operator can still see that a certificate was
+        # once close to expiry and was dealt with.
         stale =
           Enum.filter(notifications, fn n ->
             not MapSet.member?(active_refs, n.reference_id)
           end)
 
+        # Through the facade, like the endpoint sweep and the raise path — the
+        # two retirement paths in this file must not drift apart.
         Enum.each(stale, fn notification ->
-          case Ash.destroy(notification, actor: actor, tenant: tenant_id) do
-            :ok ->
-              :ok
-
-            {:error, error} ->
-              Logger.error(
-                "[CertificateExpiryChecker] Failed to resolve notification #{notification.id}: #{inspect(error)}"
-              )
-          end
+          SystemNotifications.resolve(notification.reference_id,
+            tenant_id: tenant_id,
+            broadcast: false
+          )
         end)
 
         length(stale)

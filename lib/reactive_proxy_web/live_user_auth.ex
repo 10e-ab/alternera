@@ -19,6 +19,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   alias AshAuthentication.Phoenix.LiveSession
   alias ReactiveProxy.Accounts.{Notification, UserTenantMembership}
   alias ReactiveProxy.Accounts.TenantCache
+  alias ReactiveProxy.Monitoring.SystemNotifications
 
   # This is used for nested liveviews to fetch the current user.
   # To use, place the following at the top of that liveview:
@@ -226,17 +227,16 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     tenant_id =
       socket.assigns[:current_tenant_id] || socket.assigns.current_user.current_tenant_id
 
-    notifications =
+    socket = assign_notifications(socket, tenant_id)
+
+    if connected?(socket) && (tenant_id || installation_scope?(socket)) do
       if tenant_id do
-        load_pending_notifications(tenant_id)
-      else
-        []
+        Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "notifications:#{tenant_id}")
       end
 
-    socket = assign(socket, :persistent_notifications, notifications)
-
-    if connected?(socket) && tenant_id do
-      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "notifications:#{tenant_id}")
+      if installation_scope?(socket) do
+        Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, SystemNotifications.topic())
+      end
 
       socket
       |> attach_hook(:notification_events, :handle_event, &handle_notification_event/3)
@@ -244,6 +244,86 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     else
       socket
     end
+  end
+
+  # Installation-scoped notifications describe the node — a port leak, a dead
+  # listener — not any tenant's traffic. Only super admins can act on them, so
+  # only super admins are shown them; a tenant user would see internals they
+  # cannot do anything about.
+  defp installation_scope?(socket) do
+    user = socket.assigns.current_user
+
+    # The licence check is not optional. `is_super_admin` is a plain user
+    # attribute, and on Free tier such a user is deliberately treated as an
+    # ordinary tenant admin everywhere else (`has_tenant_access?/2`,
+    # `Policies.SuperAdminCheck`, `AdminLive.mount/3`). Gating on the flag
+    # alone would show them — and let them acknowledge — node-internal
+    # conditions like a dead listener or a failing database, on an
+    # installation where the admin panel that owns those is unreachable.
+    user.is_super_admin == true and
+      ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)
+  end
+
+  # `scope` names which list a broadcast actually changed, so an event on one
+  # does not pay for a read of the other. A super admin sits on both topics,
+  # and the tenant one fires on every ordinary certificate acknowledgement.
+  # `:all` is the initial load, where neither list is in the socket yet.
+  defp assign_notifications(socket, tenant_id, scope \\ :all) do
+    tenant_notifications =
+      if reload?(socket, scope, :tenant_notifications, scope != :installation) do
+        if tenant_id, do: load_pending_notifications(tenant_id), else: []
+      else
+        socket.assigns[:tenant_notifications] || []
+      end
+
+    installation_notifications =
+      if reload?(socket, scope, :installation_notifications, scope == :installation) do
+        if installation_scope?(socket), do: load_installation_notifications(), else: []
+      else
+        socket.assigns[:installation_notifications] || []
+      end
+
+    socket
+    |> assign(:tenant_notifications, tenant_notifications)
+    |> assign(:installation_notifications, installation_notifications)
+    |> assign(
+      :persistent_notifications,
+      order_notifications(installation_notifications ++ tenant_notifications)
+    )
+    |> assign(:notifications_revision, socket.assigns[:notifications_revision] || 0)
+  end
+
+  # Always load on `:all`, and always load a list the socket has never held —
+  # skipping that would leave the banner permanently missing half its content
+  # if the first event to arrive happened to be scoped to the other half.
+  defp reload?(_socket, :all, _key, _scoped?), do: true
+
+  defp reload?(socket, _scope, key, scoped?) do
+    scoped? or not Map.has_key?(socket.assigns, key)
+  end
+
+  # A LiveComponent cannot subscribe to PubSub, and this hook halts the
+  # message before the LiveView's own `handle_info` could forward it. So the
+  # refresh is published as an assign instead: a parent LiveView passes this
+  # revision to a notification-rendering component, which reloads when it
+  # moves. See `ReactiveProxyWeb.Admin.NotificationsTab`.
+  defp bump_revision(socket) do
+    assign(socket, :notifications_revision, (socket.assigns[:notifications_revision] || 0) + 1)
+  end
+
+  # Same ordering the tenant-scoped read applies, so a merged list does not
+  # look arbitrary: worst first, then newest.
+  #
+  # Ranked, not sorted on the atom: term order is alphabetical, so
+  # `:error < :info < :warning` and a descending sort would put warnings above
+  # errors. The weights live on the resource so this and every Ash-side sort
+  # share one table.
+  defp order_notifications(notifications) do
+    Enum.sort_by(
+      notifications,
+      &{Notification.severity_rank(&1.severity), &1.inserted_at},
+      :desc
+    )
   end
 
   # An already-connected LiveView never re-runs get_by_subject, so without
@@ -293,40 +373,29 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
          socket
        ) do
     user_id = socket.assigns.current_user.id
-
-    tenant_id =
-      socket.assigns[:current_tenant_id] || socket.assigns.current_user.current_tenant_id
-
     actor = ReactiveProxy.SystemActor.new()
 
-    case Ash.get(Notification, notification_id, actor: actor, tenant: tenant_id) do
-      {:ok, notification} ->
-        case Ash.update(notification, %{acknowledged_by_id: user_id},
-               action: :acknowledge,
-               actor: actor,
-               tenant: tenant_id
-             ) do
-          {:ok, _updated} ->
-            # Remove from local list
-            notifications =
-              Enum.reject(socket.assigns.persistent_notifications, &(&1.id == notification_id))
+    # Untenanted fetch: the banner carries both tenant-scoped and
+    # installation-scoped rows, and a tenant-scoped `Ash.get` can never see
+    # the latter. The resource is `global? true`, so this reaches both.
+    #
+    # That makes the authorization check below LOAD-BEARING. The actor is the
+    # system actor, which bypasses every Ash policy, and this hook is attached
+    # for every authenticated user — so without it any tenant member could
+    # acknowledge any other tenant's notification, or a super-admin-only
+    # installation one, just by pushing this event with an arbitrary UUID.
+    with {:ok, notification} <-
+           Ash.get(Notification, notification_id, actor: actor, authorize?: false),
+         :ok <- authorize_acknowledge(notification, socket) do
+      acknowledge_notification(notification, user_id, actor, socket)
+    else
+      {:error, :unauthorized} ->
+        Logger.warning(
+          "User #{user_id} attempted to acknowledge notification #{notification_id} " <>
+            "outside their scope"
+        )
 
-            # Broadcast so other tabs for this tenant also update
-            Phoenix.PubSub.broadcast(
-              ReactiveProxy.PubSub,
-              "notifications:#{tenant_id}",
-              {:notifications_updated, tenant_id}
-            )
-
-            {:halt, assign(socket, :persistent_notifications, notifications)}
-
-          {:error, error} ->
-            Logger.error(
-              "Failed to acknowledge notification #{notification_id}: #{inspect(error)}"
-            )
-
-            {:halt, socket}
-        end
+        {:halt, socket}
 
       {:error, error} ->
         Logger.error("Failed to find notification #{notification_id}: #{inspect(error)}")
@@ -338,9 +407,78 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     {:cont, socket}
   end
 
-  defp handle_notification_info({:notifications_updated, tenant_id}, socket) do
-    notifications = load_pending_notifications(tenant_id)
-    {:halt, assign(socket, :persistent_notifications, notifications)}
+  # A user may only silence what they can see: their current tenant's rows,
+  # and — for a super admin — the installation-scoped ones. Mirrors exactly
+  # what `assign_notifications/2` puts in the banner.
+  defp authorize_acknowledge(%{tenant_id: nil}, socket) do
+    if installation_scope?(socket), do: :ok, else: {:error, :unauthorized}
+  end
+
+  defp authorize_acknowledge(%{tenant_id: tenant_id}, socket) do
+    current =
+      socket.assigns[:current_tenant_id] || socket.assigns.current_user.current_tenant_id
+
+    if to_string(tenant_id) == to_string(current) do
+      :ok
+    else
+      {:error, :unauthorized}
+    end
+  end
+
+  defp acknowledge_notification(notification, user_id, actor, socket) do
+    notification_id = notification.id
+
+    case Ash.update(notification, %{acknowledged_by_id: user_id},
+           action: :acknowledge,
+           actor: actor,
+           tenant: notification.tenant_id,
+           authorize?: false
+         ) do
+      {:ok, _updated} ->
+        # Remove from local list
+        notifications =
+          Enum.reject(socket.assigns.persistent_notifications, &(&1.id == notification_id))
+
+        # Broadcast so other sessions seeing this row also update
+        broadcast_notification_change(notification.tenant_id)
+
+        {:halt, assign(socket, :persistent_notifications, notifications)}
+
+      {:error, error} ->
+        Logger.error("Failed to acknowledge notification #{notification_id}: #{inspect(error)}")
+
+        {:halt, socket}
+    end
+  end
+
+  # Installation rows are readable only through the system actor: the read
+  # policy walks tenant memberships, and a row with no tenant has nothing to
+  # walk. Gating on `is_super_admin` is what authorizes this — see
+  # `installation_scope?/1`.
+  defp load_installation_notifications do
+    query =
+      Notification
+      |> Ash.Query.filter(is_nil(tenant_id) and acknowledged == false and is_nil(resolved_at))
+      |> Ash.Query.sort(severity_rank: :desc, inserted_at: :desc)
+
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), authorize?: false) do
+      {:ok, notifications} ->
+        notifications
+
+      {:error, error} ->
+        Logger.error("Failed to load installation notifications: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp broadcast_notification_change(tenant_id),
+    do: SystemNotifications.broadcast_change(tenant_id)
+
+  defp handle_notification_info({:notifications_updated, scope}, socket) do
+    tenant_id =
+      socket.assigns[:current_tenant_id] || socket.assigns.current_user.current_tenant_id
+
+    {:halt, socket |> assign_notifications(tenant_id, scope) |> bump_revision()}
   end
 
   defp handle_notification_info(_msg, socket) do

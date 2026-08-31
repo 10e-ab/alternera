@@ -52,6 +52,7 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
   require Logger
 
   alias ReactiveProxy.Accounts.Notification
+  alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.SystemActor
 
   @impl true
@@ -59,22 +60,30 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
     {:ok,
      socket
      |> assign(:notifications, [])
+     |> assign(:revision, nil)
      |> assign(:initialized, false)}
   end
 
   @impl true
   def update(assigns, socket) do
+    revision = assigns[:notifications_revision]
+
     socket =
       socket
       |> assign(:current_user, assigns.current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
 
+    # `revision` moves whenever an installation notification is raised,
+    # resolved or acknowledged anywhere — including by the monitors, in
+    # another session. A component cannot subscribe to PubSub itself, so the
+    # parent's assign is how the change reaches this list.
     socket =
-      if socket.assigns.initialized do
+      if socket.assigns.initialized and revision == socket.assigns.revision do
         socket
       else
         socket
         |> assign(:initialized, true)
+        |> assign(:revision, revision)
         |> load_notifications()
       end
 
@@ -92,6 +101,7 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
                actor: SystemActor.new()
              ) do
           {:ok, _updated} ->
+            broadcast_change()
             {:noreply, load_notifications(socket)}
 
           {:error, error} ->
@@ -112,6 +122,7 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
       {:ok, notification} ->
         case Ash.destroy(notification, actor: SystemActor.new()) do
           :ok ->
+            broadcast_change()
             {:noreply, load_notifications(socket)}
 
           {:error, error} ->
@@ -126,6 +137,10 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
         {:noreply, notify_error(socket, reason)}
     end
   end
+
+  # Acknowledging or deleting here removes the row from every super admin's
+  # banner too, so it has to leave this session.
+  defp broadcast_change, do: SystemNotifications.broadcast_change(nil)
 
   defp load_notifications(socket) do
     query =

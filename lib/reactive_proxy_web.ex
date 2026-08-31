@@ -113,7 +113,8 @@ defmodule ReactiveProxyWeb do
       import ReactiveProxyWeb.Filters.ReactiveFilterActionBar
       import ReactiveProxyWeb.Filters.ReactiveFilterPanel
       # Formatting helpers
-      import ReactiveProxyWeb.CoreComponents, only: [format_integer: 1, no_active_ca_banner: 1]
+      import ReactiveProxyWeb.CoreComponents,
+        only: [format_integer: 1, no_active_ca_banner: 1, recovered_badge: 1]
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS

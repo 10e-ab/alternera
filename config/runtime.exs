@@ -255,7 +255,10 @@ if config_env() != :test do
          # evaluated by the minutely ScheduleWorker tick; the workers no-op
          # when the :observatory_enabled feature flag is off.
          {"* * * * *", ReactiveProxy.Observatory.ScheduleWorker},
-         {"*/5 * * * *", ReactiveProxy.Observatory.StuckRunCleanupWorker}
+         {"*/5 * * * *", ReactiveProxy.Observatory.StuckRunCleanupWorker},
+         # Run the node's own health check and raise operator notifications for
+         # whatever is down or degraded — /health only reports when asked.
+         {"*/5 * * * *", ReactiveProxy.Workers.HealthCheckWorker}
        ]}
     ]
 end
@@ -539,6 +542,9 @@ monitoring_overrides =
     ),
     if(val = env_int.("REACTIVE_PROXY_SOCKET_SUSTAINED_SAMPLES"),
       do: {:socket_sustained_samples, val}
+    ),
+    if(val = System.get_env("REACTIVE_PROXY_SOCKET_MONITOR_NOTIFICATIONS"),
+      do: {:socket_monitor_notifications, String.downcase(val) in ["true", "1", "yes"]}
     ),
     if(val = env_int.("REACTIVE_PROXY_CONNECTION_IDLE_TIMEOUT_S"),
       do: {:connection_idle_timeout_s, val}

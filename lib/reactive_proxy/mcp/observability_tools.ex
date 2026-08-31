@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
 
   alias ReactiveProxy.Accounts.Notification
   alias ReactiveProxy.Mcp.QueryGuards
+  alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.InboundConnection
@@ -735,11 +736,16 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
             |> sort(inserted_at: :desc)
             |> limit(input.arguments[:limit] || 50)
 
+          # "Pending" must mean the same thing here as in the UI: not
+          # acknowledged AND not recovered. Filtering on `acknowledged` alone
+          # returned conditions that had already cleared, so MCP and the
+          # banner disagreed about what was live for the whole 30 days a
+          # recovered row is kept as history.
           query =
             if input.arguments[:include_acknowledged] do
               query
             else
-              filter query, acknowledged == false
+              filter query, acknowledged == false and is_nil(resolved_at)
             end
 
           case Ash.read(query, opts) do
@@ -757,6 +763,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
                        link: n.link,
                        acknowledged: n.acknowledged,
                        acknowledged_at: n.acknowledged_at,
+                       resolved_at: n.resolved_at,
                        metadata: n.metadata,
                        inserted_at: n.inserted_at
                      }
@@ -793,17 +800,28 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
               {:error, "Notification not found"}
 
             {:ok, notification} ->
+              # Credit a person only when there is one. An MCP call is
+              # normally authenticated by an API key, whose actor is the
+              # tenant — writing that id would point the user reference at a
+              # row that is not a user.
               actor = Map.get(context, :actor)
-              actor_id = if is_map(actor), do: Map.get(actor, :id), else: nil
 
-              attrs = %{
-                acknowledged: true,
-                acknowledged_at: DateTime.utc_now(),
-                acknowledged_by_id: actor_id
-              }
+              actor_id =
+                if is_struct(actor, ReactiveProxy.Accounts.User), do: actor.id, else: nil
+
+              # Only the actor: the `:acknowledge` action sets `acknowledged`
+              # and `acknowledged_at` itself and accepts neither as input, so
+              # passing them made every call fail with NoSuchInput.
+              attrs = %{acknowledged_by_id: actor_id}
 
               case Ash.update(notification, attrs, Keyword.put(opts, :action, :acknowledge)) do
                 {:ok, _updated} ->
+                  # An acknowledgement here removes the banner in every open
+                  # web session for this tenant. Without the broadcast those
+                  # sessions kept showing a notification nobody could dismiss
+                  # again until they reloaded the page.
+                  SystemNotifications.broadcast_change(notification.tenant_id)
+
                   {:ok,
                    %{
                      acknowledged: true,

@@ -54,6 +54,8 @@ defmodule ReactiveProxy.Accounts.Notification do
     define :create
     define :pending_for_tenant, args: [:tenant_id]
     define :acknowledge, args: [:acknowledged_by_id]
+    define :resolve
+    define :revive
     define :resolve_by_reference, args: [:reference_id]
     define :cleanup_old_acknowledged
   end
@@ -82,18 +84,45 @@ defmodule ReactiveProxy.Accounts.Notification do
 
       upsert? true
       upsert_identity :unique_reference_per_tenant
-      upsert_fields [:severity, :title, :message, :link, :link_text, :metadata, :updated_at]
+
+      # Raising a notification asserts the condition is happening NOW, so the
+      # row must not stay marked recovered. The facade routes a resolved row
+      # to `:revive` instead, but that decision is made from a separate read:
+      # if a concurrent `resolve` lands in between, the upsert runs against a
+      # row it believed was active. Clearing `resolved_at` here makes that
+      # race harmless — without it the row keeps fresh, active content while
+      # every "active" filter excludes it, which is silence about a live
+      # condition, the one outcome this whole feature exists to prevent.
+      # `:revive` is still what clears an ACKNOWLEDGEMENT; this does not.
+      change set_attribute(:resolved_at, nil)
+
+      upsert_fields [
+        :severity,
+        :title,
+        :message,
+        :link,
+        :link_text,
+        :metadata,
+        :resolved_at,
+        :updated_at
+      ]
+
       upsert_condition expr(acknowledged == false)
     end
 
     read :pending_for_tenant do
       argument :tenant_id, :uuid, allow_nil?: false
 
-      filter expr(tenant_id == ^arg(:tenant_id) and acknowledged == false)
+      # Recovered rows are history: they stay in the tenant's notifications
+      # tab but must not keep nagging from the banner.
+      filter expr(
+               tenant_id == ^arg(:tenant_id) and acknowledged == false and
+                 is_nil(resolved_at)
+             )
 
       prepare fn query, _context ->
         query
-        |> Ash.Query.sort(severity: :desc, inserted_at: :desc)
+        |> Ash.Query.sort(severity_rank: :desc, inserted_at: :desc)
       end
     end
 
@@ -101,7 +130,10 @@ defmodule ReactiveProxy.Accounts.Notification do
       accept []
       require_atomic? false
 
-      argument :acknowledged_by_id, :uuid, allow_nil?: false
+      # Nullable because not every acknowledgement comes from a person: the
+      # MCP tool acts as an API key, which has no user to credit. The web UI
+      # always supplies one.
+      argument :acknowledged_by_id, :uuid, allow_nil?: true
 
       change set_attribute(:acknowledged, true)
       change set_attribute(:acknowledged_at, &DateTime.utc_now/0)
@@ -115,6 +147,31 @@ defmodule ReactiveProxy.Accounts.Notification do
     destroy :resolve_by_reference do
       argument :reference_id, :string, allow_nil?: false
       require_atomic? false
+    end
+
+    # Recovery, for conditions a producer watches continuously (see
+    # `ReactiveProxy.Monitoring.SystemNotifications`). The row is kept as
+    # history rather than destroyed: an operator who was away should still
+    # be able to see that something broke and then came back.
+    update :resolve do
+      accept []
+      require_atomic? false
+
+      change set_attribute(:resolved_at, &DateTime.utc_now/0)
+    end
+
+    # The condition came back after having recovered. Reusing the row (the
+    # reference is unique) means explicitly undoing both the resolution and
+    # any earlier acknowledgement — otherwise the resurrected row would stay
+    # invisible, which is exactly the silence this feature exists to prevent.
+    update :revive do
+      accept [:severity, :title, :message, :link, :link_text, :metadata]
+      require_atomic? false
+
+      change set_attribute(:resolved_at, nil)
+      change set_attribute(:acknowledged, false)
+      change set_attribute(:acknowledged_at, nil)
+      change set_attribute(:acknowledged_by_id, nil)
     end
 
     action :cleanup_old_acknowledged, :integer do
@@ -215,6 +272,11 @@ defmodule ReactiveProxy.Accounts.Notification do
 
     attribute :acknowledged_by_id, :uuid
 
+    attribute :resolved_at, :utc_datetime_usec do
+      description "Set when the underlying condition recovered. The row is " <>
+                    "kept as history; a recurrence revives it."
+    end
+
     attribute :metadata, :map do
       default %{}
       description "Optional structured metadata"
@@ -222,7 +284,16 @@ defmodule ReactiveProxy.Accounts.Notification do
 
     attribute :tenant_id, :uuid do
       allow_nil? true
-      public? false
+
+      # Public for the same reason as ServerCertificate.tenant_id: the nested
+      # JSON:API routes `/tenants/:tenant_id/notifications/:id` (get and the
+      # acknowledge patch) scope the single-record lookup on this field, and
+      # AshJsonApi builds that path filter with `Ash.Filter.parse_input`,
+      # which refuses a private attribute — raising a bare CaseClauseError
+      # from inside ash_json_api rather than a routing error. Both routes were
+      # therefore dead on arrival. Not in `default_fields`, so responses are
+      # unchanged.
+      public? true
 
       description """
       The tenant this notification belongs to. nil means the notification is
@@ -253,6 +324,34 @@ defmodule ReactiveProxy.Accounts.Notification do
       define_attribute? false
       source_attribute :acknowledged_by_id
     end
+  end
+
+  @severity_rank %{error: 2, warning: 1, info: 0}
+
+  @doc """
+  Worst-first ordering weight for a severity.
+
+  Severity is an atom, and both Elixir's term order and Postgres's text order
+  sort these alphabetically — `:error < :info < :warning` — so sorting the
+  attribute descending puts warnings ABOVE errors, the exact opposite of
+  "worst first". Rank by this instead, in Elixir; the `:severity_rank`
+  calculation below is the same table for Ash-side sorts, and
+  `notification_test.exs` pins the two against every value the `one_of`
+  constraint allows so they cannot drift.
+  """
+  @spec severity_rank(atom()) :: integer()
+  def severity_rank(severity), do: Map.get(@severity_rank, severity, 0)
+
+  calculations do
+    calculate :severity_rank,
+              :integer,
+              expr(
+                cond do
+                  severity == :error -> 2
+                  severity == :warning -> 1
+                  true -> 0
+                end
+              )
   end
 
   identities do

@@ -32,7 +32,8 @@ defmodule ReactiveProxy.Workers.CronUniquenessTest do
     {ReactiveProxy.Workers.CertificateExpiryChecker, 4 * @hourly},
     {ReactiveProxy.Workers.ApiKeyExpiryChecker, 4 * @hourly},
     {ReactiveProxy.Observatory.ScheduleWorker, 60},
-    {ReactiveProxy.Observatory.StuckRunCleanupWorker, 5 * 60}
+    {ReactiveProxy.Observatory.StuckRunCleanupWorker, 5 * 60},
+    {ReactiveProxy.Workers.HealthCheckWorker, 5 * 60}
   ]
 
   # A day is far beyond any of these ticks, so anything above it is a unit

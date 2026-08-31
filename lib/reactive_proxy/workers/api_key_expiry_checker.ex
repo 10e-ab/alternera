@@ -42,6 +42,7 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
   import Ash.Expr
 
   alias ReactiveProxy.Accounts.{ApiKey, Notification}
+  alias ReactiveProxy.Monitoring.SystemNotifications
 
   @error_threshold_days 7
   @warning_threshold_days 30
@@ -56,7 +57,7 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
   # :security notifications (SSL.CaNotifications writes "no_active_ca").
   @ref_prefix "api_key_expiry:"
 
-  @installation_notifications_path "/admin?admin_tab=notifications"
+  @user_api_keys_path "/settings?settings_tab=api"
 
   @impl Oban.Worker
   def perform(%Oban.Job{}) do
@@ -70,7 +71,7 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
         # which is fine — this run's own upserts are all in `active_refs`.
         existing = existing_notifications(actor)
 
-        {changed, skipped} = upsert_notifications(keys, now, existing, actor)
+        {changed, skipped} = upsert_notifications(keys, now, actor)
         {resolved, resolved_tenants} = resolve_stale_notifications(keys, existing, actor)
 
         # Only tenants whose notifications actually changed. A tenant with a
@@ -112,39 +113,33 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
   end
 
   # Returns {tenants_whose_notification_changed, acknowledged_skip_count}.
-  defp upsert_notifications(keys, now, existing, actor) do
+  #
+  # The facade decides what counts as a change — a new row, or one whose
+  # severity/title/message a reader would see differently. `metadata` and
+  # `updated_at` move every run by construction (days_until_expiry,
+  # timestamps), so this deliberately does not compare whole rows.
+  defp upsert_notifications(keys, now, actor) do
     Enum.reduce(keys, {MapSet.new(), 0}, fn key, {tenants, skipped} ->
       case upsert_notification(key, now, actor) do
-        {:ok, rendered} ->
-          if visible_change?(key, rendered, existing) do
-            {MapSet.put(tenants, key.tenant_id), skipped}
-          else
-            {tenants, skipped}
-          end
+        result when result in [:created, :updated] ->
+          {MapSet.put(tenants, key.tenant_id), skipped}
 
         :acknowledged ->
           {tenants, skipped + 1}
 
-        :error ->
+        _unchanged_or_error ->
           {tenants, skipped}
       end
     end)
   end
 
-  # A new row is a change; an existing one only counts if what a reader sees
-  # differs. `metadata` and `updated_at` move on every run by construction
-  # (days_until_expiry, timestamps), so comparing the whole row would make this
-  # always true and defeat the point.
-  defp visible_change?(key, rendered, existing) do
-    case Map.fetch(existing, @ref_prefix <> key.id) do
-      :error -> true
-      {:ok, prev} -> {prev.severity, prev.title, prev.message} != rendered
-    end
-  end
-
-  # Rows this worker owns, keyed by reference. Unacknowledged only: an
-  # acknowledged row is invisible to both the change check (its upsert is
-  # refused) and the sweep.
+  # Rows this worker owns, keyed by reference. Unresolved only — acknowledged
+  # rows are deliberately included. An acknowledged row is still invisible to
+  # the change check (its upsert is refused), but the sweep must see it:
+  # skipping it would leave a silenced notification standing after the key was
+  # renewed, and the upsert for the renewed key's own later expiry would then
+  # hit that acknowledged row and be refused. Retiring it frees the slot for
+  # the recurrence to revive.
   defp existing_notifications(actor) do
     case Ash.read(stale_candidates_query(), actor: actor, authorize?: false) do
       {:ok, notifications} ->
@@ -156,7 +151,7 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
     end
   end
 
-  defp upsert_notification(key, now, actor) do
+  defp upsert_notification(key, now, _actor) do
     # DateTime.diff/3 truncates toward zero, so a key that lapsed 1-23 hours ago
     # still counts as 0 days. Deciding expired-vs-expiring on the count would
     # title it "expiring ... expires today" while its requests are already
@@ -170,13 +165,19 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
     title = if expired?, do: "API key expired", else: "API key expiring"
     message = message(name, key.role, expired?, days_until)
 
-    attrs = %{
+    # Through the facade, like the retire path below. Going direct to
+    # `Ash.create` would leave `resolved_at` set on a row this worker had
+    # previously retired — it is not in `upsert_fields` — so a key that
+    # re-entered the warning window would refresh a row that stays filtered
+    # out of every read, invisible and unacknowledgeable forever.
+    SystemNotifications.upsert(
+      @ref_prefix <> key.id,
+      severity,
+      title,
+      message,
       tenant_id: key.tenant_id,
       category: @category,
-      severity: severity,
-      title: title,
-      message: message,
-      reference_id: @ref_prefix <> key.id,
+      broadcast: false,
       link: link(key.tenant_id),
       link_text: "View API keys",
       metadata: %{
@@ -186,35 +187,7 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
         "expires_at" => DateTime.to_iso8601(key.expires_at),
         "days_until_expiry" => days_until
       }
-    }
-
-    case Ash.create(Notification, attrs, actor: actor, tenant: key.tenant_id) do
-      {:ok, _notification} ->
-        {:ok, {severity, title, message}}
-
-      # The :create upsert carries `upsert_condition acknowledged == false`, so
-      # a row a user has acknowledged matches zero rows and ash_postgres raises
-      # StaleRecord. That is the acknowledgement working as designed — logging
-      # it as a failure would put an error in logs/error.log every run, forever,
-      # indistinguishable from a real database problem.
-      {:error, %Ash.Error.Invalid{errors: errors}} = error ->
-        if Enum.any?(errors, &match?(%Ash.Error.Changes.StaleRecord{}, &1)) do
-          :acknowledged
-        else
-          log_upsert_failure(key, error)
-        end
-
-      {:error, _} = error ->
-        log_upsert_failure(key, error)
-    end
-  end
-
-  defp log_upsert_failure(key, error) do
-    Logger.error(
-      "[ApiKeyExpiryChecker] Failed to upsert notification for key #{key.id}: #{inspect(error)}"
     )
-
-    :error
   end
 
   defp message(name, role, true, days_until) do
@@ -240,14 +213,14 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
   # away has nothing in `keys` to drive a per-tenant sweep.
   #
   # Returns {count, tenants_changed}.
-  defp resolve_stale_notifications(keys, existing, actor) do
+  defp resolve_stale_notifications(keys, existing, _actor) do
     active_refs = MapSet.new(keys, &(@ref_prefix <> &1.id))
 
     existing
     |> Map.values()
     |> Enum.reject(&MapSet.member?(active_refs, &1.reference_id))
     |> Enum.reduce({0, MapSet.new()}, fn notification, {count, tenants} ->
-      if destroy(notification, actor) do
+      if retire(notification) do
         {count + 1, MapSet.put(tenants, notification.tenant_id)}
       else
         {count, tenants}
@@ -264,52 +237,33 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
 
     Ash.Query.filter(
       Notification,
-      expr(category == ^@category and acknowledged == false and like(reference_id, ^like))
+      expr(category == ^@category and is_nil(resolved_at) and like(reference_id, ^like))
     )
   end
 
-  # Ash.destroy/2 can answer :ok, {:ok, record} or {:ok, record, notifications}
-  # depending on options and defaults; match all three so a future default flip
-  # cannot turn this into a CaseClauseError that discards the job.
-  defp destroy(notification, actor) do
-    case Ash.destroy(notification,
-           actor: actor,
-           tenant: notification.tenant_id,
-           authorize?: false
-         ) do
-      :ok ->
-        true
-
-      {:ok, _} ->
-        true
-
-      {:ok, _, _} ->
-        true
-
-      {:error, error} ->
-        Logger.error(
-          "[ApiKeyExpiryChecker] Failed to resolve notification " <>
-            "#{notification.id}: #{inspect(error)}"
-        )
-
-        false
-    end
+  # Recovery keeps the row as history rather than deleting it, matching every
+  # other producer in this feature: the key was renewed or removed, and an
+  # operator should still be able to see that it had been about to lapse.
+  # `broadcast: false` because this worker announces once per tenant per run.
+  defp retire(notification) do
+    SystemNotifications.resolve(notification.reference_id,
+      tenant_id: notification.tenant_id,
+      broadcast: false
+    ) == :resolved
   end
 
-  defp link(nil), do: @installation_notifications_path
+  # A key with no tenant is a super-admin key, managed on its owner's own API
+  # keys page — the one surface that lists tenantless keys. It used to point
+  # at the installation notifications tab, which is where the notification is
+  # already being read: a link back to the page you are standing on.
+  defp link(nil), do: @user_api_keys_path
   defp link(tenant_id), do: "/tenants/#{tenant_id}?tenants_tab=api"
 
-  # Installation-scoped rows have no tenant topic to publish on; super admins
-  # pick them up on the next page load.
-  defp broadcast(nil), do: :ok
-
+  # Installation-scoped rows publish on the installation topic, which the
+  # layout banner subscribes super admins to. This used to be a no-op for that
+  # scope, so a tenantless key's warning only appeared on the next page load.
   defp broadcast(tenant_id) do
-    Phoenix.PubSub.broadcast(
-      ReactiveProxy.PubSub,
-      "notifications:#{tenant_id}",
-      {:notifications_updated, tenant_id}
-    )
-
+    SystemNotifications.broadcast_change(tenant_id)
     :ok
   end
 end
