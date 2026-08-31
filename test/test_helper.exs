@@ -141,6 +141,24 @@ if Process.whereis(ReactiveProxy.Repo) do
           :ets.delete_all_objects(table)
         end
 
+        # Stop the metrics aggregator BEFORE the sandbox goes :auto, for the
+        # same reason the buffers are drained above: its periodic flush writes
+        # a `system_metric_snapshots` row on a 60s timer, and one landing after
+        # this line commits for real. A committed row outlives the run and then
+        # sits in the table for every future run — where a test reading "the
+        # system row" can pick it instead of its own (Postgres returns heap
+        # order, and rolled-back rows free slots that later inserts reuse, so
+        # the newest row is NOT reliably last). The supervisor may restart it;
+        # the fresh process arms its first flush a full interval out, long
+        # after the VM is gone.
+        if pid = Process.whereis(ReactiveProxy.Telemetry.PerformanceMetrics) do
+          try do
+            GenServer.stop(pid, :normal, 5_000)
+          catch
+            :exit, _ -> :ok
+          end
+        end
+
         Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.Repo, :auto)
         Ecto.Adapters.SQL.Sandbox.mode(ReactiveProxy.TrafficRepo, :auto)
 

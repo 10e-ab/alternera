@@ -170,6 +170,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     :queue_sample_timer,
     # Track tenants that have been active (for broadcasting zeros when idle)
     :active_tenants,
+    # Timer for the periodic DB flush. Tracked (rather than fire-and-forget)
+    # so that anything which restarts the measurement window — enable, reset,
+    # a manual flush — also restarts the interval. Without that, the next
+    # periodic tick lands at an arbitrary point inside the fresh window and
+    # writes a row covering a few hundred milliseconds instead of a minute.
+    # `reschedule_flush/1` is the ONLY way it is set, and it always leaves a
+    # live timer behind, so the "always reschedule" robustness of the previous
+    # fire-and-forget scheme is preserved.
+    :flush_timer,
     # Last-seen value of StreamBudget's since-boot reclaim counter. The system
     # row stores the per-interval DELTA; seeded from the live counter at
     # startup so the first flush after a restart reports what happened in that
@@ -177,8 +186,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     last_reclaimed: 0,
     # When true, periodic flush skips reset so metrics accumulate (for load testing)
     hold_metrics: false
-    # Note: flush_timer is NOT stored in state - we use fire-and-forget scheduling
-    # like other robust schedulers in this codebase (see temp_file_cleanup.ex)
   ]
 
   @doc """
@@ -670,11 +677,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     queue_timer =
       if enabled, do: Process.send_after(self(), :sample_queues, @queue_sample_interval_ms)
 
-    schedule_flush()
+    flush_timer = schedule_flush()
     schedule_pool_stats_broadcast()
 
     state = %__MODULE__{
       enabled: enabled,
+      flush_timer: flush_timer,
       metrics: reset_metrics(),
       periodic_timer: nil,
       start_time: System.monotonic_time(:millisecond),
@@ -707,7 +715,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         start_time: System.monotonic_time(:millisecond),
         queue_history: :queue.new(),
         queue_history_size: 0,
-        queue_sample_timer: queue_timer
+        queue_sample_timer: queue_timer,
+        flush_timer: reschedule_flush(state)
     }
 
     Logger.info("PerformanceMetrics enabled (with queue sampling)")
@@ -722,8 +731,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     if state.periodic_timer, do: Process.cancel_timer(state.periodic_timer)
     if state.queue_sample_timer, do: Process.cancel_timer(state.queue_sample_timer)
 
-    # Note: We don't cancel flush_timer since we use fire-and-forget scheduling.
-    # The periodic flush will continue to fire but will be a no-op with empty metrics.
+    # The flush timer keeps running (so re-enabling needs no re-arming), but a
+    # tick while disabled writes nothing at all — see the :flush_to_db_periodic
+    # clause. Any metrics collected up to this point are flushed right here.
 
     {count, snapshots, _updated_active_tenants, reclaimed_now} = do_flush(state)
 
@@ -759,7 +769,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       | metrics: reset_metrics(),
         start_time: System.monotonic_time(:millisecond),
         active_tenants: updated_active_tenants,
-        last_reclaimed: reclaimed_now
+        last_reclaimed: reclaimed_now,
+        flush_timer: reschedule_flush(state)
     }
 
     {:reply, :ok, new_state}
@@ -795,7 +806,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           | metrics: reset_metrics(),
             start_time: System.monotonic_time(:millisecond),
             active_tenants: updated_active_tenants,
-            last_reclaimed: reclaimed_now
+            last_reclaimed: reclaimed_now,
+            flush_timer: reschedule_flush(state)
         }
       end
 
@@ -892,6 +904,17 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end
   end
 
+  # Collection is off: the handlers are detached, so every counter is zero and
+  # `do_flush/1` would write a system row per minute claiming the node saw no
+  # traffic — a fabricated timeline for as long as an operator leaves metrics
+  # disabled. `disable` already flushed whatever had been collected, so there
+  # is nothing here to lose. (In the test suite this is also what stops the
+  # singleton dripping a row into whichever sandbox connection is shared at
+  # the time.)
+  def handle_info(:flush_to_db_periodic, %__MODULE__{enabled: false} = state) do
+    {:noreply, %{state | flush_timer: reschedule_flush(state)}}
+  end
+
   def handle_info(:flush_to_db_periodic, state) do
     # Use try/rescue to ensure we ALWAYS reschedule, even if flush fails.
     new_state =
@@ -931,10 +954,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           }
       end
 
-    # ALWAYS schedule next flush, regardless of success or failure. This is the
-    # robust pattern used by other schedulers (temp_file_cleanup,
+    # ALWAYS schedule the next flush, regardless of success or failure. This is
+    # the robust pattern used by other schedulers (temp_file_cleanup,
     # passthrough_stats).
-    schedule_flush()
+    new_state = %{new_state | flush_timer: reschedule_flush(new_state)}
 
     # Force a fullsweep after reset: the sample lists hold millions of numbers
     # and binary tenant-id keys, and minor GC doesn't reclaim shared-heap
@@ -2684,6 +2707,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   defp schedule_flush do
     Process.send_after(self(), :flush_to_db_periodic, @flush_interval_ms)
+  end
+
+  # Restart the flush interval: cancel whatever was pending and arm a fresh
+  # full interval. Returns the new timer ref, so the caller cannot end up
+  # without one.
+  defp reschedule_flush(%__MODULE__{flush_timer: timer}) do
+    if timer, do: Process.cancel_timer(timer)
+    schedule_flush()
   end
 
   defp schedule_pool_stats_broadcast do

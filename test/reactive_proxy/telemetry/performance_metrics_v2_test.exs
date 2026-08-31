@@ -120,8 +120,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
     row
   end
 
+  # Sorted, because `List.last/1` on an unsorted read is not "the newest row":
+  # Postgres returns heap order, and this file's rolled-back inserts free slots
+  # that later inserts reuse, so physical order drifts from insertion order.
+  # A row that once escaped the sandbox (see the after_suite hook in
+  # test_helper.exs) would otherwise be picked as "the system row" at random.
   defp system_rows do
-    Ash.read!(SystemMetricSnapshot, authorize?: false)
+    SystemMetricSnapshot
+    |> Ash.read!(authorize?: false)
+    |> Enum.sort_by(& &1.snapshot_at, DateTime)
   end
 
   defp range, do: [from: minutes_ago(60), to: minutes_ago(-1)]
@@ -282,10 +289,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
 
       :telemetry.execute(@secure_handshake, %{duration: 1_000}, %{success: true})
 
+      before = length(system_rows())
       flush!()
 
-      # One system row for the flush, whatever the tenant count.
-      assert length(system_rows()) == 1
+      # One system row for the flush, whatever the tenant count. Counted as a
+      # delta rather than an absolute: the singleton's own periodic flush also
+      # writes into this (shared, non-async) sandbox connection, so an absolute
+      # count pins the timer's cadence instead of the behavior under test.
+      assert length(system_rows()) == before + 1
       assert List.last(system_rows()).secure_handshakes == 1
     end
   end
@@ -636,6 +647,17 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
 
   describe "(h) recording pipeline gauges" do
     test "the depth gauge folds to min/avg/max per buffer in the system row" do
+      # The live `RecordingBufferDepth` sampler emits a depth-0 gauge for every
+      # buffer once a second, and this window is milliseconds wide: one landing
+      # inside it folds a 0 into the min. Suspend the sampler for the duration
+      # rather than loosening the assertion to `<=`. Resumed in on_exit, where
+      # the queued tick it then processes lands outside any test's window (the
+      # next test's setup resets the accumulator).
+      if pid = Process.whereis(ReactiveProxy.Telemetry.RecordingBufferDepth) do
+        :sys.suspend(pid)
+        on_exit(fn -> :sys.resume(pid) end)
+      end
+
       for depth <- [2, 8, 5] do
         :telemetry.execute(
           @buffer_depth,
