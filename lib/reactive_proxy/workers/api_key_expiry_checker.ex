@@ -133,9 +133,13 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
     end)
   end
 
-  # Rows this worker owns, keyed by reference. Unacknowledged only: an
-  # acknowledged row is invisible to both the change check (its upsert is
-  # refused) and the sweep.
+  # Rows this worker owns, keyed by reference. Unresolved only — acknowledged
+  # rows are deliberately included. An acknowledged row is still invisible to
+  # the change check (its upsert is refused), but the sweep must see it:
+  # skipping it would leave a silenced notification standing after the key was
+  # renewed, and the upsert for the renewed key's own later expiry would then
+  # hit that acknowledged row and be refused. Retiring it frees the slot for
+  # the recurrence to revive.
   defp existing_notifications(actor) do
     case Ash.read(stale_candidates_query(), actor: actor, authorize?: false) do
       {:ok, notifications} ->

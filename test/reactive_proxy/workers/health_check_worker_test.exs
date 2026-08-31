@@ -233,17 +233,52 @@ defmodule ReactiveProxy.Workers.HealthCheckWorkerTest do
   # H6: the run is a report, not a transaction. One dependency's write failing
   # must not cost the operator visibility into the others.
   test "reports every dependency even when one notification write fails" do
-    result =
-      result(database: "DOWN", proxy_listener: "DOWN")
-      |> update_in([:dependencies], fn deps ->
-        # A title/message this long is refused by the resource's length
-        # validation, so this dependency's write fails while the other's
-        # succeeds.
-        Keyword.update!(deps, :database, &Map.put(&1, :name, String.duplicate("x", 300)))
-      end)
+    result = result(database: "DOWN", proxy_listener: "DOWN") |> unwritable(:database)
 
     assert :ok = HealthCheckWorker.run(result)
     assert notification(:proxy_listener) != nil
+    refute notification(:database), "this dependency's own write was supposed to fail"
+  end
+
+  # The write is the only thing that makes an operator aware of anything, so
+  # the remembered state must describe what was WRITTEN, not what this tick
+  # meant to write. Caching the intent made the next tick's dedup guard skip
+  # the retry: one transient failure — most likely at exactly the moment the
+  # database is the dependency going down — silenced the incident until the
+  # message text changed or the node restarted.
+  test "a failed write is retried on the next tick rather than cached as raised" do
+    broken = result(database: "DOWN") |> unwritable(:database)
+
+    assert :ok = HealthCheckWorker.run(broken)
+    refute notification(:database), "the write must genuinely have failed"
+
+    ReactiveProxy.Repo.query!("SELECT 1")
+    before = query_count()
+    assert before > 0, "the query counter must be wired up, or this test proves nothing"
+
+    assert :ok = HealthCheckWorker.run(broken)
+
+    assert query_count() > before,
+           "an unchanged condition whose write failed must be retried, not skipped"
+  end
+
+  # ...and once the write can land again, the notification appears — the
+  # failed ticks left no state that suppresses it.
+  test "a notification still lands after an earlier write failed" do
+    assert :ok = HealthCheckWorker.run(result(database: "DOWN") |> unwritable(:database))
+    refute notification(:database)
+
+    assert :ok = HealthCheckWorker.run(result(database: "DOWN"))
+    assert notification(:database).severity == :error
+  end
+
+  # `detail/1` appends the dependency's own error string to the message, and
+  # the column stops at 1000 characters — so this makes the write fail for
+  # real, through the same validation a genuine oversized error would hit.
+  defp unwritable(result, key) do
+    update_in(result, [:dependencies], fn deps ->
+      Keyword.update!(deps, key, &Map.put(&1, :error, String.duplicate("x", 1200)))
+    end)
   end
 
   describe "perform/1" do

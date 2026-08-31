@@ -50,6 +50,21 @@ defmodule ReactiveProxy.Monitoring.SystemNotifications do
   Nothing here raises. Callers are monitors, and monitoring must never be the
   reason the monitored system falls over — every failure is logged and
   returned as `:error`.
+
+  ## If you cache, cache the outcome
+
+  `upsert/5` deduplicates against the stored row, so a caller never has to.
+  Two producers cache anyway — `SocketMonitor` in its GenServer state,
+  `HealthCheckWorker` in `:persistent_term` — because the dedup here still
+  costs a read and a write per tick, and both tick on a schedule for as long
+  as an incident lasts.
+
+  Such a cache must be keyed on the *returned result*, never on the intent to
+  write. `:error` means the operator was NOT told, so the caller must keep
+  whatever it knew before and let the next tick try again; caching the attempt
+  turns one transient failure into permanent silence, since the cache then
+  suppresses every retry. `:acknowledged` is the opposite case and does count
+  as written — the row exists and a user silenced it deliberately.
   """
 
   require Logger

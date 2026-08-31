@@ -96,7 +96,8 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
   def reset_streaks, do: :persistent_term.put(@state_key, %{})
 
   defp reconcile(key, %{status: "DOWN"} = dependency, previous) do
-    %{streak: 0, raised?: true, message: notify(key, dependency, :error, 0, previous)}
+    {raised?, message} = notify(key, dependency, :error, 0, previous)
+    %{streak: 0, raised?: raised?, message: message}
   end
 
   defp reconcile(key, %{status: "DEGRADED"} = dependency, previous) do
@@ -109,11 +110,8 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
     # refreshed at once; otherwise the banner would keep saying "down" for
     # another tick about a condition that had already recovered to degraded.
     if streak >= @degraded_streak_required or already_raised? do
-      %{
-        streak: streak,
-        raised?: true,
-        message: notify(key, dependency, :warning, streak, previous)
-      }
+      {raised?, message} = notify(key, dependency, :warning, streak, previous)
+      %{streak: streak, raised?: raised?, message: message}
     else
       %{streak: streak, raised?: already_raised?, message: message(previous)}
     end
@@ -140,37 +138,49 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
   defp raised?(nil, key), do: notified?(key)
   defp raised?(%{raised?: raised?}, _key), do: raised?
 
-  # Returns the rendered message so the next tick can tell whether anything an
-  # operator reads has changed. An outage that persists for hours would
-  # otherwise pay a read and a write every five minutes to restate itself —
-  # the same churn `SocketMonitor` avoids with its own `last_message`.
+  # Returns the state to remember: whether a notification now stands, and the
+  # rendered message so the next tick can tell whether anything an operator
+  # reads has changed. An outage that persists for hours would otherwise pay a
+  # read and a write every five minutes to restate itself — the same churn
+  # `SocketMonitor` avoids with its own `last_message`.
+  #
+  # A failed write remembers the PREVIOUS state, never the one it tried to
+  # reach. Caching the intent instead would make the next tick's dedup guard
+  # skip the retry, so one transient failure — likely at exactly the moment
+  # the database is the thing degrading — would silence the incident for the
+  # life of the node, or until the message text happened to change.
+  # `:acknowledged` does count as written: the row exists and the operator
+  # silenced it, so retrying every tick would achieve nothing.
   defp notify(key, dependency, severity, streak, previous) do
     rendered = message(key, dependency, streak)
 
     if rendered == message(previous) and raised?(previous, key) do
-      rendered
+      {true, rendered}
     else
-      SystemNotifications.upsert(
-        reference(key),
-        severity,
-        title(key, dependency),
-        rendered,
-        link: @link,
-        link_text: "View system notifications",
-        metadata: %{
-          "dependency" => to_string(key),
-          "status" => dependency.status,
-          "streak" => streak
-        }
-      )
+      result =
+        SystemNotifications.upsert(
+          reference(key),
+          severity,
+          title(key, dependency),
+          rendered,
+          link: @link,
+          link_text: "View system notifications",
+          metadata: %{
+            "dependency" => to_string(key),
+            "status" => dependency.status,
+            "streak" => streak
+          }
+        )
 
-      rendered
+      case result do
+        :error -> {raised?(previous, key), message(previous)}
+        _written -> {true, rendered}
+      end
     end
   end
 
   defp message(nil), do: nil
   defp message(%{message: message}), do: message
-  defp message(_previous), do: nil
 
   # No copula: half these labels are plural ("Host resources", "Recording
   # buffers") and half singular, so "is"/"are" cannot both be right.

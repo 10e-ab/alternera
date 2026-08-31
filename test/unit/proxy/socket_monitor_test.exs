@@ -192,6 +192,55 @@ defmodule ReactiveProxy.Proxy.SocketMonitorTest do
     end
   end
 
+  describe "a write that fails" do
+    # The remembered message is what suppresses the next tick's write, so it
+    # must describe what was WRITTEN, not what this tick meant to write.
+    # Remembering the intent meant one failed write left a live leak
+    # unreported until the count crossed into a new bucket or the node
+    # restarted — and the other way out, a healthy tick, is precisely what a
+    # leak never produces.
+    test "is not remembered as raised" do
+      unwritable_message()
+
+      state = tick(%{recent: []}, sustained())
+
+      assert notification() == nil, "the write was supposed to fail"
+
+      # Read as production reads it: a failed raise leaves the state entirely
+      # untouched, so the keys may not be there at all.
+      refute Map.get(state, :notified?, false),
+             "a notification that was never written must not be remembered"
+
+      refute Map.get(state, :last_message),
+             "caching this message would suppress every retry"
+    end
+
+    test "is retried, and lands once it can be written" do
+      unwritable_message()
+      state = tick(%{recent: []}, sustained())
+      assert notification() == nil
+
+      # Same leak, message now short enough to store: the earlier failures
+      # left nothing behind that suppresses it.
+      thresholds(:critical)
+      state = tick(state)
+
+      assert state.notified?
+      assert notification().severity == :error
+    end
+  end
+
+  # `leak_message/3` interpolates the configured critical threshold, and the
+  # message column stops at 1000 characters. A threshold this far below the
+  # live port count still reads as critical on every sample, so the monitor
+  # takes its normal alarm path and fails on the write itself.
+  defp unwritable_message do
+    put_monitoring(
+      socket_warning_threshold: 0,
+      socket_critical_threshold: -Integer.pow(10, 1200)
+    )
+  end
+
   test "the sustained-window logic itself is unchanged" do
     thresholds(:critical)
 

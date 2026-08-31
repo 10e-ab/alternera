@@ -158,15 +158,26 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
       if message == Map.get(state, :last_message) do
         state
       else
-        SystemNotifications.upsert(
-          @notification_ref,
-          :error,
-          "Port count not draining",
-          message,
-          metadata: %{"count" => count, "threshold" => critical, "window_minutes" => minutes}
-        )
+        result =
+          SystemNotifications.upsert(
+            @notification_ref,
+            :error,
+            "Port count not draining",
+            message,
+            metadata: %{"count" => count, "threshold" => critical, "window_minutes" => minutes}
+          )
 
-        state |> Map.put(:notified?, true) |> Map.put(:last_message, message)
+        # Only a write that landed may be remembered. Recording the intent
+        # would let the guard above skip the retry on every later tick, so a
+        # single failed write would leave a live leak unreported until the
+        # count crossed into a new bucket or the node restarted — and a
+        # healthy tick, which is the other way out, is precisely what a leak
+        # never produces. `:acknowledged` counts as landed: the row is there
+        # and an operator silenced it.
+        case result do
+          :error -> state
+          _written -> state |> Map.put(:notified?, true) |> Map.put(:last_message, message)
+        end
       end
     else
       state
