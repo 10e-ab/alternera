@@ -256,11 +256,8 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
   defp link(tenant_id), do: "/tenants/#{tenant_id}?tenants_tab=api"
 
   # Installation-scoped rows publish on the installation topic, which the
-  # layout banner subscribes super admins to. This used to be a no-op, so a
-  # tenantless key's warning only appeared on the next page load.
-  # `nil` is the installation topic, which the layout banner subscribes super
-  # admins to. This used to be a no-op for that scope, so a tenantless key's
-  # warning only appeared on the next page load.
+  # layout banner subscribes super admins to. This used to be a no-op for that
+  # scope, so a tenantless key's warning only appeared on the next page load.
   defp broadcast(tenant_id) do
     SystemNotifications.broadcast_change(tenant_id)
     :ok
