@@ -24,12 +24,20 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
   and clear independently — a recovered database does not silence a still-dead
   listener.
 
-  ## Streak state
+  ## Per-dependency state
 
-  The consecutive-DEGRADED count lives in `:persistent_term`, per node. It is
-  lost on restart, which is deliberate: a genuinely degraded dependency
-  re-qualifies within two ticks (≤10 minutes), and the alternative — a durable
-  streak — would keep a stale count across a deploy that fixed the problem.
+  Each dependency's consecutive-DEGRADED count and whether it currently has a
+  notification raised live in `:persistent_term`, per node. Remembering the
+  latter is what keeps a healthy run free: a dependency that is healthy and
+  was already known to be healthy costs no query at all, so a steady node does
+  no database work here between incidents. Only the first run after a restart
+  pays for a read per dependency, reconciling anything a previous run left
+  behind.
+
+  The state is lost on restart, which is deliberate: a genuinely degraded
+  dependency re-qualifies within two ticks (≤10 minutes), and the alternative
+  — a durable streak — would keep a stale count across a deploy that fixed the
+  problem.
 
   In a multi-instance deployment Oban runs each tick on whichever node picks
   the job up, so a DEGRADED streak may take more than two ticks to accumulate
@@ -50,7 +58,7 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
   alias ReactiveProxy.Monitoring.HealthCheck
   alias ReactiveProxy.Monitoring.SystemNotifications
 
-  @streak_key {__MODULE__, :streaks}
+  @state_key {__MODULE__, :dependency_state}
   @degraded_streak_required 2
   @ref_prefix "system:health:"
   @link "/admin?admin_tab=notifications"
@@ -68,49 +76,61 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
   """
   @spec run(HealthCheck.result()) :: :ok
   def run(%{dependencies: dependencies}) do
-    streaks = streaks()
+    state = state()
 
     updated =
-      Enum.reduce(dependencies, streaks, fn {key, dependency}, acc ->
-        reconcile(key, dependency, Map.get(acc, key, 0), acc)
+      Enum.reduce(dependencies, state, fn {key, dependency}, acc ->
+        Map.put(acc, key, reconcile(key, dependency, Map.get(acc, key)))
       end)
 
-    :persistent_term.put(@streak_key, updated)
+    :persistent_term.put(@state_key, updated)
     :ok
   end
 
   @doc """
-  Drop the degraded-streak state. Used by tests; a no-op worth having in
-  production too, since the streak is only ever an optimization over
-  re-observing.
+  Drop the per-dependency streak and raised state. Used by tests; a no-op
+  worth having in production too, since both are only ever an optimization
+  over re-observing.
   """
   @spec reset_streaks() :: :ok
-  def reset_streaks, do: :persistent_term.put(@streak_key, %{})
+  def reset_streaks, do: :persistent_term.put(@state_key, %{})
 
-  defp reconcile(key, %{status: "DOWN"} = dependency, _streak, acc) do
+  defp reconcile(key, %{status: "DOWN"} = dependency, _previous) do
     notify(key, dependency, :error, 0)
-    Map.put(acc, key, 0)
+    %{streak: 0, raised?: true}
   end
 
-  defp reconcile(key, %{status: "DEGRADED"} = dependency, streak, acc) do
-    streak = streak + 1
+  defp reconcile(key, %{status: "DEGRADED"} = dependency, previous) do
+    streak = streak(previous) + 1
 
     if streak >= @degraded_streak_required do
       notify(key, dependency, :warning, streak)
+      %{streak: streak, raised?: true}
+    else
+      %{streak: streak, raised?: raised?(previous, key)}
     end
-
-    Map.put(acc, key, streak)
   end
 
-  defp reconcile(key, _dependency, streak, acc) do
-    # Only reach for the DB when something might be there to clear: a healthy
-    # node runs this 288 times a day and should not pay for a read each time.
-    if streak > 0 or notified?(key) do
+  defp reconcile(key, _dependency, previous) do
+    # Zero DB work for a dependency that is healthy and was already known to
+    # be healthy — which is nearly every dependency on nearly every one of the
+    # 288 runs a day. `raised?` is remembered rather than re-read; only the
+    # first run after a restart, when nothing is remembered, pays for the read
+    # that reconciles a notification left by the previous run.
+    if raised?(previous, key) do
       SystemNotifications.resolve(reference(key))
     end
 
-    Map.put(acc, key, 0)
+    %{streak: 0, raised?: false}
   end
+
+  defp streak(nil), do: 0
+  defp streak(%{streak: streak}), do: streak
+
+  # Unknown (first run after a restart) falls back to one read; after that the
+  # remembered flag answers it.
+  defp raised?(nil, key), do: notified?(key)
+  defp raised?(%{raised?: raised?}, _key), do: raised?
 
   defp notify(key, dependency, severity, streak) do
     SystemNotifications.upsert(
@@ -164,7 +184,7 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
 
   defp reference(key), do: @ref_prefix <> to_string(key)
 
-  defp streaks do
-    :persistent_term.get(@streak_key, %{})
+  defp state do
+    :persistent_term.get(@state_key, %{})
   end
 end

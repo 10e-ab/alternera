@@ -251,7 +251,17 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   # only super admins are shown them; a tenant user would see internals they
   # cannot do anything about.
   defp installation_scope?(socket) do
-    socket.assigns.current_user.is_super_admin == true
+    user = socket.assigns.current_user
+
+    # The licence check is not optional. `is_super_admin` is a plain user
+    # attribute, and on Free tier such a user is deliberately treated as an
+    # ordinary tenant admin everywhere else (`has_tenant_access?/2`,
+    # `Policies.SuperAdminCheck`, `AdminLive.mount/3`). Gating on the flag
+    # alone would show them — and let them acknowledge — node-internal
+    # conditions like a dead listener or a failing database, on an
+    # installation where the admin panel that owns those is unreachable.
+    user.is_super_admin == true and
+      ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)
   end
 
   defp assign_notifications(socket, tenant_id) do

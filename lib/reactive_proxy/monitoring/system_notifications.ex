@@ -8,12 +8,18 @@ defmodule ReactiveProxy.Monitoring.SystemNotifications do
   into a persistent notification an operator sees in the UI, and `resolve/1`
   takes it away again when the condition clears.
 
-  ## What "installation-scoped" means here
+  ## Scope
 
-  Every row this module writes has `tenant_id: nil` and `category: :system`.
-  These conditions are properties of the node, not of any tenant's traffic, so
-  they surface to super admins (layout banner and
+  By default a row is installation-scoped: `tenant_id: nil`, `category:
+  :system`. Those conditions are properties of the node, not of any tenant's
+  traffic, so they surface to super admins (layout banner and
   `/admin?admin_tab=notifications`) and never to tenant users.
+
+  Producers whose conditions DO belong to a tenant pass `:tenant_id` and
+  `:category` — `CertificateExpiryChecker` does, so the same lifecycle serves
+  both rather than being copied. `broadcast: false` suppresses the per-call
+  announcement for a caller that batches its own (that checker sends one per
+  tenant per run, not one per certificate).
 
   ## Why callers get a facade instead of calling Ash directly
 
@@ -82,11 +88,12 @@ defmodule ReactiveProxy.Monitoring.SystemNotifications do
   @spec upsert(String.t(), :warning | :error, String.t(), String.t(), keyword()) ::
           upsert_result()
   def upsert(reference_id, severity, title, message, opts \\ []) do
-    existing = fetch(reference_id)
+    scope = scope(opts)
+    existing = fetch(reference_id, opts)
 
     attrs = %{
-      tenant_id: nil,
-      category: @category,
+      tenant_id: scope.tenant_id,
+      category: scope.category,
       severity: severity,
       title: title,
       message: message,
@@ -97,21 +104,21 @@ defmodule ReactiveProxy.Monitoring.SystemNotifications do
     }
 
     if resolved?(existing) do
-      revive(existing, attrs, reference_id)
+      revive(existing, attrs, reference_id, scope)
     else
-      create_or_refresh(existing, attrs, {severity, title, message}, reference_id)
+      create_or_refresh(existing, attrs, {severity, title, message}, reference_id, scope)
     end
   end
 
   # The condition is back after having recovered. This cannot go through the
   # upsert: its `upsert_fields` deliberately leave acknowledgement alone, and
   # a resolved row that was also acknowledged would be refused outright.
-  defp revive(existing, attrs, reference_id) do
+  defp revive(existing, attrs, reference_id, scope) do
     revive_attrs = Map.take(attrs, [:severity, :title, :message, :link, :link_text, :metadata])
 
-    case Ash.update(existing, revive_attrs, action: :revive, actor: actor(), authorize?: false) do
+    case Ash.update(existing, revive_attrs, ash_opts(scope, action: :revive)) do
       {:ok, _revived} ->
-        broadcast()
+        broadcast(scope)
         :created
 
       {:error, _} = error ->
@@ -119,11 +126,11 @@ defmodule ReactiveProxy.Monitoring.SystemNotifications do
     end
   end
 
-  defp create_or_refresh(existing, attrs, rendered, reference_id) do
-    case Ash.create(Notification, attrs, actor: actor(), authorize?: false) do
+  defp create_or_refresh(existing, attrs, rendered, reference_id, scope) do
+    case Ash.create(Notification, attrs, ash_opts(scope)) do
       {:ok, _notification} ->
         result = classify(existing, rendered)
-        if result in [:created, :updated], do: broadcast()
+        if result in [:created, :updated], do: broadcast(scope)
         result
 
       {:error, %Ash.Error.Invalid{errors: errors}} = error ->
@@ -150,16 +157,18 @@ defmodule ReactiveProxy.Monitoring.SystemNotifications do
   free for a recurrence to revive. Returns `:not_found` (quietly) when
   nothing is currently raised.
   """
-  @spec resolve(String.t()) :: resolve_result()
-  def resolve(reference_id) do
-    case fetch_active(reference_id) do
+  @spec resolve(String.t(), keyword()) :: resolve_result()
+  def resolve(reference_id, opts \\ []) do
+    scope = scope(opts)
+
+    case fetch_active(reference_id, opts) do
       nil ->
         :not_found
 
       notification ->
-        case Ash.update(notification, %{}, action: :resolve, actor: actor(), authorize?: false) do
+        case Ash.update(notification, %{}, ash_opts(scope, action: :resolve)) do
           {:ok, _resolved} ->
-            broadcast()
+            broadcast(scope)
             :resolved
 
           {:error, _} = error ->
@@ -186,14 +195,17 @@ defmodule ReactiveProxy.Monitoring.SystemNotifications do
   producer can ask whether it has anything to clear before paying for a
   write.
   """
-  @spec fetch(String.t()) :: Notification.t() | nil
-  def fetch(reference_id) do
+  @spec fetch(String.t(), keyword()) :: Notification.t() | nil
+  def fetch(reference_id, opts \\ []) do
+    scope = scope(opts)
+
     query =
       Notification
-      |> Ash.Query.filter(is_nil(tenant_id) and reference_id == ^reference_id)
+      |> Ash.Query.filter(reference_id == ^reference_id)
+      |> scope_filter(scope)
       |> Ash.Query.limit(1)
 
-    case Ash.read(query, actor: actor(), authorize?: false) do
+    case Ash.read(query, ash_opts(scope)) do
       {:ok, [notification | _]} ->
         notification
 
@@ -215,9 +227,9 @@ defmodule ReactiveProxy.Monitoring.SystemNotifications do
   A resolved row is history, not a current problem, so producers asking "is
   this already raised?" want this rather than `fetch/1`.
   """
-  @spec fetch_active(String.t()) :: Notification.t() | nil
-  def fetch_active(reference_id) do
-    case fetch(reference_id) do
+  @spec fetch_active(String.t(), keyword()) :: Notification.t() | nil
+  def fetch_active(reference_id, opts \\ []) do
+    case fetch(reference_id, opts) do
       nil -> nil
       notification -> if resolved?(notification), do: nil, else: notification
     end
@@ -226,12 +238,44 @@ defmodule ReactiveProxy.Monitoring.SystemNotifications do
   defp resolved?(nil), do: false
   defp resolved?(notification), do: notification.resolved_at != nil
 
-  defp broadcast do
+  # A scope may opt out (`broadcast: false`) when the caller batches its own
+  # announcement — CertificateExpiryChecker sends one per tenant per run
+  # rather than one per certificate.
+  defp broadcast(%{broadcast?: false}), do: :ok
+
+  defp broadcast(%{tenant_id: nil}) do
     Phoenix.PubSub.broadcast(
       ReactiveProxy.PubSub,
       @topic,
       {:notifications_updated, :installation}
     )
+  end
+
+  defp broadcast(%{tenant_id: tenant_id}) do
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      "notifications:#{tenant_id}",
+      {:notifications_updated, tenant_id}
+    )
+  end
+
+  # Installation rows are addressed by the ABSENCE of a tenant; a tenant-scoped
+  # read has its tenant injected by Ash multitenancy from `ash_opts/2`.
+  defp scope_filter(query, %{tenant_id: nil}),
+    do: Ash.Query.filter(query, is_nil(tenant_id))
+
+  defp scope_filter(query, _scope), do: query
+
+  defp scope(opts) do
+    %{
+      tenant_id: Keyword.get(opts, :tenant_id),
+      category: Keyword.get(opts, :category, @category),
+      broadcast?: Keyword.get(opts, :broadcast, true)
+    }
+  end
+
+  defp ash_opts(scope, extra \\ []) do
+    Keyword.merge([actor: actor(), authorize?: false, tenant: scope.tenant_id], extra)
   end
 
   defp log_failure(operation, reference_id, error) do

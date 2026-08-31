@@ -9,6 +9,11 @@ defmodule ReactiveProxy.Monitoring.HealthCheckTest do
   through the endpoint and is the extraction's behavior guarantee. What
   matters here is the shape the *worker* consumes: a stable, ordered set of
   keyed dependencies and a worst-of aggregate.
+
+  One `check/0` call covers all of it on purpose. Each call fans out real
+  queries across all four repos in parallel tasks, and multiplying that across
+  a test per assertion put avoidable pressure on the shared sandbox pool for
+  no extra coverage.
   """
   use ReactiveProxy.DataCase, async: false
 
@@ -17,23 +22,16 @@ defmodule ReactiveProxy.Monitoring.HealthCheckTest do
   @expected_keys [:database, :os, :beam, :oban, :proxy_listener, :recording_buffers]
   @statuses ["UP", "DEGRADED", "DOWN"]
 
-  test "returns every dependency, keyed and in a stable order" do
+  test "returns every dependency keyed, in order, with a worst-of aggregate" do
     result = HealthCheck.check()
 
     assert Enum.map(result.dependencies, fn {key, _dep} -> key end) == @expected_keys
-  end
-
-  test "each dependency carries a name and a valid status" do
-    result = HealthCheck.check()
 
     for {key, dep} <- result.dependencies do
       assert is_binary(dep.name), "#{key} is missing a name"
       assert dep.status in @statuses, "#{key} has status #{inspect(dep.status)}"
     end
-  end
 
-  test "the overall status is the worst of the dependencies" do
-    result = HealthCheck.check()
     statuses = Enum.map(result.dependencies, fn {_key, dep} -> dep.status end)
 
     expected =
@@ -44,14 +42,9 @@ defmodule ReactiveProxy.Monitoring.HealthCheckTest do
       end
 
     assert result.status == expected
-  end
 
-  # The controller maps UP -> OK for the top-level field only; a dependency
-  # never reads "OK". Worth pinning: the worker keys its severity off these.
-  test "the aggregate uses OK while dependencies use UP" do
-    result = HealthCheck.check()
-
-    assert result.status in ["OK", "DEGRADED", "DOWN"]
+    # The controller maps UP -> OK for the top-level field only; a dependency
+    # never reads "OK". Worth pinning: the worker keys its severity off these.
     refute Enum.any?(result.dependencies, fn {_key, dep} -> dep.status == "OK" end)
   end
 end

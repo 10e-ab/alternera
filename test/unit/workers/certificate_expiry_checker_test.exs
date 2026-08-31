@@ -158,6 +158,21 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
     assert resolved_at != nil
   end
 
+  # The checker runs every 4 hours and a certificate sits in the warning
+  # window for 30 days. Counting every successful upsert as a change meant a
+  # broadcast on each of those runs — a LiveView reload carrying identical
+  # text. Only a genuine change counts now.
+  test "a second run with nothing changed does not broadcast", %{tenant: tenant} do
+    create_cert!(tenant, expiring_in_params(10))
+    run_checker!()
+
+    Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "notifications:#{tenant.id}")
+
+    run_checker!()
+
+    refute_receive {:notifications_updated, _}, 100
+  end
+
   describe "acknowledged notifications" do
     # The upsert is refused against an acknowledged row (upsert_condition
     # acknowledged == false), which ash_postgres raises as StaleRecord. That

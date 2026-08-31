@@ -58,8 +58,26 @@ defmodule ReactiveProxy.Workers.HealthCheckWorkerTest do
   setup do
     HealthCheckWorker.reset_streaks()
     on_exit(&HealthCheckWorker.reset_streaks/0)
+
+    # Ecto emits this in the process that ran the query, and everything here
+    # runs inline in the test process — so counting is just a local tally.
+    parent = self()
+    handler = "health-check-worker-queries-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler,
+      [:reactive_proxy, :repo, :query],
+      fn _event, _measurements, _metadata, _config ->
+        if self() == parent, do: Process.put(:query_count, query_count() + 1)
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
     :ok
   end
+
+  defp query_count, do: Process.get(:query_count, 0)
 
   describe "DOWN dependencies" do
     # H2: a hard failure is not something to sit on for two ticks.
@@ -132,6 +150,26 @@ defmodule ReactiveProxy.Workers.HealthCheckWorkerTest do
     assert :ok = HealthCheckWorker.run(result(proxy_listener: "DOWN"))
     assert notification(:database) == nil
     assert notification(:proxy_listener) != nil
+  end
+
+  # A steady node runs this 288 times a day. Re-reading each dependency to ask
+  # "is anything raised?" made that six queries per run, forever, for a system
+  # with nothing wrong with it. The answer is remembered instead; only the
+  # first run after a restart has to look.
+  test "a steady healthy node stops querying after the first run" do
+    ReactiveProxy.Repo.query!("SELECT 1")
+    HealthCheckWorker.run(result([]))
+
+    before = query_count()
+
+    assert before > 0,
+           "the query counter must be wired up, or this test proves nothing"
+
+    HealthCheckWorker.run(result([]))
+    HealthCheckWorker.run(result([]))
+
+    assert query_count() == before,
+           "healthy runs must not touch the database once the state is known"
   end
 
   test "a healthy run writes nothing" do
