@@ -268,10 +268,9 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
-**035-metrics-history-graphs** (T001–T025 DONE, UNCOMMITTED on branch
-035-metrics-history-graphs — cut FROM the 033 branch, so 033/PR #101 lands
-first. T003's DEV-DB migration and T026's quickstart walk are USER-GATED and
-OPEN; the test DB is migrated) — history + timeline graphs for the signals the
+**035-metrics-history-graphs** (COMPLETE — T001–T032 DONE incl. both quickstart
+walks; branch 035-metrics-history-graphs rebased onto main, no PR yet. Test and
+dev DBs both migrated) — history + timeline graphs for the signals the
 Metrics tab only ever showed live. Spec/plan/contracts:
 `specs/035-metrics-history-graphs/` (`technical-design.md` has the file:line
 anchors). **Storage:** ~25 additive columns, migration 20260830133953, NO new
@@ -298,10 +297,31 @@ SKIPPED, not folded. (3) `StreamBudget.total_reclaimed/0` is since-boot, so the
 row stores a per-interval delta and `last_reclaimed` is seeded from the LIVE
 counter in `init/1` (0 would make the first flush after every restart claim the
 whole boot history); `do_flush/1` now returns a 4-tuple carrying it. (4) The
-tenant-graph bucket formatters merge same-minute rows across nodes — sum for
-counts, nil-ignoring MIN for budget, max for initial. Test gotcha: the
-metrics_tab seed helper derives the row id from `snapshot_at`, so two nodes'
-rows for one minute COLLIDE on the PK — merge tests pass plain maps.
+EVERY bucket formatter merges same-minute rows across nodes — sum for counts
+and queues, nil-ignoring MIN for stream budget AND for memory/window (free RAM
+does not add up across machines: the total is true of no node), max for the
+initial-budget reference. Test gotcha: the metrics_tab seed helper derives the
+row id from `snapshot_at`, so two nodes' rows for one minute COLLIDE on the PK
+— merge tests pass plain maps. A **page-wide node picker**
+(`metric_timeline_node`, "All nodes" default) sits in the FILTER PANEL beside
+the time range and appears only when >1 node wrote rows in the window; it
+narrows every timeline series AND every aggregated tile. Its node list is read
+from the SYSTEM table (`PerformanceMetrics.list_nodes/1`), never from the rows
+the selected graph loaded — a system row lands on every flush while a node
+runs, `performance_metric_snapshots.node` is nullable and never backfilled, and
+deriving it per-graph made a page-wide control appear and vanish as the operator
+flipped graphs. ⚠️ The `:live` sections CANNOT follow the filter (node-local ETS
+and registries), so they split three ways: the two provisional
+current-minute sub-cards are SUPPRESSED under a foreign node — sharing
+`live_excluded`, the same flag as the chart's `skip_provisional?`, so the two
+can never disagree; Adaptive Systems / Pool Statistics / Pools by Host stay
+RENDERED, amber-framed and badged `<node>, live — not filtered`, with values at
+FULL contrast (dimming would assert "stale" about a reading that is neither);
+everything aggregated is FILTERED. Every live badge names its node — behind a
+load balancer a sticky cookie picks the backend, so "this instance" cannot be
+acted on. A foreign node also forces `include_current: false`: the in-memory
+window is this node's.
+
 **034-critical-system-event** (ALL 30 tasks DONE test-first incl. two live
 walks; COMMITTED fa7d4860 on branch 034-critical-system-event, PR #108 open)
 — self-monitoring findings become operator

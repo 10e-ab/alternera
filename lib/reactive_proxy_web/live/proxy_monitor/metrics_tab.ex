@@ -201,6 +201,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      # Timeline chart state
      |> assign(:timeline_collapsed, false)
      |> assign(:timeline_graph, @default_timeline_graph)
+     # nil = every node (the cluster view). The list is filled from whichever
+     # nodes wrote a system row in the loaded window; see `load_node_list/1`.
+     |> assign(:metrics_node, nil)
+     |> assign(:metrics_nodes, [])
+     |> assign(:this_node, to_string(Node.self()))
+     |> assign(:live_excluded, false)
      |> assign(:timeline_loading, false)
      |> assign(:timeline_has_data, false)
      |> assign(:timeline_resolution, :minutes)
@@ -393,6 +399,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> assign(:filter_errors, initial_filter_errors)
       |> assign(:time_range_minutes, time_range_minutes)
       |> assign(:timeline_graph, initial_timeline_graph)
+      |> select_node(presence(assigns[:initial_timeline_node]))
       |> load_pool_data()
       |> load_metrics()
       |> load_timeline_data()
@@ -403,6 +410,31 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   # than letting an unknown key reach `format_snapshots_as_buckets/2`.
   defp valid_graph(graph) when graph in @timeline_graph_keys, do: graph
   defp valid_graph(_), do: @default_timeline_graph
+
+  # Rows written before the node column existed have a genuinely unknown
+  # writer, so an equality filter drops them: they cannot be claimed for the
+  # selected node. They stay visible under "All nodes".
+  defp filter_by_node(snapshots, nil), do: snapshots
+
+  defp filter_by_node(snapshots, node),
+    do: Enum.filter(snapshots, &(Map.get(&1, :node) == node))
+
+  # THE page-wide node selection, in one place.
+  #
+  # `live_excluded` is derived here rather than recomputed at each use: the
+  # "this instance, live" sections and the timeline's provisional
+  # current-minute point all describe the same node-local state, and if they
+  # ever disagreed the page would contradict itself about one number.
+  defp select_node(socket, node) do
+    socket
+    |> assign(:metrics_node, node)
+    |> assign(:live_excluded, node != nil and node != socket.assigns.this_node)
+  end
+
+  # A node name from the URL is not validated here — the loaded rows are the
+  # only authority on which nodes exist, and they are not read yet.
+  defp presence(value) when is_binary(value) and value != "", do: value
+  defp presence(_), do: nil
 
   defp effective_minutes(:custom, date_from, date_to, timezone) do
     DatetimeHelpers.get_time_range_minutes(:custom, date_from, date_to, timezone, 60)
@@ -495,7 +527,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   defp load_metrics(socket) do
     {from, to} = get_timeline_date_range(socket)
-    {perf, system} = fetch_metrics(socket.assigns.tenant_id, from, to)
+
+    # Read the node list FIRST: a node that stopped writing during the window
+    # is no longer selectable, and narrowing the aggregate to a name with
+    # nothing behind it would report zeros as if they were measurements.
+    #
+    # This re-reads the system rows that `fetch_metrics/4` reads again a few
+    # lines down. That is a deliberate trade: the table holds one row per node
+    # per minute, this runs at most once a flush interval (see
+    # `maybe_reload_aggregates/1`), and folding the two into one call would
+    # mean an aggregate reader that also returns the unfiltered node list —
+    # a wider API for a query this small.
+    nodes = fetch_nodes(from, to)
+
+    socket =
+      socket
+      |> assign(:metrics_nodes, nodes)
+      |> select_node(if socket.assigns[:metrics_node] in nodes, do: socket.assigns[:metrics_node])
+
+    {perf, system} =
+      fetch_metrics(socket.assigns.tenant_id, from, to, socket.assigns.metrics_node)
 
     socket
     |> assign(:perf_metrics, perf)
@@ -514,8 +565,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     end
   end
 
-  defp fetch_metrics(nil, from_time, to_time) do
-    case PerformanceMetrics.get_global_metrics(from: from_time, to: to_time) do
+  defp fetch_nodes(from_time, to_time) do
+    PerformanceMetrics.list_nodes(from: from_time, to: to_time)
+  rescue
+    e ->
+      Logger.error("[MetricsTab] Failed to list metric nodes: #{inspect(e)}")
+      []
+  end
+
+  defp fetch_metrics(nil, from_time, to_time, node) do
+    case PerformanceMetrics.get_global_metrics(from: from_time, to: to_time, node: node) do
       nil ->
         {PerformanceMetrics.empty_aggregated_metrics(), PerformanceMetrics.empty_system_metrics()}
 
@@ -532,12 +591,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   # The system table has no tenant, so a tenant-scoped tab reads it on its own
   # rather than paying for `get_global_metrics/1`, which would scan EVERY
   # tenant's rows just to reach the same handful of system rows.
-  defp fetch_metrics(tenant_id, from_time, to_time) do
+  defp fetch_metrics(tenant_id, from_time, to_time, node) do
     perf =
-      PerformanceMetrics.get_metrics_for_tenant(tenant_id, from: from_time, to: to_time) ||
-        PerformanceMetrics.empty_aggregated_metrics()
+      PerformanceMetrics.get_metrics_for_tenant(tenant_id,
+        from: from_time,
+        to: to_time,
+        node: node
+      ) || PerformanceMetrics.empty_aggregated_metrics()
 
-    {perf, PerformanceMetrics.get_system_metrics(from: from_time, to: to_time)}
+    {perf, PerformanceMetrics.get_system_metrics(from: from_time, to: to_time, node: node)}
   rescue
     e ->
       Logger.error("[MetricsTab] Failed to load performance metrics: #{inspect(e)}")
@@ -694,6 +756,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       end
 
     notify_parent({:url_params_changed, %{"metric_timeline_graph" => graph_type}})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("switch_metrics_node", %{"node" => node}, socket) do
+    # "" is the "All nodes" option. An unknown node is treated the same way:
+    # narrowing to a node that wrote nothing would show an empty page with no
+    # obvious way back. `load_metrics` re-checks against the node list.
+    node = if node in socket.assigns.metrics_nodes, do: node, else: nil
+
+    socket =
+      socket
+      |> select_node(node)
+      # The cache is keyed by graph alone, so a cached chart would be the wrong
+      # node's. Drop it and reload.
+      |> assign(:timeline_cache, %{})
+      # The filter is page-wide: the aggregate tiles have to move with it, not
+      # just the chart. Forcing the reload past `maybe_reload_aggregates/1`'s
+      # once-a-minute gate is the point — the window did not change, the
+      # population did.
+      |> load_metrics()
+      |> load_timeline_data()
+
+    # The URL parameter keeps its original name: it is a public surface that
+    # existing links already carry, and renaming it would break them.
+    notify_parent({:url_params_changed, %{"metric_timeline_node" => node || ""}})
 
     {:noreply, socket}
   end
@@ -1036,6 +1124,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   attr :source, :atom, required: true, values: [:aggregated, :live]
 
+  attr :node, :string,
+    default: nil,
+    doc: """
+    This node's name, always rendered in place of the anonymous "this
+    instance". Behind a load balancer the operator does not choose which
+    backend serves the page — a sticky cookie does, silently, and the answer
+    differs per browser session — so a badge that only says "this instance"
+    cannot be acted on. Falls back to the generic phrase when unknown.
+    """
+
+  attr :excluded, :boolean,
+    default: false,
+    doc: """
+    True when the node filter names an instance other than this one, so a
+    `:live` section is outside the filtered view. The badge then says so
+    outright — the numbers are still live and still correct, they are simply
+    about a different machine than the filter names.
+    """
+
   @doc """
   Says where a section's numbers come from. Snapshot-backed sections span
   every instance sharing the database; live sections are this node only.
@@ -1051,15 +1158,60 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       <.icon name="hero-circle-stack" class="w-3 h-3" /> aggregated
     </span>
     <span
-      :if={@source == :live}
+      :if={@source == :live && !@excluded}
       data-source="live"
-      title="Point-in-time read from this instance only. Other instances sharing this database are not included."
+      title="Point-in-time read from the instance serving this page. Other instances sharing this database are not included."
       class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
     >
-      <.icon name="hero-bolt" class="w-3 h-3" /> this instance, live
+      <.icon name="hero-bolt" class="w-3 h-3" />
+      {@node || "this instance"}, live
+    </span>
+    <span
+      :if={@source == :live && @excluded}
+      data-source="live"
+      data-live-excluded
+      title="Point-in-time read from the instance serving this page. It cannot be read for another node, so the node filter does not apply to it."
+      class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+    >
+      <.icon name="hero-bolt" class="w-3 h-3" />
+      {@node || "this instance"}, live — not filtered
     </span>
     """
   end
+
+  attr :excluded, :boolean, required: true
+
+  @doc """
+  One line under a `:live` section header, shown only while the node filter
+  names a different instance, explaining why this section did not move with it.
+  """
+  def live_scope_note(assigns) do
+    ~H"""
+    <p
+      :if={@excluded}
+      data-live-scope-note
+      class="-mt-2 mb-4 text-xs text-amber-700 dark:text-amber-300"
+    >
+      Live state can only be read on the instance serving this page.
+    </p>
+    """
+  end
+
+  @doc """
+  Card chrome for a node-local live section.
+
+  Under a foreign node filter the section is still live, still correct and
+  still worth reading — it simply is not part of what the filter selected. Only
+  the FRAME says so. The numbers keep full contrast on purpose: dimming them
+  would assert "stale" or "degraded" about a reading that is neither, which is
+  the same class of lie as showing them unlabelled.
+  """
+  def live_section_class(true),
+    do:
+      "bg-white dark:bg-gray-800 border border-dashed border-amber-300 dark:border-amber-700 rounded-lg"
+
+  def live_section_class(_),
+    do: "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
 
   attr :state, :atom, required: true, values: [:data, :zero, :no_data]
 
@@ -1284,7 +1436,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       # A pinned window ends in the past, so the current minute is not a point
       # in it — appending one would draw a bar outside the range that was asked
       # for. A frozen window is pinned for the same reason.
-      skip_provisional? = socket.assigns[:paused_at] != nil or not live_window?(socket)
+      selected_node = socket.assigns[:metrics_node]
+
+      # The live point is always THIS node's state, so it has no place on a
+      # chart narrowed to a different one. `live_excluded` is the SAME flag the
+      # "this instance, live" sections hide behind, so the chart's last bar and
+      # those cards can never disagree about whose node is on screen.
+      skip_provisional? =
+        socket.assigns[:paused_at] != nil or not live_window?(socket) or
+          socket.assigns[:live_excluded]
+
       live = live_state(socket)
 
       socket
@@ -1292,8 +1453,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> start_async(:load_timeline, fn ->
         case load_metric_snapshots(graph_type, tenant_id, from, to) do
           {:ok, snapshots} ->
+            # `selected_node` was already validated against the window's node
+            # list by `load_metrics/1`; the picker is page-wide, so the chart
+            # is a consumer of that decision rather than a second authority on
+            # it.
+            rows = filter_by_node(snapshots, selected_node)
+
             buckets =
-              format_snapshots_as_buckets(graph_type, snapshots) ++
+              format_snapshots_as_buckets(graph_type, rows) ++
                 provisional_buckets(graph_type, tenant_id, skip_provisional?, live)
 
             {:ok, %{graph_type: graph_type, buckets: buckets, from: from, to: to}}
@@ -1627,37 +1794,50 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   def format_snapshots_as_buckets("recording_depth", snapshots) do
-    Enum.map(snapshots, fn snapshot ->
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
       @recording_buffers
-      |> Map.new(fn {prefix, _label} -> {prefix, num(snapshot, :"#{prefix}_depth_max")} end)
-      |> Map.put(:t, bucket_time(snapshot))
+      |> Map.new(fn {prefix, _label} ->
+        {prefix, sum_across_nodes(rows, :"#{prefix}_depth_max")}
+      end)
+      |> Map.put(:t, DateTime.to_iso8601(at))
     end)
   end
 
   def format_snapshots_as_buckets("queue_pressure", snapshots) do
-    Enum.map(snapshots, fn snapshot ->
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
       # The peak, not the average: a backlog that cleared inside the minute is
-      # still the backlog that made requests wait.
+      # still the backlog that made requests wait. Across nodes it sums —
+      # work waiting on one node is work waiting.
       %{
-        t: bucket_time(snapshot),
-        inbound: num(snapshot, :inbound_queue_max),
-        outbound_http1: num(snapshot, :outbound_http1_queue_max),
-        outbound_http2_streams: num(snapshot, :outbound_http2_streams_max),
-        db_main: num(snapshot, :db_main_pool_queue_max),
-        db_traffic: num(snapshot, :db_traffic_pool_queue_max)
+        t: DateTime.to_iso8601(at),
+        inbound: sum_across_nodes(rows, :inbound_queue_max),
+        outbound_http1: sum_across_nodes(rows, :outbound_http1_queue_max),
+        outbound_http2_streams: sum_across_nodes(rows, :outbound_http2_streams_max),
+        db_main: sum_across_nodes(rows, :db_main_pool_queue_max),
+        db_traffic: sum_across_nodes(rows, :db_traffic_pool_queue_max)
       }
     end)
   end
 
   def format_snapshots_as_buckets("memory_window", snapshots) do
-    Enum.map(snapshots, fn snapshot ->
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
       # Both columns are nil when the interval had no samples, and both are
       # plotted straight through: 0 would claim the machine ran out of RAM and
       # the window collapsed.
+      #
+      # Across nodes this takes the MINIMUM, never a sum: free RAM does not add
+      # up across machines — the total is true of no node — and the node
+      # closest to its limit is the one worth seeing.
       %{
-        t: bucket_time(snapshot),
-        memory_available: Map.get(snapshot, :memory_available_min),
-        h2_window: Map.get(snapshot, :h2_window_bytes_min)
+        t: DateTime.to_iso8601(at),
+        memory_available: min_across_nodes(rows, :memory_available_min),
+        h2_window: min_across_nodes(rows, :h2_window_bytes_min)
       }
     end)
   end

@@ -169,7 +169,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           phx-click="toggle_timeline"
           phx-target={@target}
           data-palette-exclude
-          class="flex-1 flex items-center justify-end gap-1.5 h-6 cursor-pointer"
+          class="flex flex-1 items-center justify-end gap-1.5 h-6 cursor-pointer"
           aria-label={if @collapsed, do: "Expand timeline", else: "Collapse timeline"}
         >
           <%!-- Scope chip: which population the selected graph describes --%>

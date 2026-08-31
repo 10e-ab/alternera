@@ -279,10 +279,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   - `:from` - Start time (DateTime), required
   - `:to` - End time (DateTime), optional, defaults to now
   - `:include_current` - Include current in-memory buffer, defaults to true
+  - `:node` - Restrict to rows written by one node, or nil (default) for every
+    node sharing this database
 
   Returns the aggregate map described in `data-model.md` §4: counts summed,
   averages and percentiles sample-weighted, plus a `*_worst` key per
   percentile carrying the worst single minute in the range.
+
+  Narrowing to a node that is not this one also drops the current in-memory
+  window: that buffer is THIS node's, so folding it into another node's
+  aggregate would attribute local traffic to a machine that never served it.
   """
   def get_metrics_for_tenant(tenant_id, opts \\ []) do
     case ensure_started() do
@@ -292,9 +298,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       :ok ->
         from_time = Keyword.fetch!(opts, :from)
         to_time = Keyword.get(opts, :to)
-        include_current = Keyword.get(opts, :include_current, true)
+        node = Keyword.get(opts, :node)
 
-        db_snapshots = load_db_snapshots(tenant_id, from_time, to_time)
+        include_current =
+          Keyword.get(opts, :include_current, true) and own_node?(node)
+
+        db_snapshots = load_db_snapshots(tenant_id, from_time, to_time, node)
 
         current =
           if include_current do
@@ -320,6 +329,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   ## Options
   - `:from` - Start time (DateTime), required
   - `:to` - End time (DateTime), optional
+  - `:node` - Restrict to rows written by one node, or nil (default) for every
+    node sharing this database
   """
   def get_global_metrics(opts \\ []) do
     case ensure_started() do
@@ -329,10 +340,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       :ok ->
         from_time = Keyword.fetch!(opts, :from)
         to_time = Keyword.get(opts, :to)
-        include_current = Keyword.get(opts, :include_current, true)
+        node = Keyword.get(opts, :node)
 
-        db_snapshots = load_all_db_snapshots(from_time, to_time)
-        system_snapshots = load_system_snapshots(from_time, to_time)
+        include_current =
+          Keyword.get(opts, :include_current, true) and own_node?(node)
+
+        db_snapshots = from_time |> load_all_db_snapshots(to_time) |> for_node(node)
+        system_snapshots = load_system_snapshots(from_time, to_time, node)
 
         current =
           if include_current do
@@ -365,6 +379,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   ## Options
   - `:from` - Start time (DateTime), required
   - `:to` - End time (DateTime), optional
+  - `:node` - Restrict to rows written by one node, or nil (default) for every
+    node sharing this database
   """
   def get_system_metrics(opts \\ []) do
     case ensure_started() do
@@ -374,8 +390,37 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       :ok ->
         opts
         |> Keyword.fetch!(:from)
-        |> load_system_snapshots(Keyword.get(opts, :to))
+        |> load_system_snapshots(Keyword.get(opts, :to), Keyword.get(opts, :node))
         |> aggregate_system_snapshots()
+    end
+  end
+
+  @doc """
+  Every node that wrote a system snapshot in the window, sorted.
+
+  This is the authority on "which instances exist" for a time range, and it
+  reads the SYSTEM table on purpose: a system row is written on every flush
+  while a node runs, whereas `performance_metric_snapshots.node` is nullable
+  and was never backfilled, so a tenant with only pre-column rows would look
+  like a single-node installation.
+
+  ## Options
+  - `:from` - Start time (DateTime), required
+  - `:to` - End time (DateTime), optional
+  """
+  def list_nodes(opts \\ []) do
+    case ensure_started() do
+      :disabled ->
+        []
+
+      :ok ->
+        opts
+        |> Keyword.fetch!(:from)
+        |> load_system_snapshots(Keyword.get(opts, :to))
+        |> Enum.map(& &1.node)
+        |> Enum.reject(&is_nil/1)
+        |> Enum.uniq()
+        |> Enum.sort()
     end
   end
 
@@ -2203,7 +2248,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # Database queries
   # ------------------------------------------------------------------
 
-  defp load_db_snapshots(tenant_id, from_time, to_time) do
+  defp load_db_snapshots(tenant_id, from_time, to_time, node) do
     opts = [actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id]
 
     case PerformanceMetricSnapshot.for_tenant_in_range(
@@ -2211,13 +2256,29 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
            opts
          ) do
       {:ok, snapshots} ->
-        snapshots
+        for_node(snapshots, node)
 
       {:error, error} ->
         Logger.error("Failed to load performance metric snapshots: #{inspect(error)}")
         []
     end
   end
+
+  # Narrow a loaded row set to one node.
+  #
+  # `node` is nullable on `performance_metric_snapshots` and was never
+  # backfilled, so a row predating the column has a genuinely unknown writer.
+  # Those rows are dropped by an equality filter, which is the honest answer:
+  # they cannot be claimed for the selected node. They stay visible under the
+  # unfiltered view.
+  defp for_node(snapshots, nil), do: snapshots
+  defp for_node(snapshots, node), do: Enum.filter(snapshots, &(Map.get(&1, :node) == node))
+
+  # Is the selection this very node (or no selection at all)? Live, in-memory
+  # state belongs to this node only, so everything derived from it is valid
+  # exactly when this holds.
+  defp own_node?(nil), do: true
+  defp own_node?(node), do: node == to_string(Node.self())
 
   defp load_all_db_snapshots(from_time, to_time) do
     import Ash.Query
@@ -2249,12 +2310,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end
   end
 
-  defp load_system_snapshots(from_time, to_time) do
+  defp load_system_snapshots(from_time, to_time, node \\ nil) do
     case SystemMetricSnapshot.in_range(%{from_time: from_time, to_time: to_time},
            actor: ReactiveProxy.SystemActor.new()
          ) do
       {:ok, snapshots} ->
-        snapshots
+        for_node(snapshots, node)
 
       {:error, error} ->
         Logger.error("Failed to load system metric snapshots: #{inspect(error)}")

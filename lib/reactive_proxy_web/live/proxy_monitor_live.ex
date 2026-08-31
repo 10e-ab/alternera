@@ -132,6 +132,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Check for metric_timeline_graph parameter change
     new_metric_timeline_graph = Map.get(params, "metric_timeline_graph", "response_time")
+    new_metric_timeline_node = Map.get(params, "metric_timeline_node", "")
 
     # Update URL params with current params
     time_range_str = if new_time_range == :custom, do: "custom", else: to_string(new_time_range)
@@ -222,6 +223,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Always keep metric_timeline_graph in sync with URL params
     socket = assign(socket, :metric_timeline_graph, new_metric_timeline_graph)
+    socket = assign(socket, :metric_timeline_node, new_metric_timeline_node)
 
     {:noreply, socket}
   end
@@ -1463,6 +1465,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     filters_collapsed = parse_bool_param(Map.get(params, "monitor_filters_collapsed"))
     paused_at = FrozenWindow.parse(params)
     metric_timeline_graph = Map.get(params, "metric_timeline_graph", "response_time")
+    metric_timeline_node = Map.get(params, "metric_timeline_node", "")
 
     url_params =
       build_url_params(
@@ -1488,6 +1491,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       filters_collapsed: filters_collapsed,
       paused_at: paused_at,
       metric_timeline_graph: metric_timeline_graph,
+      metric_timeline_node: metric_timeline_node,
       url_params: url_params,
       current_uri: current_uri
     }
@@ -1531,6 +1535,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> assign(:filters_collapsed, mount_params.filters_collapsed)
     |> assign(:time_range, mount_params.time_range)
     |> assign(:metric_timeline_graph, mount_params.metric_timeline_graph)
+    |> assign(:metric_timeline_node, mount_params.metric_timeline_node)
     |> assign(:ws_session_filters, FilterHelpers.default_ws_session_filters())
     |> assign(:ws_message_filters, FilterHelpers.default_ws_message_filters())
   end
