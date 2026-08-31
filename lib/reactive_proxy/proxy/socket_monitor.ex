@@ -201,16 +201,26 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
         state
 
       Map.get(state, :notified?, false) ->
-        SystemNotifications.resolve(@notification_ref)
+        # Same rule as the raise path: the guards here fire once per
+        # transition, so remembering a clear that failed would mean no later
+        # healthy tick ever retries it and the "not draining" notification
+        # outlives the leak it describes.
+        case SystemNotifications.resolve(@notification_ref) do
+          :error ->
+            state
 
-        state
-        |> Map.put(:notified?, false)
-        |> Map.put(:last_message, nil)
-        |> Map.put(:boot_reconciled?, true)
+          _cleared ->
+            state
+            |> Map.put(:notified?, false)
+            |> Map.put(:last_message, nil)
+            |> Map.put(:boot_reconciled?, true)
+        end
 
       not Map.get(state, :boot_reconciled?, false) ->
-        SystemNotifications.resolve(@notification_ref)
-        Map.put(state, :boot_reconciled?, true)
+        case SystemNotifications.resolve(@notification_ref) do
+          :error -> state
+          _cleared -> Map.put(state, :boot_reconciled?, true)
+        end
 
       true ->
         state

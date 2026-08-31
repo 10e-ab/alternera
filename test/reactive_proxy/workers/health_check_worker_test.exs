@@ -275,6 +275,8 @@ defmodule ReactiveProxy.Workers.HealthCheckWorkerTest do
   # `detail/1` appends the dependency's own error string to the message, and
   # the column stops at 1000 characters — so this makes the write fail for
   # real, through the same validation a genuine oversized error would hit.
+  # `HealthCheck` caps its own error strings well under this, so the input is
+  # synthetic: the point is that the worker must not assume a short one.
   defp unwritable(result, key) do
     update_in(result, [:dependencies], fn deps ->
       Keyword.update!(deps, key, &Map.put(&1, :error, String.duplicate("x", 1200)))

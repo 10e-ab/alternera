@@ -123,11 +123,16 @@ defmodule ReactiveProxy.Workers.HealthCheckWorker do
     # 288 runs a day. `raised?` is remembered rather than re-read; only the
     # first run after a restart, when nothing is remembered, pays for the read
     # that reconciles a notification left by the previous run.
-    if raised?(previous, key) do
-      SystemNotifications.resolve(reference(key))
+    # A clear that failed is remembered as still-raised, for the same reason
+    # `notify/5` keeps the previous state: the guard above is what decides
+    # whether to try again, so recording a write that did not land would
+    # retire the retry and leave a stale DOWN standing over a dependency that
+    # has actually recovered.
+    if raised?(previous, key) and SystemNotifications.resolve(reference(key)) == :error do
+      %{streak: 0, raised?: true, message: message(previous)}
+    else
+      %{streak: 0, raised?: false, message: nil}
     end
-
-    %{streak: 0, raised?: false, message: nil}
   end
 
   defp streak(nil), do: 0

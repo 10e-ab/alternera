@@ -164,7 +164,7 @@ defmodule ReactiveProxy.Monitoring.HealthCheck do
   rescue
     e ->
       Logger.error("[health] database dependency check raised: #{Exception.message(e)}")
-      %{name: "Database", status: "DOWN", repos: [], error: Exception.message(e)}
+      %{name: "Database", status: "DOWN", repos: [], error: describe(Exception.message(e))}
   catch
     :exit, reason ->
       Logger.error("[health] database dependency check exited: #{inspect(reason)}")
@@ -180,12 +180,12 @@ defmodule ReactiveProxy.Monitoring.HealthCheck do
 
       {:error, reason} ->
         Logger.error("[health] #{name} repo check failed: #{inspect(reason)}")
-        base |> Map.put(:status, "DOWN") |> Map.put(:error, inspect(reason))
+        base |> Map.put(:status, "DOWN") |> Map.put(:error, describe(reason))
     end
   rescue
     e ->
       Logger.error("[health] #{name} repo check raised: #{Exception.message(e)}")
-      %{name: name, status: "DOWN", error: Exception.message(e)}
+      %{name: name, status: "DOWN", error: describe(Exception.message(e))}
   catch
     # A pool checkout does not raise, it exits — a dead or exhausted pool takes
     # its caller down with it. For a health check that exit IS the finding, so
@@ -473,7 +473,7 @@ defmodule ReactiveProxy.Monitoring.HealthCheck do
     # A failed stats query means the Oban DB is unreachable — hard failure.
     e ->
       Logger.error("[health] oban dependency check failed: #{Exception.message(e)}")
-      %{name: "Oban", status: "DOWN", queues: [], error: Exception.message(e)}
+      %{name: "Oban", status: "DOWN", queues: [], error: describe(Exception.message(e))}
   catch
     # Unlike the repo probes this query runs in the caller, so its pool
     # checkout exits here rather than in a task.
@@ -617,12 +617,16 @@ defmodule ReactiveProxy.Monitoring.HealthCheck do
 
   # ── Helpers ──────────────────────────────────────────────────────────────
 
-  # An exit reason carries the whole DBConnection error, which runs to
-  # hundreds of characters of advice about sandbox ownership. This string is
-  # rendered into the JSON body and, through the worker, into a notification
-  # message the column caps at 1000 — so a verbatim reason could be the thing
-  # that stops the operator being told anything at all.
+  # EVERY error string a probe reports goes through here, whether it came from
+  # an exit reason, a Postgrex error or an exception message. A DBConnection
+  # error runs to hundreds of characters of advice about sandbox ownership,
+  # and this string is rendered into the JSON body and, through the worker,
+  # into a notification message the column caps at 1000 — so a verbatim
+  # reason could be the thing that stops the operator being told anything at
+  # all, during the outage it describes.
   @max_reason_length 200
+
+  defp describe(reason) when is_binary(reason), do: String.slice(reason, 0, @max_reason_length)
 
   defp describe(reason) do
     reason
