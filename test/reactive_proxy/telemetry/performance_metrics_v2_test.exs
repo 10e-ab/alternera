@@ -772,7 +772,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
       # which is precisely the dilution the split exists to avoid — assert the
       # relationship, not an exact count.
       assert system.db_queue_samples > system.db_traffic_queue_samples
-      assert system.db_traffic_queue_samples == 1
+
+      # Not an exact count either: the recording buffers and the WebSocket
+      # session-stat sweeper write to the traffic repo on their own timers,
+      # from processes this test does not own, and every one of those emits
+      # this event. What the split has to guarantee is that the traffic
+      # sample landed in the traffic series — pinned by the max below — and
+      # that the cheap main-repo query did not.
+      assert system.db_traffic_queue_samples >= 1
       # The traffic-only max is the traffic sample, not the cheap main query.
       assert system.db_traffic_queue_max > system.db_traffic_queue_avg / 2
       assert system.db_traffic_queue_max >= 8_000.0
