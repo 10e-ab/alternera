@@ -570,4 +570,29 @@ defmodule ReactiveProxyWeb.CoreComponents do
   end
 
   def format_bytes(_), do: "0 bytes"
+
+  @doc """
+  The badge marking a notification whose condition recovered.
+
+  Recovery keeps the row as history rather than deleting it, so every list
+  that shows notifications has to distinguish "still happening" from "came
+  back on its own". Both surfaces that do — the installation list in
+  `/admin` and a tenant's own list — render this, and they must not drift
+  apart: the badge is the only thing telling an operator that a warning they
+  are looking at no longer needs acting on.
+  """
+  attr :id, :string, default: nil
+  attr :resolved_at, :any, required: true
+
+  def recovered_badge(assigns) do
+    ~H"""
+    <span
+      :if={@resolved_at}
+      id={@id}
+      class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400"
+    >
+      <.icon name="hero-arrow-uturn-left" class="w-3 h-3 mr-1" /> Recovered
+    </span>
+    """
+  end
 end
