@@ -18,9 +18,10 @@ defmodule ReactiveProxy.DataMaskerInvalidPatternTest do
   @body ~s({"password": "secret123"})
 
   setup do
-    previous = Logger.level()
-    Logger.configure(level: :warning)
-    on_exit(fn -> Logger.configure(level: previous) end)
+    # Module-scoped: the primary level is global, so raising it here would
+    # unmute every other test and background worker for the duration.
+    Logger.put_module_level(ReactiveProxy.DataMasker, :warning)
+    on_exit(fn -> Logger.delete_module_level(ReactiveProxy.DataMasker) end)
     :ok
   end
 

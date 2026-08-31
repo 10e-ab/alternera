@@ -17,11 +17,12 @@ defmodule ReactiveProxy.Observatory.LocalTargetSeederTest do
   @actor ReactiveProxy.SystemActor.new()
 
   setup do
-    # Test env runs with logger level :none; raise it so capture_log sees
-    # the seeder's warnings (partition_maintenance_worker_test pattern).
-    previous = Logger.level()
-    Logger.configure(level: :warning)
-    on_exit(fn -> Logger.configure(level: previous) end)
+    # Test env runs with logger level :none; raise it for THIS module so
+    # capture_log sees the seeder's warnings. Module-scoped, not
+    # `Logger.configure/1`: the primary level is global, and raising it there
+    # spills every other test's and background worker's logs into the output.
+    Logger.put_module_level(ReactiveProxy.Observatory.LocalTargetSeeder, :warning)
+    on_exit(fn -> Logger.delete_module_level(ReactiveProxy.Observatory.LocalTargetSeeder) end)
     :ok
   end
 

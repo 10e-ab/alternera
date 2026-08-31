@@ -29,9 +29,15 @@ defmodule ReactiveProxy.Integration.PartitionMaintenanceWorkerTest do
   setup do
     # The test env disables logging (`level: :none`); enable warnings so we can
     # assert the skip path emits its diagnostic. This module is async: false.
-    previous = Logger.level()
-    Logger.configure(level: :warning)
-    on_exit(fn -> Logger.configure(level: previous) end)
+    # Module-scoped, not `Logger.configure/1`: the primary level is global, so
+    # raising it there unmutes every other test and background worker running at
+    # the same time, filling the suite output with unrelated lines.
+    Logger.put_module_level(ReactiveProxy.Workers.PartitionMaintenanceWorker, :warning)
+
+    on_exit(fn ->
+      Logger.delete_module_level(ReactiveProxy.Workers.PartitionMaintenanceWorker)
+    end)
+
     :ok
   end
 

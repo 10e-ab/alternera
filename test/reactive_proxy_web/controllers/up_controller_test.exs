@@ -221,10 +221,10 @@ defmodule ReactiveProxyWeb.UpControllerTest do
       end)
 
       # The test env pins `config :logger, level: :none`, which filters at the
-      # source — a capture handler alone would see nothing.
-      previous = Logger.level()
-      Logger.configure(level: :error)
-      on_exit(fn -> Logger.configure(level: previous) end)
+      # source — a capture handler alone would see nothing. Raised for this
+      # module only: the primary level is global.
+      Logger.put_module_level(ReactiveProxyWeb.UpController, :error)
+      on_exit(fn -> Logger.delete_module_level(ReactiveProxyWeb.UpController) end)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->

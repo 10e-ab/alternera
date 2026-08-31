@@ -16,16 +16,21 @@ defmodule ReactiveProxy.Proxy.PreemptiveDrainTest do
   @draining_key {HttpProxyServer, :draining}
   @shutting_down_key {HttpProxyServer, :shutting_down}
 
-  setup do
+  setup context do
     # The test env runs at `level: :none`, so nothing would reach capture_log.
-    # Module-scoped so other files keep their own level.
-    Logger.put_module_level(ProxyHelpers, :info)
-    Logger.put_module_level(ReactiveProxy.Application, :info)
+    # Module-scoped so other files keep their own level, and only for the tests
+    # tagged `:asserts_logs`: every test here flips the drain flag, and with the
+    # level raised for all of them the transitions of the ones that assert
+    # nothing about logs printed straight into the suite's output.
+    if context[:asserts_logs] do
+      Logger.put_module_level(ProxyHelpers, :info)
+      Logger.put_module_level(ReactiveProxy.Application, :info)
 
-    on_exit(fn ->
-      Logger.delete_module_level(ProxyHelpers)
-      Logger.delete_module_level(ReactiveProxy.Application)
-    end)
+      on_exit(fn ->
+        Logger.delete_module_level(ProxyHelpers)
+        Logger.delete_module_level(ReactiveProxy.Application)
+      end)
+    end
 
     draining = :persistent_term.get(@draining_key, false)
     shutting_down = :persistent_term.get(@shutting_down_key, false)
@@ -73,6 +78,7 @@ defmodule ReactiveProxy.Proxy.PreemptiveDrainTest do
       refute HttpProxyServer.draining?()
     end
 
+    @tag :asserts_logs
     test "logs the transition once, not on every repeat" do
       ProxyHelpers.stop_draining()
 
@@ -146,6 +152,7 @@ defmodule ReactiveProxy.Proxy.PreemptiveDrainTest do
       assert elapsed_us < 200_000
     end
 
+    @tag :asserts_logs
     test "holds for the configured window so the LB can poll" do
       put_hold_seconds(1)
 
@@ -161,6 +168,7 @@ defmodule ReactiveProxy.Proxy.PreemptiveDrainTest do
       assert ProxyHelpers.draining?()
     end
 
+    @tag :asserts_logs
     test "logs and ignores a bad hold value rather than raising" do
       # A crash here aborts the orderly stop, which is much worse than a
       # missed drain window — but a misconfiguration must not be silent.
@@ -180,6 +188,7 @@ defmodule ReactiveProxy.Proxy.PreemptiveDrainTest do
       assert capture_log(fn -> ReactiveProxy.Application.prep_stop(:s) end) =~ "ignoring invalid"
     end
 
+    @tag :asserts_logs
     test "clamps an oversized hold so SIGKILL cannot land before the drain" do
       # The connection drain only runs once the tree starts coming down —
       # AFTER this hold. A hold past the orchestrator's grace period is

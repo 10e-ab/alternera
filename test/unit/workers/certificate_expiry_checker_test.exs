@@ -187,16 +187,22 @@ defmodule ReactiveProxy.Workers.CertificateExpiryCheckerTest do
       [notification] = expiry_notifications(tenant, cert.id)
       acknowledge!(notification, tenant)
 
-      # The test env silences Logger entirely, so raise the level for the
-      # duration or the assertion below passes without proving anything.
-      previous_level = Logger.level()
-      Logger.configure(level: :info)
+      # The test env silences Logger entirely, so raise the level or the
+      # assertion below passes without proving anything — for these two modules
+      # only. This file is async, and the primary level is global: raising it
+      # dumps every concurrently-running test's logs into the suite output.
+      audible = [
+        ReactiveProxy.Workers.CertificateExpiryChecker,
+        ReactiveProxy.Monitoring.SystemNotifications
+      ]
+
+      Enum.each(audible, &Logger.put_module_level(&1, :info))
 
       log =
         try do
           ExUnit.CaptureLog.capture_log(fn -> run_checker!() end)
         after
-          Logger.configure(level: previous_level)
+          Enum.each(audible, &Logger.delete_module_level/1)
         end
 
       refute log =~ "Failed to create notification"

@@ -98,9 +98,8 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
       # earlier test emitting a crash report, lands its line in whichever
       # window happens to be open. That made an assertion about a static
       # 4-clause mapping fail on some seeds and not others.
-      previous = Logger.level()
-      Logger.configure(level: :warning)
-      on_exit(fn -> Logger.configure(level: previous) end)
+      Logger.put_module_level(ReactiveProxy.Proxy.Http2Handler, :warning)
+      on_exit(fn -> Logger.delete_module_level(ReactiveProxy.Proxy.Http2Handler) end)
 
       mapping = %{
         h1: :http1,
@@ -123,10 +122,10 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
 
     test "an unknown entry point warns instead of silently defaulting" do
       # The test env pins `config :logger, level: :none`, which filters at the
-      # source — a capture handler alone would see nothing.
-      previous = Logger.level()
-      Logger.configure(level: :warning)
-      on_exit(fn -> Logger.configure(level: previous) end)
+      # source — a capture handler alone would see nothing. Raised for this
+      # module only: the primary level is global.
+      Logger.put_module_level(ReactiveProxy.Proxy.Http2Handler, :warning)
+      on_exit(fn -> Logger.delete_module_level(ReactiveProxy.Proxy.Http2Handler) end)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->

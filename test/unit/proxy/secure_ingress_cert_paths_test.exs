@@ -123,16 +123,15 @@ defmodule ReactiveProxy.Proxy.SecureIngressCertPathsTest do
 
     test "the half-configured case is logged loudly", ctx do
       # config/test.exs pins `level: :none`, so nothing is emitted at all
-      # unless the level is raised. Safe to do globally here: the file is
-      # async: false, and ExUnit runs sync tests only once every async test
-      # has finished.
-      prev_level = Logger.level()
-      Logger.configure(level: :warning)
+      # unless the level is raised — for THIS module only. The primary level is
+      # global: even with no other test running, every background worker's
+      # logs would land in the suite output while it is raised.
+      Logger.put_module_level(ReactiveProxy.Proxy.SecureIngress, :warning)
 
       # persistent_term-throttled to one line a minute per key; clear it so
       # this assertion does not depend on what ran before.
       :persistent_term.erase({SecureIngress, :last_refusal_warn, :half_configured_cert_paths})
-      on_exit(fn -> Logger.configure(level: prev_level) end)
+      on_exit(fn -> Logger.delete_module_level(ReactiveProxy.Proxy.SecureIngress) end)
 
       put_cfg(ctx.prev_cfg, certfile: "/operator/cert.pem", keyfile: nil)
 

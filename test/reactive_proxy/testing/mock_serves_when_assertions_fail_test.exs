@@ -35,8 +35,9 @@ defmodule ReactiveProxy.Testing.MockServesWhenAssertionsFailTest do
   # assertion-failure case therefore raises the primary level for the call so
   # the log line is actually built.
   defp execute_mock_logging(test, request, tenant_id) do
-    previous = Logger.level()
-    Logger.configure(level: :warning)
+    # Module-scoped: the primary level is global and would unmute the rest of
+    # the suite for the duration of the call.
+    Logger.put_module_level(ReactiveProxy.Testing.TestExecutor, :warning)
 
     try do
       log =
@@ -50,7 +51,7 @@ defmodule ReactiveProxy.Testing.MockServesWhenAssertionsFailTest do
         0 -> flunk("execute_mock/3 did not return")
       end
     after
-      Logger.configure(level: previous)
+      Logger.delete_module_level(ReactiveProxy.Testing.TestExecutor)
     end
   end
 

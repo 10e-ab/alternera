@@ -1552,10 +1552,20 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
         IgnoreFields.paths(tenant.assertion_ignored_field_patterns || [])
 
       {:error, reason} ->
-        Logger.warning(
-          "[TestsCompiler] could not read tenant #{tenant_id} for global assertion ignore " <>
-            "paths (#{inspect(reason)}); falling back to the settings cache"
-        )
+        # A sandbox ownership failure means the compile is running in a test
+        # process that holds no connection — not a database the operator needs
+        # to hear about. Everything else is reported.
+        if ReactiveProxy.SandboxError.ownership?(reason) do
+          Logger.debug(
+            "[TestsCompiler] no sandbox connection for tenant #{tenant_id}'s global " <>
+              "assertion ignore paths (test artifact); falling back to the settings cache"
+          )
+        else
+          Logger.warning(
+            "[TestsCompiler] could not read tenant #{tenant_id} for global assertion ignore " <>
+              "paths (#{inspect(reason)}); falling back to the settings cache"
+          )
+        end
 
         tenant_id
         |> SettingsCache.get_settings()

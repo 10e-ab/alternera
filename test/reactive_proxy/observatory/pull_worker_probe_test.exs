@@ -94,12 +94,11 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
     test "manual run skips self-update, enqueues TestWorker, records self_update_ran: false",
          %{target: target} do
       # Test env runs with logger level :none; raise it so capture_log sees
-      # the skip notice. Scoped to this test on purpose — `Logger.configure`
-      # is global, so doing it in `setup` spills every other test's info
-      # logs into the suite output.
-      previous = Logger.level()
-      Logger.configure(level: :info)
-      on_exit(fn -> Logger.configure(level: previous) end)
+      # the skip notice. Scoped to the MODULE, not the primary level, which is
+      # global: raising that spills every other test's and every background
+      # worker's info logs into the suite output.
+      Logger.put_module_level(ReactiveProxy.Observatory.PullWorker, :info)
+      on_exit(fn -> Logger.delete_module_level(ReactiveProxy.Observatory.PullWorker) end)
 
       Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
 

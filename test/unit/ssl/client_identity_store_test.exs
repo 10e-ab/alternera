@@ -36,9 +36,10 @@ defmodule ReactiveProxy.SSL.ClientIdentityStoreTest do
   alias ReactiveProxy.TestHelpers
 
   setup do
-    previous = Logger.level()
-    Logger.configure(level: :warning)
-    on_exit(fn -> Logger.configure(level: previous) end)
+    # Module-scoped: the primary level is global, so raising it here would
+    # unmute every other test and background worker for the duration.
+    Logger.put_module_level(ReactiveProxy.SSL.ClientIdentityStore, :warning)
+    on_exit(fn -> Logger.delete_module_level(ReactiveProxy.SSL.ClientIdentityStore) end)
 
     fx = MtlsFixtures.fixtures()
     tenant = TestHelpers.create_tenant()
@@ -262,8 +263,15 @@ defmodule ReactiveProxy.SSL.ClientIdentityStoreTest do
       assert log =~ cert.id
       # … and dials for the matching host must fail closed, not fall
       # through to identity-less (:none would mean "connect without cert").
-      assert {:error, :poisoned} =
-               ClientIdentityStore.select(ctx.tenant.id, "poisoned.example.com")
+      # `select/2` logs that decision too, so capture it rather than printing
+      # an expected error into the suite output — and assert on it while here.
+      select_log =
+        capture_log(fn ->
+          assert {:error, :poisoned} =
+                   ClientIdentityStore.select(ctx.tenant.id, "poisoned.example.com")
+        end)
+
+      assert select_log =~ "failing closed"
 
       # Unrelated hosts are unaffected.
       assert ClientIdentityStore.select(ctx.tenant.id, "unrelated.example.com") == :none

@@ -210,7 +210,13 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
 
   A tuple of `{variables_map, secret_keys_list}`
   """
-  @spec load_variables_with_secrets(String.t(), String.t() | nil) :: {map(), [String.t()]}
+  @spec load_variables_with_secrets(String.t() | nil, String.t() | nil) :: {map(), [String.t()]}
+  # Variables are tenant-scoped, so with no tenant there are none to load. Both
+  # reads below would fail with `Ash.Error.Invalid.TenantRequired` — a question
+  # with a static answer, asked of the database and logged as an error on every
+  # call. Not cached either: there is nothing to remember.
+  def load_variables_with_secrets(nil, _environment_id), do: {%{}, []}
+
   def load_variables_with_secrets(tenant_id, environment_id) do
     cache_key = {tenant_id, environment_id}
 

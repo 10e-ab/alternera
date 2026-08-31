@@ -92,9 +92,10 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjectionTest do
       big = Jason.encode!(Enum.map(1..2000, &"call-#{&1}"))
       headers = [{"reactive-proxy-test-report", big}]
 
-      previous = Logger.level()
-      Logger.configure(level: :warning)
-      on_exit(fn -> Logger.configure(level: previous) end)
+      # Module-scoped: this file is async, and raising the GLOBAL primary level
+      # unmutes every test running beside it for the duration.
+      Logger.put_module_level(ReactiveProxy.Proxy.Streaming.SpyInjection, :warning)
+      on_exit(fn -> Logger.delete_module_level(ReactiveProxy.Proxy.Streaming.SpyInjection) end)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
@@ -106,9 +107,10 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjectionTest do
     end
 
     test "a report whose calls is not an object is passed through, logged by shape" do
-      previous = Logger.level()
-      Logger.configure(level: :warning)
-      on_exit(fn -> Logger.configure(level: previous) end)
+      # Module-scoped: this file is async, and raising the GLOBAL primary level
+      # unmutes every test running beside it for the duration.
+      Logger.put_module_level(ReactiveProxy.Proxy.Streaming.SpyInjection, :warning)
+      on_exit(fn -> Logger.delete_module_level(ReactiveProxy.Proxy.Streaming.SpyInjection) end)
 
       headers = [{"reactive-proxy-test-report", ~s({"summary":{"count":1},"calls":[]})}]
 

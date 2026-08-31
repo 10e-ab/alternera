@@ -301,14 +301,21 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryCheckerTest do
       # The upsert is conditional on `acknowledged == false`, so it matches no
       # rows and ash_postgres raises StaleRecord. That is the acknowledgement
       # working, not a failure: it must not reach logs/error.log every run.
-      previous_level = Logger.level()
-      Logger.configure(level: :info)
+      # Both modules, module-scoped: the checker emits the summary asserted
+      # below, `SystemNotifications` the failure line refuted above it — and
+      # the primary level is global, so raising that unmutes the whole suite.
+      audible = [
+        ReactiveProxy.Workers.ApiKeyExpiryChecker,
+        ReactiveProxy.Monitoring.SystemNotifications
+      ]
+
+      Enum.each(audible, &Logger.put_module_level(&1, :info))
 
       log =
         try do
           ExUnit.CaptureLog.capture_log(fn -> assert :ok = run() end)
         after
-          Logger.configure(level: previous_level)
+          Enum.each(audible, &Logger.delete_module_level/1)
         end
 
       refute log =~ "Failed to upsert notification"

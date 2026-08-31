@@ -22,6 +22,7 @@ defmodule ReactiveProxy.SettingsCache do
   require Logger
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.SandboxError
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.TenantCertificate
 
@@ -84,11 +85,18 @@ defmodule ReactiveProxy.SettingsCache do
       skip_initial_load: true
     ]
 
+    # Without `:db_access` this instance has no sandbox connection, so the
+    # active-certificate query cannot succeed — it would raise a
+    # DBConnection.OwnershipError on every `update_tenant` cast and log it as a
+    # real failure. Skip the lookup instead of producing guaranteed noise; the
+    # result (`:no_active_cert`) is the same either way.
+    db_access? = Keyword.get(opts, :db_access, false)
+
     start_opts =
-      if Keyword.get(opts, :db_access, false) do
+      if db_access? do
         Keyword.put(start_opts, :callers, [test_pid | Process.get(:"$callers", [])])
       else
-        start_opts
+        Keyword.put(start_opts, :certificate_lookup, false)
       end
 
     GenServer.start_link(__MODULE__, start_opts, name: server_name)
@@ -325,6 +333,8 @@ defmodule ReactiveProxy.SettingsCache do
   def init(opts) do
     table = Keyword.get(opts, :table_name, @default_table)
     skip_initial_load = Keyword.get(opts, :skip_initial_load, false)
+    # Always true outside tests; see start_test_instance/2.
+    certificate_lookup = Keyword.get(opts, :certificate_lookup, true)
 
     # Set by start_test_instance/1 only; see the note there.
     case Keyword.get(opts, :callers) do
@@ -355,7 +365,7 @@ defmodule ReactiveProxy.SettingsCache do
       if skip_initial_load do
         0
       else
-        case safe_load_tenant_settings() do
+        case safe_load_tenant_settings(certificate_lookup) do
           {:ok, tenant_settings} ->
             populate_ets(table, tenant_settings)
             schedule_refresh()
@@ -378,12 +388,12 @@ defmodule ReactiveProxy.SettingsCache do
     )
 
     # GenServer state tracks table name and tenant count
-    {:ok, %{table: table, tenant_count: tenant_count}}
+    {:ok, %{table: table, tenant_count: tenant_count, certificate_lookup: certificate_lookup}}
   end
 
   @impl true
   def handle_cast(:refresh, %{table: table} = state) do
-    case safe_load_tenant_settings() do
+    case safe_load_tenant_settings(state.certificate_lookup) do
       {:ok, tenant_settings} ->
         populate_ets(table, tenant_settings)
 
@@ -404,7 +414,7 @@ defmodule ReactiveProxy.SettingsCache do
     # Update the specific tenant's settings in ETS
     # Normalize tenant_id to ensure consistent format with get_settings/1 lookups
     normalized_id = normalize_tenant_id(tenant_id)
-    updated_settings = tenant_to_settings_map(tenant)
+    updated_settings = tenant_to_settings_map(tenant, state.certificate_lookup)
     put_settings(table, normalized_id, updated_settings, :update_tenant)
 
     Logger.debug(
@@ -428,8 +438,12 @@ defmodule ReactiveProxy.SettingsCache do
 
     {base, op} =
       case :ets.lookup(table, {:settings, normalized_id}) do
-        [{_, settings}] -> {settings, :merge_tenant}
-        [] -> {tenant_to_settings_map(fallback_tenant), :merge_tenant_fallback}
+        [{_, settings}] ->
+          {settings, :merge_tenant}
+
+        [] ->
+          {tenant_to_settings_map(fallback_tenant, state.certificate_lookup),
+           :merge_tenant_fallback}
       end
 
     put_settings(table, normalized_id, Map.merge(base, keys_map), op)
@@ -442,7 +456,7 @@ defmodule ReactiveProxy.SettingsCache do
     # Synchronous update - same as cast but returns :ok when done
     # Normalize tenant_id to ensure consistent format with get_settings/1 lookups
     normalized_id = normalize_tenant_id(tenant_id)
-    updated_settings = tenant_to_settings_map(tenant)
+    updated_settings = tenant_to_settings_map(tenant, state.certificate_lookup)
     put_settings(table, normalized_id, updated_settings, :update_tenant_sync)
 
     Logger.debug(
@@ -462,7 +476,7 @@ defmodule ReactiveProxy.SettingsCache do
 
   @impl true
   def handle_info(:scheduled_refresh, %{table: table} = state) do
-    case safe_load_tenant_settings() do
+    case safe_load_tenant_settings(state.certificate_lookup) do
       {:ok, tenant_settings} ->
         populate_ets(table, tenant_settings)
         schedule_refresh()
@@ -533,14 +547,14 @@ defmodule ReactiveProxy.SettingsCache do
 
   # Private Functions
 
-  defp load_tenant_settings do
+  defp load_tenant_settings(certificate_lookup) do
     query = Tenant
 
     case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, tenants} ->
         result =
           Map.new(tenants, fn tenant ->
-            settings = tenant_to_settings_map(tenant)
+            settings = tenant_to_settings_map(tenant, certificate_lookup)
             Logger.debug("Loading settings for tenant #{tenant.id}: #{inspect(settings)}")
             {tenant.id, settings}
           end)
@@ -554,8 +568,13 @@ defmodule ReactiveProxy.SettingsCache do
     end
   end
 
-  defp tenant_to_settings_map(tenant) do
-    active_certificate_id = get_active_certificate_id_for_tenant(tenant.id)
+  defp tenant_to_settings_map(tenant, certificate_lookup) do
+    active_certificate_id =
+      if certificate_lookup do
+        get_active_certificate_id_for_tenant(tenant.id)
+      else
+        :no_active_cert
+      end
 
     base_settings(tenant)
     |> Map.merge(masking_settings(tenant))
@@ -755,8 +774,8 @@ defmodule ReactiveProxy.SettingsCache do
 
   # A DB outage during load must degrade (stale cache + retry), not crash
   # this process — it is a rest_for_one dependency of the listener.
-  defp safe_load_tenant_settings do
-    {:ok, load_tenant_settings()}
+  defp safe_load_tenant_settings(certificate_lookup) do
+    {:ok, load_tenant_settings(certificate_lookup)}
   rescue
     error ->
       Logger.error("Settings cache load failed (keeping current cache): #{inspect(error)}")
@@ -792,9 +811,22 @@ defmodule ReactiveProxy.SettingsCache do
       {:error, error} ->
         # Never swallow silently — a real error here means the tenant is wrongly
         # served the system CA (this masked the TenantRequired bug above).
-        Logger.error(
-          "Failed to resolve active certificate for tenant #{inspect(tenant_id)}: #{inspect(error)}"
-        )
+        #
+        # The one exception is a test-sandbox ownership failure: this GenServer
+        # is reached by `cast` from processes that carry no sandbox connection
+        # (a LiveView under test, a spawned compiler), so the read is refused
+        # for reasons that have nothing to do with certificates. Reporting it
+        # at :error buried the log in a failure no deployment can have.
+        if SandboxError.ownership?(error) do
+          Logger.debug(
+            "Skipping active-certificate lookup for tenant #{inspect(tenant_id)}: " <>
+              "no sandbox connection in this process (test artifact)"
+          )
+        else
+          Logger.error(
+            "Failed to resolve active certificate for tenant #{inspect(tenant_id)}: #{inspect(error)}"
+          )
+        end
 
         :no_active_cert
     end
