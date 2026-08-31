@@ -369,7 +369,12 @@ defmodule ReactiveProxyWeb.SearchResultsBeforeStatsTest do
 
   # The search and timeline run in Tasks; poll the LiveView's state until
   # `pred` holds and return the assigns that satisfied it.
-  defp wait_until(view, pred, tries \\ 100) do
+  # 20ms x tries. The old 100-try (2s) budget was tight enough to flake on CI,
+  # where a loaded runner and a busy connection pool can leave the timeline
+  # query outstanding for several seconds — the test then reported
+  # `timeline_loading: true` for work that was simply still running. A passing
+  # run is unaffected: this returns the moment the predicate holds.
+  defp wait_until(view, pred, tries \\ 400) do
     assigns = assigns(view)
 
     cond do
@@ -387,7 +392,7 @@ defmodule ReactiveProxyWeb.SearchResultsBeforeStatsTest do
     end
   end
 
-  defp assert_row_rendered(view, exchange_id, tries \\ 50) do
+  defp assert_row_rendered(view, exchange_id, tries \\ 200) do
     if render(view) =~ "data-row-id=\"#{exchange_id}\"" do
       :ok
     else
