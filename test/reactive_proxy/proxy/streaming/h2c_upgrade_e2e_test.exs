@@ -114,7 +114,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
     <<length::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
   end
 
-  defp peer_state, do: %{router: H2FrameRouter.new(), pending: []}
+  # `upgrade` is the process running `execute_upgrade/6`, carried so a recv that
+  # runs out of budget can say what that process was DOING instead of only that
+  # nothing arrived. nil where no upgrade is involved.
+  defp peer_state(upgrade \\ nil),
+    do: %{router: H2FrameRouter.new(), pending: [], upgrade: upgrade}
 
   defp recv_one_frame(_sock, %{pending: [frame | rest]} = ps) do
     {frame, %{ps | pending: rest}}
@@ -124,7 +128,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
     # Generous: this waits on a full proxied round trip, and the assertions
     # here are about protocol correctness, not latency. A tight budget just
     # turns a loaded CI runner into a spurious "frame recv failed: timeout".
-    case recv_while_upgrade_lives(sock, @frame_recv_timeout_ms) do
+    case recv_while_upgrade_lives(sock, ps.upgrade, @frame_recv_timeout_ms) do
       {:ok, bytes} ->
         case H2FrameRouter.feed(ps.router, bytes) do
           {:ok, frames, router} ->
@@ -149,11 +153,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
   # previous round of raising this timeout was chasing. Poll in slices and
   # surface how the upgrade gave up, so a real failure names itself and fails
   # fast.
-  defp recv_while_upgrade_lives(_sock, remaining_ms) when remaining_ms <= 0 do
-    {:error, :timeout}
+  defp recv_while_upgrade_lives(_sock, upgrade, remaining_ms) when remaining_ms <= 0 do
+    {:error, {:timeout, still_running_at(upgrade)}}
   end
 
-  defp recv_while_upgrade_lives(sock, remaining_ms) do
+  defp recv_while_upgrade_lives(sock, upgrade, remaining_ms) do
     slice = min(remaining_ms, @recv_slice_ms)
 
     case :gen_tcp.recv(sock, 0, slice) do
@@ -163,10 +167,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
         # frames are still sitting in the socket buffer, and we would report a
         # finished upgrade as a failure with the answer already in hand.
         check_upgrade_still_serving!()
-        recv_while_upgrade_lives(sock, remaining_ms - slice)
+        recv_while_upgrade_lives(sock, upgrade, remaining_ms - slice)
 
       other ->
         other
+    end
+  end
+
+  # The third way to stop answering, after crashing and returning: still
+  # running, blocked on something. Neither the exit clause nor the return
+  # clause fires, so without this the budget expires on a bare `:timeout` that
+  # says nothing about WHERE — the whole point of the sliced recv. A stack
+  # frame names the wait (an upstream dial, a pool checkout, a codec recv),
+  # which is what tells a stuck upgrade apart from a merely slow one.
+  defp still_running_at(nil), do: "no upgrade process tracked"
+
+  defp still_running_at(pid) do
+    case Process.info(pid, [:status, :message_queue_len, :current_stacktrace]) do
+      nil ->
+        "upgrade process #{inspect(pid)} is gone, and left no exit or result message"
+
+      info ->
+        "upgrade process #{inspect(pid)} still running: " <>
+          "status=#{inspect(info[:status])} mailbox=#{info[:message_queue_len]} " <>
+          "stack=#{inspect(info[:current_stacktrace], limit: :infinity, printable_limit: :infinity)}"
     end
   end
 
@@ -203,10 +227,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
     end
   end
 
-  defp recv_until_settings_ack(sock, ps) do
+  # Reads up to the proxy's SETTINGS ACK and KEEPS everything read on the way
+  # there, in order. Stream 1 is dispatched from `prefix_bytes` before the
+  # client's SETTINGS has even been sent, so its response frequently beats the
+  # ACK onto the wire — the upstream round trip only has to finish first, which
+  # it always does when the dial fails fast and often does when it succeeds.
+  # Discarding those frames made the caller wait out its whole budget for a
+  # response that had already arrived, which is the "frame recv failed:
+  # timeout" this file has been chased by. Skipped frames go back into
+  # `pending` so the next read sees them.
+  defp recv_until_settings_ack(sock, ps, skipped \\ []) do
     case recv_one_frame(sock, ps) do
-      {{:settings, true, _}, ps} -> ps
-      {_other, ps} -> recv_until_settings_ack(sock, ps)
+      {{:settings, true, _}, ps} ->
+        %{ps | pending: Enum.reverse(skipped) ++ ps.pending}
+
+      {other, ps} ->
+        recv_until_settings_ack(sock, ps, [other | skipped])
     end
   end
 
@@ -235,6 +271,82 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
     assert_raise RuntimeError, ~r/returned .* without serving the stream/, fn ->
       recv_one_frame(client_sock, peer_state())
     end
+  end
+
+  test "a stream 1 answered before the SETTINGS ack is not lost on the way to it" do
+    # The ordering trap this file kept tripping over, made deterministic: an
+    # upstream that REFUSES is answered in microseconds, so stream 1's response
+    # is on the wire before the client's SETTINGS — and therefore before the
+    # proxy's ACK — every time. With the happy-path upstream the same ordering
+    # happens only under load, which is why this arrived as a rare, blind
+    # "frame recv failed: timeout" instead of a reproducible failure.
+    #
+    # The proxy is not on trial here (it answers, promptly and correctly); the
+    # read path is. `recv_until_settings_ack/3` must hand back what it read on
+    # the way to the ack rather than dropping it.
+    Process.flag(:trap_exit, true)
+
+    # A port nothing listens on: bind, read the number, close.
+    {:ok, probe} = :gen_tcp.listen(0, [:binary, active: false])
+    {:ok, dead_port} = :inet.port(probe)
+    :ok = :gen_tcp.close(probe)
+
+    {client_sock, server_sock} = loopback_pair()
+    parent = self()
+
+    parsed = %{
+      method: "GET",
+      path: "/upgraded",
+      headers: [
+        {"host", "127.0.0.1:#{dead_port}"},
+        {"connection", "Upgrade, HTTP2-Settings"},
+        {"upgrade", "h2c"},
+        {"http2-settings", Base.url_encode64(<<0x3::16, 100::32>>, padding: false)}
+      ]
+    }
+
+    upgrade_pid =
+      spawn_link(fn ->
+        receive do
+          :start ->
+            result =
+              H2cUpgrade.execute_upgrade(
+                server_sock,
+                parsed,
+                <<>>,
+                Ecto.UUID.generate(),
+                upstream_scheme: :http,
+                client_ip: "127.0.0.1"
+              )
+
+            send(parent, {:upgrade_done, result})
+        end
+      end)
+
+    :ok = :gen_tcp.controlling_process(server_sock, upgrade_pid)
+    send(upgrade_pid, :start)
+
+    {:ok, response_101} = :gen_tcp.recv(client_sock, 0, 30_000)
+    assert response_101 =~ "HTTP/1.1 101 Switching Protocols"
+    :ok = :gen_tcp.send(client_sock, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+
+    ps = peer_state(upgrade_pid)
+    {{:settings, false, _}, ps} = recv_one_frame(client_sock, ps)
+    {{:window_update, 0, _}, ps} = recv_one_frame(client_sock, ps)
+
+    :ok = :gen_tcp.send(client_sock, encode_frame(0x4, 0, 0, <<>>))
+    :ok = :gen_tcp.send(client_sock, encode_frame(0x4, 0x1, 0, <<>>))
+
+    # The response is already on the wire at this point; reaching the ack must
+    # not consume it.
+    ps = recv_until_settings_ack(client_sock, ps)
+
+    {{:headers, 1, _end?, true, block}, ps} = recv_content_frame(client_sock, ps)
+
+    {:ok, decoded, _} = H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), block)
+    assert {":status", "502"} in decoded
+
+    assert drain_body(client_sock, ps, 1, "") =~ "Upstream connect failed"
   end
 
   test "h2c upgrade: 101 → preface → stream 1 → upstream → response" do
@@ -299,7 +411,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
 
     # Step 3: the proxy (now inside H2HolderCodec) sends its server SETTINGS
     # and a connection-level WINDOW_UPDATE. Drain them.
-    ps = peer_state()
+    ps = peer_state(upgrade_pid)
     {{:settings, false, _}, ps} = recv_one_frame(client_sock, ps)
     {{:window_update, 0, _}, ps} = recv_one_frame(client_sock, ps)
 
