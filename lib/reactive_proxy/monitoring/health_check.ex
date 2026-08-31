@@ -153,7 +153,7 @@ defmodule ReactiveProxy.Monitoring.HealthCheck do
 
         {{:exit, reason}, {_repo, name}} ->
           Logger.error("[health] #{name} repo check timed out: #{inspect(reason)}")
-          %{name: name, status: "DOWN", error: "check timed out: #{inspect(reason)}"}
+          %{name: name, status: "DOWN", error: "check timed out: #{describe(reason)}"}
       end)
 
     %{
@@ -165,6 +165,10 @@ defmodule ReactiveProxy.Monitoring.HealthCheck do
     e ->
       Logger.error("[health] database dependency check raised: #{Exception.message(e)}")
       %{name: "Database", status: "DOWN", repos: [], error: Exception.message(e)}
+  catch
+    :exit, reason ->
+      Logger.error("[health] database dependency check exited: #{inspect(reason)}")
+      %{name: "Database", status: "DOWN", repos: [], error: "check exited: #{describe(reason)}"}
   end
 
   defp repo_status(repo, name) do
@@ -182,6 +186,15 @@ defmodule ReactiveProxy.Monitoring.HealthCheck do
     e ->
       Logger.error("[health] #{name} repo check raised: #{Exception.message(e)}")
       %{name: name, status: "DOWN", error: Exception.message(e)}
+  catch
+    # A pool checkout does not raise, it exits — a dead or exhausted pool takes
+    # its caller down with it. For a health check that exit IS the finding, so
+    # it becomes a DOWN status rather than killing whatever asked the
+    # question. Without this, the one dependency most likely to fail is the
+    # one that stops the report being produced at all.
+    :exit, reason ->
+      Logger.error("[health] #{name} repo check exited: #{inspect(reason)}")
+      %{name: name, status: "DOWN", error: "check exited: #{describe(reason)}"}
   end
 
   defp db_host(repo) do
@@ -461,6 +474,12 @@ defmodule ReactiveProxy.Monitoring.HealthCheck do
     e ->
       Logger.error("[health] oban dependency check failed: #{Exception.message(e)}")
       %{name: "Oban", status: "DOWN", queues: [], error: Exception.message(e)}
+  catch
+    # Unlike the repo probes this query runs in the caller, so its pool
+    # checkout exits here rather than in a task.
+    :exit, reason ->
+      Logger.error("[health] oban dependency check exited: #{inspect(reason)}")
+      %{name: "Oban", status: "DOWN", queues: [], error: "check exited: #{describe(reason)}"}
   end
 
   defp configured_oban_queues do
@@ -597,6 +616,19 @@ defmodule ReactiveProxy.Monitoring.HealthCheck do
   end
 
   # ── Helpers ──────────────────────────────────────────────────────────────
+
+  # An exit reason carries the whole DBConnection error, which runs to
+  # hundreds of characters of advice about sandbox ownership. This string is
+  # rendered into the JSON body and, through the worker, into a notification
+  # message the column caps at 1000 — so a verbatim reason could be the thing
+  # that stops the operator being told anything at all.
+  @max_reason_length 200
+
+  defp describe(reason) do
+    reason
+    |> inspect(limit: 5, printable_limit: @max_reason_length)
+    |> String.slice(0, @max_reason_length)
+  end
 
   defp percent(_, 0), do: nil
   defp percent(part, total), do: Float.round(part / total * 100, 1)
