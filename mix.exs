@@ -64,7 +64,6 @@ defmodule ReactiveProxy.MixProject do
       {:cloak_ecto, "~> 1.3"},
       {:ash_ai, "~> 0.2"},
       {:tidewave, "~> 0.6", only: [:dev]},
-      {:mishka_chelekom, "~> 0.0", only: [:dev]},
       {:live_debugger, "~> 1.0", only: [:dev], runtime: false},
       # {:kino, "~> 0.14", only: [:dev]},
       {:ash_admin, "~> 1.1"},

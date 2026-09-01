@@ -1,5 +1,7 @@
 defmodule ReactiveProxyWeb.TestsLive.Editor do
   use ReactiveProxyWeb, :live_component
+
+  import ReactiveProxyWeb.Components.VariableInput
   require Logger
 
   import ReactiveProxyWeb.NotificationHelpers

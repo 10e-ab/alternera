@@ -11,7 +11,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   """
 
   use Phoenix.Component
-  use ReactiveProxyWeb.Components.MishkaComponents
+  import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
 
   alias ReactiveProxy.Search.QueryBuilder
 

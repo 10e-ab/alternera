@@ -5,6 +5,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   """
 
   use ReactiveProxyWeb, :live_view
+
+  import ReactiveProxyWeb.Components.ReactiveDetailsView
   use ReactiveProxyWeb.PaletteAction
   import ReactiveProxyWeb.NotificationHelpers, only: [notify_error: 2]
   require Ash.Query

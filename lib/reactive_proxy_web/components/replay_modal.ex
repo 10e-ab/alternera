@@ -33,6 +33,9 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   """
   use ReactiveProxyWeb, :live_component
 
+  import ReactiveProxyWeb.Components.HttpExchangeComponents
+  import ReactiveProxyWeb.Components.ReactiveDetailsView
+
   require Logger
 
   import ReactiveProxyWeb.ReactiveCoreComponents, only: [reactive_modal: 1]

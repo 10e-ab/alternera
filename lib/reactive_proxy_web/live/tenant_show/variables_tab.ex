@@ -5,6 +5,8 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   """
 
   use ReactiveProxyWeb, :live_component
+
+  import ReactiveProxyWeb.ReactiveEmptyState
   require Logger
   require Ash.Query
 

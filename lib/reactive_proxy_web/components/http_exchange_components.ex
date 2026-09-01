@@ -19,8 +19,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxyWeb.Components.TestExecutionComponents
-  # Import all Mishka components including icon and badge
-  use ReactiveProxyWeb.Components.MishkaComponents
+  import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+  import ReactiveProxyWeb.Components.Badge, only: [badge: 1]
   # Import details view components
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   # Import expandable table component

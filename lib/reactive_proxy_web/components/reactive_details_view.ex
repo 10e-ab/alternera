@@ -24,7 +24,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   """
 
   use Phoenix.Component
-  use ReactiveProxyWeb.Components.MishkaComponents
+  import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker

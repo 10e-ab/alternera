@@ -7,6 +7,10 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
   """
 
   use ReactiveProxyWeb, :live_component
+
+  import ReactiveProxyWeb.Components.Clipboard, only: [clipboard: 1]
+
+  import ReactiveProxyWeb.Components.ReactiveDetailsView
   require Logger
   require Ash.Query
 

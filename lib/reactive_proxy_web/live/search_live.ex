@@ -4,6 +4,10 @@ defmodule ReactiveProxyWeb.SearchLive do
   """
 
   use ReactiveProxyWeb, :live_view
+
+  import ReactiveProxyWeb.Components.Badge, only: [badge: 1]
+
+  import ReactiveProxyWeb.Components.HttpExchangeComponents
   use ReactiveProxyWeb.PaletteAction
   require Logger
   require Ash.Query

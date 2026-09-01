@@ -5,6 +5,8 @@ defmodule ReactiveProxyWeb.UserShowLive do
   """
 
   use ReactiveProxyWeb, :live_view
+
+  import ReactiveProxyWeb.ReactiveActionLink
   import ReactiveProxyWeb.NotificationHelpers
 
   alias AshAuthentication.AddOn.Confirmation

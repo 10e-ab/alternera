@@ -90,26 +90,26 @@ defmodule ReactiveProxyWeb do
 
       # HTML escaping functionality
       import Phoenix.HTML
-      # Core UI components
-      use ReactiveProxyWeb.Components.MishkaComponents
-      # HTTP exchange components
-      import ReactiveProxyWeb.Components.HttpExchangeComponents
+
+      # Generated UI components, named one by one rather than pulled in as a
+      # set. Every module named here is one that each of the ~60 web modules
+      # must wait for before it can start compiling, so the list is the width
+      # of the compile's critical path — it earns its length back in wall time.
+      import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+      import ReactiveProxyWeb.Components.InputField, only: [input: 1, error: 1]
+
+      # This project's own component set, which the generated bundle used to
+      # pull in on its way past.
+      import ReactiveProxyWeb.ReactiveCoreComponents
       # Variable input with autocomplete
-      import ReactiveProxyWeb.Components.VariableInput
       # Reusable custom components
-      import ReactiveProxyWeb.ReactiveStatusBadge
       import ReactiveProxyWeb.ReactiveAlertBox
       import ReactiveProxyWeb.ReactiveStatCard
-      import ReactiveProxyWeb.ReactiveActionLink
-      import ReactiveProxyWeb.ReactiveInfoCard
-      import ReactiveProxyWeb.ReactiveEmptyState
       import ReactiveProxyWeb.ReactiveButton
       import ReactiveProxyWeb.StatisticsPanel
-      import ReactiveProxyWeb.Components.ReactiveDetailsView
       import ReactiveProxyWeb.Components.ReactiveExpandableTable
       import ReactiveProxyWeb.Filters.ReactiveFilterTextInput
       import ReactiveProxyWeb.Filters.ReactiveFilterSelect
-      import ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup
       import ReactiveProxyWeb.Filters.ReactiveFilterActionBar
       import ReactiveProxyWeb.Filters.ReactiveFilterPanel
       # Formatting helpers

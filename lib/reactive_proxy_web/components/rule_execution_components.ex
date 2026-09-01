@@ -6,7 +6,8 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   use Phoenix.Component
   use Gettext, backend: ReactiveProxyWeb.Gettext
 
-  use ReactiveProxyWeb.Components.MishkaComponents
+  import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+  import ReactiveProxyWeb.ReactiveCoreComponents, only: [reactive_pagination: 1]
   import ReactiveProxyWeb.ReactiveButton
   import ReactiveProxyWeb.Components.ExecutionModeBadge
   import ReactiveProxyWeb.Components.ReactiveDetailsView

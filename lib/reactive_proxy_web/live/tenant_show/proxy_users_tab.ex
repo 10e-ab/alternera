@@ -5,6 +5,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   """
 
   use ReactiveProxyWeb, :live_component
+
+  import ReactiveProxyWeb.Components.Clipboard, only: [clipboard: 1]
   require Logger
   require Ash.Query
 
