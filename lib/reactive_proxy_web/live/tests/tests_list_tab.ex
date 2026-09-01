@@ -5,6 +5,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   """
 
   use ReactiveProxyWeb, :live_component
+
+  import ReactiveProxyWeb.Components.ReactiveDetailsView
   require Logger
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers

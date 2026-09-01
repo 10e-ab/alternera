@@ -1,5 +1,7 @@
 defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   use ReactiveProxyWeb, :live_view
+
+  import ReactiveProxyWeb.Components.ReactiveDetailsView
   use ReactiveProxyWeb.PaletteAction
   import ReactiveProxyWeb.NotificationHelpers
   require Logger

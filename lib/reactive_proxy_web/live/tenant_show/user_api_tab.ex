@@ -8,6 +8,8 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
   """
 
   use ReactiveProxyWeb, :live_component
+
+  import ReactiveProxyWeb.Components.ReactiveDetailsView
   require Logger
   require Ash.Query
 

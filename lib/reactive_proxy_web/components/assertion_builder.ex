@@ -13,7 +13,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
   """
 
   use Phoenix.Component
-  use ReactiveProxyWeb.Components.MishkaComponents
+  import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
 
   @doc """
   Renders the assertion builder.

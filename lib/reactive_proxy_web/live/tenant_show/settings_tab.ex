@@ -5,6 +5,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   """
 
   use ReactiveProxyWeb, :live_component
+
+  import ReactiveProxyWeb.ReactiveActionLink
   require Logger
 
   alias ReactiveProxy.Accounts.Tenant

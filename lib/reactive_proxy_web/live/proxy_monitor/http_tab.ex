@@ -10,6 +10,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   """
 
   use ReactiveProxyWeb, :live_component
+
+  import ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup
   require Logger
   require Ash.Query
 

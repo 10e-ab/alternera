@@ -5,6 +5,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   """
 
   use ReactiveProxyWeb, :live_view
+
+  import ReactiveProxyWeb.ReactiveInfoCard
   require Logger
   alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Accounts.{ProxyUser, Tenant, UserTenantMembership}

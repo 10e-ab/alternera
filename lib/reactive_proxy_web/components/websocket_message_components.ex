@@ -6,7 +6,8 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   use Phoenix.Component
   use Gettext, backend: ReactiveProxyWeb.Gettext
 
-  use ReactiveProxyWeb.Components.MishkaComponents
+  import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+  import ReactiveProxyWeb.Components.ReactiveExpandableTable
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers

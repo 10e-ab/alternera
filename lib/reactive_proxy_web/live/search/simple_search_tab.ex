@@ -5,6 +5,8 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
   """
   use ReactiveProxyWeb, :live_component
 
+  import ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup
+
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
   import ReactiveProxyWeb.Components.SearchTiming
