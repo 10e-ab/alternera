@@ -783,7 +783,7 @@ config :phoenix, :put_secure_browser_headers, %{
 }
 
 # Configure timezone database
-config :elixir, :time_zone_database, Tzdata.TimeZoneDatabase
+config :elixir, :time_zone_database, Tz.TimeZoneDatabase
 
 # Disable Oban.Met auto-start so we can supervise it ourselves with tuned
 # options (reporter check_interval raised from the 1s default to 5s to cut
