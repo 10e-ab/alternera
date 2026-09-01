@@ -48,6 +48,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   alias ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab
   alias RoutingRules.{CompilationSupervisor, RoutingRule, Runtime, Storage}
 
+  import ReactiveProxyWeb.Components.ReactiveExpandableTree
+
   @impl true
   def mount(params, session, socket) do
     # Get the current user from socket assigns (set by LiveUserAuth)
@@ -1738,21 +1740,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   # Labels tree view component
   # -- Node-level bulk actions (tree view) --
 
-  defp node_bulk_key(path, action), do: "#{path}:#{action}"
-
-  # Busy while a bulk action runs on this node, an ancestor, or a descendant -
-  # their rule sets overlap, so concurrent actions would race on the same rows
-  defp node_busy?(node_bulk_running, path) do
-    Enum.any?(node_bulk_running, fn key ->
-      case String.split(key, ":", parts: 2) do
-        [running_path, _action] -> node_paths_overlap?(running_path, path)
-        _ -> false
-      end
-    end)
-  end
-
-  defp node_paths_overlap?(p1, p2), do: TreePaths.overlap?(p1, p2)
-
   # `:unchanged` sends the caller back to the node's plain click — see
   # `TestsListTab` for the case that needs it (a closed leaf row with no open
   # siblings, where the recursive rule has nothing to do).
@@ -1852,19 +1839,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     end)
   end
 
-  # Counts {enabled, total} rules under the given tree nodes. Computed at render
-  # time so it always reflects the currently loaded rule structs.
-  defp subtree_enabled_counts(nodes) do
-    Enum.reduce(nodes, {0, 0}, fn
-      {:group, group}, {enabled, total} ->
-        {child_enabled, child_total} = subtree_enabled_counts(group.children)
-        {enabled + child_enabled, total + child_total}
-
-      {:rule, rule, _path}, {enabled, total} ->
-        {if(rule.enabled, do: enabled + 1, else: enabled), total + 1}
-    end)
-  end
-
   defp start_node_bulk_update(socket, path, action) when action in [:enable, :disable, :delete] do
     if node_busy?(socket.assigns.node_bulk_running, path) do
       {:noreply, socket}
@@ -1960,250 +1934,205 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   def labels_tree_nodes(assigns) do
     ~H"""
-    <%= for node <- @nodes do %>
-      <%= case node do %>
-        <% {:group, group} -> %>
-          <% is_expanded = MapSet.member?(@expanded, group.path) %>
-          <% node_busy = node_busy?(@node_bulk_running, group.path) %>
-          <% enable_running = MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :enable)) %>
-          <% disable_running =
-            MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :disable)) %>
-          <% delete_running = MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :delete)) %>
-          <% {enabled_count, total_count} = subtree_enabled_counts(group.children) %>
-          <% all_enabled = enabled_count == total_count and total_count > 0 %>
-          <% all_disabled = enabled_count == 0 %>
-          <div class={[
-            "rounded-lg",
-            @depth == 0 &&
-              "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm"
-          ]}>
-            <div class="flex items-center group/node">
-              <button
-                type="button"
-                id={"rules-tree-group-toggle-#{String.replace(group.path, ".", "-")}"}
-                phx-click="toggle_labels_node"
-                phx-value-path={group.path}
-                data-tree-node="group"
-                aria-label={"Expand group: #{group.key}: #{group.value}"}
-                class={[
-                  "flex-1 flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
-                  @depth == 0 && "text-sm font-semibold",
-                  @depth > 0 && "text-sm"
-                ]}
-                style={"padding-left: #{@depth * 20 + 12}px"}
-              >
-                <.icon
-                  name="hero-chevron-right"
-                  class={
-                    "delayed-spin w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
-                      if(is_expanded, do: "rotate-90", else: "")
-                  }
-                />
-                <span class="text-gray-900 dark:text-white">{group.value}</span>
-              </button>
-              <div class={[
-                "items-center gap-2",
-                if(node_busy, do: "flex", else: "hidden group-hover/node:flex")
-              ]}>
-                <button
-                  type="button"
-                  phx-click="node_enable_rules"
-                  phx-value-path={group.path}
-                  disabled={node_busy or all_enabled}
-                  aria-label={"Enable all rules in group #{group.key}: #{group.value}"}
-                  title={
-                    if all_enabled,
-                      do: "All rules already enabled",
-                      else: "Enable all rules in this group"
-                  }
-                  class={[
-                    "inline-flex items-center text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300",
-                    (node_busy or all_enabled) && "cursor-default opacity-60"
-                  ]}
-                >
-                  <.icon
-                    name={if enable_running, do: "hero-arrow-path", else: "hero-play-circle"}
-                    class={["h-4 w-4", enable_running && "animate-spin"]}
-                  />
-                </button>
-                <button
-                  type="button"
-                  phx-click="node_disable_rules"
-                  phx-value-path={group.path}
-                  disabled={node_busy or all_disabled}
-                  aria-label={"Disable all rules in group #{group.key}: #{group.value}"}
-                  title={
-                    if all_disabled,
-                      do: "All rules already disabled",
-                      else: "Disable all rules in this group"
-                  }
-                  class={[
-                    "inline-flex items-center text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300",
-                    (node_busy or all_disabled) && "cursor-default opacity-60"
-                  ]}
-                >
-                  <.icon
-                    name={if disable_running, do: "hero-arrow-path", else: "hero-pause-circle"}
-                    class={["h-4 w-4", disable_running && "animate-spin"]}
-                  />
-                </button>
-                <button
-                  type="button"
-                  phx-click="node_delete_rules"
-                  phx-value-path={group.path}
-                  disabled={node_busy}
-                  data-confirm={"Delete all #{group.count} rules under #{group.key}: #{group.value}? This cannot be undone."}
-                  aria-label={"Delete all rules in group #{group.key}: #{group.value}"}
-                  title="Delete all rules in this group"
-                  class={[
-                    "inline-flex items-center text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300",
-                    node_busy && "cursor-default opacity-60"
-                  ]}
-                >
-                  <.icon
-                    name={if delete_running, do: "hero-arrow-path", else: "hero-trash"}
-                    class={["h-4 w-4", delete_running && "animate-spin"]}
-                  />
-                </button>
-              </div>
-              <span
-                phx-click="toggle_labels_node"
-                phx-value-path={group.path}
-                class="pl-2 pr-3 text-xs text-gray-400 dark:text-gray-500 tabular-nums cursor-pointer"
-              >
-                {group.count}
-              </span>
-            </div>
-            <%= if is_expanded do %>
-              <div class={[@depth == 0 && "pb-2"]}>
-                <.labels_tree_nodes
-                  nodes={group.children}
-                  expanded={@expanded}
-                  depth={@depth + 1}
-                  node_bulk_running={@node_bulk_running}
-                />
-              </div>
-            <% end %>
-          </div>
-        <% {:rule, rule, rule_path} -> %>
-          <% is_row_expanded = MapSet.member?(@expanded, rule_path) %>
-          <div>
-            <div
-              class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors cursor-pointer"
-              style={"padding-left: #{@depth * 20 + 12}px"}
-              phx-click="toggle_tree_expand"
-              phx-value-path={rule_path}
-              data-tree-node="leaf"
-              aria-label={"Expand rule: #{rule.name}"}
-            >
-              <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">
-                <.icon
-                  name="hero-chevron-right"
-                  class={
-                    "delayed-spin w-3.5 h-3.5 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
-                      if(is_row_expanded, do: "rotate-90", else: "")
-                  }
-                />
-                <span class={[
-                  "w-2 h-2 rounded-full flex-shrink-0",
-                  rule.enabled && "bg-green-500",
-                  !rule.enabled && "bg-gray-300 dark:bg-gray-600"
-                ]} />
-                <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-2">
-                    <span class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">
-                      P{rule.priority}
-                    </span>
-                    <span class="text-sm text-gray-900 dark:text-white truncate">
-                      {rule.name}
-                    </span>
-                    <code
-                      :if={rule.host_pattern}
-                      class="hidden sm:inline text-xs bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded truncate"
-                    >
-                      {rule.host_pattern}
-                    </code>
-                    <span
-                      :if={Map.get(rule, :continue, false)}
-                      class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
-                      title="Continue processing"
-                    >
-                      <.icon name="hero-arrow-right" class="w-2.5 h-2.5 mr-0.5" />Continue
-                    </span>
-                  </div>
-                  <div
-                    :if={rule.description && rule.description != ""}
-                    class="text-xs text-gray-500 dark:text-gray-400 truncate"
+    <.reactive_expandable_tree
+      nodes={@nodes}
+      expanded={@expanded}
+      depth={@depth}
+      node_bulk_running={@node_bulk_running}
+      id_prefix="rules-tree"
+    >
+      <:node_actions :let={node}>
+        <% group = node.group %>
+        <% node_busy = node.busy? %>
+        <% all_enabled = node.enabled_count == node.total_count and node.total_count > 0 %>
+        <% all_disabled = node.enabled_count == 0 %>
+        <% enable_running = MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :enable)) %>
+        <% disable_running =
+          MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :disable)) %>
+        <% delete_running = MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :delete)) %>
+        <button
+          type="button"
+          phx-click="node_enable_rules"
+          phx-value-path={group.path}
+          disabled={node_busy or all_enabled}
+          aria-label={"Enable all rules in group #{group.key}: #{group.value}"}
+          title={
+            if all_enabled,
+              do: "All rules already enabled",
+              else: "Enable all rules in this group"
+          }
+          class={[
+            "inline-flex items-center text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300",
+            (node_busy or all_enabled) && "cursor-default opacity-60"
+          ]}
+        >
+          <.icon
+            name={if enable_running, do: "hero-arrow-path", else: "hero-play-circle"}
+            class={["h-4 w-4", enable_running && "animate-spin"]}
+          />
+        </button>
+        <button
+          type="button"
+          phx-click="node_disable_rules"
+          phx-value-path={group.path}
+          disabled={node_busy or all_disabled}
+          aria-label={"Disable all rules in group #{group.key}: #{group.value}"}
+          title={
+            if all_disabled,
+              do: "All rules already disabled",
+              else: "Disable all rules in this group"
+          }
+          class={[
+            "inline-flex items-center text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300",
+            (node_busy or all_disabled) && "cursor-default opacity-60"
+          ]}
+        >
+          <.icon
+            name={if disable_running, do: "hero-arrow-path", else: "hero-pause-circle"}
+            class={["h-4 w-4", disable_running && "animate-spin"]}
+          />
+        </button>
+        <button
+          type="button"
+          phx-click="node_delete_rules"
+          phx-value-path={group.path}
+          disabled={node_busy}
+          data-confirm={"Delete all #{group.count} rules under #{group.key}: #{group.value}? This cannot be undone."}
+          aria-label={"Delete all rules in group #{group.key}: #{group.value}"}
+          title="Delete all rules in this group"
+          class={[
+            "inline-flex items-center text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300",
+            node_busy && "cursor-default opacity-60"
+          ]}
+        >
+          <.icon
+            name={if delete_running, do: "hero-arrow-path", else: "hero-trash"}
+            class={["h-4 w-4", delete_running && "animate-spin"]}
+          />
+        </button>
+      </:node_actions>
+      <:leaf :let={leaf}>
+        <% rule = leaf.item %>
+        <% rule_path = leaf.path %>
+        <% depth = leaf.depth %>
+        <% is_row_expanded = leaf.expanded? %>
+        <div>
+          <div
+            class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors cursor-pointer"
+            style={"padding-left: #{depth * 20 + 12}px"}
+            phx-click="toggle_tree_expand"
+            phx-value-path={rule_path}
+            data-tree-node="leaf"
+            aria-label={"Expand rule: #{rule.name}"}
+          >
+            <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">
+              <.icon
+                name="hero-chevron-right"
+                class={
+                  "delayed-spin w-3.5 h-3.5 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+                    if(is_row_expanded, do: "rotate-90", else: "")
+                }
+              />
+              <span class={[
+                "w-2 h-2 rounded-full flex-shrink-0",
+                rule.enabled && "bg-green-500",
+                !rule.enabled && "bg-gray-300 dark:bg-gray-600"
+              ]} />
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2">
+                  <span class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">
+                    P{rule.priority}
+                  </span>
+                  <span class="text-sm text-gray-900 dark:text-white truncate">
+                    {rule.name}
+                  </span>
+                  <code
+                    :if={rule.host_pattern}
+                    class="hidden sm:inline text-xs bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded truncate"
                   >
-                    {rule.description}
-                  </div>
+                    {rule.host_pattern}
+                  </code>
+                  <span
+                    :if={Map.get(rule, :continue, false)}
+                    class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+                    title="Continue processing"
+                  >
+                    <.icon name="hero-arrow-right" class="w-2.5 h-2.5 mr-0.5" />Continue
+                  </span>
+                </div>
+                <div
+                  :if={rule.description && rule.description != ""}
+                  class="text-xs text-gray-500 dark:text-gray-400 truncate"
+                >
+                  {rule.description}
                 </div>
               </div>
-              <div
-                class="flex items-center gap-3 sm:gap-2 basis-full justify-end sm:basis-auto sm:justify-start"
-                phx-click="noop"
-              >
-                <button
-                  id={"rule-tree-toggle-#{rule.id}"}
-                  phx-click="toggle_enabled"
-                  phx-value-rule_id={rule.id}
-                  aria-label={
-                    if rule.enabled,
-                      do: "Disable rule: #{rule.name}",
-                      else: "Enable rule: #{rule.name}"
-                  }
-                  class={[
-                    "inline-flex items-center cursor-pointer",
-                    rule.enabled &&
-                      "text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300",
-                    !rule.enabled &&
-                      "text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
-                  ]}
-                  title={if rule.enabled, do: "Disable", else: "Enable"}
-                >
-                  <.icon
-                    name={if rule.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
-                    class="h-4 w-4"
-                  />
-                </button>
-                <button
-                  phx-click="test_rule"
-                  phx-value-id={rule.id}
-                  class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 p-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-                  title="Test Rule"
-                  aria-label={"Test rule: #{rule.name}"}
-                >
-                  <.icon name="hero-beaker" class="h-4 w-4" />
-                </button>
-                <.link
-                  patch={~p"/routing-rules/#{rule}/edit"}
-                  class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
-                  aria-label={"Edit rule: #{rule.name}"}
-                >
-                  <.icon name="hero-pencil" class="h-4 w-4" />
-                </.link>
-                <button
-                  phx-click="delete"
-                  phx-value-id={rule.id}
-                  data-confirm="Are you sure you want to delete this rule?"
-                  class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-                  aria-label={"Delete rule: #{rule.name}"}
-                >
-                  <.icon name="hero-trash" class="h-4 w-4" />
-                </button>
-              </div>
             </div>
-            <%!-- Expanded details --%>
             <div
-              :if={is_row_expanded}
-              class="px-4 py-3 bg-gray-50 dark:bg-gray-800/50 rounded-b-lg mb-1 border-l-2 border-blue-400"
-              style={"margin-left: #{@depth * 20 + 12}px"}
+              class="flex items-center gap-3 sm:gap-2 basis-full justify-end sm:basis-auto sm:justify-start"
+              phx-click="noop"
             >
-              <.rule_details rule={rule} />
+              <button
+                id={"rule-tree-toggle-#{rule.id}"}
+                phx-click="toggle_enabled"
+                phx-value-rule_id={rule.id}
+                aria-label={
+                  if rule.enabled,
+                    do: "Disable rule: #{rule.name}",
+                    else: "Enable rule: #{rule.name}"
+                }
+                class={[
+                  "inline-flex items-center cursor-pointer",
+                  rule.enabled &&
+                    "text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300",
+                  !rule.enabled &&
+                    "text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
+                ]}
+                title={if rule.enabled, do: "Disable", else: "Enable"}
+              >
+                <.icon
+                  name={if rule.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
+                  class="h-4 w-4"
+                />
+              </button>
+              <button
+                phx-click="test_rule"
+                phx-value-id={rule.id}
+                class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 p-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
+                title="Test Rule"
+                aria-label={"Test rule: #{rule.name}"}
+              >
+                <.icon name="hero-beaker" class="h-4 w-4" />
+              </button>
+              <.link
+                patch={~p"/routing-rules/#{rule}/edit"}
+                class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
+                aria-label={"Edit rule: #{rule.name}"}
+              >
+                <.icon name="hero-pencil" class="h-4 w-4" />
+              </.link>
+              <button
+                phx-click="delete"
+                phx-value-id={rule.id}
+                data-confirm="Are you sure you want to delete this rule?"
+                class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                aria-label={"Delete rule: #{rule.name}"}
+              >
+                <.icon name="hero-trash" class="h-4 w-4" />
+              </button>
             </div>
           </div>
-      <% end %>
-    <% end %>
+          <%!-- Expanded details --%>
+          <div
+            :if={is_row_expanded}
+            class="px-4 py-3 bg-gray-50 dark:bg-gray-800/50 rounded-b-lg mb-1 border-l-2 border-blue-400"
+            style={"margin-left: #{depth * 20 + 12}px"}
+          >
+            <.rule_details rule={rule} />
+          </div>
+        </div>
+      </:leaf>
+    </.reactive_expandable_tree>
     """
   end
 
