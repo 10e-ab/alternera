@@ -46,6 +46,19 @@ defmodule ReactiveProxyWeb.XmlFormatterTest do
       assert prettified =~ "userId"
     end
 
+    test "prettifies XML containing non-ASCII characters" do
+      # xmerl decodes the document's declared encoding itself, so it has to be
+      # fed bytes. Handing it codepoints aborted the scan on the first
+      # non-ASCII byte — a non-breaking space (U+00A0) in a SOAP response was
+      # enough to leave every such body unformatted.
+      xml =
+        ~s(<?xml version="1.0" encoding="UTF-8"?><root><item name="åäö">non\u00A0breaking – dash</item></root>)
+
+      assert {:ok, prettified} = XmlFormatter.prettify_xml(xml)
+      assert prettified =~ ~s(name="åäö")
+      assert prettified =~ "non\u00A0breaking – dash"
+    end
+
     test "returns error for invalid XML" do
       assert :error = XmlFormatter.prettify_xml("not xml")
       assert :error = XmlFormatter.prettify_xml("<unclosed>")
@@ -67,6 +80,10 @@ defmodule ReactiveProxyWeb.XmlFormatterTest do
       xml = "<root><item>value</item></root>"
 
       assert XmlFormatter.xml_content?("text/plain", xml)
+    end
+
+    test "detects XML by structure with non-ASCII content" do
+      assert XmlFormatter.xml_content?("text/plain", "<root><item>åäö</item></root>")
     end
 
     test "rejects non-XML content" do

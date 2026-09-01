@@ -161,16 +161,22 @@ defmodule ReactiveProxyWeb.SafeParams do
   end
 
   @doc """
-  Safely encodes query params, handling list values by flattening them
-  into `key[]=value` pairs that `URI.encode_query/1` can handle.
+  Safely encodes query params, handling list and nested-map values by flattening
+  them into `key[]=value` / `key[sub]=value` pairs that `URI.encode_query/1` can
+  handle.
 
   Phoenix decodes `?methods[]=GET&methods[]=POST` into `%{"methods" => ["GET", "POST"]}`,
-  but `URI.encode_query/1` crashes on list values. This function handles that.
+  and `?filters[url]=x` into `%{"filters" => %{"url" => "x"}}` — a shape produced
+  by every native (socket-less) submit of a form whose inputs are named
+  `filters[...]`. `URI.encode_query/1` crashes on both. This function handles them.
 
   ## Examples
 
       iex> SafeParams.encode_query(%{"tab" => "user", "methods" => ["GET", "POST"]})
       "tab=user&methods%5B%5D=GET&methods%5B%5D=POST"
+
+      iex> SafeParams.encode_query(%{"filters" => %{"url" => "example.com"}})
+      "filters%5Burl%5D=example.com"
 
       iex> SafeParams.encode_query(%{"tab" => "user"})
       "tab=user"
@@ -178,13 +184,23 @@ defmodule ReactiveProxyWeb.SafeParams do
   @spec encode_query(Enumerable.t()) :: String.t()
   def encode_query(params) do
     params
-    |> Enum.flat_map(fn
-      {key, values} when is_list(values) ->
-        Enum.map(values, fn v -> {"#{key}[]", v} end)
-
-      pair ->
-        [pair]
-    end)
+    |> Enum.flat_map(&expand_param/1)
     |> URI.encode_query()
   end
+
+  defp expand_param({key, values}) when is_list(values) do
+    Enum.map(values, fn v -> {"#{key}[]", v} end)
+  end
+
+  defp expand_param({key, nested}) when is_map(nested) do
+    Enum.flat_map(nested, fn
+      {sub_key, values} when is_list(values) ->
+        Enum.map(values, fn v -> {"#{key}[#{sub_key}][]", v} end)
+
+      {sub_key, value} ->
+        [{"#{key}[#{sub_key}]", value}]
+    end)
+  end
+
+  defp expand_param(pair), do: [pair]
 end

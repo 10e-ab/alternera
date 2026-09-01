@@ -635,6 +635,16 @@ function colorizeHTMLTag(tagString) {
 
 // Hook to handle body display and prettification
 const BodyDisplay = {
+  // Colorize `text` with the highlighter for this body's content type.
+  // Returns null when the body is not JSON/XML/HTML, so callers can fall back
+  // to plain text.
+  colorizeFor(text) {
+    if (this.isJSON) return colorizeJSON(text);
+    if (this.isXML) return colorizeXML(text);
+    if (this.isHTML) return colorizeHTML(text);
+    return null;
+  },
+
   mounted() {
 
     // Check if content is already prettified from server-side render
@@ -658,16 +668,8 @@ const BodyDisplay = {
       this.originalContent = this.el.dataset.originalContent || this.el.textContent;
 
       // Apply syntax highlighting if it's JSON, XML, or HTML
-      if (this.isJSON) {
-        const colorized = colorizeJSON(this.el.textContent);
-        this.el.innerHTML = colorized;
-        this.prettifiedContent = colorized;
-      } else if (this.isXML) {
-        const colorized = colorizeXML(this.el.textContent);
-        this.el.innerHTML = colorized;
-        this.prettifiedContent = colorized;
-      } else if (this.isHTML) {
-        const colorized = colorizeHTML(this.el.textContent);
+      const colorized = this.colorizeFor(this.el.textContent);
+      if (colorized !== null) {
         this.el.innerHTML = colorized;
         this.prettifiedContent = colorized;
       } else {
@@ -679,14 +681,8 @@ const BodyDisplay = {
       this.prettifiedContent = null;
 
       // Even if not prettified initially, if it's JSON, XML, or HTML we should apply colors
-      if (this.isJSON) {
-        const colorized = colorizeJSON(this.el.textContent);
-        this.el.innerHTML = colorized;
-      } else if (this.isXML) {
-        const colorized = colorizeXML(this.el.textContent);
-        this.el.innerHTML = colorized;
-      } else if (this.isHTML) {
-        const colorized = colorizeHTML(this.el.textContent);
+      const colorized = this.colorizeFor(this.el.textContent);
+      if (colorized !== null) {
         this.el.innerHTML = colorized;
       }
     }
@@ -767,17 +763,24 @@ const BodyDisplay = {
               this.originalTextContent = this.el.textContent;
             }
 
-            // Apply syntax highlighting to JSON content
-            const colorized = colorizeJSON(payload.content);
-            this.el.innerHTML = colorized;
-            this.prettifiedContent = colorized;
-          } else {
-            // Server just sent toggle command, restore from stored prettified content
-            
-            if (this.prettifiedContent) {
-              this.el.innerHTML = this.prettifiedContent;
+            // Apply syntax highlighting for this body's content type
+            const colorized = this.colorizeFor(payload.content);
+            if (colorized !== null) {
+              this.el.innerHTML = colorized;
+              this.prettifiedContent = colorized;
             } else {
+              this.el.textContent = payload.content;
+              this.prettifiedContent = this.el.innerHTML;
             }
+          } else if (this.prettifiedContent) {
+            // Server just sent toggle command, restore from stored prettified content
+            this.el.innerHTML = this.prettifiedContent;
+          } else {
+            // Nothing prettified to restore (the server could not reformat this
+            // body). Keep the text as-is but put the colors back — dropping them
+            // is what makes a Raw/Prettify round trip come back monochrome.
+            const colorized = this.colorizeFor(this.el.textContent);
+            if (colorized !== null) this.el.innerHTML = colorized;
           }
           
           this.isPrettified = true;
@@ -822,6 +825,11 @@ const BodyDisplay = {
 
           if (this.originalContent) {
             this.el.textContent = this.originalContent;
+
+            // Raw means unformatted, not uncolored: mounted() colorizes raw
+            // bodies too, so re-apply the highlighting here as well.
+            const colorized = this.colorizeFor(this.el.textContent);
+            if (colorized !== null) this.el.innerHTML = colorized;
           }
 
           this.isPrettified = false;

@@ -19,8 +19,11 @@ defmodule ReactiveProxyWeb.XmlFormatter do
       :error
   """
   def prettify_xml(content) when is_binary(content) do
-    # Parse the XML
-    charlist_content = String.to_charlist(content)
+    # Parse the XML. xmerl decodes the document's own encoding (UTF-8 unless the
+    # declaration says otherwise), so it must be fed BYTES. String.to_charlist/1
+    # hands it codepoints instead, and any non-ASCII byte — a non-breaking space
+    # is enough — then aborts the scan with {:error, {:bad_character, _}}.
+    charlist_content = :binary.bin_to_list(content)
 
     case :xmerl_scan.string(charlist_content, quiet: true) do
       {xml_element, _rest} ->
@@ -75,7 +78,7 @@ defmodule ReactiveProxyWeb.XmlFormatter do
   # Private functions
 
   defp validate_xml_structure(content) do
-    charlist_content = String.to_charlist(content)
+    charlist_content = :binary.bin_to_list(content)
 
     case :xmerl_scan.string(charlist_content, quiet: true) do
       {_xml_element, _rest} -> true

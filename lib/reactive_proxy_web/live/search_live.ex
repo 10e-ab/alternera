@@ -11,11 +11,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxy.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch, Timeline}
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Testing.TestFromExchange
+  alias ReactiveProxyWeb.HtmlFormatter
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
+  alias ReactiveProxyWeb.XmlFormatter
   import ReactiveProxyWeb.NotificationHelpers
   import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [rule_execution_details: 1]
   import ReactiveProxyWeb.Components.TimelineChart
@@ -188,6 +190,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   @impl true
   def mount(params, _session, socket) do
+    params = flatten_filters_param(params)
     current_user = socket.assigns.current_user
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
@@ -258,6 +261,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_params(params, _uri, socket) do
     # Deep links from exchange details use `?exchange_id=`; the filter itself
     # is keyed "id". Normalize so those links populate the field + auto-search.
+    params = flatten_filters_param(params)
     derived_range? = deep_link_without_time_range?(params)
     params = normalize_exchange_id_param(params, socket.assigns.timezone)
 
@@ -974,10 +978,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_event("prettify_body", params, socket) do
     body_id = params["body_id"] || params["body-id"]
     record_id = params["record_id"] || params["record-id"]
-    record_type = params["record_type"] || params["record-type"]
 
-    record = find_record_by_id_and_type(record_id, record_type, socket)
-    socket = maybe_prettify_body(socket, body_id, record)
+    socket = maybe_prettify_body(socket, body_id, record_id)
     {:noreply, socket}
   end
 
@@ -999,46 +1001,31 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Handle both formats
     body_id = params["body_id"] || params["body-id"]
     record_id = params["record_id"] || params["record-id"]
-    record_type = params["record_type"] || params["record-type"]
 
-    # Find the record to get the full content
-    record = find_record_by_id_and_type(record_id, record_type, socket)
+    case body_content_for_display(socket, body_id, record_id) do
+      {:ok, :text, content} ->
+        # Try to prettify with nested expansion
+        case JsonFormatter.prettify_json_with_nested(content, true) do
+          {:ok, expanded} ->
+            # Push event to update the display client-side
+            socket =
+              push_event(socket, "update_body_display", %{
+                "body_id" => body_id,
+                "content" => expanded,
+                "is_expanded" => true,
+                "is_prettified" => true
+              })
 
-    case record do
-      nil ->
-        {:noreply, socket}
+            {:noreply, socket}
 
-      _ ->
-        # Get the displayable content
-        case ReactiveProxy.DataMasker.get_displayable_body_content(
-               record,
-               socket.assigns.current_user.current_tenant_id,
-               nil
-             ) do
-          {:ok, :text, content} ->
-            # Try to prettify with nested expansion
-            case JsonFormatter.prettify_json_with_nested(content, true) do
-              {:ok, expanded} ->
-                # Push event to update the display client-side
-                socket =
-                  push_event(socket, "update_body_display", %{
-                    "body_id" => body_id,
-                    "content" => expanded,
-                    "is_expanded" => true,
-                    "is_prettified" => true
-                  })
-
-                {:noreply, socket}
-
-              :error ->
-                # If expansion fails, show error
-                socket = notify_error(socket, "Failed to expand nested JSON")
-                {:noreply, socket}
-            end
-
-          _ ->
+          :error ->
+            # If expansion fails, show error
+            socket = notify_error(socket, "Failed to expand nested JSON")
             {:noreply, socket}
         end
+
+      _ ->
+        {:noreply, socket}
     end
   end
 
@@ -1960,19 +1947,46 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
-  defp maybe_prettify_body(socket, _body_id, nil), do: socket
-
-  defp maybe_prettify_body(socket, body_id, record) do
-    tenant_id = socket.assigns.current_user.current_tenant_id
-
-    case ReactiveProxy.DataMasker.get_displayable_body_content(record, tenant_id, nil) do
-      {:ok, :text, content} -> try_prettify_json(socket, body_id, content)
+  defp maybe_prettify_body(socket, body_id, record_id) do
+    case body_content_for_display(socket, body_id, record_id) do
+      {:ok, :text, content} -> try_prettify_body(socket, body_id, content)
       _ -> socket
     end
   end
 
-  defp try_prettify_json(socket, body_id, content) do
-    case JsonFormatter.prettify_json(content) do
+  # The body-display controls address a body by its DOM id
+  # ("body-response-<exchange id>"), which also says WHICH body of the exchange
+  # to read. DataMasker resolves that body type to the request_*/response_*
+  # columns, so it needs the whole exchange — not the flattened single-body map
+  # `find_record_by_id_and_type/3` builds for downloads. Handing it that map
+  # made every lookup miss its keys and return {:ok, :empty, ""}, so Prettify
+  # pushed no event and the button sat there doing nothing.
+  defp body_content_for_display(socket, body_id, record_id) do
+    tenant_id = socket.assigns.current_user.current_tenant_id
+
+    with body_type when is_binary(body_type) <- body_type_from_id(body_id),
+         {:ok, exchange} <- get_exchange_from_db(record_id, socket) do
+      ReactiveProxy.DataMasker.get_displayable_body_content(exchange, tenant_id, body_type)
+    else
+      _ -> :error
+    end
+  end
+
+  defp body_type_from_id(body_id) when is_binary(body_id) do
+    cond do
+      String.contains?(body_id, "probe") -> "probe"
+      String.contains?(body_id, "response") -> "response"
+      true -> nil
+    end
+  end
+
+  defp body_type_from_id(_), do: nil
+
+  # The Prettify button is rendered for XML and HTML bodies too, so try those
+  # formatters as well — a JSON-only attempt left the button doing nothing at
+  # all for every non-JSON body.
+  defp try_prettify_body(socket, body_id, content) do
+    case prettify_any(content) do
       {:ok, prettified} ->
         has_nested = check_has_nested_json(content)
 
@@ -1985,6 +1999,13 @@ defmodule ReactiveProxyWeb.SearchLive do
 
       :error ->
         socket
+    end
+  end
+
+  defp prettify_any(content) do
+    with :error <- JsonFormatter.prettify_json(content),
+         :error <- XmlFormatter.prettify_xml(content) do
+      HtmlFormatter.prettify_html(content)
     end
   end
 
@@ -4052,6 +4073,21 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp normalize_exchange_id_param(params, _timezone), do: params
 
+  # The filter form's inputs are named `filters[url]`, `filters[methods][]` and
+  # so on. Submitted through the LiveView they arrive unwrapped, but a native
+  # browser submit — the fallback whenever the socket is down, e.g. just after
+  # a server restart — issues `GET /search?filters[url]=…`, which Plug parses
+  # into a nested map under "filters". Lift those to the top level so the
+  # filters still apply, and so no map value reaches URI.encode_query/1 (which
+  # raises Protocol.UndefinedError on one).
+  defp flatten_filters_param(%{"filters" => filters} = params) when is_map(filters) do
+    params
+    |> Map.delete("filters")
+    |> Map.merge(filters)
+  end
+
+  defp flatten_filters_param(params), do: params
+
   # Extract the millisecond timestamp embedded in a UUIDv7 (first 48 bits).
   defp uuid_v7_timestamp(uuid) do
     with <<t1::binary-size(8), "-", t2::binary-size(4), "-", "7", _rest::binary>> <- uuid,
@@ -4129,6 +4165,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       combined_params
       |> Enum.filter(fn
         {_key, list} when is_list(list) -> list != []
+        {_key, nested} when is_map(nested) -> map_size(nested) > 0
         {"row_limit", "100"} -> false
         {_key, ""} -> false
         {_key, nil} -> false
@@ -4138,6 +4175,17 @@ defmodule ReactiveProxyWeb.SearchLive do
         # Convert list values to multiple key-value pairs (e.g., methods[]=POST&methods[]=GET)
         {key, list} when is_list(list) ->
           Enum.map(list, fn value -> {key <> "[]", value} end)
+
+        # A nested map, e.g. an un-flattened `filters[...]` submit. Re-encode it
+        # in bracket form: URI.encode_query/1 raises on a map value.
+        {key, nested} when is_map(nested) ->
+          Enum.flat_map(nested, fn
+            {sub_key, list} when is_list(list) ->
+              Enum.map(list, fn value -> {"#{key}[#{sub_key}][]", value} end)
+
+            {sub_key, value} ->
+              [{"#{key}[#{sub_key}]", value}]
+          end)
 
         # Keep regular key-value pairs as-is
         {key, value} ->
