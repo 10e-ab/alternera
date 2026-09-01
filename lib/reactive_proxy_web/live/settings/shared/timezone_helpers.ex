@@ -55,8 +55,6 @@ defmodule ReactiveProxyWeb.Settings.Shared.TimezoneHelpers do
     {"Asia/Dubai", "Asia/Dubai (GST)"},
     {"Asia/Jerusalem", "Asia/Jerusalem"},
     {"Asia/Kolkata", "Asia/Kolkata (IST)"},
-    {"Asia/Mumbai", "Asia/Mumbai"},
-    {"Asia/Delhi", "Asia/Delhi"},
     {"Asia/Karachi", "Asia/Karachi"},
     {"Asia/Tehran", "Asia/Tehran"},
     {"Asia/Baghdad", "Asia/Baghdad"},
