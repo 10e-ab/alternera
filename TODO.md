@@ -1,5 +1,8 @@
 # TODO List
-- [ ] We should improve the notification system to include critical events such as: 
+- [ ] Add "Download large files from Maven" to observatory
+- [ ] Add pagination to Tables in Admin, i.e Proxy Users, Tenant Members, API Keys
+  - Also unify the UI in admin
+- [x] We should improve the notification system to include critical events such as: 
    - Our error logging for "CRITICAL: 3192 ports open (threshold: 1000)
    - Have the system call its own health check and report errors
 - [x] Zooming in the Metrics graphs does not work

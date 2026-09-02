@@ -40,6 +40,133 @@ defmodule ReactiveProxy.Testing.EndpointTemplateTest do
       assert segments("https://api.example.com/person/me") ==
                [{:literal, "person"}, {:literal, "me"}]
     end
+
+    test "a long digit-heavy segment with structural punctuation stays literal" do
+      # Digit-heavy and long, but parentheses/quotes/`=`/commas are not what
+      # opaque tokens are made of — this is not a hash.
+      assert segments("https://api.example.com/things/(a=1,b=22,c=333)") ==
+               [{:literal, "things"}, {:literal, "(a=1,b=22,c=333)"}]
+    end
+
+    test "a percent-encoded opaque token still promotes" do
+      assert segments("https://api.example.com/orders/a1b2%2Fc3d45") ==
+               [{:literal, "orders"}, :var]
+    end
+  end
+
+  describe "derive/1 — keyed segments (OData entity keys)" do
+    test "an entity-set name with a parenthesized key keeps the name and varies the key" do
+      assert segments(
+               "https://host.example.com/main/svc/v1/PackagePartHandling.svc/SalesPartSet(CatalogNo='ITEM1000A1',Contract='10001')"
+             ) ==
+               [
+                 {:literal, "main"},
+                 {:literal, "svc"},
+                 {:literal, "v1"},
+                 {:literal, "PackagePartHandling.svc"},
+                 {:keyed, "SalesPartSet"}
+               ]
+    end
+
+    test "a single-value key is keyed too" do
+      assert segments("https://api.example.com/odata/Orders(1)") ==
+               [{:literal, "odata"}, {:keyed, "Orders"}]
+    end
+
+    test "an empty key is not a keyed segment" do
+      assert segments("https://api.example.com/odata/Orders()") ==
+               [{:literal, "odata"}, {:literal, "Orders()"}]
+    end
+
+    test "the bare collection stays literal" do
+      assert segments("https://api.example.com/odata/SalesPartSet") ==
+               [{:literal, "odata"}, {:literal, "SalesPartSet"}]
+    end
+
+    test "a keyed segment is recognized in first position" do
+      assert segments("https://api.example.com/Orders(1)") == [{:keyed, "Orders"}]
+    end
+
+    test "a keyed segment is recognized after a variable (the name anchors it)" do
+      assert segments("https://api.example.com/tenants/123/Orders(1)") ==
+               [{:literal, "tenants"}, :var, {:keyed, "Orders"}]
+    end
+
+    test "a keyed segment does not trigger the adjacency veto for its successor" do
+      assert segments("https://api.example.com/odata/Orders(1)/Items(2)") ==
+               [{:literal, "odata"}, {:keyed, "Orders"}, {:keyed, "Items"}]
+    end
+
+    test "a keyed template reports having variables" do
+      template = EndpointTemplate.derive("https://api.example.com/odata/Orders(1)")
+      assert EndpointTemplate.has_variables?(template)
+    end
+  end
+
+  describe "match?/2 — keyed segments" do
+    setup do
+      template =
+        EndpointTemplate.derive(
+          "https://api.example.com/odata/SalesPartSet(CatalogNo='ITEM1000A1',Contract='10001')"
+        )
+
+      {:ok, template: template}
+    end
+
+    test "matches a sibling key", %{template: template} do
+      assert EndpointTemplate.match?(
+               template,
+               "https://api.example.com/odata/SalesPartSet(CatalogNo='000545',Contract='10001')"
+             )
+    end
+
+    test "matches the original URL", %{template: template} do
+      assert EndpointTemplate.match?(
+               template,
+               "https://api.example.com/odata/SalesPartSet(CatalogNo='ITEM1000A1',Contract='10001')"
+             )
+    end
+
+    test "matches a percent-encoded sibling key", %{template: template} do
+      assert EndpointTemplate.match?(
+               template,
+               "https://api.example.com/odata/SalesPartSet(CatalogNo=%27X%27,Contract=%2722010%27)"
+             )
+    end
+
+    test "never matches the bare collection, with or without a query", %{template: template} do
+      refute EndpointTemplate.match?(template, "https://api.example.com/odata/SalesPartSet")
+
+      refute EndpointTemplate.match?(
+               template,
+               "https://api.example.com/odata/SalesPartSet?$select=Contract,CatalogNo&$filter=x"
+             )
+    end
+
+    test "never matches a different entity set with a key", %{template: template} do
+      refute EndpointTemplate.match?(template, "https://api.example.com/odata/PurchasePartSet(1)")
+    end
+
+    test "never matches an empty key", %{template: template} do
+      refute EndpointTemplate.match?(template, "https://api.example.com/odata/SalesPartSet()")
+    end
+
+    test "a bare-collection template never matches keyed URLs" do
+      template = EndpointTemplate.derive("https://api.example.com/odata/SalesPartSet")
+      refute EndpointTemplate.match?(template, "https://api.example.com/odata/SalesPartSet(1)")
+    end
+  end
+
+  describe "db_prefix/1 — keyed segments" do
+    test "the prefix runs through the entity-set name and opening parenthesis" do
+      template = EndpointTemplate.derive("https://api.example.com/odata/Orders(1)")
+      assert EndpointTemplate.db_prefix(template) == "https://api.example.com/odata/Orders("
+    end
+
+    test "a keyed segment after a variable does not extend the prefix" do
+      template = EndpointTemplate.derive("https://api.example.com/tenants/123/Orders(1)")
+      assert EndpointTemplate.db_prefix(template) == "https://api.example.com/tenants/"
+    end
   end
 
   describe "derive/1 — vetoes" do
