@@ -390,10 +390,17 @@
             <p class="text-sm text-green-700 dark:text-green-300 mb-3">
               Save this API key now. You won't be able to see it again.
             </p>
-            <div class="bg-white dark:bg-gray-900 p-3 rounded border border-green-300 dark:border-green-700">
-              <code class="block text-sm font-mono text-gray-900 dark:text-gray-100 break-all">
-                {@new_api_key_credentials}
-              </code>
+            <div class="flex items-start gap-2">
+              <div class="flex-1 bg-white dark:bg-gray-900 p-3 rounded border border-green-300 dark:border-green-700">
+                <code class="block text-sm font-mono text-gray-900 dark:text-gray-100 break-all">
+                  {@new_api_key_credentials}
+                </code>
+              </div>
+              <.copy_button
+                id="copy-new-api-key"
+                text={@new_api_key_credentials}
+                title="Copy API key"
+              />
             </div>
           </div>
 
