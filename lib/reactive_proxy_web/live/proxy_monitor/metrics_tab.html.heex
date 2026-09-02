@@ -757,6 +757,199 @@
     </div>
   </div>
 
+  <%!-- Instance Health (node-local live reads) --%>
+  <div class={__MODULE__.live_section_class(@live_excluded)}>
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+          Instance Health
+        </h3>
+        <.source_badge source={:live} node={@this_node} excluded={@live_excluded} />
+      </div>
+      <.live_scope_note excluded={@live_excluded} />
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <%!-- CPU --%>
+        <div class="bg-gradient-to-r from-sky-50 to-sky-100 dark:from-sky-900/20 dark:to-sky-800/20 rounded-lg p-4 border border-sky-200 dark:border-sky-800">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-sky-100 text-sky-800 dark:bg-sky-800 dark:text-sky-200">
+              CPU
+            </span>
+            <span class="text-xs text-sky-600 dark:text-sky-400">schedulers</span>
+          </div>
+          <%!--
+            Utilisation needs two scheduler readings to exist at all, so before
+            the second one there is nothing to show. Saying so beats printing
+            0 %, which would claim an idle node.
+          --%>
+          <p
+            :if={@instance_health == nil or Map.get(@instance_health.cpu, :available) == false}
+            class="text-sm text-sky-700 dark:text-sky-300"
+          >
+            unavailable
+          </p>
+          <div :if={@instance_health && Map.get(@instance_health.cpu, :available) != false}>
+            <div class="flex items-baseline gap-4 flex-wrap">
+              <div>
+                <span class="text-xs text-sky-600 dark:text-sky-400">Normal</span>
+                <p class="text-xl font-bold text-sky-900 dark:text-sky-100 font-mono">
+                  {__MODULE__.format_percent(@instance_health.cpu.normal)}
+                </p>
+              </div>
+              <div>
+                <span class="text-xs text-sky-600 dark:text-sky-400">Dirty CPU</span>
+                <p class="text-sm font-semibold text-sky-800 dark:text-sky-200 font-mono">
+                  {__MODULE__.format_percent(@instance_health.cpu.dirty_cpu)}
+                </p>
+              </div>
+              <div>
+                <span class="text-xs text-sky-600 dark:text-sky-400">Dirty IO</span>
+                <p class="text-sm font-semibold text-sky-800 dark:text-sky-200 font-mono">
+                  {__MODULE__.format_percent(@instance_health.cpu.dirty_io)}
+                </p>
+              </div>
+            </div>
+            <%!--
+              The host figure, not the proxy's: it counts everything on the
+              machine, which is why it is labelled separately rather than shown
+              beside the scheduler percentages as if comparable.
+            --%>
+            <p class="mt-2 text-xs text-sky-700 dark:text-sky-300">
+              Host load
+              <span class="font-mono font-semibold">
+                {__MODULE__.format_load(Map.get(@instance_health.cpu, :load_per_core))}
+              </span>
+              per core across {Map.get(@instance_health.cpu, :cpu_count)} cores
+            </p>
+          </div>
+        </div>
+
+        <%!-- Runtime memory --%>
+        <div class="bg-gradient-to-r from-violet-50 to-violet-100 dark:from-violet-900/20 dark:to-violet-800/20 rounded-lg p-4 border border-violet-200 dark:border-violet-800">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-violet-100 text-violet-800 dark:bg-violet-800 dark:text-violet-200">
+              Runtime Memory
+            </span>
+            <span class="text-xs text-violet-600 dark:text-violet-400">this process</span>
+          </div>
+          <p :if={@instance_health == nil} class="text-sm text-violet-700 dark:text-violet-300">
+            unavailable
+          </p>
+          <div :if={@instance_health}>
+            <div class="flex items-baseline gap-4 flex-wrap">
+              <div>
+                <span class="text-xs text-violet-600 dark:text-violet-400">Total</span>
+                <p class="text-xl font-bold text-violet-900 dark:text-violet-100 font-mono">
+                  {__MODULE__.format_bytes(@instance_health.memory.total)}
+                </p>
+              </div>
+              <div>
+                <span class="text-xs text-violet-600 dark:text-violet-400">Processes</span>
+                <p class="text-sm font-semibold text-violet-800 dark:text-violet-200 font-mono">
+                  {__MODULE__.format_bytes(@instance_health.memory.processes)}
+                </p>
+              </div>
+              <%!--
+                Bodies and TLS buffers are refc binaries, so this is where a
+                leak shows before it shows in the total.
+              --%>
+              <div>
+                <span class="text-xs text-violet-600 dark:text-violet-400">Binary</span>
+                <p class="text-sm font-semibold text-violet-800 dark:text-violet-200 font-mono">
+                  {__MODULE__.format_bytes(@instance_health.memory.binary)}
+                </p>
+              </div>
+              <div>
+                <span class="text-xs text-violet-600 dark:text-violet-400">ETS</span>
+                <p class="text-sm font-semibold text-violet-800 dark:text-violet-200 font-mono">
+                  {__MODULE__.format_bytes(@instance_health.memory.ets)}
+                </p>
+              </div>
+            </div>
+            <p class="mt-2 text-xs text-violet-700 dark:text-violet-300">
+              Ceiling
+              <span class="font-mono font-semibold">
+                {__MODULE__.format_bytes(Map.get(@instance_health.memory, :ceiling_bytes))}
+              </span>
+              <span :if={
+                __MODULE__.ceiling_label(Map.get(@instance_health.memory, :ceiling_source))
+              }>
+                ({__MODULE__.ceiling_label(Map.get(@instance_health.memory, :ceiling_source))})
+              </span>
+            </p>
+          </div>
+        </div>
+
+        <%!-- Ports and processes --%>
+        <div class="bg-gradient-to-r from-emerald-50 to-emerald-100 dark:from-emerald-900/20 dark:to-emerald-800/20 rounded-lg p-4 border border-emerald-200 dark:border-emerald-800">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-800 dark:text-emerald-200">
+              Ports &amp; Processes
+            </span>
+            <span class="text-xs text-emerald-600 dark:text-emerald-400">against limits</span>
+          </div>
+          <p :if={@instance_health == nil} class="text-sm text-emerald-700 dark:text-emerald-300">
+            unavailable
+          </p>
+          <div :if={@instance_health}>
+            <div class="flex items-baseline gap-4 flex-wrap">
+              <div>
+                <span class="text-xs text-emerald-600 dark:text-emerald-400">Ports</span>
+                <p class="text-xl font-bold text-emerald-900 dark:text-emerald-100 font-mono">
+                  {__MODULE__.format_against_limit(
+                    @instance_health.ports.count,
+                    @instance_health.ports.limit
+                  )}
+                </p>
+              </div>
+              <div>
+                <span class="text-xs text-emerald-600 dark:text-emerald-400">Processes</span>
+                <p class="text-sm font-semibold text-emerald-800 dark:text-emerald-200 font-mono">
+                  {__MODULE__.format_against_limit(
+                    @instance_health.processes.count,
+                    @instance_health.processes.limit
+                  )}
+                </p>
+              </div>
+              <div>
+                <span class="text-xs text-emerald-600 dark:text-emerald-400">Sockets</span>
+                <p class="text-sm font-semibold text-emerald-800 dark:text-emerald-200 font-mono">
+                  {__MODULE__.format_number(Map.get(@instance_health.ports, :sockets) || 0)}
+                </p>
+              </div>
+            </div>
+            <%!--
+              Without this line the port count reads as a connection count and
+              a healthy TLS box looks like it is leaking. The trend is the
+              signal: a ratio climbing while connections stay flat is a leak.
+            --%>
+            <p
+              :if={Map.get(@instance_health.ports, :ratio)}
+              class="mt-2 text-xs text-emerald-700 dark:text-emerald-300"
+            >
+              <span class="font-mono font-semibold">
+                {__MODULE__.format_ratio(Map.get(@instance_health.ports, :ratio))}
+              </span>
+              sockets per open connection. A TLS connection holds more than one
+              port, so watch the ratio rather than the count.
+            </p>
+            <%!--
+              With nothing open there is no ratio to state. Printing "- per open
+              connection" would read as a measurement that came back empty,
+              rather than as a division that has no denominator.
+            --%>
+            <p
+              :if={!Map.get(@instance_health.ports, :ratio)}
+              class="mt-2 text-xs text-emerald-700 dark:text-emerald-300"
+            >
+              No open connections to compare the socket count against.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <%!-- Pool Statistics Overview (node-local live reads) --%>
   <div class={__MODULE__.live_section_class(@live_excluded)}>
     <div class="px-4 py-5 sm:p-6">

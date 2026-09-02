@@ -72,17 +72,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     {"queue_pressure", "Queues", "hero-queue-list"},
     {"pools", "Pools", "hero-square-3-stack-3d"},
     {"stream_budget", "Stream Budget", "hero-scale"},
-    {"memory_window", "Memory / Window", "hero-cpu-chip"}
+    {"memory_window", "Memory / Window", "hero-cpu-chip"},
+    {"cpu", "CPU", "hero-bolt"},
+    {"beam_memory", "Runtime Memory", "hero-circle-stack"},
+    {"ports_processes", "Ports / Processes", "hero-server-stack"}
   ]
 
   # Series read from `SystemMetricSnapshot` (per node) rather than from the
   # tenant's rows.
-  @system_timeline_graphs ~w(recording_depth queue_pressure memory_window)
+  @system_timeline_graphs ~w(recording_depth queue_pressure memory_window cpu beam_memory ports_processes)
 
   # Series whose current-minute point comes from live node/tenant STATE —
   # pool registries, budget counters, RAM — rather than from the aggregator's
   # in-memory traffic window.
-  @live_state_graphs ~w(recording_depth queue_pressure pools stream_budget memory_window)
+  @live_state_graphs ~w(recording_depth queue_pressure pools stream_budget memory_window cpu beam_memory ports_processes)
 
   @timeline_graph_keys Enum.map(@timeline_graphs, &elem(&1, 0))
   @default_timeline_graph "response_time"
@@ -148,7 +151,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       "Available system RAM and the HTTP/2 inbound window it sets, for this " <>
         "node. The window follows RAM in fixed steps — when RAM falls past a " <>
         "threshold the window drops to the next tier, which caps how much " <>
-        "each connection can buffer. Both are shared by every tenant here."
+        "each connection can buffer. Both are shared by every tenant here.",
+    "cpu" =>
+      "How busy this node's schedulers were, as a percentage of the time each " <>
+        "class was awake. Dirty CPU is where TLS and crypto run, so it can be " <>
+        "saturated while the normal schedulers look idle. Load per core is the " <>
+        "host's own one-minute average and counts everything on the machine, " <>
+        "not just the proxy — read it on the right-hand axis.",
+    "beam_memory" =>
+      "Memory held by the proxy runtime itself, split by what holds it. " <>
+        "Binary is request and response bodies and TLS buffers, and is where a " <>
+        "leak shows first. The ceiling this is spending against — the " <>
+        "container's memory limit where one is set, otherwise the host's total " <>
+        "RAM — sits orders of magnitude above these lines and would flatten " <>
+        "them, so it is shown on the Instance Health card instead.",
+    "ports_processes" =>
+      "Open ports and live processes on this node. Sockets are the subset of " <>
+        "ports that carry network connections — not a connection count, since " <>
+        "a TLS connection holds more than one port. Processes read on the " <>
+        "right-hand axis. The runtime limits are far above these counts and " <>
+        "would flatten the lines, so they are shown on the Instance Health " <>
+        "card instead. A line climbing while traffic is flat is a leak."
   }
 
   @doc "The timeline series this tab can chart, as `{key, label, icon}`."
@@ -175,6 +198,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:initialized, false)
      |> assign(:pool_stats, %{pool_count: 0, pools: []})
      |> assign(:memory_pressure, initial_memory_pressure())
+     # Read rather than computed: utilisation needs two scheduler readings, so
+     # only the aggregator can produce it. nil until its first 5s tick.
+     |> assign(:instance_health, PerformanceMetrics.instance_health())
      |> assign(:stream_budget, initial_stream_budget())
      |> assign(:pool_config, %{})
      |> assign(:tenant_pools, [])
@@ -234,6 +260,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         Map.get(stats, :memory_pressure) || socket.assigns.memory_pressure
       )
       |> assign(:stream_budget, Map.get(stats, :stream_budget) || socket.assigns.stream_budget)
+      |> assign(
+        :instance_health,
+        Map.get(stats, :instance_health) || socket.assigns.instance_health
+      )
       |> assign(:system_live, Map.get(stats, :system) || socket.assigns.system_live)
       |> assign(:last_refresh, System.system_time(:second))
 
@@ -1103,6 +1133,47 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   def format_bytes(bytes) when is_integer(bytes), do: "#{bytes} B"
   def format_bytes(_), do: "-"
 
+  @doc "A sampled percentage, or a dash when nothing was sampled."
+  def format_percent(value) when is_number(value), do: "#{Float.round(value / 1, 1)} %"
+  def format_percent(_), do: "-"
+
+  @doc """
+  Host load per core, to two decimals.
+
+  Not `format_number/1`: that rounds to one decimal, and the difference
+  between 0.41 and 0.44 per core is exactly the resolution this number is read
+  at.
+  """
+  def format_load(value) when is_number(value), do: "#{Float.round(value / 1, 2)}"
+  def format_load(_), do: "-"
+
+  @doc "A count against the limit the runtime would refuse at."
+  def format_against_limit(count, limit) when is_integer(count) and is_integer(limit),
+    do: "#{format_number(count)} / #{format_number(limit)}"
+
+  def format_against_limit(_, _), do: "-"
+
+  @doc """
+  Which limit the runtime memory ceiling came from.
+
+  The distinction is load-bearing: inside a container the host's total RAM is
+  not a ceiling this process can reach, and the Memory / Window graph shows
+  exactly that host figure.
+  """
+  def ceiling_label(:container), do: "container limit"
+  def ceiling_label(:host), do: "host total"
+  def ceiling_label(_), do: nil
+
+  @doc """
+  Socket ports per open connection.
+
+  Never a connection count: a TLS connection holds more than one port, so a
+  healthy proxy reads above 1:1. The number to watch is the trend, not the
+  value.
+  """
+  def format_ratio(ratio) when is_number(ratio), do: "#{Float.round(ratio / 1, 2)} : 1"
+  def format_ratio(_), do: "-"
+
   def format_rps(rps) when is_number(rps) do
     cond do
       rps >= 1_000_000 -> "#{Float.round(rps / 1_000_000, 2)}M"
@@ -1593,6 +1664,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       system: socket.assigns[:system_live],
       stream_budget: socket.assigns[:stream_budget],
       memory_pressure: socket.assigns[:memory_pressure],
+      instance_health: socket.assigns[:instance_health],
       summary: pool_summary(socket.assigns[:tenant_pools])
     }
   end
@@ -1619,8 +1691,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   # provisional bucket) and while collapsed (the hook is out of the DOM, so
   # the event would be dropped; expanding reloads instead).
   defp push_provisional_bucket(socket, stats) do
+    # `live_excluded` belongs here as much as in the full-load path: the 5s tick
+    # carries THIS node's readings, and appending them to a chart the operator
+    # has narrowed to another node would draw one machine's numbers as if they
+    # were another's. Both paths read the same flag so they cannot disagree.
     if socket.assigns[:paused_at] != nil or socket.assigns.timeline_loading or
-         socket.assigns.timeline_collapsed or not live_window?(socket) do
+         socket.assigns.timeline_collapsed or socket.assigns[:live_excluded] or
+         not live_window?(socket) do
       socket
     else
       graph_type = socket.assigns.timeline_graph
@@ -1695,6 +1772,46 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   defp live_bucket("memory_window", _stats), do: nil
+
+  # No sample yet, or the scheduler counters have nothing to say — either way
+  # there is no current-minute point to draw. A zero would be a claim.
+  defp live_bucket("cpu", %{instance_health: %{cpu: %{available: false}}}), do: nil
+
+  defp live_bucket("cpu", %{instance_health: %{cpu: cpu}}) when is_map(cpu) do
+    %{
+      normal: Map.get(cpu, :normal),
+      dirty_cpu: Map.get(cpu, :dirty_cpu),
+      dirty_io: Map.get(cpu, :dirty_io),
+      load_per_core: Map.get(cpu, :load_per_core)
+    }
+    |> provisional_at()
+  end
+
+  defp live_bucket("cpu", _stats), do: nil
+
+  defp live_bucket("beam_memory", %{instance_health: %{memory: memory}}) when is_map(memory) do
+    %{
+      total: Map.get(memory, :total),
+      processes: Map.get(memory, :processes),
+      binary: Map.get(memory, :binary),
+      ets: Map.get(memory, :ets)
+    }
+    |> provisional_at()
+  end
+
+  defp live_bucket("beam_memory", _stats), do: nil
+
+  defp live_bucket("ports_processes", %{instance_health: %{ports: ports, processes: processes}})
+       when is_map(ports) and is_map(processes) do
+    %{
+      ports: Map.get(ports, :count),
+      sockets: Map.get(ports, :sockets),
+      processes: Map.get(processes, :count)
+    }
+    |> provisional_at()
+  end
+
+  defp live_bucket("ports_processes", _stats), do: nil
 
   defp live_bucket(graph_type, %{perf_metrics: perf}) when is_map(perf) do
     if lacks_samples_for?(graph_type, perf) do
@@ -1842,6 +1959,75 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     end)
   end
 
+  def format_snapshots_as_buckets("cpu", snapshots) do
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
+      # The AVERAGE over the minute, not the peak. Utilisation is a rate, and
+      # its level over a minute is the mean — the peak is whichever single
+      # 500ms sample happened to catch a burst, which on an otherwise idle node
+      # draws a 35 % spike across a minute that actually ran at 0.3 %. (Queue
+      # depth is the opposite case and takes the peak: a backlog that cleared
+      # inside the minute still made requests wait.)
+      #
+      # Across nodes this takes the MAXIMUM, never a sum: a percentage does not
+      # add up — two nodes at 60 % are not a cluster at 120 % — and the busiest
+      # node is the one about to run out of headroom. nil stays nil: a minute
+      # with fewer than two samples has no delta to report, and 0 % would draw
+      # an idle node over exactly the window nobody measured.
+      %{
+        t: DateTime.to_iso8601(at),
+        normal: max_across_nodes(rows, :cpu_normal_avg),
+        dirty_cpu: max_across_nodes(rows, :cpu_dirty_cpu_avg),
+        dirty_io: max_across_nodes(rows, :cpu_dirty_io_avg),
+        load_per_core: max_across_nodes(rows, :load_per_core_avg)
+      }
+    end)
+  end
+
+  def format_snapshots_as_buckets("beam_memory", snapshots) do
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
+      # Memory sums across nodes: this is the runtime's own footprint, and two
+      # instances really do hold both.
+      #
+      # The CEILING is deliberately not plotted, for the same reason the port
+      # and process limits are not: a 32 GB host ceiling against a 344 MB heap
+      # owns the axis and flattens every line that moves. It is recorded per
+      # minute and rendered on the Instance Health card, where the comparison
+      # is a single reading against a single limit.
+      %{
+        t: DateTime.to_iso8601(at),
+        total: sum_across_nodes(rows, :beam_memory_total_max),
+        processes: sum_across_nodes(rows, :beam_memory_processes_max),
+        binary: sum_across_nodes(rows, :beam_memory_binary_max),
+        ets: sum_across_nodes(rows, :beam_memory_ets_max)
+      }
+    end)
+  end
+
+  def format_snapshots_as_buckets("ports_processes", snapshots) do
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
+      # Counts sum across nodes: a port open on one node is a port open.
+      #
+      # The LIMITS are deliberately not plotted. They are constants six orders
+      # of magnitude above the counts — a process limit of ~1M against ~900 live
+      # processes — so on a shared axis they flatten every line that actually
+      # moves to zero, which is the one thing this graph exists to show. The
+      # limits live on the live tile, where each count is rendered against its
+      # own ceiling and headroom needs no arithmetic.
+      %{
+        t: DateTime.to_iso8601(at),
+        ports: sum_across_nodes(rows, :port_count_max),
+        sockets: sum_across_nodes(rows, :socket_ports_max),
+        processes: sum_across_nodes(rows, :process_count_max)
+      }
+    end)
+  end
+
   def format_snapshots_as_buckets("pools", snapshots) do
     snapshots
     |> group_by_minute()
@@ -1904,6 +2090,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     |> case do
       [] -> nil
       values -> Enum.min(values)
+    end
+  end
+
+  # The twin of `min_across_nodes/2` for series where the busiest node is the
+  # story rather than the most constrained one.
+  defp max_across_nodes(rows, field) do
+    rows
+    |> Enum.map(&Map.get(&1, field))
+    |> Enum.reject(&is_nil/1)
+    |> case do
+      [] -> nil
+      values -> Enum.max(values)
     end
   end
 

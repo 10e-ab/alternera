@@ -268,6 +268,63 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
+**036-instance-health** (T001–T022 DONE test-first, 186 tests green across the
+four affected suites; T023 quickstart walk OPEN and user-gated — needs the
+USER to migrate dev and start the server. UNCOMMITTED on branch
+036-instance-health) — three Metrics-tab graphs for the runtime itself:
+`cpu`, `beam_memory`, `ports_processes` (picker 10→13, all three
+installation-scoped). **No new process and no new table:** ONE additive
+migration (`20260902182932`, 23 columns on `system_metric_snapshots`, applied
+to the TEST db only) folded through the 033 gauge machinery. New pure module
+`Telemetry.InstanceHealth` owns every read; `PerformanceMetrics` folds on the
+ticks it already runs — the 500ms `:sample_queues` tick takes CPU/load/runtime
+memory/counts, the 5s `:broadcast_pool_stats` tick takes the O(ports) socket
+walk and assembles the live sample. ⚠️ **Traps (all load-bearing):**
+(1) CPU is `:erlang.statistics(:scheduler_wall_time_all)` DIFFERENCED between
+ticks, so the first tick after start/enable/reset only lays a baseline
+(`scheduler_prev: nil` is set in all three) — hence every `cpu_*` and
+`load_per_core_*` column is NULLABLE, and `gauge_avg_or_nil/gauge_max_or_nil`
+join `gauge_min_or_nil`. A defaulted 0.0 would draw an idle node over exactly
+the window nobody measured. (2) `:cpu_sup.util/0` is FORBIDDEN here — it
+resets the window on read and `HealthCheck` owns that call; only `avg1/0`
+(not reset-on-read) is used. (3) The live tile reads
+`state.last_instance_sample` (raw latest readings), NEVER a gauge — a gauge's
+max is the minute's peak, not the current value; `instance_health/0` and the
+5s payload both return the SAME cached `instance_health_last`, so they cannot
+disagree. (4) `memory_ceiling` is cgroup v2 `memory.max` → v1
+`memory/memory.limit_in_bytes` → host total, with `"max"` and values ≥2^60
+treated as no-limit; it is read FRESH inside `do_flush/1` (the cached copy is
+for the tile), and the root is injectable so tests use a tmp dir. The Memory /
+Window graph still shows HOST RAM — inside a container the two graphs disagree
+and Runtime Memory is the one to trust. (5) The port count is NOT a connection
+count; the tile shows sockets-per-connection with a fixed note, because a TLS
+connection holds more than one port. (6) NO CEILING IS EVER CHARTED — the port limit,
+the process limit and the memory ceiling are stored per minute but never
+plotted (a ~1M process limit against ~900 processes, or a 32 GB ceiling against
+a 344 MB heap, flattens every moving line); all three are rendered against
+their own reading on the card. `ports_processes` splits axes (ports+sockets
+left, processes right); `beam_memory` is four byte series on one axis.
+(7) ⚠️ The CPU timeline plots the `_avg` columns, NOT `_max` — utilisation is
+a rate whose level over a minute is the mean; the peak is whichever 500ms
+sample caught a burst and drew a 35% spike over a minute that ran at 0.3%
+(the queue series plot `_max` on purpose, for the opposite reason).
+(8) ⚠️ An axis SHARED by several series needs `showAlways: true`, or hiding its
+own series in the legend removes the ruler the other series are read against
+(hiding "Normal" left Dirty CPU/IO measured against nothing; same for
+Ports/Sockets).
+(9) ⚠️ ApexCharts maps `yaxis` entries to series BY POSITION — a short array
+leaves later series without an axis and the chart renders BLANK with
+`Cannot read properties of undefined (reading 'push')`. `cpu` therefore ships
+FOUR entries (three percent, two of them `show: false`, plus the opposite
+load axis), and `ports_processes` three. Cross-node folds: CPU/load MAX
+(a percentage does not add up), memory/counts/limits SUM. **Real pre-existing
+defect fixed en route:** `push_provisional_bucket/2` did not check
+`live_excluded`, so the 5s tick appended THIS node's live point to a chart
+narrowed to another node — it now reads the same flag the full-load path does,
+which also fixes the four 035 live-state graphs. Operator doc:
+`docs/METRICS.md` (new "Instance health" section). Spec/plan/contract:
+`specs/036-instance-health/`.
+
 **035-metrics-history-graphs** (COMPLETE — T001–T032 DONE incl. both quickstart
 walks; branch 035-metrics-history-graphs rebased onto main, no PR yet. Test and
 dev DBs both migrated) — history + timeline graphs for the signals the

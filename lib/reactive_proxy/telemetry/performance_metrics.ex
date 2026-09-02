@@ -68,6 +68,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   alias ReactiveProxy.Proxy.Streaming.PoolStats
   alias ReactiveProxy.Settings.Defaults, as: SettingsDefaults
   alias ReactiveProxy.StreamBuffer
+  alias ReactiveProxy.Telemetry.InstanceHealth
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
 
@@ -184,6 +185,23 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # startup so the first flush after a restart reports what happened in that
     # interval, not the whole boot history.
     last_reclaimed: 0,
+    # Previous `:scheduler_wall_time_all` reading. Scheduler utilisation is a
+    # delta between two readings, so the first tick after a start, an enable or
+    # a reset can only lay down a baseline — see `InstanceHealth.sample_cpu/2`.
+    scheduler_prev: nil,
+    # `{bytes, :container | :host}` — the memory limit this runtime is bound
+    # by. Refreshed once per flush rather than per tick: a cgroup limit changes
+    # on the order of deployments, and the read is a sysfs open.
+    memory_ceiling: nil,
+    # The latest raw instance-health readings, kept outside the minute window.
+    # The window holds min/avg/max for history; this holds "right now" for the
+    # live tile, and the two must not be confused — a gauge's max is the
+    # minute's peak, not the current value.
+    last_instance_sample: nil,
+    # The assembled live sample, published by the 5s tick and read back by
+    # `instance_health/0`. Cached rather than recomputed per caller so the
+    # broadcast payload and a direct read can never disagree.
+    instance_health_last: nil,
     # When true, periodic flush skips reset so metrics accumulate (for load testing)
     hold_metrics: false
   ]
@@ -669,6 +687,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
     if enabled, do: attach_handlers()
 
+    # Idempotent, and required before `:scheduler_wall_time_all` returns
+    # anything at all. Done unconditionally: an operator enabling metrics later
+    # should not have to wait for a VM flag to take effect.
+    InstanceHealth.enable_scheduler_wall_time()
+
     # Lower fullsweep_after so this process reclaims binary references more
     # often. Default is 65535 minor GCs before a fullsweep — too high for a
     # process that accumulates binary tenant-id keys between flushes.
@@ -690,7 +713,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       queue_history_size: 0,
       queue_sample_timer: queue_timer,
       active_tenants: MapSet.new(),
-      last_reclaimed: StreamBudget.total_reclaimed()
+      last_reclaimed: StreamBudget.total_reclaimed(),
+      memory_ceiling: InstanceHealth.memory_ceiling()
     }
 
     Logger.info("PerformanceMetrics started - flush every #{div(@flush_interval_ms, 1000)}s")
@@ -706,6 +730,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     detach_handlers()
     attach_handlers()
 
+    InstanceHealth.enable_scheduler_wall_time()
+
     queue_timer = Process.send_after(self(), :sample_queues, @queue_sample_interval_ms)
 
     new_state = %{
@@ -716,6 +742,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         queue_history: :queue.new(),
         queue_history_size: 0,
         queue_sample_timer: queue_timer,
+        # Whatever the counters did while collection was off is not this
+        # window's utilisation. Drop the baseline so the next tick lays down a
+        # fresh one instead of differencing across the gap.
+        scheduler_prev: nil,
         flush_timer: reschedule_flush(state)
     }
 
@@ -751,7 +781,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         periodic_timer: nil,
         queue_sample_timer: nil,
         active_tenants: MapSet.new(),
-        last_reclaimed: reclaimed_now
+        last_reclaimed: reclaimed_now,
+        scheduler_prev: nil
     }
 
     {:reply, :ok, new_state}
@@ -770,6 +801,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         start_time: System.monotonic_time(:millisecond),
         active_tenants: updated_active_tenants,
         last_reclaimed: reclaimed_now,
+        scheduler_prev: nil,
         flush_timer: reschedule_flush(state)
     }
 
@@ -799,7 +831,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
     new_state =
       if state.hold_metrics do
-        %{state | active_tenants: updated_active_tenants, last_reclaimed: reclaimed_now}
+        %{
+          state
+          | active_tenants: updated_active_tenants,
+            last_reclaimed: reclaimed_now,
+            memory_ceiling: InstanceHealth.memory_ceiling()
+        }
       else
         %{
           state
@@ -812,6 +849,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       end
 
     {:reply, {:ok, count}, new_state}
+  end
+
+  def handle_call(:instance_health, _from, state) do
+    {:reply, state.instance_health_last, state}
   end
 
   def handle_call(:get_metrics, _from, state) do
@@ -877,6 +918,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       # to vanish before anyone could look at it after the fact. Fold them
       # into the window that gets persisted.
       state = update_in(state.metrics.system, &fold_system_gauges(&1, snapshot))
+      state = fold_instance_gauges(state)
 
       # Enqueue newest at rear; drop oldest from front once we exceed the
       # window. Using :queue (two-list deque) + explicit size counter avoids
@@ -932,7 +974,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
         # When hold_metrics is true (for load testing), skip reset to accumulate data
         if state.hold_metrics do
-          %{state | active_tenants: updated_active_tenants, last_reclaimed: reclaimed_now}
+          %{
+            state
+            | active_tenants: updated_active_tenants,
+              last_reclaimed: reclaimed_now,
+              memory_ceiling: InstanceHealth.memory_ceiling()
+          }
         else
           %{
             state
@@ -988,8 +1035,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           # tab open. The broadcast stays subscriber-gated.
           samples = sample_pool_gauges()
           new_state = if state.enabled, do: fold_tenant_gauges(state, samples), else: state
+          new_state = fold_instance_5s(new_state, samples)
 
-          broadcast_pool_stats(tenant_ids, new_state.metrics, samples)
+          broadcast_pool_stats(
+            tenant_ids,
+            new_state.metrics,
+            samples,
+            new_state.instance_health_last
+          )
 
           new_state
         else
@@ -1244,6 +1297,23 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       h2_window_bytes: new_gauge(),
       memory_available: new_gauge(),
       memory_total_bytes: 0,
+      # Instance health (036) — the runtime's own load.
+      cpu_normal: new_gauge(),
+      cpu_dirty_cpu: new_gauge(),
+      cpu_dirty_io: new_gauge(),
+      load_per_core: new_gauge(),
+      beam_memory_total: new_gauge(),
+      beam_memory_processes: new_gauge(),
+      beam_memory_binary: new_gauge(),
+      beam_memory_ets: new_gauge(),
+      port_count: new_gauge(),
+      socket_ports: new_gauge(),
+      process_count: new_gauge(),
+      # Last-value readings rather than gauges: a limit and a core count are
+      # configuration, not something that varies within a minute.
+      cpu_count: 0,
+      port_limit: 0,
+      process_limit: 0,
       depth: Map.new(Map.values(@buffer_prefixes), &{&1, new_gauge()}),
       recording_errors: 0
     }
@@ -1277,6 +1347,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp gauge_min_or_nil(%{count: 0}), do: nil
   defp gauge_min_or_nil(gauge), do: gauge.min
 
+  # Twins of the above for series where a 0 would be a claim rather than a
+  # reading. An unsampled percentage is not "idle".
+  defp gauge_avg_or_nil(%{count: 0}), do: nil
+  defp gauge_avg_or_nil(gauge), do: fold_gauge(gauge).avg
+
+  defp gauge_max_or_nil(%{count: 0}), do: nil
+  defp gauge_max_or_nil(gauge), do: gauge.max / 1.0
+
   defp fold_system_gauges(system, snapshot) do
     system
     |> bump(:db_traffic_pool_queue, snapshot.db_traffic)
@@ -1287,6 +1365,62 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     |> bump(:h2_window_bytes, FlowControlConfig.effective_window_bytes())
     |> fold_memory(MemoryPressure.read_system_memory())
   end
+
+  # Reads the runtime's own load and folds it into the same minute window the
+  # queue gauges use. Two things here are deliberate:
+  #
+  #   * The CPU sample is skipped when there is no baseline yet (the first tick
+  #     after a start, enable or reset). Scheduler wall time is cumulative, so
+  #     differencing against nothing would report since-boot utilisation as if
+  #     it belonged to this minute.
+  #   * The raw readings are also kept on the state, outside the window. The
+  #     window answers "what did this minute look like"; the live tile needs
+  #     "what is it right now", and a gauge cannot give that back.
+  defp fold_instance_gauges(state) do
+    {cpu, scheduler_prev} = InstanceHealth.sample_cpu(state.scheduler_prev)
+    load = InstanceHealth.sample_load()
+    memory = InstanceHealth.sample_memory()
+    counts = InstanceHealth.sample_counts()
+
+    system =
+      state.metrics.system
+      |> fold_cpu(cpu)
+      |> fold_load(load)
+      # Set from the BEAM, NOT from the load sample. `sample_load/0` returns nil
+      # whenever os_mon cannot answer, and leaving the count alone then writes
+      # the reset default of 0 — a claim that the machine has zero cores — for
+      # every minute of the outage. The core count is a VM read that cannot
+      # fail, so it is taken separately from the load average that needs os_mon.
+      |> Map.put(:cpu_count, InstanceHealth.cpu_count())
+      |> bump(:beam_memory_total, memory.total)
+      |> bump(:beam_memory_processes, memory.processes)
+      |> bump(:beam_memory_binary, memory.binary)
+      |> bump(:beam_memory_ets, memory.ets)
+      |> bump(:port_count, counts.port_count)
+      |> bump(:process_count, counts.process_count)
+      |> Map.put(:port_limit, counts.port_limit)
+      |> Map.put(:process_limit, counts.process_limit)
+
+    %{
+      state
+      | metrics: %{state.metrics | system: system},
+        scheduler_prev: scheduler_prev,
+        last_instance_sample: %{cpu: cpu, load: load, memory: memory, counts: counts}
+    }
+  end
+
+  defp fold_cpu(system, nil), do: system
+
+  defp fold_cpu(system, cpu) do
+    system
+    |> bump(:cpu_normal, cpu.normal)
+    |> bump(:cpu_dirty_cpu, cpu.dirty_cpu)
+    |> bump(:cpu_dirty_io, cpu.dirty_io)
+  end
+
+  defp fold_load(system, nil), do: system
+
+  defp fold_load(system, load), do: bump(system, :load_per_core, load.load_per_core)
 
   # `{0, 0}` is MemoryPressure's pre-first-poll sentinel, not a reading. Folding
   # it would record "no RAM available" for every minute between boot and that
@@ -1675,11 +1809,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       reclaimed_now = StreamBudget.total_reclaimed()
       reclaimed_delta = max(reclaimed_now - state.last_reclaimed, 0)
 
+      # Read fresh rather than trusting the cached value: the cache exists for
+      # the live tile, and a node that booted before its memory reader had
+      # polled would otherwise write "ceiling unknown" for every minute of its
+      # life.
       write_system_snapshot(
         state.metrics.system,
         snapshot_at,
         interval_seconds,
-        reclaimed_delta
+        reclaimed_delta,
+        InstanceHealth.memory_ceiling()
       )
 
       updated_active_tenants =
@@ -1821,7 +1960,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # ALWAYS written, even on an idle node: the gauges (recording depth) and the
   # front-door counters always have a meaningful value, and a missing row is
   # indistinguishable from a stopped node in the timeline.
-  defp write_system_snapshot(system, snapshot_at, interval_seconds, reclaimed_delta) do
+  defp write_system_snapshot(
+         system,
+         snapshot_at,
+         interval_seconds,
+         reclaimed_delta,
+         memory_ceiling
+       ) do
     secure = calculate_stats(system.secure_handshake)
     db_queue = calculate_stats(system.db_queue)
     db_traffic_queue = calculate_stats(system.db_traffic_queue)
@@ -1880,6 +2025,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         recording_errors: system.recording_errors
       }
       |> Map.merge(depth_attrs(system.depth))
+      |> Map.merge(instance_health_attrs(system, memory_ceiling))
 
     case SystemMetricSnapshot.create(attrs, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, _} ->
@@ -1889,6 +2035,48 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         Logger.error("Failed to create system metric snapshot: #{inspect(error)}")
         :error
     end
+  end
+
+  # Instance health (036). The CPU and load columns go in as nil when the
+  # interval held no sample — a minute with fewer than two ticks has no delta
+  # to report, and a defaulted 0 there would draw an idle node. The counts are
+  # read every tick regardless, so their zeros are real.
+  defp instance_health_attrs(system, memory_ceiling) do
+    beam_total = fold_gauge(system.beam_memory_total)
+    ports = fold_gauge(system.port_count)
+    processes = fold_gauge(system.process_count)
+
+    {ceiling_bytes, ceiling_source} =
+      case memory_ceiling do
+        {bytes, source} -> {bytes, to_string(source)}
+        _ -> {nil, nil}
+      end
+
+    %{
+      cpu_normal_avg: gauge_avg_or_nil(system.cpu_normal),
+      cpu_normal_max: gauge_max_or_nil(system.cpu_normal),
+      cpu_dirty_cpu_avg: gauge_avg_or_nil(system.cpu_dirty_cpu),
+      cpu_dirty_cpu_max: gauge_max_or_nil(system.cpu_dirty_cpu),
+      cpu_dirty_io_avg: gauge_avg_or_nil(system.cpu_dirty_io),
+      cpu_dirty_io_max: gauge_max_or_nil(system.cpu_dirty_io),
+      load_per_core_avg: gauge_avg_or_nil(system.load_per_core),
+      load_per_core_max: gauge_max_or_nil(system.load_per_core),
+      cpu_count: system.cpu_count,
+      beam_memory_total_avg: beam_total.avg,
+      beam_memory_total_max: beam_total.max,
+      beam_memory_processes_max: fold_gauge(system.beam_memory_processes).max,
+      beam_memory_binary_max: fold_gauge(system.beam_memory_binary).max,
+      beam_memory_ets_max: fold_gauge(system.beam_memory_ets).max,
+      memory_ceiling_bytes: ceiling_bytes,
+      memory_ceiling_source: ceiling_source,
+      port_count_avg: ports.avg,
+      port_count_max: ports.max,
+      port_limit: system.port_limit,
+      socket_ports_max: fold_gauge(system.socket_ports).max,
+      process_count_avg: processes.avg,
+      process_count_max: processes.max,
+      process_limit: system.process_limit
+    }
   end
 
   defp depth_attrs(depth) do
@@ -2519,11 +2707,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     |> bump(:stream_budget_budget, budget.budget)
   end
 
-  defp broadcast_pool_stats(tenant_ids, metrics, samples) do
+  defp broadcast_pool_stats(tenant_ids, metrics, samples, instance_health) do
     Enum.each(tenant_ids, fn tenant_id_str ->
       stream_type = ReactiveProxy.StreamTypes.pool_stats(tenant_id_str)
 
-      tenant_pool_stats = build_tenant_pool_stats(tenant_id_str, samples, metrics)
+      tenant_pool_stats =
+        build_tenant_pool_stats(tenant_id_str, samples, metrics, instance_health)
 
       StreamBuffer.add_message(
         stream_type,
@@ -2573,7 +2762,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     |> Enum.sort_by(& &1.total_pools, :desc)
   end
 
-  defp build_tenant_pool_stats(tenant_id, samples, metrics) do
+  defp build_tenant_pool_stats(tenant_id, samples, metrics, instance_health) do
     tenant_pools = Map.get(samples.rows_by_tenant, tenant_id, [])
 
     pool_config =
@@ -2617,8 +2806,132 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       perf_metrics: perf_metrics,
       stream_budget: build_stream_budget_stats(),
       memory_pressure: build_memory_pressure_stats(),
+      instance_health: instance_health,
       system: system_live_view(metrics.system)
     }
+  end
+
+  # The 5s half of instance-health sampling. The socket walk lives here rather
+  # than on the 500ms tick because classifying every port is O(ports), and this
+  # tick is already walking the pool registries.
+  #
+  # It also assembles the live sample. Memory and counts are re-read fresh so
+  # the tile is current even before the first 500ms tick has landed; CPU can
+  # only come from the folded reading, because a utilisation figure needs two
+  # readings and this tick has just one.
+  defp fold_instance_5s(state, samples) do
+    # The ceiling is normally settled once per flush, but at boot the memory
+    # reader has usually not polled yet, so `init/1` gets nothing and the tile
+    # would read "unknown" for up to a whole minute after every restart. Retry
+    # on this tick for as long as it is still unknown, then leave it alone.
+    state =
+      if state.memory_ceiling do
+        state
+      else
+        %{state | memory_ceiling: InstanceHealth.memory_ceiling()}
+      end
+
+    sockets = InstanceHealth.socket_ports()
+    connections = live_connection_count(samples)
+    memory = InstanceHealth.sample_memory()
+    counts = InstanceHealth.sample_counts()
+
+    state =
+      if state.enabled do
+        update_in(state.metrics.system, &bump(&1, :socket_ports, sockets))
+      else
+        state
+      end
+
+    live = %{
+      node: to_string(Node.self()),
+      cpu: cpu_live_view(state.last_instance_sample),
+      memory: memory_live_view(memory, state.memory_ceiling),
+      ports: %{
+        count: counts.port_count,
+        limit: counts.port_limit,
+        sockets: sockets,
+        connections: connections,
+        # Sockets per connection, NOT a connection count: a TLS connection
+        # holds more than one port, so a healthy proxy sits above 1. A ratio
+        # climbing while connections stay flat is the leak.
+        ratio: if(connections > 0, do: Float.round(sockets / connections, 2))
+      },
+      processes: %{count: counts.process_count, limit: counts.process_limit}
+    }
+
+    %{state | instance_health_last: live}
+  end
+
+  defp cpu_live_view(%{cpu: cpu, load: load}) when is_map(cpu) do
+    Map.merge(cpu, %{
+      load_per_core: load && load.load_per_core,
+      cpu_count: (load && load.cpu_count) || InstanceHealth.cpu_count()
+    })
+  end
+
+  # No utilisation to show yet — the counters are off, or only one reading has
+  # been taken. "Unavailable" is the honest tile; 0 % would say idle.
+  defp cpu_live_view(_), do: %{available: false}
+
+  defp memory_live_view(memory, ceiling) do
+    {ceiling_bytes, ceiling_source} =
+      case ceiling do
+        {bytes, source} -> {bytes, source}
+        _ -> {nil, nil}
+      end
+
+    Map.merge(memory, %{ceiling_bytes: ceiling_bytes, ceiling_source: ceiling_source})
+  end
+
+  # Everything currently open on this node, both legs. The inbound side is the
+  # connection tracker; the outbound side is the live pool counts this tick
+  # already sampled.
+  defp live_connection_count(samples) do
+    outbound =
+      samples.rows_by_tenant
+      |> Map.values()
+      |> List.flatten()
+      |> Enum.reduce(0, fn row, acc -> acc + row.http1_count + row.http2_count end)
+
+    ConnectionTracker.count() + outbound
+  rescue
+    e ->
+      # Never silent: without a count there is no sockets-per-connection ratio,
+      # and a shape change here would retire the leak signal with no trace.
+      # Warned once per VM rather than every 5s.
+      warn_connection_count_once(Exception.message(e))
+      0
+  end
+
+  defp warn_connection_count_once(detail) do
+    key = {__MODULE__, :connection_count_warned}
+
+    if :persistent_term.get(key, false) do
+      :ok
+    else
+      :persistent_term.put(key, true)
+
+      Logger.warning(
+        "[InstanceHealth] live connection count unavailable, " <>
+          "socket ratio will read as unknown: #{detail}"
+      )
+    end
+  end
+
+  @doc """
+  The latest instance-health sample for THIS node, or `nil` before the first
+  5s tick.
+
+  The same cached map the 5s broadcast carries, so a tile rendered from the
+  broadcast and one rendered from a direct read can never disagree.
+  """
+  @spec instance_health() :: map() | nil
+  def instance_health do
+    ensure_started()
+    GenServer.call(__MODULE__, :instance_health)
+  catch
+    :exit, _ -> nil
   end
 
   # The installation-global slice of the CURRENT window, so the tab's

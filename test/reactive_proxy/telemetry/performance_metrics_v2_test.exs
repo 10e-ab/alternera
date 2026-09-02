@@ -35,6 +35,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.StreamBuffer
   alias ReactiveProxy.StreamTypes
+  alias ReactiveProxy.Telemetry.InstanceHealth
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
@@ -1054,6 +1055,164 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
 
       assert merged.stream_budget_active.max == 9
       assert merged.stream_budget_active.count >= 2
+    end
+  end
+
+  # ── 036: instance health (CPU, BEAM memory, ports, processes) ─────────
+
+  describe "instance health (036)" do
+    setup [:quiesce_queue_sampler]
+
+    test "the first tick is a CPU baseline, later ticks are samples" do
+      PerformanceMetrics.reset()
+
+      tick_queue_sample()
+      tick_queue_sample()
+
+      system = system_window()
+
+      # Scheduler wall time is a DELTA between two consecutive readings, so
+      # tick one can only store a baseline — folding it would report the
+      # node's since-boot utilisation as if it were this minute's.
+      assert system.cpu_normal.count == 1
+      assert system.cpu_dirty_cpu.count == 1
+      assert system.cpu_dirty_io.count == 1
+
+      # Everything else is a point reading and folds on every tick.
+      assert system.beam_memory_total.count == 2
+      assert system.port_count.count == 2
+      assert system.process_count.count == 2
+
+      # Last-value integers: the ceilings a gauge is read against.
+      assert system.cpu_count > 0
+      assert system.port_limit > 0
+      assert system.process_limit > 0
+    end
+
+    test "the core count survives os_mon being unable to answer" do
+      PerformanceMetrics.reset()
+
+      tick_queue_sample()
+      tick_queue_sample()
+
+      # The core count is a VM read, so it must be recorded even in the window
+      # where the host load average could not be. Persisting the reset default
+      # of 0 would claim the machine has no cores at all.
+      system = system_window()
+      assert system.cpu_count == InstanceHealth.cpu_count()
+      assert system.cpu_count > 0
+
+      flush!()
+
+      assert List.last(system_rows()).cpu_count > 0
+    end
+
+    test "the 5s tick folds the socket count and publishes the live sample" do
+      PerformanceMetrics.reset()
+
+      tick_pool_stats()
+
+      # Walking Port.list/0 to classify sockets is O(ports); it rides the 5s
+      # tick, not the 500ms one.
+      assert system_window().socket_ports.count == 1
+
+      sample = PerformanceMetrics.instance_health()
+
+      assert sample.node == to_string(Node.self())
+      assert is_float(sample.ports.ratio) or is_nil(sample.ports.ratio)
+      assert is_integer(sample.memory.total) and sample.memory.total > 0
+      assert is_integer(sample.ports.count) and sample.ports.count > 0
+    end
+
+    test "a flushed minute carries the instance-health columns" do
+      # The host figure is the ceiling's fallback when no container limit is
+      # set, so prime it — an unpolled reader would leave the ceiling unknown
+      # for reasons that have nothing to do with this feature.
+      put_system_memory({3_000_000, 8_000_000})
+
+      PerformanceMetrics.reset()
+
+      tick_queue_sample()
+      tick_queue_sample()
+      tick_pool_stats()
+
+      flush!()
+
+      row = List.last(system_rows())
+
+      for field <- [:cpu_normal_avg, :cpu_normal_max, :cpu_dirty_cpu_max, :cpu_dirty_io_max] do
+        value = Map.fetch!(row, field)
+        assert is_float(value), "#{field} is not a float: #{inspect(value)}"
+        assert value >= 0.0 and value <= 100.0, "#{field} out of range: #{inspect(value)}"
+      end
+
+      assert row.beam_memory_binary_max > 0
+      assert row.port_count_max > 0
+      assert row.socket_ports_max > 0
+      assert row.process_limit > 0
+
+      assert row.memory_ceiling_bytes > 0
+      assert row.memory_ceiling_source in ["host", "container"]
+    end
+
+    test "an unsampled minute reports nil CPU, not zero" do
+      PerformanceMetrics.reset()
+
+      flush!()
+
+      row = List.last(system_rows())
+
+      # A defaulted 0 % would draw a flat idle line across a minute nobody
+      # measured. A port count of 0 is a real reading and stays a number.
+      for field <- [
+            :cpu_normal_avg,
+            :cpu_normal_max,
+            :cpu_dirty_cpu_avg,
+            :cpu_dirty_cpu_max,
+            :cpu_dirty_io_avg,
+            :cpu_dirty_io_max,
+            :load_per_core_avg,
+            :load_per_core_max
+          ] do
+        assert is_nil(Map.fetch!(row, field)), "#{field} defaulted instead of staying nil"
+      end
+
+      assert row.port_count_max == 0
+    end
+
+    test "the 5s broadcast carries instance_health", %{tenant: tenant} do
+      tenant_id_str = Ecto.UUID.cast!(tenant.id)
+      stream = StreamTypes.pool_stats(tenant_id_str)
+      StreamBuffer.subscribe([stream], self(), active_tab: "metrics")
+      on_exit(fn -> StreamBuffer.unsubscribe(self()) end)
+
+      tick_pool_stats()
+
+      assert_receive {:stream_batch, ^stream, %{messages: messages}}, 3_000
+      assert [{:pool_stats_update, stats} | _] = messages
+
+      live = PerformanceMetrics.instance_health()
+
+      # NOT compared byte for byte. The aggregator's own 5s timer keeps running
+      # during the test, and a tick landing between the broadcast and this read
+      # replaces the cached sample — memory moves by a few kilobytes and the
+      # comparison fails for a reason the test is not about.
+      #
+      # What IS pinned: the payload carries a full sample of the documented
+      # shape, from the same source as the public read. Everything asserted
+      # here is stable across a tick.
+      assert Map.keys(stats.instance_health) |> Enum.sort() ==
+               Map.keys(live) |> Enum.sort()
+
+      assert stats.instance_health.node == live.node
+      assert stats.instance_health.ports.limit == live.ports.limit
+      assert stats.instance_health.processes.limit == live.processes.limit
+      assert stats.instance_health.memory.ceiling_bytes == live.memory.ceiling_bytes
+      assert stats.instance_health.memory.ceiling_source == live.memory.ceiling_source
+
+      # And it is a real reading, not an empty scaffold.
+      assert stats.instance_health.memory.total > 0
+      assert stats.instance_health.ports.count > 0
     end
   end
 

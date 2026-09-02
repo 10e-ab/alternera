@@ -267,6 +267,94 @@ defmodule ReactiveProxy.Telemetry.SystemMetricSnapshotTest do
     end
   end
 
+  # Feature 036 — instance health: CPU, runtime memory, ports and processes.
+  describe "instance health columns (036)" do
+    test "every instance-health column round-trips" do
+      snapshot =
+        create!(%{
+          cpu_normal_avg: 12.5,
+          cpu_normal_max: 48.0,
+          cpu_dirty_cpu_avg: 3.25,
+          cpu_dirty_cpu_max: 19.5,
+          cpu_dirty_io_avg: 0.75,
+          cpu_dirty_io_max: 6.0,
+          load_per_core_avg: 0.85,
+          load_per_core_max: 2.4,
+          cpu_count: 10,
+          beam_memory_total_avg: 402_653_184.0,
+          beam_memory_total_max: 536_870_912,
+          beam_memory_processes_max: 268_435_456,
+          beam_memory_binary_max: 134_217_728,
+          beam_memory_ets_max: 67_108_864,
+          memory_ceiling_bytes: 1_073_741_824,
+          memory_ceiling_source: "container",
+          port_count_avg: 128.5,
+          port_count_max: 256,
+          port_limit: 65_536,
+          socket_ports_max: 200,
+          process_count_avg: 1024.5,
+          process_count_max: 2048,
+          process_limit: 262_144
+        })
+
+      assert snapshot.cpu_normal_avg == 12.5
+      assert snapshot.cpu_normal_max == 48.0
+      assert snapshot.cpu_dirty_cpu_avg == 3.25
+      assert snapshot.cpu_dirty_cpu_max == 19.5
+      assert snapshot.cpu_dirty_io_avg == 0.75
+      assert snapshot.cpu_dirty_io_max == 6.0
+      assert snapshot.load_per_core_avg == 0.85
+      assert snapshot.load_per_core_max == 2.4
+      assert snapshot.cpu_count == 10
+
+      assert snapshot.beam_memory_total_avg == 402_653_184.0
+      assert snapshot.beam_memory_total_max == 536_870_912
+      assert snapshot.beam_memory_processes_max == 268_435_456
+      assert snapshot.beam_memory_binary_max == 134_217_728
+      assert snapshot.beam_memory_ets_max == 67_108_864
+      assert snapshot.memory_ceiling_bytes == 1_073_741_824
+      assert snapshot.memory_ceiling_source == "container"
+
+      assert snapshot.port_count_avg == 128.5
+      assert snapshot.port_count_max == 256
+      assert snapshot.port_limit == 65_536
+      assert snapshot.socket_ports_max == 200
+      assert snapshot.process_count_avg == 1024.5
+      assert snapshot.process_count_max == 2048
+      assert snapshot.process_limit == 262_144
+    end
+
+    # These columns are nullable on purpose. A defaulted 0 here would read as
+    # "the node was idle" / "there is no memory limit" — a positive claim about
+    # the machine, and a different one from "nobody measured this interval".
+    test "unmeasured CPU and ceiling columns read back as nil, not zero" do
+      snapshot = create!()
+
+      assert is_nil(snapshot.cpu_normal_avg)
+      assert is_nil(snapshot.cpu_normal_max)
+      assert is_nil(snapshot.cpu_dirty_cpu_avg)
+      assert is_nil(snapshot.cpu_dirty_cpu_max)
+      assert is_nil(snapshot.cpu_dirty_io_avg)
+      assert is_nil(snapshot.cpu_dirty_io_max)
+      assert is_nil(snapshot.load_per_core_avg)
+      assert is_nil(snapshot.load_per_core_max)
+      assert is_nil(snapshot.memory_ceiling_bytes)
+      assert is_nil(snapshot.memory_ceiling_source)
+    end
+
+    test "a CPU percentage above 100 is refused" do
+      # 100.0 is a real reading (one scheduler pegged), so the boundary is
+      # asserted too — otherwise "refused" would also be satisfied by the
+      # column simply not existing.
+      assert create!(%{cpu_normal_avg: 100.0}).cpu_normal_avg == 100.0
+
+      assert {:error, _} =
+               SystemMetricSnapshot
+               |> Ash.Changeset.for_create(:create, attrs(%{cpu_normal_avg: 101.0}))
+               |> Ash.create(authorize?: false)
+    end
+  end
+
   test "is registered in the Telemetry domain" do
     assert SystemMetricSnapshot in DomainInfo.resources(ReactiveProxy.Telemetry)
   end

@@ -495,6 +495,88 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
                 label="H2 window"
                 chart_id={@id}
               />
+            <% "cpu" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Normal"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#D55E00]"
+                dash="border-solid"
+                label="Dirty CPU"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="2"
+                color="border-[#E69F00]"
+                dash="border-solid"
+                label="Dirty IO"
+                chart_id={@id}
+              />
+              <%!-- A ratio, not a percentage: it reads against the right axis. --%>
+              <.legend_button
+                series="3"
+                color="border-[#9CA3AF]"
+                dash="border-solid"
+                label="Load / core"
+                chart_id={@id}
+              />
+            <% "beam_memory" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Total"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#56B4E9]"
+                dash="border-solid"
+                label="Processes"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="2"
+                color="border-[#D55E00]"
+                dash="border-solid"
+                label="Binary"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="3"
+                color="border-[#009E73]"
+                dash="border-solid"
+                label="ETS"
+                chart_id={@id}
+              />
+            <% "ports_processes" -> %>
+              <.legend_button
+                series="0"
+                color="border-[#0072B2]"
+                dash="border-solid"
+                label="Ports"
+                chart_id={@id}
+              />
+              <.legend_button
+                series="1"
+                color="border-[#56B4E9]"
+                dash="border-solid"
+                label="Sockets"
+                chart_id={@id}
+              />
+              <%!-- Right-hand axis: a different population from the ports. --%>
+              <.legend_button
+                series="2"
+                color="border-[#D55E00]"
+                dash="border-solid"
+                label="Processes"
+                chart_id={@id}
+              />
             <% _ -> %>
           <% end %>
         </div>

@@ -520,6 +520,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
           available_bytes: 1_048_576,
           total_bytes: 2_097_152
         },
+        instance_health: instance_health_payload(),
         system: %{
           node: "live-node@127.0.0.1",
           secure_handshakes: 4,
@@ -548,6 +549,34 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
           }
         }
       }
+    end
+
+    # The 5s live slice for the instance-health card (036). Values are chosen to
+    # be recognisable in rendered HTML rather than realistic.
+    defp instance_health_payload(overrides \\ %{}) do
+      Map.merge(
+        %{
+          node: to_string(Node.self()),
+          cpu: %{
+            normal: 12.4,
+            dirty_cpu: 3.1,
+            dirty_io: 0.2,
+            load_per_core: 0.41,
+            cpu_count: 10
+          },
+          memory: %{
+            total: 354_644_949,
+            processes: 36_041_840,
+            binary: 19_255_824,
+            ets: 15_008_592,
+            ceiling_bytes: 1_000_000_000,
+            ceiling_source: :container
+          },
+          ports: %{count: 40, limit: 1_048_576, sockets: 24, connections: 15, ratio: 1.6},
+          processes: %{count: 597, limit: 1_048_576}
+        },
+        overrides
+      )
     end
 
     defp send_pool_stats_update(view, payload) do
@@ -1326,6 +1355,131 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert bucket.budget == 7_500
     end
 
+    # ── Feature 036: instance health ────────────────────────────────────
+    #
+    # These use plain maps rather than `seed_system_snapshot/1` for the same
+    # reason the 035 multi-node tests do: the seed helper derives the row's
+    # primary key from `snapshot_at`, so two nodes' rows for the SAME minute
+    # collide on the PK and the second insert never lands. Real nodes each mint
+    # their own UUIDv7 and never collide. The column names are pinned by the
+    # single-row seeded tests elsewhere in this block.
+
+    test "cpu buckets take the busiest node, and stay nil when nobody measured" do
+      busy =
+        system_node_row("node-a@127.0.0.1", %{
+          cpu_normal_avg: 30.0,
+          cpu_dirty_cpu_avg: 12.0,
+          cpu_dirty_io_avg: 3.0,
+          load_per_core_avg: 0.4
+        })
+
+      busier =
+        system_node_row("node-b@127.0.0.1", %{
+          cpu_normal_avg: 55.0,
+          cpu_dirty_cpu_avg: 4.0,
+          cpu_dirty_io_avg: 1.0,
+          load_per_core_avg: 1.7
+        })
+
+      # A percentage does not add up across machines — 85% busy is true of no
+      # node — and the node that is pegged is the one worth seeing.
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("cpu", [busy, busier])
+      assert bucket.normal == 55.0
+      assert bucket.dirty_cpu == 12.0
+      assert bucket.dirty_io == 3.0
+      assert bucket.load_per_core == 1.7
+      assert bucket.t == DateTime.to_iso8601(~U[2026-08-30 12:34:00.000000Z])
+
+      assert Enum.sort(Map.keys(bucket)) ==
+               Enum.sort([:t, :normal, :dirty_cpu, :dirty_io, :load_per_core])
+
+      # A node that reported nothing must not erase the node that did.
+      silent = system_node_row("node-a@127.0.0.1", %{cpu_normal_avg: nil, load_per_core_avg: nil})
+
+      measured =
+        system_node_row("node-b@127.0.0.1", %{cpu_normal_avg: 42.0, load_per_core_avg: 2.5})
+
+      assert [partial] = MetricsTab.format_snapshots_as_buckets("cpu", [silent, measured])
+      assert partial.normal == 42.0
+      assert partial.load_per_core == 2.5
+
+      # Nobody measured: a gap, not a 0% floor the machine never sat at.
+      other_silent =
+        system_node_row("node-b@127.0.0.1", %{cpu_normal_avg: nil, load_per_core_avg: nil})
+
+      assert [none] = MetricsTab.format_snapshots_as_buckets("cpu", [silent, other_silent])
+      assert is_nil(none.normal)
+      assert is_nil(none.dirty_cpu)
+      assert is_nil(none.dirty_io)
+      assert is_nil(none.load_per_core)
+    end
+
+    test "beam_memory buckets sum across nodes and omit the ceiling" do
+      a =
+        system_node_row("node-a@127.0.0.1", %{
+          beam_memory_total_max: 500_000_000,
+          beam_memory_processes_max: 200_000_000,
+          beam_memory_binary_max: 60_000_000,
+          beam_memory_ets_max: 30_000_000,
+          memory_ceiling_bytes: 4_000_000_000
+        })
+
+      b =
+        system_node_row("node-b@127.0.0.1", %{
+          beam_memory_total_max: 300_000_000,
+          beam_memory_processes_max: 100_000_000,
+          beam_memory_binary_max: 20_000_000,
+          beam_memory_ets_max: 5_000_000,
+          memory_ceiling_bytes: 8_000_000_000
+        })
+
+      # Runtime memory IS additive across nodes: every byte is really held.
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("beam_memory", [a, b])
+      assert bucket.total == 800_000_000
+      assert bucket.processes == 300_000_000
+      assert bucket.binary == 80_000_000
+      assert bucket.ets == 35_000_000
+      assert bucket.t == DateTime.to_iso8601(~U[2026-08-30 12:34:00.000000Z])
+
+      # The ceiling is recorded per minute but NOT plotted: a multi-gigabyte
+      # limit beside a few hundred megabytes of heap owns the axis and flattens
+      # every line that moves. It is read off the Instance Health card, where a
+      # single reading sits against a single limit.
+      assert Map.keys(bucket) |> Enum.sort() == [:binary, :ets, :processes, :t, :total]
+    end
+
+    test "ports_processes buckets sum counts across nodes and omit the limits" do
+      a =
+        system_node_row("node-a@127.0.0.1", %{
+          port_count_max: 400,
+          port_limit: 65_536,
+          socket_ports_max: 310,
+          process_count_max: 12_000,
+          process_limit: 262_144
+        })
+
+      b =
+        system_node_row("node-b@127.0.0.1", %{
+          port_count_max: 150,
+          port_limit: 32_768,
+          socket_ports_max: 90,
+          process_count_max: 8_000,
+          process_limit: 131_072
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("ports_processes", [a, b])
+      assert bucket.ports == 550
+      assert bucket.sockets == 400
+      assert bucket.processes == 20_000
+      assert bucket.t == DateTime.to_iso8601(~U[2026-08-30 12:34:00.000000Z])
+
+      # The limits are stored per minute but deliberately NOT plotted: they sit
+      # orders of magnitude above the counts (a ~1M process limit against ~900
+      # live processes), so sharing an axis with them flattens every line that
+      # moves. Headroom is read off the Instance Health card instead.
+      assert Map.keys(bucket) |> Enum.sort() == [:ports, :processes, :sockets, :t]
+    end
+
     test "an unknown graph key raises instead of silently reshaping as req/sec" do
       # The old default clause returned requests/sec buckets for ANY key, so a
       # typo produced a plausible-looking wrong chart.
@@ -1588,7 +1742,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
                "expected the timeline selector to offer #{key}"
       end
 
-      assert length(MetricsTab.timeline_graphs()) == 10
+      assert length(MetricsTab.timeline_graphs()) == 13
     end
 
     test "every series names its lines in the legend", %{conn: conn} do
@@ -1633,6 +1787,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert MetricsTab.timeline_scope("stream_budget") == :tenant
     end
 
+    test "the picker offers the three instance-health graphs" do
+      graphs = MetricsTab.timeline_graphs()
+
+      # Appended after the 035 series, in this order — the picker reads as a
+      # progression from traffic to the machine underneath it.
+      assert [
+               {"cpu", "CPU", _},
+               {"beam_memory", "Runtime Memory", _},
+               {"ports_processes", "Ports / Processes", _}
+             ] = Enum.take(graphs, -3)
+
+      # All three read per-node columns from the system table: they describe
+      # the installation, never the selected tenant.
+      for key <- ~w(cpu beam_memory ports_processes) do
+        assert MetricsTab.timeline_scope(key) == :installation,
+               "#{key} must be installation-scoped"
+
+        caption = MetricsTab.timeline_caption(key)
+        assert is_binary(caption) and caption != "", "#{key} has no caption"
+      end
+    end
+
     test "the timeline chip says which population the selected graph describes", %{conn: conn} do
       view = mount_metrics_tab(conn)
       render_async(view)
@@ -1660,6 +1836,139 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       |> render_click()
 
       assert has_element?(view, "#metrics-tab")
+    end
+  end
+
+  describe "instance health live section (036)" do
+    defp push_health(view, tenant, overrides) do
+      payload =
+        Map.put(
+          broadcast_payload(tenant.id, :no_update),
+          :instance_health,
+          instance_health_payload(overrides)
+        )
+
+      send_pool_stats_update(view, payload)
+    end
+
+    defp pick_graph(view, graph) do
+      view
+      |> element(~s{button[phx-value-graph="#{graph}"]})
+      |> render_click()
+    end
+
+    test "the card reports CPU, memory and ports for this node", %{conn: conn, tenant: tenant} do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      push_health(view, tenant, %{})
+      html = render(view)
+
+      assert html =~ "Instance Health"
+      # Named, because behind a load balancer "this instance" is not something
+      # an operator can act on.
+      assert html =~ to_string(Node.self())
+
+      assert html =~ "12.4"
+      assert html =~ "3.1"
+      assert html =~ "0.41"
+      assert html =~ "container limit"
+      assert html =~ "1.6"
+
+      # The port count is not a connection count, and the card has to say so —
+      # a TLS connection holds more than one port, so a healthy proxy sits
+      # above a 1:1 ratio and would otherwise read as leaking. Matched against
+      # whitespace-collapsed HTML: the template formatter is free to wrap the
+      # sentence, and a line break mid-phrase is not a missing sentence.
+      assert String.replace(html, ~r/\s+/, " ") =~ "more than one port"
+    end
+
+    test "a host ceiling is labelled as the host's, not a container's", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      push_health(view, tenant, %{
+        memory: %{
+          total: 1_000,
+          processes: 100,
+          binary: 100,
+          ets: 100,
+          ceiling_bytes: 8_000_000_000,
+          ceiling_source: :host
+        }
+      })
+
+      assert render(view) =~ "host total"
+    end
+
+    test "CPU with no reading yet says so instead of drawing 0 %", %{conn: conn, tenant: tenant} do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      pick_graph(view, "cpu")
+      render_async(view)
+
+      push_health(view, tenant, %{cpu: %{available: false}})
+
+      assert render(view) =~ "unavailable"
+
+      # And no provisional point: 0 % would claim an idle node for a minute
+      # that was never measured.
+      refute_push_event(view, "timeline:append", %{graph_type: "cpu"})
+    end
+
+    test "each instance-health graph appends a provisional current-minute point", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      for {graph, key, expected} <- [
+            {"cpu", :normal, 12.4},
+            {"beam_memory", :binary, 19_255_824},
+            {"ports_processes", :sockets, 24}
+          ] do
+        pick_graph(view, graph)
+        render_async(view)
+
+        push_health(view, tenant, %{})
+
+        assert_push_event(view, "timeline:append", %{graph_type: ^graph, bucket: bucket})
+        assert bucket.provisional == true
+        assert Map.fetch!(bucket, key) == expected
+      end
+    end
+
+    test "under a foreign node the card stays but its provisional point does not", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      seed_history_including_this_node()
+
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      pick_node(view, "node-far@127.0.0.1")
+      render_async(view)
+
+      pick_graph(view, "beam_memory")
+      render_async(view)
+
+      push_health(view, tenant, %{})
+
+      # The card describes THIS node's runtime and cannot be filtered to
+      # another one, so it keeps rendering — relabelled, not hidden.
+      html = render(view)
+      assert html =~ "Instance Health"
+      assert html =~ "not filtered"
+
+      # But its numbers must not be appended to a chart that is showing a
+      # different machine.
+      refute_push_event(view, "timeline:append", %{graph_type: "beam_memory"})
     end
   end
 end

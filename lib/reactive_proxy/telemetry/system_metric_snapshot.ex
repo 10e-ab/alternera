@@ -111,7 +111,31 @@ defmodule ReactiveProxy.Telemetry.SystemMetricSnapshot do
         :memory_available_min,
         :memory_available_avg,
         :memory_total_bytes,
-        :stream_budget_reclaimed
+        :stream_budget_reclaimed,
+        # Instance health (036)
+        :cpu_normal_avg,
+        :cpu_normal_max,
+        :cpu_dirty_cpu_avg,
+        :cpu_dirty_cpu_max,
+        :cpu_dirty_io_avg,
+        :cpu_dirty_io_max,
+        :load_per_core_avg,
+        :load_per_core_max,
+        :cpu_count,
+        :beam_memory_total_avg,
+        :beam_memory_total_max,
+        :beam_memory_processes_max,
+        :beam_memory_binary_max,
+        :beam_memory_ets_max,
+        :memory_ceiling_bytes,
+        :memory_ceiling_source,
+        :port_count_avg,
+        :port_count_max,
+        :port_limit,
+        :socket_ports_max,
+        :process_count_avg,
+        :process_count_max,
+        :process_limit
       ]
     end
 
@@ -415,6 +439,135 @@ defmodule ReactiveProxy.Telemetry.SystemMetricSnapshot do
       default: 0,
       public?: true,
       constraints: [min: 0]
+
+    # Instance health (036) — the runtime's own load, sampled on the same
+    # 500ms tick as the queue gauges above.
+
+    # Scheduler utilisation per class, as a percentage of the wall time each
+    # class was available. Split three ways because they saturate
+    # independently: TLS and crypto NIFs run on the dirty CPU schedulers, so a
+    # node can be pinned there while the normal schedulers look idle.
+    #
+    # ALL NULLABLE. Scheduler utilisation is a delta between two readings, so
+    # a minute with fewer than two samples — a boot minute, a minute with
+    # metrics disabled, a node whose wall-time counters never came on — has no
+    # value at all. A defaulted 0.0 would draw a flat idle line across exactly
+    # the window nobody measured, which is the opposite of the truth.
+    attribute :cpu_normal_avg, :float do
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 100
+    end
+
+    attribute :cpu_normal_max, :float do
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 100
+    end
+
+    attribute :cpu_dirty_cpu_avg, :float do
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 100
+    end
+
+    attribute :cpu_dirty_cpu_max, :float do
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 100
+    end
+
+    attribute :cpu_dirty_io_avg, :float do
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 100
+    end
+
+    attribute :cpu_dirty_io_max, :float do
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 100
+    end
+
+    # Host one-minute load average divided by core count. Nullable for the
+    # same reason: `:os_mon` may not be answering, and 0.0 would claim an idle
+    # machine.
+    attribute :load_per_core_avg, :float do
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :load_per_core_max, :float do
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :cpu_count, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    # Runtime memory by class. `binary` is the leak signal on a proxy: bodies
+    # and TLS buffers are refc binaries, so growth shows there before it shows
+    # in the total.
+    attribute :beam_memory_total_avg, :float,
+      default: 0.0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :beam_memory_total_max, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :beam_memory_processes_max, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :beam_memory_binary_max, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :beam_memory_ets_max, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    # The ceiling the runtime is actually bound by: a container memory limit
+    # when one is set, the host's total RAM otherwise. Nullable — neither may
+    # be readable yet — and paired with its source, because "4 GB" means a
+    # different thing depending on which one it is. Note that
+    # `memory_total_bytes` above is always the HOST figure, which inside a
+    # container overstates the headroom this process has.
+    attribute :memory_ceiling_bytes, :integer do
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :memory_ceiling_source, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 16
+      description ~s(either "container" or "host" — which limit `memory_ceiling_bytes` came from)
+    end
+
+    # Open ports and live processes against the limits they are approaching.
+    # These are read every tick whatever else is happening, so a 0 here is a
+    # real measurement and the columns keep the defaulted-zero convention.
+    #
+    # `socket_ports_max` is the subset that are TCP/UDP/SCTP sockets, sampled
+    # on the 5s tick because the walk is O(ports). It is NOT a connection
+    # count — a TLS connection holds more than one port.
+    attribute :port_count_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :port_count_max, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :port_limit, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :socket_ports_max, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    attribute :process_count_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :process_count_max, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :process_limit, :integer, default: 0, public?: true, constraints: [min: 0]
 
     timestamps()
   end
