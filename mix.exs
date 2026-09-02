@@ -57,7 +57,6 @@ defmodule ReactiveProxy.MixProject do
       {:bcrypt_elixir, "~> 3.0"},
       {:picosat_elixir, "~> 0.2"},
       {:absinthe_phoenix, "~> 2.0"},
-      {:sourceror, "~> 1.8"},
       {:open_api_spex, "~> 3.0"},
       {:ash_cloak, "~> 0.1"},
       {:cloak, "~> 1.0"},
@@ -75,7 +74,7 @@ defmodule ReactiveProxy.MixProject do
       {:ash_phoenix, "~> 2.0"},
       {:ash_paper_trail, "~> 0.5"},
       {:ash, "~> 3.7"},
-      {:igniter, "~> 0.8"},
+      {:igniter, "~> 0.8", only: [:dev]},
       {:phoenix, "~> 1.8.0"},
       {:phoenix_ecto, "~> 4.5"},
       {:ecto, "~> 3.14", override: true},
@@ -100,14 +99,12 @@ defmodule ReactiveProxy.MixProject do
       {:gen_smtp, "~> 1.2"},
       {:req, "~> 0.6"},
 
-      # Mint is used by the legacy WebSocket bridging path (via
-      # mint_web_socket) and directly by ReplayExecutor, which needs
+      # Mint is used directly by ReplayExecutor, which needs
       # `case_sensitive_headers: true` for casing-faithful replays (Req
-      # force-lowercases header names). Declared explicitly so deleting
-      # mint_web_socket with the legacy WS path doesn't silently drop
-      # ReplayExecutor's dependency.
+      # force-lowercases header names). The legacy WebSocket bridging path
+      # that also pulled in mint_web_socket is gone -- the streaming WS path
+      # (WebSocketRelay) is Mint.WebSocket-free -- so that dep was dropped.
       {:mint, "~> 1.4"},
-      {:mint_web_socket, "~> 1.0"},
       {:nimble_pool, "~> 1.0"},
       {:castore, "~> 1.0"},
       {:telemetry_metrics, "~> 1.0"},
@@ -143,7 +140,6 @@ defmodule ReactiveProxy.MixProject do
       {:excoveralls, "~> 0.17", only: :test},
       {:uniq, "~> 0.6"},
       {:stream_data, "~> 1.0"},
-      {:benchee, "~> 1.2", only: [:dev, :test]},
       {:sobelow, "~> 0.13", only: [:dev, :test]},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:recon, "~> 2.5", only: [:dev, :test]}
