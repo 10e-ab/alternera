@@ -73,6 +73,14 @@ const TimelineChart = {
     stream_budget: ["#0072B2", "#E69F00", "#9CA3AF"],
     // RAM and the window it sets, on their own axes.
     memory_window: ["#009E73", "#CC79A7"],
+    // Scheduler classes, then host load on its own axis. Dirty CPU is warm
+    // because it is the class that saturates first under TLS and crypto.
+    cpu: ["#0072B2", "#D55E00", "#E69F00", "#9CA3AF"],
+    // Total, then the three classes that make it up.
+    beam_memory: ["#0072B2", "#56B4E9", "#D55E00", "#009E73"],
+    // Cool = the port family (sockets are a subset of ports), warm = processes
+    // on the opposite axis.
+    ports_processes: ["#0072B2", "#56B4E9", "#D55E00"],
     // Cool = request, warm = response; the second shade of each pair is its max.
     body_size: ["#0072B2", "#E69F00", "#56B4E9", "#D55E00"]
   },
@@ -211,6 +219,9 @@ const TimelineChart = {
       case "pools":
       case "stream_budget":
       case "memory_window":
+      case "cpu":
+      case "beam_memory":
+      case "ports_processes":
         return "line";
       case "body_size":
         return "line";
@@ -236,6 +247,13 @@ const TimelineChart = {
       case "pools":
       case "stream_budget":
       case "memory_window":
+      // Same rule for the instance-health series. 0 % utilisation says the
+      // node was idle, 0 bytes says the runtime holds nothing, and a limit of
+      // 0 says nothing may be opened at all — none of which may be invented
+      // for a minute that was never sampled.
+      case "cpu":
+      case "beam_memory":
+      case "ports_processes":
         return null;
       default:
         return 0;
@@ -314,6 +332,26 @@ const TimelineChart = {
           { name: "RAM available", data: [] },
           { name: "H2 window", data: [] }
         ];
+      case "cpu":
+        return [
+          { name: "Normal", data: [] },
+          { name: "Dirty CPU", data: [] },
+          { name: "Dirty IO", data: [] },
+          { name: "Load / core", data: [] }
+        ];
+      case "beam_memory":
+        return [
+          { name: "Total", data: [] },
+          { name: "Processes", data: [] },
+          { name: "Binary", data: [] },
+          { name: "ETS", data: [] }
+        ];
+      case "ports_processes":
+        return [
+          { name: "Ports", data: [] },
+          { name: "Sockets", data: [] },
+          { name: "Processes", data: [] }
+        ];
       case "body_size":
         return [
           { name: "Avg Request", data: [] },
@@ -373,6 +411,28 @@ const TimelineChart = {
           seriesIndex === 0
             ? `${this.formatBytes(val)} available`
             : `${this.formatBytes(val)} window`;
+      case "cpu":
+        return (val, { seriesIndex }) => {
+          if (val == null) return "not sampled";
+          // The fourth series is a ratio, not a percentage — labelling it
+          // "%" would invite reading 1.2 as near-idle when it means the box
+          // is oversubscribed.
+          if (seriesIndex === 3) return `${val} per core`;
+          const labels = ["normal", "dirty CPU", "dirty IO"];
+          return `${val} % ${labels[seriesIndex]} schedulers`;
+        };
+      case "beam_memory":
+        return (val, { seriesIndex }) => {
+          if (val == null) return "not sampled";
+          const labels = ["total", "processes", "binary", "ETS"];
+          return `${this.formatBytes(val)} ${labels[seriesIndex]}`;
+        };
+      case "ports_processes":
+        return (val, { seriesIndex }) => {
+          if (val == null) return "not sampled";
+          const labels = ["ports", "sockets", "processes"];
+          return `${val} ${labels[seriesIndex]}`;
+        };
       case "body_size":
         return (val) => this.formatBytes(val);
       default:
@@ -442,6 +502,7 @@ const TimelineChart = {
     switch (graphType) {
       case "body_size":
       case "memory_window":
+      case "beam_memory":
         return (val) => this.formatBytes(val);
       case "pools":
         // A pool count averaged over the minute is genuinely fractional.
@@ -462,8 +523,18 @@ const TimelineChart = {
   // is visible without consulting the legend.
   dualAxis(name, color, formatter, opts = {}) {
     return {
-      seriesName: name,
+      seriesName: opts.seriesName || name,
       min: 0,
+      ...(opts.max == null ? {} : { max: opts.max }),
+      // A series that shares another's scale still needs an entry here (Apex
+      // maps entries to series by position), but drawing its axis would stack a
+      // second identical ruler beside the first.
+      ...(opts.show === false ? { show: false } : {}),
+      // An axis several series read against must outlive its own series being
+      // toggled off in the legend. Without this, hiding "Normal" takes the
+      // whole utilisation ruler with it and leaves the two dirty-scheduler
+      // lines measured against nothing.
+      ...(opts.showAlways ? { showAlways: true } : {}),
       opposite: !!opts.opposite,
       title: { text: name, style: { color: color, fontSize: "10px", fontWeight: 500 } },
       labels: { show: true, style: { colors: color, fontSize: "10px" }, formatter: formatter }
@@ -483,6 +554,66 @@ const TimelineChart = {
       return [
         this.dualAxis("RAM available", "#009E73", bytes),
         this.dualAxis("H2 window", "#CC79A7", bytes, { opposite: true })
+      ];
+    }
+
+    // Utilisation is a percentage and load per core is a ratio around 1. On
+    // one axis the load line is pinned flat against a 0-100 scale, so it gets
+    // its own.
+    if (graphType === "cpu") {
+      // No forced 0-100 ceiling. A proxy idles in the low single digits, and
+      // pinning the axis at 100 collapses every tick label to "0 %" — the
+      // reader loses the shape of the line and gains nothing, since the unit is
+      // already in the axis title.
+      const percent = (val) => `${this.rateAxisLabel(val)} %`;
+
+      // ONE ENTRY PER SERIES. Apex maps yaxis entries to series by position,
+      // so a short array leaves the later series without an axis and the whole
+      // chart fails to render — the CPU graph came up blank on exactly this.
+      // The three scheduler classes share the percent ruler; only the first
+      // draws it.
+      return [
+        this.dualAxis("Utilisation %", "#0072B2", percent, { showAlways: true }),
+        this.dualAxis("Utilisation %", "#D55E00", percent, {
+          seriesName: "Dirty CPU",
+          show: false
+        }),
+        this.dualAxis("Utilisation %", "#E69F00", percent, {
+          seriesName: "Dirty IO",
+          show: false
+        }),
+        this.dualAxis("Load / core", "#9CA3AF", (val) => this.rateAxisLabel(val), {
+          opposite: true,
+          seriesName: "Load / core"
+        })
+      ];
+    }
+
+    // Ports and processes are different populations an order of magnitude
+    // apart — tens of ports against hundreds of processes — so one axis buries
+    // the port lines. The runtime limits are not plotted at all: constants six
+    // orders of magnitude above the counts flatten everything that moves.
+    if (graphType === "ports_processes") {
+      const counts = (val) => this.integerAxisLabel(val);
+
+      // The left ruler carries BOTH port series, so it is titled for both —
+      // labelling it "Ports" would say the socket line is measured against
+      // something else.
+      return [
+        this.dualAxis("Ports / Sockets", "#0072B2", counts, {
+          seriesName: "Ports",
+          showAlways: true
+        }),
+        // Sockets are a subset of ports and belong on the ports ruler, so this
+        // entry exists only to bind the series to that scale.
+        this.dualAxis("Ports / Sockets", "#56B4E9", counts, {
+          seriesName: "Sockets",
+          show: false
+        }),
+        this.dualAxis("Processes", "#D55E00", counts, {
+          opposite: true,
+          seriesName: "Processes"
+        })
       ];
     }
 
@@ -1033,6 +1164,30 @@ const TimelineChart = {
           mode,
           ["memory_available", "h2_window"],
           ["RAM available", "H2 window"],
+          graphType
+        );
+      case "cpu":
+        return this.transformSeriesData(
+          buckets,
+          mode,
+          ["normal", "dirty_cpu", "dirty_io", "load_per_core"],
+          ["Normal", "Dirty CPU", "Dirty IO", "Load / core"],
+          graphType
+        );
+      case "beam_memory":
+        return this.transformSeriesData(
+          buckets,
+          mode,
+          ["total", "processes", "binary", "ets"],
+          ["Total", "Processes", "Binary", "ETS"],
+          graphType
+        );
+      case "ports_processes":
+        return this.transformSeriesData(
+          buckets,
+          mode,
+          ["ports", "sockets", "processes"],
+          ["Ports", "Sockets", "Processes"],
           graphType
         );
       case "body_size":
