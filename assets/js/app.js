@@ -34,6 +34,26 @@ import CollapseLabel from "./hooks/collapse_label";
 import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
 import { initLiveLinkUrls } from "./hooks/live_link_urls";
 
+// A ResizeObserver whose callback changes layout makes the browser skip the rest
+// of that frame's notifications and report them as an uncaught "ResizeObserver
+// loop completed with undelivered notifications" error. The skipped
+// notifications are re-delivered on the next frame, so nothing is lost and the
+// message carries no stack to act on. Our own observers defer their layout work
+// by a frame so they cannot raise it (see OverflowTabs), but observers we do not
+// own — charting libraries, dev tooling, browser extensions — still can, and
+// left alone the notice shows up as a page error next to real ones.
+window.addEventListener("error", (event) => {
+  const benign =
+    event.message === "ResizeObserver loop completed with undelivered notifications." ||
+    event.message === "ResizeObserver loop limit exceeded";
+
+  if (benign) {
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    console.debug("Ignored benign ResizeObserver notice:", event.message);
+  }
+});
+
 // Platform detection — used by command palette shortcut hints.
 // userAgentData is the modern API (Chromium 90+); navigator.platform is the deprecated
 // fallback for Firefox/Safari. Both return "MacIntel" on Apple Silicon, so the broad
@@ -1396,11 +1416,18 @@ const SortableConditions = {
 const OverflowTabs = {
   mounted() {
     this.resizeObserver = null;
+    this.pendingFrame = null;
+    this.lastMeasuredWidth = null;
     this.setupTabs();
 
-    // Re-calculate on resize
+    // Re-calculate on resize. The calculation measures the tabs by unhiding
+    // them all and then hides the ones that do not fit, so it resizes the very
+    // element being observed. Doing that synchronously inside the callback is
+    // what makes a browser report "ResizeObserver loop completed with
+    // undelivered notifications", so the work is deferred to the next frame
+    // and skipped when the width the layout depends on has not moved.
     this.resizeObserver = new ResizeObserver(() => {
-      this.calculateOverflow();
+      this.scheduleOverflow();
     });
     this.resizeObserver.observe(this.el);
 
@@ -1411,14 +1438,34 @@ const OverflowTabs = {
   updated() {
     // Re-setup tabs since DOM changed
     this.setupTabs();
-    // Recalculate when DOM updates
+    // The tab set itself may have changed, so this recalculates unconditionally
+    // rather than going through the width guard in scheduleOverflow.
     setTimeout(() => this.calculateOverflow(), 50);
   },
 
   destroyed() {
+    if (this.pendingFrame) {
+      cancelAnimationFrame(this.pendingFrame);
+      this.pendingFrame = null;
+    }
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
     }
+  },
+
+  scheduleOverflow() {
+    if (this.pendingFrame) return;
+
+    this.pendingFrame = requestAnimationFrame(() => {
+      this.pendingFrame = null;
+
+      const width = this.nav ? this.nav.offsetWidth : this.el.offsetWidth;
+      // A notification raised by our own show/hide pass carries no new
+      // information: only the available width changes what fits.
+      if (width === this.lastMeasuredWidth) return;
+
+      this.calculateOverflow();
+    });
   },
 
   setupTabs() {
@@ -1441,6 +1488,7 @@ const OverflowTabs = {
     this.menuTabs.forEach(tab => tab.classList.add('hidden'));
 
     const navWidth = this.nav.offsetWidth;
+    this.lastMeasuredWidth = navWidth;
     const moreButtonWidth = 40; // Reserve space for dropdown button
     let totalTabsWidth = 0;
 
