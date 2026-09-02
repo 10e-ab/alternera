@@ -1386,6 +1386,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       state.metrics.system
       |> fold_cpu(cpu)
       |> fold_load(load)
+      # Set from the BEAM, NOT from the load sample. `sample_load/0` returns nil
+      # whenever os_mon cannot answer, and leaving the count alone then writes
+      # the reset default of 0 — a claim that the machine has zero cores — for
+      # every minute of the outage. The core count is a VM read that cannot
+      # fail, so it is taken separately from the load average that needs os_mon.
+      |> Map.put(:cpu_count, InstanceHealth.cpu_count())
       |> bump(:beam_memory_total, memory.total)
       |> bump(:beam_memory_processes, memory.processes)
       |> bump(:beam_memory_binary, memory.binary)
@@ -1414,11 +1420,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   defp fold_load(system, nil), do: system
 
-  defp fold_load(system, load) do
-    system
-    |> bump(:load_per_core, load.load_per_core)
-    |> Map.put(:cpu_count, load.cpu_count)
-  end
+  defp fold_load(system, load), do: bump(system, :load_per_core, load.load_per_core)
 
   # `{0, 0}` is MemoryPressure's pre-first-poll sentinel, not a reading. Folding
   # it would record "no RAM available" for every minute between boot and that
@@ -2894,7 +2896,27 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
     ConnectionTracker.count() + outbound
   rescue
-    _ -> 0
+    e ->
+      # Never silent: without a count there is no sockets-per-connection ratio,
+      # and a shape change here would retire the leak signal with no trace.
+      # Warned once per VM rather than every 5s.
+      warn_connection_count_once(Exception.message(e))
+      0
+  end
+
+  defp warn_connection_count_once(detail) do
+    key = {__MODULE__, :connection_count_warned}
+
+    if :persistent_term.get(key, false) do
+      :ok
+    else
+      :persistent_term.put(key, true)
+
+      Logger.warning(
+        "[InstanceHealth] live connection count unavailable, " <>
+          "socket ratio will read as unknown: #{detail}"
+      )
+    end
   end
 
   @doc """

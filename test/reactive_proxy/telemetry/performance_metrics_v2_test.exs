@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
   alias ReactiveProxy.Proxy.MemoryPressure
   alias ReactiveProxy.StreamBuffer
   alias ReactiveProxy.StreamTypes
+  alias ReactiveProxy.Telemetry.InstanceHealth
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
@@ -1066,6 +1067,24 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
       assert system.cpu_count > 0
       assert system.port_limit > 0
       assert system.process_limit > 0
+    end
+
+    test "the core count survives os_mon being unable to answer" do
+      PerformanceMetrics.reset()
+
+      tick_queue_sample()
+      tick_queue_sample()
+
+      # The core count is a VM read, so it must be recorded even in the window
+      # where the host load average could not be. Persisting the reset default
+      # of 0 would claim the machine has no cores at all.
+      system = system_window()
+      assert system.cpu_count == InstanceHealth.cpu_count()
+      assert system.cpu_count > 0
+
+      flush!()
+
+      assert List.last(system_rows()).cpu_count > 0
     end
 
     test "the 5s tick folds the socket count and publishes the live sample" do

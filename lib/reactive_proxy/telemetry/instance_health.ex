@@ -28,7 +28,10 @@ defmodule ReactiveProxy.Telemetry.InstanceHealth do
 
   # cgroup v1 writes this (or a near neighbour) to mean "no limit". Anything
   # this large is a sentinel rather than a ceiling anyone could reach.
-  @unlimited_sentinel Bitwise.<<<(1, 60)
+  # `Bitwise.bsl/2` rather than the `<<<` operator: the operator is a macro, so
+  # a fully-qualified call to it reads as needing a `require` even though it
+  # compiles without one. The plain function leaves nothing to check.
+  @unlimited_sentinel Bitwise.bsl(1, 60)
 
   @socket_port_names [~c"tcp_inet", ~c"udp_inet", ~c"sctp_inet"]
 
