@@ -83,7 +83,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         />
       </:col>
       <:col :let={conn} label="Close Reason" class="hidden lg:block w-44">
-        <span class="text-xs text-gray-500 dark:text-gray-400 truncate">
+        <span class="text-xs text-gray-500 dark:text-gray-300 truncate">
           {format_close_reason(conn.close_reason)}
         </span>
       </:col>
@@ -440,7 +440,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         />
       </:col>
       <:col :let={conn} label="Close Reason" class="hidden lg:block w-44">
-        <span class="text-xs text-gray-500 dark:text-gray-400 truncate">
+        <span class="text-xs text-gray-500 dark:text-gray-300 truncate">
           {format_close_reason(conn.close_reason)}
         </span>
       </:col>
@@ -698,7 +698,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         # proxy's own port encrypted.
         %{
           label: "plain",
-          class: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400",
+          class: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300",
           title:
             "Client connected to the proxy in cleartext — any TLS was tunneled " <>
               "through CONNECT and terminated by the proxy"
@@ -733,7 +733,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   def connection_status_badge(assigns) do
     ~H"""
     <%= if @disconnected_at do %>
-      <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400">
+      <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
         Closed
       </span>
     <% else %>

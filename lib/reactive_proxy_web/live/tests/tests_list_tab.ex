@@ -4335,14 +4335,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   <% end %>
                   <span
                     :if={test.match_count && test.match_count > 0}
-                    class="text-xs text-gray-400 dark:text-gray-500 tabular-nums flex-shrink-0"
+                    class="text-xs text-gray-600 dark:text-gray-300 tabular-nums flex-shrink-0"
                   >
                     {test.match_count} executions
                   </span>
                 </div>
                 <div
                   :if={test.description && test.description != ""}
-                  class="text-xs text-gray-500 dark:text-gray-400 truncate"
+                  class="text-xs text-gray-500 dark:text-gray-300 truncate"
                 >
                   {test.description}
                 </div>
@@ -4550,12 +4550,12 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   <%= if drift_finding?(candidate) do %>
                     <span
                       id={"drift-finding-#{candidate.id}"}
-                      class="text-gray-600 dark:text-gray-400"
+                      class="text-gray-600 dark:text-gray-300"
                     >
                       {drift_row_label(candidate.diff_summary)}
                     </span>
                   <% else %>
-                    <span class="text-gray-600 dark:text-gray-400">
+                    <span class="text-gray-600 dark:text-gray-300">
                       <% changes =
                         [
                           if(has_diff_changes?(candidate.response_diff), do: "Body"),
@@ -4609,7 +4609,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             phx-click="refresh_executions"
             phx-target={@myself}
             phx-value-test-id={@test.id}
-            class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+            aria-label="Refresh recent executions"
+            title="Refresh recent executions"
+            class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200"
           >
             <.icon name="hero-arrow-path" class="w-4 h-4" />
           </button>
@@ -4652,7 +4654,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                           class="w-4 h-4 text-gray-400"
                         />
                     <% end %>
-                    <span class="text-gray-600 dark:text-gray-400">
+                    <span class="text-gray-600 dark:text-gray-300">
                       {format_datetime(execution.inserted_at, @timezone)}
                     </span>
                   </div>
@@ -6287,10 +6289,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     do: "bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-400"
 
   def step_type_badge_class("wait_ms"),
-    do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-400"
+    do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
 
   def step_type_badge_class(_),
-    do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-400"
+    do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
 
   # The body_display buttons send the id hyphenated or underscored depending
   # on whether the markup or the JS hook rewrote them.

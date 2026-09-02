@@ -130,10 +130,10 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     ~H"""
     <div id={@id} class={["space-y-4", @class]}>
       <div class="flex items-center justify-between">
-        <h4 :if={!@collapsible} class="font-semibold text-gray-900 dark:text-white border-b pb-2">
+        <h2 :if={!@collapsible} class="font-semibold text-gray-900 dark:text-white border-b pb-2">
           {@title}
-        </h4>
-        <h4 :if={@collapsible} class="font-semibold text-gray-900 dark:text-white">
+        </h2>
+        <h2 :if={@collapsible} class="font-semibold text-gray-900 dark:text-white">
           <button
             type="button"
             phx-click={
@@ -162,11 +162,11 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
               id={"#{@id}-chevron"}
               name="hero-chevron-down"
               data-details-group-chevron={@toggle_event && @group}
-              class="delayed-spin w-4 h-4 text-gray-500 dark:text-gray-400 transition-transform duration-150"
+              class="delayed-spin w-4 h-4 text-gray-500 dark:text-gray-300 transition-transform duration-150"
             />
             {@title}
           </button>
-        </h4>
+        </h2>
         <div :if={@actions != []} class="pb-2">
           {render_slot(@actions)}
         </div>
@@ -246,7 +246,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   def details_subsection(assigns) do
     ~H"""
     <div class="mt-6">
-      <h5 class="font-semibold text-gray-900 dark:text-white">
+      <h3 class="font-semibold text-gray-900 dark:text-white">
         <button
           type="button"
           id={@toggle_event && "#{@id}-toggle"}
@@ -275,11 +275,11 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
             id={"#{@id}-chevron"}
             name="hero-chevron-down"
             data-details-group-chevron={@toggle_event && @group}
-            class="delayed-spin w-4 h-4 text-gray-500 dark:text-gray-400 transition-transform duration-150"
+            class="delayed-spin w-4 h-4 text-gray-500 dark:text-gray-300 transition-transform duration-150"
           />
           {@title}
         </button>
-      </h5>
+      </h3>
       <div
         id={"#{@id}-content"}
         data-details-group-content={@toggle_event && @group}
@@ -357,7 +357,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           {render_slot(@inner_block)}
         <% else %>
           <p class={[
-            "text-sm text-gray-600 dark:text-gray-400",
+            "text-sm text-gray-600 dark:text-gray-300",
             @monospace && "font-mono",
             @break_all && "break-all"
           ]}>
@@ -458,10 +458,13 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           title={"Copy all #{@label || "items"} to clipboard"}
         />
       </div>
-      <div class={[
-        "mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-y-auto",
-        @max_height
-      ]}>
+      <div
+        tabindex="0"
+        class={[
+          "mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-y-auto",
+          @max_height
+        ]}
+      >
         <dl class="text-xs space-y-1">
           <.kv_item
             :for={{key, value} <- @items}
@@ -500,7 +503,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           "break-all flex-1",
           if(@value_class_fn,
             do: @value_class_fn.(single_value),
-            else: "text-gray-600 dark:text-gray-400"
+            else: "text-gray-600 dark:text-gray-300"
           )
         ]}>
           {single_value}
@@ -522,7 +525,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         </dt>
         <dd class={[
           "break-all flex-1",
-          if(@value_class_fn, do: @value_class_fn.(@value), else: "text-gray-600 dark:text-gray-400")
+          if(@value_class_fn, do: @value_class_fn.(@value), else: "text-gray-600 dark:text-gray-300")
         ]}>
           {@value}
         </dd>
@@ -557,7 +560,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       <div class="text-center">
         <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 dark:border-blue-400 mx-auto mb-2">
         </div>
-        <p class="text-sm text-gray-500 dark:text-gray-400">
+        <p class="text-sm text-gray-500 dark:text-gray-300">
           {@message}
         </p>
       </div>
@@ -890,7 +893,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       data-container-id={@container_id}
       data-no-expand="true"
       class={[
-        "inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150",
+        "inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150",
         @class
       ]}
       title={@title}
@@ -922,7 +925,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   def details_empty(assigns) do
     ~H"""
     <div class={[
-      "flex flex-col items-center justify-center py-4 text-gray-400 dark:text-gray-500",
+      "flex flex-col items-center justify-center py-4 text-gray-600 dark:text-gray-300",
       @class
     ]}>
       <.icon name={@icon} class="w-8 h-8 mb-2" />
@@ -998,7 +1001,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     assigns = assign(assigns, :formatted, formatted)
 
     ~H"""
-    <p class={["text-sm text-gray-600 dark:text-gray-400 font-mono", @class]}>
+    <p class={["text-sm text-gray-600 dark:text-gray-300 font-mono", @class]}>
       {@formatted}
     </p>
     """
@@ -1330,7 +1333,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         container_id={@container_id}
         copy_button_id={"copy-#{@container_id}"}
       />
-      <div class="mt-1 text-xs text-gray-500 dark:text-gray-400 italic">
+      <div class="mt-1 text-xs text-gray-500 dark:text-gray-300 italic">
         No body content
       </div>
     </div>
@@ -1350,7 +1353,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         copy_button_id={"copy-#{@container_id}"}
       />
       <div class="mt-1 bg-gray-50 dark:bg-gray-900 rounded p-3 text-xs">
-        <span class="text-gray-500 dark:text-gray-400 italic">No body content</span>
+        <span class="text-gray-500 dark:text-gray-300 italic">No body content</span>
       </div>
     </div>
     """
@@ -1372,7 +1375,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       />
       <div class="mt-1 text-xs text-red-600 dark:text-red-400">
         <div class="font-semibold">Error loading body content</div>
-        <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+        <div class="text-xs text-gray-500 dark:text-gray-300 mt-1">
           <%= cond do %>
             <% @error_reason == :display_error -> %>
               Internal display error. Check logs for details.
@@ -1418,7 +1421,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         phx-hook="CopyContent"
         id={@copy_button_id}
         data-container-id={@container_id}
-        class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+        class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
         title="Copy body to clipboard"
       >
         <.icon name="hero-clipboard-document" class="w-4 h-4" />
@@ -1553,7 +1556,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       <pre
         id={@body_id}
         class={[
-          "text-xs text-gray-600 dark:text-gray-400 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-auto whitespace-pre-wrap break-all",
+          "text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-auto whitespace-pre-wrap break-all",
           if(@fill_height, do: "flex-1 min-h-0", else: "max-h-96")
         ]}
         phx-hook="BodyDisplay"
@@ -1612,12 +1615,12 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         </span>
       </div>
 
-      <div class="text-xs text-gray-500 dark:text-gray-400 mb-2">
+      <div class="text-xs text-gray-500 dark:text-gray-300 mb-2">
         Hex preview (first 256 bytes):
       </div>
       <pre
         id={"hex-preview-#{@body_id}"}
-        class="text-xs font-mono text-gray-600 dark:text-gray-400 bg-gray-900 dark:bg-gray-950 text-green-400 rounded p-3 max-h-64 overflow-auto"
+        class="text-xs font-mono text-gray-600 dark:text-gray-300 bg-gray-900 dark:bg-gray-950 text-green-400 rounded p-3 max-h-64 overflow-auto"
       ><%= @hex_preview %></pre>
     </div>
     """
@@ -1641,7 +1644,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   def body_file_info(assigns) do
     ~H"""
     <div class="mt-2 flex items-center gap-2">
-      <span class="text-xs text-gray-500 dark:text-gray-400">
+      <span class="text-xs text-gray-500 dark:text-gray-300">
         Stored as file: {format_size(@body_size)} | Type: {@content_type || "unknown"}
       </span>
       <button

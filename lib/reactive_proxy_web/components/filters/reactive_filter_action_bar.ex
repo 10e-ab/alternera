@@ -97,7 +97,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
     ~H"""
     <div class={["mt-4 flex items-center flex-wrap gap-2", justify_class(@justify), @class]}>
       <%= if @left_content != [] do %>
-        <div class="flex items-center flex-wrap gap-2 text-sm text-gray-600 dark:text-gray-400">
+        <div class="flex items-center flex-wrap gap-2 text-sm text-gray-600 dark:text-gray-300">
           <span class="whitespace-nowrap">{render_slot(@left_content)}</span>
           <%= if @active_filter_count > 0 do %>
             <span class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap">
@@ -116,7 +116,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
         <% end %>
         <%!-- Pending updates badge --%>
         <%= if @show_pending && @pending_updates > 0 do %>
-          <span class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap">
+          <span class="px-2 py-1 text-xs bg-amber-700 text-white rounded-full animate-pulse whitespace-nowrap">
             {@pending_updates} pending
           </span>
         <% end %>
@@ -133,7 +133,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterActionBar do
                 if(@active_filter_count > 0,
                   do: "bg-gray-600 text-white hover:bg-gray-700",
                   else:
-                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
                 )
               ]}
               title={@clear_label}

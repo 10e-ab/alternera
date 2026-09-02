@@ -1220,12 +1220,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     ~H"""
     <span
       :if={@state == :zero}
-      class="text-xs text-gray-500 dark:text-gray-400"
+      class="text-xs text-gray-500 dark:text-gray-300"
       title="Snapshots exist for this window; every counter measured zero."
     >
       no activity in this window
     </span>
-    <span :if={@state == :no_data} class="text-xs text-gray-500 dark:text-gray-400">
+    <span :if={@state == :no_data} class="text-xs text-gray-500 dark:text-gray-300">
       No data yet
     </span>
     """
@@ -1237,7 +1237,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   def section_empty(assigns) do
     ~H"""
     <div class="rounded-lg border border-dashed border-gray-300 dark:border-gray-600 py-6 text-center">
-      <p class="text-sm text-gray-500 dark:text-gray-400">{@message}</p>
+      <p class="text-sm text-gray-500 dark:text-gray-300">{@message}</p>
     </div>
     """
   end
@@ -1250,9 +1250,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   def stat_tile(assigns) do
     ~H"""
     <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-      <div class="text-sm font-medium text-gray-500 dark:text-gray-400">{@label}</div>
+      <div class="text-sm font-medium text-gray-500 dark:text-gray-300">{@label}</div>
       <div class={["mt-1 text-2xl font-semibold", @tone]}>{@value}</div>
-      <div :if={@hint} class="text-xs text-gray-400 dark:text-gray-500 mt-1">{@hint}</div>
+      <div :if={@hint} class="text-xs text-gray-600 dark:text-gray-300 mt-1">{@hint}</div>
     </div>
     """
   end
@@ -1292,7 +1292,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       "flex justify-between items-center gap-2 text-sm",
       @divider && "pt-2 border-t border-gray-200 dark:border-gray-600"
     ]}>
-      <span class="text-gray-500 dark:text-gray-400 flex items-center gap-1.5 min-w-0">
+      <span class="text-gray-500 dark:text-gray-300 flex items-center gap-1.5 min-w-0">
         <span class="truncate">{@label}</span>
         <span
           :if={@mark_scope}
@@ -1357,33 +1357,33 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
           scope={:tenant}
           label="P50"
           value="–"
-          tone="text-gray-400 dark:text-gray-500"
+          tone="text-gray-600 dark:text-gray-300"
         />
         <.stat_row
           scope={:tenant}
           label="P95"
           value={format_microseconds(metric(@metrics, :"#{@prefix}_p95"))}
-          tone="text-yellow-600 dark:text-yellow-400"
+          tone="text-yellow-700 dark:text-yellow-400"
         />
         <.stat_row
           :if={:p99 in @percentiles}
           scope={:tenant}
           label="P99"
           value={format_microseconds(metric(@metrics, :"#{@prefix}_p99"))}
-          tone="text-orange-600 dark:text-orange-400"
+          tone="text-orange-700 dark:text-orange-300"
         />
         <.stat_row
           :if={:p99 not in @percentiles}
           scope={:tenant}
           label="P99"
           value="–"
-          tone="text-gray-400 dark:text-gray-500"
+          tone="text-gray-600 dark:text-gray-300"
         />
         <.stat_row
           scope={:tenant}
           label="Max"
           value={format_microseconds(metric(@metrics, :"#{@prefix}_max"))}
-          tone="text-red-600 dark:text-red-400"
+          tone="text-red-600 dark:text-red-300"
         />
         <.stat_row
           scope={:tenant}
@@ -1392,7 +1392,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
           tone="text-gray-600 dark:text-gray-300"
           divider
         />
-        <p class="text-xs text-gray-400 dark:text-gray-500">
+        <p class="text-xs text-gray-600 dark:text-gray-300">
           Worst minute P95: {format_microseconds(metric(@metrics, :"#{@prefix}_p95_worst"))}
         </p>
       </div>
@@ -1407,7 +1407,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   def overhead_card(assigns) do
     ~H"""
     <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3">
-      <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
+      <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider mb-2">
         {@title}
       </h4>
       <div class="space-y-1">
@@ -1416,7 +1416,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
           scope={:tenant}
           label="P95"
           value={format_microseconds(@p95)}
-          tone="text-yellow-600 dark:text-yellow-400"
+          tone="text-yellow-700 dark:text-yellow-400"
         />
       </div>
     </div>

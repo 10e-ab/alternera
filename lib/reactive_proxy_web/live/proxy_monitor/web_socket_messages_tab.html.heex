@@ -44,7 +44,7 @@
         phx-target={@myself}
         class="flex items-center gap-2"
       >
-        <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">From</label>
+        <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">From</label>
         <input
           type="datetime-local"
           name="ws_message_filters[date_from]"
@@ -57,7 +57,7 @@
             )
           ]}
         />
-        <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">To</label>
+        <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
         <input
           type="datetime-local"
           name="ws_message_filters[date_to]"
@@ -194,7 +194,7 @@
     <:action>
       <span
         :if={@paused && @pending_updates > 0}
-        class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
+        class="px-2 py-1 text-xs bg-amber-700 text-white rounded-full animate-pulse whitespace-nowrap"
       >
         {@pending_updates} pending
       </span>
@@ -202,7 +202,7 @@
         type="button"
         phx-click="toggle_pause"
         phx-target={@myself}
-        class={"inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 phx-click-loading:opacity-75 " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+        class={"inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 phx-click-loading:opacity-75 " <> if(@paused, do: "bg-amber-700 hover:bg-amber-800 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
       >
         <svg
           class="hidden phx-click-loading:block animate-spin h-4 w-4"

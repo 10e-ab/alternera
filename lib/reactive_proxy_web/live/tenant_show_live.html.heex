@@ -13,7 +13,7 @@
   <%!-- Header --%>
   <div class="mb-4">
     <%= if @is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
-      <nav class="mb-2">
+      <nav class="mb-2" aria-label="Breadcrumb">
         <%!-- Forgets this tenant, so the navbar "Admin" link doesn't drag you
               straight back in after you explicitly asked for the list. --%>
         <.link
@@ -42,7 +42,7 @@
             {if @tenant.disabled, do: "Disabled", else: "Active"}
           </span>
         </div>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
           Created {Calendar.strftime(@tenant.inserted_at, "%B %d, %Y at %I:%M %p")}
         </p>
       </div>
@@ -58,8 +58,8 @@
             class={[
               "px-3 sm:px-4 py-2 text-sm font-medium text-white rounded-md flex items-center gap-2 whitespace-nowrap",
               if(@tenant.disabled,
-                do: "bg-green-600 hover:bg-green-700",
-                else: "bg-orange-600 hover:bg-orange-700"
+                do: "bg-green-700 hover:bg-green-800",
+                else: "bg-orange-700 hover:bg-orange-800"
               )
             ]}
           >
@@ -270,7 +270,7 @@
         />
       <% else %>
         <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg p-6">
-          <p class="text-sm text-gray-500 dark:text-gray-400">
+          <p class="text-sm text-gray-500 dark:text-gray-300">
             Variables are not available on your current plan.
           </p>
         </div>
@@ -321,7 +321,7 @@
         </div>
       <% end %>
     <% _ -> %>
-      <div class="text-gray-500 dark:text-gray-400 text-center py-8">
+      <div class="text-gray-500 dark:text-gray-300 text-center py-8">
         Unknown tab
       </div>
   <% end %>

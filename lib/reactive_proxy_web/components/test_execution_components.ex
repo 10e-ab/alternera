@@ -136,19 +136,19 @@ defmodule ReactiveProxyWeb.Components.TestExecutionComponents do
     ~H"""
     <dl class={["space-y-2 text-sm", @class]}>
       <div class="flex justify-between">
-        <dt class="text-gray-500 dark:text-gray-400">Matching:</dt>
+        <dt class="text-gray-500 dark:text-gray-300">Matching:</dt>
         <dd class="text-gray-900 dark:text-gray-100">
           {FormatHelpers.format_duration_us(@matching_us)}
         </dd>
       </div>
       <div class="flex justify-between">
-        <dt class="text-gray-500 dark:text-gray-400">Execution:</dt>
+        <dt class="text-gray-500 dark:text-gray-300">Execution:</dt>
         <dd class="text-gray-900 dark:text-gray-100">
           {FormatHelpers.format_duration_us(@execution_us)}
         </dd>
       </div>
       <div :if={@total_us} class="flex justify-between">
-        <dt class="text-gray-500 dark:text-gray-400">Total:</dt>
+        <dt class="text-gray-500 dark:text-gray-300">Total:</dt>
         <dd class="font-medium text-gray-900 dark:text-gray-100">
           {FormatHelpers.format_duration_us(@total_us)}
         </dd>
@@ -160,7 +160,7 @@ defmodule ReactiveProxyWeb.Components.TestExecutionComponents do
         class="flex justify-between"
         title="Deliberate mock response delay — excluded from Execution and Total"
       >
-        <dt class="text-gray-500 dark:text-gray-400">Response Delay:</dt>
+        <dt class="text-gray-500 dark:text-gray-300">Response Delay:</dt>
         <dd class="text-amber-600 dark:text-amber-400">
           {FormatHelpers.format_duration_us(@delay_us)}
         </dd>
@@ -187,10 +187,10 @@ defmodule ReactiveProxyWeb.Components.TestExecutionComponents do
 
     ~H"""
     <div :if={@total_us} class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-      <span class="text-gray-500 dark:text-gray-400">
+      <span class="text-gray-500 dark:text-gray-300">
         Matching {FormatHelpers.format_duration_us(@matching_us)}
       </span>
-      <span class="text-gray-500 dark:text-gray-400">
+      <span class="text-gray-500 dark:text-gray-300">
         Execution {FormatHelpers.format_duration_us(@execution_us)}
       </span>
       <span class="font-medium text-gray-700 dark:text-gray-300">

@@ -1081,7 +1081,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     if value == DataMasker.mask_value() do
       "font-mono text-red-600 dark:text-red-400"
     else
-      "text-gray-600 dark:text-gray-400"
+      "text-gray-600 dark:text-gray-300"
     end
   end
 
@@ -1200,7 +1200,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                 <%!-- Send-via mode + record toggle --%>
                 <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
                   <label class="flex items-center gap-2">
-                    <span class="text-gray-600 dark:text-gray-400">Send via</span>
+                    <span class="text-gray-600 dark:text-gray-300">Send via</span>
                     <select
                       name="mode"
                       class={[input_class(), "py-1.5 font-medium"]}
@@ -1222,10 +1222,10 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                       disabled={@mode == "direct"}
                       class="rounded border-gray-300 dark:border-gray-600 text-blue-600 focus:ring-blue-500"
                     />
-                    <span class="text-gray-600 dark:text-gray-400">Record this replay</span>
+                    <span class="text-gray-600 dark:text-gray-300">Record this replay</span>
                   </label>
 
-                  <span :if={@mode == "direct"} class="text-xs text-gray-400 dark:text-gray-500">
+                  <span :if={@mode == "direct"} class="text-xs text-gray-600 dark:text-gray-300">
                     Bypasses the proxy — no rules, mocks, or recording.
                   </span>
                 </div>
@@ -1239,7 +1239,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                   <.icon name="hero-key" class="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                   <span class="text-gray-700 dark:text-gray-200">
                     Auth profile match: <span class="font-medium">{@auth_profile_match.name}</span>
-                    <span class="text-xs text-gray-500 dark:text-gray-400">
+                    <span class="text-xs text-gray-500 dark:text-gray-300">
                       ({grant_type_label(@auth_profile_match.grant_type)})
                     </span>
                   </span>
@@ -1262,7 +1262,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                       checked={@reauthorize}
                       class="rounded border-gray-300 dark:border-gray-600 text-blue-600 focus:ring-blue-500"
                     />
-                    <span class="text-gray-600 dark:text-gray-400">
+                    <span class="text-gray-600 dark:text-gray-300">
                       Re-authorize before sending (replaces recorded Authorization header)
                     </span>
                   </label>
@@ -1273,7 +1273,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                 <div
                   :if={!@auth_profile_match && @can_manage_auth_profiles}
                   id="replay-auth-nomatch-link"
-                  class="mt-3 flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400"
+                  class="mt-3 flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-300"
                 >
                   <.icon name="hero-key" class="w-3.5 h-3.5 shrink-0" />
                   <span>
@@ -1367,7 +1367,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                   >
                     <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add header
                   </button>
-                  <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                  <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
                     Content-Length and connection/framing headers are set
                     automatically. Masked values are sent as recorded — use the
                     <.icon name="hero-pencil-square" class="w-3.5 h-3.5 inline align-text-bottom" />
@@ -1392,7 +1392,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                   <div
                     :if={@body_decompressed && @body_lock == nil}
                     id="replay-body-decompressed-note"
-                    class="mb-2 text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1"
+                    class="mb-2 text-xs text-gray-500 dark:text-gray-300 flex items-center gap-1"
                   >
                     <.icon name="hero-arrows-pointing-out" class="w-3.5 h-3.5" />
                     Body shown decompressed — it is recompressed to match the
@@ -1414,7 +1414,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                    shared exchange-view body pipeline, outside the form (its
                    download button would otherwise submit the form). --%>
               <div :if={@body_lock} class={["mt-3", @active_tab != "body" && "hidden"]}>
-                <div class="mb-2 text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1">
+                <div class="mb-2 text-xs text-gray-500 dark:text-gray-300 flex items-center gap-1">
                   <.icon name="hero-lock-closed" class="w-3.5 h-3.5" />
                   {body_lock_message(@body_lock)}
                 </div>
@@ -1447,7 +1447,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
               <div
                 :if={!@sending && !@response && !@response_error}
-                class="flex flex-col items-center justify-center h-64 text-gray-400 dark:text-gray-500"
+                class="flex flex-col items-center justify-center h-64 text-gray-600 dark:text-gray-300"
               >
                 <.icon name="hero-paper-airplane" class="w-8 h-8 mb-2" />
                 <p class="text-sm">Send the request to see the response here</p>
@@ -1456,13 +1456,13 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
               <div :if={@response} class="space-y-4 flex-1 min-h-0 flex flex-col">
                 <div class="flex items-center gap-3 text-sm">
                   <.status_badge status_code={@response.status} />
-                  <span class="text-gray-500 dark:text-gray-400">
+                  <span class="text-gray-500 dark:text-gray-300">
                     {format_time(@response.time_us)}
                   </span>
-                  <span class="text-gray-500 dark:text-gray-400">
+                  <span class="text-gray-500 dark:text-gray-300">
                     {ReactiveProxyWeb.CoreComponents.format_bytes(byte_size(@response.body))}
                   </span>
-                  <span :if={@replay_summary} class="text-xs text-gray-400 dark:text-gray-500">
+                  <span :if={@replay_summary} class="text-xs text-gray-600 dark:text-gray-300">
                     {replay_summary_label(@replay_summary)}
                   </span>
                 </div>
@@ -1490,7 +1490,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                        toggle, and the recording pipeline's own truncation. --%>
                   <p
                     :if={@response_record.preview_truncated}
-                    class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+                    class="mt-1 text-xs text-gray-500 dark:text-gray-300"
                   >
                     Preview truncated — showing the first {ReactiveProxyWeb.CoreComponents.format_bytes(
                       byte_size(@response_record.response_text_body)
@@ -1500,7 +1500,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                   </p>
                 </div>
 
-                <div :if={!@response_record} class="text-xs text-gray-500 dark:text-gray-400 italic">
+                <div :if={!@response_record} class="text-xs text-gray-500 dark:text-gray-300 italic">
                   No body content
                 </div>
               </div>
@@ -1534,7 +1534,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   defp kv_rows(assigns) do
     ~H"""
     <div class="space-y-1.5">
-      <p :if={@rows == []} class="text-sm text-gray-500 dark:text-gray-400 italic">
+      <p :if={@rows == []} class="text-sm text-gray-500 dark:text-gray-300 italic">
         None
       </p>
       <div :for={{row, index} <- Enum.with_index(@rows)} class="flex items-center gap-2">

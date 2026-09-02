@@ -103,12 +103,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
         >
           {String.slice(to_string(@diff["previous_run_id"]), 0, 8)}
         </.link>
-        <span class="text-xs text-gray-500 dark:text-gray-400">
+        <span class="text-xs text-gray-500 dark:text-gray-300">
           previously {@diff["previous_failed_count"] || 0} failing
         </span>
       </div>
       <%= if @new_failures == [] and @fixed == [] do %>
-        <p class="text-xs text-gray-500 dark:text-gray-400">No change in the failing set</p>
+        <p class="text-xs text-gray-500 dark:text-gray-300">No change in the failing set</p>
       <% else %>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div :if={@new_failures != []}>
@@ -182,7 +182,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
                 <span class="font-mono font-medium text-gray-700 dark:text-gray-200">
                   {section}
                 </span>
-                <span class="ml-2 text-gray-500 dark:text-gray-400">
+                <span class="ml-2 text-gray-500 dark:text-gray-300">
                   {section_summary_line(summary)}
                 </span>
               </td>
@@ -197,7 +197,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
               <td class="px-3 py-1.5">
                 <.case_status_badge status={result.status} />
               </td>
-              <td class="px-3 py-1.5 text-xs font-mono text-gray-600 dark:text-gray-400 whitespace-pre-wrap">
+              <td class="px-3 py-1.5 text-xs font-mono text-gray-600 dark:text-gray-300 whitespace-pre-wrap">
                 {result.error_message}
               </td>
             </tr>
@@ -247,5 +247,5 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
   defp status_class(:error),
     do: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
 
-  defp status_class(_), do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400"
+  defp status_class(_), do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
 end

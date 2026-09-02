@@ -46,7 +46,7 @@
         </.reactive_badge>
       </:col>
       <:col :let={profile} label="Token Status" class="flex-1 min-w-0">
-        <span class="text-sm text-gray-500 dark:text-gray-400">
+        <span class="text-sm text-gray-500 dark:text-gray-300">
           {token_status_label(Map.get(@token_statuses, profile.id))}
         </span>
       </:col>
@@ -74,7 +74,7 @@
             phx-click="toggle_enabled"
             phx-value-id={profile.id}
             phx-target={@myself}
-            class="text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-300"
+            class="text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-300"
             title={if profile.enabled, do: "Disable", else: "Enable"}
           >
             <.icon

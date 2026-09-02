@@ -131,7 +131,7 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
           <div class="flex items-center justify-between">
             <div>
               <h3 class="text-lg font-semibold text-gray-900 dark:text-white">Notifications</h3>
-              <p class="text-sm text-gray-500 dark:text-gray-400">
+              <p class="text-sm text-gray-500 dark:text-gray-300">
                 All notifications for this tenant, including dismissed ones.
               </p>
             </div>
@@ -145,7 +145,7 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
           <div class="px-6 py-12 text-center">
             <.icon name="hero-bell-slash" class="mx-auto h-12 w-12 text-gray-400" />
             <h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-white">No notifications</h3>
-            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
               No notifications have been generated for this tenant.
             </p>
           </div>
@@ -155,7 +155,8 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
               :for={notification <- @notifications}
               class={[
                 "px-6 py-4 flex items-start gap-4",
-                (notification.acknowledged || notification.resolved_at) && "opacity-60"
+                (notification.acknowledged || notification.resolved_at) &&
+                  "bg-gray-50 dark:bg-gray-900/40"
               ]}
             >
               <%!-- Severity icon --%>
@@ -184,7 +185,7 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
                   ]}>
                     {format_severity(notification.severity)}
                   </span>
-                  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400">
+                  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
                     {format_category(notification.category)}
                   </span>
                   <.recovered_badge
@@ -198,7 +199,7 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
                   <% end %>
                 </div>
                 <p class="mt-1 text-sm text-gray-700 dark:text-gray-300">{notification.message}</p>
-                <div class="mt-1 flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
+                <div class="mt-1 flex items-center gap-4 text-xs text-gray-500 dark:text-gray-300">
                   <span>Created {format_datetime(notification.inserted_at, @timezone)}</span>
                   <span :if={notification.resolved_at}>
                     Recovered {format_datetime(notification.resolved_at, @timezone)}
@@ -261,7 +262,7 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
   defp severity_icon_class(:error), do: "text-red-500 dark:text-red-400"
   defp severity_icon_class(:warning), do: "text-amber-500 dark:text-amber-400"
   defp severity_icon_class(:info), do: "text-blue-500 dark:text-blue-400"
-  defp severity_icon_class(_), do: "text-gray-500 dark:text-gray-400"
+  defp severity_icon_class(_), do: "text-gray-500 dark:text-gray-300"
 
   defp severity_text_class(:error), do: "text-red-800 dark:text-red-200"
   defp severity_text_class(:warning), do: "text-amber-800 dark:text-amber-200"
@@ -278,7 +279,7 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
     do: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400"
 
   defp severity_badge_class(_),
-    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-400"
+    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
 
   defp format_severity(:error), do: "Error"
   defp format_severity(:warning), do: "Warning"

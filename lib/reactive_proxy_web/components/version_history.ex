@@ -76,7 +76,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
               type="button"
               phx-click="clear_selection"
               phx-target={@myself}
-              class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+              class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200"
             >
               Clear
             </button>
@@ -108,10 +108,10 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
       <%= if @versions == [] do %>
         <div class="py-6 text-center">
           <span class="hero-clock w-8 h-8 mx-auto text-gray-300 dark:text-gray-600 mb-2" />
-          <p class="text-sm text-gray-500 dark:text-gray-400">
+          <p class="text-sm text-gray-500 dark:text-gray-300">
             No version history yet.
           </p>
-          <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">
+          <p class="text-xs text-gray-600 dark:text-gray-300 mt-1">
             Changes made from now on will be tracked here.
           </p>
         </div>
@@ -155,12 +155,12 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
               </span>
 
               <%!-- Action name --%>
-              <span class="text-xs text-gray-500 dark:text-gray-400 font-mono">
+              <span class="text-xs text-gray-500 dark:text-gray-300 font-mono">
                 {version.version_action_name}
               </span>
 
               <%!-- Changed fields summary --%>
-              <span class="text-xs text-gray-400 dark:text-gray-500">
+              <span class="text-xs text-gray-600 dark:text-gray-300">
                 {map_size(version.changes || %{})} fields
               </span>
 
@@ -168,7 +168,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
               <div class="flex-1" />
 
               <%!-- Timestamp --%>
-              <span class="text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+              <span class="text-xs text-gray-500 dark:text-gray-300 tabular-nums">
                 {format_timestamp(version.version_inserted_at)}
               </span>
 
@@ -199,7 +199,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
                     :for={{field, value} <- Enum.sort(version.changes || %{})}
                     class="flex items-start gap-2 text-xs"
                   >
-                    <span class="font-mono font-semibold text-gray-600 dark:text-gray-400 min-w-[120px]">
+                    <span class="font-mono font-semibold text-gray-600 dark:text-gray-300 min-w-[120px]">
                       {field}:
                     </span>
                     <span class="font-mono text-gray-800 dark:text-gray-200 break-all">

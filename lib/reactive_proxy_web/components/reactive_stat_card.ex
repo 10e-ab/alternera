@@ -49,7 +49,7 @@ defmodule ReactiveProxyWeb.ReactiveStatCard do
       "bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4",
       @class
     ]}>
-      <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
+      <div class="text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider mb-1">
         {@label}
       </div>
       <div class={["text-2xl font-bold", value_color_class(@color)]}>
@@ -59,7 +59,7 @@ defmodule ReactiveProxyWeb.ReactiveStatCard do
           {render_slot(@inner_block)}
         <% end %>
       </div>
-      <div class="text-xs text-gray-600 dark:text-gray-400">
+      <div class="text-xs text-gray-600 dark:text-gray-300">
         {@unit}
       </div>
     </div>

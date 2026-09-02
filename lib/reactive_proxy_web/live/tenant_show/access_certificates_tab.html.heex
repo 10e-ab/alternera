@@ -65,7 +65,7 @@
           >
             <div
               id="access-certificates-empty"
-              class="hidden only:block px-4 py-6 text-sm text-gray-500 dark:text-gray-400 text-center"
+              class="hidden only:block px-4 py-6 text-sm text-gray-500 dark:text-gray-300 text-center"
             >
               No access certificates yet. Register a client's public certificate (or generate one here) — you assign it to a proxy user when you create that user below.
             </div>
@@ -78,7 +78,7 @@
                 <div class="truncate" title={cert.name}>{cert.name}</div>
                 <div
                   :if={cert.description}
-                  class="truncate text-xs font-normal text-gray-500 dark:text-gray-400"
+                  class="truncate text-xs font-normal text-gray-500 dark:text-gray-300"
                   title={cert.description}
                 >
                   {cert.description}
@@ -110,7 +110,7 @@
               </div>
               <div class="px-4 py-3 flex-1 min-w-0">
                 <code
-                  class="text-xs font-mono text-gray-600 dark:text-gray-400 break-all"
+                  class="text-xs font-mono text-gray-600 dark:text-gray-300 break-all"
                   title={cert.subject}
                 >
                   {cert.subject}
@@ -134,7 +134,7 @@
               </div>
               <div class="px-4 py-3 w-52 flex-shrink-0">
                 <div class="flex items-center gap-1">
-                  <code class="text-xs font-mono text-gray-600 dark:text-gray-400">
+                  <code class="text-xs font-mono text-gray-600 dark:text-gray-300">
                     {truncated_fingerprint(cert.fingerprint_sha256)}
                   </code>
                   <button
@@ -242,7 +242,7 @@
             class="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300"
           >
             Proxy User
-            <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
+            <span class="font-normal text-gray-500 dark:text-gray-300">(optional)</span>
           </label>
           <select
             id="access-certificate-proxy-user"
@@ -260,7 +260,7 @@
               {user.display_name}
             </option>
           </select>
-          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
             Clients presenting this certificate authenticate as this proxy user. You can
             leave it unassigned and pick the certificate when you create the user — an
             unassigned certificate simply does not authenticate until it is bound.
@@ -321,7 +321,7 @@
           <.reactive_alert_box variant="error" message={@generate_form_error} />
         </div>
 
-        <p class="text-sm text-gray-600 dark:text-gray-400">
+        <p class="text-sm text-gray-600 dark:text-gray-300">
           Generates a self-signed RSA-2048 certificate and private key server-side.
           The private key is shown exactly once after generation — it is never stored.
         </p>
@@ -350,7 +350,7 @@
             class="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300"
           >
             Proxy User
-            <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
+            <span class="font-normal text-gray-500 dark:text-gray-300">(optional)</span>
           </label>
           <select
             id="generate-access-certificate-proxy-user"
@@ -368,7 +368,7 @@
               {user.display_name}
             </option>
           </select>
-          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
             Clients presenting this certificate authenticate as this proxy user. You can
             leave it unassigned and pick the certificate when you create the user — an
             unassigned certificate simply does not authenticate until it is bound.
@@ -451,7 +451,7 @@
               id="copy-generated-cert-pem"
               phx-hook="CopyContent"
               data-copy-text={@generated_certificate.cert_pem}
-              class="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+              class="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200"
               aria-label="Copy certificate PEM"
               title="Copy certificate PEM"
             >
@@ -482,7 +482,7 @@
               id="copy-generated-key-pem"
               phx-hook="CopyContent"
               data-copy-text={@generated_certificate.private_key_pem}
-              class="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+              class="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200"
               aria-label="Copy private key PEM"
               title="Copy private key PEM"
             >
@@ -500,7 +500,7 @@
         <div class="rounded-md border border-gray-200 dark:border-gray-700 p-3">
           <p class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
             Download
-            <span class="font-normal text-gray-500 dark:text-gray-400">— the key PEM and the .p12 contain the private key</span>
+            <span class="font-normal text-gray-500 dark:text-gray-300">— the key PEM and the .p12 contain the private key</span>
           </p>
           <div class="flex flex-wrap items-center gap-2">
             <.reactive_button
@@ -555,7 +555,7 @@
                 id="copy-generated-p12-passphrase"
                 phx-hook="CopyContent"
                 data-copy-text={@generated_certificate.p12_passphrase}
-                class="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+                class="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200"
                 aria-label="Copy PKCS#12 passphrase"
                 title="Copy PKCS#12 passphrase"
               >
@@ -566,7 +566,7 @@
               id="generated-p12-passphrase"
               class="block w-full px-3 py-2 border rounded-md font-mono text-xs break-all dark:bg-gray-700 dark:border-gray-600 dark:text-white border-gray-300"
             >{@generated_certificate.p12_passphrase}</code>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               <%= if @generated_certificate.p12_passphrase_generated? do %>
                 No passphrase was given, so this one was generated. It is not stored
                 anywhere — save it with the .p12, because without it the file cannot be

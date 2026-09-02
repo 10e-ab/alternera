@@ -76,7 +76,7 @@
         phx-target={@myself}
         class="flex items-center gap-2"
       >
-        <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">From</label>
+        <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">From</label>
         <input
           type="datetime-local"
           name="ws_date_from"
@@ -89,7 +89,7 @@
             )
           ]}
         />
-        <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">To</label>
+        <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
         <input
           type="datetime-local"
           name="ws_date_to"
@@ -188,7 +188,7 @@
     <:action>
       <span
         :if={@paused && @pending_updates > 0}
-        class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
+        class="px-2 py-1 text-xs bg-amber-700 text-white rounded-full animate-pulse whitespace-nowrap"
       >
         {@pending_updates} pending
       </span>
@@ -196,7 +196,7 @@
         type="button"
         phx-click="toggle_pause"
         phx-target={@myself}
-        class={"inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 phx-click-loading:opacity-75 " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+        class={"inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 phx-click-loading:opacity-75 " <> if(@paused, do: "bg-amber-700 hover:bg-amber-800 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
       >
         <svg
           class="hidden phx-click-loading:block animate-spin h-4 w-4"
@@ -238,7 +238,7 @@
           "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md focus:outline-none focus:ring-2 whitespace-nowrap phx-click-loading:opacity-75",
           if(map_size(@filter_errors) > 0,
             do:
-              "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+              "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
             else: "bg-blue-600 text-white hover:bg-blue-700 focus:ring-blue-500"
           )
         ]}
@@ -484,7 +484,7 @@
             Connection
           </h4>
           <div class="flex items-center gap-2">
-            <span class="text-xs text-gray-500 dark:text-gray-400">Inbound:</span>
+            <span class="text-xs text-gray-500 dark:text-gray-300">Inbound:</span>
             <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
               {session.inbound_connection_id}
             </code>

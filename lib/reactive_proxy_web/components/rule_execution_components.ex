@@ -77,7 +77,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
             aria-label={if @filters_collapsed, do: "Expand filters", else: "Collapse filters"}
           >
-            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
               <.icon
                 name="hero-chevron-right"
                 class={
@@ -98,7 +98,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             >
               {@rules_active_filter_count}
             </span>
-            <span :if={@filters_collapsed} class="text-sm text-gray-500 dark:text-gray-400">
+            <span :if={@filters_collapsed} class="text-sm text-gray-500 dark:text-gray-300">
               <%= if @loading do %>
                 Loading...
               <% else %>
@@ -107,7 +107,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             </span>
             <p
               :if={!@filters_collapsed}
-              class="flex-1 text-sm text-gray-600 dark:text-gray-400"
+              class="flex-1 text-sm text-gray-600 dark:text-gray-300"
             >
               Filter applied routing rules
             </p>
@@ -122,7 +122,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
               "p-1.5 rounded transition-colors",
               if(@rules_active_filter_count > 0,
                 do:
-                  "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
+                  "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
                 else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
               )
             ]}
@@ -135,7 +135,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             type="button"
             phx-click="toggle_pause"
             phx-target={@target}
-            class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
+            class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
             title={if @paused, do: "Resume", else: "Pause"}
           >
             <%= if @paused do %>
@@ -289,7 +289,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
 
           <%!-- Filter Actions --%>
           <div class="flex flex-wrap items-center justify-between gap-2 mt-4">
-            <div class="text-sm text-gray-600 dark:text-gray-400">
+            <div class="text-sm text-gray-600 dark:text-gray-300">
               <%= if @loading do %>
                 Loading...
               <% else %>
@@ -320,7 +320,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                   if(Map.get(assigns, :rules_active_filter_count, 0) > 0,
                     do: "bg-gray-600 text-white hover:bg-gray-700",
                     else:
-                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
                   )
                 ]}
               >
@@ -331,7 +331,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
               </button>
               <span
                 :if={Map.get(assigns, :paused, false) && Map.get(assigns, :pending_updates, 0) > 0}
-                class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
+                class="px-2 py-1 text-xs bg-amber-700 text-white rounded-full animate-pulse whitespace-nowrap"
               >
                 {Map.get(assigns, :pending_updates, 0)} pending
               </span>
@@ -340,7 +340,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 phx-click="toggle_pause"
                 phx-target={@target}
                 phx-disable-with="Processing..."
-                class={"inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(Map.get(assigns, :paused, false), do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+                class={"inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(Map.get(assigns, :paused, false), do: "bg-amber-700 hover:bg-amber-800 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
               >
                 <%= if Map.get(assigns, :paused, false) do %>
                   <.icon name="hero-play" class="w-4 h-4 sm:mr-1" />
@@ -370,7 +370,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                   "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md focus:outline-none focus:ring-2 whitespace-nowrap phx-click-loading:opacity-75",
                   if(map_size(@filter_errors) > 0,
                     do:
-                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
                     else: "bg-blue-600 text-white hover:bg-blue-700 focus:ring-blue-500"
                   )
                 ]}
@@ -567,7 +567,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
               "text-sm break-all",
               if(@execution.transformed_url != @execution.original_url,
                 do: "text-blue-600 dark:text-blue-400",
-                else: "text-gray-500 dark:text-gray-400 italic"
+                else: "text-gray-500 dark:text-gray-300 italic"
               )
             ]}>
               {if @execution.transformed_url != @execution.original_url,
@@ -807,7 +807,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
 
         ~H"""
         <div>
-          <span class="text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase">{@type}</span>
+          <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">{@type}</span>
           <div class="mt-1 space-y-1 text-sm">
             <div :if={@details["add"] && map_size(@details["add"]) > 0}>
               <span class="text-green-600 dark:text-green-400">+ Add:</span>
@@ -842,7 +842,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
 
         ~H"""
         <div>
-          <span class="text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase">{@type}</span>
+          <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">{@type}</span>
           <div class="mt-1 font-mono text-xs text-gray-700 dark:text-gray-300">
             {format_transformation_details(@details)}
           </div>
@@ -856,7 +856,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
 
     ~H"""
     <div>
-      <span class="text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase">{@type}</span>
+      <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">{@type}</span>
       <div class="mt-1 font-mono text-xs text-gray-700 dark:text-gray-300">
         {inspect(@details)}
       </div>

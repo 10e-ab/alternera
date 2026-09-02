@@ -179,7 +179,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
           class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
           aria-label={if @collapsed, do: "Expand Filters", else: "Collapse Filters"}
         >
-          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
             <.icon
               name="hero-chevron-right"
               class={
@@ -197,7 +197,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
           >
             {@active_filter_count}
           </span>
-          <p :if={!@collapsed} class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+          <p :if={!@collapsed} class="flex-1 text-sm text-gray-600 dark:text-gray-300">
             {@filter_description || "Filter #{@item_type}"}
           </p>
         </button>
@@ -210,7 +210,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
         <%!-- Item count (right side) --%>
         <span
           :if={@collapsed}
-          class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap"
+          class="text-sm text-gray-500 dark:text-gray-300 whitespace-nowrap"
         >
           <%!-- Keep the count text in place during reloads so the row doesn't shift. --%>
           <%= if @loading && (@displayed_count || 0) == 0 do %>
@@ -231,7 +231,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
               "p-1.5 rounded transition-colors",
               if(@active_filter_count > 0,
                 do:
-                  "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
+                  "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
                 else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
               )
             ]}
@@ -246,7 +246,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
             type="button"
             phx-click={@pause_event}
             phx-target={@target}
-            class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
+            class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
             title={if @paused, do: "Resume", else: "Pause"}
             aria-label={if @paused, do: "Resume", else: "Pause"}
           >
@@ -307,7 +307,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
         </div>
 
         <div class="mt-4 flex flex-wrap justify-between items-center gap-2">
-          <div class="text-sm text-gray-600 dark:text-gray-400">
+          <div class="text-sm text-gray-600 dark:text-gray-300">
             <%= if @loading && (@displayed_count || 0) == 0 do %>
               Loading...
             <% else %>
@@ -326,7 +326,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
                 if(@active_filter_count > 0,
                   do: "bg-gray-600 text-white hover:bg-gray-700",
                   else:
-                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
                 )
               ]}
             >

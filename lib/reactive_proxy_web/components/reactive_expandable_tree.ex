@@ -162,7 +162,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTree do
                 phx-click="toggle_labels_node"
                 phx-target={@target}
                 phx-value-path={group.path}
-                class="pl-2 pr-3 text-xs text-gray-400 dark:text-gray-500 tabular-nums cursor-pointer"
+                class="pl-2 pr-3 text-xs text-gray-600 dark:text-gray-300 tabular-nums cursor-pointer"
               >
                 {group.count}
               </span>

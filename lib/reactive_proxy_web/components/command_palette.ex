@@ -113,7 +113,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                 >
                   <span
                     x-text="group.name"
-                    class="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider"
+                    class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider"
                   ></span>
                   <kbd
                     x-show="group.shortcut"
@@ -291,7 +291,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
               </kbd>
               <span class="hidden sm:inline">table</span>
             </span>
-            <span class="ml-auto hidden sm:flex items-center gap-1 text-gray-400 dark:text-gray-500 shrink-0">
+            <span class="ml-auto hidden sm:flex items-center gap-1 text-gray-600 dark:text-gray-300 shrink-0">
               <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-400 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
                 <span x-text="isMac ? 'Command K' : 'Control K'">Command K</span>
               </kbd>

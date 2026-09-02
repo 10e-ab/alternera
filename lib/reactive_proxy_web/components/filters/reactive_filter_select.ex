@@ -42,6 +42,12 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterSelect do
 
   attr :label, :string, required: true, doc: "Select label text"
   attr :name, :string, required: true, doc: "Select name attribute (e.g., 'filters[protocol]')"
+
+  attr :id, :string,
+    default: nil,
+    doc:
+      "DOM id for the select — derived from the name when omitted, so the label can point at it"
+
   attr :value, :string, default: "", doc: "Currently selected value"
 
   attr :options, :list,
@@ -59,20 +65,27 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterSelect do
   attr :rest, :global, doc: "Additional HTML attributes"
 
   def reactive_filter_select(assigns) do
-    assigns = assign(assigns, :active?, assigns.value not in [nil, "", assigns.default])
+    assigns =
+      assigns
+      |> assign(:active?, assigns.value not in [nil, "", assigns.default])
+      |> assign(:select_id, assigns.id || id_from_name(assigns.name))
 
     ~H"""
     <div class={@class}>
-      <label class={[
-        "block text-sm font-medium mb-2",
-        if(@active?,
-          do: "text-amber-500 dark:text-amber-400",
-          else: "text-gray-700 dark:text-gray-300"
-        )
-      ]}>
+      <label
+        for={@select_id}
+        class={[
+          "block text-sm font-medium mb-2",
+          if(@active?,
+            do: "text-amber-500 dark:text-amber-400",
+            else: "text-gray-700 dark:text-gray-300"
+          )
+        ]}
+      >
         {@label}
       </label>
       <select
+        id={@select_id}
         name={@name}
         class="w-full h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
         {@rest}
@@ -91,5 +104,14 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterSelect do
       </select>
     </div>
     """
+  end
+
+  # The label sits beside the select rather than wrapping it, so without an id to
+  # tie the two together the select has no accessible name at all — a screen
+  # reader announces "combo box" and nothing else. Callers that render the same
+  # filter twice on one page pass their own id.
+  defp id_from_name(name) do
+    suffix = name |> String.replace(~r/[^A-Za-z0-9_-]+/, "-") |> String.trim("-")
+    "filter-" <> suffix
   end
 end

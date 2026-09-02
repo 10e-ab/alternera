@@ -73,7 +73,7 @@
           <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
             Manual Cleanup
           </h3>
-          <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+          <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
             Trigger an immediate cleanup job for this tenant based on the configured retention policies. The job will run in the background.
           </p>
           <div class="flex gap-3">
@@ -115,7 +115,7 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="text-sm text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+                class="text-sm text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-200"
               >
                 Cancel
               </button>
@@ -134,7 +134,7 @@
             <% end %>
           </div>
 
-          <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+          <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
             Configure automatic data retention policies. The cleanup worker checks all tenants hourly,
             but each tenant can control how frequently their data is actually cleaned up.
             Set retention to 0 or leave empty to disable automatic cleanup for that data type.
@@ -218,7 +218,7 @@
                         Monthly (retention in months)
                       </option>
                     </select>
-                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
                       Changing interval affects new partitions going forward. When the interval changes, retention values are automatically converted (approximated). Review them before saving.
                     </p>
                   </div>
@@ -302,7 +302,7 @@
             <%= if @advanced_retention do %>
               <dl class="grid grid-cols-1 gap-4 sm:grid-cols-2 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
                 <div>
-                  <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                  <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
                     Cleanup Interval
                   </dt>
                   <dd class="text-sm text-gray-900 dark:text-white">
@@ -314,7 +314,7 @@
                   </dd>
                 </div>
                 <div>
-                  <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                  <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
                     Partition Interval
                   </dt>
                   <dd class="text-sm text-gray-900 dark:text-white">
@@ -328,7 +328,7 @@
                     ]}>
                       {format_partition_interval(@tenant.partition_interval)}
                     </span>
-                    <span class="ml-1 text-xs text-gray-400 dark:text-gray-500">
+                    <span class="ml-1 text-xs text-gray-600 dark:text-gray-300">
                       (affects new partitions only)
                     </span>
                   </dd>
@@ -336,7 +336,7 @@
                 <% unit = retention_unit(@tenant.partition_interval) %>
                 <%= for {key, label} <- retention_table_configs() do %>
                   <div>
-                    <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                    <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
                       {label}
                     </dt>
                     <dd class="text-sm text-gray-900 dark:text-white">
@@ -353,7 +353,7 @@
             <% else %>
               <dl class="grid grid-cols-1 gap-4 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
                 <div>
-                  <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                  <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
                     Retention
                   </dt>
                   <dd class="text-sm text-gray-900 dark:text-white">
@@ -370,7 +370,7 @@
             <%!-- Not gated by :advanced_retention — a storage cap like max_*_storage_mb. --%>
             <dl class="mt-4 grid grid-cols-1 gap-4 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
               <div>
-                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
                   Compiled Versions to Keep
                 </dt>
                 <dd class="text-sm text-gray-900 dark:text-white">
@@ -401,7 +401,7 @@
           </h4>
           <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
             <div>
-              <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+              <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
                 Total Files
               </dt>
               <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
@@ -409,7 +409,7 @@
               </dd>
             </div>
             <div>
-              <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+              <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
                 Storage Used
               </dt>
               <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
@@ -417,7 +417,7 @@
               </dd>
             </div>
             <div>
-              <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+              <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
                 Total Bytes
               </dt>
               <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
@@ -428,7 +428,7 @@
         </div>
 
         <%= if @can_manage_tenant_data do %>
-          <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+          <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
             Delete all large body files stored on disk for this tenant.
             This only removes files, not database records. This action cannot be undone.
           </p>
@@ -487,7 +487,7 @@
                 {format_partition_interval(@tenant.partition_interval)} partitions
               </span>
             </div>
-            <span class="text-xs text-gray-400 dark:text-gray-500">
+            <span class="text-xs text-gray-600 dark:text-gray-300">
               Estimated counts from PostgreSQL catalog
             </span>
           </div>
@@ -505,7 +505,7 @@
 
           <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md mb-4">
             <div>
-              <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+              <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
                 Total Rows (est.)
               </dt>
               <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
@@ -513,13 +513,13 @@
               </dd>
             </div>
             <div>
-              <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">Database Size</dt>
+              <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">Database Size</dt>
               <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
                 {format_disk_size(db_total_bytes)}
               </dd>
             </div>
             <div>
-              <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+              <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
                 Tables with Data
               </dt>
               <dd class="text-2xl font-semibold text-gray-900 dark:text-white">
@@ -544,19 +544,19 @@
             <table class="min-w-full text-sm">
               <thead>
                 <tr class="border-b border-gray-200 dark:border-gray-600">
-                  <th class="text-left py-2 px-2 sm:px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                  <th class="text-left py-2 px-2 sm:px-3 text-xs font-medium text-gray-500 dark:text-gray-300">
                     Table
                   </th>
-                  <th class="text-right py-2 px-2 sm:px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                  <th class="text-right py-2 px-2 sm:px-3 text-xs font-medium text-gray-500 dark:text-gray-300">
                     Rows (est.)
                   </th>
-                  <th class="text-right py-2 px-2 sm:px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                  <th class="text-right py-2 px-2 sm:px-3 text-xs font-medium text-gray-500 dark:text-gray-300">
                     Disk Size
                   </th>
-                  <th class="hidden sm:table-cell text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                  <th class="hidden sm:table-cell text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-300">
                     Retention
                   </th>
-                  <th class="hidden sm:table-cell text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                  <th class="hidden sm:table-cell text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-300">
                     Beyond Retention
                   </th>
                   <th class="w-8 py-2 px-2 sm:px-3"></th>
@@ -621,13 +621,13 @@
                   <%= if expanded do %>
                     <%= for part <- partitions do %>
                       <tr class="bg-gray-50 dark:bg-gray-700/50">
-                        <td class="py-1.5 px-2 sm:px-3 pl-6 sm:pl-10 text-gray-500 dark:text-gray-400 text-xs font-mono">
+                        <td class="py-1.5 px-2 sm:px-3 pl-6 sm:pl-10 text-gray-500 dark:text-gray-300 text-xs font-mono">
                           {format_partition_label(part.name)}
                         </td>
-                        <td class="py-1.5 px-2 sm:px-3 text-right text-gray-500 dark:text-gray-400 tabular-nums text-xs whitespace-nowrap">
+                        <td class="py-1.5 px-2 sm:px-3 text-right text-gray-500 dark:text-gray-300 tabular-nums text-xs whitespace-nowrap">
                           ~{format_number(part.rows)}
                         </td>
-                        <td class="py-1.5 px-2 sm:px-3 text-right text-gray-500 dark:text-gray-400 tabular-nums text-xs whitespace-nowrap">
+                        <td class="py-1.5 px-2 sm:px-3 text-right text-gray-500 dark:text-gray-300 tabular-nums text-xs whitespace-nowrap">
                           {format_disk_size(part.bytes)}
                         </td>
                         <td class="hidden sm:table-cell py-1.5 px-3"></td>
@@ -702,7 +702,7 @@
     size="sm"
   >
     <:body>
-      <p class="text-sm text-gray-600 dark:text-gray-400 mb-6">
+      <p class="text-sm text-gray-600 dark:text-gray-300 mb-6">
         This will permanently delete all stored HTTP request and response body files for this tenant.
         This action cannot be undone.
       </p>

@@ -8,7 +8,7 @@
   <%!-- Header --%>
   <div class="mb-4">
     <%= if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
-      <nav class="mb-2">
+      <nav class="mb-2" aria-label="Breadcrumb">
         <%!-- Forgets this user, so the navbar "Admin" link doesn't drag you
               straight back in after you explicitly asked for the list. --%>
         <.link
@@ -42,7 +42,7 @@
             </span>
           <% end %>
         </div>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
           {if @user.name, do: @user.name, else: "No name set"}
         </p>
       </div>
@@ -55,8 +55,8 @@
             class={[
               "px-3 sm:px-4 py-2 text-sm font-medium text-white rounded-md flex items-center gap-2 whitespace-nowrap",
               if(@user.disabled,
-                do: "bg-green-600 hover:bg-green-700",
-                else: "bg-orange-600 hover:bg-orange-700"
+                do: "bg-green-700 hover:bg-green-800",
+                else: "bg-orange-700 hover:bg-orange-800"
               )
             ]}
           >
@@ -82,7 +82,7 @@
             <span class="sm:hidden" aria-hidden="true">Delete</span>
           </button>
         <% else %>
-          <span class="px-3 py-2 text-sm text-gray-500 bg-gray-100 rounded-md dark:bg-gray-700 dark:text-gray-400">
+          <span class="px-3 py-2 text-sm text-gray-500 bg-gray-100 rounded-md dark:bg-gray-700 dark:text-gray-300">
             This is your account
           </span>
         <% end %>
@@ -341,14 +341,14 @@
             <h3 class="text-lg font-medium text-gray-900 dark:text-white">
               Tenant Memberships
             </h3>
-            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
               Tenants this user belongs to
             </p>
           </div>
         </div>
 
         <%= if @tenant_memberships == [] do %>
-          <p class="text-sm text-gray-500 dark:text-gray-400 italic">
+          <p class="text-sm text-gray-500 dark:text-gray-300 italic">
             This user has no tenant memberships.
           </p>
         <% else %>

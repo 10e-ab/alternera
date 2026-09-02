@@ -3423,7 +3423,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         Request Assertions
       </h3>
       <div>
-        <p class="text-xs text-gray-500 dark:text-gray-400">
+        <p class="text-xs text-gray-500 dark:text-gray-300">
           Define validation criteria for this test with AND/OR logic and nested groups
         </p>
       </div>
@@ -3443,7 +3443,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         />
       </div>
 
-      <p class="text-xs text-gray-500 dark:text-gray-400">
+      <p class="text-xs text-gray-500 dark:text-gray-300">
         {if to_string(Map.get(@test, :type)) == "spy",
           do: "Validate incoming requests and record failures. The request is forwarded either way.",
           else: "Validate incoming requests and record failures. Mock response is always returned."}
@@ -3555,7 +3555,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             <div class="font-mono text-xs break-all text-gray-700 dark:text-gray-300">
               {@body_file.name}
             </div>
-            <div class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+            <div class="mt-0.5 text-xs text-gray-500 dark:text-gray-300">
               {ReactiveProxyWeb.CoreComponents.format_bytes(@body_file.size)} — streamed from disk,
               not held in the database
             </div>
@@ -3570,7 +3570,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
           <div
             :if={@body_file.binary?}
-            class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400"
+            class="px-3 py-2 text-xs text-gray-500 dark:text-gray-300"
           >
             Binary content — no preview available. Use Download to inspect it.
           </div>
@@ -3582,7 +3582,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
           <div
             :if={@body_file.truncated?}
-            class="px-3 py-1.5 border-t border-gray-200 dark:border-gray-600 text-xs text-gray-500 dark:text-gray-400"
+            class="px-3 py-1.5 border-t border-gray-200 dark:border-gray-600 text-xs text-gray-500 dark:text-gray-300"
           >
             Preview only — first {ReactiveProxyWeb.CoreComponents.format_bytes(
               byte_size(@body_file.preview)
@@ -3601,7 +3601,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             class="mt-2 w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs h-48 overflow-y-auto resize-y"
             placeholder="Type a new response body to replace the stored file. Leave empty to keep it."
           ></textarea>
-          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
             Leaving this empty keeps the stored file. Anything you type replaces it on save; a
             replacement over the inline threshold is written back out to a new file.
           </p>
@@ -3637,7 +3637,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           placeholder="Response body content. Use {{VARIABLE}} for dynamic values."
           phx-hook="PrettifyJson"
         ><%= Map.get(@test, :response_text_body, "") %></textarea>
-        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
           Use
           <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
             {"{{VARIABLE}}"}
@@ -3672,7 +3672,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         >
           <.icon name="hero-arrow-up-tray" class="w-3 h-3 inline mr-1" /> Upload file as body
         </label>
-        <span class="text-xs text-gray-500 dark:text-gray-400">
+        <span class="text-xs text-gray-500 dark:text-gray-300">
           Replaces the response body on save, whatever its size. Max {ReactiveProxyWeb.CoreComponents.format_bytes(
             @upload.max_file_size
           )}.
@@ -3685,7 +3685,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       >
         <div class="min-w-0 text-xs text-gray-700 dark:text-gray-300">
           <span class="font-mono break-all">{entry.client_name}</span>
-          <span class="text-gray-500 dark:text-gray-400">
+          <span class="text-gray-500 dark:text-gray-300">
             ({ReactiveProxyWeb.CoreComponents.format_bytes(entry.client_size)})
           </span>
           <span :if={entry.done?} class="ml-1 text-green-600 dark:text-green-400">
@@ -3867,7 +3867,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         </div>
 
         <%= if Map.get(@test, :response_headers, %{}) == %{} do %>
-          <div class="text-sm text-gray-500 dark:text-gray-400 text-center py-4">
+          <div class="text-sm text-gray-500 dark:text-gray-300 text-center py-4">
             No headers defined. Click "Add Header" to add one.
           </div>
         <% end %>
@@ -3906,7 +3906,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             id={"copy-test-id-editor-#{@test.id}"}
             data-copy-text={@test.id}
             data-no-expand="true"
-            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
             title="Copy test ID to clipboard"
           >
             <.icon name="hero-clipboard-document" class="w-4 h-4" />
@@ -3922,7 +3922,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       </label>
       <%= if Map.get(@test, :created_from_request_id) do %>
         <div class="flex items-center gap-2 mb-2">
-          <span class="text-sm text-gray-600 dark:text-gray-400 font-mono flex-1 truncate">
+          <span class="text-sm text-gray-600 dark:text-gray-300 font-mono flex-1 truncate">
             {Map.get(@test, :created_from_request_id)}
           </span>
           <button
@@ -3930,14 +3930,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             phx-hook="CopyContent"
             id={"copy-exchange-id-#{@test.id}"}
             data-copy-text={Map.get(@test, :created_from_request_id)}
-            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
             title="Copy exchange ID"
           >
             <.icon name="hero-clipboard-document" class="w-4 h-4" />
           </button>
         </div>
       <% else %>
-        <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
+        <p class="text-sm text-gray-500 dark:text-gray-300 mb-2">
           No exchange linked
         </p>
       <% end %>
@@ -4001,7 +4001,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           </option>
         <% end %>
       </select>
-      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+      <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
         Select an environment to use its variables. Use
         <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
           {"{{VARIABLE}}"}
@@ -4192,7 +4192,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               class="w-full px-3 py-2"
               required
             />
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Use
               <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
                 {"{{VARIABLE}}"}
@@ -4274,7 +4274,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               ]}
               placeholder="Request body content (optional). Use {{VARIABLE}} for substitution."
             ><%= Map.get(@test, :request_text_body, "") %></textarea>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Variables like
               <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
                 {"{{API_KEY}}"}
@@ -4367,7 +4367,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         </div>
         <div
           :if={Map.get(@test, :request_headers, %{}) == %{}}
-          class="text-sm text-gray-500 dark:text-gray-400 italic"
+          class="text-sm text-gray-500 dark:text-gray-300 italic"
         >
           No headers configured
         </div>
@@ -4455,7 +4455,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         </div>
         <div
           :if={Map.get(@test, :query_params, %{}) == %{}}
-          class="text-sm text-gray-500 dark:text-gray-400 italic"
+          class="text-sm text-gray-500 dark:text-gray-300 italic"
         >
           No query parameters configured
         </div>

@@ -152,7 +152,7 @@ defmodule ReactiveProxyWeb.ReactiveActionLink do
         "text-purple-600 hover:text-purple-900 dark:text-purple-400 dark:hover:text-purple-300"
 
       "gray" ->
-        "text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-300"
+        "text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-gray-300"
 
       _ ->
         "text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"

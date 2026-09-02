@@ -59,7 +59,7 @@
           >
             <div
               id="server-certificates-empty"
-              class="hidden only:block px-4 py-6 text-sm text-gray-500 dark:text-gray-400 text-center"
+              class="hidden only:block px-4 py-6 text-sm text-gray-500 dark:text-gray-300 text-center"
             >
               No server certificates yet. Upload one to serve reverse sites over HTTPS.
             </div>
@@ -97,7 +97,7 @@
               </div>
               <div class="px-4 py-3 w-52 flex-shrink-0">
                 <div class="flex items-center gap-1">
-                  <code class="text-xs font-mono text-gray-600 dark:text-gray-400">
+                  <code class="text-xs font-mono text-gray-600 dark:text-gray-300">
                     {truncated_fingerprint(cert.fingerprint_sha256)}
                   </code>
                   <button
@@ -206,7 +206,7 @@
             required
             class="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white border-gray-300 font-mono text-xs"
           ></textarea>
-          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
             Write-only: encrypted at rest on upload and never shown again.
           </p>
         </div>

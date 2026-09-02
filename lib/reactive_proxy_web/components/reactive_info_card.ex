@@ -124,7 +124,7 @@ defmodule ReactiveProxyWeb.ReactiveInfoCard do
       "purple" -> "text-purple-600 dark:text-purple-400"
       "indigo" -> "text-indigo-600 dark:text-indigo-400"
       "yellow" -> "text-yellow-600 dark:text-yellow-400"
-      _ -> "text-gray-600 dark:text-gray-400"
+      _ -> "text-gray-600 dark:text-gray-300"
     end
   end
 

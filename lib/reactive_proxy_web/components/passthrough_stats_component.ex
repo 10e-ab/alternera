@@ -99,7 +99,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
                 :for={{reason, count} <- @stats.fallback.reasons}
                 class="flex justify-between text-sm"
               >
-                <span class="text-gray-600 dark:text-gray-400">{format_reason(reason)}</span>
+                <span class="text-gray-600 dark:text-gray-300">{format_reason(reason)}</span>
                 <span class="text-gray-900 dark:text-white font-medium">
                   {format_number(count)}
                 </span>
@@ -126,7 +126,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
                 :for={{reason, count} <- get_rate_limited_reasons(@stats)}
                 class="flex justify-between text-sm"
               >
-                <span class="text-gray-600 dark:text-gray-400">
+                <span class="text-gray-600 dark:text-gray-300">
                   {format_rate_limit_reason(reason)}
                 </span>
                 <span class="text-gray-900 dark:text-white font-medium">
@@ -206,7 +206,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
 
       <div class="space-y-2">
         <div :for={metric <- @metric} class="flex justify-between items-center">
-          <span class="text-xs text-gray-600 dark:text-gray-400">{metric.label}</span>
+          <span class="text-xs text-gray-600 dark:text-gray-300">{metric.label}</span>
           <span class={[
             "text-lg font-semibold",
             Map.get(metric, :value_color, "text-gray-900 dark:text-white")
@@ -228,7 +228,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
         </div>
 
         <div :if={@is_empty} class="text-center py-4">
-          <p class="text-gray-500 dark:text-gray-400 text-xs">
+          <p class="text-gray-500 dark:text-gray-300 text-xs">
             {@empty_message}
           </p>
         </div>
@@ -333,7 +333,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   end
 
   defp status_code_color(_) do
-    "text-gray-600 dark:text-gray-400"
+    "text-gray-600 dark:text-gray-300"
   end
 
   # Rate Limiting Helper Functions

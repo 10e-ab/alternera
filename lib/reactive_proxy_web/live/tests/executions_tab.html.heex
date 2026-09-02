@@ -21,7 +21,7 @@
     <:action>
       <span
         :if={@paused && @pending_updates > 0}
-        class="px-2 py-1 text-xs bg-amber-600 text-white rounded-full animate-pulse whitespace-nowrap"
+        class="px-2 py-1 text-xs bg-amber-700 text-white rounded-full animate-pulse whitespace-nowrap"
       >
         {@pending_updates} pending
       </span>
@@ -31,7 +31,7 @@
         phx-click="toggle_pause"
         phx-target={@myself}
         phx-disable-with="Processing..."
-        class={"inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+        class={"inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(@paused, do: "bg-amber-700 hover:bg-amber-800 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
       >
         <%= if @paused do %>
           <.icon name="hero-play" class="w-4 h-4 sm:mr-1" />
@@ -51,7 +51,7 @@
           "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap phx-click-loading:opacity-75",
           if(map_size(@filter_errors) > 0,
             do:
-              "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+              "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
             else: "bg-blue-600 text-white hover:bg-blue-700"
           )
         ]}
@@ -82,7 +82,7 @@
         phx-target={@myself}
         class="flex items-center gap-2"
       >
-        <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">From</label>
+        <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">From</label>
         <input
           type="datetime-local"
           name="date_from"
@@ -95,7 +95,7 @@
             )
           ]}
         />
-        <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">To</label>
+        <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
         <input
           type="datetime-local"
           name="date_to"
@@ -242,7 +242,7 @@
           <div>{format_duration(execution_total_duration_us(execution))}</div>
           <div
             :if={execution_total_duration_us(execution)}
-            class="text-xs text-gray-500 dark:text-gray-400"
+            class="text-xs text-gray-500 dark:text-gray-300"
             title="matching + execution"
           >
             {format_duration(execution.matching_duration_us || 0)} + {format_duration(
@@ -288,20 +288,20 @@
               </h3>
               <dl class="space-y-2 text-sm">
                 <div class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-400">Test Name:</dt>
+                  <dt class="text-gray-500 dark:text-gray-300">Test Name:</dt>
                   <dd class="text-gray-900 dark:text-gray-100 font-medium">
                     {execution_test_name(execution)}
                   </dd>
                 </div>
                 <div class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-400">Match Type:</dt>
+                  <dt class="text-gray-500 dark:text-gray-300">Match Type:</dt>
                   <dd class="text-gray-900 dark:text-gray-100">
                     {execution.match_type || "-"}
                   </dd>
                 </div>
                 <%= if execution.triggered_by do %>
                   <div class="flex justify-between">
-                    <dt class="text-gray-500 dark:text-gray-400">Triggered By:</dt>
+                    <dt class="text-gray-500 dark:text-gray-300">Triggered By:</dt>
                     <dd class="text-gray-900 dark:text-gray-100">
                       {execution.triggered_by}
                     </dd>
@@ -314,19 +314,19 @@
               <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">Timing</h3>
               <dl class="space-y-2 text-sm">
                 <div class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-400">Executed At:</dt>
+                  <dt class="text-gray-500 dark:text-gray-300">Executed At:</dt>
                   <dd class="text-gray-900 dark:text-gray-100">
                     {format_timestamp(execution.inserted_at, @timezone)}
                   </dd>
                 </div>
                 <div class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-400">Matching:</dt>
+                  <dt class="text-gray-500 dark:text-gray-300">Matching:</dt>
                   <dd class="text-gray-900 dark:text-gray-100">
                     {format_duration(execution.matching_duration_us)}
                   </dd>
                 </div>
                 <div class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-400">Execution:</dt>
+                  <dt class="text-gray-500 dark:text-gray-300">Execution:</dt>
                   <dd class="text-gray-900 dark:text-gray-100">
                     {format_duration(execution.execution_duration_us)}
                   </dd>
@@ -334,7 +334,7 @@
                 <%!-- The figure the Duration column shows, so the two views
                       can be reconciled without adding them up by hand. --%>
                 <div :if={execution_total_duration_us(execution)} class="flex justify-between">
-                  <dt class="text-gray-500 dark:text-gray-400">Total:</dt>
+                  <dt class="text-gray-500 dark:text-gray-300">Total:</dt>
                   <dd class="font-medium text-gray-900 dark:text-gray-100">
                     {format_duration(execution_total_duration_us(execution))}
                   </dd>
@@ -347,14 +347,14 @@
                   class="flex justify-between"
                   title="Deliberate mock response delay — excluded from Execution and Total"
                 >
-                  <dt class="text-gray-500 dark:text-gray-400">Response Delay:</dt>
+                  <dt class="text-gray-500 dark:text-gray-300">Response Delay:</dt>
                   <dd class="text-amber-600 dark:text-amber-400">
                     {format_duration(execution_response_delay_us(execution))}
                   </dd>
                 </div>
                 <%= if execution.response_time_us do %>
                   <div class="flex justify-between">
-                    <dt class="text-gray-500 dark:text-gray-400">Response Time:</dt>
+                    <dt class="text-gray-500 dark:text-gray-300">Response Time:</dt>
                     <dd class="text-gray-900 dark:text-gray-100">
                       {format_duration(execution.response_time_us)}
                     </dd>
@@ -384,7 +384,7 @@
               <dl class="space-y-2 text-sm">
                 <%= if req["method"] || req[:method] do %>
                   <div class="flex gap-4">
-                    <dt class="text-gray-500 dark:text-gray-400 w-20">Method:</dt>
+                    <dt class="text-gray-500 dark:text-gray-300 w-20">Method:</dt>
                     <dd class="text-gray-900 dark:text-gray-100 font-mono">
                       {req["method"] || req[:method]}
                     </dd>
@@ -392,7 +392,7 @@
                 <% end %>
                 <%= if req["host"] || req[:host] do %>
                   <div class="flex gap-4">
-                    <dt class="text-gray-500 dark:text-gray-400 w-20">Host:</dt>
+                    <dt class="text-gray-500 dark:text-gray-300 w-20">Host:</dt>
                     <dd class="text-gray-900 dark:text-gray-100 font-mono">
                       {req["host"] || req[:host]}
                     </dd>
@@ -400,7 +400,7 @@
                 <% end %>
                 <%= if req["path"] || req[:path] do %>
                   <div class="flex gap-4">
-                    <dt class="text-gray-500 dark:text-gray-400 w-20">Path:</dt>
+                    <dt class="text-gray-500 dark:text-gray-300 w-20">Path:</dt>
                     <dd class="text-gray-900 dark:text-gray-100 font-mono break-all">
                       {req["path"] || req[:path]}
                     </dd>
@@ -409,11 +409,11 @@
                 <% headers = req["headers"] || req[:headers] %>
                 <%= if headers && map_size(headers) > 0 do %>
                   <div class="pt-2 border-t border-gray-200 dark:border-gray-600">
-                    <dt class="text-gray-500 dark:text-gray-400 mb-2">Headers:</dt>
+                    <dt class="text-gray-500 dark:text-gray-300 mb-2">Headers:</dt>
                     <dd class="space-y-1">
                       <%= for {key, value} <- headers do %>
                         <div class="flex gap-2 text-xs">
-                          <span class="text-gray-600 dark:text-gray-400 font-medium">{key}:</span>
+                          <span class="text-gray-600 dark:text-gray-300 font-medium">{key}:</span>
                           <span class="text-gray-900 dark:text-gray-100 font-mono break-all">
                             {value}
                           </span>
@@ -425,7 +425,7 @@
                 <% body = req["body_preview"] || req[:body_preview] %>
                 <%= if body && body != "" do %>
                   <div class="pt-2 border-t border-gray-200 dark:border-gray-600">
-                    <dt class="text-gray-500 dark:text-gray-400 mb-2">Body Preview:</dt>
+                    <dt class="text-gray-500 dark:text-gray-300 mb-2">Body Preview:</dt>
                     <dd class="bg-gray-100 dark:bg-gray-800 rounded p-2 text-xs font-mono text-gray-900 dark:text-gray-100 overflow-x-auto max-h-32 whitespace-pre-wrap break-all">
                       {body}
                     </dd>
@@ -445,7 +445,7 @@
               <dl class="space-y-2 text-sm">
                 <%= if resp["status_code"] || resp[:status_code] do %>
                   <div class="flex gap-4">
-                    <dt class="text-gray-500 dark:text-gray-400 w-24">Status Code:</dt>
+                    <dt class="text-gray-500 dark:text-gray-300 w-24">Status Code:</dt>
                     <dd class="text-gray-900 dark:text-gray-100 font-mono">
                       {resp["status_code"] || resp[:status_code]}
                     </dd>
@@ -454,11 +454,11 @@
                 <% resp_headers = resp["headers"] || resp[:headers] %>
                 <%= if resp_headers && map_size(resp_headers) > 0 do %>
                   <div class="pt-2 border-t border-gray-200 dark:border-gray-600">
-                    <dt class="text-gray-500 dark:text-gray-400 mb-2">Headers:</dt>
+                    <dt class="text-gray-500 dark:text-gray-300 mb-2">Headers:</dt>
                     <dd class="space-y-1">
                       <%= for {key, value} <- resp_headers do %>
                         <div class="flex gap-2 text-xs">
-                          <span class="text-gray-600 dark:text-gray-400 font-medium">{key}:</span>
+                          <span class="text-gray-600 dark:text-gray-300 font-medium">{key}:</span>
                           <span class="text-gray-900 dark:text-gray-100 font-mono break-all">
                             {value}
                           </span>
@@ -471,7 +471,7 @@
                   resp["body_preview"] || resp[:body_preview] || resp["body"] || resp[:body] %>
                 <%= if resp_body && resp_body != "" do %>
                   <div class="pt-2 border-t border-gray-200 dark:border-gray-600">
-                    <dt class="text-gray-500 dark:text-gray-400 mb-2">Body Preview:</dt>
+                    <dt class="text-gray-500 dark:text-gray-300 mb-2">Body Preview:</dt>
                     <dd class="bg-gray-100 dark:bg-gray-800 rounded p-2 text-xs font-mono text-gray-900 dark:text-gray-100 overflow-x-auto max-h-32 whitespace-pre-wrap break-all">
                       {resp_body}
                     </dd>
@@ -539,7 +539,7 @@
                         {item["assertion_type"] || item[:assertion_type] || "Assertion"}
                       </span>
                       <%= if item["operator"] || item[:operator] do %>
-                        <span class="text-xs text-gray-500 dark:text-gray-400">
+                        <span class="text-xs text-gray-500 dark:text-gray-300">
                           ({item["operator"] || item[:operator]})
                         </span>
                       <% end %>
@@ -568,7 +568,7 @@
                                 Diff <span class="text-red-500 ml-auto">− expected</span>
                                 <span class="text-blue-500 ml-1">+ actual</span>
                               </div>
-                              <pre class="font-mono text-xs leading-5 max-h-60 overflow-y-auto"><code><%= for {type, line} <- diff_lines do %><%= case type do %><% :removed -> %><span class="block bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 px-3">- {line}</span><% :added -> %><span class="block bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300 px-3">+ {line}</span><% :equal -> %><span class="block text-gray-500 dark:text-gray-400 px-3">  {line}</span><% :separator -> %><span class="block bg-blue-50 dark:bg-blue-900/20 text-blue-400 dark:text-blue-500 px-3 text-center">{line}</span><% end %><% end %></code></pre>
+                              <pre class="font-mono text-xs leading-5 max-h-60 overflow-y-auto"><code><%= for {type, line} <- diff_lines do %><%= case type do %><% :removed -> %><span class="block bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 px-3">- {line}</span><% :added -> %><span class="block bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300 px-3">+ {line}</span><% :equal -> %><span class="block text-gray-500 dark:text-gray-300 px-3">  {line}</span><% :separator -> %><span class="block bg-blue-50 dark:bg-blue-900/20 text-blue-400 dark:text-blue-500 px-3 text-center">{line}</span><% end %><% end %></code></pre>
                             </div>
                           <% else %>
                             <div class="text-xs text-red-600 dark:text-red-400">
@@ -594,7 +594,7 @@
                         <% else %>
                           <%= if expected_val do %>
                             <div class="flex gap-2">
-                              <span class="text-gray-500 dark:text-gray-400 flex-shrink-0">
+                              <span class="text-gray-500 dark:text-gray-300 flex-shrink-0">
                                 Expected:
                               </span>
                               <pre class="text-gray-900 dark:text-gray-100 font-mono text-xs break-all whitespace-pre-wrap max-h-40 overflow-y-auto bg-gray-50 dark:bg-gray-800 rounded p-2 flex-1"><code>{if is_binary(expected_val), do: expected_val, else: Jason.encode!(expected_val, pretty: true)}</code></pre>
@@ -602,7 +602,7 @@
                           <% end %>
                           <%= if actual_val do %>
                             <div class="flex gap-2">
-                              <span class="text-gray-500 dark:text-gray-400 flex-shrink-0">
+                              <span class="text-gray-500 dark:text-gray-300 flex-shrink-0">
                                 Actual:
                               </span>
                               <pre class="text-red-700 dark:text-red-300 font-mono text-xs break-all whitespace-pre-wrap max-h-40 overflow-y-auto bg-red-50 dark:bg-red-900/20 rounded p-2 flex-1"><code>{if is_binary(actual_val), do: actual_val, else: Jason.encode!(actual_val, pretty: true)}</code></pre>
@@ -611,7 +611,7 @@
                         <% end %>
                         <%= if item["reason"] || item[:reason] do %>
                           <div class="flex gap-2">
-                            <span class="text-gray-500 dark:text-gray-400 flex-shrink-0">
+                            <span class="text-gray-500 dark:text-gray-300 flex-shrink-0">
                               Reason:
                             </span>
                             <span class="text-red-600 dark:text-red-400">
@@ -660,7 +660,7 @@
                       </div>
                     <% end %>
                     <%= if item["description"] && item["description"] != "" do %>
-                      <div class="ml-7 mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      <div class="ml-7 mt-1 text-xs text-gray-500 dark:text-gray-300">
                         {item["description"]}
                       </div>
                     <% end %>
@@ -751,7 +751,7 @@
           Previous
         </button>
 
-        <span class="text-sm text-gray-500 dark:text-gray-400">
+        <span class="text-sm text-gray-500 dark:text-gray-300">
           Page {@current_page} of {@total_pages}
         </span>
 

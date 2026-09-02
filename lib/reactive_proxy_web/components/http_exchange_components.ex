@@ -406,7 +406,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <.protocol_badge protocol={Map.get(exchange, :client_protocol, "HTTP/1.1")} />
           <span
             :if={Map.get(exchange, :upstream_protocol)}
-            class="text-xs text-gray-400 dark:text-gray-500"
+            class="text-xs text-gray-600 dark:text-gray-300"
           >
             →
           </span>
@@ -684,7 +684,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Direction:</span>
               <div class="mt-1 flex items-center gap-2">
                 <.direction_badge direction={Map.get(@full_exchange, :direction, :forward)} />
-                <span class="text-xs text-gray-500 dark:text-gray-400">
+                <span class="text-xs text-gray-500 dark:text-gray-300">
                   {if normalize_direction(Map.get(@full_exchange, :direction, :forward)) == :reverse,
                     do: "Inbound (reverse proxy)",
                     else: "Outbound (forward proxy)"}
@@ -774,12 +774,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                           "matching time" and invites comparing it with the
                           per-rule number. --%>
                     <%= if rule_time do %>
-                      <span class="text-gray-500 dark:text-gray-400">
+                      <span class="text-gray-500 dark:text-gray-300">
                         {format_evaluation_time(rule_time)} total rule engine time
                       </span>
                     <% end %>
                     <%= if rule_version do %>
-                      <span class="text-gray-500 dark:text-gray-400">
+                      <span class="text-gray-500 dark:text-gray-300">
                         v{rule_version}
                       </span>
                     <% end %>
@@ -804,24 +804,24 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       <div class="flex items-center gap-2">
                         <.icon
                           name="hero-cog-8-tooth"
-                          class="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 flex-shrink-0"
+                          class="w-3.5 h-3.5 text-gray-600 dark:text-gray-300 flex-shrink-0"
                         />
                         <span class={[
                           "text-sm",
                           if(rule_info.id,
                             do: "text-gray-700 dark:text-gray-300",
-                            else: "text-gray-600 dark:text-gray-400"
+                            else: "text-gray-600 dark:text-gray-300"
                           )
                         ]}>
                           {rule_info.name}
                         </span>
                       </div>
                       <div :if={rule_info.id} class="mt-0.5 ml-5">
-                        <span class="text-xs font-medium text-gray-600 dark:text-gray-400">
+                        <span class="text-xs font-medium text-gray-600 dark:text-gray-300">
                           Rule ID:
                         </span>
                         <div class="mt-0.5 flex items-center gap-2">
-                          <code class="text-xs text-gray-600 dark:text-gray-400 font-mono">
+                          <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">
                             {rule_info.id}
                           </code>
                           <button
@@ -829,7 +829,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                             phx-hook="CopyContent"
                             id={"copy-rule-id-expanded-#{rule_info.id}-#{@full_exchange.id}"}
                             data-copy-text={rule_info.id}
-                            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                             title="Copy rule ID to clipboard"
                           >
                             <.icon name="hero-clipboard-document" class="w-3 h-3" />
@@ -1222,17 +1222,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Protocol Flow:</span>
       <div class="mt-1 flex items-center gap-2">
         <div :if={@client} class="flex items-center gap-2">
-          <span class="text-xs text-gray-500 dark:text-gray-400">Client →</span>
+          <span class="text-xs text-gray-500 dark:text-gray-300">Client →</span>
           <.protocol_badge protocol={@client} />
         </div>
-        <span class="text-xs text-gray-400 dark:text-gray-500">→</span>
+        <span class="text-xs text-gray-600 dark:text-gray-300">→</span>
         <div class="flex items-center gap-2">
-          <span class="text-xs text-gray-500 dark:text-gray-400">Upstream</span>
+          <span class="text-xs text-gray-500 dark:text-gray-300">Upstream</span>
           <.badge :if={@websocket?} color="green" variant="solid" class="text-xs">
             WebSocket (upgraded)
           </.badge>
           <.protocol_badge :if={@show_upstream_badge?} protocol={@upstream} />
-          <span :if={@show_no_upstream?} class="text-xs text-gray-400 dark:text-gray-500">
+          <span :if={@show_no_upstream?} class="text-xs text-gray-600 dark:text-gray-300">
             — (no upstream)
           </span>
         </div>
@@ -1488,7 +1488,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     if masked_value?(value) do
       "font-mono text-red-600 dark:text-red-400"
     else
-      "text-gray-600 dark:text-gray-400"
+      "text-gray-600 dark:text-gray-300"
     end
   end
 
@@ -2018,24 +2018,24 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         </div>
         <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
           <div>
-            <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Name:</span>
+            <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Name:</span>
             <p class="text-sm text-gray-800 dark:text-gray-200 mt-0.5">{@test.name}</p>
           </div>
           <%= if @test.description && @test.description != "" do %>
             <div>
-              <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Description:</span>
+              <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Description:</span>
               <p class="text-sm text-gray-800 dark:text-gray-200 mt-0.5">{@test.description}</p>
             </div>
           <% end %>
           <div class="flex items-center gap-4">
             <div>
-              <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Type:</span>
+              <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Type:</span>
               <span class="ml-1 text-sm text-gray-800 dark:text-gray-200">
                 {String.capitalize(to_string(@test.type))}
               </span>
             </div>
             <div>
-              <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Priority:</span>
+              <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Priority:</span>
               <span class="ml-1 text-sm text-gray-800 dark:text-gray-200">{@test.priority}</span>
             </div>
           </div>
@@ -2044,7 +2044,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <%= if @test_execution && @test_execution.assertion_results do %>
             <div class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-600">
               <div class="flex items-center justify-between mb-2">
-                <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Test Result:</span>
+                <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Test Result:</span>
                 <span class={[
                   "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
                   case @test_execution.execution_result do
@@ -2073,10 +2073,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <%= if @test_execution.assertion_results["assertions"] do %>
                 <div class="mt-2 space-y-2">
                   <div class="flex items-center justify-between mb-1">
-                    <span class="text-xs font-medium text-gray-600 dark:text-gray-400">
+                    <span class="text-xs font-medium text-gray-600 dark:text-gray-300">
                       Request Assertions:
                     </span>
-                    <span class="text-xs text-gray-500 dark:text-gray-400">
+                    <span class="text-xs text-gray-500 dark:text-gray-300">
                       {Map.get(@test_execution.assertion_results, "passed_count", 0)} passed, {Map.get(
                         @test_execution.assertion_results,
                         "failed_count",
@@ -2114,7 +2114,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                             </span>
                           </div>
                           <%= if result["description"] do %>
-                            <p class="text-gray-600 dark:text-gray-400 ml-4 mb-1">
+                            <p class="text-gray-600 dark:text-gray-300 ml-4 mb-1">
                               {result["description"]}
                             </p>
                           <% end %>
@@ -2148,15 +2148,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <% end %>
 
           <div>
-            <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Test ID:</span>
+            <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Test ID:</span>
             <div class="mt-0.5 flex items-center gap-2">
-              <code class="text-xs text-gray-600 dark:text-gray-400 font-mono">{@test.id}</code>
+              <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">{@test.id}</code>
               <button
                 type="button"
                 phx-hook="CopyContent"
                 id={"copy-test-id-expanded-#{@test.id}"}
                 data-copy-text={@test.id}
-                class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                 title="Copy test ID to clipboard"
               >
                 <.icon name="hero-clipboard-document" class="w-3 h-3" />
@@ -2172,9 +2172,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </div>
           <%= if @test_execution do %>
             <div>
-              <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Execution ID:</span>
+              <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Execution ID:</span>
               <div class="mt-0.5 flex items-center gap-2">
-                <code class="text-xs text-gray-600 dark:text-gray-400 font-mono">
+                <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">
                   {@test_execution.id}
                 </code>
                 <button
@@ -2182,7 +2182,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   phx-hook="CopyContent"
                   id={"copy-execution-id-expanded-#{@test_execution.id}"}
                   data-copy-text={@test_execution.id}
-                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                   title="Copy execution ID to clipboard"
                 >
                   <.icon name="hero-clipboard-document" class="w-3 h-3" />
@@ -2218,7 +2218,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         Connection
       </h4>
       <div :if={@inbound_connection_id} class="flex items-center gap-2">
-        <span class="text-xs text-gray-500 dark:text-gray-400">Inbound:</span>
+        <span class="text-xs text-gray-500 dark:text-gray-300">Inbound:</span>
         <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
           {@inbound_connection_id}
         </code>
@@ -2239,7 +2239,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         </button>
       </div>
       <div :if={@outbound_connection_id} class="flex items-center gap-2">
-        <span class="text-xs text-gray-500 dark:text-gray-400">Outbound:</span>
+        <span class="text-xs text-gray-500 dark:text-gray-300">Outbound:</span>
         <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
           {@outbound_connection_id}
         </code>

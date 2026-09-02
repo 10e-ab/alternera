@@ -106,7 +106,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           class="flex items-center gap-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded px-1 py-0.5 transition-colors"
           aria-label={if @collapsed, do: "Expand timeline", else: "Collapse timeline"}
         >
-          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
             <.icon
               name="hero-chevron-right"
               class={
@@ -127,11 +127,11 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
               <.icon name="hero-x-mark" class="w-4 h-4" />
             </button>
           <% else %>
-            <.icon name="hero-chart-bar" class="w-5 h-5 text-gray-500 dark:text-gray-400" />
+            <.icon name="hero-chart-bar" class="w-5 h-5 text-gray-500 dark:text-gray-300" />
           <% end %>
-          <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+          <h2 class="text-sm font-semibold text-gray-900 dark:text-white">
             Timeline
-          </h3>
+          </h2>
         </button>
 
         <%!-- Graph Type Tabs (only when expanded).
@@ -153,9 +153,9 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
             class={[
               "px-2 py-0.5 text-xs font-medium rounded transition-colors",
               if(@graph == id,
-                do: "bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-400",
+                do: "bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300",
                 else:
-                  "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+                  "text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
               )
             ]}
           >
@@ -186,7 +186,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           </span>
           <span
             :if={@resolution && !@collapsed}
-            class="text-xs px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400"
+            class="text-xs px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
           >
             {format_resolution(@resolution)}
           </span>
@@ -207,7 +207,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
             <%!-- Empty state when no data --%>
             <div
               :if={!@has_data && !@loading}
-              class="h-full flex items-center justify-center text-sm text-gray-500 dark:text-gray-400"
+              class="h-full flex items-center justify-center text-sm text-gray-500 dark:text-gray-300"
             >
               <.icon name="hero-chart-bar" class="w-5 h-5 mr-2 opacity-50" />
               {@empty_message}
@@ -218,7 +218,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
         <%!-- What the selected graph actually plots --%>
         <p
           :if={@caption}
-          class="px-4 pb-2 text-xs text-gray-500 dark:text-gray-400"
+          class="px-4 pb-2 text-xs text-gray-500 dark:text-gray-300"
         >
           {@caption}
         </p>
@@ -227,7 +227,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
       <%!-- Footer (only when expanded) --%>
       <div
         :if={!@collapsed}
-        class="px-4 py-2 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-400 flex items-center justify-between"
+        class="px-4 py-2 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-500 dark:text-gray-300 flex items-center justify-between"
       >
         <span>Drag on the chart to zoom into a time range</span>
         <%!-- Legend for multi-series charts - clickable to toggle series --%>

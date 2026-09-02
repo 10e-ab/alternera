@@ -9,7 +9,7 @@
           <h2 class="text-lg font-semibold text-gray-900 dark:text-white">
             Installation-wide
           </h2>
-          <p class="text-sm text-gray-500 dark:text-gray-400">
+          <p class="text-sm text-gray-500 dark:text-gray-300">
             Alerts about this installation as a whole — such as the secure forward-proxy endpoint
             certificate nearing expiry. Tenant-specific notifications live on each tenant's
             Notifications tab.
@@ -30,7 +30,7 @@
         <h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-white">
           Nothing to report
         </h3>
-        <p class="mt-1 mx-auto max-w-md text-sm text-gray-500 dark:text-gray-400">
+        <p class="mt-1 mx-auto max-w-md text-sm text-gray-500 dark:text-gray-300">
           This installation has no notifications of its own right now. That is the normal,
           healthy state — anything needing an operator's attention will show up here.
         </p>
@@ -45,7 +45,8 @@
           id={"notification-#{notification.id}"}
           class={[
             "px-6 py-4 flex items-start gap-4",
-            (notification.acknowledged || notification.resolved_at) && "opacity-60"
+            (notification.acknowledged || notification.resolved_at) &&
+              "bg-gray-50 dark:bg-gray-900/40"
           ]}
         >
           <%!-- Severity icon --%>
@@ -68,7 +69,7 @@
               ]}>
                 {format_severity(notification.severity)}
               </span>
-              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
                 {format_category(notification.category)}
               </span>
               <.recovered_badge
@@ -85,7 +86,7 @@
               <% end %>
             </div>
             <p class="mt-1 text-sm text-gray-700 dark:text-gray-300">{notification.message}</p>
-            <div class="mt-1 flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
+            <div class="mt-1 flex items-center gap-4 text-xs text-gray-500 dark:text-gray-300">
               <span>Created {format_datetime(notification.inserted_at, @timezone)}</span>
               <span :if={notification.resolved_at}>
                 Recovered {format_datetime(notification.resolved_at, @timezone)}

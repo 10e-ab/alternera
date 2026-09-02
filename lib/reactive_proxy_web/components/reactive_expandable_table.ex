@@ -187,7 +187,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                   <span class="inline-flex items-center gap-1 whitespace-nowrap">
                     {col.label}
                     <%= if col[:type] == "datetime" do %>
-                      <span class="text-[10px] text-gray-400 normal-case">
+                      <span class="text-[10px] text-gray-600 dark:text-gray-300 normal-case">
                         ({get_timezone_abbreviation(@timezone)})
                       </span>
                     <% end %>
@@ -247,13 +247,13 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
               <%= if is_stream do %>
                 <div
                   id={"#{@id}-empty"}
-                  class="hidden only:block px-4 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
+                  class="hidden only:block px-4 py-12 text-center text-sm text-gray-500 dark:text-gray-300"
                 >
                   {@empty_message}
                 </div>
               <% end %>
               <%= if !is_stream && @rows == [] do %>
-                <div class="px-4 py-12 text-center text-sm text-gray-500 dark:text-gray-400">
+                <div class="px-4 py-12 text-center text-sm text-gray-500 dark:text-gray-300">
                   {@empty_message}
                 </div>
               <% else %>
@@ -342,9 +342,9 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                       }
                     >
                       <div :if={@expanded_title} class="flex items-center mb-4">
-                        <h3 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
+                        <h2 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
                           {@expanded_title}
-                        </h3>
+                        </h2>
                       </div>
                       {render_slot(@expanded, row)}
                     </div>

@@ -5870,7 +5870,7 @@ defmodule ReactiveProxyWeb.SearchLive do
                     if(is_exchange_expanded, do: "rotate-90", else: "")
                 }
               />
-              <span class="text-xs text-gray-500 dark:text-gray-400 font-mono whitespace-nowrap flex-shrink-0">
+              <span class="text-xs text-gray-500 dark:text-gray-300 font-mono whitespace-nowrap flex-shrink-0">
                 {format_tree_timestamp(exchange.requested_at, @timezone)}
               </span>
               <.method_badge method={exchange.method} />
@@ -5882,7 +5882,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               <span class="font-mono text-xs text-gray-700 dark:text-gray-300 truncate flex-1 min-w-0">
                 {tree_display_url(exchange.url)}
               </span>
-              <span class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap flex-shrink-0">
+              <span class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap flex-shrink-0">
                 {tree_response_time(exchange.response_time_us)}
               </span>
             </button>

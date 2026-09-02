@@ -122,7 +122,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                   <.details_badge :if={message.is_fragmented} value="Fragmented" color="orange" />
                   <span
                     :if={!message.is_masked && !message.is_compressed && !message.is_fragmented}
-                    class="text-sm text-gray-500 dark:text-gray-400"
+                    class="text-sm text-gray-500 dark:text-gray-300"
                   >
                     None
                   </span>
@@ -233,7 +233,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                 d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
               />
             </svg>
-            <span class="text-sm text-gray-500 dark:text-gray-400">Loading details...</span>
+            <span class="text-sm text-gray-500 dark:text-gray-300">Loading details...</span>
           </div>
         <% end %>
       </:expanded>

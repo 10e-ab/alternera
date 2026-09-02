@@ -40,7 +40,7 @@
           >
             <div
               id="client-certificates-empty"
-              class="hidden only:block px-4 py-6 text-sm text-gray-500 dark:text-gray-400 text-center"
+              class="hidden only:block px-4 py-6 text-sm text-gray-500 dark:text-gray-300 text-center"
             >
               No client certificates yet. Upload one to present a client identity to upstream servers that require mTLS.
             </div>
@@ -53,7 +53,7 @@
                 <div class="truncate" title={cert.name}>{cert.name}</div>
                 <div
                   :if={cert.description}
-                  class="truncate text-xs font-normal text-gray-500 dark:text-gray-400"
+                  class="truncate text-xs font-normal text-gray-500 dark:text-gray-300"
                   title={cert.description}
                 >
                   {cert.description}
@@ -67,12 +67,12 @@
               </div>
               <div class="px-4 py-3 w-56 flex-shrink-0">
                 <code
-                  class="text-xs font-mono text-gray-600 dark:text-gray-400 break-all"
+                  class="text-xs font-mono text-gray-600 dark:text-gray-300 break-all"
                   title={cert.subject}
                 >
                   {cert.subject}
                 </code>
-                <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                <div class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                   {cert.key_type}
                 </div>
               </div>
@@ -96,7 +96,7 @@
               </div>
               <div class="px-4 py-3 w-52 flex-shrink-0">
                 <div class="flex items-center gap-1">
-                  <code class="text-xs font-mono text-gray-600 dark:text-gray-400">
+                  <code class="text-xs font-mono text-gray-600 dark:text-gray-300">
                     {truncated_fingerprint(cert.fingerprint_sha256)}
                   </code>
                   <button
@@ -236,7 +236,7 @@
             required
             class="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white border-gray-300 font-mono text-xs"
           ></textarea>
-          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
             Plaintext, traditional encrypted PEM, or PKCS#8 (PBES2). Write-only: encrypted at rest on upload and never shown again.
           </p>
         </div>
@@ -256,7 +256,7 @@
             placeholder="Leave empty for a plaintext key"
             class="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white border-gray-300"
           />
-          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
             Required when the private key is password-protected. Ignored for plaintext keys. Never stored.
           </p>
         </div>

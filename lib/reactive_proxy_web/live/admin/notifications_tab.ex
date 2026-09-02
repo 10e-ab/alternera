@@ -199,7 +199,7 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
   defp severity_icon_class(:error), do: "text-red-500 dark:text-red-400"
   defp severity_icon_class(:warning), do: "text-amber-500 dark:text-amber-400"
   defp severity_icon_class(:info), do: "text-blue-500 dark:text-blue-400"
-  defp severity_icon_class(_), do: "text-gray-500 dark:text-gray-400"
+  defp severity_icon_class(_), do: "text-gray-500 dark:text-gray-300"
 
   defp severity_text_class(:error), do: "text-red-800 dark:text-red-200"
   defp severity_text_class(:warning), do: "text-amber-800 dark:text-amber-200"
@@ -216,7 +216,7 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
     do: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400"
 
   defp severity_badge_class(_),
-    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-400"
+    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
 
   defp format_severity(:error), do: "Error"
   defp format_severity(:warning), do: "Warning"

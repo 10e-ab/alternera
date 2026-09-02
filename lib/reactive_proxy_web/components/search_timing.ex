@@ -23,7 +23,7 @@ defmodule ReactiveProxyWeb.Components.SearchTiming do
     <span
       :if={@search_elapsed_ms || @timeline_loading || @timeline_elapsed_ms}
       id={@id}
-      class={["inline-flex items-center gap-2 text-xs text-gray-400 dark:text-gray-500", @class]}
+      class={["inline-flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300", @class]}
     >
       <span :if={@search_elapsed_ms} title="Time to load the results table">
         <.icon name="hero-bolt" class="w-3 h-3 inline-block mr-0.5" />

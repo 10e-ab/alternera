@@ -78,7 +78,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           class="flex flex-1 items-center gap-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
           aria-label={if @collapsed, do: "Expand advanced search", else: "Collapse advanced search"}
         >
-          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
             <.icon
               name="hero-chevron-right"
               class={
@@ -93,7 +93,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           >
             Advanced Search
           </h3>
-          <p :if={!@collapsed} class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+          <p :if={!@collapsed} class="flex-1 text-sm text-gray-600 dark:text-gray-300">
             Build complex queries with AND/OR logic and nested groups
           </p>
         </button>
@@ -170,6 +170,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
             phx-click="toggle_group_enabled"
             phx-value-path={@path}
             phx-target={@target}
+            aria-label={if @enabled, do: "Disable this group", else: "Enable this group"}
             class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
           />
         </label>
@@ -185,7 +186,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               "px-2 py-1 text-xs font-semibold rounded transition-all duration-150",
               @combinator == "and" &&
                 "bg-blue-600 text-white hover:bg-blue-700",
-              @combinator == "or" && "bg-green-600 text-white hover:bg-green-700"
+              @combinator == "or" && "bg-green-700 text-white hover:bg-green-800"
             ]}
           >
             {String.upcase(@combinator)}
@@ -201,7 +202,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               "px-2 py-1 text-xs font-semibold rounded transition-all duration-150",
               @not_flag && "bg-red-600 text-white shadow-sm",
               !@not_flag &&
-                "bg-gray-200 text-gray-500 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-400 dark:hover:bg-gray-600"
+                "bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
             ]}
             title={
               if @not_flag,
@@ -349,6 +350,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
+          aria-label={if @enabled, do: "Disable this condition", else: "Enable this condition"}
           class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
         />
       </label>
@@ -366,6 +368,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         <select
           name="field"
           size="1"
+          aria-label="Condition field"
           class="w-full h-9 px-1 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         >
           <option
@@ -392,8 +395,8 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           <select
             name="operator"
             size="1"
+            aria-label="Condition operator"
             class="w-full h-9 px-1 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
-            title={"Available operators: #{inspect(@available_operators)}"}
           >
             <option
               :for={op <- @available_operators}
@@ -426,7 +429,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               placeholder="Key (optional)"
               class="flex-1 min-w-[100px] max-w-[150px] h-9 px-2 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
             />
-            <span class="flex-shrink-0 text-gray-500 dark:text-gray-400">=</span>
+            <span class="flex-shrink-0 text-gray-500 dark:text-gray-300">=</span>
             <input
               type="text"
               name="value_field"

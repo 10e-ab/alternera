@@ -1154,7 +1154,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     ~H"""
     <div>
       <span class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-        Authentication Methods <span class="text-red-500">*</span>
+        Authentication Methods <span class="text-red-600 dark:text-red-300">*</span>
       </span>
       <div class="mt-2 space-y-2">
         <label class="flex items-center gap-2">
@@ -1194,7 +1194,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
           <span class="text-sm text-gray-700 dark:text-gray-300">Client certificate</span>
         </label>
       </div>
-      <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+      <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
         Select at least one authentication method
       </p>
     </div>
@@ -1255,12 +1255,12 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
                 class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
               />
               <span class="text-sm text-gray-700 dark:text-gray-300">{cert.name}</span>
-              <span :if={cert.assigned?} class="text-xs text-gray-500 dark:text-gray-400">
+              <span :if={cert.assigned?} class="text-xs text-gray-500 dark:text-gray-300">
                 (currently assigned)
               </span>
             </label>
           </div>
-          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
             Unassigned certificates, plus any already assigned to this user. Unchecking one
             releases it for another user; it is not deleted.
           </p>
@@ -1268,7 +1268,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       </div>
     <% end %>
     <%= if @form["method_client_cert"] == "true" and @form["auth_match"] == "all" do %>
-      <p id={"#{@id_prefix}-tls-only-note"} class="text-xs text-gray-500 dark:text-gray-400">
+      <p id={"#{@id_prefix}-tls-only-note"} class="text-xs text-gray-500 dark:text-gray-300">
         Note: with "all" matching and a client certificate required, this user can
         only connect over TLS to the proxy port.
       </p>

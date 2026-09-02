@@ -145,7 +145,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
           aria-label={if @filters_collapsed, do: "Expand Filters", else: "Collapse Filters"}
         >
-          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
             <.icon
               name="hero-chevron-right"
               class={
@@ -166,7 +166,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           >
             {active_filter_count}
           </span>
-          <p :if={!@filters_collapsed} class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+          <p :if={!@filters_collapsed} class="flex-1 text-sm text-gray-600 dark:text-gray-300">
             Filter passthrough hosts
           </p>
         </button>
@@ -190,7 +190,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         <%!-- Item count --%>
         <span
           :if={@filters_collapsed && @hosts_data && @hosts_data.total_count > 0}
-          class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap"
+          class="text-sm text-gray-500 dark:text-gray-300 whitespace-nowrap"
         >
           Showing {min(@hosts_data.page * @hosts_data.per_page, @hosts_data.total_count)} of {@hosts_data.total_count} hosts
         </span>
@@ -205,7 +205,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             "p-1.5 rounded transition-colors",
             if(active_filter_count > 0,
               do:
-                "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
+                "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
               else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
             )
           ]}
@@ -220,7 +220,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           type="button"
           phx-click="toggle_pause"
           phx-target={@target}
-          class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
+          class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
           title={if @paused, do: "Resume", else: "Pause"}
           aria-label={if @paused, do: "Resume", else: "Pause"}
         >
@@ -349,7 +349,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                 if(has_filters,
                   do: "bg-gray-600 text-white hover:bg-gray-700",
                   else:
-                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                    "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
                 )
               ]}
             >
@@ -365,7 +365,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
               phx-click="toggle_pause"
               phx-target={@target}
               phx-disable-with="Processing..."
-              class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 flex items-center " <> if(@paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+              class={"px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 flex items-center " <> if(@paused, do: "bg-amber-700 hover:bg-amber-800 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
             >
               <%= if @paused do %>
                 <.icon name="hero-play" class="w-4 h-4" />
@@ -415,7 +415,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
       <div class="flex justify-center">
         <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
       </div>
-      <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">Loading hosts...</p>
+      <p class="mt-2 text-sm text-gray-500 dark:text-gray-300">Loading hosts...</p>
     </div>
 
     <%!-- Table with Pagination --%>
@@ -477,7 +477,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           </div>
           <div
             :if={!host.fallback_rate || host.fallback_rate == 0}
-            class="text-gray-400 dark:text-gray-500"
+            class="text-gray-600 dark:text-gray-300"
           >
             -
           </div>
@@ -562,7 +562,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                   if @hosts_data.page <= 1 do
                     "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
                   else
-                    "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
+                    "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
                   end
                 ]}
               >
@@ -604,7 +604,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
                   if @hosts_data.page * @hosts_data.per_page >= @hosts_data.total_count do
                     "bg-gray-200 text-gray-400 cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
                   else
-                    "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:bg-gray-700"
+                    "bg-white text-gray-500 hover:bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700"
                   end
                 ]}
               >

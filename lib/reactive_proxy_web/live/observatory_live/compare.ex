@@ -492,7 +492,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
   defp status_class(:error),
     do: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
 
-  defp status_class(:skip), do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400"
+  defp status_class(:skip), do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
   defp status_class(_), do: "bg-gray-100 text-gray-600"
 
   defp change_class(:regression),
@@ -508,10 +508,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
     do: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
 
   defp change_class(:removed),
-    do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400"
+    do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
 
   defp change_class(:unchanged),
-    do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400"
+    do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
 
   defp change_label(:regression), do: "Regression"
   defp change_label(:fixed), do: "Fixed"

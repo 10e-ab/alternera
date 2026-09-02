@@ -58,11 +58,11 @@ defmodule ReactiveProxyWeb.ReactiveEmptyState do
         "text-center py-4",
         @class
       ]}>
-        <p class="text-sm text-gray-500 dark:text-gray-400">
+        <p class="text-sm text-gray-500 dark:text-gray-300">
           {@message}
         </p>
         <%= if @description do %>
-          <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">
+          <p class="text-xs text-gray-600 dark:text-gray-300 mt-1">
             {@description}
           </p>
         <% end %>
@@ -75,7 +75,7 @@ defmodule ReactiveProxyWeb.ReactiveEmptyState do
         <%= if @icon do %>
           <div class="flex justify-center mb-4">
             <div class="rounded-full bg-gray-100 dark:bg-gray-800 p-3">
-              <.icon name={@icon} class="w-8 h-8 text-gray-400 dark:text-gray-500" />
+              <.icon name={@icon} class="w-8 h-8 text-gray-600 dark:text-gray-300" />
             </div>
           </div>
         <% end %>
@@ -83,7 +83,7 @@ defmodule ReactiveProxyWeb.ReactiveEmptyState do
           {@message}
         </h3>
         <%= if @description do %>
-          <p class="text-sm text-gray-500 dark:text-gray-400 max-w-md mx-auto">
+          <p class="text-sm text-gray-500 dark:text-gray-300 max-w-md mx-auto">
             {@description}
           </p>
         <% end %>

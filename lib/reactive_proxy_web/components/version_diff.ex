@@ -21,7 +21,7 @@ defmodule ReactiveProxyWeb.Components.VersionDiff do
     ~H"""
     <div class="space-y-3">
       <%= if map_size(@changes) == 0 do %>
-        <p class="text-sm text-gray-500 dark:text-gray-400 italic">No changes</p>
+        <p class="text-sm text-gray-500 dark:text-gray-300 italic">No changes</p>
       <% else %>
         <div
           :for={{field, diff} <- Enum.sort(@changes)}
@@ -97,8 +97,8 @@ defmodule ReactiveProxyWeb.Components.VersionDiff do
           "px-2 py-0.5",
           type == :added && "bg-green-50 dark:bg-green-900/20 text-green-800 dark:text-green-300",
           type == :removed && "bg-red-50 dark:bg-red-900/20 text-red-800 dark:text-red-300",
-          type == :equal && "text-gray-600 dark:text-gray-400",
-          type == :separator && "text-gray-400 dark:text-gray-500 italic"
+          type == :equal && "text-gray-600 dark:text-gray-300",
+          type == :separator && "text-gray-600 dark:text-gray-300 italic"
         ]}
       >{line_marker(type)}{line}</pre>
     </div>

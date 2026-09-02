@@ -129,6 +129,7 @@ defmodule ReactiveProxyWeb.Layouts do
         <.link
           navigate="/"
           class="flex items-center gap-2 whitespace-nowrap shrink-0"
+          aria-label="Reactive Proxy"
           data-palette-exclude
         >
           <.icon name="hero-signal" class="w-7 h-7 text-blue-600" />
@@ -150,7 +151,7 @@ defmodule ReactiveProxyWeb.Layouts do
           </span>
           <span
             :if={!@navbar_hibernating}
-            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400"
+            class="inline-flex items-center px-2 py-0.5 rounded text-xs font-mono bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
             title="LiveView process memory"
           >
             <.icon name="hero-cpu-chip" class="w-3 h-3 mr-1" />
@@ -159,7 +160,7 @@ defmodule ReactiveProxyWeb.Layouts do
           <button
             type="button"
             phx-click="run_gc"
-            class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-600 dark:text-gray-400 transition-colors"
+            class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-600 dark:text-gray-300 transition-colors"
             title="Run garbage collection"
             data-palette-exclude
           >
@@ -173,7 +174,7 @@ defmodule ReactiveProxyWeb.Layouts do
         type="button"
         x-data="{ isMac: window.ReactiveProxy?.isMac }"
         x-on:click="$dispatch('palette:open')"
-        class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs text-gray-400 dark:text-gray-400 bg-gray-100 dark:bg-gray-700 border border-transparent dark:border-gray-600 hover:bg-gray-200 dark:hover:bg-gray-600 hover:text-gray-600 dark:hover:text-gray-300 transition-colors whitespace-nowrap shrink-0"
+        class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 border border-transparent dark:border-gray-600 hover:bg-gray-200 dark:hover:bg-gray-600 hover:text-gray-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
         title="Open command palette"
         data-palette-exclude
       >
@@ -186,6 +187,7 @@ defmodule ReactiveProxyWeb.Layouts do
       <%!-- Navigation (fills remaining space, right-aligned) --%>
       <nav
         class="flex-1 flex items-center justify-end gap-1"
+        aria-label="Main"
         data-palette-section="Navigation"
       >
         <%= if @current_user && @current_user.current_tenant_id && ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
@@ -563,7 +565,7 @@ defmodule ReactiveProxyWeb.Layouts do
       >
         <div class="py-1">
           <%= if @selectable_tenants == [] do %>
-            <div class="px-4 py-2 text-sm text-gray-500 dark:text-gray-400">
+            <div class="px-4 py-2 text-sm text-gray-500 dark:text-gray-300">
               No tenants available
             </div>
           <% else %>
@@ -595,7 +597,7 @@ defmodule ReactiveProxyWeb.Layouts do
                       <.icon name="hero-check" class="w-4 h-4 text-green-600 dark:text-green-400" />
                     <% end %>
                   </div>
-                  <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  <div class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Role: {format_role(membership.role)}
                   </div>
                 </.link>

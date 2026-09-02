@@ -225,7 +225,7 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
             Connection
           </h4>
           <div class="flex items-center gap-2">
-            <span class="text-xs text-gray-500 dark:text-gray-400">Inbound:</span>
+            <span class="text-xs text-gray-500 dark:text-gray-300">Inbound:</span>
             <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
               {error.inbound_connection_id}
             </code>

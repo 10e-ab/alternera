@@ -835,7 +835,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
               "inline-flex items-center px-2 py-1 text-xs font-medium rounded-md transition-colors",
               @show_history && "bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300",
               !@show_history &&
-                "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-400 dark:hover:bg-gray-600"
+                "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
             ]}
           >
             <span class="hero-clock w-3.5 h-3.5 mr-1" /> History
@@ -944,7 +944,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                 type="checkbox"
                 label="Continue Processing"
               />
-              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+              <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
                 When enabled, matching rules with lower priority will also be evaluated and applied
               </p>
             </div>
@@ -955,7 +955,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                 <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
                   Labels
                 </h4>
-                <span class="text-xs text-gray-500 dark:text-gray-400">
+                <span class="text-xs text-gray-500 dark:text-gray-300">
                   Key-value pairs to organize and filter rules
                 </span>
               </div>
@@ -1142,7 +1142,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                       </div>
                     <% "path" -> %>
                       <div>
-                        <div class="text-xs text-gray-600 dark:text-gray-400 mb-1">
+                        <div class="text-xs text-gray-600 dark:text-gray-300 mb-1">
                           Pattern & Operator
                         </div>
                         <div class="flex space-x-2">
@@ -1286,7 +1286,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
               <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
                 Configuration Overrides (Optional)
               </h4>
-              <p class="text-xs text-gray-500 dark:text-gray-400 mb-4">
+              <p class="text-xs text-gray-500 dark:text-gray-300 mb-4">
                 Override tenant-level settings for requests matching this rule
               </p>
 
@@ -1463,7 +1463,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
 
                   <%= case transformation["type"] do %>
                     <% "protocol" -> %>
-                      <div class="text-xs text-gray-600 dark:text-gray-400 mb-1">
+                      <div class="text-xs text-gray-600 dark:text-gray-300 mb-1">
                         Target Protocol
                       </div>
                       <div class="flex items-center space-x-2">
@@ -1525,7 +1525,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                     <% "headers" -> %>
                       <div class="space-y-2">
                         <div>
-                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                          <label class="text-xs text-gray-600 dark:text-gray-300">
                             Add Headers (JSON format)
                           </label>
                           <textarea
@@ -1540,7 +1540,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           ><%= Jason.encode!(transformation["add"] || %{}) %></textarea>
                         </div>
                         <div>
-                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                          <label class="text-xs text-gray-600 dark:text-gray-300">
                             Modify Headers (JSON format - replaces existing values)
                           </label>
                           <textarea
@@ -1555,7 +1555,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           ><%= Jason.encode!(transformation["modify"] || %{}) %></textarea>
                         </div>
                         <div>
-                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                          <label class="text-xs text-gray-600 dark:text-gray-300">
                             Remove Headers (comma-separated)
                           </label>
                           <input
@@ -1574,7 +1574,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                     <% "query" -> %>
                       <div class="space-y-2">
                         <div>
-                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                          <label class="text-xs text-gray-600 dark:text-gray-300">
                             Add Query Parameters (JSON format)
                           </label>
                           <textarea
@@ -1589,7 +1589,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           ><%= Jason.encode!(transformation["add"] || %{}) %></textarea>
                         </div>
                         <div>
-                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                          <label class="text-xs text-gray-600 dark:text-gray-300">
                             Modify Query Parameters (JSON format - replaces existing values)
                           </label>
                           <textarea
@@ -1604,7 +1604,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           ><%= Jason.encode!(transformation["modify"] || %{}) %></textarea>
                         </div>
                         <div>
-                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                          <label class="text-xs text-gray-600 dark:text-gray-300">
                             Remove Query Parameters (comma-separated)
                           </label>
                           <input
@@ -1623,7 +1623,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                     <% "body" -> %>
                       <div class="space-y-2">
                         <div>
-                          <label class="text-xs text-gray-600 dark:text-gray-400">Action</label>
+                          <label class="text-xs text-gray-600 dark:text-gray-300">Action</label>
                           <select
                             name={"transformation[request][#{key}][action]"}
                             phx-change="update_body_action"
@@ -1686,7 +1686,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         <%= case transformation["action"] do %>
                           <% action when action in ["replace", "append", "prepend"] -> %>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                              <label class="text-xs text-gray-600 dark:text-gray-300">Value</label>
                               <textarea
                                 phx-blur="update_transformation"
                                 phx-value-type="request"
@@ -1700,7 +1700,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             </div>
                           <% "regex_replace" -> %>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">Pattern</label>
+                              <label class="text-xs text-gray-600 dark:text-gray-300">Pattern</label>
                               <input
                                 type="text"
                                 phx-blur="update_transformation"
@@ -1714,7 +1714,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                               />
                             </div>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Replacement
                               </label>
                               <input
@@ -1731,7 +1731,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             </div>
                           <% action when action in ["json_set", "json_remove"] -> %>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Field Path (dot notation, e.g., user.email)
                               </label>
                               <input
@@ -1748,7 +1748,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             </div>
                             <%= if action == "json_set" do %>
                               <div>
-                                <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                                <label class="text-xs text-gray-600 dark:text-gray-300">Value</label>
                                 <input
                                   type="text"
                                   phx-blur="update_transformation"
@@ -1764,7 +1764,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             <% end %>
                           <% "json_merge" -> %>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 JSON to merge
                               </label>
                               <textarea
@@ -1780,7 +1780,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             </div>
                           <% action when action in ["xml_set", "xml_remove"] -> %>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Element Path (e.g., root/user/name)
                               </label>
                               <input
@@ -1797,7 +1797,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             </div>
                             <%= if action == "xml_set" do %>
                               <div>
-                                <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                                <label class="text-xs text-gray-600 dark:text-gray-300">Value</label>
                                 <input
                                   type="text"
                                   phx-blur="update_transformation"
@@ -1813,7 +1813,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             <% end %>
                           <% "xml_add_element" -> %>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Parent Path (e.g., root/container)
                               </label>
                               <input
@@ -1829,7 +1829,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                               />
                             </div>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Element Name
                               </label>
                               <input
@@ -1845,7 +1845,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                               />
                             </div>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Value (optional)
                               </label>
                               <input
@@ -1862,7 +1862,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             </div>
                           <% "xml_set_attribute" -> %>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Element Path (e.g., root/item)
                               </label>
                               <input
@@ -1878,7 +1878,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                               />
                             </div>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Attribute Name
                               </label>
                               <input
@@ -1894,7 +1894,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                               />
                             </div>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                              <label class="text-xs text-gray-600 dark:text-gray-300">Value</label>
                               <input
                                 type="text"
                                 phx-blur="update_transformation"
@@ -1968,7 +1968,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                     <% "headers" -> %>
                       <div class="space-y-2">
                         <div>
-                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                          <label class="text-xs text-gray-600 dark:text-gray-300">
                             Add Headers (JSON format)
                           </label>
                           <textarea
@@ -1983,7 +1983,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           ><%= Jason.encode!(transformation["add"] || %{}) %></textarea>
                         </div>
                         <div>
-                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                          <label class="text-xs text-gray-600 dark:text-gray-300">
                             Modify Headers (JSON format - replaces existing values)
                           </label>
                           <textarea
@@ -1998,7 +1998,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           ><%= Jason.encode!(transformation["modify"] || %{}) %></textarea>
                         </div>
                         <div>
-                          <label class="text-xs text-gray-600 dark:text-gray-400">
+                          <label class="text-xs text-gray-600 dark:text-gray-300">
                             Remove Headers (comma-separated)
                           </label>
                           <input
@@ -2017,7 +2017,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                     <% "body" -> %>
                       <div class="space-y-2">
                         <div>
-                          <label class="text-xs text-gray-600 dark:text-gray-400">Action</label>
+                          <label class="text-xs text-gray-600 dark:text-gray-300">Action</label>
                           <select
                             name={"transformation[response][#{key}][action]"}
                             phx-change="update_body_action"
@@ -2080,7 +2080,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                         <%= case transformation["action"] do %>
                           <% action when action in ["replace", "append", "prepend"] -> %>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                              <label class="text-xs text-gray-600 dark:text-gray-300">Value</label>
                               <textarea
                                 phx-blur="update_transformation"
                                 phx-value-type="response"
@@ -2094,7 +2094,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             </div>
                           <% "regex_replace" -> %>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">Pattern</label>
+                              <label class="text-xs text-gray-600 dark:text-gray-300">Pattern</label>
                               <input
                                 type="text"
                                 phx-blur="update_transformation"
@@ -2108,7 +2108,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                               />
                             </div>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Replacement
                               </label>
                               <input
@@ -2125,7 +2125,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             </div>
                           <% action when action in ["json_set", "json_remove"] -> %>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Field Path (dot notation, e.g., user.email)
                               </label>
                               <input
@@ -2142,7 +2142,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             </div>
                             <%= if action == "json_set" do %>
                               <div>
-                                <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                                <label class="text-xs text-gray-600 dark:text-gray-300">Value</label>
                                 <input
                                   type="text"
                                   phx-blur="update_transformation"
@@ -2158,7 +2158,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             <% end %>
                           <% "json_merge" -> %>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 JSON to merge
                               </label>
                               <textarea
@@ -2174,7 +2174,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             </div>
                           <% action when action in ["xml_set", "xml_remove"] -> %>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Element Path (e.g., root/user/name)
                               </label>
                               <input
@@ -2191,7 +2191,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             </div>
                             <%= if action == "xml_set" do %>
                               <div>
-                                <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                                <label class="text-xs text-gray-600 dark:text-gray-300">Value</label>
                                 <input
                                   type="text"
                                   phx-blur="update_transformation"
@@ -2207,7 +2207,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             <% end %>
                           <% "xml_add_element" -> %>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Parent Path (e.g., root/container)
                               </label>
                               <input
@@ -2223,7 +2223,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                               />
                             </div>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Element Name
                               </label>
                               <input
@@ -2239,7 +2239,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                               />
                             </div>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Value (optional)
                               </label>
                               <input
@@ -2256,7 +2256,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             </div>
                           <% "xml_set_attribute" -> %>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Element Path (e.g., root/item)
                               </label>
                               <input
@@ -2272,7 +2272,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                               />
                             </div>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">
+                              <label class="text-xs text-gray-600 dark:text-gray-300">
                                 Attribute Name
                               </label>
                               <input
@@ -2288,7 +2288,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                               />
                             </div>
                             <div>
-                              <label class="text-xs text-gray-600 dark:text-gray-400">Value</label>
+                              <label class="text-xs text-gray-600 dark:text-gray-300">Value</label>
                               <input
                                 type="text"
                                 phx-blur="update_transformation"

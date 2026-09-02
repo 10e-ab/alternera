@@ -2062,7 +2062,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 </div>
                 <div
                   :if={rule.description && rule.description != ""}
-                  class="text-xs text-gray-500 dark:text-gray-400 truncate"
+                  class="text-xs text-gray-500 dark:text-gray-300 truncate"
                 >
                   {rule.description}
                 </div>
@@ -2153,7 +2153,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
       <div>
         <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Settings:</span>
-        <div class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+        <div class="mt-1 text-sm text-gray-600 dark:text-gray-300">
           Priority {@rule.priority} · {if Map.get(@rule, :continue, false),
             do: "Continue",
             else: "Terminal"} · {if @rule.enabled, do: "Enabled", else: "Disabled"}
@@ -2187,7 +2187,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         lines={transformation_lines(@rule.response_transformations)}
       />
 
-      <div class="text-xs text-gray-400 dark:text-gray-500">
+      <div class="text-xs text-gray-600 dark:text-gray-300">
         Created {format_rule_datetime(@rule.inserted_at)} · Updated {format_rule_datetime(
           @rule.updated_at
         )}
@@ -2212,7 +2212,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
             <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2 whitespace-nowrap">
               {key}:
             </dt>
-            <dd class="break-all flex-1 text-gray-600 dark:text-gray-400" title={value}>
+            <dd class="break-all flex-1 text-gray-600 dark:text-gray-300" title={value}>
               {truncate_display(value)}
             </dd>
           </div>
@@ -2903,7 +2903,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md shadow-sm",
               if(@compiling || @enabled_rules_count == 0,
                 do: "bg-gray-300 text-gray-500 cursor-not-allowed",
-                else: "bg-green-600 text-white hover:bg-green-700"
+                else: "bg-green-700 text-white hover:bg-green-800"
               )
             ]}
           >
@@ -3003,7 +3003,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           />
 
           <%= if @compilation_status && @compilation_status.compiled_at do %>
-            <div class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
+            <div class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">
               Last compiled: {format_datetime(@compilation_status.compiled_at)}
             </div>
           <% end %>
@@ -3225,7 +3225,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               placeholder="e.g., Production v1, Testing headers..."
               class="mt-1 block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-green-500 focus:border-green-500 dark:bg-gray-700 dark:text-white sm:text-sm"
             />
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Give this version a descriptive name to identify it later
             </p>
           </div>
@@ -3244,7 +3244,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               <label for="record-execution" class="font-medium text-gray-700 dark:text-gray-300">
                 Record rule execution
               </label>
-              <p class="text-gray-500 dark:text-gray-400">
+              <p class="text-gray-500 dark:text-gray-300">
                 Save detailed rule execution records to the database for performance analysis
               </p>
             </div>
@@ -3264,7 +3264,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               <label for="record-exchanges" class="font-medium text-gray-700 dark:text-gray-300">
                 Record HTTP exchanges
               </label>
-              <p class="text-gray-500 dark:text-gray-400">
+              <p class="text-gray-500 dark:text-gray-300">
                 Store all HTTP requests and responses in the database (will impact performance with high traffic)
               </p>
             </div>
@@ -3284,7 +3284,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               <label for="debug-mode" class="font-medium text-gray-700 dark:text-gray-300">
                 Enable debug mode
               </label>
-              <p class="text-gray-500 dark:text-gray-400">
+              <p class="text-gray-500 dark:text-gray-300">
                 Generate detailed compilation logs for troubleshooting rule issues
               </p>
             </div>

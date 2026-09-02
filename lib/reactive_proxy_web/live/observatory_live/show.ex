@@ -261,7 +261,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
           </div>
           <p
             :if={(@run.skipped_count || 0) > 0}
-            class="-mt-4 mb-6 text-xs text-gray-500 dark:text-gray-400"
+            class="-mt-4 mb-6 text-xs text-gray-500 dark:text-gray-300"
           >
             Unscored cases <span class="font-medium">run and report a verdict</span>
             — they are not switched off. A suite leaves a case unscored when it is
@@ -421,13 +421,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
     do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"
 
   defp run_status_class(:pending),
-    do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400"
+    do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
 
   defp run_status_class(:error),
     do: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
 
   defp run_status_class(:skip),
-    do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400"
+    do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
 
   defp run_status_class(_), do: "bg-gray-100 text-gray-600"
 

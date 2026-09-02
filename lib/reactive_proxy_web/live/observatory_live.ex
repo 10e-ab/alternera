@@ -2140,7 +2140,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   <%!-- Proxy Overhead Chart --%>
                   <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
                     <h2 class="text-lg font-medium mb-1">Proxy Overhead</h2>
-                    <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                    <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
                       Additional response time added by the proxy (avg - direct avg)
                     </p>
                     <div
@@ -2155,7 +2155,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   <%!-- Server-Side Protocol Overhead Chart --%>
                   <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
                     <h2 class="text-lg font-medium mb-1">Server-Side Protocol Overhead</h2>
-                    <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                    <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
                       Server-measured overhead per protocol (total request − outbound)
                     </p>
                     <div
@@ -2255,7 +2255,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               phx-change="change_date_range"
               class="flex items-center gap-2"
             >
-              <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">From</label>
+              <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">From</label>
               <input
                 type="datetime-local"
                 name="date_from"
@@ -2268,7 +2268,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   )
                 ]}
               />
-              <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">To</label>
+              <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
               <input
                 type="datetime-local"
                 name="date_to"
@@ -2375,7 +2375,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center",
                   if(@system_running?,
                     do:
-                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
                     else: "bg-blue-600 text-white hover:bg-blue-700"
                   )
                 ]}
@@ -2426,7 +2426,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                     </div>
                     <%= if @selected_system_test_mode == "failed" do %>
                       <%= if @last_failed_files == [] do %>
-                        <p class="text-xs text-gray-500 dark:text-gray-400 px-2 py-2">
+                        <p class="text-xs text-gray-500 dark:text-gray-300 px-2 py-2">
                           No failed files in the last run
                         </p>
                       <% else %>
@@ -2475,7 +2475,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                           if(@runner_available?,
                             do: "bg-blue-600 text-white hover:bg-blue-700",
                             else:
-                              "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                              "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
                           )
                         ]}
                       >
@@ -2499,7 +2499,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 flex items-center",
                   if(@conformance_running?,
                     do:
-                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
                     else: "bg-purple-600 text-white hover:bg-purple-700"
                   )
                 ]}
@@ -2586,12 +2586,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                             "block",
                             if(suite.available?,
                               do: "text-gray-800 dark:text-gray-200",
-                              else: "text-gray-400 dark:text-gray-500"
+                              else: "text-gray-600 dark:text-gray-300"
                             )
                           ]}>
                             {suite.name}
                           </span>
-                          <span class="block text-xs text-gray-500 dark:text-gray-400">
+                          <span class="block text-xs text-gray-500 dark:text-gray-300">
                             {suite.target}
                           </span>
                           <span
@@ -2619,7 +2619,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                             @conformance_running? or
                             MapSet.size(@selected_conformance_suites) == 0,
                           do:
-                            "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+                            "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
                           else: "bg-purple-600 text-white hover:bg-purple-700"
                         )
                       ]}
@@ -2639,8 +2639,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 flex items-center",
                   if(@load_running?,
                     do:
-                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
-                    else: "bg-green-600 text-white hover:bg-green-700"
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
+                    else: "bg-green-700 text-white hover:bg-green-800"
                   )
                 ]}
                 disabled={@load_running?}
@@ -2771,8 +2771,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                             MapSet.size(@selected_load_protocols) == 0 or
                             MapSet.size(@selected_payloads) == 0,
                           do:
-                            "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
-                          else: "bg-green-600 text-white hover:bg-green-700"
+                            "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
+                          else: "bg-green-700 text-white hover:bg-green-800"
                         )
                       ]}
                     >
@@ -2853,7 +2853,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               <%= if name = run_target_name(run) do %>
                 <span class="truncate" title={name}>{name}</span>
               <% else %>
-                <span class="text-gray-400 dark:text-gray-500">—</span>
+                <span class="text-gray-600 dark:text-gray-300">—</span>
               <% end %>
             </:col>
             <:col :let={run} label="Status" class="w-20">
@@ -3177,7 +3177,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                         <div class="text-xs font-medium text-gray-900 dark:text-gray-100">
                           {result.test_name}
                         </div>
-                        <div class="font-mono text-xs text-gray-500 dark:text-gray-400">
+                        <div class="font-mono text-xs text-gray-500 dark:text-gray-300">
                           {result.test_file}
                         </div>
                       <% else %>
@@ -3206,7 +3206,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                               <summary class="text-xs text-gray-500 cursor-pointer">
                                 Stacktrace
                               </summary>
-                              <pre class="mt-1 p-2 text-xs font-mono bg-gray-100 dark:bg-gray-800 rounded overflow-auto max-h-32 whitespace-pre-wrap text-gray-600 dark:text-gray-400">{result.stacktrace}</pre>
+                              <pre class="mt-1 p-2 text-xs font-mono bg-gray-100 dark:bg-gray-800 rounded overflow-auto max-h-32 whitespace-pre-wrap text-gray-600 dark:text-gray-300">{result.stacktrace}</pre>
                             </details>
                           <% end %>
                         </details>
@@ -3881,8 +3881,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp status_class(:running),
     do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"
 
-  defp status_class(:pending), do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400"
-  defp status_class(:skip), do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400"
+  defp status_class(:pending), do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+  defp status_class(:skip), do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
 
   defp status_class(:error),
     do: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
@@ -4026,7 +4026,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </span>
                   <span
                     :if={not target.enabled}
-                    class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400"
+                    class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-300"
                   >
                     disabled
                   </span>
@@ -4437,7 +4437,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               placeholder={if(@editing, do: "unchanged", else: nil)}
             />
           </div>
-          <p :if={@editing} class="text-xs text-gray-500 dark:text-gray-400 -mt-2">
+          <p :if={@editing} class="text-xs text-gray-500 dark:text-gray-300 -mt-2">
             Leave an API key blank to keep the stored key.
           </p>
           <div>
@@ -4557,12 +4557,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                     class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="text-gray-800 dark:text-gray-200">{suite.name}</span>
-                  <span class="text-xs text-gray-500 dark:text-gray-400 truncate">
+                  <span class="text-xs text-gray-500 dark:text-gray-300 truncate">
                     {suite.target}
                   </span>
                 </label>
               </div>
-              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
                 Conformance suites run one after another against the local target's listeners.
               </p>
             </div>
@@ -6169,7 +6169,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp exchange_filter_link(%{tenant_id: tid} = assigns) when tid in [nil, ""] do
     ~H"""
     <div
-      class="pt-1 text-xs text-gray-400 dark:text-gray-500"
+      class="pt-1 text-xs text-gray-600 dark:text-gray-300"
       title={"Cannot link to exchanges — '#{@tenant_name}' tenant not found in this environment"}
     >
       Filter HTTP exchanges by this run (unavailable — '{@tenant_name}' tenant missing)

@@ -124,7 +124,7 @@
           <%!-- Every child of a phx-update="stream" container needs an id, the
                 empty state included. --%>
           <tr id="scenarios-empty" class="hidden only:table-row">
-            <td colspan="6" class="px-6 py-12 text-center text-gray-500 dark:text-gray-400">
+            <td colspan="6" class="px-6 py-12 text-center text-gray-500 dark:text-gray-300">
               <div class="flex flex-col items-center">
                 <.icon name="hero-beaker" class="w-12 h-12 mb-4 text-gray-400" />
                 <p class="text-lg font-medium">No scenarios found</p>
@@ -183,27 +183,27 @@
                       </span>
                     <% end %>
                   </div>
-                  <div class="text-sm text-gray-500 dark:text-gray-400 truncate">
+                  <div class="text-sm text-gray-500 dark:text-gray-300 truncate">
                     {scenario.description || ""}
                   </div>
                 </div>
 
                 <%!-- Steps column --%>
-                <div class="hidden sm:block w-24 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                <div class="hidden sm:block w-24 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-300">
                   <span class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-full bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300">
                     {length(scenario.steps || [])} steps
                   </span>
                 </div>
 
                 <%!-- Failure Mode column --%>
-                <div class="hidden md:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                <div class="hidden md:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-300">
                   {failure_mode_label(scenario.failure_mode)}
                 </div>
 
                 <%!-- Last Run column --%>
                 <div class="hidden lg:block w-32 flex-shrink-0 px-6 py-4 whitespace-nowrap">
                   <%= if scenario.last_executed_at do %>
-                    <div class="text-sm text-gray-500 dark:text-gray-400">
+                    <div class="text-sm text-gray-500 dark:text-gray-300">
                       {Calendar.strftime(scenario.last_executed_at, "%Y-%m-%d %H:%M")}
                     </div>
                     <div class={[
@@ -213,7 +213,7 @@
                       {scenario.last_execution_status}
                     </div>
                   <% else %>
-                    <span class="text-sm text-gray-400 dark:text-gray-500">Never</span>
+                    <span class="text-sm text-gray-600 dark:text-gray-300">Never</span>
                   <% end %>
                 </div>
 
@@ -338,7 +338,7 @@
                               <% end %>
                             </div>
                             <%= if test_info[:url] do %>
-                              <div class="mt-1 ml-8 text-xs text-gray-500 dark:text-gray-400 truncate font-mono">
+                              <div class="mt-1 ml-8 text-xs text-gray-500 dark:text-gray-300 truncate font-mono">
                                 {test_info[:url]}
                               </div>
                             <% end %>
@@ -346,7 +346,7 @@
                         <% end %>
                       </div>
                     <% else %>
-                      <p class="text-sm text-gray-500 dark:text-gray-400 italic">
+                      <p class="text-sm text-gray-500 dark:text-gray-300 italic">
                         No steps defined
                       </p>
                     <% end %>
@@ -375,13 +375,13 @@
                               ]}>
                                 {execution.execution_result}
                               </span>
-                              <span class="text-xs text-gray-500 dark:text-gray-400">
+                              <span class="text-xs text-gray-500 dark:text-gray-300">
                                 {execution.triggered_by}
                               </span>
                             </div>
                             <div class="flex items-center gap-2">
                               <div class="text-right">
-                                <div class="text-xs text-gray-500 dark:text-gray-400">
+                                <div class="text-xs text-gray-500 dark:text-gray-300">
                                   {format_relative_time(execution.started_at)}
                                 </div>
                                 <div class="text-xs text-gray-400">
@@ -398,7 +398,7 @@
                         <% end %>
                       </div>
                     <% else %>
-                      <p class="text-sm text-gray-500 dark:text-gray-400 italic">
+                      <p class="text-sm text-gray-500 dark:text-gray-300 italic">
                         No executions yet
                       </p>
                     <% end %>
@@ -451,30 +451,30 @@
               <div class="text-2xl font-bold text-gray-900 dark:text-white">
                 {@selected_execution.steps_total}
               </div>
-              <div class="text-xs text-gray-500 dark:text-gray-400">Total Steps</div>
+              <div class="text-xs text-gray-500 dark:text-gray-300">Total Steps</div>
             </div>
             <div class="bg-blue-50 dark:bg-blue-900/30 rounded-lg p-3 text-center">
               <div class="text-2xl font-bold text-blue-600 dark:text-blue-400">
                 {@selected_execution.steps_passed}
               </div>
-              <div class="text-xs text-gray-500 dark:text-gray-400">Passed</div>
+              <div class="text-xs text-gray-500 dark:text-gray-300">Passed</div>
             </div>
             <div class="bg-red-50 dark:bg-red-900/30 rounded-lg p-3 text-center">
               <div class="text-2xl font-bold text-red-600 dark:text-red-400">
                 {@selected_execution.steps_failed}
               </div>
-              <div class="text-xs text-gray-500 dark:text-gray-400">Failed</div>
+              <div class="text-xs text-gray-500 dark:text-gray-300">Failed</div>
             </div>
             <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 text-center">
               <div class="text-2xl font-bold text-gray-900 dark:text-white">
                 {FormatHelpers.format_duration_us(@selected_execution.duration_us || 0)}
               </div>
-              <div class="text-xs text-gray-500 dark:text-gray-400">Duration</div>
+              <div class="text-xs text-gray-500 dark:text-gray-300">Duration</div>
             </div>
           </div>
 
           <%!-- Meta Info --%>
-          <div class="flex flex-wrap gap-4 text-sm text-gray-600 dark:text-gray-400 mb-6 pb-4 border-b border-gray-200 dark:border-gray-700">
+          <div class="flex flex-wrap gap-4 text-sm text-gray-600 dark:text-gray-300 mb-6 pb-4 border-b border-gray-200 dark:border-gray-700">
             <div>
               <span class="font-medium">Triggered by:</span>
               <span class="ml-1">{@selected_execution.triggered_by}</span>
@@ -589,7 +589,7 @@
                   </div>
 
                   <%!-- Duration --%>
-                  <div class="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
+                  <div class="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-300">
                     <%= if step_result["duration_us"] do %>
                       <span class="font-mono">
                         {FormatHelpers.format_duration_us(step_result["duration_us"])}
@@ -637,13 +637,13 @@
                       <div class="flex flex-wrap items-center gap-4 text-sm">
                         <%= if details["status_code"] do %>
                           <div class="flex items-center gap-2">
-                            <span class="text-gray-500 dark:text-gray-400">Status:</span>
+                            <span class="text-gray-500 dark:text-gray-300">Status:</span>
                             <span class="font-mono font-bold">{details["status_code"]}</span>
                           </div>
                         <% end %>
                         <%= if details["response_time_us"] do %>
                           <div class="flex items-center gap-2">
-                            <span class="text-gray-500 dark:text-gray-400">Response Time:</span>
+                            <span class="text-gray-500 dark:text-gray-300">Response Time:</span>
                             <span class="font-mono">
                               {Float.round(details["response_time_us"] / 1000, 1)}ms
                             </span>
@@ -655,11 +655,11 @@
                     <%= if step_result["step_type"] in ["verify_mock", "verify_spy", "verify_assert"] do %>
                       <div class="flex items-center gap-4">
                         <div class="flex items-center gap-2">
-                          <span class="text-gray-500 dark:text-gray-400">Trigger Count:</span>
+                          <span class="text-gray-500 dark:text-gray-300">Trigger Count:</span>
                           <span class="font-mono">{details["trigger_count"] || 0}</span>
                         </div>
                         <div class="flex items-center gap-2">
-                          <span class="text-gray-500 dark:text-gray-400">Required:</span>
+                          <span class="text-gray-500 dark:text-gray-300">Required:</span>
                           <span class="font-mono">≥ {details["min_count"] || 1}</span>
                         </div>
                       </div>
@@ -667,7 +667,7 @@
 
                     <%= if step_result["step_type"] == "wait_ms" do %>
                       <div class="flex items-center gap-2">
-                        <span class="text-gray-500 dark:text-gray-400">Waited:</span>
+                        <span class="text-gray-500 dark:text-gray-300">Waited:</span>
                         <span class="font-mono">
                           {if details["waited_ms"],
                             do: "#{details["waited_ms"]}ms",
@@ -682,7 +682,7 @@
             <% end %>
 
             <%= if (@selected_execution.step_results || []) == [] do %>
-              <div class="text-center py-8 text-gray-500 dark:text-gray-400">
+              <div class="text-center py-8 text-gray-500 dark:text-gray-300">
                 No step results available
               </div>
             <% end %>
@@ -791,7 +791,7 @@
           </div>
 
           <%= if @editing_steps == [] do %>
-            <div class="text-center py-8 text-gray-500 dark:text-gray-400 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg">
+            <div class="text-center py-8 text-gray-500 dark:text-gray-300 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg">
               <p>No steps yet. Click "Add Step" to create your first step.</p>
             </div>
           <% else %>
@@ -925,7 +925,7 @@
                   <%!-- Duration input (for wait_ms) --%>
                   <%= if step_needs_duration?(step["step_type"]) do %>
                     <div class="mt-2 flex items-center gap-2">
-                      <label class="text-sm text-gray-600 dark:text-gray-400">
+                      <label class="text-sm text-gray-600 dark:text-gray-300">
                         Duration (ms):
                       </label>
                       <input
@@ -951,7 +951,7 @@
                       checked={step["continue_on_failure"]}
                       class="h-3 w-3 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
                     />
-                    <label class="ml-2 text-xs text-gray-600 dark:text-gray-400">
+                    <label class="ml-2 text-xs text-gray-600 dark:text-gray-300">
                       Continue on failure
                     </label>
                   </div>
@@ -966,12 +966,12 @@
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
             Environments
           </label>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mb-2">
+          <p class="text-xs text-gray-500 dark:text-gray-300 mb-2">
             Select which environments to run this scenario against. If none selected, only global variables will be used.
             If multiple are selected, the scenario runs once per environment.
           </p>
           <%= if @available_environments == [] do %>
-            <div class="text-sm text-gray-500 dark:text-gray-400 italic p-3 border border-gray-200 dark:border-gray-700 rounded-md bg-gray-50 dark:bg-gray-800">
+            <div class="text-sm text-gray-500 dark:text-gray-300 italic p-3 border border-gray-200 dark:border-gray-700 rounded-md bg-gray-50 dark:bg-gray-800">
               No environments configured. Go to Settings → Environment Variables to create environments.
             </div>
           <% else %>
@@ -1005,7 +1005,7 @@
                 This scenario will run {length(@selected_environment_ids)} time(s), once for each selected environment.
               </p>
             <% else %>
-              <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+              <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
                 No environments selected. Only global variables will be used.
               </p>
             <% end %>
@@ -1075,7 +1075,7 @@
               required
               class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             />
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Standard cron format: minute hour day month weekday
             </p>
           </div>
@@ -1106,7 +1106,7 @@
               </div>
             </div>
           <% else %>
-            <p class="text-sm text-gray-500 dark:text-gray-400">
+            <p class="text-sm text-gray-500 dark:text-gray-300">
               Webhook URL will be generated when you save the scenario.
             </p>
           <% end %>

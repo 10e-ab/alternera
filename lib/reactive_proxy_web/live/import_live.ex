@@ -88,7 +88,7 @@ defmodule ReactiveProxyWeb.ImportLive do
       <div class="w-full">
         <div class="mb-6">
           <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Import</h1>
-          <p :if={@import_tenant_name} class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+          <p :if={@import_tenant_name} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
             Importing to
             <span class="font-medium text-gray-900 dark:text-white">{@import_tenant_name}</span>
           </p>
@@ -124,7 +124,7 @@ defmodule ReactiveProxyWeb.ImportLive do
                 <.live_file_input upload={@uploads.import_file} class="hidden" />
                 <div class="space-y-2">
                   <span class="hero-arrow-up-tray w-10 h-10 mx-auto text-gray-400" />
-                  <p class="text-sm text-gray-600 dark:text-gray-400">
+                  <p class="text-sm text-gray-600 dark:text-gray-300">
                     Drop a .yaml or .zip file here, or
                     <label
                       for={@uploads.import_file.ref}
@@ -206,26 +206,26 @@ defmodule ReactiveProxyWeb.ImportLive do
                 <p class="text-2xl font-bold text-green-600 dark:text-green-400">
                   {total_create}
                 </p>
-                <p class="text-xs text-gray-500 dark:text-gray-400">New</p>
+                <p class="text-xs text-gray-500 dark:text-gray-300">New</p>
               </div>
               <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
                 <p class="text-2xl font-bold text-blue-600 dark:text-blue-400">
                   {total_update}
                 </p>
-                <p class="text-xs text-gray-500 dark:text-gray-400">Changed</p>
+                <p class="text-xs text-gray-500 dark:text-gray-300">Changed</p>
               </div>
               <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
-                <p class="text-2xl font-bold text-gray-400 dark:text-gray-500">
+                <p class="text-2xl font-bold text-gray-600 dark:text-gray-300">
                   {total_unchanged}
                 </p>
-                <p class="text-xs text-gray-500 dark:text-gray-400">Unchanged</p>
+                <p class="text-xs text-gray-500 dark:text-gray-300">Unchanged</p>
               </div>
             </div>
 
             <%= if total_create == 0 and total_update == 0 do %>
               <div class="text-center py-6 mb-6">
                 <span class="hero-check-circle w-10 h-10 mx-auto text-green-400 mb-2" />
-                <p class="text-sm text-gray-600 dark:text-gray-400">
+                <p class="text-sm text-gray-600 dark:text-gray-300">
                   Everything is up to date. No changes needed.
                 </p>
               </div>
@@ -244,7 +244,7 @@ defmodule ReactiveProxyWeb.ImportLive do
               @preview.summary[:settings] && Map.get(@preview.summary.settings, :update, 0) > 0 %>
             <%= if Enum.count([has_tests, has_rules, has_settings], & &1) > 1 do %>
               <div class="flex items-center gap-4 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
-                <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Include:</span>
+                <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Include:</span>
                 <label :if={has_tests} class="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
@@ -305,7 +305,7 @@ defmodule ReactiveProxyWeb.ImportLive do
                     ]}>
                       {change.action}
                     </span>
-                    <span class="text-xs text-gray-500 dark:text-gray-400">
+                    <span class="text-xs text-gray-500 dark:text-gray-300">
                       {change.resource_type}
                     </span>
                     <span class="text-sm font-medium text-gray-900 dark:text-white">
@@ -339,7 +339,7 @@ defmodule ReactiveProxyWeb.ImportLive do
               <button
                 type="button"
                 phx-click="back_to_upload"
-                class="text-sm text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+                class="text-sm text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-200"
               >
                 &larr; Back
               </button>
@@ -505,7 +505,7 @@ defmodule ReactiveProxyWeb.ImportLive do
     if current == step do
       "font-semibold text-indigo-600 dark:text-indigo-400"
     else
-      "text-gray-400 dark:text-gray-500"
+      "text-gray-600 dark:text-gray-300"
     end
   end
 

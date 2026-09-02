@@ -21,7 +21,7 @@
       <div class="mb-4 flex justify-between items-start">
         <div>
           <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Routing Rules</h1>
-          <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+          <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
             Configure request routing and transformation rules
           </p>
         </div>
@@ -130,11 +130,11 @@
           <div :if={@view_mode == :labels} class="flex items-center gap-2 flex-wrap">
             <%= cond do %>
               <% @available_label_keys == [] -> %>
-                <span class="text-sm text-gray-500 dark:text-gray-400 italic">
+                <span class="text-sm text-gray-500 dark:text-gray-300 italic">
                   No labels yet — add labels to rules via the editor to organize them here.
                 </span>
               <% true -> %>
-                <span class="text-sm text-gray-500 dark:text-gray-400">Organize by:</span>
+                <span class="text-sm text-gray-500 dark:text-gray-300">Organize by:</span>
                 <div class="flex flex-wrap items-center gap-2">
                   <div
                     :for={key <- @group_by_keys}
@@ -158,6 +158,7 @@
                   <form id="add-group-key-form" phx-change="add_group_key_select" class="inline">
                     <select
                       name="key"
+                      aria-label="Add a grouping level"
                       class="px-2.5 py-1.5 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                     >
                       <option value="">+ Add level</option>
@@ -181,7 +182,7 @@
           <div :if={@view_mode != :labels}></div>
 
           <div class="flex items-center gap-2">
-            <span class="text-xs text-gray-500 dark:text-gray-400">View:</span>
+            <span class="text-xs text-gray-500 dark:text-gray-300">View:</span>
             <div class="inline-flex rounded-md shadow-sm">
               <button
                 type="button"
@@ -217,7 +218,7 @@
 
         <%!-- Active Label Filters --%>
         <div :if={map_size(@label_filters) > 0} class="flex items-center gap-2 mb-3 flex-wrap">
-          <span class="text-xs text-gray-500 dark:text-gray-400">Labels:</span>
+          <span class="text-xs text-gray-500 dark:text-gray-300">Labels:</span>
           <button
             :for={{key, value} <- Enum.sort(@label_filters)}
             type="button"
@@ -233,7 +234,7 @@
           <button
             type="button"
             phx-click="clear_label_filters"
-            class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+            class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200"
           >
             Clear all
           </button>
@@ -253,7 +254,7 @@
               <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
                 No labeled rules
               </h3>
-              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+              <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
                 Rules with labels will appear here grouped by label keys.
               </p>
             </div>
@@ -287,7 +288,7 @@
               </div>
               <div
                 :if={rule.description}
-                class="text-xs text-gray-500 dark:text-gray-400 mt-1 truncate"
+                class="text-xs text-gray-500 dark:text-gray-300 mt-1 truncate"
               >
                 {rule.description}
               </div>
@@ -359,7 +360,7 @@
                   <.icon name="hero-arrow-right" class="h-3 w-3 mr-1" /> Continue
                 </span>
               <% else %>
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400">
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
                   <.icon name="hero-stop" class="h-3 w-3 mr-1" /> Terminal
                 </span>
               <% end %>

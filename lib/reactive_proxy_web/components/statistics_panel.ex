@@ -83,7 +83,7 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
         ]}
         aria-label={if @collapsed, do: "Expand statistics", else: "Collapse statistics"}
       >
-        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
           <.icon
             name="hero-chevron-right"
             class={
@@ -100,7 +100,7 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
         </h2>
         <p
           :if={!@collapsed && @subtitle}
-          class="flex-1 text-sm text-gray-600 dark:text-gray-400"
+          class="flex-1 text-sm text-gray-600 dark:text-gray-300"
         >
           {@subtitle}
         </p>

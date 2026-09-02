@@ -394,14 +394,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
 
           <div :if={@test_result.matched} class="space-y-3">
             <div>
-              <h4 class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+              <h4 class="text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wide">
                 Original Request
               </h4>
               <div class="mt-1 bg-gray-50 dark:bg-gray-900 p-2 rounded text-xs font-mono">
                 <div>{@test_result.original.method} {@test_result.original.url}</div>
                 <div
                   :for={{k, v} <- @test_result.original.headers}
-                  class="text-gray-600 dark:text-gray-400"
+                  class="text-gray-600 dark:text-gray-300"
                 >
                   {k}: {v}
                 </div>
@@ -409,14 +409,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
             </div>
 
             <div>
-              <h4 class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+              <h4 class="text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wide">
                 Transformed Request
               </h4>
               <div class="mt-1 bg-green-50 dark:bg-green-900/20 p-2 rounded text-xs font-mono">
                 <div>{@test_result.transformed.method} {@test_result.transformed.url}</div>
                 <div
                   :for={{k, v} <- @test_result.transformed.headers}
-                  class="text-gray-600 dark:text-gray-400"
+                  class="text-gray-600 dark:text-gray-300"
                 >
                   {k}: {v}
                 </div>
@@ -424,7 +424,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
             </div>
 
             <div>
-              <h4 class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+              <h4 class="text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wide">
                 Transformations Applied
               </h4>
               <ul class="mt-1 list-disc list-inside text-sm text-gray-700 dark:text-gray-300">

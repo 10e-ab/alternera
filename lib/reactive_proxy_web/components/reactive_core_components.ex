@@ -191,6 +191,10 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   attr :class, :string, default: nil, doc: "additional CSS classes for the container"
   attr :id, :string, default: "tabs", doc: "unique id for the tabs container"
 
+  attr :nav_label, :string,
+    default: "Tabs",
+    doc: "accessible name for the tab bar — pages with more than one tab bar must differ here"
+
   slot :tab, required: true do
     attr :id, :string, required: true
     attr :label, :string, required: true
@@ -203,7 +207,11 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
       phx-hook="OverflowTabs"
       class={["relative border-b border-gray-200 dark:border-gray-700 mb-6", @class]}
     >
-      <nav data-tabs-nav class="-mb-px flex items-center gap-x-3 sm:gap-x-6">
+      <nav
+        data-tabs-nav
+        aria-label={@nav_label}
+        class="-mb-px flex items-center gap-x-3 sm:gap-x-6"
+      >
         <%!-- All tabs (JS will hide overflow ones) --%>
         <%!-- While the switch round-trip is in flight (>200ms), a spinner
              fades in just left of the tab name (absolutely positioned, so
@@ -218,7 +226,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
             @active == tab.id &&
               "border-blue-500 text-blue-600 dark:text-blue-400",
             @active != tab.id &&
-              "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
+              "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-300 dark:hover:text-gray-300"
           ]}
         >
           <.icon name="hero-arrow-path" class="delayed-spinner-inline animate-spin" />
@@ -230,7 +238,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           <button
             type="button"
             phx-click={JS.toggle_class("hidden", to: "##{@id}-dropdown")}
-            class="whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm inline-flex items-center gap-1 border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300"
+            class="whitespace-nowrap py-2 px-1 border-b-2 font-medium text-sm inline-flex items-center gap-1 border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-300 dark:hover:text-gray-300"
           >
             <span data-more-label class="hidden sm:inline">More</span>
             <.icon name="hero-chevron-down" class="w-4 h-4" />
@@ -394,7 +402,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                   <span class="inline-flex items-center gap-1 whitespace-nowrap">
                     {col.label}
                     <%= if col[:type] == "datetime" do %>
-                      <span class="text-[10px] text-gray-400 normal-case">
+                      <span class="text-[10px] text-gray-600 dark:text-gray-300 normal-case">
                         ({get_timezone_abbreviation(@timezone)})
                       </span>
                     <% end %>
@@ -451,13 +459,13 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
               <%= if is_stream do %>
                 <div
                   id={"#{@id}-empty"}
-                  class="hidden only:block px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
+                  class="hidden only:block px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-300"
                 >
                   {@empty_message}
                 </div>
               <% end %>
               <%= if !is_stream && @rows == [] do %>
-                <div class="px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-400">
+                <div class="px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-300">
                   {@empty_message}
                 </div>
               <% else %>
@@ -639,7 +647,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     ~H"""
     <dl class={["grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3", @class]}>
       <div :for={item <- @item} class="sm:col-span-1">
-        <dt class="text-sm font-medium text-gray-500 dark:text-gray-400">
+        <dt class="text-sm font-medium text-gray-500 dark:text-gray-300">
           {item.label}
         </dt>
         <dd class={[
@@ -764,14 +772,14 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   attr :rest, :global, include: ~w(pattern autocomplete step)
 
   def reactive_input(assigns) do
-    assigns = assign_new(assigns, :id, fn -> assigns.name |> String.replace(~r/\W/, "_") end)
+    assigns = assign(assigns, :id, assigns.id || String.replace(assigns.name, ~r/\W/, "_"))
 
     ~H"""
     <div>
       <label for={@id} class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
         {@label}
         <%= if @required do %>
-          <span class="text-red-500">*</span>
+          <span class="text-red-600 dark:text-red-300">*</span>
         <% end %>
       </label>
 
@@ -821,7 +829,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
       <% end %>
 
       <%= if @help do %>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+        <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
           {@help}
         </p>
       <% end %>
@@ -934,7 +942,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     <div
       :if={@show}
       data-palette-pagination
-      class="mt-2 flex items-center justify-between text-sm text-gray-500 dark:text-gray-400 rounded-md px-3 py-2 dark:bg-gray-900"
+      class="mt-2 flex items-center justify-between text-sm text-gray-500 dark:text-gray-300 rounded-md px-3 py-2 dark:bg-gray-900"
     >
       <span :if={@displayed_count}>Showing {format_integer(@displayed_count)} results</span>
       <span :if={!@displayed_count && @total_count}>
@@ -1015,10 +1023,10 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
       <div class={@padding_class}>
         <div class={[@action != [] && "flex items-center justify-between", "mb-4"]}>
           <div>
-            <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+            <h2 class="text-lg font-medium text-gray-900 dark:text-white">
               {@title}
-            </h3>
-            <p :if={@description} class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            </h2>
+            <p :if={@description} class="mt-1 text-sm text-gray-500 dark:text-gray-300">
               {@description}
             </p>
           </div>
@@ -1066,13 +1074,13 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   attr :rest, :global
 
   def reactive_select(assigns) do
-    assigns = assign_new(assigns, :id, fn -> assigns.name |> String.replace(~r/\W/, "_") end)
+    assigns = assign(assigns, :id, assigns.id || String.replace(assigns.name, ~r/\W/, "_"))
 
     ~H"""
     <div>
       <label for={@id} class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
         {@label}
-        <span :if={@required} class="text-red-500">*</span>
+        <span :if={@required} class="text-red-600 dark:text-red-300">*</span>
       </label>
       <select
         id={@id}
@@ -1096,7 +1104,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           </option>
         <% end %>
       </select>
-      <p :if={@help} class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+      <p :if={@help} class="text-xs text-gray-500 dark:text-gray-300 mt-1">
         {@help}
       </p>
       <p :if={@error} class="text-sm text-red-600 dark:text-red-400 mt-1">
@@ -1151,7 +1159,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   slot :inner_block, doc: "optional content to prepend to label (e.g., icon)"
 
   def reactive_checkbox(assigns) do
-    assigns = assign_new(assigns, :id, fn -> assigns.name |> String.replace(~r/\W/, "_") end)
+    assigns = assign(assigns, :id, assigns.id || String.replace(assigns.name, ~r/\W/, "_"))
 
     ~H"""
     <div class={@class}>
@@ -1171,7 +1179,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           {@label}
         </span>
       </label>
-      <p :if={@help} class="text-xs text-gray-500 dark:text-gray-400 mt-1 ml-6">
+      <p :if={@help} class="text-xs text-gray-500 dark:text-gray-300 mt-1 ml-6">
         {@help}
       </p>
     </div>

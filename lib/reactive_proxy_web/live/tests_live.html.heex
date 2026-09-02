@@ -15,7 +15,7 @@
   <div class="mb-4 flex justify-between items-start">
     <div>
       <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Test Management</h1>
-      <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+      <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
         Manage test mocks and assertions for API testing
       </p>
     </div>
@@ -107,7 +107,7 @@
           </span>
         <% end %>
         <%= if @compilation_status && @compilation_status.compiled_at do %>
-          <span class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
+          <span class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">
             Last compiled: {format_relative_time(@compilation_status.compiled_at)}
           </span>
         <% end %>
@@ -290,14 +290,14 @@
               <span class={[
                 "ml-2 text-sm",
                 if(static?,
-                  do: "text-gray-400 dark:text-gray-500",
+                  do: "text-gray-600 dark:text-gray-300",
                   else: "text-gray-700 dark:text-gray-300"
                 )
               ]}>
                 Include disabled tests
               </span>
             </label>
-            <p :if={!static?} class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            <p :if={!static?} class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               When unchecked, disabled tests are left out of the compiled module. The module
               is leaner, but re-enabling one of those tests later requires a recompile.
             </p>
@@ -321,7 +321,7 @@
                 Static version (no runtime toggling)
               </span>
             </label>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Compiles the enable/disable check out entirely for the leanest, fastest matching:
               only currently-enabled tests are included (disabled tests are always left out),
               and enabling or disabling a test later has no effect on this version until you
@@ -372,7 +372,7 @@
                 class="mb-2"
               />
               <div class="flex items-center justify-between mb-2">
-                <span class="text-xs text-gray-500 dark:text-gray-400">
+                <span class="text-xs text-gray-500 dark:text-gray-300">
                   {MapSet.size(@compile_selected_ids)} of {length(@compile_modal_tests)} selected
                   <%= if length(visible_tests) < length(@compile_modal_tests) do %>
                     <span id="compile-test-filter-count">
@@ -405,7 +405,7 @@
                 class="max-h-56 overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-md divide-y divide-gray-100 dark:divide-gray-700 bg-white dark:bg-gray-800"
               >
                 <%= if visible_tests == [] do %>
-                  <p class="px-3 py-2 text-sm text-gray-500 dark:text-gray-400">
+                  <p class="px-3 py-2 text-sm text-gray-500 dark:text-gray-300">
                     <%= if @compile_modal_tests == [] do %>
                       No {if @compile_modal_type == :spy, do: "spies", else: "mocks"} available.
                     <% else %>
@@ -429,7 +429,7 @@
                     />
                     <span class="ml-2 flex-1 min-w-0 truncate">{test.name}</span>
                     <%= if not test.enabled do %>
-                      <span class="ml-2 text-xs text-gray-400 dark:text-gray-500 shrink-0">
+                      <span class="ml-2 text-xs text-gray-600 dark:text-gray-300 shrink-0">
                         disabled
                       </span>
                     <% end %>
@@ -439,7 +439,7 @@
                       </span>
                     <% end %>
                     <%= if extra_labels != [] do %>
-                      <span class="ml-1.5 text-xs text-gray-400 dark:text-gray-500 shrink-0">
+                      <span class="ml-1.5 text-xs text-gray-600 dark:text-gray-300 shrink-0">
                         +{length(extra_labels)}
                       </span>
                     <% end %>
@@ -449,7 +449,7 @@
               <%= if MapSet.size(@compile_selected_ids) == 0 do %>
                 <p
                   id="compile-selection-empty-warning"
-                  class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+                  class="mt-1 text-xs text-gray-500 dark:text-gray-300"
                 >
                   Select at least one test to enable Compile.
                 </p>
@@ -481,8 +481,8 @@
                     (@compile_form[:scope].value == "selected" and
                        MapSet.size(@compile_selected_ids) == 0),
                   do:
-                    "bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-400 cursor-not-allowed",
-                  else: "bg-green-600 hover:bg-green-700 text-white"
+                    "bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-300 cursor-not-allowed",
+                  else: "bg-green-700 hover:bg-green-800 text-white"
                 )
               ]}
             >

@@ -93,7 +93,7 @@ defmodule ReactiveProxyWeb.ReactiveButton do
   end
 
   defp variant_classes("success") do
-    "bg-green-600 text-white hover:bg-green-700 focus:ring-green-500"
+    "bg-green-700 text-white hover:bg-green-800 focus:ring-green-500"
   end
 
   defp variant_classes("danger") do
@@ -101,7 +101,7 @@ defmodule ReactiveProxyWeb.ReactiveButton do
   end
 
   defp variant_classes("warning") do
-    "bg-orange-600 text-white hover:bg-orange-700 focus:ring-orange-500"
+    "bg-orange-700 text-white hover:bg-orange-800 focus:ring-orange-500"
   end
 
   defp variant_classes("outline") do
