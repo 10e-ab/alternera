@@ -14,6 +14,9 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
 
   # Explicit rather than relying on `use Ash.Resource` happening to require it.
   require Logger
+  require Ash.Query
+
+  alias ReactiveProxy.Partition.UUIDv7
 
   postgres do
     table "proxy_users"
@@ -95,14 +98,24 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
         proxy_user_id = proxy_user.id
         tenant_id = proxy_user.tenant_id
 
-        # Check if there are any http_exchanges for this proxy user
-        exchange_count =
-          ReactiveProxy.Proxy.HttpExchange
-          |> Ash.Query.new()
-          |> Ash.Query.do_filter(proxy_user_id: proxy_user_id)
-          |> Ash.count!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+        # Has this proxy user ever served a request?
+        #
+        # Deliberately NOT a COUNT over the whole tenant's exchanges.
+        # `http_exchanges` is a partitioned traffic table with no index on
+        # `proxy_user_id`, so counting scanned every partition the tenant
+        # owns — on a load-test instance that is gigabytes, and the destroy
+        # blew past the 15s DB checkout timeout and 500ed (which is what
+        # broke every mtls load run at setup, since it rotates its minted
+        # identity through this action).
+        #
+        # Two bounds make it cheap without weakening the guard: only the
+        # FIRST row matters (existence, not how many), and no exchange can
+        # predate the user that authenticated it — so the scan is pruned to
+        # the partitions covering this user's own lifetime. The one-minute
+        # slack absorbs clock skew between nodes.
+        used? = proxy_user_used?(proxy_user_id, tenant_id, proxy_user.inserted_at)
 
-        if exchange_count > 0 do
+        if used? do
           # Don't allow deletion if proxy user has been used
           Ash.Changeset.add_error(
             changeset,
@@ -466,19 +479,122 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
     has_many :client_certificates, ReactiveProxy.SSL.ProxyClientCertificate
   end
 
-  aggregates do
-    count :total_requests, :http_exchanges do
-      description "Total number of HTTP requests made by this proxy user"
+  calculations do
+    # Usage statistics over the last @usage_window_hours, NOT since the
+    # beginning of time.
+    #
+    # These were Ash aggregates (`count`/`max` over :http_exchanges), which
+    # generate a subquery with no bound — and `http_exchanges` is partitioned
+    # with no index on `proxy_user_id`, so loading them scanned every
+    # partition the tenant owns. `ProxyIpAddress` carries the identical pair
+    # and was already converted for the identical reason (13.4s + 14.2s over
+    # 3.8M rows, against 4ms bounded); the proxy-users tab computes the same
+    # numbers with the same bound in `fetch_proxy_user_stats/1`, and labels
+    # them "Requests (24h)".
+    #
+    # Aggregates cannot be protected by
+    # `ReactiveProxy.Proxy.Preparations.RequireTimeRange` — they never run a
+    # read action — which is precisely why they must not exist over a traffic
+    # relationship.
+    calculate :total_requests, :integer do
+      description "HTTP requests made by this proxy user in the last 24 hours"
       public? true
+      calculation fn records, _opts -> usage_stats(records, "COUNT(*)", 0) end
     end
 
-    max :last_used_at, :http_exchanges, :requested_at do
-      description "Timestamp of the most recent request by this proxy user"
+    calculate :last_used_at, :utc_datetime_usec do
+      description "Most recent request by this proxy user within the last 24 hours"
       public? true
+      calculation fn records, _opts -> usage_stats(records, "MAX(requested_at)", nil) end
     end
   end
 
   identities do
     identity :unique_username, [:username]
+  end
+
+  @usage_window_hours 24
+
+  # Per-user usage over the last @usage_window_hours, in record order. Both
+  # bounds are load-bearing: `tenant_id` because the PK is (tenant_id, id),
+  # and the `id` lower bound because ids are UUIDv7 and that is what prunes
+  # partitions. Mirrors ProxyIpAddress.usage_stats/3.
+  defp usage_stats([], _aggregate, _default), do: []
+
+  defp usage_stats(records, aggregate, default) do
+    ids = records |> Enum.map(& &1.id) |> Enum.filter(&is_binary/1) |> Enum.uniq()
+    tenant_ids = records |> Enum.map(& &1.tenant_id) |> Enum.filter(&is_binary/1) |> Enum.uniq()
+
+    cond do
+      ids == [] ->
+        Enum.map(records, fn _ -> default end)
+
+      tenant_ids == [] ->
+        # Never silently report zero usage: without a tenant the query would
+        # have to cross every tenant's partitions, which is the thing this
+        # exists to avoid.
+        Logger.warning(
+          "[ProxyUser] usage calculation skipped: :tenant_id was not selected on the " <>
+            "#{length(records)} loaded record(s); select it to get usage stats"
+        )
+
+        Enum.map(records, fn _ -> default end)
+
+      true ->
+        by_id = query_usage(ids, tenant_ids, aggregate)
+        Enum.map(records, fn record -> Map.get(by_id, record.id, default) end)
+    end
+  end
+
+  defp query_usage(ids, tenant_ids, aggregate) do
+    sql = """
+    SELECT proxy_user_id, #{aggregate}
+    FROM http_exchanges
+    WHERE tenant_id = ANY($1::uuid[])
+      AND proxy_user_id = ANY($2::uuid[])
+      AND id >= $3::uuid
+    GROUP BY proxy_user_id
+    """
+
+    window_start =
+      DateTime.utc_now()
+      |> DateTime.add(-@usage_window_hours, :hour)
+      |> UUIDv7.from_datetime()
+      |> dump_uuid!()
+
+    params = [Enum.map(tenant_ids, &dump_uuid!/1), Enum.map(ids, &dump_uuid!/1), window_start]
+
+    case ReactiveProxy.Repo.query(sql, params) do
+      {:ok, %{rows: rows}} ->
+        Map.new(rows, fn [user_id_binary, value] ->
+          {:ok, user_id} = Ecto.UUID.load(user_id_binary)
+          {user_id, value}
+        end)
+
+      {:error, error} ->
+        Logger.error("[ProxyUser] usage query failed: #{inspect(error)}")
+        %{}
+    end
+  end
+
+  defp dump_uuid!(value) do
+    {:ok, binary} = Ecto.UUID.dump(to_string(value))
+    binary
+  end
+
+  # Existence check behind the destroy guard — see the comment there for why
+  # this is not a count. `created_at` is the exchange partition key, so the
+  # lower bound is what keeps the scan off partitions written before this
+  # user existed.
+  defp proxy_user_used?(proxy_user_id, tenant_id, inserted_at) do
+    since = DateTime.add(inserted_at || DateTime.from_unix!(0), -60, :second)
+
+    ReactiveProxy.Proxy.HttpExchange
+    |> Ash.Query.new()
+    |> Ash.Query.filter(proxy_user_id == ^proxy_user_id and created_at >= ^since)
+    |> Ash.Query.select([:id])
+    |> Ash.Query.limit(1)
+    |> Ash.read!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+    |> Enum.any?()
   end
 end

@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Search.QueryBuilderTestResultTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
@@ -68,6 +69,7 @@ defmodule ReactiveProxy.Search.QueryBuilderTestResultTest do
 
     {:ok, query} =
       HttpExchange
+      |> TrafficQuery.all_history("test assertion: every seeded exchange")
       |> Ash.Query.for_read(:read, %{}, tenant: tenant.id, authorize?: false)
       |> QueryBuilder.build_query(structure)
 

@@ -127,6 +127,12 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
     end
   end
 
+  preparations do
+    # Partitioned traffic table: every read must be able to prune partitions.
+    # See ReactiveProxy.Proxy.Errors.TimeRangeRequired.
+    prepare ReactiveProxy.Proxy.Preparations.RequireTimeRange
+  end
+
   validations do
     # Note: present() not needed - attributes have allow_nil? false
     validate numericality(:execution_time_us, greater_than_or_equal_to: 0)

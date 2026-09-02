@@ -32,6 +32,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
 
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.MemoryPressure
+  alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.StreamBuffer
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.Telemetry.PerformanceMetrics
@@ -112,6 +113,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
 
   defp tenant_rows(tenant_id) do
     PerformanceMetricSnapshot
+    |> TrafficQuery.all_history("test assertion: every row this flush wrote")
     |> Ash.read!(authorize?: false, tenant: tenant_id)
   end
 

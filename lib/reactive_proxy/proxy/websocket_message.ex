@@ -331,6 +331,10 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
   preparations do
     # Default to ordering by timestamp descending (newest first)
     prepare build(sort: [id: :desc])
+
+    # Partitioned traffic table: every read must be able to prune partitions.
+    # See ReactiveProxy.Proxy.Errors.TimeRangeRequired.
+    prepare ReactiveProxy.Proxy.Preparations.RequireTimeRange
   end
 
   changes do

@@ -161,6 +161,12 @@ defmodule ReactiveProxy.Testing.TestExecution do
     end
   end
 
+  preparations do
+    # Partitioned traffic table: every read must be able to prune partitions.
+    # See ReactiveProxy.Proxy.Errors.TimeRangeRequired.
+    prepare ReactiveProxy.Proxy.Preparations.RequireTimeRange
+  end
+
   multitenancy do
     strategy :attribute
     attribute :tenant_id
