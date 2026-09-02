@@ -59,10 +59,10 @@ defmodule ReactiveProxy.SystemTest.SecureForwardProxyTest do
 
   setup_all do
     # §9 runs CertificateExpiryChecker.perform/1 IN THIS runner process;
-    # the checker's DateTime math consults the configured Tzdata database,
-    # which the partial bootstrap does not start (the live server always
-    # has it running).
-    {:ok, _} = Application.ensure_all_started(:tzdata)
+    # the checker's DateTime math consults the configured time-zone database
+    # (`:tz`), which the partial bootstrap does not start — the live server
+    # always has it running.
+    {:ok, _} = Application.ensure_all_started(:tz)
 
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok

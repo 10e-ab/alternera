@@ -1606,11 +1606,31 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         {key, value} when is_list(value) ->
           {key, value ++ Map.fetch!(window, key)}
 
+        # Gauges are maps, so the numeric clause below would raise on them.
+        # Merging keeps the gauge shape (min/max/sum/count) so the result is
+        # still foldable: min ignores unsampled tenants, count/sum add up so
+        # the average stays a per-sample average across the installation.
+        {key, %{count: _} = gauge} ->
+          {key, merge_gauge(gauge, Map.fetch!(window, key))}
+
         {key, value} ->
           {key, value + Map.fetch!(window, key)}
       end)
     end)
   end
+
+  defp merge_gauge(a, b) do
+    %{
+      min: min_ignoring_nil(a.min, b.min),
+      max: max(a.max, b.max),
+      sum: a.sum + b.sum,
+      count: a.count + b.count
+    }
+  end
+
+  defp min_ignoring_nil(nil, b), do: b
+  defp min_ignoring_nil(a, nil), do: a
+  defp min_ignoring_nil(a, b), do: min(a, b)
 
   # ------------------------------------------------------------------
   # Flush (data-model.md §1, §2)

@@ -1004,6 +1004,39 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
     end
   end
 
+  describe "(n) the installation summary merges tenant gauges" do
+    test "a tenant window holding gauges does not crash the summary", %{tenant: tenant} do
+      # `merge_tenant_windows/1` folds every window key pairwise. Gauges are
+      # maps, so the numeric branch raised ArithmeticError as soon as ANY
+      # tenant had a sampled gauge — which took down /api/test/metrics/report
+      # (Observatory's target health check) and every load run's post-run
+      # metrics capture.
+      seed_stream_claims(tenant.id, 3)
+      tick_pool_stats()
+      request(tenant.id)
+      sync()
+
+      summary = PerformanceMetrics.get_metrics_summary()
+
+      assert summary["traffic"]["total_requests"] == 1
+    end
+
+    test "gauges from two tenants merge into one foldable gauge", %{tenant: tenant} do
+      other = create_tenant(%{})
+      seed_stream_claims(tenant.id, 3)
+      seed_stream_claims(other.id, 9)
+
+      tick_pool_stats()
+
+      merged = GenServer.call(PerformanceMetrics, :get_global_window)
+
+      assert merged.stream_budget_active.max == 9
+      assert merged.stream_budget_active.min == 3
+      assert merged.stream_budget_active.count == 2
+      assert merged.stream_budget_active.sum == 12
+    end
+  end
+
   # ── 035 harness ───────────────────────────────────────────────────────
 
   # The real 500ms timer keeps folding live samples while a test asserts on
