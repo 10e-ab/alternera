@@ -232,7 +232,9 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
       Port.list()
       |> Enum.take(10)
       |> Enum.map_join("\n", fn port ->
-        info = Port.info(port)
+        # A port can close between Port.list/0 and Port.info/1, which then
+        # returns nil.
+        info = Port.info(port) || []
         name = Keyword.get(info, :name, "unknown")
         connected = Keyword.get(info, :connected, nil)
         "  #{inspect(port)} - #{name} (connected: #{inspect(connected)})"
