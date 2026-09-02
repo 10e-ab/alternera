@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Features
+  alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Test
@@ -3308,6 +3309,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       # Query test executions - show the 10 most recent
       executions =
         TestExecution
+        |> TrafficQuery.all_history("last 10 executions of one test, however old")
         |> Ash.Query.for_read(:read, %{},
           actor: current_user,
           tenant: tenant_id

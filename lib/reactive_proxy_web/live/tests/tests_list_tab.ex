@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.Assertions.Evaluator
   alias ReactiveProxy.Testing.Assertions.IgnoreFields
@@ -1249,6 +1250,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     current_user = socket.assigns.current_user
 
     case ReactiveProxy.Testing.TestExecution
+         |> TrafficQuery.all_history("latest execution for one test, however old")
          |> Ash.Query.filter(test_id: test_id)
          |> Ash.Query.sort(inserted_at: :desc)
          |> Ash.Query.limit(1)
@@ -3858,6 +3860,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       # The UI only needs: id, execution_result, triggered_by, inserted_at, failure_reason
       executions =
         TestExecution
+        |> TrafficQuery.all_history("last 10 executions of one test, however old")
         |> Ash.Query.for_read(:read, %{},
           actor: current_user,
           tenant: tenant_id
@@ -5627,6 +5630,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   defp load_latest_failed_execution(socket, test_id) do
     case ReactiveProxy.Testing.TestExecution
+         |> TrafficQuery.all_history("latest FAILED execution for one test, however old")
          |> Ash.Query.filter(test_id == ^test_id and execution_result in [:error, :failure])
          |> Ash.Query.sort(inserted_at: :desc)
          |> Ash.Query.limit(1)

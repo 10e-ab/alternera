@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
   import ReactiveProxy.TestHelpers
 
   alias Ash.Resource.Info, as: ResourceInfo
+  alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Proxy.WebSocketSession
 
@@ -184,6 +185,7 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
 
       {:ok, messages} =
         WebSocketMessage
+        |> TrafficQuery.all_history("test assertion: every message seeded for this tenant")
         |> Ash.Query.filter(expr(tenant_id == ^tenant1_id))
         |> Ash.read(authorize?: false, tenant: tenant1.id)
 

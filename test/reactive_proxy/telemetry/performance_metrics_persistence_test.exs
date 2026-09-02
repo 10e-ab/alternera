@@ -22,6 +22,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsPersistenceTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
@@ -226,7 +227,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsPersistenceTest do
   end
 
   defp tenant_rows(tenant_id) do
-    Ash.read!(PerformanceMetricSnapshot, authorize?: false, tenant: tenant_id)
+    PerformanceMetricSnapshot
+    |> TrafficQuery.all_history("test assertion: every row this flush wrote")
+    |> Ash.read!(authorize?: false, tenant: tenant_id)
   end
 
   defp system_rows, do: Ash.read!(SystemMetricSnapshot, authorize?: false)

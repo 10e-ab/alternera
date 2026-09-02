@@ -20,6 +20,21 @@
     never drops — so today the whole node blocks together)? What would depth
     metrics/graphs look like per tenant, and what's the cost (buffer + writer +
     gauge per tenant per buffer type)?
+- [ ] Four aggregates still read traffic tables unbounded (spun out of the traffic-table
+  time-range rule, 2026-09-02)
+  - `RequireTimeRange` cannot protect aggregates: `count`/`max` over a relationship never
+    run a read action, so no preparation sees them. `ProxyUser.total_requests`/`last_used_at`
+    were converted to bounded calculations (24h, id-pruned) for exactly this reason, matching
+    `ProxyIpAddress`. Still unbounded: `Tenant.http_exchange_count`, `Tenant.certificate_error_count`
+    (full counts over a tenant's whole partition set; unused in lib/ but `public? true`, so
+    JSON:API/GraphQL can ask for them) and `Inbound/OutboundConnection.request_count`
+    (join column is indexed, so an index probe per partition rather than a scan — much cheaper,
+    but still every partition).
+  - Options per aggregate: delete it (nothing in lib/ loads the tenant pair), or convert to a
+    bounded calculation like the two proxy-identity ones. A `filter expr(created_at > ago(...))`
+    on the aggregate is NOT enough — the partition key is the UUIDv7 id, so a timestamp filter
+    bounds the answer without pruning the scan.
+
 - [ ] Should we "copy" claude codes command-k: Press "Tab" for actions?
 - [ ] Generated test ids defeat the staleness relevance gate (split out of the
   completed "Unify the four create-from-exchange surfaces" item, 2026-08-29)

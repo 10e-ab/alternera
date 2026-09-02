@@ -195,6 +195,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
     end
   end
 
+  preparations do
+    # Partitioned traffic table: every read must be able to prune partitions.
+    # See ReactiveProxy.Proxy.Errors.TimeRangeRequired.
+    prepare {ReactiveProxy.Proxy.Preparations.RequireTimeRange,
+             fields: [:snapshot_at, :inserted_at]}
+  end
+
   # CRITICAL: without this block, `Ash.read(..., tenant: tenant_id)` would
   # silently ignore the tenant argument and return rows from EVERY tenant.
   # Enforced by test/reactive_proxy/multitenancy_invariant_test.exs.
