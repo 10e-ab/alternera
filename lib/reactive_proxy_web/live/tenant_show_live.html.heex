@@ -282,7 +282,7 @@
           id="authorization-tab"
           tenant={@tenant}
           current_user={@current_user}
-          is_admin={tenant_admin_for?(@current_user, @tenant.id)}
+          is_admin={@is_tenant_admin}
         />
       <% end %>
     <% "notifications" -> %>

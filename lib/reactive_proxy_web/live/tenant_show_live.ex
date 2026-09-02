@@ -9,7 +9,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   import ReactiveProxyWeb.ReactiveInfoCard
   require Logger
   alias ReactiveProxy.Accounts.ApiKey
-  alias ReactiveProxy.Accounts.{ProxyUser, Tenant, UserTenantMembership}
+  alias ReactiveProxy.Accounts.{ProxyUser, Tenant, TenantRole, UserTenantMembership}
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
 
   alias ReactiveProxy.Settings.Defaults
@@ -51,18 +51,36 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     current_uri = build_tenant_uri(tenant_id, params)
 
     # Check if user is a super admin (PRO only) or tenant admin for this specific tenant
-    cond do
-      current_user.is_super_admin and
-          ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) ->
-        mount_tenant_page(tenant_id, current_user, socket, true, current_uri, params)
+    if current_user.is_super_admin and
+         ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
+      mount_tenant_page(tenant_id, current_user, socket, true, current_uri, params)
+    else
+      mount_as_tenant_admin(tenant_id, current_user, socket, current_uri, params)
+    end
+  end
 
-      tenant_admin_for?(current_user, tenant_id) ->
+  # A failed membership read is not a permissions decision. Telling the user
+  # they lack access when the question was never answered sends them chasing
+  # an access-control problem that does not exist, so the two are kept apart.
+  defp mount_as_tenant_admin(tenant_id, current_user, socket, current_uri, params) do
+    case TenantRole.tenant_admin(current_user, tenant_id) do
+      {:ok, true} ->
         mount_tenant_page(tenant_id, current_user, socket, false, current_uri, params)
 
-      true ->
+      {:ok, false} ->
         socket =
           socket
           |> notify_error("You don't have permission to access this tenant page")
+          |> redirect(to: ~p"/")
+
+        {:ok, socket}
+
+      {:error, _error} ->
+        socket =
+          socket
+          |> notify_error(
+            "Could not verify your access to this tenant right now. Please try again."
+          )
           |> redirect(to: ~p"/")
 
         {:ok, socket}
@@ -161,6 +179,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
          current_uri,
          active_tab
        ) do
+    is_tenant_admin = TenantRole.tenant_admin?(current_user, tenant.id)
+
     socket
     |> assign(:page_title, "Tenant: #{tenant.name}")
     |> assign(:current_scope, current_user)
@@ -177,10 +197,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     # who owns the install. mount/3 already rejects anyone who is neither a
     # super admin nor a tenant admin here, but this is computed rather than
     # hardcoded true so it stays correct if those mount rules change.
-    |> assign(
-      :can_manage_tenant_data,
-      is_super_admin or tenant_admin_for?(current_user, tenant.id)
-    )
+    #
+    # Membership-only (no super-admin bypass), read once here: the template
+    # used to re-query it on every render of the authorization tab.
+    |> assign(:is_tenant_admin, is_tenant_admin)
+    |> assign(:can_manage_tenant_data, is_super_admin or is_tenant_admin)
     |> assign(:active_tab, active_tab)
     |> assign(:editing_section, nil)
     |> assign(:form_data, %{})
@@ -839,20 +860,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   defp load_tenant(tenant_id, current_user) do
     Ash.get(Tenant, tenant_id, actor: current_user)
-  end
-
-  defp tenant_admin_for?(user, tenant_id) do
-    query =
-      UserTenantMembership
-      |> Ash.Query.filter(
-        user_id == ^user.id and tenant_id == ^tenant_id and role == :tenant_admin
-      )
-      |> Ash.Query.limit(1)
-
-    case Ash.read(query, actor: user) do
-      {:ok, [_membership]} -> true
-      _ -> false
-    end
   end
 
   defp disable_tenant_cascade(tenant_id, current_user) do

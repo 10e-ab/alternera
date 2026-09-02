@@ -11,7 +11,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Accounts.TenantRole
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.Assertions.Evaluator
@@ -6318,14 +6318,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   defp tenant_admin?(user, tenant_id) do
-    user.is_super_admin ||
-      case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, actor: user) do
-        {:ok, [membership | _]} ->
-          membership.role == :tenant_admin && !membership.disabled
-
-        _ ->
-          false
-      end
+    user.is_super_admin || TenantRole.tenant_admin?(user, tenant_id)
   end
 
   defp apply_assertion_edit(assertions, id, {:value, value}),

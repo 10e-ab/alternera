@@ -35,7 +35,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Accounts.TenantRole
   alias ReactiveProxy.Repo
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.StreamTypes
@@ -2836,17 +2836,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       user && (user.is_super_admin || tenant_admin?(user, tenant_id))
   end
 
-  defp tenant_admin?(user, tenant_id) do
-    # Check user's role in the tenant using the by_user_and_tenant query
-    case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, actor: user) do
-      {:ok, [membership | _]} ->
-        # Check if the user has tenant_admin role
-        membership.role == :tenant_admin && !membership.disabled
-
-      _ ->
-        false
-    end
-  end
+  defp tenant_admin?(user, tenant_id), do: TenantRole.tenant_admin?(user, tenant_id)
 
   defp format_datetime(datetime) do
     Calendar.strftime(datetime, "%Y-%m-%d %H:%M:%S")

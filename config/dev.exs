@@ -51,7 +51,10 @@ config :reactive_proxy, ReactiveProxy.Repo,
   port: String.to_integer(System.get_env("DB_PORT") || "5432"),
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
-  pool_size: 10
+  pool_size: 10,
+  # Same reasoning as runtime.exs: wait for a connection rather than drop the checkout
+  queue_target: 1_000,
+  queue_interval: 5_000
 
 # TrafficRepo for high-throughput traffic inserts (synchronous_commit=off)
 config :reactive_proxy, ReactiveProxy.TrafficRepo,

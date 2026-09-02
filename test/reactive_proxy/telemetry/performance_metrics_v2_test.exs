@@ -1030,12 +1030,30 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
 
       tick_pool_stats()
 
+      assert %{min: 3, max: 3, count: 1} = tenant_window(tenant.id).stream_budget_active
+      assert %{min: 9, max: 9, count: 1} = tenant_window(other.id).stream_budget_active
+
+      # The global window folds EVERY tenant window, and earlier test files
+      # leave live pools behind whose tenants sample as zero-claim gauges.
+      # So the oracle is the fold over the windows actually present, not
+      # the two seeded here — asserting min == 3 flaked to 0 in a full run.
+      gauges =
+        :sys.get_state(PerformanceMetrics).metrics.tenants
+        |> Map.values()
+        |> Enum.map(& &1.stream_budget_active)
+        |> Enum.reject(&(&1.count == 0))
+
       merged = GenServer.call(PerformanceMetrics, :get_global_window)
 
+      assert merged.stream_budget_active == %{
+               min: gauges |> Enum.map(& &1.min) |> Enum.min(),
+               max: gauges |> Enum.map(& &1.max) |> Enum.max(),
+               sum: gauges |> Enum.map(& &1.sum) |> Enum.sum(),
+               count: gauges |> Enum.map(& &1.count) |> Enum.sum()
+             }
+
       assert merged.stream_budget_active.max == 9
-      assert merged.stream_budget_active.min == 3
-      assert merged.stream_budget_active.count == 2
-      assert merged.stream_budget_active.sum == 12
+      assert merged.stream_budget_active.count >= 2
     end
   end
 

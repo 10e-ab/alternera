@@ -40,7 +40,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
   import ReactiveProxyWeb.ReactiveCoreComponents, only: [reactive_modal: 1]
 
-  alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Accounts.TenantRole
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Compression
   alias ReactiveProxy.DataMasker
@@ -327,10 +327,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     # (the "Manage" link and the no-match "add one" hint) on the free tier.
     ReactiveProxy.Licensing.feature_enabled?(:auth_profiles) and
       ((user.is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)) or
-         case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, actor: user) do
-           {:ok, [membership | _]} -> membership.role == :tenant_admin and not membership.disabled
-           _ -> false
-         end)
+         TenantRole.tenant_admin?(user, tenant_id))
   end
 
   # Recomputes the host-bound auth-profile match (025 FR-008/FR-009/FR-023)

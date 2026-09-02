@@ -677,10 +677,17 @@ if config_env() == :prod do
 
   maybe_ipv6 = if System.get_env("ECTO_IPV6") in ~w(true 1), do: [:inet6], else: []
 
+  # Repo serves the dashboard and authorization reads. Raised from the
+  # DBConnection defaults (50ms / 1s) so a burst waits for a free connection
+  # instead of dropping the checkout — a dropped authz read used to surface
+  # as "you don't have permission". Kept below TrafficRepo's: a human is
+  # waiting on these.
   config :reactive_proxy, ReactiveProxy.Repo,
     # ssl: true,
     url: database_url,
     pool_size: env_int_or.("POOL_SIZE", 10),
+    queue_target: 1_000,
+    queue_interval: 5_000,
     # For machines with several cores, consider starting multiple pools of `pool_size`
     # pool_count: 4,
     socket_options: maybe_ipv6
