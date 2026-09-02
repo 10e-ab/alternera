@@ -3725,11 +3725,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       <% end %>
 
       <%!-- Database Queue Times --%>
-      <% db_rows = build_timing_rows(@db) %>
-      <%= if db_rows != [] do %>
+      <% db_rows = build_timing_rows(@db)
+      db_counters = db_counter_rows(@db)
+      pool_queue = db_gauge(@db["traffic_pool_queue"]) %>
+      <%= if db_rows != [] or db_counters != [] or not is_nil(pool_queue) do %>
         <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
           <h5 class="text-xs font-semibold text-gray-500 uppercase mb-2">Database</h5>
-          <div class="overflow-x-auto">
+          <div class={["overflow-x-auto", db_rows == [] && "hidden"]}>
             <table class="w-full text-xs">
               <thead>
                 <tr class="border-b border-gray-200 dark:border-gray-700">
@@ -3761,6 +3763,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               </tbody>
             </table>
           </div>
+          <dl class="text-xs space-y-1 mt-2">
+            <%= for {label, value} <- db_counters do %>
+              <.telemetry_stat label={label} value={value} warn_above={0} />
+            <% end %>
+            <%= if pool_queue do %>
+              <div class="flex justify-between">
+                <dt class="text-gray-500">Traffic pool queue (min/avg/max)</dt>
+                <dd class="font-mono text-gray-700 dark:text-gray-300">{pool_queue}</dd>
+              </div>
+            <% end %>
+          </dl>
         </div>
       <% end %>
     </div>
@@ -4806,23 +4819,28 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   )
 
   @db_labels %{
+    # Current (feature 033)
+    "queue_time" => "Main Repo Queue",
+    "traffic_queue_time" => "Traffic Repo Queue",
+    # Historical only
     "main_queue_time" => "Main Repo Queue",
     "main_query_time" => "Main Repo Query",
-    "traffic_queue_time" => "Traffic Repo Queue",
     "traffic_query_time" => "Traffic Repo Query"
   }
 
-  @db_key_order ~w(main_queue_time main_query_time traffic_queue_time traffic_query_time)
+  @db_key_order ~w(queue_time main_queue_time main_query_time traffic_queue_time traffic_query_time)
 
   defp build_timing_rows(timing_map) when is_map(timing_map) do
     {label_map, key_order} =
-      if Map.has_key?(timing_map, "main_queue_time") or
-           Map.has_key?(timing_map, "traffic_queue_time"),
+      if Enum.any?(
+           ~w(queue_time main_queue_time traffic_queue_time),
+           &Map.has_key?(timing_map, &1)
+         ),
          do: {@db_labels, @db_key_order},
          else: {@timing_labels, @timing_key_order}
 
     timing_map
-    |> Enum.filter(fn {_key, val} -> val != nil end)
+    |> Enum.filter(fn {_key, val} -> timing_stats?(val) end)
     |> Enum.sort_by(fn {key, _} -> Enum.find_index(key_order, &(&1 == key)) || 99 end)
     |> Enum.map(fn {key, stats} ->
       {Map.get(label_map, key, key), stats}
@@ -4830,6 +4848,37 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   defp build_timing_rows(_), do: []
+
+  # The summary's timing groups are not the only thing under "db" and
+  # "timing": 033/035 added plain counters (queue timeouts) and folded
+  # gauges (%{"min", "avg", "max"} — no "count"). Rendering one of those in
+  # the percentile table crashed the WHOLE LiveView on expand
+  # (`Access.get(0, "count", nil)`), which is why no run could be opened.
+  # Only a real timing summary belongs in that table; the rest is rendered
+  # as its own line below it.
+  defp timing_stats?(%{"count" => _}), do: true
+  defp timing_stats?(_), do: false
+
+  @db_counter_labels [
+    {"main_queue_timeouts", "Main pool checkout timeouts"},
+    {"traffic_queue_timeouts", "Traffic pool checkout timeouts"}
+  ]
+
+  defp db_counter_rows(db) when is_map(db) do
+    for {key, label} <- @db_counter_labels,
+        is_number(db[key]),
+        do: {label, db[key]}
+  end
+
+  defp db_counter_rows(_), do: []
+
+  defp db_gauge(%{"min" => min, "avg" => avg, "max" => max}),
+    do: "#{format_counter(min)} / #{format_counter(round_avg(avg))} / #{format_counter(max)}"
+
+  defp db_gauge(_), do: nil
+
+  defp round_avg(avg) when is_float(avg), do: Float.round(avg, 1)
+  defp round_avg(avg), do: avg
 
   defp format_us_value(nil), do: "—"
 
