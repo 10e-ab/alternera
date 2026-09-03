@@ -4700,7 +4700,12 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     assigns = assign(assigns, :lines, lines)
 
     ~H"""
-    <pre class={["p-4 text-xs font-mono overflow-x-auto whitespace-pre", @class]}><code><%= for {type, line} <- @lines do %><span class={line_class(type)}>{line}
+    <pre
+      tabindex="0"
+      role="region"
+      aria-label="Diff"
+      class={["p-4 text-xs font-mono overflow-x-auto whitespace-pre", @class]}
+    ><code><%= for {type, line} <- @lines do %><span class={line_class(type)}>{line}
     </span><% end %></code></pre>
     """
   end

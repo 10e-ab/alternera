@@ -354,15 +354,21 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
       <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
         <thead class="bg-gray-50 dark:bg-gray-900">
           <tr>
-            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">File</th>
-            <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase">
+            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              File
+            </th>
+            <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
               Run A
             </th>
-            <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase"></th>
-            <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase">
+            <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              <span class="sr-only">versus</span>
+            </th>
+            <th class="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
               Run B
             </th>
-            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Change</th>
+            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+              Change
+            </th>
           </tr>
         </thead>
         <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
@@ -401,19 +407,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
           <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
             <thead class="bg-gray-50 dark:bg-gray-900">
               <tr>
-                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                   Metric
                 </th>
-                <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">
+                <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                   Run A
                 </th>
-                <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">
+                <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                   Run B
                 </th>
-                <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">
+                <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                   Delta
                 </th>
-                <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">
+                <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                   Change
                 </th>
               </tr>

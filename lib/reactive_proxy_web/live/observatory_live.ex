@@ -3158,13 +3158,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-sm">
               <thead class="bg-gray-50 dark:bg-gray-900">
                 <tr>
-                  <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 uppercase">
+                  <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                     Test
                   </th>
-                  <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 uppercase">
+                  <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                     Status
                   </th>
-                  <th class="px-3 py-1.5 text-right text-xs font-medium text-gray-500 uppercase">
+                  <th class="px-3 py-1.5 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                     Duration
                   </th>
                 </tr>
@@ -3200,13 +3200,23 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                           <summary class="text-xs font-medium text-red-600 dark:text-red-400 cursor-pointer">
                             Error details
                           </summary>
-                          <pre class="mt-2 p-2 text-xs font-mono bg-red-100 dark:bg-red-900/20 rounded overflow-auto max-h-40 whitespace-pre-wrap text-red-800 dark:text-red-300">{result.error_message}</pre>
+                          <pre
+                            tabindex="0"
+                            role="region"
+                            aria-label="Error details"
+                            class="mt-2 p-2 text-xs font-mono bg-red-100 dark:bg-red-900/20 rounded overflow-auto max-h-40 whitespace-pre-wrap text-red-800 dark:text-red-300"
+                          >{result.error_message}</pre>
                           <%= if result.stacktrace do %>
                             <details class="mt-1">
                               <summary class="text-xs text-gray-500 cursor-pointer">
                                 Stacktrace
                               </summary>
-                              <pre class="mt-1 p-2 text-xs font-mono bg-gray-100 dark:bg-gray-800 rounded overflow-auto max-h-32 whitespace-pre-wrap text-gray-600 dark:text-gray-300">{result.stacktrace}</pre>
+                              <pre
+                                tabindex="0"
+                                role="region"
+                                aria-label="Stacktrace"
+                                class="mt-1 p-2 text-xs font-mono bg-gray-100 dark:bg-gray-800 rounded overflow-auto max-h-32 whitespace-pre-wrap text-gray-600 dark:text-gray-300"
+                              >{result.stacktrace}</pre>
                             </details>
                           <% end %>
                         </details>
@@ -3508,7 +3518,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
        when is_binary(raw_output) do
     ~H"""
     <.details_collapsible title="Raw Output" id={"raw-output-#{@run.id}"}>
-      <pre class="text-xs overflow-auto max-h-60 whitespace-pre-wrap">{@run.raw_output}</pre>
+      <pre
+        tabindex="0"
+        role="region"
+        aria-label="Raw output"
+        class="text-xs overflow-auto max-h-60 whitespace-pre-wrap"
+      >{@run.raw_output}</pre>
     </.details_collapsible>
     """
   end
@@ -3992,21 +4007,29 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         </button>
       </div>
       <%= if @targets == [] do %>
-        <p class="px-4 py-6 text-sm text-gray-500">No targets configured.</p>
+        <p class="px-4 py-6 text-sm text-gray-500 dark:text-gray-300">No targets configured.</p>
       <% else %>
         <table id="targets-table" class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
           <thead class="bg-gray-50 dark:bg-gray-900">
             <tr>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Proxy</th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                Name
+              </th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                Proxy
+              </th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                 Phoenix
               </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Keys</th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                Keys
+              </th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                 Telemetry Node
               </th>
-              <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase"></th>
+              <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <span class="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
@@ -4131,26 +4154,34 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         </button>
       </div>
       <%= if @schedules == [] do %>
-        <p class="px-4 py-6 text-sm text-gray-500">
+        <p class="px-4 py-6 text-sm text-gray-500 dark:text-gray-300">
           No schedules configured. Schedules run system or load tests on a cron cadence.
         </p>
       <% else %>
         <table id="schedules-table" class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
           <thead class="bg-gray-50 dark:bg-gray-900">
             <tr>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Cron</th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Type</th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                Name
+              </th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                Cron
+              </th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                Type
+              </th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                 Target
               </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                 Enabled
               </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                 Last Run
               </th>
-              <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase"></th>
+              <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
+                <span class="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-200 dark:divide-gray-700">

@@ -225,9 +225,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                       <td colspan="3" class="px-4 py-2 bg-red-50 dark:bg-red-900/10">
                         <details>
                           <summary class="text-sm text-red-600 cursor-pointer">Error details</summary>
-                          <pre class="mt-2 text-xs overflow-auto max-h-60 whitespace-pre-wrap">{result.error_message}</pre>
+                          <pre
+                            tabindex="0"
+                            role="region"
+                            aria-label="Error details"
+                            class="mt-2 text-xs overflow-auto max-h-60 whitespace-pre-wrap"
+                          >{result.error_message}</pre>
                           <%= if result.stacktrace do %>
-                            <pre class="mt-1 text-xs overflow-auto max-h-40 text-gray-500 whitespace-pre-wrap">{result.stacktrace}</pre>
+                            <pre
+                              tabindex="0"
+                              role="region"
+                              aria-label="Stacktrace"
+                              class="mt-1 text-xs overflow-auto max-h-40 text-gray-500 dark:text-gray-300 whitespace-pre-wrap"
+                            >{result.stacktrace}</pre>
                           <% end %>
                         </details>
                       </td>
@@ -385,7 +395,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
             </button>
             <%= if @show_raw_output do %>
               <div class="border-t border-gray-200 dark:border-gray-700">
-                <pre class="p-4 text-xs overflow-auto max-h-96 whitespace-pre-wrap">{@run.raw_output}</pre>
+                <pre
+                  tabindex="0"
+                  role="region"
+                  aria-label="Raw output"
+                  class="p-4 text-xs overflow-auto max-h-96 whitespace-pre-wrap"
+                >{@run.raw_output}</pre>
               </div>
             <% end %>
           </div>

@@ -196,7 +196,12 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
               id={"cert-pem-#{error.id}"}
               copy_text={error.server_certificate_pem}
             >
-              <pre class="text-xs font-mono bg-gray-100 dark:bg-gray-800 p-2 rounded overflow-x-auto max-h-40 overflow-y-auto">{error.server_certificate_pem}</pre>
+              <pre
+                tabindex="0"
+                role="region"
+                aria-label="Server certificate PEM"
+                class="text-xs font-mono bg-gray-100 dark:bg-gray-800 p-2 rounded overflow-x-auto max-h-40 overflow-y-auto"
+              >{error.server_certificate_pem}</pre>
             </.details_collapsible>
 
             <.details_collapsible
@@ -206,7 +211,10 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
               copy_text={Enum.join(error.server_certificate_chain, "\n")}
             >
               <pre
-                :for={cert <- error.server_certificate_chain}
+                :for={{cert, index} <- Enum.with_index(error.server_certificate_chain, 1)}
+                tabindex="0"
+                role="region"
+                aria-label={"Chain certificate #{index}"}
                 class="text-xs font-mono bg-gray-100 dark:bg-gray-800 p-2 rounded overflow-x-auto max-h-40 overflow-y-auto mb-2"
               >{cert}</pre>
             </.details_collapsible>

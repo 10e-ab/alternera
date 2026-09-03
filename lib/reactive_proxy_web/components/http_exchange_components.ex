@@ -398,11 +398,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         :let={exchange}
         :if={SiteCache.installation_enabled?()}
         label="Dir"
-        class="hidden lg:flex w-16"
+        class="hidden 2xl:flex w-16"
       >
         <.direction_badge direction={Map.get(exchange, :direction, :forward)} />
       </:col>
-      <:col :let={exchange} label="Protocol" class="hidden xl:flex w-52">
+      <:col :let={exchange} label="Protocol" class="hidden 2xl:flex w-52">
         <div class="flex items-center gap-1">
           <.protocol_badge protocol={Map.get(exchange, :client_protocol, "HTTP/1.1")} />
           <span

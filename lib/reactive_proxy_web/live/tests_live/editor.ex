@@ -1026,7 +1026,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     |> assign(:test, test)
     |> assign(:form_error, nil)
     |> assign(:condition_types, condition_types())
-    |> assign(:add_condition_select, "")
     |> assign(:add_request_assertion_select, "")
   end
 
@@ -1041,7 +1040,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       end
 
     socket
-    |> assign_new(:add_condition_select, fn -> "" end)
     |> assign_new(:add_request_assertion_select, fn -> "" end)
   end
 
@@ -1391,12 +1389,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
       updated_test = Map.put(test, :conditions, updated_conditions)
 
-      socket =
-        socket
-        |> assign(:test, updated_test)
-        |> assign(:add_condition_select, "")
-
-      {:noreply, socket}
+      {:noreply, assign(socket, :test, updated_test)}
     end
   end
 
@@ -3243,12 +3236,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     body_count + header_count + status_count
   end
 
+  # The vocabulary of condition types, and the one place a type is turned into
+  # words. It used to live in four: here, the <option> list, the inline `case`
+  # in the condition label, and the aria-labels — which had already drifted
+  # ("HTTP Method" here against "Method" in both templates) and announced the
+  # raw slug ("request_body_json") next to a visible "Request Body JSON".
   defp condition_types do
     [
       {"URL Pattern", "url"},
       {"Host Pattern", "host"},
       {"Path Pattern", "path"},
-      {"HTTP Method", "method"},
+      {"Method", "method"},
       {"Protocol", "protocol"},
       {"Header", "header"},
       {"Query Parameter", "query"},
@@ -3258,6 +3256,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       {"Request Body JSON", "request_body_json"},
       {"Request Body XML", "request_body_xml"}
     ]
+  end
+
+  defp condition_type_label(type) do
+    Enum.find_value(condition_types(), to_string(type || "Condition"), fn {label, value} ->
+      value == type && label
+    end)
   end
 
   # Removed unused function map_to_list/1
@@ -3639,7 +3643,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         ><%= Map.get(@test, :response_text_body, "") %></textarea>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
           Use
-          <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+          <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-300">
             {"{{VARIABLE}}"}
           </code>
           syntax for dynamic values from your environment.
@@ -4003,7 +4007,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       </select>
       <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
         Select an environment to use its variables. Use
-        <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+        <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-300">
           {"{{VARIABLE}}"}
         </code>
         syntax in URLs, headers, body, conditions, and assertions.
@@ -4194,7 +4198,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Use
-              <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+              <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-300">
                 {"{{VARIABLE}}"}
               </code>
               syntax to reference environment variables
@@ -4276,7 +4280,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             ><%= Map.get(@test, :request_text_body, "") %></textarea>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Variables like
-              <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+              <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-300">
                 {"{{API_KEY}}"}
               </code>
               will be replaced at execution time

@@ -34,9 +34,9 @@ defmodule ReactiveProxyWeb.Components.ExecutionModeBadge do
       class={[
         "inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-full",
         @mode == :compiled &&
-          "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400",
+          "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300",
         @mode == :interpreted &&
-          "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
+          "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300"
       ]}
       title={
         if @mode == :compiled,
@@ -46,11 +46,15 @@ defmodule ReactiveProxyWeb.Components.ExecutionModeBadge do
     >
       <.icon name={if @mode == :compiled, do: "hero-bolt", else: "hero-cog-8-tooth"} class="w-3 h-3" />
       {@mode |> to_string() |> String.capitalize()}
-      <span :if={@version} class="opacity-75">
+      <span :if={@version} class="font-normal">
         &nbsp;v{@version}
       </span>
     </span>
-    <span :if={!@mode} class="text-xs text-gray-400" title="Recorded before the mode was captured">
+    <span
+      :if={!@mode}
+      class="text-xs text-gray-500 dark:text-gray-300"
+      title="Recorded before the mode was captured"
+    >
       -
     </span>
     """

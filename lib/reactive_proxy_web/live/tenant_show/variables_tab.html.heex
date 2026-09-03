@@ -77,12 +77,12 @@
     <div>
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
             Global Variables
-          </h3>
+          </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Variables available in all environments. Use the
-            <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+            <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-300">
               {"{{VARIABLE_NAME}}"}
             </code>
             syntax in your tests.
@@ -170,9 +170,9 @@
     <%= if not @environments_empty? do %>
       <div>
         <div class="mb-4">
-          <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
             Environment Variables
-          </h3>
+          </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Variables specific to each environment. These override global variables with the same key.
           </p>
@@ -397,7 +397,7 @@
           />
           <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
             Use in tests as
-            <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-400">
+            <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-300">
               {"{{KEY}}"}
             </code>
           </p>

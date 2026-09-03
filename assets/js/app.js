@@ -1068,6 +1068,31 @@ const RowExpander = {
   }
 };
 
+// The single toast container.
+//
+// It is a live region that exists before any toast does: a screen reader
+// announces content changing *inside* a live region, so a region created in the
+// same breath as its first message is not reliably announced. It is also the
+// flex column the toasts stack in — they used to be individually
+// `fixed top-4 right-4` and so rendered exactly on top of each other.
+const ensureToastRegion = () => {
+  let region = document.getElementById("toast-region");
+
+  if (!region) {
+    region = document.createElement("div");
+    region.id = "toast-region";
+    // pointer-events-none so the empty column never swallows clicks; each toast
+    // turns them back on for itself.
+    region.className = "fixed top-4 right-4 z-50 flex flex-col items-end gap-2 max-w-md pointer-events-none";
+    region.setAttribute("role", "region");
+    region.setAttribute("aria-label", "Notifications");
+    region.setAttribute("aria-live", "polite");
+    document.body.appendChild(region);
+  }
+
+  return region;
+};
+
 // Notification Hook for showing toast notifications
 const NotificationHook = {
   mounted() {
@@ -1141,14 +1166,16 @@ const NotificationHook = {
   showNotification(type, message, persist = false, link = null, linkText = null, duration = 5000) {
     // Create notification element
     const notification = document.createElement('div');
-    notification.className = `fixed top-4 right-4 p-4 rounded-md shadow-lg z-50 max-w-md transform transition-all duration-300 translate-x-full`;
+    // Positioning and stacking belong to the region; a toast is just a card in
+    // its column, so two of them can never land on top of each other.
+    notification.className = `pointer-events-auto w-full p-4 rounded-md shadow-lg transform transition-all duration-300 translate-x-full`;
 
     // Set color based on type
     const colors = {
-      success: 'bg-green-500 text-white',
-      error: 'bg-red-500 text-white',
-      info: 'bg-blue-500 text-white',
-      warning: 'bg-yellow-500 text-white'
+      success: 'bg-green-700 text-white',
+      error: 'bg-red-600 text-white',
+      info: 'bg-blue-600 text-white',
+      warning: 'bg-yellow-700 text-white'
     };
 
     notification.className += ` ${colors[type] || colors.info}`;
@@ -1167,7 +1194,7 @@ const NotificationHook = {
       <div class="mt-2">
         <a href="${safeLink}" class="inline-flex items-center text-sm font-medium text-white underline hover:no-underline">
           ${safeLinkText}
-          <svg class="w-3 h-3 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg class="w-3 h-3 ml-1" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
           </svg>
         </a>
@@ -1181,16 +1208,23 @@ const NotificationHook = {
           <p class="text-sm font-medium">${safeMessage}</p>
           ${linkHtml}
         </div>
-        <button class="ml-4 text-white hover:text-gray-200" onclick="this.parentElement.parentElement.remove()">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <button type="button" aria-label="Dismiss notification" class="ml-4 text-white hover:text-gray-200" onclick="this.parentElement.parentElement.remove()">
+          <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
           </svg>
         </button>
       </div>
     `;
 
-    // Add to page
-    document.body.appendChild(notification);
+    // Errors carry their own role="alert" so they interrupt; a nested live
+    // region wins over its container. Everything else is announced by the
+    // polite region itself — giving those a role="status" of their own would
+    // just be a second live region saying the same thing.
+    if (type === "error") {
+      notification.setAttribute("role", "alert");
+    }
+
+    ensureToastRegion().appendChild(notification);
 
     // Animate in
     setTimeout(() => {
@@ -1686,6 +1720,122 @@ const DropdownPosition = {
 };
 
 // Modal Hook to handle reactive show/hide
+// Returns an action <select> to its placeholder after it fires.
+//
+// A picker like "Add condition..." is a verb, not a field: the server assign
+// behind it is a constant, so LiveView diffs the markup as unchanged and never
+// patches the browser's own selection back. Without this, choosing the same
+// option twice in a row produced no change event at all and silently did
+// nothing.
+const ResetSelect = {
+  mounted() {
+    this.el.addEventListener("change", () => {
+      // After LiveView's own change listener has read the value and pushed it.
+      requestAnimationFrame(() => {
+        this.el.selectedIndex = 0;
+      });
+    });
+  }
+};
+
+// Anything the keyboard can land on. `[tabindex="-1"]` is deliberately absent:
+// it is programmatically focusable but not part of the tab sequence, so it is
+// not where a dialog should open.
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "area[href]",
+  "button:not([disabled])",
+  "input:not([disabled]):not([type='hidden'])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "iframe",
+  "[contenteditable]",
+  "[tabindex]:not([tabindex='-1'])"
+].join(", ");
+
+// Focus management for reactive_modal.
+//
+// The dialog declares `aria-modal="true"`, which tells assistive tech the rest
+// of the page is unavailable — so the keyboard has to actually honour that.
+// Tab containment is focus_wrap's job (see reactive_core_components.ex); this
+// hook owns the two ends: moving focus into the dialog on open, and returning
+// it to whatever opened the dialog on close. Without it, focus stayed on the
+// trigger behind the overlay and tabbed straight out into a page the screen
+// reader had already been told to ignore.
+// The control the user last acted on. A modal opens on a server round trip, and
+// by the time the hook mounts the patch may already have taken focus off the
+// trigger, leaving document.activeElement as <body> with nothing to go back to.
+let lastActivatedControl = null;
+
+const rememberActivation = (event) => {
+  const control = event.target.closest?.(
+    "button, a[href], [role='button'], input, select, textarea"
+  );
+
+  if (control) lastActivatedControl = control;
+};
+
+document.addEventListener("mousedown", rememberActivation, true);
+document.addEventListener("keydown", rememberActivation, true);
+
+const ModalFocus = {
+  mounted() {
+    // Usually the button that opened the modal.
+    const active = document.activeElement;
+
+    this.returnFocusTo =
+      active && active !== document.body ? active : lastActivatedControl;
+
+    // A frame, so the panel's contents exist before we look through them.
+    requestAnimationFrame(() => this.focusFirst());
+  },
+
+  focusFirst() {
+    const panel = document.getElementById(`${this.el.id}-panel`) || this.el;
+
+    for (const candidate of panel.querySelectorAll(FOCUSABLE_SELECTOR)) {
+      // focus_wrap's sentinels are tabbable but aria-hidden; landing on one
+      // bounces focus straight back out of the dialog.
+      if (candidate.closest('[aria-hidden="true"]')) continue;
+      // Rendered? getClientRects is used rather than offsetParent, which is
+      // null for position:fixed subtrees even when they are on screen.
+      if (candidate.getClientRects().length === 0) continue;
+
+      candidate.focus();
+      return;
+    }
+
+    // Nothing focusable in the dialog: focus the panel itself so the screen
+    // reader's cursor is at least inside it.
+    panel.setAttribute("tabindex", "-1");
+    panel.focus();
+  },
+
+  destroyed() {
+    const target = this.returnFocusTo;
+
+    this.returnFocusTo = null;
+
+    // document.body is what activeElement reports when the modal was rendered
+    // on page load rather than opened; there is nothing to go back to.
+    if (!target || target === document.body) return;
+    if (typeof target.focus !== "function") return;
+
+    // Removing the dialog drops focus to <body>, and that lands after this
+    // callback — hence the repeat in nested frames, the same shape LiveView's
+    // own JS.pop_focus uses for the same reason.
+    const restore = () => {
+      if (target.isConnected) target.focus();
+    };
+
+    restore();
+    requestAnimationFrame(() => {
+      restore();
+      requestAnimationFrame(restore);
+    });
+  }
+};
+
 const ModalHook = {
   mounted() {
     this.handleUpdated();
@@ -1930,17 +2080,50 @@ const PageVisibility = {
       return false;
     };
 
+    // These listeners sit on document/window, so they keep firing while the
+    // socket is down — a server restart or a dropped connection while the tab
+    // sat in the background, then a switch back to it. pushEvent rejects its
+    // promise in that state ("LiveView not connected"), which surfaces as an
+    // unhandled rejection, so the push is skipped while disconnected and the
+    // server is re-synced from reconnected/2 instead. The catch covers the
+    // socket dropping between the check and the push.
+    this.pushVisibility = (event) => {
+      // `liveSocket` is a getter that THROWS when the hook is not attached to a
+      // live view, so it can never read as falsy — the guard has to be a
+      // try/catch. These listeners sit on document/window and can outlive the
+      // hook's attachment, which is exactly when that happens.
+      let connected = false;
+
+      try {
+        connected = this.liveSocket.isConnected();
+      } catch (_error) {
+        return;
+      }
+
+      if (!connected) return;
+
+      const result = this.pushEvent(event, {});
+
+      if (result && typeof result.catch === "function") {
+        result.catch((error) => {
+          // The socket dropping between the check and the push is expected and
+          // is re-synced by reconnected/0. Anything else is a crash in the
+          // server's handler, and swallowing it would hide the tab state and
+          // the server drifting apart until the next reconnect.
+          if (error && /LiveView not connected/.test(error.message || "")) return;
+
+          console.warn(`PageVisibility: "${event}" was rejected by the server`, error);
+        });
+      }
+    };
+
     // Send event only if state actually changed
     this.updateVisibility = () => {
       const shouldBeHidden = this.checkHidden();
 
       if (shouldBeHidden !== this.isHidden) {
         this.isHidden = shouldBeHidden;
-        if (shouldBeHidden) {
-          this.pushEvent("tab_hidden", {});
-        } else {
-          this.pushEvent("tab_visible", {});
-        }
+        this.pushVisibility(shouldBeHidden ? "tab_hidden" : "tab_visible");
       }
     };
 
@@ -1954,7 +2137,19 @@ const PageVisibility = {
     // Send initial state
     if (this.checkHidden()) {
       this.isHidden = true;
-      this.pushEvent("tab_hidden", {});
+      this.pushVisibility("tab_hidden");
+    }
+  },
+
+  // A rejoin re-mounts from fresh assigns, which already say "visible", and any
+  // change during the outage was never sent. So only a hidden tab has anything
+  // to tell the server — pushing "tab_visible" here would make every reconnect
+  // re-run the subscribe-and-refresh path over data the mount just loaded.
+  reconnected() {
+    this.isHidden = this.checkHidden();
+
+    if (this.isHidden) {
+      this.pushVisibility("tab_hidden");
     }
   },
 
@@ -2093,6 +2288,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
     Notification: NotificationHook,
     CopyContent: CopyContent,
     Modal: ModalHook,
+    ModalFocus: ModalFocus,
+    ResetSelect: ResetSelect,
     Dropdown: Dropdown,
     DropdownPosition: DropdownPosition,
     SortableConditions: SortableConditions,
@@ -2229,6 +2426,7 @@ window.addEventListener("rp:before-toggle", (e) => {
 });
 // connect if there are any LiveViews on the page
 liveSocket.connect();
+ensureToastRegion();
 initKeyboardShortcuts();
 initLiveLinkUrls();
 // expose liveSocket on window for web console debug logs and latency simulation:

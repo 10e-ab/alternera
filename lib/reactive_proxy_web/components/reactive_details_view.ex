@@ -458,8 +458,12 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           title={"Copy all #{@label || "items"} to clipboard"}
         />
       </div>
+      <%!-- A focusable scroll pane needs a role and a name, or it is announced
+           as an unlabelled blank stop with no hint of what it holds. --%>
       <div
         tabindex="0"
+        role="region"
+        aria-label={@label || "Details"}
         class={[
           "mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-y-auto",
           @max_height
@@ -727,10 +731,17 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :max_height, :string, default: "max-h-[70vh]"
   attr :class, :string, default: nil
 
+  attr :label, :string,
+    default: "Body content",
+    doc: "accessible name for the scrollable pane"
+
   def details_body_display(assigns) do
     ~H"""
     <pre
       id={@id}
+      tabindex="0"
+      role="region"
+      aria-label={@label}
       phx-hook="BodyDisplay"
       data-original-content={@raw_content}
       data-is-prettified={to_string(@is_prettified)}
@@ -1555,6 +1566,9 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
 
       <pre
         id={@body_id}
+        tabindex="0"
+        role="region"
+        aria-label="Body content"
         class={[
           "text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-auto whitespace-pre-wrap break-all",
           if(@fill_height, do: "flex-1 min-h-0", else: "max-h-96")
@@ -1620,6 +1634,9 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       </div>
       <pre
         id={"hex-preview-#{@body_id}"}
+        tabindex="0"
+        role="region"
+        aria-label="Hex preview of the body"
         class="text-xs font-mono text-gray-600 dark:text-gray-300 bg-gray-900 dark:bg-gray-950 text-green-400 rounded p-3 max-h-64 overflow-auto"
       ><%= @hex_preview %></pre>
     </div>

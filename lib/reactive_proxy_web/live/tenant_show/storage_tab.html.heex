@@ -41,9 +41,9 @@
             <.icon name="hero-exclamation-triangle" class="h-5 w-5 text-amber-500" />
           </div>
           <div class="ml-3">
-            <h3 class="text-sm font-medium text-amber-800 dark:text-amber-200">
+            <h2 class="text-sm font-medium text-amber-800 dark:text-amber-200">
               Rows in default partitions
-            </h3>
+            </h2>
             <p class="mt-1 text-sm text-amber-700 dark:text-amber-300">
               Some rows landed in default (catch-all) partitions instead of their time partitions.
               This usually means a partition was missing at insert time. These rows are safe but
@@ -70,9 +70,9 @@
     <%= if @can_manage_tenant_data do %>
       <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
         <div class="px-4 py-5 sm:p-6">
-          <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
             Manual Cleanup
-          </h3>
+          </h2>
           <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
             Trigger an immediate cleanup job for this tenant based on the configured retention policies. The job will run in the background.
           </p>
@@ -107,9 +107,9 @@
       <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
-            <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+            <h2 class="text-lg font-medium text-gray-900 dark:text-white">
               Retention Policies
-            </h3>
+            </h2>
             <%= if @editing_section == "retention_policies" do %>
               <button
                 type="button"
@@ -390,15 +390,15 @@
     <%!-- Storage Section --%>
     <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
       <div class="px-4 py-5 sm:p-6">
-        <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
+        <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
           Storage Cleanup
-        </h3>
+        </h2>
 
         <%!-- Storage Statistics --%>
         <div class="mb-6">
-          <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+          <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
             Storage Usage
-          </h4>
+          </h3>
           <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
             <div>
               <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
@@ -473,9 +473,9 @@
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
             <div class="flex items-center gap-3">
-              <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+              <h2 class="text-lg font-medium text-gray-900 dark:text-white">
                 Database Storage
-              </h3>
+              </h2>
               <span class={[
                 "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
                 (@tenant.partition_interval == :day &&
@@ -559,7 +559,7 @@
                   <th class="hidden sm:table-cell text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-300">
                     Beyond Retention
                   </th>
-                  <th class="w-8 py-2 px-2 sm:px-3"></th>
+                  <th class="w-8 py-2 px-2 sm:px-3"><span class="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100 dark:divide-gray-700">

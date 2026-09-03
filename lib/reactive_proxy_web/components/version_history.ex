@@ -127,6 +127,13 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
                 "border-gray-200 dark:border-gray-700"
             ]}
           >
+            <%!-- Bound once per row: the timestamp was formatted three times
+                 and the expanded check evaluated three times on the same
+                 element. --%>
+            <% expanded = @expanded_version == version.id %>
+            <% timestamp = format_timestamp(version.version_inserted_at) %>
+            <% changes_id = "version-#{version.id}-changes" %>
+
             <%!-- Version header row --%>
             <div class="flex items-center gap-3 px-3 py-2">
               <%!-- Selection checkbox --%>
@@ -137,6 +144,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
                   phx-click="toggle_version_select"
                   phx-target={@myself}
                   phx-value-version-id={version.id}
+                  aria-label={"Select the version from #{timestamp} for comparison"}
                   class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-800"
                 />
               </label>
@@ -169,31 +177,40 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
 
               <%!-- Timestamp --%>
               <span class="text-xs text-gray-500 dark:text-gray-300 tabular-nums">
-                {format_timestamp(version.version_inserted_at)}
+                {timestamp}
               </span>
 
               <%!-- Expand toggle --%>
+              <%!-- The name stays put across states: aria-expanded already says
+                   open or closed, and a control that renames itself
+                   ("Show…"/"Hide…") announces the state twice and cannot be
+                   found again by the name it was found by. --%>
               <button
                 type="button"
                 phx-click="toggle_expand"
                 phx-target={@myself}
                 phx-value-version-id={version.id}
+                aria-expanded={to_string(expanded)}
+                aria-controls={expanded && changes_id}
+                aria-label={"Changes from #{timestamp}"}
                 class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
               >
-                <% version_expanded = @expanded_version == version.id %>
                 <.icon
                   name="hero-chevron-down"
                   class={
                     "w-4 h-4 transition-transform duration-150 " <>
-                      if(version_expanded, do: "rotate-180", else: "")
+                      if(expanded, do: "rotate-180", else: "")
                   }
                 />
               </button>
             </div>
 
             <%!-- Expanded changes --%>
-            <%= if @expanded_version == version.id do %>
-              <div class="px-3 py-3 border-t border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/50">
+            <%= if expanded do %>
+              <div
+                id={changes_id}
+                class="px-3 py-3 border-t border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/50"
+              >
                 <div class="space-y-2">
                   <div
                     :for={{field, value} <- Enum.sort(version.changes || %{})}

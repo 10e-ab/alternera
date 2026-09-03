@@ -10,6 +10,8 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   """
   use Phoenix.Component
 
+  require Logger
+
   alias Phoenix.LiveView.JS
 
   # Import icon from CoreComponents for use in these components
@@ -42,33 +44,33 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     default: "md",
     doc: "modal size: sm, md, lg, xl, 2xl, 3xl, 4xl, full"
 
+  attr :aria_label, :string,
+    default: nil,
+    doc: "accessible name for modals that render no visible title of their own"
+
   slot :body, required: true, doc: "modal body content"
   slot :actions, doc: "modal action buttons (footer)"
 
   def reactive_modal(assigns) do
-    size_class =
-      case assigns.size do
-        "sm" -> "sm:max-w-sm"
-        "md" -> "sm:max-w-lg"
-        "lg" -> "sm:max-w-xl"
-        "xl" -> "sm:max-w-2xl"
-        "2xl" -> "sm:max-w-4xl"
-        "3xl" -> "sm:max-w-6xl"
-        "4xl" -> "sm:max-w-[92%] max-w-[1600px]"
-        "full" -> "sm:max-w-[98%] max-w-[2000px]"
-        _ -> "sm:max-w-lg"
-      end
+    has_title? = present?(assigns.title)
 
-    assigns = assign(assigns, :size_class, size_class)
+    assigns =
+      assigns
+      |> assign(:size_class, size_class(assigns.size))
+      |> assign(:has_title, has_title?)
+      |> assign(:labelledby, has_title? && "#{assigns.id}-title")
+      |> assign(:label, not has_title? && accessible_name(assigns.id, assigns.aria_label))
 
     ~H"""
     <div
       :if={@show}
       id={@id}
       class="relative z-50"
-      aria-labelledby={"#{@id}-title"}
+      aria-labelledby={@labelledby}
+      aria-label={@label}
       role="dialog"
       aria-modal="true"
+      phx-hook="ModalFocus"
       phx-window-keydown={@on_cancel}
       phx-key="escape"
       phx-target={@on_cancel_target}
@@ -83,39 +85,77 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
 
       <div class="fixed inset-0 z-10 overflow-y-auto">
         <div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
-          <%!-- Modal panel --%>
-          <div class={[
-            "relative transform overflow-hidden rounded-lg bg-white dark:bg-gray-800 text-left shadow-xl transition-all sm:my-8 sm:w-full",
-            @size_class
-          ]}>
-            <div class="bg-white dark:bg-gray-800 px-4 pb-4 pt-5 sm:p-6 sm:pb-4">
-              <div class="sm:flex sm:items-start">
-                <div class="mt-3 w-full text-center sm:mt-0 sm:text-left">
-                  <h3
-                    :if={@title != ""}
-                    class="text-lg font-medium leading-6 text-gray-900 dark:text-gray-100"
-                    id={"#{@id}-title"}
-                  >
-                    {@title}
-                  </h3>
-                  <div class={[@title != "" && "mt-4"]}>
-                    {render_slot(@body)}
+          <%!-- Modal panel. focus_wrap keeps Tab inside the dialog, which is what
+               makes aria-modal="true" true; the ModalFocus hook above moves
+               focus in on open and puts it back on close. `contents` so the
+               wrapper generates no box of its own and the panel keeps
+               participating in the centering flex container. --%>
+          <.focus_wrap id={"#{@id}-focus"} class="contents">
+            <div
+              id={"#{@id}-panel"}
+              class={[
+                "relative transform overflow-hidden rounded-lg bg-white dark:bg-gray-800 text-left shadow-xl transition-all sm:my-8 sm:w-full",
+                @size_class
+              ]}
+            >
+              <div class="bg-white dark:bg-gray-800 px-4 pb-4 pt-5 sm:p-6 sm:pb-4">
+                <div class="sm:flex sm:items-start">
+                  <div class="mt-3 w-full text-center sm:mt-0 sm:text-left">
+                    <h3
+                      :if={@has_title}
+                      class="text-lg font-medium leading-6 text-gray-900 dark:text-gray-100"
+                      id={"#{@id}-title"}
+                    >
+                      {@title}
+                    </h3>
+                    <div class={[@has_title && "mt-4"]}>
+                      {render_slot(@body)}
+                    </div>
                   </div>
                 </div>
               </div>
+              <div
+                :if={@actions != []}
+                class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6 gap-3"
+              >
+                {render_slot(@actions)}
+              </div>
             </div>
-            <div
-              :if={@actions != []}
-              class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6 gap-3"
-            >
-              {render_slot(@actions)}
-            </div>
-          </div>
+          </.focus_wrap>
         </div>
       </div>
     </div>
     """
   end
+
+  defp size_class("sm"), do: "sm:max-w-sm"
+  defp size_class("lg"), do: "sm:max-w-xl"
+  defp size_class("xl"), do: "sm:max-w-2xl"
+  defp size_class("2xl"), do: "sm:max-w-4xl"
+  defp size_class("3xl"), do: "sm:max-w-6xl"
+  defp size_class("4xl"), do: "sm:max-w-[92%] max-w-[1600px]"
+  defp size_class("full"), do: "sm:max-w-[98%] max-w-[2000px]"
+  defp size_class(_md_or_unknown), do: "sm:max-w-lg"
+
+  # A modal with no visible title needs an aria_label, and an empty one is not a
+  # label — `"" || "Dialog"` is `""` in Elixir, which renders aria-label="" and
+  # leaves the dialog with no accessible name at all. Fall back to something
+  # announceable, but say so: every such dialog reads as "Dialog" and is
+  # indistinguishable from every other.
+  defp accessible_name(id, aria_label) do
+    if present?(aria_label) do
+      aria_label
+    else
+      Logger.warning(
+        "reactive_modal #{inspect(id)} renders no visible title and no aria_label, " <>
+          "so it has no accessible name of its own; pass aria_label to name it"
+      )
+
+      "Dialog"
+    end
+  end
+
+  defp present?(value), do: is_binary(value) and String.trim(value) != ""
 
   @doc """
   Renders an inline form with ESC key support for cancellation.
