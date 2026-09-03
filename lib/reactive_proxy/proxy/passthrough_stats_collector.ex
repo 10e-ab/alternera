@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.TrafficRepo
@@ -378,10 +379,14 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     # - 24h-7d: hourly aggregates
     # - 7d-30d: daily aggregates
     # Note: passthrough_stats aggregate records have IDs encoding creation time,
-    # not their period_start. Use period_start for correctness.
+    # not their period_start. Use period_start to select the rows, and an id
+    # FLOOR to prune partitions (sub-partitions are `RANGE (id)`, so nothing
+    # else prunes). Floor only: an aggregate is written at or after the period
+    # it covers, so a ceiling would hide the historical rows this reads.
     base_query =
       ReactiveProxy.Proxy.PassthroughStats
       |> filter(tenant_id == ^tenant_id)
+      |> filter(id >= ^UUIDv7.from_datetime(start_time))
       |> filter(period_start >= ^start_time)
       |> filter(period_start <= ^end_time)
 
@@ -999,10 +1004,14 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     import Ash.Query
 
     # Note: passthrough_stats aggregate records have IDs encoding creation time,
-    # not their period_start. Use period_start for correctness.
+    # not their period_start. Use period_start to select the rows, and an id
+    # FLOOR to prune partitions (sub-partitions are `RANGE (id)`, so nothing
+    # else prunes). Floor only: an aggregate is written at or after the period
+    # it covers, so a ceiling would hide the historical rows this reads.
     base_query =
       ReactiveProxy.Proxy.PassthroughStats
       |> filter(tenant_id == ^tenant_id)
+      |> filter(id >= ^UUIDv7.from_datetime(start_time))
       |> filter(period_start >= ^start_time)
       |> filter(period_start <= ^end_time)
 

@@ -259,7 +259,11 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
     # Parse date strings to DateTime, with hours fallback
     {from_date, to_date} =
-      QueryGuards.resolve_date_range(arguments, &parse_date_arg/1)
+      QueryGuards.resolve_date_range(arguments, &parse_date_arg/1,
+        tenant_id: tenant_id,
+        # Named `request_id`, but it filters on the primary key.
+        primary_key: :request_id
+      )
 
     # Apply scan cap when column filters are active
     filter_count =

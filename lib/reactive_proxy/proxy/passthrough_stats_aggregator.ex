@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
 
   require Logger
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.PassthroughStats
   alias ReactiveProxy.Settings.Defaults
 
@@ -75,13 +76,20 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
     # Query minute-level data that needs to be aggregated
     import Ash.Query
 
-    # Note: passthrough_stats aggregate records have IDs encoding creation time ("now"),
-    # NOT the period they represent. So id-based filtering would exclude historical aggregates.
-    # Use period_start for correctness; partition pruning relies on tenant_id (LIST partition).
+    # `period_start` selects the right rows; the id FLOOR is what lets Postgres
+    # skip partitions. Sub-partitions are `RANGE (id)` over a time-ordered
+    # UUIDv7, so only an id bound prunes — a `period_start` (or `inserted_at`)
+    # filter satisfies `RequireTimeRange` while still reading every partition.
+    #
+    # Only a floor, never a ceiling: an aggregate's id encodes when the ROLLUP
+    # ran, not the period it covers, so an id ceiling would hide exactly the
+    # historical aggregates this pass exists to find. The floor is sound in the
+    # other direction — a row is always written at or after its own period.
     query =
       PassthroughStats
       |> filter(tenant_id == ^tenant_id)
       |> filter(aggregation_level == :minute)
+      |> filter(id >= ^UUIDv7.from_datetime(start_time))
       |> filter(period_start >= ^start_time)
       |> filter(period_start < ^end_time)
       |> Ash.Query.select(passthrough_stats_fields())
@@ -121,10 +129,14 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
 
     import Ash.Query
 
+    # Id floor as in aggregate_hourly_data/2: an hourly aggregate is created by
+    # a run that happens after the hour it covers, so its id never sorts below
+    # its own period_start.
     query =
       PassthroughStats
       |> filter(tenant_id == ^tenant_id)
       |> filter(aggregation_level == :hour)
+      |> filter(id >= ^UUIDv7.from_datetime(start_time))
       |> filter(period_start >= ^start_time)
       |> filter(period_start < ^end_time)
       |> Ash.Query.select(passthrough_stats_fields())
@@ -189,6 +201,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
     query =
       PassthroughStats
       |> filter(tenant_id == ^tenant_id)
+      |> filter(id >= ^UUIDv7.from_datetime(hour_start))
       |> filter(period_start == ^hour_start)
       |> filter(stats_type == ^stats_type)
       |> filter(host == ^host)
@@ -245,6 +258,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
     query =
       PassthroughStats
       |> filter(tenant_id == ^tenant_id)
+      |> filter(id >= ^UUIDv7.from_datetime(day_start))
       |> filter(period_start == ^day_start)
       |> filter(stats_type == ^stats_type)
       |> filter(host == ^host)

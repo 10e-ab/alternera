@@ -8,6 +8,8 @@ defmodule ReactiveProxy.Mcp.QueryGuards do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.TrafficQuery
+
   @doc """
   Validates that the query arguments include either an ID or a date range.
   Returns `:ok` or `{:error, message}`.
@@ -32,21 +34,59 @@ defmodule ReactiveProxy.Mcp.QueryGuards do
   @doc """
   Converts a :hours argument into a :date_from DateTime.
   Returns `{from_date, to_date}` where either may be nil.
+
+  ## Options
+
+    * `:tenant_id` — the tenant the query runs against.
+    * `:primary_key` — the argument (or arguments) carrying the row's PRIMARY
+      KEY, if this tool has one.
+
+  `validate_bounded_query/2` accepts a business key — a `session_id`, a
+  `request_id` — as the caller's bound. That satisfies the operator's intent
+  but not the database's: traffic tables are partitioned by a time-ordered
+  `id`, so a `session_id`-only query reads every partition and
+  `RequireTimeRange` refuses it, turning a reasonable lookup into an error.
+  So when the caller gave no time range and no primary key, the window falls
+  back to ONE unit of the tenant's retention period rather than to nothing.
+  A query bounded by the primary key needs no window: an id prunes on its own,
+  and narrowing it would hide a row the caller asked for BY id.
   """
-  def resolve_date_range(arguments, parse_fn) do
+  def resolve_date_range(arguments, parse_fn, opts \\ []) do
     from_date = parse_fn.(arguments[:date_from])
     to_date = parse_fn.(arguments[:date_to])
 
     hours = arguments[:hours]
 
     from_date =
-      if is_nil(from_date) and is_integer(hours) and hours > 0 do
-        DateTime.add(DateTime.utc_now(), -hours * 3600, :second)
-      else
-        from_date
+      cond do
+        from_date ->
+          from_date
+
+        is_integer(hours) and hours > 0 ->
+          DateTime.add(DateTime.utc_now(), -hours * 3600, :second)
+
+        primary_key_given?(arguments, opts) ->
+          nil
+
+        true ->
+          # Anchored on `to_date`, not on now: a caller asking for a business
+          # key up to some past date would otherwise get `id >= now - 1 unit`
+          # AND `id <= that date` — an unsatisfiable range that reports zero
+          # rows instead of the ones it used to return.
+          TrafficQuery.default_lookback_start(
+            opts[:tenant_id],
+            to_date || DateTime.utc_now()
+          )
       end
 
     {from_date, to_date}
+  end
+
+  defp primary_key_given?(arguments, opts) do
+    opts
+    |> Keyword.get(:primary_key, [])
+    |> List.wrap()
+    |> Enum.any?(fn field -> not empty?(arguments[field]) end)
   end
 
   @doc """

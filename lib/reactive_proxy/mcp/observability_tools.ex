@@ -118,7 +118,8 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
                 :recording_skipped_min
               ])
 
-            {from_date, to_date} = QueryGuards.resolve_date_range(input.arguments, &parse_date/1)
+            {from_date, to_date} =
+              QueryGuards.resolve_date_range(input.arguments, &parse_date/1, tenant_id: tenant_id)
 
             {from_date, to_date} =
               QueryGuards.apply_scan_cap(
@@ -211,7 +212,11 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
                 :size_max
               ])
 
-            {from_date, to_date} = QueryGuards.resolve_date_range(input.arguments, &parse_date/1)
+            {from_date, to_date} =
+              QueryGuards.resolve_date_range(input.arguments, &parse_date/1,
+                tenant_id: tenant_id,
+                primary_key: :id
+              )
 
             {from_date, to_date} =
               QueryGuards.apply_scan_cap(
@@ -295,7 +300,12 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
               end
 
             filter_count = count_active_filters(input.arguments, [:method, :url, :success])
-            {from_date, to_date} = QueryGuards.resolve_date_range(input.arguments, &parse_date/1)
+
+            {from_date, to_date} =
+              QueryGuards.resolve_date_range(input.arguments, &parse_date/1,
+                tenant_id: tenant_id,
+                primary_key: :execution_id
+              )
 
             {from_date, to_date} =
               QueryGuards.apply_scan_cap(
@@ -399,7 +409,11 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
             filter_count =
               count_active_filters(input.arguments, [:host, :message, :error_type, :direction])
 
-            {from_date, to_date} = QueryGuards.resolve_date_range(input.arguments, &parse_date/1)
+            {from_date, to_date} =
+              QueryGuards.resolve_date_range(input.arguments, &parse_date/1,
+                tenant_id: tenant_id,
+                primary_key: :error_id
+              )
 
             {from_date, to_date} =
               QueryGuards.apply_scan_cap(
@@ -508,11 +522,19 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
                 _ -> query
               end
 
-            {from_date, to_date} = QueryGuards.resolve_date_range(input.arguments, &parse_date/1)
+            {from_date, to_date} =
+              QueryGuards.resolve_date_range(input.arguments, &parse_date/1, tenant_id: tenant_id)
 
             query =
               if from_date do
-                filter query, period_start >= ^from_date
+                # An id FLOOR is what prunes this table's `RANGE (id)`
+                # sub-partitions; `period_start` alone satisfies
+                # `RequireTimeRange` but still reads all of them. A row is
+                # written at or after the period it covers, so the floor never
+                # hides a row inside the window.
+                query
+                |> filter(id >= ^UUIDv7.from_datetime(from_date))
+                |> filter(period_start >= ^from_date)
               else
                 query
               end
@@ -613,7 +635,12 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
             query = apply_connection_status_filter(query, input.arguments[:status])
             query = apply_atom_filter(query, :connection_type, input.arguments[:connection_type])
 
-            {from_date, to_date} = QueryGuards.resolve_date_range(input.arguments, &parse_date/1)
+            {from_date, to_date} =
+              QueryGuards.resolve_date_range(input.arguments, &parse_date/1,
+                tenant_id: tenant_id,
+                primary_key: :connection_id
+              )
+
             query = apply_date_range(query, from_date, to_date)
 
             case Ash.read(query, opts) do
@@ -684,7 +711,12 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
             query = apply_atom_filter(query, :pool_type, input.arguments[:pool_type])
             query = apply_atom_filter(query, :connection_type, input.arguments[:connection_type])
 
-            {from_date, to_date} = QueryGuards.resolve_date_range(input.arguments, &parse_date/1)
+            {from_date, to_date} =
+              QueryGuards.resolve_date_range(input.arguments, &parse_date/1,
+                tenant_id: tenant_id,
+                primary_key: :connection_id
+              )
+
             query = apply_date_range(query, from_date, to_date)
 
             case Ash.read(query, opts) do

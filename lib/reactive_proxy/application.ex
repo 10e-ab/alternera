@@ -177,8 +177,14 @@ defmodule ReactiveProxy.Application do
         # instances' sessions are reaped by the cluster-wide OrphanSweepWorker.
         Task.start(fn ->
           # Use 0 minutes to close any "connected"/"connecting" sessions immediately
+          # `:retention_horizon`, not the default one-interval window: this
+          # pass is the ONLY thing that closes sessions our own previous run
+          # left open (OrphanSweepWorker covers dead and NULL instances), and
+          # a long-lived WebSocket can easily have started further back than
+          # one interval. Anything it skips stays "connected" forever.
           WebSocketSessionCleanup.cleanup_stale_sessions(
             stale_after_minutes: 0,
+            lookback: :retention_horizon,
             instance_id: ReactiveProxy.InstanceIdentity.id()
           )
         end)

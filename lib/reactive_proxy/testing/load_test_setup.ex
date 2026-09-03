@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Proxy.TrafficQuery
 
   @tenant_name "Load Test"
   @proxy_user_display_name "Load Test User"
@@ -418,7 +419,6 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
 
   @doc """
   Cleans up load test data (HTTP exchanges) but keeps tenant/user.
-  Returns the count of deleted exchanges.
   """
   def cleanup_exchanges do
     case get_tenant() do
@@ -426,25 +426,32 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
         Logger.info("Cleaning up load test HTTP exchanges...")
 
         case ReactiveProxy.Proxy.HttpExchange
+             |> TrafficQuery.all_history(
+               "load-test teardown: deletes this tenant's exchanges regardless of age"
+             )
              |> Ash.Query.filter(tenant_id == ^tenant.id)
              |> Ash.bulk_destroy(:destroy, %{},
                authorize?: false,
                tenant: tenant.id,
                return_errors?: false
              ) do
-          {:ok, result} ->
-            count = Map.get(result, :count, 0)
-            Logger.info("Deleted #{count} load test exchanges")
-            {:ok, count}
+          # `Ash.bulk_destroy/4` answers with an `%Ash.BulkResult{}`, never an
+          # ok/error tuple — the previous clauses matched neither, so every
+          # call fell through to a CaseClauseError. No count is reported: a
+          # BulkResult carries one only with `return_records?: true`, which
+          # would materialise every row being deleted.
+          %Ash.BulkResult{status: :success} ->
+            Logger.info("Deleted load test exchanges")
+            :ok
 
-          {:error, reason} ->
-            Logger.error("Failed to cleanup exchanges: #{inspect(reason)}")
-            {:error, reason}
+          %Ash.BulkResult{errors: errors} ->
+            Logger.error("Failed to cleanup exchanges: #{inspect(errors)}")
+            {:error, errors}
         end
 
       _ ->
         Logger.info("No load test tenant found, nothing to clean")
-        {:ok, 0}
+        :ok
     end
   end
 

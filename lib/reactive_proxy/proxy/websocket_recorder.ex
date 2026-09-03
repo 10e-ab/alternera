@@ -297,40 +297,45 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   # use. On a path targeted at 1000+ msg/s and dominated by long-lived
   # sessions, paying that on every message is pure waste. `update_counter/3`
   # raises when the row is absent, which is exactly the create case.
-  defp bump_existing_or_create(session, ops) do
-    case bump_existing(session.session_id, ops) do
-      :missing ->
-        :ets.update_counter(@counters_table, session.session_id, ops, new_counters_row(session))
-
-      results ->
-        results
-    end
-  end
-
   # The rescue covers the ETS call and NOTHING else: a `rescue` does not catch
-  # what its own clause raises, so building the default in there would leave
-  # `dump_uuid/1` unprotected under a structure that reads as if it were
-  # handled.
+  # what its own clause raises, so `new_counters_row/1` — which parses UUIDs
+  # and can raise on its own — stays outside it rather than sitting under a
+  # structure that reads as if it were handled.
   #
   # `update_counter/3` raises ArgumentError for an absent row — the create
-  # case — but ALSO for a row whose counter slots are not integers. Treating
-  # both as "create" would silently paper over a corrupted row forever, so the
-  # absent case is confirmed before it is acted on and anything else is logged
-  # and re-raised.
-  defp bump_existing(session_id, ops) do
-    :ets.update_counter(@counters_table, session_id, ops)
+  # case — but ALSO for a row whose counter slots are not integers, and the
+  # two must not be conflated: treating corruption as "create" would paper
+  # over it forever. They are told apart by CONSTRUCTION, never by looking the
+  # key up again. This table is public and written by both relay directions,
+  # by `update_stats/3`, and deleted by the recorder on close, so a key that
+  # was absent during the bump can exist a microsecond later — a `:ets.member`
+  # check therefore reports the FIRST message of a session as a corrupted row
+  # (and, by re-raising, loses the frame) whenever the two directions open
+  # together.
+  defp bump_existing_or_create(session, ops) do
+    :ets.update_counter(@counters_table, session.session_id, ops)
+  rescue
+    ArgumentError ->
+      # Absent, or corrupt: the 4-arg form settles it without a second look.
+      # It ignores the default when the row exists, so it absorbs the create
+      # race; if it raises too, the row is really there and really unbumpable.
+      create_and_bump(session, ops)
+  end
+
+  defp create_and_bump(session, ops) do
+    bump_with_default(session.session_id, ops, new_counters_row(session))
+  end
+
+  defp bump_with_default(session_id, ops, default) do
+    :ets.update_counter(@counters_table, session_id, ops, default)
   rescue
     error in ArgumentError ->
-      if :ets.member(@counters_table, session_id) do
-        Logger.error(
-          "[WebSocketRecorder] counters row for session #{session_id} exists but could not be " <>
-            "bumped — corrupted row shape? #{Exception.message(error)}"
-        )
+      Logger.error(
+        "[WebSocketRecorder] counters row for session #{session_id} exists but could not be " <>
+          "bumped — corrupted row shape? #{Exception.message(error)}"
+      )
 
-        reraise error, __STACKTRACE__
-      else
-        :missing
-      end
+      reraise error, __STACKTRACE__
   end
 
   # Slots 7/8 are set once, by whichever bump creates the row: the sweeper

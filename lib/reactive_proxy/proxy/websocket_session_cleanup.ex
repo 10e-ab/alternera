@@ -3,14 +3,24 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
   Utility module for cleaning up stale WebSocket sessions.
   Sessions that are marked as "connected" but haven't had activity
   for an extended period are marked as closed.
+
+  ⚠️ Known defect, NOT fixed here and not caused by the lookback window: a row
+  older than 24 hours cannot be closed at all. `Ash.update` re-reads the record
+  through the resource's PRIMARY read action, and
+  `Preparations.LimitDefaultDateRange` clamps that read to the last 24 hours
+  whenever it sees no explicit filter (the update's own filter is not attached
+  at preparation time — the same blind spot `RequireTimeRange` works around
+  with a `before_action` hook). The update therefore comes back
+  `StaleRecord`, which `close_stale_session/2` treats as success — so the
+  sweep's count over-reports and the row stays "connected".
   """
 
   require Logger
   require Ash.Query
 
-  alias Ecto.Adapters.SQL
-  alias ReactiveProxy.Proxy.{WebSocketRecorder, WebSocketSession}
-  alias ReactiveProxy.Repo
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.Proxy.{TrafficQuery, WebSocketRecorder, WebSocketSession}
 
   @doc """
   Clean up stale WebSocket sessions.
@@ -21,6 +31,20 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
   ## Options
   - `:stale_after_minutes` - Number of minutes after which a connected session is considered stale (default: 5)
   - `:tenant_id` - Specific tenant to clean up (if not provided, cleans all tenants)
+  - `:lookback` - How far back to look for sessions to close. The bound is
+    required: `websocket_sessions` sub-partitions are `RANGE (id)`, so a sweep
+    filtered only on `updated_at` reads every partition and `RequireTimeRange`
+    refuses it outright.
+      * `:default` (the default) — ONE unit of the tenant's retention period
+        (a day, a week or a month, following `partition_interval`). Right for
+        the periodic tick, which runs hourly and so never needs to look
+        further back than the gap since the last one.
+      * `:retention_horizon` — the tenant's whole retention period, i.e. as
+        far back as its rows can still exist. What the BOOT pass wants: it is
+        the only thing that closes sessions its own previous run left open
+        (`OrphanSweepWorker` covers DEAD and `NULL` instances, never a live
+        instance's own rows), so anything it skips stays "connected" forever.
+      * a `DateTime` — an explicit start, for tests.
   - `:instance_id` - When set, only sessions owned by this instance are
     considered. This scopes the sweep to the caller's own sessions so, in a
     multi-instance deployment, one instance never closes another instance's
@@ -35,28 +59,28 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
     stale_after_minutes = Keyword.get(opts, :stale_after_minutes, 5)
     tenant_id = Keyword.get(opts, :tenant_id)
     instance_id = Keyword.get(opts, :instance_id)
+    lookback = Keyword.get(opts, :lookback, :default)
 
     if tenant_id do
-      cleanup_for_tenant(tenant_id, stale_after_minutes, instance_id)
+      cleanup_for_tenant(tenant_id, stale_after_minutes, instance_id, lookback)
     else
-      cleanup_all_tenants(stale_after_minutes, instance_id)
+      cleanup_all_tenants(stale_after_minutes, instance_id, lookback)
     end
   end
 
-  defp cleanup_all_tenants(stale_after_minutes, instance_id) do
-    # Get all distinct tenant_ids from websocket_sessions
-    case SQL.query(
-           Repo,
-           "SELECT DISTINCT tenant_id FROM websocket_sessions WHERE tenant_id IS NOT NULL",
-           []
-         ) do
-      {:ok, %{rows: rows}} ->
-        tenant_ids = Enum.map(rows, fn [tenant_id] -> tenant_id end)
-        Logger.info("Found #{length(tenant_ids)} tenants with WebSocket sessions")
+  # Tenants come from the TENANTS table, not from a DISTINCT over
+  # `websocket_sessions`: that scan needed a window of its own, and any window
+  # narrower than a tenant's own would drop that tenant from the list before
+  # its (wider) window was ever applied. The tenants table is small, and each
+  # per-tenant read below is id-pruned.
+  defp cleanup_all_tenants(stale_after_minutes, instance_id, lookback) do
+    query = Ash.Query.select(Tenant, [:id, :partition_interval, :websocket_sessions_retention])
 
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, tenants} ->
         results =
-          Enum.map(tenant_ids, fn tenant_id ->
-            cleanup_for_tenant(tenant_id, stale_after_minutes, instance_id)
+          Enum.map(tenants, fn tenant ->
+            cleanup_for_tenant(tenant.id, stale_after_minutes, instance_id, lookback, tenant)
           end)
 
         total_cleaned =
@@ -68,25 +92,33 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
         {:ok, total_cleaned}
 
       {:error, error} ->
-        Logger.error("Failed to query tenant IDs: #{inspect(error)}")
+        Logger.error("Failed to load tenants for WebSocket session cleanup: #{inspect(error)}")
         {:error, error}
     end
   end
 
-  defp cleanup_for_tenant(tenant_id, stale_after_minutes, instance_id) do
-    stale_cutoff = DateTime.add(DateTime.utc_now(), -stale_after_minutes, :minute)
+  defp cleanup_for_tenant(tenant_id, stale_after_minutes, instance_id, lookback, tenant \\ nil) do
+    now = DateTime.utc_now()
+    stale_cutoff = DateTime.add(now, -stale_after_minutes, :minute)
 
     # Convert binary UUID to string for logging
     tenant_id_str = if is_binary(tenant_id), do: Ecto.UUID.cast!(tenant_id), else: tenant_id
 
+    lookback_cutoff = lookback_cutoff(lookback, tenant_id_str, tenant, now)
+
     Logger.info(
-      "Cleaning up WebSocket sessions for tenant #{tenant_id_str} that have been connected since before #{stale_cutoff}"
+      "Cleaning up WebSocket sessions for tenant #{tenant_id_str} that have been connected since before #{stale_cutoff} (started after #{lookback_cutoff})"
     )
 
     # Find sessions that are marked as connected/connecting but haven't been updated recently
     query =
       WebSocketSession
       |> Ash.Query.new()
+      # The lookback is what makes this query prunable, and it has to be an ID
+      # bound: sub-partitions are `RANGE (id)` over a time-ordered UUIDv7, so
+      # `updated_at` (or `inserted_at`) satisfies `RequireTimeRange` while
+      # still reading every partition.
+      |> Ash.Query.filter(id >= ^UUIDv7.from_datetime(lookback_cutoff))
       |> Ash.Query.filter(status in ["connected", "connecting"])
       |> Ash.Query.filter(updated_at < ^stale_cutoff)
       |> scope_to_instance(instance_id)
@@ -135,6 +167,45 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
       {:error, error} ->
         Logger.error("Failed to query stale sessions: #{inspect(error)}")
         {:error, error}
+    end
+  end
+
+  defp lookback_cutoff(%DateTime{} = explicit_start, _tenant_id, _tenant, _now),
+    do: explicit_start
+
+  defp lookback_cutoff(:retention_horizon, tenant_id, tenant, now) do
+    tenant = tenant || load_tenant(tenant_id)
+
+    TrafficQuery.retention_horizon_start(
+      Map.get(tenant || %{}, :partition_interval) || :week,
+      Map.get(tenant || %{}, :websocket_sessions_retention) || 0,
+      now
+    )
+  end
+
+  defp lookback_cutoff(_default, tenant_id, %{partition_interval: interval}, now)
+       when is_binary(tenant_id) and interval in [:day, :week, :month] do
+    TrafficQuery.window_start(interval, 1, now)
+  end
+
+  defp lookback_cutoff(_default, tenant_id, _tenant, now) do
+    TrafficQuery.default_lookback_start(tenant_id, now)
+  end
+
+  defp load_tenant(tenant_id) do
+    case Ash.get(Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, tenant} ->
+        tenant
+
+      {:error, error} ->
+        # Not fatal: the caller falls back to the default interval and a
+        # keep-forever retention, i.e. the widest window it is allowed.
+        Logger.warning(
+          "[WebSocketSessionCleanup] could not load tenant #{tenant_id} for its retention " <>
+            "window, using defaults: #{inspect(error)}"
+        )
+
+        nil
     end
   end
 

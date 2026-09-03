@@ -20,6 +20,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.RecordCache
   alias ReactiveProxy.ReverseProxy.SiteCache
@@ -2824,7 +2825,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # Loads all rule executions recorded for a given HTTP exchange (typically 1-3),
   # with the routing rule loaded for display in the rule-executions modal.
   defp load_rule_executions_for_exchange(exchange_id, tenant_id, current_user) do
+    # `rule_executions` is partitioned: `exchange_id` alone cannot prune and is
+    # refused by `RequireTimeRange`. An execution is written at or after its
+    # exchange, so the exchange's own id is the floor.
     ReactiveProxy.RoutingRules.RuleExecution
+    |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
     |> Ash.Query.filter(exchange_id == ^exchange_id)
     |> Ash.Query.load(:routing_rule)
     |> Ash.Query.sort(inserted_at: :asc)

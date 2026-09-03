@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.RecordCache
   alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Settings.Defaults
@@ -2368,7 +2369,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp load_test_execution_by_id(_execution_id, _tenant_id), do: nil
 
   defp load_test_execution_by_exchange(exchange_id, tenant_id) when is_binary(exchange_id) do
+    # `test_executions` is partitioned: a filter on `http_exchange_id` alone
+    # cannot prune and is refused by `RequireTimeRange`. An execution is
+    # written at or after the exchange it records, so the exchange's own id is
+    # the floor.
     case TestExecution
+         |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
          |> Ash.Query.filter(http_exchange_id: exchange_id)
          |> Ash.Query.limit(1)
          |> Ash.read_one(
