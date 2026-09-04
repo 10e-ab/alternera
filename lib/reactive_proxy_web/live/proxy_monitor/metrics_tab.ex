@@ -154,10 +154,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         "each connection can buffer. Both are shared by every tenant here.",
     "cpu" =>
       "How busy this node's schedulers were, as a percentage of the time each " <>
-        "class was awake. Dirty CPU is where TLS and crypto run, so it can be " <>
-        "saturated while the normal schedulers look idle. Load per core is the " <>
-        "host's own one-minute average and counts everything on the machine, " <>
-        "not just the proxy — read it on the right-hand axis.",
+        "class was awake. The runtime keeps three pools and each saturates on " <>
+        "its own. Normal carries ordinary request work. Dirty CPU runs native " <>
+        "calls too long to interrupt, which is where TLS and crypto land. " <>
+        "Dirty IO runs native calls that wait on the disk — recording writes, " <>
+        "body files, log output. Network sockets are in none of them: the " <>
+        "runtime polls those itself. Load per core is the host's own " <>
+        "one-minute average and counts everything on the machine, not just " <>
+        "the proxy — read it on the right-hand axis.",
     "beam_memory" =>
       "Memory held by the proxy runtime itself, split by what holds it. " <>
         "Binary is request and response bodies and TLS buffers, and is where a " <>
