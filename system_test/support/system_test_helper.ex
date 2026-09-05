@@ -16,6 +16,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   alias ReactiveProxy.Proxy.Settings, as: ProxySettings
   alias ReactiveProxy.SystemTest.RequestHeaders
   alias ReactiveProxy.SystemTest.TestIdentity
+  alias ReactiveProxy.SystemTest.TrafficBound
 
   @test_prefix "test_"
   # @proxy_base_url "http://127.0.0.1:8888" # Unused - kept for reference
@@ -1840,11 +1841,13 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   def get_latest_exchange(tenant_id) do
     case HttpExchange
          |> Ash.Query.filter(tenant_id == ^tenant_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.sort(requested_at: :desc)
          |> Ash.Query.limit(1)
          |> Ash.read(authorize?: false, tenant: tenant_id) do
       {:ok, [exchange]} -> exchange
-      _ -> nil
+      {:ok, []} -> nil
+      {:error, error} -> raise_traffic_read_error(error, "latest exchange for #{tenant_id}")
     end
   end
 
@@ -1880,11 +1883,12 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     exchanges =
       case HttpExchange
            |> Ash.Query.filter(tenant_id == ^tenant_id)
+           |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
            |> Ash.Query.sort(requested_at: :desc)
            |> Ash.Query.limit(10)
            |> Ash.read(authorize?: false, tenant: tenant_id) do
         {:ok, exs} -> exs
-        _ -> []
+        {:error, error} -> raise_traffic_read_error(error, "wait_for_exchange #{tenant_id}")
       end
 
     case Enum.find(exchanges, filter_fn) do
@@ -1967,11 +1971,21 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   def get_tenant_exchanges(tenant_id) do
     case HttpExchange
          |> Ash.Query.filter(tenant_id == ^tenant_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.sort(requested_at: :desc)
          |> Ash.read(authorize?: false, tenant: tenant_id) do
       {:ok, exchanges} -> exchanges
-      _ -> []
+      {:error, error} -> raise_traffic_read_error(error, "exchanges for #{tenant_id}")
     end
+  end
+
+  # A failed traffic read is always a harness bug — most often a query the
+  # partitioned tables refuse for carrying no id bound (`RequireTimeRange`).
+  # Reporting it as "no rows" makes every caller flunk with "the proxy never
+  # recorded it", which is a different defect and costs an investigation to
+  # tell apart.
+  defp raise_traffic_read_error(error, context) do
+    raise "Traffic read failed (#{context}): #{Exception.message(error)}"
   end
 
   @doc """
@@ -1984,6 +1998,10 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     result =
       HttpExchange
       |> Ash.Query.filter(tenant_id == ^tenant_id)
+      |> Ash.Query.put_context(
+        :unbounded_traffic_scan,
+        "system-test cleanup: empty a reusable tenant across all partitions"
+      )
       |> Ash.bulk_destroy(:destroy, %{},
         authorize?: false,
         tenant: tenant_id,

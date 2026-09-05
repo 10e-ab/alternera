@@ -40,6 +40,7 @@ defmodule ReactiveProxy.SystemTest.WebsocketSessionRecordingTest do
   alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TrafficBound
 
   @tenant_id BF.system_test_tenant_id()
 
@@ -167,6 +168,7 @@ defmodule ReactiveProxy.SystemTest.WebsocketSessionRecordingTest do
   defp list_messages_for_session(session_id) do
     case WebSocketMessage
          |> Ash.Query.filter(session_id == ^session_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor_for(session_id))
          |> Ash.read(authorize?: false, tenant: @tenant_id) do
       {:ok, list} -> list
       _ -> []
@@ -196,6 +198,7 @@ defmodule ReactiveProxy.SystemTest.WebsocketSessionRecordingTest do
   defp query_exchange(test_id) do
     case HttpExchange
          |> Ash.Query.filter(tenant_id == ^@tenant_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.filter(
            fragment("? @> ?", request_headers, ^%{"x-test-request-id" => test_id})
          )
@@ -239,6 +242,7 @@ defmodule ReactiveProxy.SystemTest.WebsocketSessionRecordingTest do
   defp query_ws_session(upstream_port) do
     case WebSocketSession
          |> Ash.Query.filter(tenant_id == ^@tenant_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.filter(upstream_port == ^upstream_port)
          |> Ash.Query.sort(connected_at: :desc)
          |> Ash.Query.limit(1)

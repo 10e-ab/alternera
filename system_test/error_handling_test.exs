@@ -31,6 +31,7 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TrafficBound
 
   setup_all do
     # Start the resource tracker
@@ -90,6 +91,7 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingTest do
   defp do_wait_for_exchange(tenant_id, test_id, interval, deadline) do
     case HttpExchange
          |> Ash.Query.filter(tenant_id == ^tenant_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.filter(fragment("request_headers->>'x-test-id' = ?", ^test_id))
          |> Ash.Query.limit(1)
          |> Ash.read(authorize?: false, tenant: tenant_id) do

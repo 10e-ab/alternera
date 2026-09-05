@@ -62,6 +62,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
   alias ReactiveProxy.SystemTest.ProtocolRequestHelper
   alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.SystemTest.TestIdentity
+  alias ReactiveProxy.SystemTest.TrafficBound
 
   @moduletag :system_test
   @moduletag :protocol_features
@@ -797,6 +798,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
   defp do_wait_for_test_execution(exchange_id, tenant_id, deadline, interval) do
     case ReactiveProxy.Testing.TestExecution
          |> Ash.Query.filter(http_exchange_id == ^exchange_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor_for(exchange_id))
          |> Ash.read(authorize?: false, tenant: tenant_id) do
       {:ok, [execution | _]} ->
         execution

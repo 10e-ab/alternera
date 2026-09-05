@@ -37,6 +37,7 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
   alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.SystemTest.TestIdentity
+  alias ReactiveProxy.SystemTest.TrafficBound
 
   @tenant_id BF.system_test_tenant_id()
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
@@ -369,6 +370,7 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
   defp query_by_test_id(test_id) do
     case HttpExchange
          |> Ash.Query.filter(tenant_id == ^@tenant_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.filter(
            fragment("? @> ?", request_headers, ^%{"x-test-request-id" => test_id})
          )

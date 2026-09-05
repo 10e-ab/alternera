@@ -7,7 +7,9 @@ defmodule ReactiveProxy.SystemTest.DbVerifier do
   """
 
   require Ash.Query
+
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.SystemTest.TrafficBound
 
   @default_timeout 2000
   @default_interval 100
@@ -59,17 +61,14 @@ defmodule ReactiveProxy.SystemTest.DbVerifier do
   Get the latest exchange for a tenant, optionally filtered.
   """
   def get_latest_exchange(tenant_id, filter_fn \\ fn _ -> true end) do
-    case HttpExchange
-         |> Ash.Query.filter(tenant_id == ^tenant_id)
-         |> Ash.Query.sort(requested_at: :desc)
-         |> Ash.Query.limit(10)
-         |> Ash.read(authorize?: false, tenant: tenant_id) do
-      {:ok, exchanges} ->
-        Enum.find(exchanges, filter_fn)
-
-      _ ->
-        nil
-    end
+    HttpExchange
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
+    |> Ash.Query.sort(requested_at: :desc)
+    |> Ash.Query.limit(10)
+    |> Ash.read(authorize?: false, tenant: tenant_id)
+    |> read_result!("latest exchange for tenant #{tenant_id}")
+    |> Enum.find(filter_fn)
   end
 
   @doc """
@@ -78,14 +77,24 @@ defmodule ReactiveProxy.SystemTest.DbVerifier do
   def get_tenant_exchanges(tenant_id, opts \\ []) do
     limit = Keyword.get(opts, :limit, 100)
 
-    case HttpExchange
-         |> Ash.Query.filter(tenant_id == ^tenant_id)
-         |> Ash.Query.sort(requested_at: :desc)
-         |> Ash.Query.limit(limit)
-         |> Ash.read(authorize?: false, tenant: tenant_id) do
-      {:ok, exchanges} -> exchanges
-      _ -> []
-    end
+    HttpExchange
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
+    |> Ash.Query.sort(requested_at: :desc)
+    |> Ash.Query.limit(limit)
+    |> Ash.read(authorize?: false, tenant: tenant_id)
+    |> read_result!("exchanges for tenant #{tenant_id}")
+  end
+
+  # A failed read here is always a harness bug — most often a query the
+  # partitioned traffic tables refuse because it carries no id bound
+  # (`RequireTimeRange`). Returning [] for it makes every caller report
+  # "the proxy never recorded it", which is a different defect entirely
+  # and costs an investigation to tell apart.
+  defp read_result!({:ok, records}, _context), do: records
+
+  defp read_result!({:error, error}, context) do
+    raise "Traffic read failed (#{context}): #{Exception.message(error)}"
   end
 
   @doc """

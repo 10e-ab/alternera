@@ -29,6 +29,7 @@ defmodule ReactiveProxy.SystemTest.UpstreamFailureRecordingTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TrafficBound
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
@@ -84,6 +85,7 @@ defmodule ReactiveProxy.SystemTest.UpstreamFailureRecordingTest do
   defp do_wait_for_exchange_by_header(tenant_id, header_name, header_value, interval, deadline) do
     case HttpExchange
          |> Ash.Query.filter(tenant_id == ^tenant_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.filter(
            fragment("request_headers->>? = ?", ^header_name, ^header_value)
          )

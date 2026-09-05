@@ -33,6 +33,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
   alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TrafficBound
 
   @tenant_id BF.system_test_tenant_id()
   @cap_bytes 1_048_576
@@ -318,6 +319,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
   defp query_by_test_id(test_id) do
     case HttpExchange
          |> Ash.Query.filter(tenant_id == ^@tenant_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.filter(
            fragment("? @> ?", request_headers, ^%{"x-test-request-id" => test_id})
          )

@@ -33,7 +33,13 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
   @moduletag :streaming
 
   require Ash.Query
-  alias ReactiveProxy.SystemTest.{StreamingRawUpstreamHelper, SystemTestHelper, TestIdentity}
+  alias ReactiveProxy.SystemTest.{
+    StreamingRawUpstreamHelper,
+    SystemTestHelper,
+    TestIdentity,
+    TrafficBound
+  }
+
   alias X509.Certificate.Extension
 
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
@@ -340,6 +346,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
   defp query_by_test_id(test_id) do
     ReactiveProxy.Proxy.HttpExchange
     |> Ash.Query.filter(tenant_id == ^@system_test_tenant_id)
+    |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
     |> Ash.Query.filter(
       fragment("? @> ?", request_headers, ^%{"x-test-request-id" => test_id})
     )

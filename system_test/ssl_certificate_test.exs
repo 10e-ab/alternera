@@ -29,6 +29,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TrafficBound
 
   setup_all do
     # Start the resource tracker
@@ -74,6 +75,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
   defp get_tenant_cert_errors(tenant_id) do
     case CertificateError
          |> Ash.Query.filter(tenant_id == ^tenant_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.sort(inserted_at: :desc)
          |> Ash.read(authorize?: false, tenant: tenant_id) do
       {:ok, errors} -> errors

@@ -71,9 +71,13 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
     # Load test support files (request_headers must be loaded first because
     # both system_test_helper and protocol_request_helper delegate to it;
     # test_identity must be loaded before the helpers that call it for
-    # identity-aware defaults).
+    # identity-aware defaults). These are require_file'd by name, not globbed
+    # — a new support module is invisible until it is listed here.
     Code.require_file("system_test/support/test_request_headers.ex")
     Code.require_file("system_test/support/test_identity.ex")
+    # traffic_bound before system_test_helper: the helper's traffic reads call
+    # it, and so do ~20 test files directly.
+    Code.require_file("system_test/support/traffic_bound.ex")
     Code.require_file("system_test/support/system_test_helper.ex")
 
     # Wire the runner's CLI tag filters (`mix run file.exs --exclude tag`)

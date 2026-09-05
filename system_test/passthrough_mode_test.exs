@@ -26,6 +26,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.PassthroughStats
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TrafficBound
 
   setup_all do
     # Start the resource tracker
@@ -101,6 +102,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
   defp do_wait_for_stats(tenant_id, interval, deadline) do
     case PassthroughStats
          |> Ash.Query.filter(tenant_id == ^tenant_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.sort(period_start: :desc)
          |> Ash.Query.limit(10)
          |> Ash.read(authorize?: false, tenant: tenant_id) do

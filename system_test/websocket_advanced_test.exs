@@ -35,6 +35,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TrafficBound
   alias ReactiveProxy.SystemTest.WebSocketClient
 
   setup_all do
@@ -96,6 +97,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
   defp get_tenant_sessions(tenant_id) do
     case WebSocketSession
          |> Ash.Query.filter(tenant_id == ^tenant_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.sort(connected_at: :desc)
          |> Ash.read(authorize?: false, tenant: tenant_id) do
       {:ok, sessions} -> sessions
@@ -106,6 +108,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
   defp get_session_messages(session_id, tenant_id) do
     case WebSocketMessage
          |> Ash.Query.filter(session_id == ^session_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor_for(session_id))
          |> Ash.Query.sort(inserted_at: :asc)
          |> Ash.read(authorize?: false, tenant: tenant_id) do
       {:ok, messages} -> messages

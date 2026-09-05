@@ -40,6 +40,7 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
 
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Proxy.WebSocketSession
+  alias ReactiveProxy.SystemTest.TrafficBound
 
   require Ash.Query
 
@@ -477,6 +478,7 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
   defp query_ws_session(upstream_port) do
     case WebSocketSession
          |> Ash.Query.filter(tenant_id == ^@tenant_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.filter(upstream_port == ^upstream_port)
          |> Ash.Query.sort(connected_at: :desc)
          |> Ash.Query.limit(1)
@@ -510,6 +512,7 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
   defp list_messages_for_session(session_id) do
     case WebSocketMessage
          |> Ash.Query.filter(session_id == ^session_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor_for(session_id))
          |> Ash.read(authorize?: false, tenant: @tenant_id) do
       {:ok, list} -> list
       _ -> []

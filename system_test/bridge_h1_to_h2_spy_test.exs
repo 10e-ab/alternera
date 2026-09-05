@@ -39,7 +39,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2SpyTest do
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Settings
-  alias ReactiveProxy.SystemTest.{Bootstrap, RemoteTelemetry, SystemTestHelper}
+  alias ReactiveProxy.SystemTest.{Bootstrap, RemoteTelemetry, SystemTestHelper, TrafficBound}
 
   @moduletag :system_test
   @moduletag :streaming
@@ -569,6 +569,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2SpyTest do
   defp do_wait(exchange_id, tenant_id, deadline, interval) do
     case ReactiveProxy.Testing.TestExecution
          |> Ash.Query.filter(http_exchange_id == ^exchange_id)
+         |> Ash.Query.filter(id >= ^TrafficBound.id_floor_for(exchange_id))
          |> Ash.read(authorize?: false, tenant: tenant_id) do
       {:ok, [exec | _]} ->
         exec

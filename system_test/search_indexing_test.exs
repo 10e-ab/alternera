@@ -618,6 +618,7 @@ defmodule ReactiveProxy.SystemTest.SearchIndexingTest do
 
   defp search_exchanges(tenant_id, filters, opts \\ []) do
     alias ReactiveProxy.Proxy.HttpExchange
+    alias ReactiveProxy.SystemTest.TrafficBound
     require Ash.Query
 
     limit = Keyword.get(opts, :limit, 100)
@@ -625,6 +626,7 @@ defmodule ReactiveProxy.SystemTest.SearchIndexingTest do
     query =
       HttpExchange
       |> Ash.Query.new()
+      |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
       |> Ash.Query.limit(limit)
       |> Ash.Query.sort(requested_at: :desc)
 
