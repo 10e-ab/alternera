@@ -48,6 +48,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
 
   alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Proxy.Streaming.BodyRateFloor
   alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Settings.Defaults
@@ -4354,7 +4355,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
                # Honour the tenant's read timeout for the translator's per-event idle
                # guard (was silently using the translator's 30s default).
                recv_timeout_ms:
-                 ReactiveProxy.Settings.get_pool_setting(state.tenant_id, :read_timeout_ms)
+                 ReactiveProxy.Settings.get_pool_setting(state.tenant_id, :read_timeout_ms),
+               # Throughput floor on the inbound request body (bytes/sec, 0 = off).
+               min_body_rate_bytes_per_sec:
+                 ReactiveProxy.Settings.get_pool_setting(
+                   state.tenant_id,
+                   :inbound_body_min_rate_bytes_per_sec
+                 )
              ]
          ) do
       {:ok, translator_handle} ->
@@ -5233,6 +5240,46 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         {"retry-after", Integer.to_string(@bridge_retry_after_seconds)}
       ])
 
+    state = if inbound_done?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
+
+    release_stream(state, sid, failure?: true)
+  end
+
+  # The inbound request body never completed — the client went silent
+  # (`:inbound_body_timeout`) or dripped under the tenant's rate floor
+  # (`:inbound_body_too_slow`, see `BodyRateFloor`). Its fault, on this hop, so
+  # it gets the same 408 the H1 door sends: RFC 9113 §8.1 lets a server answer
+  # before the request is complete when the response does not depend on the
+  # unsent part, then ask the client to stop with RST_STREAM(NO_ERROR) — which
+  # the client MUST NOT treat as discarding the response. A bare RST with an
+  # error code (the generic clause below) would reach the client as a nameless
+  # stream error and land in the recording as a status-less failure; this way
+  # both see a 408, and the reason in the log says which kind.
+  defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason})
+       when reason in [:inbound_body_timeout, :inbound_body_too_slow] do
+    Logger.warning("[H2HolderCodec] bridge exchange refused sid=#{sid}: #{inspect(reason)}")
+
+    status = BodyRateFloor.refusal_status()
+    body = BodyRateFloor.refusal_body(reason)
+
+    synthesized = [
+      {":status", Integer.to_string(status)},
+      {"content-type", "text/plain"},
+      {"content-length", Integer.to_string(byte_size(body))}
+    ]
+
+    state = capture_response_headers_in_rec(state, sid, synthesized)
+    state = capture_response_data_in_rec(state, sid, body)
+
+    # Mid-upload by definition, but read the entry rather than assume: the
+    # RST(NO_ERROR) is owed only while the client is still sending (§8.1).
+    inbound_done? =
+      case Map.fetch(state.streams, sid) do
+        {:ok, entry} -> Map.get(entry, :inbound_done?, false)
+        :error -> true
+      end
+
+    state = send_bridge_refused(state, sid, status, body)
     state = if inbound_done?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
 
     release_stream(state, sid, failure?: true)

@@ -878,6 +878,40 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
   # Pin the app-env bridge tri-state for one test, restoring afterwards.
   # The tenant ids used are random/unknown, so `SettingsCache.get_settings/1`
   # returns `%{}` and the codec falls back to this app-env value.
+  # Pin one key of an app-env keyword section for one test, restoring after.
+  # `Defaults.pool_defaults/0` reads `:outbound`/`:inbound` on every call, so
+  # this reaches the translator's `read_timeout_ms` and the rate floor without
+  # a tenant row.
+  defp pin_env(section, key, value) do
+    prev = Application.get_env(:reactive_proxy, section, [])
+    Application.put_env(:reactive_proxy, section, Keyword.put(prev, key, value))
+    on_exit(fn -> Application.put_env(:reactive_proxy, section, prev) end)
+  end
+
+  # `drain_body/4` drops the peer state; this keeps it so the frame AFTER the
+  # body (the RST_STREAM) can be read.
+  defp drain_body_keep_state(sock, ps, sid, acc) do
+    {frame, ps} = recv_one_frame(sock, ps)
+
+    case frame do
+      {:data, ^sid, true, payload, _} -> {acc <> payload, ps}
+      {:data, ^sid, false, payload, _} -> drain_body_keep_state(sock, ps, sid, acc <> payload)
+      _other -> drain_body_keep_state(sock, ps, sid, acc)
+    end
+  end
+
+  # The next frame addressed to `sid`, skipping connection-level frames.
+  defp next_frame_for(sock, ps, sid) do
+    {frame, ps} = recv_one_frame(sock, ps)
+
+    case frame do
+      {:rst_stream, ^sid, _code} -> frame
+      {:headers, ^sid, _, _, _} -> frame
+      {:data, ^sid, _, _, _} -> frame
+      _other -> next_frame_for(sock, ps, sid)
+    end
+  end
+
   defp put_bridge_setting(value) do
     prev = Application.fetch_env(:reactive_proxy, :streaming_bridge_h2_to_h1)
     Application.put_env(:reactive_proxy, :streaming_bridge_h2_to_h1, value)
@@ -987,6 +1021,67 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     :gen_tcp.close(test_sock)
     assert_receive {:codec_done, {:ok, summary}}, 5_000
     assert summary.streams_total == 1
+  end
+
+  test "a request body dripped in under the rate floor is answered 408, then RST_STREAM(NO_ERROR)" do
+    # :force_on routes the stream through the H2→H1 bridge translator, whose
+    # request-body loop reads under `BodyRateFloor`. A 300ms idle window and
+    # a floor no drip can meet; the client lands one byte every 150ms — always
+    # inside the idle window, so only the floor can refuse it. RFC 9113 §8.1:
+    # the synthesized 408 comes first, then RST_STREAM(NO_ERROR) asks the
+    # client to stop uploading without discarding the response.
+    put_bridge_setting(:force_on)
+    pin_env(:outbound, :read_timeout_ms, 300)
+    pin_env(:inbound, :body_min_rate_bytes_per_sec, 1_000_000)
+
+    {bandit_sup, upstream_port} = start_bandit()
+
+    on_exit(fn ->
+      if Process.alive?(bandit_sup) do
+        try do
+          Supervisor.stop(bandit_sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    Process.flag(:trap_exit, true)
+
+    tenant_id = "bridge-rate-floor-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    {:ok, hb, _client_hpack} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":method", "POST"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/upload"},
+        {"content-type", "text/plain"}
+      ])
+
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x4, 1, hb))
+
+    drip =
+      spawn(fn ->
+        Enum.each(1..40, fn _ ->
+          :gen_tcp.send(test_sock, encode_frame(0x0, 0x0, 1, "a"))
+          Process.sleep(150)
+        end)
+      end)
+
+    {{:headers, 1, false, true, block}, ps} = recv_content_frame(test_sock, ps)
+    assert response_status(block) == "408"
+
+    {body, ps} = drain_body_keep_state(test_sock, ps, 1, "")
+    assert body =~ "below the minimum rate"
+
+    # The reset that follows the complete response must be NO_ERROR (0x0) —
+    # any other code lets the client discard the 408 it was just given.
+    assert {:rst_stream, 1, 0x0} = next_frame_for(test_sock, ps, 1)
+
+    Process.exit(drip, :kill)
+    :gen_tcp.close(test_sock)
   end
 
   test "BUG 2: :disabled bridge setting does not refuse the H2→H2 holder path" do

@@ -566,6 +566,7 @@ defmodule ReactiveProxyWeb.SystemController do
       "body_storage_threshold_bytes",
       "retention_days",
       "read_timeout_ms",
+      "inbound_body_min_rate_bytes_per_sec",
       "http_exchanges_retention",
       "websocket_sessions_retention",
       "rule_executions_retention",

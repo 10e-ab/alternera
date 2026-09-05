@@ -69,6 +69,12 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
 
       assert html =~ "read_timeout" or html =~ "Read Timeout"
     end
+
+    test "shows the request-body rate floor setting", %{conn: conn, tenant: tenant} do
+      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+
+      assert render(view) =~ "Min Request Body Rate"
+    end
   end
 
   describe "default value display" do

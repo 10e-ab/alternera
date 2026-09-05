@@ -88,6 +88,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
     :read_timeout_ms,
+    :inbound_body_min_rate_bytes_per_sec,
     :inbound_http2_max_concurrent_streams
   ]
   @storage_fields [:body_max_size_bytes, :websocket_max_body_size_bytes]
@@ -403,7 +404,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       http2_max_connections_per_host, http2_busy_threshold, http2_call_timeout_ms,
       http2_queue_timeout_ms, http2_retry_max_attempts, http2_retry_wait_increment_ms,
       http2_fallback_to_http1, http2_idle_timeout_ms, read_timeout_ms,
-      inbound_http2_max_concurrent_streams.
+      inbound_body_min_rate_bytes_per_sec, inbound_http2_max_concurrent_streams.
       Set to null to revert to global defaults.
       """
 
@@ -425,6 +426,10 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       argument :http2_fallback_to_http1, :boolean, description: "Fallback to HTTP/1.1"
       argument :http2_idle_timeout_ms, :integer, description: "HTTP/2 idle timeout (ms)"
       argument :read_timeout_ms, :integer, description: "Read timeout between data chunks (ms)"
+
+      argument :inbound_body_min_rate_bytes_per_sec, :integer,
+        description:
+          "Minimum inbound request-body rate (bytes/sec) while waiting on the client; 0 disables"
 
       argument :inbound_http2_max_concurrent_streams, :integer,
         description: "Max inbound HTTP/2 concurrent streams"

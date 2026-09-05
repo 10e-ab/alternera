@@ -101,6 +101,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         "http2_fallback_to_http1" => tenant.http2_fallback_to_http1,
         "http2_idle_timeout_ms" => tenant.http2_idle_timeout_ms,
         "read_timeout_ms" => tenant.read_timeout_ms,
+        "inbound_body_min_rate_bytes_per_sec" => tenant.inbound_body_min_rate_bytes_per_sec,
         "upstream_connect_timeout_ms" => tenant.upstream_connect_timeout_ms
       },
       "masking" => %{

@@ -141,6 +141,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
     :read_timeout_ms,
+    :inbound_body_min_rate_bytes_per_sec,
     # Not yet wired into Http2Handler — currently stored/displayed but not enforced.
     # Http2Handler reads from global :inbound config, not per-tenant settings.
     # Http2Handler caches max_concurrent_streams in GenServer state at init,
@@ -1188,6 +1189,13 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? true
       public? true
       constraints min: 1_000, max: 600_000
+    end
+
+    attribute :inbound_body_min_rate_bytes_per_sec, :integer do
+      description "Minimum inbound request-body rate in bytes per second, measured only while the proxy is waiting on the client. An upload below the floor is refused. 0 disables the floor (nil = global default)"
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 100_000_000
     end
 
     # HTTP/2 call timeout (completes the set - already in proxy_defaults but was missing per-tenant)
