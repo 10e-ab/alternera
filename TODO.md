@@ -22,10 +22,6 @@
     Long-standing for mocks, now true for spies too. Adopted-id tests are fine (the
     client keeps sending the header), which is why auto-mock staleness works.
 - [ ] Validate switching a certificate on a live system — swap the active cert (tenant MITM CA, reverse-proxy server certificate, secure-ingress endpoint cert, upstream client identity) on a running server and confirm new connections pick it up without a restart: cache/ETS refresh actually fires, on-disk cert/key files are rewritten, in-flight connections keep the old cert cleanly, and no handshake failures appear during the swap window.
-- [ ] UUIDv7 codegen cycle: Observatory tables. (`performance_metric_snapshots.id` and the `protocol_version` → `upstream_protocol` rename are both DONE 2026-08-22 and no longer part of this.)
-  - Investigated 2026-08-22: the old "Now" was stale. `performance_metric_snapshots.id` has had `DEFAULT uuidv7()` (native PG18) in dev AND test since `20260321170634_switch_traffic_tables_to_native_uuidv7` — it's a partitioned traffic table and was swept up with the rest. The resource is already `uuid_v7_primary_key`. DONE 2026-08-22 (uncommitted): redundant `writable?: true` + `:id` accept + explicit `Uniq.UUID.uuid7()` removed from PerformanceMetricSnapshot AND PassthroughStats (`uuid_v7_primary_key` defaults app-side to `Ash.UUIDv7.generate/0`); comments corrected.
-  - ⚠️ Codegen trap: `Repo.min_pg_version` is 16, so `use_builtin_uuidv7_function?` is false and codegen emits `fragment("uuid_generate_v7()")` — a function `20260321170634` DROPPED. The July snapshot (`performance_metric_snapshots/20260711182909.json`) already records that dead default (no migration ever applied it; live DB differs). Any `uuid_v7_primary_key` migration generated as-is would FAIL on apply. DONE 2026-08-22 (uncommitted): `min_pg_version` bumped to 18 in Repo (SearchRepo delegates); codegen now emits `uuidv7()`; snapshots reconciled via no-op migration `20260822073127` (a real `SET DEFAULT` would ACCESS-EXCLUSIVE-lock ~1,100 partitions for nothing). ⚠️ Side effect accepted: AshPostgres gates `merge_upsert?` on `>= 17`, so `Notification :create` / `InstanceRegistry :heartbeat` upserts now render `MERGE` (no ON CONFLICT speculative-insert retry under a true insert race; `upsert_with_merge?: false` restores the old path).
-  - Observatory (5 tables, all `gen_random_uuid()`): stated motivation is weak — `LimitDefaultDateRange` is used by traffic resources only; Observatory reads sort/filter on `inserted_at`/`started_at` (`observatory_test_runs` has an `inserted_at DESC` index), and the tables have NO retention, so the existing v4 rows (dev: 1.8k runs / 13.7k results / 134k metrics) stay v4 forever — any future id-range filter must tolerate pre-cutover rows. Still worth doing for insert locality, but don't expect time-pruning wins.
 - [ ] Manually test body transformers
 - [ ] Add Role/Flag: Allow user to see masked data. Should also control what API/MCP users can see
   - Surveyed 2026-08-29. Masking today is **display-only and web-only**, and the
@@ -136,10 +132,9 @@
   - Same guard idea as the export item: assert every field group has an MCP
     action, so the two cannot drift.
 ### Database
-- [ ] Migrate Observatory tables (test_runs, test_results, performance_metrics) to UUIDv7 — currently use random UUIDs so `LimitDefaultDateRange` can't apply time-based filtering. Need UUIDv7 IDs to enable partition pruning and time-range queries like the traffic tables. (The `performance_metric_snapshots.id` default and the `upstream_protocol` rename, once batched here, are DONE 2026-08-22.)
 
 ## Code Quality & Refactoring
-- [ ] Can we start fresh with one migration? (If yes, natural umbrella for the UUIDv7/rename migration batch above)
+- [ ] Can we start fresh with one migration? (The UUIDv7/rename batch it was going to umbrella is all DONE as of 2026-09-05, so this stands on its own now.)
 
 ## Maybe/Future Ideas
 Ideas and features that might be worth exploring but aren't committed yet:
@@ -490,6 +485,26 @@ Ideas and features that might be worth exploring but aren't committed yet:
     `{:noproc, :exchange_state_unknown}` failure) is gone.
 
 ## Database
+- [x] UUIDv7 codegen cycle: Observatory tables
+  - (Also closes the older "Migrate Observatory tables … to UUIDv7" entry that sat
+    under Proxy/Backend → Database. Its premise was wrong: these tables are not
+    partitioned and `LimitDefaultDateRange` never applied to them, so there is no
+    pruning to enable — see the note below.)
+  - DONE 2026-09-05: the five Observatory resources (`test_runs`, `test_results`,
+    `performance_metrics`, `schedules`, `targets`) are `uuid_v7_primary_key`;
+    migration `20260905154611` switches each table's id default from
+    `gen_random_uuid()` to native `uuidv7()` (non-partitioned, so a plain
+    `modify :id` per table — no snapshot trickery). Applied to the TEST db; dev
+    is the user's. Existing v4 rows stay v4 forever (no retention on these
+    tables) and load fine — the `uuid_v7` type is non-strict — so any future
+    id-range filter must tolerate pre-cutover rows. Gain is insert locality on
+    the PK index, mostly `observatory_performance_metrics`; not time pruning.
+  - Earlier parts landed in 83b9e0ca (2026-08-22): `performance_metric_snapshots`
+    /`passthrough_stats` cleanup, `Repo.min_pg_version` 18 so codegen emits
+    `uuidv7()` (was the DROPPED `uuid_generate_v7()`), snapshots reconciled via
+    no-op `20260822073127`. Side effect kept: `merge_upsert?` gates on PG ≥ 17,
+    so `Notification :create` / `InstanceRegistry :heartbeat` upserts render
+    `MERGE` (`upsert_with_merge?: false` restores ON CONFLICT).
 - [x] Four aggregates still read traffic tables unbounded (spun out of the traffic-table
   time-range rule, 2026-09-02) — DONE 2026-09-05: all four deleted (nothing loaded them;
   the connection pair was not even public, every consumer reads the stored
