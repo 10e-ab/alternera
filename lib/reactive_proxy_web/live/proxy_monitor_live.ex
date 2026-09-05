@@ -8,7 +8,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   use ReactiveProxyWeb.PaletteAction
   require Logger
 
-  alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.RateLimiting.RateLimitManager
@@ -804,12 +804,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     end
   end
 
-  defp get_active_connections do
-    case HttpProxyServer.get_status() do
-      %{active_connections: count} -> count
-      _ -> 0
-    end
-  end
+  # Read the tracker's ETS table directly rather than asking HttpProxyServer for
+  # it. `handle_call(:status, ...)` answers this exact question by calling
+  # `ConnectionTracker.count/0` itself, so the round trip bought nothing and
+  # cost two things: it serialized every connected monitor's stats tick through
+  # one GenServer, and — because a `GenServer.call` to a missing process EXITS
+  # rather than returning — it took the LiveView down whenever the listener was
+  # absent. The `_ -> 0` fallback here could never catch that; it is a plain
+  # value now because `count/0` already returns 0 when the table does not exist,
+  # which is the case on a web-only node and under DISABLE_PROXY_SERVER=true.
+  defp get_active_connections, do: ConnectionTracker.count()
 
   defp maybe_notify_http_tab(%{assigns: %{active_tab: "http"}} = socket, stats) do
     send_update(ReactiveProxyWeb.ProxyMonitor.HttpTab,
