@@ -27,12 +27,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     TestWorker
   }
 
+  alias ReactiveProxy.Observatory.RunAbort
+
   alias __MODULE__.ConformanceComponents
+  alias __MODULE__.DownloadComponents
   alias __MODULE__.ExchangeLink
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
   import ReactiveProxyWeb.ObservatoryLive.ConformanceComponents,
     only: [conformance_diff_block: 1, conformance_case_table: 1]
+
+  import ReactiveProxyWeb.ObservatoryLive.DownloadComponents, only: [download_failure_table: 1]
 
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
@@ -89,7 +94,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # (pre-027 rows). Not a plausible target name.
   @no_target_sentinel "__none__"
 
-  @valid_tabs ~w(system load conformance config)
+  @valid_tabs ~w(system load conformance download config)
   @valid_filter_statuses ~w(passed failed error running pending)
 
   # Target/schedule configuration events are admin-only (027 option B).
@@ -177,6 +182,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          show_conformance_selector: false,
          conformance_trend_empty?: true,
          conformance_runner_available?: ReactiveProxy.Conformance.runner_available?(),
+         # Download verification (037) — local or remote target, one protocol
+         # per run.
+         download_running?: false,
+         # What the Abort buttons can act on, per run type (037-abort).
+         abortable: %{},
+         selected_download_protocol: "http1",
+         show_download_selector: false,
+         download_trend_empty?: true,
+         download_runner_available?:
+           ReactiveProxy.Download.suite_available?(ReactiveProxy.Observatory.runner_root()),
          # Trends
          time_range: "60",
          protocols: ["http"],
@@ -741,6 +756,85 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             {:noreply, put_flash(socket, :error, "Failed to start conformance suites")}
         end
     end
+  end
+
+  def handle_event("toggle_download_selector", _, socket) do
+    {:noreply, assign(socket, show_download_selector: !socket.assigns.show_download_selector)}
+  end
+
+  def handle_event("close_download_selector", _, socket) do
+    {:noreply, assign(socket, show_download_selector: false)}
+  end
+
+  def handle_event("select_download_protocol", %{"protocol" => protocol}, socket)
+      when protocol in ["http1", "http2", "both"] do
+    {:noreply, assign(socket, selected_download_protocol: protocol)}
+  end
+
+  def handle_event("trigger_download", _, socket) do
+    protocol = socket.assigns.selected_download_protocol
+
+    cond do
+      not socket.assigns.runner_available? or not socket.assigns.download_runner_available? ->
+        {:noreply,
+         put_flash(socket, :error, "Download suite is not available on this deployment")}
+
+      reason = ReactiveProxy.Download.unavailable_reason(ReactiveProxy.Observatory.runner_root()) ->
+        {:noreply, put_flash(socket, :error, reason)}
+
+      # A download run and a load run drive the same tenant, and this run's
+      # credential mint rotates that tenant's identities out from under a
+      # live load run.
+      refusal = ReactiveProxy.Download.start_refusal() ->
+        {:noreply, put_flash(socket, :error, refusal)}
+
+      true ->
+        case enqueue_pull_worker(socket, "download", %{"protocol" => protocol}) do
+          {:ok, _job} ->
+            {:noreply, assign(socket, download_running?: true, show_download_selector: false)}
+
+          {:error, reason} ->
+            Logger.error("Observatory: failed to enqueue download run: #{inspect(reason)}")
+            {:noreply, put_flash(socket, :error, "Failed to start download run")}
+        end
+    end
+  end
+
+  # Stop the run executing NOW for the tab being viewed. Killing the runner
+  # and clearing a queue are separate decisions, so they are separate buttons.
+  def handle_event("abort_current", _params, socket) do
+    type = tab_run_type(socket.assigns.active_tab)
+    actor = ReactiveProxy.SystemActor.new()
+
+    case RunAbort.abort_current(type, actor, reason: abort_reason(socket.assigns[:current_user])) do
+      {:ok, _run} ->
+        {:noreply, socket |> refresh_abortable() |> put_flash(:info, "Run aborted")}
+
+      {:error, :none_running} ->
+        # It finished between render and click.
+        {:noreply, socket |> refresh_abortable() |> put_flash(:error, "Nothing is running")}
+
+      {:error, reason} ->
+        Logger.error("Observatory: abort_current failed for #{type}: #{inspect(reason)}")
+        {:noreply, put_flash(socket, :error, "Could not abort the run")}
+    end
+  end
+
+  def handle_event("abort_queued", _params, socket) do
+    type = tab_run_type(socket.assigns.active_tab)
+    actor = ReactiveProxy.SystemActor.new()
+
+    {:ok, count} =
+      RunAbort.abort_queued(type, actor, reason: abort_reason(socket.assigns[:current_user]))
+
+    message =
+      case count do
+        0 -> "Nothing was queued"
+        1 -> "1 queued run cancelled"
+        n -> "#{n} queued runs cancelled"
+      end
+
+    {:noreply, socket |> refresh_abortable() |> put_flash(:info, message)}
   end
 
   def handle_event("toggle_load_selector", _, socket) do
@@ -1311,6 +1405,33 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     |> Enum.sort()
   end
 
+  # The run type a tab shows. "config" has no runs of its own, so it never
+  # reaches an abort.
+  defp tab_run_type("system"), do: :system
+  defp tab_run_type("load"), do: :load
+  defp tab_run_type("conformance"), do: :conformance
+  defp tab_run_type("download"), do: :download
+  defp tab_run_type(_tab), do: nil
+
+  defp refresh_abortable(socket) do
+    assign(socket, abortable: RunAbort.abortable_by_type(ReactiveProxy.SystemActor.new()))
+  end
+
+  # What the two abort buttons act on for the tab in view.
+  defp abortable_for(assigns) do
+    case tab_run_type(assigns.active_tab) do
+      nil -> %{running: nil, queued: 0}
+      type -> Map.get(assigns.abortable || %{}, type, %{running: nil, queued: 0})
+    end
+  end
+
+  # Names the operator in the run's history: "Aborted by" with nobody named
+  # is a fact the next reader cannot act on. `to_string/1` because the email
+  # is an `Ash.CiString`, not a binary — an `is_binary/1` guard here silently
+  # falls through to the anonymous clause.
+  defp abort_reason(%{email: email}) when not is_nil(email), do: "Aborted by #{to_string(email)}"
+  defp abort_reason(_user), do: "Aborted by operator"
+
   defp enqueue_pull_worker(socket, test_type, load_config) do
     if ReactiveProxy.Features.observatory_enabled?() do
       load_config
@@ -1340,6 +1461,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   # Conformance suites always run against the local target.
   defp trigger_target_id(_socket, "conformance"), do: nil
+
+  # A download run drives the LOAD tenant, so it follows the load target
+  # picker: picking a different target there and a different one here would
+  # mean two credentials against two tenants for the same traffic.
+  defp trigger_target_id(%{assigns: %{admin?: true}} = socket, "download"),
+    do: socket.assigns.selected_load_target_id
 
   defp trigger_target_id(_socket, _test_type), do: nil
   # The registry plus what this deployment can actually run: Autobahn needs
@@ -1551,6 +1678,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "warmup" => "1",
       "multiplier" => "1",
       "suites" => ReactiveProxy.Conformance.suite_ids(),
+      "protocol" => "http1",
       "enabled" => "true"
     }
   end
@@ -1568,12 +1696,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "warmup" => to_string(Map.get(options, "warmup") || "1"),
       "multiplier" => to_string(Map.get(options, "multiplier") || "1"),
       "suites" => schedule_suites(schedule),
+      "protocol" => Map.get(options, "protocol") || "http1",
       "enabled" => to_string(schedule.enabled)
     }
   end
 
   defp schedule_attrs_from_params(params) do
-    test_type = validated_param(params["test_type"], ~w(system load conformance), "system")
+    test_type =
+      validated_param(params["test_type"], ~w(system load conformance download), "system")
 
     with {:ok, options} <- schedule_options_from_params(test_type, params) do
       {:ok,
@@ -1604,6 +1734,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       {:error, "Select at least one suite"}
     else
       {:ok, %{"suites" => suites}}
+    end
+  end
+
+  defp schedule_options_from_params("download", params) do
+    protocol = params["protocol"] || "http1"
+
+    if protocol == "both" or ReactiveProxy.Download.protocol?(protocol) do
+      {:ok, %{"protocol" => protocol}}
+    else
+      {:error, "Select a download protocol"}
     end
   end
 
@@ -1739,6 +1879,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
        system_running?: TestRun.has_active_run?(:system, actor),
        load_running?: TestRun.has_active_run?(:load, actor),
        conformance_running?: TestRun.has_active_run?(:conformance, actor),
+       download_running?: TestRun.has_active_run?(:download, actor),
+       abortable: RunAbort.abortable_by_type(actor),
        system_test_files: list_system_test_files(),
        load_test_tenant_id: Map.get(tenant_ids, "Load Test"),
        system_test_tenant_id: Map.get(tenant_ids, "System Test"),
@@ -1762,7 +1904,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> assign(
         system_running?: TestRun.has_active_run?(:system, actor),
         load_running?: TestRun.has_active_run?(:load, actor),
-        conformance_running?: TestRun.has_active_run?(:conformance, actor)
+        conformance_running?: TestRun.has_active_run?(:conformance, actor),
+        download_running?: TestRun.has_active_run?(:download, actor),
+        abortable: RunAbort.abortable_by_type(actor)
       )
 
     # Live insert new run at top if on page 1 and it passes filters.
@@ -1852,6 +1996,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     actor = ReactiveProxy.SystemActor.new()
     active_tab = socket.assigns.active_tab
 
+    # A run moving pending -> running changes BOTH abort buttons: the queue
+    # shrinks by one and there is now something to abort in flight. Refreshing
+    # only on created/completed left the row frozen showing "Abort queued (1)"
+    # against a run that was already executing.
+    socket = assign(socket, abortable: RunAbort.abortable_by_type(actor))
+
     socket =
       case get_run_by_id(run_id, actor) do
         nil ->
@@ -1861,7 +2011,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           if run_passes_filters?(run, socket.assigns.filters, active_tab) do
             stream_insert(socket, :runs, run)
           else
-            socket
+            # ⚠️ Delete, do not ignore. A run can stop passing the filters
+            # while it is on screen — a load batch parent is shown only while
+            # PENDING, so the moment it starts it must leave the list.
+            # Ignoring it left a stale "pending" row sitting under the very
+            # children it had already spawned.
+            stream_delete(socket, :runs, run)
           end
       end
 
@@ -1894,7 +2049,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> assign(
         system_running?: TestRun.has_active_run?(:system, actor),
         load_running?: TestRun.has_active_run?(:load, actor),
-        conformance_running?: TestRun.has_active_run?(:conformance, actor)
+        conformance_running?: TestRun.has_active_run?(:conformance, actor),
+        download_running?: TestRun.has_active_run?(:download, actor),
+        abortable: RunAbort.abortable_by_type(actor)
       )
       |> maybe_unsubscribe_live_output(run_id)
 
@@ -1915,7 +2072,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               socket
             end
           else
-            socket
+            # Same reason as run_started: a finished batch parent is hidden,
+            # and a hidden row must be removed rather than left stale.
+            stream_delete(socket, :runs, run)
           end
       end
 
@@ -1963,6 +2122,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             <:tab id="load" label="Load Tests" />
             <:tab id="system" label="System Tests" />
             <:tab id="conformance" label="Conformance" />
+            <:tab id="download" label="Downloads" />
             <:tab :if={@admin?} id="config" label="Configuration" />
           </.reactive_tabs>
         </div>
@@ -2293,7 +2453,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               {"Failed", "failed"},
               {"Error", "error"},
               {"Running", "running"},
-              {"Pending", "pending"}
+              {"Pending", "pending"},
+              {"Cancelled", "cancelled"}
             ]}
           />
           <.reactive_filter_select
@@ -2358,6 +2519,29 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             error={Map.get(@filter_errors, :date_to)}
           />
 
+          <:action>
+            <% abortable = abortable_for(assigns) %>
+            <button
+              :if={abortable.running}
+              type="button"
+              phx-click="abort_current"
+              data-confirm="Abort the running test? The runner process is killed and the run is recorded as cancelled."
+              title="Stop the run that is executing now"
+              class="h-[38px] px-4 text-sm rounded-md bg-red-600 text-white hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 flex items-center"
+            >
+              <.icon name="hero-stop-circle" class="w-4 h-4 mr-1" /> Abort current
+            </button>
+            <button
+              :if={abortable.queued > 0}
+              type="button"
+              phx-click="abort_queued"
+              data-confirm="Cancel the queued runs? Runs that have not started are recorded as cancelled."
+              title="Cancel runs that have not started yet"
+              class="h-[38px] px-4 text-sm rounded-md bg-red-100 text-red-800 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-300 dark:hover:bg-red-900/50 focus:outline-none focus:ring-2 focus:ring-red-500 flex items-center"
+            >
+              <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> Abort queued ({abortable.queued})
+            </button>
+          </:action>
           <:action>
             <%= if MapSet.size(@selected_runs) == 2 do %>
               <.link
@@ -2631,6 +2815,96 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 </div>
               <% end %>
             </div>
+            <div :if={@active_tab == "download"} class="relative" data-palette-section="Actions">
+              <button
+                type="button"
+                id="run-download-button"
+                phx-click="toggle_download_selector"
+                class={[
+                  "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center",
+                  if(@download_running?,
+                    do:
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
+                    else: "bg-blue-600 text-white hover:bg-blue-700"
+                  )
+                ]}
+                disabled={@download_running?}
+              >
+                <.icon name="hero-play" class="w-4 h-4 mr-1" />
+                {if @download_running?, do: "Download Running...", else: "Run Download"}
+                <.icon name="hero-chevron-down" class="w-3 h-3 ml-1" />
+              </button>
+              <%= if @show_download_selector do %>
+                <div
+                  id="download-selector"
+                  class="absolute right-0 top-full mt-1 z-50 bg-white dark:bg-[#18181B] border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg"
+                  phx-click-away="close_download_selector"
+                >
+                  <div class="min-w-[300px] p-3">
+                    <.runner_unavailable_banner :if={not @runner_available?} />
+                    <div
+                      :if={@runner_available? and not @download_runner_available?}
+                      class="mb-2 rounded-md bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-300"
+                    >
+                      The download suite is not bundled with this deployment.
+                    </div>
+                    <p class="mb-2 text-xs text-gray-500 dark:text-gray-300">
+                      Resolves a large Maven dependency tree twice — direct and through the
+                      proxy — and SHA-256 compares every artifact. Maven runs in a docker
+                      sidecar; traffic is attributed to the Load Test tenant.
+                    </p>
+                    <div class="mb-2">
+                      <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                        Protocol
+                      </span>
+                      <div class="mt-1 flex gap-2">
+                        <.loading_pill
+                          :for={
+                            {value, label} <- [
+                              {"http1", "HTTP/1.1 (TLS)"},
+                              {"http2", "HTTP/2"},
+                              {"both", "Both"}
+                            ]
+                          }
+                          click="select_download_protocol"
+                          param="protocol"
+                          value={value}
+                          label={label}
+                          selected={@selected_download_protocol == value}
+                        />
+                      </div>
+                    </div>
+                    <p
+                      :if={@selected_download_protocol == "both"}
+                      class="mb-2 text-xs text-gray-500 dark:text-gray-300"
+                    >
+                      Both protocols run as two runs, one after the other.
+                    </p>
+                    <button
+                      type="button"
+                      id="trigger-download-button"
+                      phx-click="trigger_download"
+                      disabled={
+                        not @runner_available? or not @download_runner_available? or
+                          @download_running?
+                      }
+                      class={[
+                        "mt-2 w-full h-[32px] text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center justify-center",
+                        if(
+                          not @runner_available? or not @download_runner_available? or
+                            @download_running?,
+                          do:
+                            "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
+                          else: "bg-blue-600 text-white hover:bg-blue-700"
+                        )
+                      ]}
+                    >
+                      <.icon name="hero-play" class="w-4 h-4 mr-1" /> Run download verification
+                    </button>
+                  </div>
+                </div>
+              <% end %>
+            </div>
             <div :if={@active_tab == "load"} class="relative" data-palette-section="Actions">
               <button
                 type="button"
@@ -2798,6 +3072,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
                 cond do
                   run.type == :conformance -> "#{run.protocol} conformance run #{id8}"
+                  run.type == :download -> "#{run.protocol} download run #{id8}"
                   run.protocol -> "#{run.protocol} run #{id8}"
                   true -> "System run #{id8}"
                 end
@@ -2814,6 +3089,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 case @active_tab do
                   "load" -> "Protocol"
                   "conformance" -> "Suite"
+                  "download" -> "Protocol"
                   _ -> "Run"
                 end
               }
@@ -2827,17 +3103,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   phx-value-id={run.id}
                   class="rounded border-gray-300"
                 />
-                <%= if @active_tab == "load" do %>
-                  <span class="font-medium">{run.protocol || "—"}</span>
-                  <%= if run.payload do %>
-                    <span class="text-xs text-gray-400">({run.payload})</span>
-                  <% end %>
-                <% else %>
-                  <%= if @active_tab == "conformance" do %>
-                    <span class="font-medium">{run.protocol || "—"}</span>
-                  <% else %>
-                    <span class="font-medium">System</span>
-                  <% end %>
+                <% {run_label, run_note} = run_label(run, @active_tab) %>
+                <span class="font-medium">{run_label}</span>
+                <span :if={run_note} class="text-xs text-gray-400">{run_note}</span>
+                <%= if @active_tab == "load" and run.payload do %>
+                  <span class="text-xs text-gray-400">({run.payload})</span>
                 <% end %>
                 <% schedule_name = run_schedule_name(run) %>
                 <span
@@ -2856,7 +3126,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 <span class="text-gray-600 dark:text-gray-300">—</span>
               <% end %>
             </:col>
-            <:col :let={run} label="Status" class="w-20">
+            <:col :let={run} label="Status" class="w-28">
               <div>
                 <.obs_status_badge status={run.status} />
                 <%= if run.failure_summary do %>
@@ -2910,6 +3180,35 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               <%= if tp = Map.get(run, :max_throughput) do %>
                 <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
                 <span class="text-xs text-gray-400">req/s</span>
+              <% else %>
+                —
+              <% end %>
+            </:col>
+            <:col :let={run} :if={@active_tab == "download"} label="Files" class="w-28">
+              <%= if total = download_figure(run, ["summary", "total_files"]) do %>
+                <span class="font-mono">{download_matching(run)}/{total}</span>
+              <% else %>
+                —
+              <% end %>
+            </:col>
+            <:col :let={run} :if={@active_tab == "download"} label="Bytes" class="w-24">
+              <%= if bytes = download_figure(run, ["summary", "total_bytes"]) do %>
+                <span class="font-mono" title={"#{bytes} bytes"}>{format_bytes(bytes)}</span>
+              <% else %>
+                —
+              <% end %>
+            </:col>
+            <:col :let={run} :if={@active_tab == "download"} label="Overhead" class="w-28">
+              <%= if pct = download_figure(run, ["performance", "overhead_pct"]) do %>
+                <span
+                  class="font-mono"
+                  title={
+                    "direct #{download_figure(run, ["performance", "direct_duration_ms"])}ms, " <>
+                      "proxy #{download_figure(run, ["performance", "proxy_duration_ms"])}ms"
+                  }
+                >
+                  {format_overhead(pct)}
+                </span>
               <% else %>
                 —
               <% end %>
@@ -3063,9 +3362,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   attr :selected, :boolean, required: true
   attr :param, :string, required: true
 
+  # ⚠️ `type="button"` is load-bearing, not decoration. A <button> with no
+  # type is a SUBMIT button, and these pills are rendered inside the filter
+  # panel's <:action> slot — which sits inside its <form>. Without it,
+  # clicking a pill submits the filter form: the browser leaves the page,
+  # the LiveView is replaced by a fresh mount, and the operator sees the
+  # view "crash" with nothing in the server log to explain it.
   defp loading_pill(assigns) do
     ~H"""
     <button
+      type="button"
       phx-click={@click}
       {%{("phx-value-" <> @param) => @value}}
       class={[
@@ -3275,6 +3581,63 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           </h4>
           <.conformance_case_table
             id={"conformance-cases-#{@run.id}"}
+            results={@data.test_results}
+          />
+        </div>
+      <% end %>
+
+      <.live_or_static_output run={@run} live_output={@live_output} />
+    </div>
+    """
+  end
+
+  defp expanded_run_details(%{run: %{type: :download}} = assigns) do
+    assigns = assign(assigns, :figures, DownloadComponents.figures(assigns.run))
+
+    ~H"""
+    <div class="space-y-4">
+      <.details_grid>
+        <.details_section title="Run Info">
+          <.details_field label="Run ID" value={to_string(@run.id)} monospace />
+          <.details_field label="Git SHA" value={@run.git_sha || "—"} monospace />
+          <.details_field label="Branch" value={@run.git_branch || "—"} />
+          <.details_field label="Trigger" value={to_string(@run.trigger)} />
+          <.details_field
+            label="Duration"
+            value={format_duration(@run.started_at, @run.finished_at)}
+          />
+          <.details_field label="Protocol" value={@run.protocol || "—"} monospace />
+        </.details_section>
+        <.details_section title="Comparison">
+          <.details_field label="Artifacts compared" value={to_string(@run.total_tests || 0)} />
+          <.details_field label="Matching" value={to_string(@run.passed_count || 0)} />
+          <.details_field label="Differing" value={to_string(@run.failed_count || 0)} />
+          <.details_field
+            label="Bytes"
+            value={format_bytes(download_figure(@run, ["summary", "total_bytes"]))}
+          />
+          <.details_field
+            label="Direct"
+            value={format_download_ms(download_figure(@run, ["performance", "direct_duration_ms"]))}
+          />
+          <.details_field
+            label="Through the proxy"
+            value={format_download_ms(download_figure(@run, ["performance", "proxy_duration_ms"]))}
+          />
+          <.details_field
+            label="Proxy overhead"
+            value={format_overhead(download_figure(@run, ["performance", "overhead_pct"]))}
+          />
+        </.details_section>
+      </.details_grid>
+
+      <%= if @data[:test_results] && @data.test_results != [] do %>
+        <div class="mt-4">
+          <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            Differing artifacts ({length(@data.test_results)})
+          </h4>
+          <.download_failure_table
+            id={"download-failures-#{@run.id}"}
             results={@data.test_results}
           />
         </div>
@@ -3902,6 +4265,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp status_class(:error),
     do: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
 
+  # Deliberately neutral, not red: a cancelled run did not fail, somebody
+  # stopped it.
+  defp status_class(:cancelled),
+    do: "bg-gray-200 text-gray-700 dark:bg-gray-600 dark:text-gray-200"
+
   defp status_class(_), do: "bg-gray-100 text-gray-600"
 
   # Config tab components
@@ -4276,6 +4644,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       case @type do
         :load -> "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
         :conformance -> "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300"
+        :download -> "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300"
         _ -> "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300"
       end
     ]}>
@@ -4552,7 +4921,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               id={@form[:test_type].id}
               name={@form[:test_type].name}
               value={@form[:test_type].value}
-              options={[{"load", "Load"}, {"system", "System"}, {"conformance", "Conformance"}]}
+              options={[
+                {"load", "Load"},
+                {"system", "System"},
+                {"conformance", "Conformance"},
+                {"download", "Download"}
+              ]}
               error={field_error(@form[:test_type])}
             />
             <.reactive_select
@@ -4595,6 +4969,26 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               </div>
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
                 Conformance suites run one after another against the local target's listeners.
+              </p>
+            </div>
+          <% end %>
+          <%= if @form[:test_type].value == "download" do %>
+            <div>
+              <.reactive_select
+                label="Protocol"
+                id={@form[:protocol].id}
+                name={@form[:protocol].name}
+                value={@form[:protocol].value || "http1"}
+                options={[
+                  {"http1", "HTTP/1.1 (TLS)"},
+                  {"http2", "HTTP/2"},
+                  {"both", "Both, one after the other"}
+                ]}
+                error={field_error(@form[:protocol])}
+              />
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                Resolves a large Maven dependency tree direct and through the proxy, then
+                SHA-256 compares every artifact. Needs docker on the target's runner host.
               </p>
             </div>
           <% end %>
@@ -5076,6 +5470,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end
   end
 
+  defp load_run_data(%{type: :download, id: run_id}, actor) do
+    # Only failing artifacts have rows (a passing run compares ~1200), so the
+    # expanded row shows what differed or nothing at all.
+    case TestResult
+         |> Ash.Query.filter(test_run_id == ^run_id)
+         |> Ash.Query.sort([:test_name, :test_file])
+         |> Ash.read(actor: actor) do
+      {:ok, results} ->
+        %{test_results: results}
+
+      {:error, error} ->
+        Logger.error(
+          "Observatory: failed to load download failures for run #{run_id}: #{inspect(error)}"
+        )
+
+        %{test_results: []}
+    end
+  end
+
   defp load_run_data(%{type: :load, id: run_id} = run, actor) do
     case PerformanceMetric
          |> Ash.Query.filter(test_run_id == ^run_id)
@@ -5181,6 +5594,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     case socket.assigns.active_tab do
       "system" -> load_system_trend(socket)
       "conformance" -> load_conformance_trend(socket)
+      # No download chart yet: a run's figures live on the run row, and
+      # loading the LOAD trend here would draw another run type's numbers
+      # under a download heading.
+      "download" -> socket
       "load" -> load_load_trend(socket)
       _ -> load_load_trend(socket)
     end
@@ -5902,10 +6319,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp apply_filters(query, filters, tab_type) do
     query
-    # Always hide parent wrapper rows (load runs with no protocol). These are internal
-    # orchestrator records that group per-protocol child runs — they should never be
-    # surfaced in the UI. Keep in sync with wrapper_run?/1 for PubSub live updates.
-    |> Ash.Query.filter(not (type == :load and (is_nil(protocol) or protocol == "")))
+    # Hide parent wrapper rows (load runs with no protocol): internal
+    # orchestrator records that group per-protocol child runs.
+    #
+    # ⚠️ Except while they are PENDING. A queued load run has no children yet —
+    # the wrapper IS the run as far as the operator is concerned — so hiding it
+    # left the list saying "Showing 0 runs" next to an "Abort queued (1)"
+    # button. Once it starts, its per-protocol children carry the information
+    # and the wrapper goes back to being invisible.
+    #
+    # Keep in sync with wrapper_run?/1, which the PubSub live-update path uses.
+    |> Ash.Query.filter(
+      not (type == :load and (is_nil(protocol) or protocol == "") and status != :pending)
+    )
     |> maybe_filter_status(filters["status"])
     |> maybe_filter_target(filters["target"])
     |> then(fn q ->
@@ -5918,7 +6344,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         "conformance" ->
           maybe_filter_suite(q, filters["suite"])
 
-        "system" ->
+        type when type in ["system", "download"] ->
           q
 
         _ ->
@@ -5932,7 +6358,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp maybe_filter_type(query, nil), do: query
   defp maybe_filter_type(query, ""), do: query
 
-  @valid_types ~w(system load conformance)
+  @valid_types ~w(system load conformance download)
   defp maybe_filter_type(query, type) when type in @valid_types do
     type = String.to_existing_atom(type)
     Ash.Query.filter(query, type == ^type)
@@ -5943,7 +6369,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp maybe_filter_status(query, nil), do: query
   defp maybe_filter_status(query, ""), do: query
 
-  @valid_statuses ~w(passed failed error running pending)
+  @valid_statuses ~w(passed failed error running pending cancelled)
   defp maybe_filter_status(query, status) when status in @valid_statuses do
     status = String.to_existing_atom(status)
     Ash.Query.filter(query, status == ^status)
@@ -6041,12 +6467,119 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       run.type == String.to_atom(active_tab) and
       filter_matches?(filters["status"], run.status) and
       target_filter_matches?(filters["target"], run_target_name(run)) and
-      (active_tab in ["system", "conformance"] or
+      (active_tab in ["system", "conformance", "download"] or
          filter_matches?(filters["payload"], run.payload)) and
-      (active_tab in ["system", "conformance"] or
+      (active_tab in ["system", "conformance", "download"] or
          filter_matches?(filters["protocol"], run.protocol)) and
       (active_tab != "conformance" or filter_matches?(filters["suite"], run.protocol))
   end
+
+  @doc false
+  # What a run row calls itself: `{label, note}`, where the note is the
+  # "(+N more)" suffix for a run that stands for several.
+  #
+  # Every type has the same problem in a different shape — a row that
+  # represents more than itself, and must not read as a single thing:
+  #
+  #   * a LOAD wrapper has no protocol yet (its per-protocol children do not
+  #     exist), so it names the first protocol it was asked for;
+  #   * a CONFORMANCE batch creates each suite's run only when the previous
+  #     finishes, so its row shows the first suite;
+  #   * a SYSTEM run names the first of the files it was told to run.
+  #
+  # ⚠️ Everything here comes from what `PullWorker` recorded on the ROW. When
+  # the request is not on the row the label claims nothing rather than
+  # guessing — an earlier version told an operator "all protocols" about a
+  # two-protocol run.
+  defp run_label(run, "load") do
+    case run.protocol do
+      protocol when is_binary(protocol) and protocol != "" -> {protocol, nil}
+      _wrapper -> labelled(config_list(run, "protocols"), "Queued run")
+    end
+  end
+
+  defp run_label(run, "conformance") do
+    {run.protocol || "Queued run", batch_note(run, config_list(run, "suites"))}
+  end
+
+  defp run_label(run, "download"), do: {run.protocol || "Queued run", download_batch_note(run)}
+
+  defp run_label(run, _system) do
+    case config_list(run, "test_files") do
+      [] -> {"System", nil}
+      files -> labelled(files, "System")
+    end
+  end
+
+  defp labelled([], fallback), do: {fallback, nil}
+  defp labelled([only], _fallback), do: {label_of(only), nil}
+  defp labelled([first | rest], _fallback), do: {label_of(first), "(+#{length(rest)} more)"}
+
+  # Test files are paths; the basename is what identifies them in a narrow
+  # column. Protocols and suites are already short names.
+  defp label_of(value), do: Path.basename(to_string(value))
+
+  # A batch's later runs do not exist until the current one finishes, so the
+  # note is shown while the run is unfinished and dropped afterwards — by then
+  # the siblings have rows of their own and repeating "+N more" is noise.
+  defp batch_note(%{status: status}, [_, _ | rest]) when status in [:pending, :running],
+    do: "(+#{length(rest) + 1} more)"
+
+  defp batch_note(_run, _suites), do: nil
+
+  # A download run asked for "both" protocols runs http1 first and chains
+  # http2 when it finishes, so its row stands for two runs. `config["protocol"]`
+  # is the REQUEST ("both"); the follow-on's own config carries its single
+  # protocol, so it never draws a note.
+  defp download_batch_note(%{status: status, config: %{"protocol" => "both"}})
+       when status in [:pending, :running],
+       do: "(+1 more)"
+
+  defp download_batch_note(_run), do: nil
+
+  defp config_list(%{config: %{} = config}, key) do
+    case Map.get(config, key) do
+      list when is_list(list) -> list
+      _other -> []
+    end
+  end
+
+  defp config_list(_run, _key), do: []
+
+  # Figures a download run stored under config["download"] (037). Nil for a
+  # run that never produced a report — the column then renders an em dash
+  # rather than a confident zero.
+  defp download_figure(%{config: %{"download" => %{} = download}}, path),
+    do: get_in(download, path)
+
+  defp download_figure(_run, _path), do: nil
+
+  defp download_matching(run), do: download_figure(run, ["summary", "matching_files"]) || 0
+
+  defp format_download_ms(nil), do: "—"
+  defp format_download_ms(ms) when ms < 1000, do: "#{ms} ms"
+  defp format_download_ms(ms), do: "#{Float.round(ms / 1000, 1)} s"
+
+  defp format_overhead(pct) when is_number(pct) do
+    # The sign is the point: a negative overhead means the proxied resolution
+    # beat the direct one, which is real and worth seeing.
+    sign = if pct > 0, do: "+", else: ""
+    "#{sign}#{:erlang.float_to_binary(pct / 1, decimals: 1)}%"
+  end
+
+  defp format_overhead(_pct), do: "—"
+
+  defp format_bytes(bytes) when is_integer(bytes) and bytes >= 1_073_741_824,
+    do: "#{Float.round(bytes / 1_073_741_824, 1)} GB"
+
+  defp format_bytes(bytes) when is_integer(bytes) and bytes >= 1_048_576,
+    do: "#{Float.round(bytes / 1_048_576, 1)} MB"
+
+  defp format_bytes(bytes) when is_integer(bytes) and bytes >= 1024,
+    do: "#{Float.round(bytes / 1024, 1)} KB"
+
+  defp format_bytes(bytes) when is_integer(bytes), do: "#{bytes} B"
+  defp format_bytes(_bytes), do: "—"
 
   # Counts of new/fixed failures from a conformance run's stored diff, or nil.
   defp conformance_diff(run), do: ConformanceComponents.diff_counts(run)
@@ -6056,6 +6589,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp target_filter_matches?(@no_target_sentinel, name), do: is_nil(name)
   defp target_filter_matches?(filter, name), do: name == filter
 
+  # A queued load wrapper is shown (see apply_filters/3); every other wrapper
+  # is an orchestrator record the UI hides.
+  defp wrapper_run?(%{type: :load, protocol: nil, status: :pending}), do: false
+  defp wrapper_run?(%{type: :load, protocol: "", status: :pending}), do: false
   defp wrapper_run?(%{type: :load, protocol: nil}), do: true
   defp wrapper_run?(%{type: :load, protocol: ""}), do: true
   defp wrapper_run?(_), do: false

@@ -25,7 +25,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   alias ReactiveProxy.Observatory.TestRun
   alias ReactiveProxy.Observatory.TestWorker
 
-  @valid_test_types ~w(system load conformance)
+  @valid_test_types ~w(system load conformance download)
 
   @doc """
   True when this deployment can self-update: the source root is a git
@@ -68,7 +68,10 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files suite suites sections cases exclude_cases)
+  # ⚠️ `protocol` (singular) is the DOWNLOAD run's leg; `protocols` (plural) is
+  # the load run's protocol list. They are different keys and dropping the
+  # singular one would silently run the first leg every time.
+  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files suite suites sections cases exclude_cases protocol)
 
   defp do_perform(args, attempt) do
     test_type = Map.get(args, "test_type", "system")
@@ -108,6 +111,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   defp parse_test_type("system"), do: :system
   defp parse_test_type("load"), do: :load
   defp parse_test_type("conformance"), do: :conformance
+  defp parse_test_type("download"), do: :download
 
   defp parse_test_type(other) do
     Logger.error("Observatory PullWorker: unknown test type #{inspect(other)}")
@@ -322,6 +326,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
         "system" -> :system
         "load" -> :load
         "conformance" -> :conformance
+        "download" -> :download
       end
 
     config = %{"target_snapshot" => TestWorker.target_snapshot(ctx.target)}
@@ -334,12 +339,21 @@ defmodule ReactiveProxy.Observatory.PullWorker do
         _ -> config
       end
 
+    # What the run was ASKED to execute, recorded ON the row.
+    #
+    # ⚠️ Load protocols and system test files travel in the Oban job's args,
+    # which the UI cannot see — so a queued run could not say what it was going
+    # to run, and an earlier version of the run list guessed. Storing the
+    # request here is what lets a row name itself before it has split into
+    # per-protocol children.
+    config = Map.merge(config, run_request(type, ctx.load_config))
+
     # Conformance runs carry their suite in `protocol` (TestRun moduledoc).
     # An unknown suite is refused here rather than at execution time, so the
     # run never exists in a half-configured state. A multi-suite trigger
     # (`suites`) creates the FIRST suite's run here; TestWorker creates the
     # follow-on runs for the rest, one per suite, and runs them in order.
-    with {:ok, protocol, config} <- conformance_protocol(type, ctx.load_config, config),
+    with {:ok, protocol, config} <- run_protocol(type, ctx.load_config, config),
          {:ok, run} <-
            TestRun.create(
              %{
@@ -361,7 +375,12 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  defp conformance_protocol(:conformance, load_config, config) do
+  defp run_request(:load, load_config), do: Map.take(load_config, ["protocols", "payloads"])
+  defp run_request(:system, load_config), do: Map.take(load_config, ["test_files"])
+  # Conformance and download record their own request in run_protocol/3.
+  defp run_request(_type, _load_config), do: %{}
+
+  defp run_protocol(:conformance, load_config, config) do
     suites = ReactiveProxy.Conformance.requested_suites(load_config)
 
     case Enum.reject(suites, &ReactiveProxy.Conformance.valid_suite?/1) do
@@ -380,7 +399,30 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  defp conformance_protocol(_type, _load_config, config), do: {:ok, nil, config}
+  # Download runs carry their leg in `protocol` the way conformance runs carry
+  # their suite (TestRun moduledoc). A "both" trigger creates the FIRST leg's
+  # run here and TestWorker chains the second when this one finishes, so the
+  # run row never says "both" — that is a request, not a result.
+  defp run_protocol(:download, load_config, config) do
+    requested = Map.get(load_config, "protocol") || hd(ReactiveProxy.Download.protocols())
+
+    protocols =
+      if requested == "both",
+        do: ReactiveProxy.Download.protocols(),
+        else: [requested]
+
+    case Enum.reject(protocols, &ReactiveProxy.Download.protocol?/1) do
+      [] ->
+        [protocol | _] = protocols
+        {:ok, protocol, Map.put(config, "protocol", requested)}
+
+      [unknown | _] ->
+        Logger.error("Observatory PullWorker: unknown download protocol #{inspect(unknown)}")
+        {:error, {:unknown_download_protocol, unknown}}
+    end
+  end
+
+  defp run_protocol(_type, _load_config, config), do: {:ok, nil, config}
 
   # Points the triggering schedule at its most recent run (display metadata).
   defp record_schedule_run(nil, _run_id), do: :ok

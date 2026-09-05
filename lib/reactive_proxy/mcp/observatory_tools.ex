@@ -1,6 +1,7 @@
 defmodule ReactiveProxy.Mcp.ObservatoryTools do
   @moduledoc """
-  MCP tools for Observatory: system test, load test, and conformance-suite
+  MCP tools for Observatory: system test, load test, conformance-suite and
+  Maven download
   execution, run history, and metrics.
   """
 
@@ -237,6 +238,71 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       end
     end
 
+    action :run_download_test, :map do
+      description """
+      Run the Maven large-file download verification (default: http1). The run
+      resolves a large dependency tree twice — direct and through the proxy —
+      and SHA-256 compares every artifact. Returns immediately; poll with
+      get_test_run. A failing artifact is a forwarding defect, not a finding
+      to triage. Needs docker on the target's runner host: Maven runs in a
+      sidecar container.
+      """
+
+      argument :protocol, :string do
+        description "http1 (HTTP/1.1 over TLS), http2, or both (runs one after the other)"
+      end
+
+      argument :target, :string do
+        description "Target name (defaults to the local target)"
+      end
+
+      run fn input, context ->
+        try do
+          protocol = input.arguments[:protocol] || hd(ReactiveProxy.Download.protocols())
+
+          cond do
+            protocol != "both" and not ReactiveProxy.Download.protocol?(protocol) ->
+              {:error,
+               "Unknown download protocol #{inspect(protocol)}; " <>
+                 "expected one of #{Enum.join(ReactiveProxy.Download.protocols(), ", ")} or both"}
+
+            refusal = ReactiveProxy.Download.start_refusal() ->
+              {:error, refusal}
+
+            true ->
+              actor = Map.get(context, :actor)
+              ensure_runner_available!()
+              target_args = resolve_target_args!(input.arguments[:target], actor)
+
+              args =
+                %{"protocol" => protocol}
+                |> Map.merge(%{"test_type" => "download", "trigger" => "manual"})
+                |> Map.merge(target_args)
+                |> Map.merge(triggered_by_args(actor, context))
+
+              case args |> PullWorker.new() |> Oban.insert() do
+                {:ok, _job} ->
+                  {:ok,
+                   %{
+                     status: "queued",
+                     protocol: protocol,
+                     message: "Download run queued. Use list_test_runs to check progress."
+                   }}
+
+                {:error, reason} ->
+                  Logger.error(
+                    "Observatory MCP: failed to enqueue download run: #{inspect(reason)}"
+                  )
+
+                  {:error, "Failed to start download run: #{inspect(reason)}"}
+              end
+          end
+        catch
+          {:error, msg} -> {:error, msg}
+        end
+      end
+    end
+
     # ── Load Tests ────────────────────────────────────────────────────
 
     action :list_load_test_options, :map do
@@ -443,8 +509,8 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       """
 
       argument :type, :atom do
-        description "Filter by type: system, load, or conformance"
-        constraints one_of: [:system, :load, :conformance]
+        description "Filter by type: system, load, conformance, or download"
+        constraints one_of: [:system, :load, :conformance, :download]
       end
 
       argument :status, :atom do
@@ -691,7 +757,12 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
     end
 
     # Execution tools: test_admin or tenant_admin
-    policy action([:run_system_tests, :run_load_test, :run_conformance_tests]) do
+    policy action([
+             :run_system_tests,
+             :run_load_test,
+             :run_conformance_tests,
+             :run_download_test
+           ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
     end
   end
@@ -756,7 +827,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
     case run.type do
       # Conformance runs share the per-row shape: test_file = case id,
       # test_name = case title, error_message = expected/got detail.
-      type when type in [:system, :conformance] ->
+      type when type in [:system, :conformance, :download] ->
         results =
           TestResult
           |> Ash.Query.filter(test_run_id == ^run.id)

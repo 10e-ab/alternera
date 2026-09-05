@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "protocol": "http1",
+  "status": "completed",
+  "error": null,
+  "result": "fail",
+  "runner": "maven:3-eclipse-temurin-21",
+  "artifact_set": "org.jruby:jruby-complete:9.4.5.0",
+  "target": {"proxy_host": "127.0.0.1", "proxy_port": 8888, "tenant_id": "9714d103-d876-4328-ba7c-749d6cfb7d35", "auth": "basic"},
+  "started_at": "2026-09-05T20:14:03.221Z",
+  "finished_at": "2026-09-05T20:19:48.905Z",
+  "summary": {
+    "total_files": 1187,
+    "matching_files": 1184,
+    "missing_files": 1,
+    "unexpected_files": 1,
+    "mismatched_files": 1,
+    "total_bytes": 41903221
+  },
+  "performance": {"direct_duration_ms": 41220, "proxy_duration_ms": 48930, "overhead_pct": 18.7},
+  "excluded_patterns": ["_remote.repositories", "*.lastUpdated", "resolver-status.properties"],
+  "failures": [
+    {
+      "file": "org/jruby/jruby-complete/9.4.5.0/jruby-complete-9.4.5.0.jar",
+      "reason": "hash_mismatch",
+      "direct_hash": "9f2c1d4e5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f",
+      "proxy_hash": "1ab49e8c7d6b5a4f3e2d1c0b9a8f7e6d5c4b3a2918070605040302010fedcba9"
+    },
+    {
+      "file": "org/joda/joda-time/2.12.5/joda-time-2.12.5.pom",
+      "reason": "missing",
+      "direct_hash": "aaaa1d4e5a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f",
+      "proxy_hash": null
+    },
+    {
+      "file": "org/example/ghost/1.0/ghost-1.0.jar",
+      "reason": "unexpected",
+      "direct_hash": null,
+      "proxy_hash": "bbbb9e8c7d6b5a4f3e2d1c0b9a8f7e6d5c4b3a2918070605040302010fedcba9"
+    }
+  ]
+}

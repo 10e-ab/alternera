@@ -29,12 +29,15 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   require Logger
 
   alias ReactiveProxy.Conformance
+  alias ReactiveProxy.Download
   alias ReactiveProxy.Observatory
   alias ReactiveProxy.Observatory.LiveOutput
   alias ReactiveProxy.Observatory.LocalTargetSeeder
   alias ReactiveProxy.Observatory.MetricsParser
   alias ReactiveProxy.Observatory.OutputParser
   alias ReactiveProxy.Observatory.PerformanceMetric
+  alias ReactiveProxy.Observatory.ProcessTree
+  alias ReactiveProxy.Observatory.RunAbort
   alias ReactiveProxy.Observatory.Target
   alias ReactiveProxy.Observatory.TestResult
   alias ReactiveProxy.Observatory.TestRun
@@ -59,10 +62,110 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   @default_warmup_rounds "1"
   @default_multiplier nil
 
+  # The one download-report schema this worker understands (037).
+  @download_report_schema 1
+
+  # Grace between SIGTERM and SIGKILL for a runner being stopped.
+  @kill_grace_ms 5_000
+
+  # Exit status for a run the operator aborted. 130 is the shell's convention
+  # for "terminated by SIGINT", and it cannot collide with a runner's own
+  # codes (the runners use 0-3).
+  @aborted_exit_status 130
+
+  # How long a queued run waits before checking again whether the instance is
+  # free. Runs last minutes to an hour, so a short interval only adds wake-ups;
+  # a long one adds dead air between a run finishing and the next starting.
+  @queue_poll_seconds 15
+
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
     run_id = Map.fetch!(args, "run_id")
 
+    case queue_gate(run_id) do
+      :run -> execute(run_id, args)
+      {:snooze, seconds} -> {:snooze, seconds}
+      :abandoned -> :ok
+    end
+  end
+
+  # Only one Observatory run executes at a time, whatever its type.
+  #
+  # Manual triggers are pinned to this instance's own queue while scheduled
+  # runs ride the shared one, so Oban's per-queue concurrency of 1 does NOT
+  # keep the two apart: a manual download run would start on top of a running
+  # scheduled system-test sweep, and the two then fight over the same proxy,
+  # the same test API and the same tenant settings. (Observed: a download run
+  # timing out minting its credential because a system-test sweep had the API
+  # busy.)
+  #
+  # A run that has to wait stays `:pending` and its job is snoozed — that is
+  # the honest state, and the operator sees it in the run list as queued, and
+  # can abort it from there.
+  defp queue_gate(run_id) do
+    cond do
+      abandoned?(run_id) ->
+        Logger.info("Observatory TestWorker: run #{run_id} is no longer pending, skipping")
+        :abandoned
+
+      other_run_executing?(run_id) ->
+        Logger.info(
+          "Observatory TestWorker: another Observatory run is executing, " <>
+            "run #{run_id} stays queued"
+        )
+
+        # Says out loud that this run is waiting its turn. Without it the
+        # janitor cannot tell a queued run from one stranded on a dead
+        # instance's queue — both are `:pending` with a job attached — and
+        # would fail exactly the runs the queue is working through.
+        log_ash_error(
+          TestRun.mark_queued(run_id, %{}, actor: ReactiveProxy.SystemActor.new()),
+          "mark run #{run_id} queued"
+        )
+
+        {:snooze, @queue_poll_seconds}
+
+      true ->
+        :run
+    end
+  end
+
+  # Aborted (or otherwise finished) while it sat in the queue. Its job may
+  # already have been cancelled, but a job that slipped through must not
+  # resurrect a run the operator stopped.
+  defp abandoned?(run_id) do
+    case Ash.get(TestRun, run_id, actor: ReactiveProxy.SystemActor.new(), error?: false) do
+      {:ok, %TestRun{status: status}} -> status not in [:pending, :running]
+      _other -> false
+    end
+  end
+
+  defp other_run_executing?(run_id) do
+    actor = ReactiveProxy.SystemActor.new()
+
+    query =
+      TestRun
+      |> Ash.Query.filter(status == :running and id != ^run_id)
+      |> Ash.Query.limit(1)
+
+    case Ash.read(query, actor: actor) do
+      {:ok, [_ | _]} ->
+        true
+
+      {:ok, []} ->
+        false
+
+      {:error, error} ->
+        # Fail OPEN: a database hiccup must not wedge every run in the queue.
+        Logger.error(
+          "Observatory TestWorker: could not check for running runs: #{inspect(error)}"
+        )
+
+        false
+    end
+  end
+
+  defp execute(run_id, args) do
     with {:ok, test_type} <- parse_test_type(run_id, Map.get(args, "test_type", "system")),
          {:ok, target} <- resolve_run_target(run_id),
          :ok <- ensure_runner_available(),
@@ -71,6 +174,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         :system -> run_system_tests(run_id, args, target)
         :load -> run_load_tests(run_id, args, target)
         :conformance -> run_conformance_tests(run_id, args, target)
+        :download -> run_download_tests(run_id, args, target)
       end
     else
       {:error, reason} ->
@@ -81,6 +185,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   defp parse_test_type(_run_id, "system"), do: {:ok, :system}
   defp parse_test_type(_run_id, "load"), do: {:ok, :load}
   defp parse_test_type(_run_id, "conformance"), do: {:ok, :conformance}
+  defp parse_test_type(_run_id, "download"), do: {:ok, :download}
 
   defp parse_test_type(run_id, other) do
     Logger.error("Observatory TestWorker: unknown test type #{inspect(other)} for run #{run_id}")
@@ -290,6 +395,14 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   def health_failure_message({:conformance_suite_unavailable, reason}), do: reason
 
+  def health_failure_message(:download_runner_not_available),
+    do: "Download suite (download_test/run_download_test.sh) not present in the runner bundle"
+
+  def health_failure_message({:download_unavailable, reason}), do: reason
+
+  def health_failure_message({:unknown_download_protocol, protocol}),
+    do: "Unknown download protocol #{inspect(protocol)}"
+
   def health_failure_message({:missing_api_key, detail}),
     do: "API key unavailable: #{inspect(detail)}"
 
@@ -378,6 +491,11 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         :system -> {Target.get_decrypted_system_api_key(target), :system}
         :conformance -> {Target.get_decrypted_system_api_key(target), :system}
         :load -> {Target.get_decrypted_load_api_key(target), :load}
+        # A download run drives the SAME tenant a load run does — it resets and
+        # reconfigures its protocol settings and mints a credential on it — so
+        # it carries the same key. The system key would authorise against a
+        # different tenant's settings than the one the traffic is attributed to.
+        :download -> {Target.get_decrypted_load_api_key(target), :load}
       end
 
     case result do
@@ -401,6 +519,9 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     do: [{"TEST_TENANT_ID", id}]
 
   defp tenant_env(%Target{load_tenant_id: id}, :load) when is_binary(id),
+    do: [{"LOAD_TEST_TENANT_ID", id}]
+
+  defp tenant_env(%Target{load_tenant_id: id}, :download) when is_binary(id),
     do: [{"LOAD_TEST_TENANT_ID", id}]
 
   defp tenant_env(_target, _test_type), do: []
@@ -747,24 +868,51 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
     run_conformance_suite(run_id, suite, args, project_root, actor, target)
 
-    Enum.each(rest, fn follow_on_suite ->
-      case create_follow_on_conformance_run(run_id, follow_on_suite, actor) do
-        {:ok, follow_on_id} ->
-          run_conformance_suite(
-            follow_on_id,
-            follow_on_suite,
-            Map.put(args, "suite", follow_on_suite),
-            project_root,
-            actor,
-            target
+    _last_run_id =
+      Enum.reduce_while(rest, run_id, fn follow_on_suite, previous_id ->
+        if batch_aborted?(previous_id, actor) do
+          Logger.info(
+            "Observatory: conformance batch stopped after run #{previous_id} was aborted " <>
+              "(#{length(rest)} suite(s) not started)"
           )
 
-        :error ->
-          :ok
-      end
-    end)
+          {:halt, previous_id}
+        else
+          case create_follow_on_conformance_run(run_id, follow_on_suite, actor) do
+            {:ok, follow_on_id} ->
+              run_conformance_suite(
+                follow_on_id,
+                follow_on_suite,
+                Map.put(args, "suite", follow_on_suite),
+                project_root,
+                actor,
+                target
+              )
+
+              {:cont, follow_on_id}
+
+            :error ->
+              {:cont, previous_id}
+          end
+        end
+      end)
 
     :ok
+  end
+
+  @doc false
+  # Was the run the batch just finished ABORTED?
+  #
+  # An abort means "stop this", not "skip to the next one" — without this the
+  # operator had to abort each remaining suite or protocol in turn as the
+  # batch cheerfully created them. A run that merely FAILED does not stop the
+  # batch: the remaining suites are independent evidence and the operator
+  # asked for them.
+  def batch_aborted?(run_id, actor) do
+    case Ash.get(TestRun, run_id, actor: actor, error?: false) do
+      {:ok, %TestRun{status: :cancelled}} -> true
+      _other -> false
+    end
   end
 
   @doc false
@@ -1213,12 +1361,437 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
+  # Download run execution (037)
+  #
+  # A download run resolves a large Maven dependency tree twice — direct and
+  # through the proxy — and SHA-256 compares the two. One run per protocol:
+  # the runner writes one report per protocol, and a run holds one verdict.
+  # "both" therefore chains a second run the way a multi-suite conformance
+  # batch does, and the second runs EVEN IF the first failed — the two legs
+  # are independent evidence. An ABORT is different: it stops the batch.
+  defp run_download_tests(run_id, args, target) do
+    actor = ReactiveProxy.SystemActor.new()
+    project_root = Observatory.runner_root()
+    [protocol | rest] = requested_download_protocols(args)
+
+    run_download_protocol(run_id, protocol, project_root, actor, target)
+
+    _last_run_id =
+      Enum.reduce_while(rest, run_id, fn follow_on_protocol, previous_id ->
+        if batch_aborted?(previous_id, actor) do
+          Logger.info(
+            "Observatory: download batch stopped after run #{previous_id} was aborted " <>
+              "(#{length(rest)} protocol(s) not started)"
+          )
+
+          {:halt, previous_id}
+        else
+          case create_follow_on_download_run(run_id, follow_on_protocol, actor) do
+            {:ok, follow_on_id} ->
+              run_download_protocol(follow_on_id, follow_on_protocol, project_root, actor, target)
+              {:cont, follow_on_id}
+
+            :error ->
+              {:cont, previous_id}
+          end
+        end
+      end)
+
+    :ok
+  end
+
+  @doc false
+  # The protocols a job asks for, in display order. Anything unrecognised
+  # falls back to the first protocol rather than running nothing at all.
+  def requested_download_protocols(args) do
+    case Map.get(args, "protocol") do
+      "both" ->
+        Download.protocols()
+
+      protocol when is_binary(protocol) ->
+        if Download.protocol?(protocol), do: [protocol], else: [hd(Download.protocols())]
+
+      list when is_list(list) ->
+        Enum.filter(list, &Download.protocol?/1)
+
+      _ ->
+        [hd(Download.protocols())]
+    end
+    |> case do
+      [] -> [hd(Download.protocols())]
+      protocols -> protocols
+    end
+  end
+
+  @doc false
+  # The run for the second leg of a "both" request: same trigger, target,
+  # schedule and git attribution as the first, and a link back from it.
+  def create_follow_on_download_run(run_id, protocol, actor) do
+    with {:ok, %TestRun{} = first} <- Ash.get(TestRun, run_id, actor: actor, error?: false),
+         {:ok, run} <-
+           TestRun.create(
+             %{
+               type: :download,
+               protocol: protocol,
+               trigger: first.trigger,
+               git_sha: first.git_sha,
+               git_branch: first.git_branch,
+               git_commit_message: first.git_commit_message,
+               target_id: first.target_id,
+               schedule_id: first.schedule_id,
+               self_update_ran: first.self_update_ran,
+               config:
+                 (first.config || %{})
+                 |> Map.put("protocol", protocol)
+                 |> Map.drop(["download", "follow_on_run_id"])
+             },
+             actor: actor
+           ) do
+      broadcast_run_created(run.id)
+      record_follow_on_link(run_id, run.id, actor)
+      {:ok, run.id}
+    else
+      other ->
+        Logger.error(
+          "Observatory: failed to create follow-on download run for protocol #{protocol} " <>
+            "after run #{run_id}: #{inspect(other)}"
+        )
+
+        :error
+    end
+  end
+
+  # The first run has already completed by the time its follow-on exists, so
+  # the link is written with an update rather than at completion time.
+  defp record_follow_on_link(run_id, follow_on_id, actor) do
+    with {:ok, %TestRun{} = first} <- Ash.get(TestRun, run_id, actor: actor, error?: false) do
+      log_ash_error(
+        TestRun.link_follow_on(
+          first,
+          %{config: Map.put(first.config || %{}, "follow_on_run_id", follow_on_id)},
+          actor: actor
+        ),
+        "link follow-on download run #{follow_on_id} to #{run_id}"
+      )
+    end
+  end
+
+  defp run_download_protocol(run_id, protocol, project_root, actor, target) do
+    Logger.info("Observatory TestWorker: starting download run #{run_id} (#{protocol})")
+
+    log_ash_error(TestRun.start(run_id, %{}, actor: actor), "start run #{run_id}")
+    LiveOutput.start_run(run_id)
+    broadcast_run_started(run_id)
+
+    try do
+      do_run_download_tests(run_id, protocol, project_root, actor, target)
+    rescue
+      e ->
+        stacktrace = __STACKTRACE__
+
+        Logger.error(
+          "Observatory: download run #{run_id} (#{protocol}) crashed: " <>
+            "#{Exception.message(e)}\n#{Exception.format_stacktrace(stacktrace)}"
+        )
+
+        log_ash_error(
+          TestRun.complete(
+            run_id,
+            %{
+              status: :error,
+              finished_at: DateTime.utc_now(),
+              raw_output:
+                "Crashed: #{Exception.message(e)}\n#{Exception.format_stacktrace(stacktrace)}",
+              failure_summary: "Run crashed: #{String.slice(Exception.message(e), 0, 80)}"
+            },
+            actor: actor
+          ),
+          "mark crashed download run #{run_id} as error"
+        )
+
+        broadcast_run_completed(run_id)
+        :ok
+    end
+  end
+
+  defp do_run_download_tests(run_id, protocol, project_root, actor, target) do
+    # Subtract 2 seconds to account for filesystem/VM clock drift, as the
+    # conformance reader does.
+    run_started_at = System.os_time(:second) - 2
+
+    # Preconditions raise with the same message the pre-run triage uses, and
+    # are checked BEFORE the runner touches a tenant setting (FR-007).
+    unless Download.protocol?(protocol),
+      do: raise(health_failure_message({:unknown_download_protocol, protocol}))
+
+    unless Download.suite_available?(project_root),
+      do: raise(health_failure_message(:download_runner_not_available))
+
+    unless Download.prerequisites_met?(project_root),
+      do:
+        raise(
+          health_failure_message(
+            {:download_unavailable, Download.unavailable_reason(project_root)}
+          )
+        )
+
+    env =
+      case build_runner_env(target, :download) do
+        {:ok, env} ->
+          env
+
+        {:error, reason} ->
+          raise "Cannot build runner environment: #{health_failure_message(reason)}"
+      end
+
+    {output, exit_code} =
+      run_command_streaming(
+        run_id,
+        Path.join(project_root, "download_test/run_download_test.sh"),
+        args: ["--protocol", protocol],
+        cd: project_root,
+        env: env ++ [{"DOWNLOAD_RUN_ID", to_string(run_id)}]
+      )
+
+    run = Ash.get!(TestRun, run_id, actor: actor)
+
+    complete_params =
+      case read_download_report(project_root, protocol, run_started_at) do
+        {:ok, report} ->
+          processed = process_download_report(run, report, actor)
+
+          %{
+            status: processed.status,
+            total_tests: processed.counts.total,
+            passed_count: processed.counts.passed,
+            failed_count: processed.counts.failed,
+            skipped_count: processed.counts.skipped,
+            failure_summary: processed.failure_summary,
+            config: Map.put(run.config || %{}, "download", processed.download)
+          }
+
+        :error ->
+          Logger.error(
+            "Observatory: download run #{run_id} (#{protocol}) produced no report " <>
+              "(exit #{exit_code})"
+          )
+
+          %{
+            status: :error,
+            total_tests: 0,
+            passed_count: 0,
+            failed_count: 0,
+            skipped_count: 0,
+            failure_summary: "No download report produced (exit #{exit_code})"
+          }
+      end
+
+    complete_params =
+      Map.merge(complete_params, %{
+        finished_at: DateTime.utc_now(),
+        raw_output: String.slice(output, 0, 500_000)
+      })
+
+    log_ash_error(
+      TestRun.complete(run_id, complete_params, actor: actor),
+      "complete download run #{run_id}"
+    )
+
+    broadcast_run_completed(run_id)
+    :ok
+  end
+
+  @doc false
+  # Finds THIS run's report: the reports directory, the protocol's own prefix,
+  # and an mtime after the run started. All three matter — a stale report from
+  # an earlier run, or the other protocol's report from the same batch, would
+  # otherwise be read as this run's verdict.
+  def read_download_report(project_root, protocol, run_started_at) do
+    reports_dir = Download.reports_dir(project_root)
+    prefix = Download.report_prefix(protocol)
+
+    with {:ok, files} <- File.ls(reports_dir),
+         [latest | _] <-
+           files
+           |> Enum.filter(fn name ->
+             String.starts_with?(name, prefix) and String.ends_with?(name, ".json") and
+               case File.stat(Path.join(reports_dir, name), time: :posix) do
+                 {:ok, %{mtime: mtime}} -> mtime >= run_started_at
+                 _ -> false
+               end
+           end)
+           |> Enum.sort(:desc) do
+      path = Path.join(reports_dir, latest)
+
+      with {:ok, content} <- File.read(path),
+           {:ok, json} <- Jason.decode(content) do
+        {:ok, json}
+      else
+        error ->
+          Logger.error("Observatory: failed to read download report #{path}: #{inspect(error)}")
+          :error
+      end
+    else
+      [] -> :error
+      {:error, _} -> :error
+    end
+  end
+
+  @doc """
+  Stores a download report's failing artifacts as `TestResult` rows for `run`
+  and derives the run outcome: `%{status, counts, failure_summary, download}`.
+
+    * `status` — `:error` when no comparison was possible (`status: "error"`,
+      or a report we cannot trust), `:passed` when every compared artifact
+      matched, `:failed` when any differed. That three-way split is the point:
+      an unreachable Maven Central produced no baseline, and reporting it as
+      corruption would be a lie.
+    * `counts` — taken from the report's `summary`, never from
+      `length(failures)`. The summary is what the verifier computed over the
+      whole tree; a disagreement between the two is logged rather than
+      silently resolved.
+    * Only FAILING artifacts become rows. A passing run compares ~1200
+      artifacts and the useful record of that is the count.
+
+  Public so the report → rows → outcome path is unit-testable without the
+  runner script.
+  """
+  def process_download_report(%TestRun{} = run, report, actor) do
+    cond do
+      report["schema"] != @download_report_schema ->
+        download_error(
+          "Unsupported download report schema #{inspect(report["schema"])} " <>
+            "(expected #{@download_report_schema})"
+        )
+
+      is_binary(run.protocol) and is_binary(report["protocol"]) and
+          report["protocol"] != run.protocol ->
+        download_error(
+          "Download report protocol #{inspect(report["protocol"])} does not match " <>
+            "this run's protocol #{inspect(run.protocol)}"
+        )
+
+      report["status"] == "error" ->
+        %{
+          status: :error,
+          counts: download_counts(report),
+          failure_summary: report["error"] || "Download run could not compare",
+          download: download_figures(report)
+        }
+
+      true ->
+        complete_download_report(run, report, actor)
+    end
+  end
+
+  defp complete_download_report(%TestRun{} = run, report, actor) do
+    failures = report["failures"] || []
+    counts = download_counts(report)
+
+    if counts.failed != length(failures) do
+      Logger.error(
+        "Observatory: download report for run #{run.id} — summary and failure list " <>
+          "disagree (summary #{counts.failed}, listed #{length(failures)})"
+      )
+    end
+
+    create_download_results(run.id, failures, actor)
+
+    if counts.failed == 0 do
+      %{status: :passed, counts: counts, failure_summary: nil, download: download_figures(report)}
+    else
+      %{
+        status: :failed,
+        counts: counts,
+        failure_summary: "#{counts.failed} of #{counts.total} artifacts differ",
+        download: download_figures(report)
+      }
+    end
+  end
+
+  defp download_error(message) do
+    Logger.error("Observatory: #{message}")
+
+    %{
+      status: :error,
+      counts: %{total: 0, passed: 0, failed: 0, skipped: 0},
+      failure_summary: message,
+      download: %{}
+    }
+  end
+
+  defp download_counts(report) do
+    summary = report["summary"] || %{}
+
+    failed =
+      (summary["missing_files"] || 0) + (summary["unexpected_files"] || 0) +
+        (summary["mismatched_files"] || 0)
+
+    %{
+      total: summary["total_files"] || 0,
+      passed: summary["matching_files"] || 0,
+      failed: failed,
+      # A download run skips nothing: an artifact is either compared or
+      # excluded by name before the comparison begins.
+      skipped: 0
+    }
+  end
+
+  defp download_figures(report) do
+    Map.take(report, [
+      "summary",
+      "performance",
+      "excluded_patterns",
+      "artifact_set",
+      "runner",
+      "target"
+    ])
+  end
+
+  defp create_download_results(run_id, failures, actor) do
+    Enum.each(failures, fn failure ->
+      params = %{
+        test_run_id: run_id,
+        test_file: failure["file"],
+        test_name: failure["reason"],
+        status: :fail,
+        error_message: download_hash_detail(failure)
+      }
+
+      case TestResult.create(params, actor: actor) do
+        {:ok, _result} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to create download result #{failure["file"]} for run #{run_id}: " <>
+              "#{inspect(error)}"
+          )
+      end
+    end)
+  end
+
+  # An em dash, not an empty string: the absent side of a missing or
+  # unexpected artifact must read as absent rather than as a blank hash.
+  defp download_hash_detail(failure) do
+    "direct=#{failure["direct_hash"] || "—"} proxy=#{failure["proxy_hash"] || "—"}"
+  end
+
   # Load test execution (US-012)
   defp run_load_tests(run_id, args, target) do
     actor = ReactiveProxy.SystemActor.new()
     project_root = Observatory.runner_root()
 
     Logger.info("Observatory TestWorker: starting load tests for run #{run_id}")
+
+    # ⚠️ The batch parent is STARTED, not left pending for the duration.
+    # Pending it was invisible to the run list, exempt from nothing, and — the
+    # part that mattered — not what "abort the running load test" resolved to,
+    # so an abort hit one child while the parent carried on to the next
+    # protocol. It is also what the 5-minute pending timeout would otherwise
+    # have failed halfway through a long batch.
+    log_ash_error(TestRun.start(run_id, %{}, actor: actor), "start load batch #{run_id}")
+    broadcast_run_started(run_id)
 
     # Validate prerequisites before starting any load tests
     with {:ok, tenant_id} <- load_tenant_id(target),
@@ -1284,16 +1857,34 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       schedule_id: parent.schedule_id,
       self_update_ran: parent.self_update_ran,
       tenant_id: tenant_id,
-      target: target
+      target: target,
+      parent_run_id: run_id
     }
 
+    combinations = for protocol <- protocols, payload <- payloads, do: {protocol, payload}
+
+    # An abort stops the BATCH, not just the combination that happened to be
+    # running: without this the operator aborted one protocol and the loop
+    # calmly started the next, over and over.
     results =
-      for protocol <- protocols, payload <- payloads do
-        # Reset server metrics before each run so the after-snapshot
-        # contains only this run's data (not cumulative from prior runs)
-        PerformanceMetrics.reset()
-        run_load_test_protocol(protocol, payload, load_test_opts, project_root, actor)
-      end
+      combinations
+      |> Enum.reduce_while([], fn {protocol, payload}, acc ->
+        if batch_aborted?(run_id, actor) do
+          Logger.info(
+            "Observatory: load batch #{run_id} aborted, " <>
+              "#{length(combinations) - length(acc)} combination(s) not started"
+          )
+
+          {:halt, acc}
+        else
+          # Reset server metrics before each run so the after-snapshot
+          # contains only this run's data (not cumulative from prior runs)
+          PerformanceMetrics.reset()
+          result = run_load_test_protocol(protocol, payload, load_test_opts, project_root, actor)
+          {:cont, [result | acc]}
+        end
+      end)
+      |> Enum.reverse()
 
     # Determine parent status from sub-run outcomes.
     #
@@ -1447,7 +2038,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     config = %{
       "warmup" => load_test_opts.warmup,
       "scenarios" => load_test_opts.scenarios,
-      "target_snapshot" => target_snapshot(load_test_opts.target)
+      "target_snapshot" => target_snapshot(load_test_opts.target),
+      "parent_run_id" => Map.get(load_test_opts, :parent_run_id)
     }
 
     config =
@@ -1549,7 +2141,9 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         Path.join(project_root, "load_test/run_load_test.sh"),
         args: args,
         cd: project_root,
-        env: env ++ [{"LOAD_TEST_RUN_ID", to_string(run.id)}]
+        env: env ++ [{"LOAD_TEST_RUN_ID", to_string(run.id)}],
+        # Aborting the batch must kill the tier running right now.
+        abort_run_ids: List.wrap(Map.get(load_test_opts, :parent_run_id))
       )
 
     # Parse metrics from JSON file (preferred) or fall back to raw output parsing
@@ -1998,6 +2592,18 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   end
 
   defp run_command_streaming(run_id, executable, opts) do
+    # An operator abort arrives as a message in THIS process's mailbox, which
+    # is where the output loop below is already blocked. Subscribing here
+    # rather than at job start keeps the window to exactly the period a
+    # killable process exists.
+    #
+    # `:abort_run_ids` carries the BATCH parent: aborting a load batch has to
+    # kill the tier running right now, not wait politely for it to finish —
+    # the parent and the child are different runs, and the process streaming
+    # the child must hear about both.
+    abort_run_ids = [run_id | Keyword.get(opts, :abort_run_ids, [])]
+    Enum.each(abort_run_ids, &Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, RunAbort.topic(&1)))
+
     cd = Keyword.get(opts, :cd, File.cwd!())
     args = Keyword.get(opts, :args, [])
     env = Keyword.get(opts, :env, [])
@@ -2009,17 +2615,27 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     # via negative PID, rather than inheriting the BEAM's process group.
     # On macOS, setsid is unavailable — fall back to running the command directly.
     # Kill-by-process-group won't work on timeout/cancel, but normal runs are unaffected.
-    case System.find_executable("setsid") do
-      nil ->
-        Logger.warning(
-          "Observatory: setsid not found in PATH, running without process group isolation (macOS?)"
-        )
+    try do
+      case System.find_executable("setsid") do
+        nil ->
+          Logger.warning(
+            "Observatory: setsid not found in PATH, running without process group isolation (macOS?)"
+          )
 
-        run_command_with_port(run_id, nil, executable, args, cd, port_env)
+          run_command_with_port(run_id, nil, executable, args, cd, port_env)
 
-      setsid ->
-        run_command_with_port(run_id, setsid, executable, args, cd, port_env)
+        setsid ->
+          run_command_with_port(run_id, setsid, executable, args, cd, port_env)
+      end
+    after
+      # A batch streams one run after another in this same process; a stale
+      # abort message must not reach the next one.
+      unsubscribe_abort(abort_run_ids)
     end
+  end
+
+  defp unsubscribe_abort(run_ids) do
+    Enum.each(run_ids, &Phoenix.PubSub.unsubscribe(ReactiveProxy.PubSub, RunAbort.topic(&1)))
   end
 
   defp run_command_with_port(run_id, setsid, executable, args, cd, port_env) do
@@ -2110,6 +2726,19 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         # so calling Port.close here would raise ArgumentError.
         {acc |> Enum.reverse() |> IO.iodata_to_binary(), status}
 
+      {:abort_run, _aborted_run_id} ->
+        # The row is already marked :cancelled by RunAbort, and TestRun's
+        # :complete action will not relabel it — so this only has to stop the
+        # process tree and unwind. @aborted_exit_status is what tells the
+        # caller not to treat a half-finished report as a verdict.
+        Logger.warning(
+          "Observatory TestWorker: run #{run_id} aborted by operator, killing process"
+        )
+
+        kill_port_process(port)
+        output = acc |> Enum.reverse() |> IO.iodata_to_binary()
+        {output <> "\n[ABORTED by operator]\n", @aborted_exit_status}
+
       other ->
         Logger.debug(
           "Observatory TestWorker: draining unexpected message in port receive for run #{run_id}: #{inspect(other)}"
@@ -2131,35 +2760,62 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
-  defp kill_port_process(port) do
+  # ⚠️ Two bugs lived here, and together they meant a run was NEVER killed —
+  # not on abort, not on the exit sentinel, not on the 70-minute timeout. The
+  # runner kept going, and its traffic with it.
+  #
+  # 1. `System.cmd("kill", ...)` needs a `kill` BINARY. Slim images (ours
+  #    included) ship `kill` only as a shell builtin, so every call failed
+  #    with :enoent — 63 times in one day's log — and the code logged a
+  #    warning and carried on. Signals now go through `/bin/sh`, which has the
+  #    builtin.
+  # 2. The port's own pid is setsid's WAITER, not the runner: `setsid --wait`
+  #    forks, and the child gets a session and process group of its own.
+  #    Signalling the waiter's pid left the runner alive. `ProcessTree` reads
+  #    the real groups out of /proc, and never returns our own (signalling
+  #    that would kill the application).
+  # `kill` through /bin/sh: the builtin is there even when the binary is not.
+  # Failures are logged rather than raised — a process that has already exited
+  # is not an error — but they are LOGGED, because silence here is what let
+  # the previous defect hide.
+  # No empty-list clause: kill_targets/2 always returns at least the port's
+  # own pid, and the compiler says so.
+  defp signal_targets(signal, targets, os_pid) do
+    args = Enum.map_join(targets, " ", &Integer.to_string/1)
+
+    case System.cmd("/bin/sh", ["-c", "kill -#{signal} #{args}"], stderr_to_stdout: true) do
+      {_output, 0} ->
+        Logger.info("Observatory: sent SIG#{signal} to #{args} for port process #{os_pid}")
+
+      {output, code} ->
+        # Exit 1 with "no such process" is the normal race: it already died.
+        Logger.info(
+          "Observatory: SIG#{signal} to #{args} for port process #{os_pid} " <>
+            "returned #{code}: #{String.trim(output)}"
+        )
+    end
+  rescue
+    e ->
+      Logger.error(
+        "Observatory: could not signal #{inspect(targets)} for port process " <>
+          "#{os_pid}: #{Exception.message(e)}"
+      )
+  end
+
+  @doc false
+  # Public so the kill can be tested against a REAL setsid child: this is the
+  # code path whose silent failure let aborted runs keep generating traffic.
+  def kill_port_process(port) do
     case Port.info(port, :os_pid) do
       {:os_pid, os_pid} ->
-        # Negative PID kills the entire process group, ensuring child processes
-        # spawned by the shell script are also terminated
-        pgid = "-" <> Integer.to_string(os_pid)
+        targets = ProcessTree.kill_targets(os_pid)
+        signal_targets("TERM", targets, os_pid)
 
-        try do
-          case System.cmd("kill", ["-TERM", pgid], stderr_to_stdout: true) do
-            {_, 0} ->
-              :ok
-
-            {output, code} ->
-              Logger.warning("Observatory: SIGTERM to PGID #{pgid} returned #{code}: #{output}")
-          end
-        rescue
-          e ->
-            Logger.warning("Observatory: failed to send SIGTERM to PGID #{pgid}: #{inspect(e)}")
-        end
-
-        # Fire-and-forget: SIGKILL after grace period so we don't block the Oban worker
+        # Fire-and-forget: SIGKILL after a grace period, so a runner that
+        # ignores TERM still dies without blocking the Oban worker.
         Task.start(fn ->
-          Process.sleep(5_000)
-
-          try do
-            System.cmd("kill", ["-KILL", pgid], stderr_to_stdout: true)
-          rescue
-            _ -> :ok
-          end
+          Process.sleep(@kill_grace_ms)
+          signal_targets("KILL", targets, os_pid)
         end)
 
       nil ->

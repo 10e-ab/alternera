@@ -37,8 +37,13 @@
 /system_test/reports/
 /load_test/reports/
 /conformance/reports/
+/download_test/reports/
+# ~600 MB of Maven repositories per protocol; the runner clears and recreates
+# them per run.
+/download_test/tmp/
 .system_test_api_key
 .load_test_api_key
+.download_test_api_key
 
 # Mix artifacts
 /_build/

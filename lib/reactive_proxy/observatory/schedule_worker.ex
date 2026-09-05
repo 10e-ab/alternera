@@ -33,7 +33,11 @@ defmodule ReactiveProxy.Observatory.ScheduleWorker do
   alias ReactiveProxy.Observatory.PullWorker
   alias ReactiveProxy.Observatory.Schedule
 
-  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files mode suite suites)
+  # Every option any run type carries from a schedule into the job args.
+  # ⚠️ `protocol` (singular, download runs) is NOT `protocols` (plural, load
+  # runs): without it a scheduled download run would silently drop its
+  # protocol and always take the first leg.
+  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files mode suite suites protocol)
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do

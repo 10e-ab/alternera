@@ -59,6 +59,28 @@ defmodule ReactiveProxy.Observatory.ScheduleWorkerTest do
     |> Ash.create!()
   end
 
+  describe "download schedules (037)" do
+    test "a download schedule enqueues its protocol, not just its type", %{target: target} do
+      schedule =
+        create_schedule(target, %{test_type: :download, options: %{"protocol" => "http2"}})
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok =
+                 perform_job(ScheduleWorker, %{
+                   "action" => "execute",
+                   "schedule_id" => schedule.id
+                 })
+
+        # `protocol` singular is a different key from load's `protocols`
+        # plural; dropping it would run the wrong leg every night.
+        assert_enqueued(
+          worker: ReactiveProxy.Observatory.PullWorker,
+          args: %{"test_type" => "download", "protocol" => "http2", "trigger" => "scheduled"}
+        )
+      end)
+    end
+  end
+
   describe "due?/2" do
     test "matches when the cron fires at the given minute" do
       assert ScheduleWorker.due?("*/2 * * * *", @even_minute)

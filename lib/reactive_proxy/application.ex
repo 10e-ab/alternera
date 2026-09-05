@@ -338,7 +338,8 @@ defmodule ReactiveProxy.Application do
   end
 
   # Starts this instance's private Observatory run-execution queue — see
-  # `Observatory.instance_queue/0`. `local_only: true` because the default
+  # `Observatory.instance_queue/0` for the pinning and
+  # `Observatory.instance_queue_limit/0` for why its concurrency is NOT 1. `local_only: true` because the default
   # start_queue propagates to every Oban instance on the shared database,
   # which is exactly what pinning must avoid. Skipped under Oban's testing
   # modes, which run no queues at all.
@@ -346,7 +347,7 @@ defmodule ReactiveProxy.Application do
     if Oban.config().testing == :disabled do
       case Oban.start_queue(
              queue: ReactiveProxy.Observatory.instance_queue(),
-             limit: 1,
+             limit: ReactiveProxy.Observatory.instance_queue_limit(),
              local_only: true
            ) do
         :ok ->
