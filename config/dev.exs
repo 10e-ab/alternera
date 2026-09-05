@@ -84,7 +84,21 @@ config :reactive_proxy, ReactiveProxy.SearchRepo,
   queue_target: 10_000,
   queue_interval: 30_000
 
-# ObanRepo for background jobs (keeps Oban queries out of app metrics)
+# ObanRepo for background jobs (keeps Oban queries out of app metrics).
+#
+# The pool has to cover everything Oban does concurrently, not just job bodies:
+# the six queue producers poll on their own timers, `Oban.Met` reports every 5s,
+# the Pruner and the 13 crontab entries in runtime.exs fire on theirs, and each
+# of the 21 job slots (default: 10, probes: 5, scenarios: 3, maintenance: 1,
+# observatory: 1, observatory_scheduler: 1) wraps its completion in a
+# transaction on THIS repo. At pool_size: 1 all of that serialized behind one
+# connection and the losers were dropped at the default 50ms queue_target,
+# which is the "Oban.Repo exhausted transaction retries: connection not
+# available and request was dropped from queue" error in logs/debug.log.
+#
+# Note the notifier does NOT come out of this pool — Oban.Notifiers.Postgres
+# opens its own connection and parks it on LISTEN forever, so what is
+# configured here is what Oban actually gets.
 config :reactive_proxy, ReactiveProxy.ObanRepo,
   username: System.get_env("DB_USER") || "postgres",
   password: System.get_env("DB_PASSWORD") || "postgres",
@@ -92,7 +106,11 @@ config :reactive_proxy, ReactiveProxy.ObanRepo,
   database: System.get_env("DB_NAME") || "reactive_proxy_dev",
   port: String.to_integer(System.get_env("DB_PORT") || "5432"),
   log: false,
-  pool_size: 1
+  pool_size: 10,
+  # Same reasoning as the Repo above: wait for a connection rather than drop
+  # the checkout. A dropped Oban checkout loses a cron tick outright.
+  queue_target: 1_000,
+  queue_interval: 5_000
 
 # For development, we disable any cache and enable
 # debugging and code reloading.

@@ -712,10 +712,16 @@ if config_env() == :prod do
     queue_interval: 30_000,
     socket_options: maybe_ipv6
 
-  # ObanRepo for background jobs (keeps Oban queries out of app metrics)
+  # ObanRepo for background jobs (keeps Oban queries out of app metrics).
+  # See config/dev.exs for why one connection is not enough: the six queue
+  # producers, Oban.Met, the Pruner and the crontab above all contend with the
+  # 21 job slots' completion transactions, and a checkout dropped at the
+  # default 50ms queue_target loses a cron tick outright.
   config :reactive_proxy, ReactiveProxy.ObanRepo,
     url: database_url,
-    pool_size: env_int_or.("OBAN_POOL_SIZE", 1),
+    pool_size: env_int_or.("OBAN_POOL_SIZE", 10),
+    queue_target: 1_000,
+    queue_interval: 5_000,
     socket_options: maybe_ipv6
 
   # The secret key base is used to sign/encrypt cookies and other secrets.
