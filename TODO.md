@@ -73,7 +73,32 @@
    - Our error logging for "CRITICAL: 3192 ports open (threshold: 1000)
    - Have the system call its own health check and report errors
 - [x] Zooming in the Metrics graphs does not work
-- [ ] Not sure: The create mock/spies from Exchanges. Should those really create directly or just show a Modal and let the user create it
+- [x] The create mock/spies from Exchanges now open the test editor instead of
+  creating on the click
+  - The row menu navigates to `/tests/new?type=...&from_exchange=...&return_to=...`.
+    `TestsLive` seeds the editor with `TestFromExchange.params/4` — the same
+    builder the JSON:API action and the MCP tool use — so the operator lands on
+    exactly the test those would have written, sees every field, and nothing
+    exists until they press Save.
+  - A small confirmation modal was built first and rejected: half a form is
+    worse than either end of the choice. The full editor already existed, so
+    routing to it duplicates no UI.
+  - **Four pre-existing bugs had to be fixed to make that route work**, all of
+    them on the editor and none previously covered by a test:
+    1. Saving a brand-new test crashed the LiveView with a `KeyError` before it
+       reached the database, for every type. `build_new_test/1` omitted
+       `request_headers`, `query_params` and `labels`, which the save handler
+       reads straight off the map. `/tests/new` had simply never worked.
+    2. The save filtered params through an allow-list that named none of
+       `target_url`, `target_method`, `timeout_ms` or `environment_id`, so a
+       probe could not be created at all (the resource refuses one with no
+       target) and an environment could never be set.
+    3. Unchecking "Enabled" did nothing: the checkbox had no hidden companion,
+       so an unchecked box posted nothing and the save defaulted it back to true.
+    4. A spy's response headers were filtered as if it were a mock. A spy's
+       stored headers are the reference `ResponseDiffer` compares live traffic
+       against, so dropping `content-length` from the reference and not from the
+       samples reported permanent phantom drift.
 - [ ] Investigate whether the recording queues should be per tenant
   - Today the recording pipeline batches ALL tenants' rows through four shared
     per-node buffers (exchange / ws_message / ws_session / test_execution), so

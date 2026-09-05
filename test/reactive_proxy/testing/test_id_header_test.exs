@@ -19,6 +19,8 @@ defmodule ReactiveProxy.Testing.TestIdHeaderTest do
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestIdHeader
 
+  doctest ReactiveProxy.Testing.TestIdHeader
+
   @header "REACTIVE-PROXY-TEST-ID"
 
   describe "resolve/1" do
@@ -251,6 +253,26 @@ defmodule ReactiveProxy.Testing.TestIdHeaderTest do
         assert test_id_condition(test_record) == "cart-42"
         assert test_record.request_headers["Reactive-Proxy-Test-Id"] == "cart-42"
         refute Map.has_key?(test_record.request_headers, @header)
+      end
+    end
+  end
+
+  describe "adopted?/1" do
+    test "is true exactly when resolve/1 adopts rather than mints" do
+      for headers <- [
+            %{"reactive-proxy-test-id" => "cart-42"},
+            %{"REACTIVE-PROXY-TEST-ID" => "cart-42"},
+            %{"Reactive-Proxy-Test-Id" => "  padded  "}
+          ] do
+        assert TestIdHeader.adopted?(headers)
+        assert TestIdHeader.resolve(headers) == Map.values(headers) |> List.first()
+      end
+    end
+
+    test "is false when the header is missing, blank or the map is nil" do
+      for headers <- [%{"host" => "example.com"}, %{"reactive-proxy-test-id" => "   "}, %{}, nil] do
+        refute TestIdHeader.adopted?(headers)
+        assert {:ok, _uuid} = Ecto.UUID.cast(TestIdHeader.resolve(headers))
       end
     end
   end

@@ -440,4 +440,64 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
       assert is_binary(minted)
     end
   end
+
+  describe "params/4 with a pinned :test_id" do
+    test "binds the mock to the id the caller passed" do
+      # The create-from-exchange modal shows the id before creating, and
+      # resolving mints a new UUID per call — so without pinning, the created
+      # mock would be bound to an id other than the one displayed and copied.
+      params = TestFromExchange.params(full_exchange(), :mock, "tenant-1", test_id: "shown-id")
+
+      assert params.conditions["2"] == %{
+               "type" => "header",
+               "field" => "REACTIVE-PROXY-TEST-ID",
+               "operator" => "equals",
+               "value" => "shown-id"
+             }
+
+      assert params.request_headers["REACTIVE-PROXY-TEST-ID"] == "shown-id"
+    end
+
+    test "a probe still carries none, whatever was passed" do
+      params = TestFromExchange.params(full_exchange(), :probe, "tenant-1", test_id: "shown-id")
+
+      assert params.conditions == %{}
+      refute Map.has_key?(params.request_headers || %{}, "REACTIVE-PROXY-TEST-ID")
+    end
+
+    test "a blank pin falls back to resolving, rather than storing an empty id" do
+      params = TestFromExchange.params(full_exchange(), :mock, "tenant-1", test_id: "")
+
+      assert %{"value" => resolved} = params.conditions["2"]
+      assert {:ok, _uuid} = Ecto.UUID.cast(resolved)
+    end
+
+    test "pinning the id the request already sent still labels it as adopted" do
+      exchange =
+        full_exchange(%{
+          request_headers: %{"host" => "api.example.com", "reactive-proxy-test-id" => "cart-42"}
+        })
+
+      params = TestFromExchange.params(exchange, :mock, "tenant-1", test_id: "cart-42")
+
+      assert params.labels["test-id"] == "cart-42"
+      assert params.request_headers == exchange.request_headers
+    end
+  end
+
+  describe "the defaults the modal prefills with" do
+    test "default_name/1 is the name params/4 would have used" do
+      exchange = full_exchange()
+
+      assert TestFromExchange.default_name(exchange) ==
+               TestFromExchange.params(exchange, :mock, "tenant-1").name
+
+      assert TestFromExchange.default_name(exchange) == "GET https://api.example.com/users/123"
+    end
+
+    test "default_priority/0 is the priority params/4 would have used" do
+      assert TestFromExchange.default_priority() ==
+               TestFromExchange.params(full_exchange(), :mock, "tenant-1").priority
+    end
+  end
 end

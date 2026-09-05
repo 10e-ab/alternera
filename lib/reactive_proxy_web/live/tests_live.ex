@@ -9,11 +9,13 @@ defmodule ReactiveProxyWeb.TestsLive do
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Features
+  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxy.Testing.{TestsCompiler, TestsRuntime, TestsStorage}
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
@@ -417,8 +419,8 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   defp apply_action(socket, :new, params) do
     test_type = parse_test_type(params["type"])
-    selected_test = build_new_test(test_type)
     return_to = build_return_path(params)
+    {socket, selected_test} = new_test_for(socket, params, test_type)
 
     socket
     |> assign(:page_title, "New #{type_label(test_type)}")
@@ -435,6 +437,37 @@ defmodule ReactiveProxyWeb.TestsLive do
     |> assign(:return_to, nil)
   end
 
+  # A blank test, or one seeded from a recorded exchange when the monitor or
+  # Search sent the operator here through "Create Mock/Spy/Probe".
+  #
+  # Seeding uses the same `TestFromExchange.params/4` as the JSON:API action and
+  # the MCP tool, so the editor opens on exactly the test those two would have
+  # written — the operator just gets to see and change it first. Nothing is
+  # created until they save.
+  defp new_test_for(socket, %{"from_exchange" => exchange_id}, test_type)
+       when is_binary(exchange_id) and exchange_id != "" do
+    case Ash.get(HttpExchange, exchange_id,
+           actor: socket.assigns[:current_user],
+           tenant: socket.assigns[:tenant_id]
+         ) do
+      {:ok, %{status_code: nil}} ->
+        {put_flash(
+           socket,
+           :error,
+           "That request has no recorded response, so there is nothing to build a test from."
+         ), build_new_test(test_type)}
+
+      {:ok, exchange} ->
+        {socket, TestFromExchange.params(exchange, test_type, socket.assigns[:tenant_id])}
+
+      {:error, error} ->
+        Logger.error("[TestsLive] Failed to load exchange #{exchange_id}: #{inspect(error)}")
+        {put_flash(socket, :error, "Request not found."), build_new_test(test_type)}
+    end
+  end
+
+  defp new_test_for(socket, _params, test_type), do: {socket, build_new_test(test_type)}
+
   # Helper functions for apply_action
   defp parse_test_type("probe"), do: :probe
   defp parse_test_type("spy"), do: :spy
@@ -445,12 +478,20 @@ defmodule ReactiveProxyWeb.TestsLive do
   defp type_label(:mock), do: "Mock"
 
   defp build_new_test(test_type) do
+    # `request_headers`, `query_params` and `labels` are load-bearing, not
+    # decoration: the editor's save handler reads all three straight off this
+    # map, and map dot access on a missing key raises — so leaving them out
+    # took the LiveView down on every save of a new test, before it ever
+    # reached the database.
     base_test = %{
       type: test_type,
       enabled: true,
       priority: 100,
       conditions: %{},
       assertions: %{},
+      request_headers: %{},
+      query_params: %{},
+      labels: %{},
       response_headers: %{},
       response_text_body: "",
       status_code: 200,
@@ -1769,7 +1810,7 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   # Handle info callbacks from Editor LiveComponent
   @impl true
-  def handle_info({:test_saved, action}, socket) do
+  def handle_info({:test_saved, action, saved_test}, socket) do
     message =
       case action do
         :created -> "Test created successfully"
@@ -1781,7 +1822,7 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     socket =
       socket
-      |> notify_success(message)
+      |> notify_test_saved(message, saved_test, return_path)
       |> assign(:show_editor, false)
       |> assign(:selected_test, nil)
       |> load_tests()
@@ -3295,6 +3336,29 @@ defmodule ReactiveProxyWeb.TestsLive do
   def get_content_type(_), do: nil
 
   # Get the return path from socket assigns, defaulting to /tests
+  # The save navigates away, often back to the monitor when the operator got
+  # here from a recorded exchange, so the toast carries a link to the test it
+  # just wrote. Without one the message names a test the operator then has to go
+  # and find in the list.
+  #
+  # The link carries `return_to` as well, so following it and then cancelling
+  # lands back where they started rather than on the tests page. The toast
+  # region is appended to `<body>`, outside the LiveView container, so it
+  # survives the navigation that follows this.
+  defp notify_test_saved(socket, message, saved_test, return_path) do
+    edit_url = ~p"/tests/#{saved_test.id}/edit?return_to=#{return_path}"
+
+    socket
+    |> put_flash(:info, message)
+    |> push_event("notification", %{
+      type: "success",
+      message: message,
+      link: edit_url,
+      link_text: "Edit #{String.downcase(type_label(saved_test.type))}",
+      duration: 10_000
+    })
+  end
+
   defp get_return_path(socket) do
     case Map.get(socket.assigns, :return_to) do
       nil -> ~p"/tests"

@@ -38,12 +38,37 @@ defmodule ReactiveProxy.Testing.TestIdHeader do
   """
   @spec resolve(map() | list() | nil) :: String.t()
   def resolve(request_headers) do
-    case HeaderUtils.get_header_case_insensitive(request_headers, @header) do
-      value when is_binary(value) ->
-        if String.trim(value) == "", do: Ash.UUID.generate(), else: value
+    if adopted?(request_headers) do
+      HeaderUtils.get_header_case_insensitive(request_headers, @header)
+    else
+      Ash.UUID.generate()
+    end
+  end
 
-      _ ->
-        Ash.UUID.generate()
+  @doc """
+  Whether `request_headers` already carry a usable test id.
+
+  True exactly when `resolve/1` would adopt the request's own id rather than
+  mint a fresh one, which is the difference between a mock that matches the
+  traffic it was built from and one that stays inert until a client starts
+  sending the header. The create-from-exchange modal tells the operator which
+  of the two they are about to get, so the rule lives here rather than being
+  restated there — a second copy could disagree with the id actually resolved.
+
+  ## Examples
+
+      iex> ReactiveProxy.Testing.TestIdHeader.adopted?(%{"reactive-proxy-test-id" => "cart-42"})
+      true
+      iex> ReactiveProxy.Testing.TestIdHeader.adopted?(%{"REACTIVE-PROXY-TEST-ID" => "   "})
+      false
+      iex> ReactiveProxy.Testing.TestIdHeader.adopted?(%{"host" => "example.com"})
+      false
+  """
+  @spec adopted?(map() | list() | nil) :: boolean()
+  def adopted?(request_headers) do
+    case HeaderUtils.get_header_case_insensitive(request_headers, @header) do
+      value when is_binary(value) -> String.trim(value) != ""
+      _ -> false
     end
   end
 

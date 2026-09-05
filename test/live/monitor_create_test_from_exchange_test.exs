@@ -5,19 +5,25 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
   The handlers are `phx-target={@myself}` on the HttpTab LiveComponent, so they
   are driven at the component — pushing them at the parent view would not reach
   them at all.
+
+  The click creates nothing: it navigates to the test editor on a seeded,
+  unsaved test, and saving there is what writes it. So each case runs the tab's
+  handler, follows the redirect and saves, through `CreateFromExchangeDriver`.
+  What is pinned here is the test the monitor's click ultimately produces.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
 
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.CreateFromExchangeDriver
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxyWeb.ProxyMonitor.HttpTab
 
   @header "REACTIVE-PROXY-TEST-ID"
 
-  setup do
+  setup %{conn: conn} do
     tenant = create_tenant()
 
     user =
@@ -28,18 +34,30 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
         auto_pause_on_expand: false
       })
 
-    %{tenant: tenant, user: user}
+    %{tenant: tenant, user: user, conn: log_in_user(conn, user)}
   end
 
   defp component_socket(tenant, user) do
     socket = %Phoenix.LiveView.Socket{}
-    # :flash is reserved, so it cannot go through assign/3 — but the success and
-    # error paths both put a flash, so the socket needs one to write into.
     socket = %{socket | assigns: Map.put(socket.assigns, :flash, %{})}
 
     socket
     |> Phoenix.Component.assign(:current_user, user)
     |> Phoenix.Component.assign(:tenant_id, tenant.id)
+    |> Phoenix.Component.assign(:return_to, "/monitor")
+  end
+
+  # The monitor's click, then the editor it navigates to.
+  defp create_from_monitor(ctx, event, exchange) do
+    path =
+      HttpTab.handle_event(
+        event,
+        %{"request_id" => exchange.id},
+        component_socket(ctx.tenant, ctx.user)
+      )
+      |> CreateFromExchangeDriver.editor_path()
+
+    CreateFromExchangeDriver.create_via_editor(ctx.conn, path)
   end
 
   defp create_exchange(tenant, attrs \\ %{}) do
@@ -75,15 +93,10 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
     end)
   end
 
-  test "a spy is bound to a suggested test id, like a mock", %{tenant: tenant, user: user} do
+  test "a spy is bound to a suggested test id, like a mock", %{tenant: tenant} = ctx do
     exchange = create_exchange(tenant)
 
-    assert {:noreply, _socket} =
-             HttpTab.handle_event(
-               "create_assertion",
-               %{"request_id" => exchange.id},
-               component_socket(tenant, user)
-             )
+    create_from_monitor(ctx, "create_assertion", exchange)
 
     spy = created_test(tenant)
     assert spy.type == :spy
@@ -93,18 +106,13 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
     assert spy.request_headers[@header] == id
   end
 
-  test "the id the request sent is adopted, case-insensitively", %{tenant: tenant, user: user} do
+  test "the id the request sent is adopted, case-insensitively", %{tenant: tenant} = ctx do
     exchange =
       create_exchange(tenant, %{
         request_headers: %{"host" => "api.example.com", "reactive-proxy-test-id" => "order-9"}
       })
 
-    assert {:noreply, _socket} =
-             HttpTab.handle_event(
-               "create_mock",
-               %{"request_id" => exchange.id},
-               component_socket(tenant, user)
-             )
+    create_from_monitor(ctx, "create_mock", exchange)
 
     mock = created_test(tenant)
 
@@ -115,7 +123,7 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
     refute Map.has_key?(mock.request_headers, @header)
   end
 
-  test "other reactive-proxy headers still become conditions", %{tenant: tenant, user: user} do
+  test "other reactive-proxy headers still become conditions", %{tenant: tenant} = ctx do
     exchange =
       create_exchange(tenant, %{
         request_headers: %{
@@ -124,12 +132,7 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
         }
       })
 
-    assert {:noreply, _socket} =
-             HttpTab.handle_event(
-               "create_assertion",
-               %{"request_id" => exchange.id},
-               component_socket(tenant, user)
-             )
+    create_from_monitor(ctx, "create_assertion", exchange)
 
     spy = created_test(tenant)
 
@@ -143,10 +146,8 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
     assert Enum.sort(Map.keys(spy.conditions)) == ["0", "1", "2", "3"]
   end
 
-  test "conditions on identity headers, never on creation instructions", %{
-    tenant: tenant,
-    user: user
-  } do
+  test "conditions on identity headers, never on creation instructions",
+       %{tenant: tenant} = ctx do
     # TEST-SEQ identifies which call this is, so it is part of the identity.
     # TEST-CREATE and friends are instructions to the proxy — a mock requiring
     # `TEST-CREATE: true` could only ever match another creation request.
@@ -162,12 +163,7 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
         }
       })
 
-    assert {:noreply, _socket} =
-             HttpTab.handle_event(
-               "create_mock",
-               %{"request_id" => exchange.id},
-               component_socket(tenant, user)
-             )
+    create_from_monitor(ctx, "create_mock", exchange)
 
     fields =
       created_test(tenant).conditions
@@ -183,15 +179,10 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
            ]
   end
 
-  test "a probe gets no test id", %{tenant: tenant, user: user} do
+  test "a probe gets no test id", %{tenant: tenant} = ctx do
     exchange = create_exchange(tenant)
 
-    assert {:noreply, _socket} =
-             HttpTab.handle_event(
-               "create_probe",
-               %{"request_id" => exchange.id},
-               component_socket(tenant, user)
-             )
+    create_from_monitor(ctx, "create_probe", exchange)
 
     probe = created_test(tenant)
     assert probe.type == :probe
@@ -199,10 +190,8 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
     refute Map.has_key?(probe.request_headers || %{}, @header)
   end
 
-  test "a probe gets no conditions at all, even from a request full of them", %{
-    tenant: tenant,
-    user: user
-  } do
+  test "a probe gets no conditions at all, even from a request full of them",
+       %{tenant: tenant} = ctx do
     # `TestMatcher` rejects probes outright, so conditions on one are dead data.
     exchange =
       create_exchange(tenant, %{
@@ -213,12 +202,7 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
         }
       })
 
-    assert {:noreply, _socket} =
-             HttpTab.handle_event(
-               "create_probe",
-               %{"request_id" => exchange.id},
-               component_socket(tenant, user)
-             )
+    create_from_monitor(ctx, "create_probe", exchange)
 
     probe = created_test(tenant)
 
@@ -231,21 +215,13 @@ defmodule ReactiveProxyWeb.MonitorCreateTestFromExchangeTest do
     assert %{"0" => %{"type" => "status_code", "value" => 200}} = probe.assertions
   end
 
-  test "an adopted id leaves the recorded request headers untouched", %{
-    tenant: tenant,
-    user: user
-  } do
+  test "an adopted id leaves the recorded request headers untouched", %{tenant: tenant} = ctx do
     # Padded on purpose: the condition value and the stored header must stay
     # identical, so the test can still match the request it was built from.
     recorded = %{"host" => "api.example.com", "Reactive-Proxy-Test-Id" => "  order-9  "}
     exchange = create_exchange(tenant, %{request_headers: recorded})
 
-    assert {:noreply, _socket} =
-             HttpTab.handle_event(
-               "create_mock",
-               %{"request_id" => exchange.id},
-               component_socket(tenant, user)
-             )
+    create_from_monitor(ctx, "create_mock", exchange)
 
     mock = created_test(tenant)
 

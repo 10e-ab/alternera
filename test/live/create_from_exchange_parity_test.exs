@@ -9,6 +9,13 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
   with no source snapshot, one with no probe target, three with different
   condition sets. They all build through `Testing.TestFromExchange` now, and this
   is what pins that together.
+
+  The two UI surfaces have since stopped creating anything at all: both navigate
+  to the test editor on a test `TestFromExchange` seeded, and saving there is
+  what writes it. That makes their agreement with each other structural, but it
+  puts a whole editor between the seed and the row — so what this pins now is
+  that a click-through with nothing touched still lands the same test the
+  JSON:API action and the MCP tool write directly.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -16,6 +23,7 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.CreateFromExchangeDriver
   alias ReactiveProxy.Mcp.TestingTools
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxyWeb.ProxyMonitor.HttpTab
@@ -110,18 +118,28 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
       socket
       |> Phoenix.Component.assign(:current_user, ctx.user)
       |> Phoenix.Component.assign(:tenant_id, ctx.tenant.id)
+      |> Phoenix.Component.assign(:return_to, "/monitor")
+
+    path =
+      HttpTab.handle_event(event, %{"request_id" => ctx.exchange.id}, socket)
+      |> CreateFromExchangeDriver.editor_path()
 
     creating(ctx.tenant, fn ->
-      assert {:noreply, _} =
-               HttpTab.handle_event(event, %{"request_id" => ctx.exchange.id}, socket)
+      CreateFromExchangeDriver.create_via_editor(log_in_user(ctx.conn, ctx.user), path)
     end)
   end
 
   defp via_search(ctx, event) do
-    {:ok, view, _html} = ctx.conn |> log_in_user(ctx.user) |> live(~p"/search")
+    conn = log_in_user(ctx.conn, ctx.user)
+    {:ok, view, _html} = live(conn, ~p"/search")
+
+    path =
+      view
+      |> render_click(event, %{"request_id" => ctx.exchange.id})
+      |> CreateFromExchangeDriver.editor_path()
 
     creating(ctx.tenant, fn ->
-      render_click(view, event, %{"request_id" => ctx.exchange.id})
+      CreateFromExchangeDriver.create_via_editor(conn, path)
     end)
   end
 

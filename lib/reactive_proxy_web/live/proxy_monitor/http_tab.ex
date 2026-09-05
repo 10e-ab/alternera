@@ -27,9 +27,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
-  alias ReactiveProxy.Testing.Test
-  alias ReactiveProxy.Testing.TestFromExchange
-  alias ReactiveProxy.Testing.TestIdHeader
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
@@ -1057,7 +1054,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # Handle create_mock - creates a test with type :mock
+  # Handle create_mock - opens the editor for a test with type :mock
   # Handle replay - opens the Postman-style Replay modal for an exchange
   def handle_event("replay_exchange", %{"request_id" => request_id}, socket) do
     send_update(ReactiveProxyWeb.Components.ReplayModal,
@@ -1076,17 +1073,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   def handle_event("create_mock", %{"request_id" => request_id}, socket) do
-    handle_create_test(request_id, :mock, socket)
+    {:noreply, open_test_editor(socket, request_id, :mock)}
   end
 
-  # Handle create_spy - creates a test with type :spy
+  # Handle create_spy - opens the editor for a test with type :spy
   def handle_event("create_assertion", %{"request_id" => request_id}, socket) do
-    handle_create_test(request_id, :spy, socket)
+    {:noreply, open_test_editor(socket, request_id, :spy)}
   end
 
-  # Handle create_probe - creates a test with type :probe
+  # Handle create_probe - opens the editor for a test with type :probe
   def handle_event("create_probe", %{"request_id" => request_id}, socket) do
-    handle_create_test(request_id, :probe, socket)
+    {:noreply, open_test_editor(socket, request_id, :probe)}
   end
 
   # Navigate to Connections tab filtered by a specific connection ID
@@ -2436,22 +2433,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   # Test creation helper functions
 
-  defp handle_create_test(request_id, test_type, socket)
-       when test_type in [:mock, :spy, :probe] do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
+  # The row menu opens the test editor on a test seeded from this exchange, and
+  # creates nothing. `TestsLive` builds the seed with the same
+  # `TestFromExchange.params/4` the JSON:API action and the MCP tool use, so the
+  # editor opens on exactly the test they would have written — the operator sees
+  # every field, changes what they like, and nothing exists until they save.
+  defp open_test_editor(socket, request_id, test_type) do
+    return_to = socket.assigns[:return_to] || ~p"/monitor"
 
-    with {:ok, exchange} <-
-           Ash.get(HttpExchange, request_id, actor: current_user, tenant: tenant_id),
-         :ok <- validate_exchange_has_response(exchange, test_type),
-         params <- TestFromExchange.params(exchange, test_type, tenant_id),
-         {:ok, created_test} <-
-           Ash.create(Test, params, actor: current_user, tenant: tenant_id, authorize?: true) do
-      notify_test_created_success(socket, created_test, test_type)
-    else
-      {:error, reason} ->
-        {:noreply, notify_create_test_error(socket, reason, test_type)}
-    end
+    push_navigate(socket,
+      to: ~p"/tests/new?type=#{test_type}&from_exchange=#{request_id}&return_to=#{return_to}"
+    )
   end
 
   # Normalises a failed `with` step from the SSL-skip host/domain handlers into a
@@ -2473,72 +2465,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     Logger.error("Failed to update SSL skip verification list: #{inspect(reason)}")
     notify_with_push(socket, :error, "Failed to update SSL skip verification list")
   end
-
-  # Normalises a failed `with` step from `handle_create_test/3` into a flash event.
-  defp notify_create_test_error(socket, :no_response, test_type) do
-    test_type_name = test_type_display_name(test_type, :lowercase)
-    notify_error(socket, "Request must have a response to create a #{test_type_name}")
-  end
-
-  defp notify_create_test_error(socket, :not_found, _test_type),
-    do: notify_error(socket, "Request not found")
-
-  defp notify_create_test_error(socket, error, test_type) do
-    test_type_name = test_type_display_name(test_type, :lowercase)
-    Logger.error("[HttpTab] Failed to create #{test_type_name}: #{inspect(error)}")
-    notify_error(socket, "Failed to create #{test_type_name}")
-  end
-
-  defp validate_exchange_has_response(exchange, _test_type) do
-    if exchange.status_code, do: :ok, else: {:error, :no_response}
-  end
-
-  defp notify_test_created_success(socket, created_test, test_type) do
-    test_type_name = test_type_display_name(test_type)
-    message = "#{test_type_name} created#{condition_summary(created_test.conditions)}"
-    return_to = socket.assigns[:return_to] || "/monitor"
-    edit_url = "/tests/#{created_test.id}/edit?return_to=#{URI.encode_www_form(return_to)}"
-
-    socket =
-      socket
-      |> put_flash(:info, message)
-      |> push_event("notification", %{
-        type: "success",
-        message: message,
-        link: edit_url,
-        link_text: "Edit #{String.downcase(test_type_name)}",
-        duration: 10_000
-      })
-
-    {:noreply, socket}
-  end
-
-  # Probes match no traffic and so have no conditions; the test id gets its own
-  # condition on every mock and spy, so only the rest are worth counting.
-  defp condition_summary(conditions) when conditions in [nil, %{}], do: ""
-
-  defp condition_summary(conditions) do
-    header_count =
-      conditions
-      |> Map.values()
-      |> Enum.count(fn condition ->
-        condition["type"] == "header" and
-          not TestIdHeader.test_id_header?(condition["field"] || "")
-      end)
-
-    if header_count > 0,
-      do: " with URL + #{header_count} header condition(s)",
-      else: " with URL condition"
-  end
-
-  defp test_type_display_name(test_type, case_type \\ :titlecase)
-
-  defp test_type_display_name(:mock, :titlecase), do: "Mock"
-  defp test_type_display_name(:spy, :titlecase), do: "Spy"
-  defp test_type_display_name(:probe, :titlecase), do: "Probe"
-  defp test_type_display_name(:mock, :lowercase), do: "mock"
-  defp test_type_display_name(:spy, :lowercase), do: "spy"
-  defp test_type_display_name(:probe, :lowercase), do: "probe"
 
   # SSL verification helper functions
 
