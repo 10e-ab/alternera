@@ -176,6 +176,8 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
       prepare fn query, _context ->
         Ash.Query.sort(query, id: :desc)
       end
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
   end
 

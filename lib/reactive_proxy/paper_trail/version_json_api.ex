@@ -50,8 +50,19 @@ defmodule ReactiveProxy.PaperTrail.VersionJsonApi do
 
         routes do
           base unquote(base)
-          index :read
+          index :api_read
           get :read
+        end
+      end
+
+      actions do
+        # The index reads through a paginated action of its own: `:read` is
+        # the AshPaperTrail-generated default that internal callers and the
+        # MCP version tools use, and it must keep returning a plain list.
+        read :api_read do
+          description "Paginated API read for version history"
+
+          pagination offset?: true, keyset?: true, default_limit: 100, max_page_size: 1000
         end
       end
 

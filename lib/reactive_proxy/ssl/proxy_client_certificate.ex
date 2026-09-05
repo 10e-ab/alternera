@@ -61,7 +61,7 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificate do
 
     routes do
       base "/tenants/:tenant_id/proxy-client-certificates"
-      index :read
+      index :api_read
       get :read
       post :create
 
@@ -107,6 +107,16 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificate do
 
   actions do
     defaults [:read]
+
+    # The JSON:API index reads through this rather than the primary `:read`,
+    # which every internal caller (ProxyClientCertStore's boot load and
+    # refresh) uses and which must keep returning a plain list. Same split as
+    # every other resource here; see the pagination test for the invariant.
+    read :api_read do
+      description "Paginated API read for proxy-ingress client certificates"
+
+      pagination offset?: true, keyset?: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :create do
       primary? true

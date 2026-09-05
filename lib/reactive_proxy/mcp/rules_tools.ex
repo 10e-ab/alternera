@@ -13,6 +13,8 @@ defmodule ReactiveProxy.Mcp.RulesTools do
   require Logger
 
   alias ReactiveProxy.Mcp.ErrorLog
+  alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.Proxy.TrafficQuery
 
   actions do
     action :list_rules, :map do
@@ -609,6 +611,16 @@ defmodule ReactiveProxy.Mcp.RulesTools do
         description "Filter by success status"
       end
 
+      argument :hours, :integer do
+        description """
+        How far back to look, in hours. Defaults to one unit of the tenant's
+        retention period (a day, a week or a month, per its partition
+        interval).
+        """
+
+        constraints min: 1
+      end
+
       argument :limit, :integer do
         description "Maximum number of results to return"
         default 100
@@ -620,7 +632,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
           actor = Map.get(context, :actor)
           tenant_id = context.tenant
 
-          query = build_executions_query(input.arguments)
+          query = build_executions_query(input.arguments, tenant_id)
 
           read_opts =
             if tenant_id do
@@ -706,7 +718,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
     filter(query, enabled == ^enabled)
   end
 
-  defp build_executions_query(arguments) do
+  defp build_executions_query(arguments, tenant_id) do
     import Ash.Query
 
     limit = Map.get(arguments, :limit) || 100
@@ -714,8 +726,30 @@ defmodule ReactiveProxy.Mcp.RulesTools do
     RuleExecution
     |> apply_rule_id_filter(arguments[:rule_id])
     |> apply_success_filter(arguments[:success])
+    |> apply_id_floor(arguments[:hours], tenant_id)
     |> sort(id: :desc)
     |> limit(limit)
+  end
+
+  # rule_executions is a partitioned traffic table: `RequireTimeRange` refuses
+  # a read that cannot prune partitions, and neither `routing_rule_id` nor
+  # `success` can — a rule outlives any one partition. Without a floor this
+  # tool returned an error for every call, whatever the caller asked for.
+  #
+  # The floor is an id, not a timestamp, because the partitions are RANGE (id)
+  # over a time-ordered UUIDv7. `search_rule_executions` is the tool for
+  # picking a window deliberately; this one just needs a sane default.
+  defp apply_id_floor(query, hours, tenant_id) do
+    import Ash.Query
+
+    from =
+      if is_integer(hours) and hours > 0 do
+        DateTime.add(DateTime.utc_now(), -hours * 3600, :second)
+      else
+        TrafficQuery.default_lookback_start(tenant_id)
+      end
+
+    filter(query, id >= ^UUIDv7.from_datetime(from))
   end
 
   defp apply_rule_id_filter(query, nil), do: query

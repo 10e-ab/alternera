@@ -90,6 +90,8 @@ defmodule ReactiveProxy.Testing.TestExecution do
       filter expr(test_id == ^arg(:test_id))
 
       prepare build(sort: [id: :desc])
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
 
     read :list_by_tenant do
@@ -98,12 +100,16 @@ defmodule ReactiveProxy.Testing.TestExecution do
       filter expr(tenant_id == ^arg(:tenant_id))
 
       prepare build(sort: [id: :desc])
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
 
     read :list_recent do
       argument :limit, :integer, default: 100
 
       prepare build(sort: [id: :desc], limit: arg(:limit))
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
 
     read :api_read do
@@ -111,12 +117,16 @@ defmodule ReactiveProxy.Testing.TestExecution do
       filter expr(tenant_id == ^arg(:tenant_id))
       prepare build(sort: [id: :desc])
       pagination offset?: true, default_limit: 100, max_page_size: 1000
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
 
     read :by_tenant do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
       prepare build(sort: [id: :desc], limit: 100)
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
   end
 

@@ -164,9 +164,18 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     read :api_read do
       description "Paginated API read for HTTP exchanges with advanced filtering"
 
+      # `required?: true` (the Ash default) is load-bearing, not decoration:
+      # with `required?: false` a request that names no page — or names one
+      # with a parameter AshJsonApi does not recognise, `page[size]` being
+      # the one people reach for first — is answered UNPAGINATED, and
+      # `default_limit` never applies. The only remaining ceiling was
+      # LimitDefaultDateRange's scan cap, so `GET /http-exchanges` returned
+      # every exchange in the default 24h window: measured at 34,936 records
+      # and 153 MB in 47s on a busy tenant, nearly all of it spent in the
+      # JSON:API serializer.
       pagination offset?: true,
                  keyset?: true,
-                 required?: false,
+                 required?: true,
                  default_limit: 100,
                  max_page_size: 1000
 

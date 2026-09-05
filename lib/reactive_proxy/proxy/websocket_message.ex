@@ -92,18 +92,25 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
       argument :session_id, :uuid, allow_nil?: false
       filter expr(session_id == ^arg(:session_id))
       prepare build(sort: [sequence_number: :asc])
+
+      prepare {ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow,
+               anchor_argument: :session_id}
     end
 
     read :by_direction do
       argument :direction, :string, allow_nil?: false
       filter expr(direction == ^arg(:direction))
       prepare build(sort: [id: :desc])
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
 
     read :by_message_type do
       argument :message_type, :string, allow_nil?: false
       filter expr(message_type == ^arg(:message_type))
       prepare build(sort: [id: :desc])
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
 
     read :recent_messages do
@@ -122,11 +129,15 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
     read :control_frames do
       filter expr(message_type in ["close", "ping", "pong"])
       prepare build(sort: [id: :desc])
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
 
     read :data_frames do
       filter expr(message_type in ["text", "binary", "continuation"])
       prepare build(sort: [id: :desc])
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
 
     create :create do

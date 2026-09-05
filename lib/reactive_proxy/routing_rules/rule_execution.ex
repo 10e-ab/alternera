@@ -48,12 +48,16 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
       argument :routing_rule_id, :uuid, allow_nil?: false
       filter expr(routing_rule_id == ^arg(:routing_rule_id))
       prepare build(sort: [id: :desc])
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
 
     read :by_tenant do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
       prepare build(sort: [id: :desc])
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
 
     read :recent_executions do
@@ -92,6 +96,8 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id) and success == false)
       prepare build(sort: [id: :desc])
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
 
     read :execution_stats do
@@ -102,6 +108,8 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
                tenant_id == ^arg(:tenant_id) and
                  (is_nil(^arg(:routing_rule_id)) or routing_rule_id == ^arg(:routing_rule_id))
              )
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
   end
 

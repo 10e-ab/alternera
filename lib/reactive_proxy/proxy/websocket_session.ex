@@ -103,16 +103,22 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
 
     read :active_sessions do
       filter expr(status in ["connecting", "connected"])
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
 
     read :by_tenant do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
 
     read :by_upstream_host do
       argument :upstream_host, :string, allow_nil?: false
       filter expr(upstream_host == ^arg(:upstream_host))
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
 
     read :recent_sessions do

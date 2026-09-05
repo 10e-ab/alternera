@@ -175,6 +175,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
 
       # Filter to only include records that have host data
       prepare build(filter: expr(not is_nil(host)))
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
     end
   end
 
