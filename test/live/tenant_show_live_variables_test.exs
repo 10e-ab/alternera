@@ -442,12 +442,12 @@ defmodule ReactiveProxyWeb.TenantShowLiveVariablesTest do
       tenant: tenant
     } do
       # The setup already created one environment, so add nine.
-      names = create_environments(tenant, 9)
+      create_environments(tenant, 9)
 
       conn = log_in_user(conn, user)
       {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
 
-      assert length(names_shown(html, names)) == 9
+      assert length(cards_shown(html)) == 10
       refute has_element?(view, "#environments-pagination")
     end
 
@@ -456,7 +456,7 @@ defmodule ReactiveProxyWeb.TenantShowLiveVariablesTest do
       user: user,
       tenant: tenant
     } do
-      names = create_environments(tenant, 10)
+      create_environments(tenant, 10)
 
       conn = log_in_user(conn, user)
       {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
@@ -489,12 +489,18 @@ defmodule ReactiveProxyWeb.TenantShowLiveVariablesTest do
       # paginating the cards must not narrow the dropdown.
       assert length(cards_shown(html)) == 10
 
-      options =
+      selector =
         html
         |> LazyHTML.from_fragment()
-        |> LazyHTML.query("#environment-selector option")
+        |> LazyHTML.query("#environment-selector")
 
-      assert Enum.count(options) == 11
+      assert selector |> LazyHTML.query("option") |> Enum.count() == 11
+
+      # Scoped to the select on purpose: every one of these names also appears
+      # in the card list, so a whole-page search would pass even if the
+      # dropdown had been narrowed to the visible page.
+      selector_text = LazyHTML.text(selector)
+      assert Enum.all?(names, &String.contains?(selector_text, &1))
     end
 
     test "picking an environment from the dropdown loads its variables", %{
@@ -572,8 +578,6 @@ defmodule ReactiveProxyWeb.TenantShowLiveVariablesTest do
       name
     end)
   end
-
-  defp names_shown(html, names), do: Enum.filter(names, &String.contains?(html, &1))
 
   defp cards_shown(html) do
     html
