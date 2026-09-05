@@ -1,0 +1,198 @@
+[[reverse-ingress]]
+== Reverse proxy ingress
+
+The reverse proxy (feature 026) records traffic that arrives *at* a
+hostname rather than traffic that leaves *through* a proxy setting. A
+tenant registers a *reverse site*: one or more public hostnames, a fixed
+upstream, a header policy, and a server certificate. Requests for those
+hostnames reach the shared reverse listeners and are forwarded to the
+upstream by the same codecs the forward door uses. Operator setup is in
+`docs/REVERSE_PROXY.md`; this chapter is about mechanism.
+
+Modules, all under `lib/reactive_proxy/reverse_proxy/`:
+
+[cols="1,2"]
+|===
+| Module | Role
+
+| `ReverseProxy.Supervisor`
+| `:one_for_one` sibling of the forward proxy tree; present only when
+  enabled and licensed at boot (<<boot-and-supervision>>).
+
+| `ReverseProxy.Listener`
+| One module started twice, `mode: :plain` on 8080 and `mode: :tls` on
+  8443. Owns the listen socket and its accept workers.
+
+| `ReverseProxy.Ingress`
+| Reads the request head, enforces the wire contract, records the
+  connection, dispatches to `Streaming.Forwarder`.
+
+| `ReverseProxy.SiteCache`
+| Per-node ETS tables mapping hostnames to sites and certificate ids to
+  materialised key files. Applies the four gate layers when loading.
+
+| `Proxy.ReverseSite`, `Proxy.ReverseSiteHostname`, `SSL.ServerCertificate`
+| The Ash resources: the site, its globally unique hostnames, and the
+  uploaded certificate whose key is stored encrypted.
+|===
+
+=== Four gates
+
+A site is served only when every layer below is true. The `SiteCache`
+loader evaluates them and a site failing any layer is simply absent from
+the table, indistinguishable from one that never existed:
+
+. The installation flag, `config :reactive_proxy, :reverse_proxy, enabled:
+  true`, set through `REVERSE_PROXY_*` environment variables at boot. With
+  it off no reverse process starts and no port is opened.
+. The license, `:reverse_proxy`, checked by the loader and never on the
+  connection path.
+. The tenant's `reverse_proxy_enabled` flag, bounded by `max_reverse_sites`.
+. The site's own `enabled` flag.
+
+The first two are supervision concerns; the last two are runtime concerns
+of the cache. A change to any of them takes effect through the cache's
+refresh, described below.
+
+=== TLS with a paused handshake
+
+The TLS listener cannot use a one-shot `:ssl.handshake/3` with an `sni_fun`,
+because OTP requires a certificate in the base server options before it
+will read the ClientHello. Instead the handler starts the handshake with
+`handshake: :hello`, which stops after the ClientHello, reads the SNI from
+the hello extensions, and resolves the site with `SiteCache.match/1`:
+
+* a site with a certificate continues the handshake with that site's
+  materialised `certfile` and `keyfile`, offering ALPN `h2` then
+  `http/1.1`;
+* no SNI, no match, or a site without a certificate cancels the handshake
+  with a fatal alert. No certificate is ever served for an unknown name and
+  there is no default certificate, so an attacker cannot enumerate sites by
+  probing names.
+
+No client certificate is requested on this door. The site resolved at hello
+time is pinned and handed to the ingress, so a later `Host` header cannot
+steer the connection to another site. After the handshake,
+`:ssl.negotiated_protocol/1` selects the entry point: `h2` goes to
+`Ingress.handle_h2/3`, anything else to `Ingress.handle_h1_tls/3`.
+
+ifdef::env-github[]
+image::images/reverse-tls-accept.svg[reverse tls accept]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=reverse-tls-accept, format=svg]
+....
+sequenceDiagram
+    participant C as Client
+    participant L as Listener (:tls)
+    participant SC as SiteCache
+    participant I as Ingress
+
+    C->>L: ClientHello (SNI = shop.example.com)
+    L->>L: :ssl.handshake(handshake: :hello)
+    L->>SC: match("shop.example.com")
+    alt site with certificate
+        SC-->>L: entry + cert paths
+        L->>C: handshake_continue with the site's cert, ALPN h2 / http/1.1
+        L->>I: handle_h2 or handle_h1_tls (site pinned)
+    else no match
+        SC-->>L: :miss
+        L->>C: handshake_cancel (fatal alert, no certificate)
+    end
+....
+endif::[]
+
+=== The wire contract
+
+`Ingress` reads the request head without consuming body bytes it has not
+already received; whatever it read is passed to the codec as initial data
+so forwarding stays byte-preserving. Then it applies the rules in
+`specs/026-reverse-proxy-support/contracts/ingress_behavior.md`:
+
+* `CONNECT` is answered 405 and closed. The reverse listener is never a
+  tunnel.
+* An absolute-form request line is routed by its own authority, and only
+  forwarded when that authority resolves to the *same* site as the one
+  pinned by SNI or `Host`. Otherwise 421. This is what keeps the reverse
+  door from being an open proxy.
+* An origin-form request is routed by `Host`. On TLS the `Host`-resolved
+  site must equal the SNI-pinned site, else 421.
+* No match at all is a generic 421. Disabled, unlicensed and unknown sites
+  are indistinguishable, because the cache holds none of them.
+
+After routing, the tenant's connection quota is claimed
+(`ConnectionAdmission.claim_tenant_slot/1`, 503 when exhausted), one
+inbound connection row is recorded per client connection with the SNI
+hostname, local address and ALPN, and the connection is dispatched through
+`Streaming.Forwarder.handle_connection/3` with a `reverse` context:
+
+[source,elixir]
+----
+%{
+  site_id: uuid,
+  fixed_upstream: %{scheme: :http | :https, host: binary, port: 1..65535},
+  host_header_policy: :preserve | :rewrite,
+  forward_headers: boolean,
+  client_ip: binary
+}
+----
+
+The codecs use `fixed_upstream` instead of the request's authority, apply
+the `Host` policy and the forwarded-headers policy toward the upstream, and
+record exchanges with `direction: :reverse` and the site id. A codec that
+finds no `reverse` key behaves as a forward proxy, unchanged.
+
+For HTTP/2 there is no pre-read: the codec owns the preface, and the
+per-stream `:authority` check against the pinned site happens inside
+`H2HolderCodec`. A connection-level refusal that predates dispatch, such as
+the quota, cannot be an HTTP/1.1 response on an h2 connection; the ingress
+sends `SETTINGS` and `GOAWAY(ENHANCE_YOUR_CALM)` and closes.
+
+Every refusal is logged with client and host context. TLS key material is
+never logged.
+
+=== The site cache
+
+`SiteCache` owns two public ETS tables with read concurrency:
+
+* `:reverse_proxy_vhosts`, rows `{hostname, entry}` for exact names and
+  `{{:wildcard, suffix}, entry}` for `*.suffix` patterns, where the entry
+  carries the site id, tenant id, upstream, header policies and the
+  certificate id;
+* `:reverse_proxy_cert_paths`, `cert_id` to `{certfile, keyfile}`, the PEM
+  files materialised on local disk with `0600` permissions from the
+  encrypted database row.
+
+Both tables are created by the application process at boot
+(`init_tables/0`), the same pattern as the settings cache, so a crash of
+the cache GenServer serves stale entries rather than an empty table.
+
+Refresh is periodic (`cache_refresh_ms`, default 30 seconds) and
+synchronous on writes: the Ash resources run
+`SiteCache.RefreshChange` as a change hook, so the local node is coherent
+before a create or update returns. Other nodes pick the change up on their
+next periodic tick; see <<multi-instance>>. The swap is a delete-all
+followed by inserts, and the brief window in which a lookup can miss is
+accepted; connections already in flight keep the configuration they
+resolved.
+
+=== Self-loop protection
+
+A site whose upstream points back at this node would recurse into the
+proxy. `Streaming.SelfLoopGuard`, shared by the HTTP/1.1 and HTTP/2
+dialers, treats the forward port as a self-loop on port alone, since no
+legitimate upstream uses it, but treats 8080 and 8443 as a self-loop only
+when the host is loopback, because those are common upstream ports and a
+port-only rule would block legitimate sites fronting an external service.
+This matters on the reverse door in particular, whose dials skip the
+client-SSRF guard that protects passthrough tunnels.
+
+=== Recording
+
+Exchanges from this door land in the same `http_exchanges` table as
+forward traffic with `direction: :reverse` (a partial index covers it) and
+`reverse_site_id` set. Inbound connection rows reuse the existing fields.
+The monitor's HTTP tab has a direction filter. Rules, mocks and spies run
+on reverse traffic exactly as on forward traffic; a rule that rewrites the
+target on a reverse exchange is tracked by the codec so the rewrite is
+honoured over the fixed upstream.

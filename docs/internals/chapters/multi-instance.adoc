@@ -1,0 +1,88 @@
+[[multi-instance]]
+== Multi-instance deployment
+
+Several proxy instances can share one database behind a load balancer.
+The plan that made this safe, the hazard inventory it started from and
+the production topology are in `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md`;
+`deploy/ha-example/` is a runnable two-instance HAProxy stack. This
+chapter records what is cluster-safe, what is per node on purpose, and
+what is still open.
+
+=== Instance identity
+
+`ReactiveProxy.InstanceIdentity` resolves a stable id once at boot, from
+`INSTANCE_ID` or else the node name, and caches it in a `persistent_term`.
+Every writer of an open connection or session row stamps it, and every
+sweep filters on it. The id must survive a restart of "the same" instance
+so a restarted node can close its own pre-restart orphans; a value that
+changes every boot is correct but slower, since the orphans then wait for
+the cluster-wide sweeper.
+
+Before this existed, instance A booting closed instance B's live
+WebSocket sessions and connections, because the boot-time sweeps filtered
+on status and time alone. Today each instance closes only its own rows at
+boot and on its periodic ticks, and `Workers.OrphanSweepWorker`, once a
+minute cluster-wide, reads the `instance_registry` heartbeat table for
+instances whose last heartbeat is older than the dead threshold (about 90
+seconds against a 15-second beat), closes their rows, fails their running
+test runs, and after a grace window also closes legacy rows with no
+instance id at all. The running instance is always excluded from its own
+sweep: it is demonstrably alive.
+
+`Monitoring.InstanceHeartbeat` sits in the top-level supervisor rather
+than in the recording island so that a recording failure on one node can
+never make another node declare it dead and close its live rows
+(<<boot-and-supervision>>).
+
+=== What is safe
+
+* Recording writes: UUID primary keys minted in process, per-session
+  sequence numbers, plain inserts, `on_conflict: :nothing`.
+* Oban workers: single execution cluster-wide through the shared database.
+  Per-node GenServers that did rollups have been converted for this reason.
+* Certificates: tenant CAs live in the database and are materialised to
+  local disk as a cache; leaf serials are random 128-bit values, so two
+  nodes signing from the same CA never collide; the endpoint certificate
+  is one active database row re-materialised on any node. A worktree
+  instance that shares a data directory with another instance while
+  pointing at a different database will materialise *its* endpoint
+  certificate over the other's, which broke relay pinning once.
+* Registries, `ConnectionTracker`, the H2 holder and H1 pool registries:
+  node-local by design, tracking node-local sockets.
+* Graceful drain and `GET /up`: a draining node answers 503 while its
+  in-flight requests finish, so a balancer polling every couple of seconds
+  evicts it cleanly.
+* Replay and probes: they loop back to the local listener, so the
+  single-use token is issued and consumed on one node.
+
+=== What converges by TTL
+
+Caches are node-local and reconcile on their own schedule: settings
+through the periodic refresh, the site cache and the certificate stores
+through their periodic reload, API-key and proxy-authentication caches
+through their TTLs, compiled rule modules through the database-backed
+active version. A change made on one node is live there before the write
+returns and on the others within the window. `StreamBuffer` fans out
+through PubSub, which is local until the nodes are clustered; with
+`DNS_CLUSTER_QUERY` set, `DNSCluster` joins them and a monitor on one
+node sees traffic recorded on another. The license snapshot needs each
+node restarted.
+
+=== What is still per node
+
+* Quotas: connection admission, the tenant connection quota, rate limits,
+  the stream budget and the failed-authentication limiter are enforced per
+  node, so the effective limit is the configured value times the node
+  count, and a rate-limit passthrough flip is decided independently on
+  each node.
+* Rate-limit counter persistence has no node dimension; two instances
+  shutting down overwrite each other.
+* MCP sessions are node-local ETS; an MCP client must stick to one node.
+* Test-matcher caches have no TTL or cluster listener; a mock toggled on
+  one node is served in its old state elsewhere until a write, a compiled
+  version activation or a restart reaches that node.
+
+The example topology accounts for the sticky cases: PROXY protocol v1 on
+the proxy port with least-connections balancing, and cookie-based
+stickiness for the web port so LiveView's WebSocket and an MCP session
+stay on one node.

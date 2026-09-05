@@ -1,0 +1,112 @@
+[[appendix]]
+== Appendix
+
+=== Glossary
+
+[cols="1,3"]
+|===
+| Term | Meaning
+
+| Door | A listener that accepts client traffic: the forward door on 8888, the reverse door on 8443 and 8080.
+| Codec | One of the three modules that own a forwarding loop: `H1PoolForwarder`, `H2HolderCodec`, `WebSocketRelay`.
+| Holder | A long-lived process wrapping one shared upstream HTTP/2 connection.
+| Pool | A `NimblePool` of upstream HTTP/1.1 connections for one key.
+| Bridge | An exchange whose inbound and outbound protocols differ, run through a translator process.
+| Intercept | Terminating a `CONNECT` tunnel's TLS with a certificate minted from the tenant CA so the traffic can be recorded and acted on.
+| Passthrough | A blind tunnel: bytes relayed without decryption, statistics kept, no exchange recorded.
+| Secure ingress | TLS spoken *to* the forward door, terminated with the endpoint certificate, optionally authenticated by client certificate.
+| Relay | The companion process that carries client traffic to the secure ingress over ALPN `rpsr/1` with a preamble.
+| Exchange | One request and its response, the unit of recording.
+| Mock, spy, probe | Test types: answer instead of the upstream; assert on real traffic; generate traffic on a schedule.
+| Rule | A routing rule: conditions plus request and response transformations, evaluated before mocks.
+| Island | The `RecordingAndCleanupSupervisor`, whose crashes never reach the listener.
+| Never drop | The recording policy: backpressure at a watermark, quarantine only for rows the database rejects, no other removal path.
+| Snapshot | A per-minute metrics row, per tenant or per node.
+| Instance | One running node, identified by `INSTANCE_ID`, stamped on every open connection row.
+|===
+
+=== Ports
+
+[cols="1,3"]
+|===
+| Port | Listener
+
+| 8888 | Forward proxy: HTTP/1.1, h2c, `CONNECT`, TLS (secure ingress). `REACTIVE_PROXY_PORT`.
+| 8443 | Reverse proxy, TLS. `REVERSE_PROXY_TLS_PORT`.
+| 8080 | Reverse proxy, plaintext. `REVERSE_PROXY_HTTP_PORT`.
+| 4000 | Web application and every API. `PORT`.
+|===
+
+=== Environment variables
+
+Read in `config/runtime.exs`. The table lists the groups; the file is the
+reference for each variable's default.
+
+[cols="1,3"]
+|===
+| Group | Variables
+
+| Database
+| `DATABASE_URL` or `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`; `POOL_SIZE`, `TRAFFIC_POOL_SIZE`, `SEARCH_POOL_SIZE`, `OBAN_POOL_SIZE`; `ECTO_IPV6`.
+
+| Secrets
+| `SECRET_KEY_BASE`, `LIVE_VIEW_SIGNING_SALT`, `TOKEN_SIGNING_SECRET`, `CLOAK_KEY`, `HEALTH_CHECK_TOKEN`.
+
+| Web
+| `PHX_HOST`, `PHX_SERVER`, `PORT`, `LIVE_DASHBOARD_ENABLED`, `OBAN_DASHBOARD_ENABLED`, `TEST_MODE_ENABLED`, `MCP_EXPORT_DIR`.
+
+| Proxy listener
+| `REACTIVE_PROXY_PORT`, `REACTIVE_PROXY_ACCEPT_WORKERS`, `PROXY_PROTOCOL_ENABLED`, `REACTIVE_PROXY_MAX_PENDING_HANDSHAKES`, `REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS`, `REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP`, `REACTIVE_PROXY_MAX_HEADER_COUNT`, `REACTIVE_PROXY_MAX_HEADER_SIZE_BYTES`, the `REACTIVE_PROXY_INBOUND_*_TIMEOUT_MS` family, `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS`, `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS`.
+
+| Authentication limits
+| `REACTIVE_PROXY_FAILED_AUTH_MAX_ATTEMPTS`, `REACTIVE_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`, `REACTIVE_PROXY_FAILED_AUTH_CLEANUP_INTERVAL_MS`, `REACTIVE_PROXY_AUTH_CACHE_TTL_MS`, `REACTIVE_PROXY_API_KEY_CACHE_TTL_MS`.
+
+| Upstream
+| `REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE`, `REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS`, `REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS`, the `REACTIVE_PROXY_OUTBOUND_HTTP2_*` family, `REACTIVE_PROXY_OUTBOUND_READ_TIMEOUT_MS`, `REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS`, `SSRF_CONNECT_ALLOWLIST`, `REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`.
+
+| Secure ingress
+| `SECURE_INGRESS_CERTFILE`, `SECURE_INGRESS_KEYFILE`, `SECURE_INGRESS_HOSTNAMES`, `SECURE_INGRESS_PLAINTEXT`, `SECURE_INGRESS_SESSION_RESUMPTION`.
+
+| Reverse proxy
+| `REVERSE_PROXY_ENABLED`, `REVERSE_PROXY_TLS_PORT`, `REVERSE_PROXY_HTTP_PORT`, `REVERSE_PROXY_ACCEPT_WORKERS`.
+
+| Storage and bodies
+| `BODY_STORAGE_DIR`, `SSL_CERTS_DIR`, `SSL_CERT_PATH`, `SSL_KEY_PATH`, `CA_CERT_FILE`, `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`, `REACTIVE_PROXY_BODY_MAX_SIZE_BYTES`, `REACTIVE_PROXY_WEBSOCKET_MAX_BODY_SIZE_BYTES`, `EXCHANGE_BUFFER_ENABLED`.
+
+| Retention
+| `RETENTION_{MIN,MAX,DEFAULT}_{DAYS,WEEKS,MONTHS}` and the per-table `*_RETENTION_DEFAULT_WEEKS` variables.
+
+| Features and licensing
+| `REACTIVE_PROXY_PRO`, `OBSERVATORY_ENABLED`, `OBSERVATORY_RUNNER_ROOT`, `PROBES_ENABLED`, `SCENARIOS_ENABLED`, `TEST_STALENESS_CRON`, `REACTIVE_PROXY_SOCKET_MONITOR_NOTIFICATIONS`, `REACTIVE_PROXY_SOCKET_{WARNING,CRITICAL}_THRESHOLD`, `REACTIVE_PROXY_SOCKET_SUSTAINED_SAMPLES`.
+
+| Cluster and logging
+| `INSTANCE_ID`, `DNS_CLUSTER_QUERY`, `RELEASE_NAME`, `LOG_DIR`, `LOG_ROTATION_ENABLED`, `LOG_{DEBUG,INFO,ERROR}_MAX_{BYTES,FILES}`.
+
+| Mail
+| `MAILGUN_API_KEY`, `MAILGUN_DOMAIN`, `SMTP_RELAY`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SSL`, `SMTP_TLS`.
+|===
+
+=== Module map
+
+Where to look under `lib/reactive_proxy/`, by chapter.
+
+[cols="1,2,1"]
+|===
+| Directory | Contents | Chapter
+
+| `proxy/` | Forward door, `CONNECT`, admission, authentication, secure ingress, recorders, buffers, stream budget | <<inbound-lifecycle>>, <<recording>>
+| `proxy/streaming/` | Codecs, pools, holders, bridging, WebSocket relay, grammar | <<streaming-path>>
+| `reverse_proxy/` | Listeners, ingress, site cache | <<reverse-ingress>>
+| `routing_rules/`, `testing/` | Rules, tests, compilers, runtimes, probes, scenarios, staleness | <<interception>>
+| `ssl/` | Every certificate resource, stores, minting, verification | <<tls>>
+| `accounts/`, `policies/`, `settings/`, `rate_limiting/` | Identities, roles, license checks, settings, rate limits | <<tenancy-and-auth>>
+| `telemetry/`, `monitoring/` | Metrics aggregation, health, heartbeat, notifications | <<observability>>
+| `mcp/`, `export_import/` | MCP tools, export and import | <<programmatic-surfaces>>
+| `workers/` | Oban workers | <<background-jobs>>
+| `observatory/`, `conformance/` | Scheduled runs, conformance runners | <<testing-and-observatory>>
+| `partition/` | Partition naming, periods, maintenance, file cleanup | <<recording>>
+| `search/` | Query building and timelines | <<web-application>>
+|===
+
+`lib/reactive_proxy_web/` holds the endpoint, router, plugs, controllers
+and the LiveViews under `live/`.

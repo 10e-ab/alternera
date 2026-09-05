@@ -1,0 +1,170 @@
+[[testing-and-observatory]]
+== Testing and the Observatory
+
+There are five tiers of testing, and they answer different questions. The
+first three run under ExUnit inside the repository; the last two run
+against a *live* proxy and are what the Observatory schedules and records.
+
+[cols="1,2,2"]
+|===
+| Tier | Where | Question
+
+| Unit and contract
+| `test/reactive_proxy`, `test/reactive_proxy_web`, `test/unit`, `test/contract`
+| Does this module or resource do what its contract says?
+
+| Integration
+| `test/integration`, tagged `:integration`, excluded by default
+| Do the codecs, pools, TLS and recording work end to end inside one VM?
+
+| LiveView
+| `test/live`
+| Do the pages render and react correctly?
+
+| System
+| `system_test/*_test.exs`, run by `system_test/run_system_test.sh`
+| Does a running proxy behave correctly for a real client?
+
+| Load and conformance
+| `load_test/`, `conformance/`
+| How fast, and how standard-compliant, is a running proxy?
+|===
+
+=== ExUnit
+
+`mix test` migrates the test database first, through the `test` alias.
+The sandbox is manual, and `test/test_helper.exs` pre-creates the shared
+fixtures that need DDL, then drops tenant partitions orphaned by earlier
+runs, because thousands of stale partitions inflate the planner's work on
+every partitioned-table query until the shared sandbox connection starves.
+`assert_receive_timeout` is raised to 500 ms because LiveViewTest's
+`assert_patch` and `assert_redirect` read it, and a suite that went
+broadly async regularly missed the stock 100 ms under scheduling pressure.
+
+Integration tests start real listeners and real upstream servers (the
+helpers in `test/support/` include an echo server, an HTTP/2 test client,
+mTLS fixtures, a reverse-proxy helper and a secure-ingress harness).
+They are excluded by default and run with `--include integration`.
+
+`mix precommit` is the gate before a commit: compile with warnings as
+errors, unlock unused dependencies, format, `credo --strict`, then the
+full suite. CI runs the same suite with `--warnings-as-errors`, then Credo
+and Sobelow. The alias runs under the test environment, which is why the
+formatter's dependencies must be present there too.
+
+=== System tests
+
+A system test is an ExUnit script run against a proxy that is already
+listening, by default on `127.0.0.1:8888` with the web application on
+`4000`, overridable through `PROXY_HOST`, `PROXY_PORT`, `PHOENIX_HOST` and
+`PHOENIX_PORT` for a remote target. The runner discovers every
+`system_test/*_test.exs`, sets up loopback aliases where a test needs
+several source addresses (the load-test tenant binds to `127.0.0.4`, for
+instance), and writes a JSON report under `system_test/reports/`. Every
+file must end by running ExUnit and halting with its failure count; a file
+without that trailer is otherwise reported as passed with zero tests.
+The bootstrap resets the test tenants per file, so cross-file
+contamination is not possible, and all recorded traffic from a run is
+visible in the monitor afterwards.
+
+Remote runs need `TEST_MODE_ENABLED` on the target, which unlocks
+`/api/test` (<<programmatic-surfaces>>), and a tenant API key. Full
+sweeps are slow and are never run casually; the affected files plus one
+or two related ones are the norm. The `system-load-testing` skill holds
+the runbook.
+
+=== Load tests
+
+`load_test/run_load_test.sh` drives scenarios over HTTP, HTTPS, HTTP/2 and
+WebSocket, each measured both directly against a mock server and through
+the proxy, so the difference is the proxy's overhead. Results are a JSON
+file and an ASCII table; `Observatory.MetricsParser` reads either. The
+scenarios under `load_test/scenarios/` cover connection bursts, slow
+clients and slow upstreams (backpressure in both directions) and mixed
+mock and keep-alive traffic, and `load_test/TUNING.md` explains which
+settings move which numbers. One scenario at a time, `-s 1`, is the way
+to iterate; a run is reported as failed when its success rate is zero,
+after a period in which such runs passed silently.
+
+=== Conformance suites
+
+Conformance is a third run type, deliberately not a test: the suite is
+somebody else's assertions about a protocol, the interesting output is the
+per-case matrix and how it moved since the last run, and a red case is a
+finding to triage rather than a gate. Ten suites exist under
+`conformance/suites/`, each a thin `mix run` script around a runner module
+in `ReactiveProxy.Conformance`:
+
+* `h2spec-reverse` and `h2spec-forward` for HTTP/2 at both doors;
+* `autobahn-server` and `autobahn-client` for WebSocket in both directions;
+* `testssl-ingress` and `testssl-reverse` for TLS;
+* `http-garden-reverse` and `http-garden-forward`, differential HTTP/1.1
+  against haproxy, nginx and pound;
+* `http11probe-reverse` and `http11probe-forward`, normative HTTP/1.1
+  against the RFC 9110 and 9112 requirements, with an external comparison
+  grid of other servers.
+
+Most are Docker-only and some need a one-time prepare script. The
+findings the suites produced, what was fixed and what was waived with a
+reason, are the register in `docs/CONFORMANCE_FINDINGS.md`;
+`Conformance.Waivers` encodes the waivers so a waived case reads as such
+in the matrix. Read the register before touching HTTP/1.1 request parsing
+or the HTTP/2 codec: as of late August 2026 all four HTTP/1.1 suites read
+zero failed, so any red there is new.
+
+=== The Observatory
+
+The Observatory runs the last two tiers on a schedule, against this
+instance or a remote one, and keeps the history.
+
+ifdef::env-github[]
+image::images/observatory-pipeline.svg[observatory pipeline]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=observatory-pipeline, format=svg]
+....
+flowchart LR
+    SCH["Observatory.Schedule<br/>(cron, validated at save)"] -->|"minutely tick"| SW["ScheduleWorker<br/>queue :observatory_scheduler"]
+    SW -->|"execute job, unique per schedule"| PW["PullWorker"]
+    PW -->|"new commits + self-update capable"| RW["RestartWorker<br/>enqueue TestWorker, halt the VM"]
+    PW -->|"otherwise"| TW["TestWorker<br/>queue :observatory, one at a time"]
+    RW -.->|"container restarts"| TW
+    TW -->|"wait for target health"| RUN["runner bundle:<br/>system_test / load_test / conformance"]
+    RUN --> TR["TestRun + TestResult rows<br/>LiveOutput streamed to the UI"]
+    STUCK["StuckRunCleanupWorker<br/>every 5 min"] -.-> TR
+....
+endif::[]
+
+* `Observatory.Target` names a destination: proxy and web hosts, the
+  tenants to use, and the API keys, stored encrypted. Exactly one target
+  is the local instance, seeded at boot and never overwritten, and a
+  target cannot be deleted while a schedule references it. Runs snapshot
+  the target's hosts into their configuration so history survives target
+  edits.
+* `Observatory.Schedule` is a cron expression validated when saved, so a
+  malformed one fails immediately instead of silently never firing. The
+  minutely tick runs on its own queue so a long run cannot delay it past
+  its minute.
+* `PullWorker` checks for new commits and, when the deployment can update
+  itself (a git checkout with Mix), pulls, compiles and hands off to
+  `RestartWorker`, which enqueues the test job *before* halting the VM;
+  the job is already in Postgres, so it runs when the container restarts.
+  A release without git or Mix skips all of that.
+* `TestWorker` waits for the target to report healthy, distinguishing
+  unreachable, authentication failed, and test mode disabled, then runs
+  the suite from the runner bundle. In a checkout the source tree is the
+  bundle; in a release the Docker image bakes `system_test/`, `load_test/`,
+  a development build and a pre-warmed dependency cache at an absolute path
+  (`/app/runner`), because Mix manifests embed absolute paths. Output is
+  streamed to the UI through `Observatory.LiveOutput`, an ETS table plus
+  PubSub, so a late viewer can catch up.
+* `TestRun` and `TestResult` hold the history; a conformance run stores
+  its per-case outcomes as results and a diff against the previous run of
+  the same suite and target. `StuckRunCleanupWorker` fails runs pending
+  for five minutes or running for an hour, and cancels the Oban job a
+  little later.
+
+Each instance pins the runs it executes to a private queue started at
+boot, so a run scheduled on one node is not picked up by another. Missing
+rows in the Observatory after a run have, in the past, meant a second
+instance took the job; the `attempted_by` column on the job says which.

@@ -1,0 +1,167 @@
+[[observability]]
+== Observability
+
+The proxy watches itself in three ways: it aggregates telemetry into
+per-minute metrics with history, it runs a health self-check and turns
+findings into operator notifications, and it feeds the monitor's live
+views through a batching buffer so a busy node cannot drown a browser
+session. Operator-facing documentation is in `docs/METRICS.md` and
+`docs/SYSTEM_NOTIFICATIONS.md`; this chapter is about how the pieces are
+wired.
+
+[cols="1,2"]
+|===
+| Module | Role
+
+| `Telemetry.PerformanceMetrics`
+| The aggregator. Receives telemetry events, folds them into a minute
+  window per tenant and one for the installation, flushes snapshots.
+
+| `Telemetry.PerformanceMetricSnapshot`, `Telemetry.SystemMetricSnapshot`
+| The two snapshot tables: per tenant, and per node.
+
+| `Telemetry.InstanceHealth`
+| Point-in-time reads of the runtime itself: scheduler utilisation, load
+  average, BEAM memory, ports and processes.
+
+| `Monitoring.HealthCheck`, `Workers.HealthCheckWorker`
+| The deep dependency check and the worker that runs it unprompted.
+
+| `Monitoring.SystemNotifications`
+| The facade every self-monitoring producer uses to raise and clear
+  persistent notifications.
+
+| `Proxy.SocketMonitor`, `Telemetry.RecordingBufferDepth`
+| Resource monitors: port counts and recording-queue depth.
+
+| `StreamBuffer`
+| Batching between high-frequency producers and LiveView subscribers.
+|===
+
+=== Metrics
+
+Hot paths emit `:telemetry` events fire-and-forget. A handler sends each
+event to `PerformanceMetrics`, a single GenServer that accumulates them in
+memory and flushes a snapshot every minute. Nothing on a hot path ever
+blocks on this process. The list of subscribed events is the contract in
+`specs/033-metrics-rework/contracts/telemetry_events.md`, exposed as
+`subscribed_events/0` so a test can hold the module to it. That contract
+was rebuilt from scratch: before the rework the aggregator subscribed to
+about 95 events of which six still had a live emitter, and carried about
+70 permanently-zero columns behind the rest.
+
+Two accumulators feed two tables, and the split is the important design
+decision. Signals that can be tied to a tenant's request, such as requests,
+latency, pool checkouts, H2 streams and WebSocket sessions, accumulate per
+tenant and flush to `performance_metric_snapshots`, one row per tenant
+that had samples. Signals with no tenant, such as secure-ingress
+handshakes, connection admission, database queue time and recording-buffer
+depth, accumulate once and flush to `system_metric_snapshots`, one row per
+node per minute whether or not any traffic flowed, stamped with the node
+name. The previous design copied the global counters into every tenant's
+row, which over-reported them by the tenant count in any cross-tenant
+aggregate.
+
+Some signals are sampled, not counted. Every 500 ms a tick reads the
+queue depths (accept-worker mailboxes, H1 checkout queues, H2 active
+streams, the database pool queue) and the runtime's CPU, load, memory and
+counts through `InstanceHealth`, folding each into a min, average and
+maximum gauge for the minute. Every five seconds a slower tick takes the
+O(ports) socket walk and the per-tenant pool gauges. Three rules govern
+these reads: a failed read is stored as `nil`, never zero, because "nobody
+measured" and "idle" are different statements; no reset-on-read counter is
+ever used, since `:cpu_sup.util/0` would leave the health check reading
+fragments; and everything on the fast tick is an O(1) BIF. CPU
+utilisation is the difference of scheduler wall time between ticks, so the
+first tick after a start or reset only lays a baseline, and the CPU
+timeline plots the per-minute *average*, since a maximum would show
+whichever half-second sample caught a burst.
+
+The Metrics tab reads history from the snapshot tables and merges the
+current minute live. Under a multi-node installation the timeline merges
+same-minute rows across nodes, summing counts and queues, taking the
+minimum of free memory and stream budget (a total is true of no node), and
+the maximum of percentages. A page-wide node picker narrows both the
+timeline and the aggregated tiles; the live sections, which read
+node-local ETS and registries, cannot follow it and say so with a badge
+naming their node. No ceiling is ever charted against a reading: a
+million-process limit next to nine hundred processes flattens every line.
+
+=== Health
+
+`Monitoring.HealthCheck.check/1` runs one deep pass over every dependency
+and reduces each to `UP`, `DEGRADED` or `DOWN`, with an overall verdict.
+`DEGRADED` is resource pressure (CPU load, low memory, a full disk, BEAM
+limits approaching, an Oban backlog, a recording-buffer backlog); `DOWN`
+is a hard failure of something the service cannot work without. Two
+callers share it. `GET /health` renders it for an external monitor, gated
+by a bearer token that fails closed when unset. `HealthCheckWorker` runs it
+every five minutes and calls the module directly, because a self-request
+to the endpoint would silently 401 on most installations and would stop
+working in exactly the situation worth reporting.
+
+The worker's thresholds for raising a notification differ by severity.
+`DOWN` notifies immediately at error level. `DEGRADED` notifies at warning
+level only after two consecutive observations, because load and queue
+depth wobble under normal traffic and an alarm that fires during normal
+operation is one nobody reads. `UP` clears. Each dependency owns its
+reference, `system:health:<key>`, so a recovered database does not silence
+a still-dead listener. The consecutive-observation streak is per node and
+resets on restart.
+
+`GET /up` is different: a shallow liveness answer for a load balancer,
+which returns 503 while the node is draining (<<boot-and-supervision>>).
+
+=== System notifications
+
+`Monitoring.SystemNotifications` exists because three producers each
+hand-rolled the same upsert, sweep and broadcast with subtly different
+bugs. Its `upsert/5` returns `:created`, `:updated`, `:unchanged`,
+`:acknowledged` or `:error`; it deduplicates on a reference id, rescues
+the case where an operator already acknowledged the row, and broadcasts
+only when something visible (severity, title or message) changed, since
+metadata moves every tick. Rows are installation-scoped by default, with
+no tenant and the `:system` category, so they reach super admins in the
+layout banner and the admin tab and never a tenant user; a producer whose
+condition belongs to a tenant passes the tenant, and the certificate
+expiry checker does.
+
+Recovery keeps the row. `resolve/1` stamps `resolved_at` rather than
+deleting, so the admin tab shows recovered history while the banner filters
+it out. That makes revival mandatory: a condition that returns against a
+resolved row must clear the resolved and acknowledged marks, or a
+resolved-and-acknowledged row would refuse the new raise silently.
+Producers therefore ask `fetch_active/1`, never `fetch/1`. Retention
+sweeps recovered and acknowledged rows after 30 days; a live
+unacknowledged row is never swept.
+
+Producers today: the health worker; `SocketMonitor`, whose sustained
+`CRITICAL` (every sample in a trailing window above the port threshold,
+because a proxy's job is holding connections and a spike that drains is
+not a leak) raises `system:ports_not_draining` and clears on the way down,
+making zero database calls on healthy ticks; the certificate and API key
+expiry checkers; and the tenant CA reconciler.
+
+=== Live views and the stream buffer
+
+`StreamBuffer` sits between every high-frequency producer and the
+LiveViews. Producers add messages to a named stream; the buffer batches
+them on a per-stream interval (100 ms to a second) and delivers
+`{:stream_batch, type, batch}` messages to subscribers, which reduces
+message processing by more than 98% at a thousand events per second. Each
+tenant gets its own dynamically created buffer per stream type, so
+filtering per subscriber is unnecessary and tenant data never crosses a
+buffer boundary. Subscribers declare their active tab, and a paused or
+hidden view stops receiving batches rather than accumulating them; the
+`VisibilityHook` maps a hidden browser tab to a pause. When a buffer is
+full, messages are dropped with a count in the batch. This is the one
+place in the system where dropping is by design: the buffer feeds screens,
+not storage, and `docs/GENERIC_STREAM_BUFFER_DESIGN.md` records the
+reasoning.
+
+`Telemetry.RecordingBufferDepth` samples every recording buffer's ETS
+depth and mailbox every second, emits a telemetry event per buffer, tracks
+high-water marks and logs a throttled warning past a threshold. It is
+deliberately not a control mechanism; it was the measure-first step
+before the watermarks in <<recording>> were built, and it remains the
+signal that shows them engaging.

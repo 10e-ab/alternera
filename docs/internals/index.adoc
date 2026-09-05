@@ -1,0 +1,74 @@
+= ReactiveProxy Internals
+:doctype: book
+:toc: left
+:toclevels: 3
+:sectnums:
+:sectanchors:
+:sectlinks:
+:icons: font
+:source-highlighter: rouge
+:imagesdir: chapters/images
+:experimental:
+
+[preface]
+== About this guide
+
+This guide explains how ReactiveProxy is built. It is written for two
+readers: developers changing the code, and serious users who run the proxy
+and want to know what it actually does with their traffic. It is not a
+tutorial and it is not the API reference; it describes mechanism, ownership
+and the reasons behind the shape of the code.
+
+Every chapter names the modules it describes. The code is authoritative.
+When this text and the code disagree, fix the text.
+
+=== Reading order
+
+. <<overview>>
+. <<boot-and-supervision>>
+. <<inbound-lifecycle>>
+. <<streaming-path>>
+. <<reverse-ingress>>
+. <<interception>>
+. <<recording>>
+. <<tls>>
+. <<tenancy-and-auth>>
+. <<observability>>
+. <<programmatic-surfaces>>
+. <<web-application>>
+. <<background-jobs>>
+. <<testing-and-observatory>>
+. <<multi-instance>>
+. <<appendix>>
+
+include::chapters/overview.adoc[]
+
+include::chapters/boot-and-supervision.adoc[]
+
+include::chapters/inbound-lifecycle.adoc[]
+
+include::chapters/streaming-path.adoc[]
+
+include::chapters/reverse-ingress.adoc[]
+
+include::chapters/interception.adoc[]
+
+include::chapters/recording.adoc[]
+
+include::chapters/tls.adoc[]
+
+include::chapters/tenancy-and-auth.adoc[]
+
+include::chapters/observability.adoc[]
+
+include::chapters/programmatic-surfaces.adoc[]
+
+include::chapters/web-application.adoc[]
+
+include::chapters/background-jobs.adoc[]
+
+include::chapters/testing-and-observatory.adoc[]
+
+include::chapters/multi-instance.adoc[]
+
+include::chapters/appendix.adoc[]

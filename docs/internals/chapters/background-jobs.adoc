@@ -1,0 +1,100 @@
+[[background-jobs]]
+== Background jobs
+
+Everything periodic runs in Oban on `ObanRepo`, a dedicated repo so the
+queue polling and job counts stay out of the application's own database
+metrics. Because Oban coordinates through the shared database, a cron job
+runs *once per cluster*, not once per node, which is the reason several
+formerly per-node GenServers became workers.
+
+Queues, from `config/config.exs`:
+
+[cols="1,1,3"]
+|===
+| Queue | Concurrency | Used by
+
+| `default` | 10 | Ad-hoc jobs: candidate sweeps, compilation follow-ups, exports.
+| `maintenance` | 1 | Partition maintenance and cleanup, data cleanup, health check, expiry checkers, orphan sweep, passthrough rollups, staleness scans.
+| `probes` | 5 | Probe executions.
+| `scenarios` | 3 | Scenario executions.
+| `observatory` | 1 | Test runs. A single slot so two runs never share a target.
+| `observatory_scheduler` | 1 | The schedule tick, kept off the `observatory` queue so a multi-minute run can never delay the tick past its minute and silently skip an exact-minute schedule.
+|===
+
+Two plugins run: `Oban.Met` for the dashboard's metrics and a pruner that
+keeps sixty days of completed jobs. Each instance also starts a private
+`local_only` queue at boot for the Observatory runs pinned to it
+(<<boot-and-supervision>>).
+
+=== The workers
+
+[cols="2,1,3"]
+|===
+| Worker | Cadence | What it does
+
+| `Workers.PartitionMaintenanceWorker`
+| daily
+| Ensures tenant partitions exist, creates periods four weeks ahead, moves
+  misrouted rows out of the default partition.
+
+| `Workers.PartitionCleanupWorker`
+| hourly, per tenant
+| Drops partitions past the tenant's retention per table type and deletes
+  the matching body directories.
+
+| `Workers.DataCleanupWorker`
+| hourly
+| The non-partitioned leftovers: acknowledged and recovered
+  notifications, old compiled module versions.
+
+| `Workers.OrphanSweepWorker`
+| every minute
+| Closes connection and session rows owned by dead instances
+  (<<multi-instance>>).
+
+| `Workers.HealthCheckWorker`
+| every 5 minutes
+| Runs the health self-check and raises or clears notifications.
+
+| `Workers.CertificateExpiryChecker`, `Workers.ApiKeyExpiryChecker`
+| daily
+| Warn 30 days before expiry, escalate at 7, keep warning after, clear on
+  delete or disable.
+
+| `Workers.PassthroughStatsWorker`
+| hourly
+| Rolls minute rows up to hours and days and deletes the source rows.
+  Replaced a per-node GenServer that double-counted with two instances.
+
+| `Workers.TestStalenessChecker`
+| hourly tick
+| Fans out per-test staleness checks at the tenant's cadence; the
+  automated scan is licensed, the on-demand button is not.
+
+| `Workers.CandidateSweepWorker`
+| on demand
+| Retires update candidates covered by a newly written ignore rule.
+
+| `Workers.ProbeScheduler`, `Workers.ScenarioScheduler`
+| every minute
+| Enqueue executions for tests and scenarios whose cron expression matches
+  the current minute; gated by the operational toggles and the license.
+
+| `Observatory.ScheduleWorker`, `PullWorker`, `RestartWorker`, `TestWorker`, `StuckRunCleanupWorker`
+| various
+| The Observatory pipeline (<<testing-and-observatory>>).
+|===
+
+Uniqueness is used where a duplicate would be harmful rather than
+wasteful: the health worker is unique for four minutes across incomplete
+states, and a schedule's execute job is unique per schedule for a minute,
+so a slow tick cannot fire the same schedule twice.
+
+=== Conventions
+
+Workers run as `SystemActor`. Every failure is logged before it is
+handled, per the project rule, and workers that touch many tenants
+isolate each tenant so one failure does not abort the run. The test
+environment runs Oban inline, executing jobs in the calling process with
+no database involvement, which is why a test that enqueues a job sees its
+effect immediately and why `ObanRepo` issues no queries under test.

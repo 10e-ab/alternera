@@ -1,0 +1,172 @@
+[[tenancy-and-auth]]
+== Tenancy, accounts and authorization
+
+The control plane is built on Ash. Every resource that holds tenant data
+declares attribute-based multitenancy on `tenant_id`, every read and write
+carries a tenant, and the policies on each resource decide what an actor
+may do. This chapter covers the identities, the roles, the license gates
+and the settings that the rest of the system reads.
+
+=== Identities
+
+[cols="1,3"]
+|===
+| Resource | What it is
+
+| `Accounts.User`
+| A person who signs in to the web application. Has a password, a
+  `is_super_admin` flag, a `current_tenant_id` default, and preferences.
+
+| `Accounts.Tenant`
+| The organisation. Owns settings, traffic, tests, rules and certificates.
+
+| `Accounts.UserTenantMembership`
+| Links a user to a tenant with a role: `tenant_admin`, `test_admin` or
+  `log_viewer`. Can be disabled without being deleted.
+
+| `Accounts.ApiKey`
+| Programmatic credential for JSON:API, GraphQL and MCP. Carries a role,
+  including `super_admin`, which cannot be scoped to a tenant; tenant keys
+  carry a `tenant_id`. Stored as a hash, with expiry and a disabled flag.
+
+| `Accounts.ProxyUser`, `Accounts.ProxyIpAddress`
+| Credentials for the *data plane*: what a client presents to port 8888.
+  Never used to sign in. See <<inbound-lifecycle>>.
+
+| `SystemActor`
+| The actor for background jobs and internal calls. Bypasses
+  authorization; use it only where no user is acting.
+|===
+
+Web sign-in is AshAuthentication with the password strategy; API keys use
+its API-key strategy. In Free mode there is exactly one user, whose login
+is the literal username `admin` rather than an email, and password reset
+by email is refused server-side; `docs/FREE_MODE.md` has the details and
+the first-run setup flow.
+
+=== Roles and policies
+
+`Accounts.TenantRole` answers "is this user a tenant admin of that
+tenant" with three outcomes, not two: yes, no, and *could not be
+determined*, when the membership read failed. Callers that gate access
+must not present the third as the second, since "you don't have
+permission" is false when the question was never answered. A disabled
+membership never counts.
+
+Four policy checks under `lib/reactive_proxy/policies/` recur across the
+resources:
+
+* `FeatureEnabled` forbids an action unless a named license feature is on.
+* `SuperAdminCheck` is true only for a super admin *on a licensed
+  installation*. On the free tier a super admin is an ordinary tenant
+  admin.
+* `SharesTenantWithActor` passes when the target user shares a tenant in
+  which the actor is a tenant admin, as an `EXISTS` subquery rather than a
+  preload.
+* `ChangingAnyAttribute` is true when a changeset writes *any* of a set of
+  attributes; the built-in check has AND semantics and field-level license
+  gating needs OR. Setting a licensed field back to its default does not
+  count, so an installation whose license lapsed can always revert to the
+  free defaults instead of being locked into settings it can no longer
+  change.
+
+The web layer adds plugs. `RequireSuperAdmin` gates the product's admin
+panel, which is licensed; `RequireOperator` checks only the
+`is_super_admin` flag, so the operator's infrastructure pages (LiveDashboard
+and the Oban dashboard) stay reachable on every tier. `HealthToken`
+protects `/health` with a shared bearer token and rejects everything when
+the token is unset, so the endpoint never falls open by accident.
+
+=== Tenant context in the web application
+
+`ReactiveProxyWeb.LiveUserAuth` resolves the tenant on every LiveView
+mount. A `?tenant_id=` parameter selects the tenant *for that browser
+tab*, overriding the user's stored default, so two tabs can show two
+tenants. The tenant row is read through `Accounts.TenantCache`, a TTL
+cache in `RecordCache`, invalidated by a change hook on tenant writes so a
+tenant that was just disabled does not keep resolving from a warm entry.
+The same module loads the persistent notifications for the tenant and, for
+super admins, the installation-scoped ones, and attaches the hooks that
+acknowledge and refresh them.
+
+For MCP, `Plugs.McpSessionTenant` resolves the tenant per request in a
+fixed order: the session's stored state, the API key's default tenant, the
+user's current tenant, and finally the first active membership. The
+`switch_tenant` tool updates the session. `Plugs.CachedApiKeyAuth` caches
+successful API-key authentications in ETS for a short TTL, because the MCP
+protocol makes many rapid requests and each one otherwise costs an API key
+and tenant query pair.
+
+=== Licensing
+
+`ReactiveProxy.Licensing` is the one place that knows whether a feature
+is on. `feature_enabled?/1` accepts only the atoms in `@valid_features`
+and raises on anything else; each reads `config :reactive_proxy,
+:features` and falls back to `pro?()`, except the entries in
+`@free_features`, which fall back to `true`. Secure ingress is free on
+purpose: gating it would push unlicensed installations into sending proxy
+passwords in cleartext, so only the companion relay's channel is
+licensed. Supervisor `init/1` callbacks read `feature_enabled_at_boot?/1`,
+a `persistent_term` snapshot, because they re-run on every restart and
+must never block on a live check.
+
+`docs/LICENSED_FEATURES.md` is the catalogue of what each gate blocks,
+verified against the enforcement code rather than the UI labels. Several
+gates cover only a control or a configuration surface while the engine
+runs regardless: compiled rules gate *compiling*, not evaluation; rate
+limiting gates the settings card, not enforcement; scheduled probes gate
+the cron worker, not manual runs. `ReactiveProxy.Features` is a separate
+set of plain on-off toggles for probes, scenarios and the Observatory,
+read from the same configuration key, and is not licensing.
+
+=== Settings
+
+Tenant settings live as attributes on `Accounts.Tenant`, grouped by
+`Settings.Defaults.section/1`: masking, redaction, retention, network,
+pool tuning and storage tuning, plus the protocol and bridging settings
+the codecs read. Installation defaults and bounds (for instance the
+minimum and maximum retention) come from configuration through
+`Settings.Defaults`, and a tenant value outside the bounds is refused at
+write time.
+
+The data plane never reads the tenant row. `ReactiveProxy.Settings` is a
+facade of typed getters over `SettingsCache`, an ETS table with read
+concurrency whose GenServer serves only writes. The table is created by
+the application process at boot so a cache restart reloads into the last
+good values rather than an empty table, which matters during a database
+outage. A tenant write refreshes the cache through a change hook on the
+node that handled the write; other nodes pick it up on the scheduled
+refresh. `Settings.TenantFlags` derives `body_inspection_required` from
+the tenant's rules and tests whenever they change, so the codecs can
+decide whether to allocate an inspection buffer with one flag read.
+
+=== Rate limits
+
+`RateLimiting.RateLimitManager` keeps per-tenant counters in ETS for
+windows from a second to a month, for HTTP exchanges and WebSocket
+messages separately. The limits bound *recording*, not traffic: when a
+window's limit is reached the tenant switches to passthrough for that
+window and traffic keeps flowing unrecorded, each transition is written as
+a `RateLimitEvent`, and counters can be persisted across restarts per
+window. `docs/RATE_LIMITING_IMPLEMENTATION.md` describes the counters and
+modes.
+
+=== Secrets, history and deletion
+
+`ReactiveProxy.Vault` is a Cloak vault (AES-GCM-256, key from
+`CLOAK_KEY`) used by every resource that stores a secret: variables,
+certificate keys, auth-profile grants, Observatory target keys. Selected
+resources record version history through AshPaperTrail, and
+`PaperTrail.VersionJsonApi` exposes those versions over JSON:API only when
+the `version_history` feature is on.
+
+Deleting a tenant is hard but possible, by design. `Accounts.TenantDeletion`
+refuses unless the tenant is disabled, has no other members, and holds
+none of the user-authored content or credentials it lists (tests, rules,
+variables, API keys, every certificate kind, reverse sites and more), and
+the error names each blocker with a count. What goes with the tenant is
+its proxy users, memberships, all recorded traffic (partitions dropped,
+rows in the default partitions deleted), notifications, compiled modules,
+body files and pending jobs. Users, the Observatory tables and the Oban
+history are never touched. The admin UI, the MCP tool and the JSON:API
+route all run the same code.

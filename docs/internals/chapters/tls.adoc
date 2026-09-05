@@ -1,0 +1,201 @@
+[[tls]]
+== TLS and certificates
+
+The proxy handles six kinds of certificate material, and confusing them is
+the most common source of misunderstanding about what "the certificate"
+means in a given context. Each has one resource, one job, and one place
+where it acts.
+
+[cols="2,2,3"]
+|===
+| Material | Resource | Where it acts
+
+| The tenant's MITM CA
+| `SSL.TenantCertificate`
+| Signs the per-host leaf certificates served to clients inside an
+  intercepted `CONNECT` tunnel on 8888. Clients must trust it.
+
+| Per-host leaf certificates
+| files under the SSL storage path, cached by `SSL.CertificateManager`
+| Presented to the client for `host` inside an intercepted tunnel.
+
+| The endpoint certificate
+| `SSL.EndpointCertificate`
+| The proxy's own identity when a client speaks TLS *to* port 8888
+  (secure ingress). Installation-wide, one active row.
+
+| Reverse-site server certificates
+| `SSL.ServerCertificate`
+| Presented on 8443 for the site's hostnames, selected by SNI.
+
+| Upstream CA trust
+| `SSL.UpstreamCaCertificate`
+| Verifies upstream servers on outbound TLS when the tenant uses a custom
+  trust store.
+
+| Upstream client identities
+| `SSL.UpstreamClientCertificate`, `SSL.ClientIdentityStore`
+| Presented *by the proxy* to upstreams that demand client
+  authentication, selected by host pattern.
+
+| Inbound client certificates
+| `SSL.ProxyClientCertificate`, `SSL.ProxyClientCertStore`
+| Presented *by a client* to the secure ingress; resolves to a proxy user
+  by fingerprint.
+|===
+
+ifdef::env-github[]
+image::images/certificate-map.svg[certificate map]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=certificate-map, format=svg]
+....
+flowchart LR
+    C["Client"] -->|"TLS to 8888:<br/>endpoint cert (server side)<br/>proxy client cert (client side)"| FWD["Forward door"]
+    C -->|"CONNECT intercept:<br/>leaf signed by tenant CA"| FWD
+    I["Internet client"] -->|"TLS to 8443:<br/>server certificate by SNI"| REV["Reverse door"]
+    FWD --> UP["Upstream dial"]
+    REV --> UP
+    UP -->|"verify with system store<br/>or upstream CA certs"| S["Upstream server"]
+    UP -->|"present upstream client identity"| S
+....
+endif::[]
+
+All private keys are stored encrypted. Reverse-site, endpoint and upstream
+client keys are encrypted directly with the Cloak vault (AES-GCM, key from
+`CLOAK_KEY`); tenant CA keys use a tenant-keyed envelope in
+`SSL.CertificateHelper`. A raw key crosses the API exactly once, as a
+write-only create argument, and is never echoed back, never logged, and
+absent from every read. Certificate material is immutable after create:
+rotation is create-new then delete-old, which keeps the fingerprint-to-user
+and fingerprint-to-material bindings that the stores and pool keys rely on.
+
+=== Interception certificates
+
+Every tenant is born with its own CA. `SSL.TenantCaProvisioner` runs from
+an after-action hook on tenant creation and generates, encrypts, persists
+and activates a CA in one step; a backfill exists for tenants created
+before this was true, which persists an *inactive* CA so it can be
+installed on clients before it starts signing. The invariant "an active
+tenant has an active CA" is what makes interception work by default, and
+its failure mode is visible: `SSL.CaNotifications` keeps a persistent
+warning on any tenant without an active CA, whose HTTPS traffic passes
+through untouched, and reconciles it daily and on every activation change.
+
+`CertificateManager.get_certificate_for_domain/2` is the hot path. It
+checks an ETS cache keyed by `{hostname, tenant_id}` without touching the
+GenServer, and only on a miss asks the GenServer to mint a leaf, so
+concurrent first requests for one host are generated once. Leaves are
+EC P-256 server certificates with the host as subject alternative name,
+generated through `openssl`, with validity capped at 398 days because
+Apple's TLS stack rejects longer server certificates. A certificate file
+that turns out unusable at handshake time is invalidated from the cache
+so the next request regenerates it. `SSL.CertificateBundleBuilder` produces
+per-domain bundles for tenants in `record_selected` mode, so a client can
+trust only the domains being recorded rather than the whole CA.
+
+Reverse-site certificates can be uploaded or minted from the tenant CA by
+`SSL.LeafCertificateMinter`. It shares the leaf profile with the manager
+but is otherwise separate: caller-supplied SAN list, once at the user's
+request, into the database as PEM, no cache. SAN entries are validated
+against a strict DNS-name grammar *before* they are written into the
+`openssl` configuration, which is the boundary keeping operator input out
+of that config grammar.
+
+=== The endpoint certificate
+
+The secure ingress needs a server identity for port 8888. The operator can
+supply one through `SECURE_INGRESS_CERTFILE` and `KEYFILE`, and that always
+wins. Otherwise `SSL.EndpointCertificateProvisioner` mints a self-signed
+RSA leaf at boot with the configured hostnames as SANs, stores it with the
+key encrypted, activates it (deactivating any other active row through a
+change on the resource), and materialises the files to the local disk
+cache the listener reads. On a fresh node whose data directory was wiped
+the same boot task re-materialises from the database. The resource has no
+API routes and no MCP tools, with one deliberate exception: any signed-in
+user can download the public certificate from
+`GET /api/certificates/endpoint/download`, because the same bytes are
+handed to every client that opens a TLS connection to the port, and
+withholding them would only break the documented `curl --proxy-cacert`
+workflow.
+
+=== Verifying upstreams
+
+`SSL.CertificateVerifier.get_ssl_options/3` builds the client-side TLS
+options for every outbound dial from the tenant's settings:
+
+* `ssl_verification_mode` is `:verify_peer` against the system trust
+  store, `:verify_peer_custom_ca` against the tenant's uploaded
+  `UpstreamCaCertificate` rows combined with the system store, or
+  `:verify_none`;
+* `ssl_skip_verification_hostnames` lists hosts, with `*.suffix`
+  wildcards matched by `SSL.HostnameMatcher`, for which verification is
+  skipped regardless of the mode.
+
+`get_ssl_options_with_identity/3` adds the upstream client identity when
+one matches the host, as `certs_keys`, and returns the identity's
+fingerprint. That fingerprint becomes the last element of the pool and
+holder keys (<<streaming-path>>), so a connection carrying one identity is
+never reused for a request that should carry another or none.
+
+`SSL.ClientIdentityStore` is the per-node ETS cache the dial path reads.
+Every expensive step (the Ash read, PEM to DER decoding, vault decryption)
+happens at refresh time, in the *calling* process, so a write is coherent
+on the writing node before it returns; the GenServer only owns the table
+and runs a periodic reload for other nodes. A row whose key cannot be
+decrypted is cached as *poisoned* and the dial fails closed for hosts it
+matches. Skipping it silently would let the dial proceed without an
+identity and reproduce the upstream's rejection with a far more confusing
+symptom. Selection precedence is exact pattern, then wildcard, then newest.
+
+Two failures are classified precisely because they look alike on the
+wire. An identity-less dial to an upstream that demands a certificate is
+`{:client_cert_required, host}`; an identity the upstream rejects is
+`{:client_cert_rejected, host, fingerprint}`, which is not retried. Both
+depend on an OTP behaviour verified on OTP 29: the TLS process keeps a
+fatal alert's reason and hands it to the next `recv` even after `send`
+returned a bare `:closed`, so the H1 connection and the H2 connector
+harvest it with a zero-timeout receive after a failed send and after
+connect. Only the unambiguous `certificate_required` alert is classified;
+a bare close stays generic.
+
+=== Inbound client certificates
+
+`SSL.ProxyClientCertificate` stores a public certificate and binds its
+fingerprint to one proxy user. Uniqueness is global, not per tenant, so a
+handshake resolves unambiguously. `SSL.ProxyClientCertStore` is the ETS
+table the secure ingress reads after every handshake that presented a
+certificate; it is a full reload in the calling process on every write,
+because the cardinality is small and the key is global. Validity and the
+active flag are evaluated at match time against the cached entry, so an
+expiring registration starts refusing without a reload. The store refuses
+to load certificates for users whose methods do not include
+`:client_cert`, and the caller refuses the connection on any error,
+including a missing table.
+
+The proxy can also *generate* an access certificate: an RSA self-signed
+leaf whose issuer is irrelevant because it is pinned by fingerprint. The
+private key is returned once, in the create response, and never stored.
+`SSL.PKCS12` builds the passphrase-protected `.p12` form for stacks that
+want one, shelling out to `openssl` because OTP can parse but not create
+PKCS#12; the key and passphrase reach `openssl` through the environment
+and anonymous pipes, never argv or a temporary file.
+
+=== Recording failures and expiry
+
+`Proxy.CertificateError` records verification failures in both
+directions, `:upstream` when the proxy could not verify a server and
+`:client_handshake` when a client could not complete the handshake with
+the proxy's forged leaf, with an error type and remediation guidance shown
+in the monitor. `Workers.CertificateExpiryChecker` runs daily and raises a
+persistent notification for any tenant certificate, upstream CA, upstream
+identity, inbound client certificate or server certificate expiring within
+30 days, plus one installation-scoped notification for the endpoint
+certificate, visible to super admins.
+
+`SSL.X509` is the one shared parser for the validation modules, extracted
+after two of them grew byte-identical copies that received fixes
+separately. It answers "what does this certificate say" and leaves policy,
+which failures are fatal and what they are called, to each validator.
+`SSL.TLSConfig` holds the cipher suites and signature algorithms, chosen
+for compatibility along the lines of mitmproxy's configuration.

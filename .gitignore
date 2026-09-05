@@ -117,3 +117,6 @@ backups/
 # Installation-specific Caddy drop-ins and certificates
 deploy/caddy.d/*
 !deploy/caddy.d/README.md
+
+# Rendered internals guide (scripts/build_internals_docs.sh)
+/docs/internals/build/

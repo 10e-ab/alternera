@@ -1,0 +1,241 @@
+[[interception]]
+== Interception: rules, mocks, spies and tests
+
+Interception is everything the proxy does to a request other than forward
+it and record it. There are two families. *Routing rules* rewrite requests
+and responses or answer them outright. *Tests* are mocks that answer
+without an upstream, spies that assert on real traffic, and probes that
+generate traffic on a schedule. Both families are evaluated inside the
+codecs, per request, and both can be compiled to BEAM modules for
+pattern-matched dispatch instead of a loop over the tenant's definitions.
+
+[cols="1,2"]
+|===
+| Module | Role
+
+| `RoutingRules.RoutingRule`, `RoutingRules.Transformation`
+| The rule resource and its embedded transformations.
+
+| `Proxy.RoutingRuleEngine`, `RoutingRules.RuleEvaluator`, `RoutingRules.Evaluator`
+| Evaluate rules: fast host pre-check, compiled or interpreted matching,
+  transformations.
+
+| `RoutingRules.RulesCompiler`, `RoutingRules.Runtime`, `RoutingRules.Storage`, `RoutingRules.CompilationSupervisor`
+| Compile rules to a module, store the bytecode, load it, pick a version.
+
+| `Testing.Test`, `Testing.TestMatcher`, `Testing.ConditionEvaluator`, `Testing.TestExecutor`
+| The test resource, matching, and execution.
+
+| `Testing.TestsCompiler`, `Testing.TestsRuntime`, `Testing.TestsStorage`
+| The same compile, load and version machinery for mocks and spies.
+
+| `Streaming.SpyInjection`, `Testing.AutoMockCreator`, `Testing.AutoMockDispatch`
+| Spy result headers; creating and updating mocks from real exchanges.
+
+| `Testing.ProbeExecutor`, `Testing.ScenarioExecutor`, `Testing.VariableSubstitutor`, `Testing.AuthProfile`
+| Traffic the proxy generates itself, and the variables and credentials it
+  fills in.
+|===
+
+=== Order of evaluation
+
+The HTTP/1.1 codec fixes the order, and the HTTP/2 codec follows the same
+one per stream. Reading `H1PoolForwarder` top to bottom after the request
+head is parsed and the upgrade checks have passed:
+
+ifdef::env-github[]
+image::images/interception-order.svg[interception order]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=interception-order, format=svg]
+....
+flowchart TD
+    REQ["parsed request"] --> RE["run_rule_engine<br/>(host fast path, then compiled or interpreted)"]
+    RE -->|"rule answered (mock)"| SERVE1["serve response, record"]
+    RE -->|"transformed / unchanged"| AM{"auto-mock<br/>headers?"}
+    AM -->|yes| FWD["forward normally,<br/>create/update the mock from the result"]
+    AM -->|no| BI{"body inspection<br/>required and eligible?"}
+    BI -->|yes| BUF["InspectionBuffer: buffer + decode<br/>body-matcher mocks, body predicates"]
+    BI -->|"no, or over cap"| UHM["url / header mock lookup<br/>(TestMatcher)"]
+    BUF --> UHM
+    UHM -->|"mock matched"| SERVE2["serve mock, record execution"]
+    UHM -->|"spy matched"| SPY["forward with spy_info"]
+    UHM -->|none| FWD
+    SPY --> RESP["upstream response"]
+    FWD --> RESP
+    RESP --> RT["response transformations (rules)"]
+    RT --> SI["SpyInjection: evaluate assertions,<br/>inject reactive-proxy-test-* headers"]
+    SI --> OUT["forward response head verbatim, then body"]
+....
+endif::[]
+
+Rules run first because a rule may retarget the request, and everything
+after it, including mock matching and the SSRF check, must see the
+rewritten target. A mock that a rule itself produces is served
+immediately. Body inspection sits between rules and the mock lookup: when
+the tenant has body-matching mocks or body predicates, the request body is
+buffered through `InspectionBuffer` up to the tenant's cap, and a body that
+exceeds the cap skips inspection with a telemetry event while the request
+is still forwarded. Spies are matched at the same point as mocks but act on
+the *response*: the codec forwards the request with the spy attached and
+evaluates the assertions once the upstream head is in.
+
+=== Routing rules
+
+A rule belongs to a tenant and has a `host_pattern`, a `priority`, an
+`enabled` flag, a `continue` flag, a list of `conditions`, and two lists of
+transformations, one applied to the request and one to the response.
+`continue` decides whether a matched rule ends the scan or lets lower
+priority rules also apply. Transformations act on headers, query
+parameters, path, host, scheme, port and method. Body transformations
+still exist in the schema but are refused at compile time
+(`docs/BODY_MUTATION_DEPRECATION.md`): a streaming proxy cannot rewrite a
+body it does not buffer, and the deprecated feature was retired rather
+than reintroducing the buffer.
+
+`RoutingRuleEngine.apply_rules/3` is called on the request's own process.
+Its fast path asks an ETS cache whether *any* rule's host pattern matches
+this host; most requests to most hosts end here without evaluating a
+single condition. Otherwise `RuleEvaluator` evaluates the tenant's rules
+through the compiled module when one is active for the version the request
+is pinned to, or through the interpreter, and returns one of three
+decisions: unchanged, transformed with the list of rules that fired, or a
+mock response. The request carries bookkeeping either way, the evaluation
+mode and time, and the compiled version, so the recorder can state which
+engine ran even when nothing matched. Which rules fired is written to the
+partitioned `rule_executions` table after the exchange is recorded.
+
+The GenServer behind the engine only owns the cache and statistics and
+reacts to change notifications; evaluation never queues behind it. Rules
+are cached per tenant in ETS by `RoutingRules.Cache`, and both the cache
+and the compiled modules are invalidated by the write hooks on the rule
+resource.
+
+=== Compiling rules and tests
+
+Compilation exists for speed, and the design constraint is *parity by
+construction*: a compiled tenant and an interpreted tenant must make the
+same decisions, or a tenant that turns compilation on would see traffic
+change behaviour.
+
+`RulesCompiler` generates one module per tenant with a multi-clause
+`do_match` function whose clauses follow priority order. The BEAM's
+pattern-match compiler turns those heads into a decision tree. A clause
+head only encodes facts that are provably equivalent to what the
+interpreted matcher computes: an exact ASCII host against a downcased host
+slot, an explicit port, path equality or prefix against a trimmed path,
+single-value methods, and header or query equality. Everything else,
+wildcard and regex hosts, `contains` and `regex` operators, client IP,
+protocol and body conditions, stays in the clause body and is delegated to
+the same `RoutingRuleMatcher` the interpreter uses. Fallthrough and the
+`continue` cascade, which Elixir clause bodies cannot express directly, are
+handled at compile time; `docs/COMPILED_RULE_MATCHING.md` describes the
+mechanics and the measured gain.
+
+`TestsCompiler` does the same for mocks and spies, with one module per
+type, and delegates every unproven condition to `ConditionEvaluator`, the
+single implementation of test conditions shared with `TestMatcher`. That
+module's public functions are an API frozen across releases, because
+compiled test modules are stored as bytecode and loaded by later versions
+of the proxy.
+
+The pipeline around both compilers is the same shape:
+
+. `CompilationSupervisor` fetches the tenant's definitions, compiles them
+  with a 60-second timeout, and refuses concurrent compilations for one
+  tenant.
+. `Storage` (or `TestsStorage`) writes the bytecode and source to the
+  database as a versioned `CompiledModule`, and tracks a
+  `CompilationStatus`. Each tenant can hold many versions with one active
+  per type; clearing the active version means "interpret".
+. `Runtime` (or `TestsRuntime`) loads bytecode with `:code.load_binary/3`
+  and purges superseded versions, so a new version is a hot code swap with
+  no restart.
+. `CompiledVersionPruner`, run by the data cleanup worker, keeps
+  `compiled_versions_to_keep` versions per tenant. It had no caller for a
+  long time, and the accumulated versions eventually froze the rules page.
+
+A proxy user can be pinned to a rule, mock and spy version, and those
+versions travel in the authentication result of every request
+(`rule_version`, `mock_version`, `spy_version`), which is how two clients
+of one tenant can run against different rule sets at once. Compilation
+itself, and per-user pinning, are license-gated controls; interpreted
+evaluation runs everywhere.
+
+=== Tests
+
+A `Testing.Test` has a `type` of `:mock`, `:spy` or `:probe`, a `priority`,
+an `enabled` flag, `conditions`, `assertions`, and a recorded request and
+response including bodies, which for large bodies live in files. A mock's
+response can be served from that stored body, streamed from a file, and
+delayed by `response_delay_ms`.
+
+Matching is by conditions, or by the `REACTIVE-PROXY-TEST-ID` header: a
+test created from a recorded exchange is addressed by an id, the
+identifying condition is a header equality, and the same header is stored
+on the test's request so the editor shows what triggers it. If the recorded
+request already carried the header, under any casing, its value is
+adopted. `TestMatcher` first tries the compiled module when compiled tests
+are enabled for the tenant and falls back to interpretation, keeps a
+no-match cache, and substitutes `{{VARIABLE}}` references from the test's
+environment and the global variables before comparing.
+
+A matched mock is executed by `TestExecutor`, which builds the response,
+and every execution is recorded through `TestExecutionBuffer`, a batched
+ETS-and-flush writer with the same never-drop contract as the exchange
+buffer. A matched spy rides the real exchange: `SpyInjection.evaluate/4`
+runs the assertions against the upstream response and its result is
+serialised into `reactive-proxy-test-*` header lines spliced into the
+response head before it is forwarded. The same evaluation is shared by the
+H1 codec, the H1-to-H2 translator and the H2 codec, so a spy means the
+same thing on every path.
+
+==== Creating mocks from traffic
+
+`AutoMockCreator` turns real exchanges into mocks on request. A client
+adds `REACTIVE-PROXY-TEST-CREATE=true` or `-UPDATE=true` with a test id,
+the request is forwarded normally, and the real response populates the
+test. Create is idempotent: a request that already matches an existing mock
+under the full matching logic is skipped, so a recording session can be
+re-run to add endpoints. The side effect fires from `AutoMockDispatch`
+after the recorder returns the exchange view; centralising it there fixed a
+bug where the bridged H1-to-H2 emit site silently never created mocks.
+`docs/AUTO_MOCK_HEADERS.md` lists every header, including filters,
+sequence routing and body assertions. The headers themselves are stripped
+before forwarding.
+
+==== Probes, scenarios, variables and credentials
+
+A *probe* is a test the proxy runs itself. `ProbeExecutor` sends the
+request through the proxy's own port, authenticating with a single-use
+internal token (<<inbound-lifecycle>>), so the probe is recorded like any
+client request and can hit mocks. A *scenario* (`ScenarioExecutor`)
+sequences steps: enable mocks, run probes, verify that spies fired, wait,
+and always disable what it enabled. Both can run manually, on a cron
+schedule through `Workers.ProbeScheduler` and `Workers.ScenarioScheduler`,
+or by webhook; scheduling is the licensed part.
+
+`VariableSubstitutor` resolves `{{NAME}}` from the active environment
+first and global variables second, decrypts secret values only at
+substitution time and masks them back for display, and caches variables
+in ETS with invalidation on writes. `AuthProfile` binds a host pattern to a
+grant (OAuth2 client credentials, password, refresh token, or a static
+token); at send time `AuthHostMatcher` finds the best profile for the
+target host, `AuthTokenCache` ensures a valid token, and `AuthHeaderWriter`
+sets `Authorization`. Secrets are stored encrypted through the vault and
+only decrypted for the executor. Traffic that carries these credentials is
+why internal connections are always intercepted rather than tunnelled: the
+executors trust the proxy's own certificate for the inner TLS, and that
+trust must never be extended to a real upstream.
+
+=== Staleness
+
+A mock built from a recorded response drifts as the upstream changes.
+`Workers.TestStalenessChecker` samples recent exchanges,
+`SimilarityMatcher` scores them against each test (method and path are
+required; domain, query, headers and status are weighted), and a
+sufficiently different live response becomes a `TestUpdateCandidate` the
+editor offers to adopt. `CandidateSweeper` retires candidates that a later
+ignore rule covers. The thresholds and the request-identity gate that
+decides whether two requests are comparable at all are in
+`docs/TEST_STALENESS.md`.
