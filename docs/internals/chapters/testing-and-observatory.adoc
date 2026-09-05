@@ -1,8 +1,8 @@
 [[testing-and-observatory]]
 == Testing and the Observatory
 
-There are five tiers of testing, and they answer different questions. The
-first three run under ExUnit inside the repository; the last two run
+There are six tiers of testing, and they answer different questions. The
+first three run under ExUnit inside the repository; the last three run
 against a *live* proxy and are what the Observatory schedules and records.
 
 [cols="1,2,2"]
@@ -28,6 +28,10 @@ against a *live* proxy and are what the Observatory schedules and records.
 | Load and conformance
 | `load_test/`, `conformance/`
 | How fast, and how standard-compliant, is a running proxy?
+
+| Download verification
+| `download_test/`
+| Does a large, real transfer survive the proxy byte for byte?
 |===
 
 === ExUnit
@@ -111,10 +115,62 @@ in the matrix. Read the register before touching HTTP/1.1 request parsing
 or the HTTP/2 codec: as of late August 2026 all four HTTP/1.1 suites read
 zero failed, so any red there is new.
 
+=== Download verification
+
+A download run resolves a large, real Maven dependency tree twice, once
+straight from Maven Central and once through the proxy, then compares
+every artifact by SHA-256. A perfect match is evidence that every byte of
+a large transfer survived the proxy; a mismatch names the artifact. It is
+deliberately not a conformance suite: a conformance case is somebody
+else's assertion about a protocol and a red one is a finding to triage,
+while a hash mismatch here is a forwarding defect, full stop. Hence a
+separate run type with a verdict rather than a matrix, and only failing
+artifacts become result rows, classified `missing` (direct only),
+`unexpected` (proxied only) or `hash_mismatch`, with both hashes.
+
+`ReactiveProxy.Download` is the facade. `Download.MavenRunner`
+orchestrates, in a fixed order: prerequisites, mint a credential,
+configure the tenant, run Maven twice, verify, write the report, restore
+the tenant from an `after` block so it happens on every exit path.
+`Download.Settings` and `Download.Verifier` are the pure parts. The runner
+is `download_test/run_download_test.sh`, with the same contract as the
+other runners: streamed output, a JSON report, an exit sentinel. Its
+mechanics are worth knowing:
+
+* Maven runs in a `maven:3-eclipse-temurin-21` docker *sidecar*, because
+  the proxy image carries no JDK; `docker` is a hard prerequisite, checked
+  before any tenant setting is touched. Both legs use the same image, so
+  the two repositories differ only by the proxy.
+* Inside a sibling container a loopback proxy host means the container
+  itself, so it is rewritten to `host.docker.internal` with a host-gateway
+  mapping on Linux, and every bind-mount source is resolved on the host
+  filesystem.
+* The identity is a Basic credential minted on the load-test tenant
+  through `POST /api/test/tenants/:id/test-identities`, never a source
+  IP: Maven cannot bind a source address. The credential exists only in
+  the generated `settings.xml`, XML-escaped, never logged or written to
+  the report. Minting rotates the tenant's minted set, so a download run
+  refuses to start while a load run is active.
+* The sidecar JVM must trust the tenant's CA, or the intercepted handshake
+  dies with `certificate_unknown` and Maven blames a missing plugin. The
+  runner fetches the CA from `GET /api/test/tenants/:id/ca` and imports it
+  into a *copy* of the JDK trust store, so passthrough hosts still serve
+  real certificates. Only the proxied leg gets it.
+* `http1` maps to the tenant protocol `https`: Maven Central is HTTPS-only
+  and a cleartext-only tenant records nothing.
+* The report's status (completed or error) is separate from its result
+  (pass or fail). A run with no baseline is an error, never corruption.
+* `both` is two chained runs, the second created when the first finishes
+  and run even if the first failed. Remote targets are supported, since
+  nothing dials back to loopback.
+
+Counts ride the existing run columns and the run-type figures live in the
+run's configuration, so no migration was needed.
+
 === The Observatory
 
-The Observatory runs the last two tiers on a schedule, against this
-instance or a remote one, and keeps the history.
+The Observatory runs the live tiers on a schedule or on demand, against
+this instance or a remote one, and keeps the history.
 
 ifdef::env-github[]
 image::images/observatory-pipeline.svg[observatory pipeline]
@@ -124,13 +180,15 @@ ifndef::env-github[]
 ....
 flowchart TD
     SCH["Observatory.Schedule<br/>(cron, validated at save)"] -->|"minutely tick"| SW["ScheduleWorker<br/>queue :observatory_scheduler"]
-    SW -->|"execute job, unique per schedule"| PW["PullWorker"]
+    UI["Tab trigger · MCP tool"] -->|"instance queue"| PW
+    SW -->|"execute job, unique per schedule"| PW["PullWorker<br/>creates the TestRun row"]
     PW -->|"new commits + self-update capable"| RW["RestartWorker<br/>enqueue TestWorker, halt the VM"]
-    PW -->|"otherwise"| TW["TestWorker<br/>queue :observatory, one at a time"]
+    PW -->|"otherwise"| TW["TestWorker"]
     RW -.->|"container restarts"| TW
-    TW -->|"wait for target health"| RUN["runner bundle:<br/>system_test / load_test / conformance"]
+    TW -->|"queue_gate: one run at a time,<br/>the rest stay pending, marked queued"| RUN["runner bundle:<br/>system_test / load_test /<br/>conformance / download_test"]
     RUN --> TR["TestRun + TestResult rows<br/>LiveOutput streamed to the UI"]
-    STUCK["StuckRunCleanupWorker<br/>every 5 min: fail stuck runs"] -.-> TR
+    ABORT["RunAbort<br/>row cancelled · queued jobs cancelled<br/>running worker signalled, process group killed"] -.-> RUN
+    STUCK["StuckRunCleanupWorker<br/>every 5 min: fail stuck runs<br/>(queued runs exempt while one executes)"] -.-> TR
 ....
 endif::[]
 
@@ -161,9 +219,39 @@ endif::[]
   its per-case outcomes as results and a diff against the previous run of
   the same suite and target. `StuckRunCleanupWorker` fails runs pending
   for five minutes or running for an hour, and cancels the Oban job a
-  little later.
+  little later. A pending run marked as queued is exempt, but only while
+  another run is actually executing; a queued run with nothing running is
+  stuck after all.
 
 Each instance pins the runs it executes to a private queue started at
 boot, so a run scheduled on one node is not picked up by another. Missing
 rows in the Observatory after a run have, in the past, meant a second
 instance took the job; the `attempted_by` column on the job says which.
+
+Whatever its type, one run executes at a time. Oban does not give this for
+free: manual runs are pinned to the instance queue while scheduled runs
+ride the shared `observatory` queue, so per-queue limits cannot keep the
+two apart. `TestWorker.queue_gate/1` does. A run that finds another one
+`:running` stays `:pending`, is marked as queued in its configuration and
+snoozes its job; a run that was finished or aborted while it waited is
+never resurrected. The instance queue's concurrency is five, not one, and
+the reason is not throughput: the queue also carries the short
+`PullWorker` job that creates the run row, and at a limit of one a trigger
+pressed during a run produced no row at all, so the click looked like it
+did nothing.
+
+Every run type can be aborted, from the tab or from the run's page.
+`Observatory.RunAbort` has to reach three things or the run comes back:
+the row, marked `:cancelled` through an action that afterwards refuses to
+relabel it (the aborted worker unwinds a moment later and would otherwise
+complete it as failed or passed); the queued jobs for that run; and the
+running worker, signalled over PubSub on `observatory:abort:<run_id>`,
+where it is blocked draining the runner's output and kills the process
+group. Killing needs `Observatory.ProcessTree`. The runner is spawned
+through `setsid --wait`, which forks, so the port's pid is the waiter and
+the runner lives in a session and process group of its own, read from
+`/proc`; the tree never returns the BEAM's own group, and a zombie counts
+as dead. Aborting one run of a batch (several conformance suites, both
+download legs, a load sweep) stops the whole batch; a failed leg does not,
+because the remaining legs are independent evidence. `:cancelled` is not
+`:failed`: nothing errored, and the reason names the operator.

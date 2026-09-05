@@ -103,7 +103,7 @@ Where to look under `lib/reactive_proxy/`, by chapter.
 | `telemetry/`, `monitoring/` | Metrics aggregation, health, heartbeat, notifications | <<observability>>
 | `mcp/`, `export_import/` | MCP tools, export and import | <<programmatic-surfaces>>
 | `workers/` | Oban workers | <<background-jobs>>
-| `observatory/`, `conformance/` | Scheduled runs, conformance runners | <<testing-and-observatory>>
+| `observatory/`, `conformance/`, `download/` | Scheduled runs, conformance runners, download verification | <<testing-and-observatory>>
 | `partition/` | Partition naming, periods, maintenance, file cleanup | <<recording>>
 | `search/` | Query building and timelines | <<web-application>>
 |===

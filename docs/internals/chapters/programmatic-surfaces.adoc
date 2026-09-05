@@ -73,7 +73,7 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `CertificateTools`, `ReverseProxyTools` | Tenant CAs, upstream CAs, upstream identities, access certificates, reverse sites and server certificates.
 | `AdminTools` | Proxy users, memberships, variables, tenants.
 | `MetricsTools` | Pool statistics, memory, stream budgets, partitions, cleanup.
-| `ObservatoryTools` | Running and reading system, load and conformance runs.
+| `ObservatoryTools` | Running and reading system, load, conformance and download runs.
 | `SessionTools` | Listing tenants and switching the active one.
 | `VersionTools` | Version history, export and import.
 |===
@@ -99,7 +99,10 @@ behind a load balancer an MCP session must stick to one node.
   maintenance scripts: pool statistics, cache invalidation and similar
   operations, behind a tenant API key.
 * `TestController` under `/api/test` exposes test-mode configuration and
-  data access for *remote* system tests. It is off by default: with
+  data access for *remote* system tests and the Observatory runners,
+  including minting a test identity on a tenant and serving a tenant's CA
+  so a containerised client can trust intercepted traffic. It is off by
+  default: with
   `test_mode_enabled` false every route answers 403 before anything else,
   and every call is audit-logged with the caller's address and agent.
 * `WebhookController` triggers a scenario by `POST` with the scenario's

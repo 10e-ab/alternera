@@ -297,7 +297,9 @@ tasks that need the tree but must not delay it. Each is a fire-and-forget
 * Start this instance's private Observatory run queue in Oban with
   `local_only: true`. The default `start_queue` propagates to every Oban
   instance on the shared database, which is exactly what run pinning must
-  avoid.
+  avoid. Its concurrency is five, not one: the queue also carries the
+  short job that creates a run row, and runs are serialised by the
+  worker's own gate instead (<<testing-and-observatory>>).
 
 === Shutdown
 
