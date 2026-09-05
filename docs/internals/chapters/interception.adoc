@@ -53,16 +53,17 @@ flowchart TD
     REQ["parsed request"] --> RE["run_rule_engine<br/>(host fast path, then compiled or interpreted)"]
     RE -->|"rule answered (mock)"| SERVE1["serve response, record"]
     RE -->|"transformed / unchanged"| AM{"auto-mock<br/>headers?"}
-    AM -->|yes| FWD["forward normally,<br/>create/update the mock from the result"]
+    AM -->|yes| AMF["forward normally, then<br/>create/update the mock<br/>from the real response"]
     AM -->|no| BI{"body inspection<br/>required and eligible?"}
     BI -->|yes| BUF["InspectionBuffer: buffer + decode<br/>body-matcher mocks, body predicates"]
     BI -->|"no, or over cap"| UHM["url / header mock lookup<br/>(TestMatcher)"]
     BUF --> UHM
     UHM -->|"mock matched"| SERVE2["serve mock, record execution"]
     UHM -->|"spy matched"| SPY["forward with spy_info"]
-    UHM -->|none| FWD
+    UHM -->|none| FWD["forward normally"]
     SPY --> RESP["upstream response"]
     FWD --> RESP
+    AMF --> RESP
     RESP --> RT["response transformations (rules)"]
     RT --> SI["SpyInjection: evaluate assertions,<br/>inject reactive-proxy-test-* headers"]
     SI --> OUT["forward response head verbatim, then body"]
@@ -88,8 +89,8 @@ transformations, one applied to the request and one to the response.
 `continue` decides whether a matched rule ends the scan or lets lower
 priority rules also apply. Transformations act on headers, query
 parameters, path, host, scheme, port and method. Body transformations
-still exist in the schema but are refused at compile time
-(`docs/BODY_MUTATION_DEPRECATION.md`): a streaming proxy cannot rewrite a
+still exist in the schema but are refused at compile time: a streaming
+proxy cannot rewrite a
 body it does not buffer, and the deprecated feature was retired rather
 than reintroducing the buffer.
 
@@ -129,8 +130,11 @@ wildcard and regex hosts, `contains` and `regex` operators, client IP,
 protocol and body conditions, stays in the clause body and is delegated to
 the same `RoutingRuleMatcher` the interpreter uses. Fallthrough and the
 `continue` cascade, which Elixir clause bodies cannot express directly, are
-handled at compile time; `docs/COMPILED_RULE_MATCHING.md` describes the
-mechanics and the measured gain.
+handled at compile time. The gain was measured on a tenant with 33 real
+rules, exact hosts and path prefixes: a request matching the last rule
+went from 47 µs interpreted to 1.7 µs compiled, and a request matching no
+rule from 44 µs to 0.36 µs. The interpreter is linear in the rule count,
+about 1.3 µs per rule; the compiled module is not.
 
 `TestsCompiler` does the same for mocks and spies, with one module per
 type, and delegates every unproven condition to `ConditionEvaluator`, the
@@ -200,9 +204,55 @@ under the full matching logic is skipped, so a recording session can be
 re-run to add endpoints. The side effect fires from `AutoMockDispatch`
 after the recorder returns the exchange view; centralising it there fixed a
 bug where the bridged H1-to-H2 emit site silently never created mocks.
-`docs/AUTO_MOCK_HEADERS.md` lists every header, including filters,
-sequence routing and body assertions. The headers themselves are stripped
-before forwarding.
+Every `REACTIVE-PROXY-*` header is stripped before the request is
+forwarded, and any such header that is not one of the control headers
+below becomes a label on the created test.
+
+[cols="2,3"]
+|===
+| Header | Meaning
+
+| `REACTIVE-PROXY-TEST-ID`
+| The test identifier. Required for every operation; it becomes the
+  matching condition of the created test.
+
+| `REACTIVE-PROXY-TEST-CREATE`, `-UPDATE`, `-DELETE`
+| `true`, `mock`, `spy` or `mock,spy`. Forward normally and create or
+  update the test from the real response, or delete the test with that id.
+
+| `REACTIVE-PROXY-TEST-SEQ`
+| Step number for multi-call scenarios, added as a condition so one id can
+  answer differently per step. Dotted values (`22.1`) express nesting.
+
+| `REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL`, `-EXCLUDE-URL`, `-MAX-DEPTH`
+| Which calls get a test: URL regexes (exclude wins) and a cap on the
+  nesting depth of the sequence.
+
+| `REACTIVE-PROXY-TEST-MOCK-URL`, `-SPY-URL`, `-SPY-SEQ`
+| When both types are requested, which calls become mocks and which spies,
+  by URL regex or by exact sequence value.
+
+| `REACTIVE-PROXY-TEST-COUNT-EXCLUDE-PATH`
+| Read by the instrumenting client policy, not the proxy: calls whose path
+  matches are sent no test headers at all.
+
+| `REACTIVE-PROXY-TEST-DELAY`
+| `real` or `auto` mirrors the observed upstream response time; an integer
+  is milliseconds.
+
+| `REACTIVE-PROXY-TEST-LABELS`
+| `key:value` pairs applied to the created test.
+
+| `REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY`, `-SKIP`
+| `auto` (default) pins the request body that was sent, JSON-normalised;
+  `presence` asserts only whether one was sent; `off` asserts nothing.
+  `-SKIP` names the test types exempted.
+|===
+
+An instrumented client answers with a `Reactive-Proxy-Test-Report` header
+summarising its own outbound calls; the proxy folds the entry request's
+spy verdict into that report on the way back, and every exchange that
+matched a test carries the verdict in `Reactive-Proxy-Test-Result`.
 
 ==== Probes, scenarios, variables and credentials
 
@@ -236,6 +286,20 @@ A mock built from a recorded response drifts as the upstream changes.
 required; domain, query, headers and status are weighted), and a
 sufficiently different live response becomes a `TestUpdateCandidate` the
 editor offers to adopt. `CandidateSweeper` retires candidates that a later
-ignore rule covers. The thresholds and the request-identity gate that
-decides whether two requests are comparable at all are in
-`docs/TEST_STALENESS.md`.
+ignore rule covers.
+
+Three rules decide what is reported. A live response is *comparable* only
+when it answered the same request: the test's own conditions must accept
+it, its query keys and values must match, and its body must match exactly,
+as equal JSON or structurally; a live exchange whose body was not recorded
+is never adoptable. Same-endpoint traffic that is *not* this test's request
+feeds a separate *body drift* finding built from JSON key-path presence
+only, never values: a path is *added* when at least three samples and at
+least 20% of the window carry it, *removed* when the test has it and every
+one of at least five samples lacks it, and an object that looks like data
+rather than schema (over 100 keys, over 50 optional across samples, or
+over 9 digit-leading keys) is reported as one guarded path. At most 50
+bodies are analysed per test per run, and a drift finding never offers
+Accept, because no sampled response answered this test's request. Finally,
+two live samples that disagree on a value mark it volatile and suppress
+the diff instead of producing two candidates.

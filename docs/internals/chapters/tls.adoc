@@ -80,7 +80,8 @@ installed on clients before it starts signing. The invariant "an active
 tenant has an active CA" is what makes interception work by default, and
 its failure mode is visible: `SSL.CaNotifications` keeps a persistent
 warning on any tenant without an active CA, whose HTTPS traffic passes
-through untouched, and reconciles it daily and on every activation change.
+through untouched, and reconciles it on every run of the certificate expiry checker and on every
+activation change.
 
 `CertificateManager.get_certificate_for_domain/2` is the hot path. It
 checks an ETS cache keyed by `{hostname, tenant_id}` without touching the
@@ -187,7 +188,7 @@ and anonymous pipes, never argv or a temporary file.
 directions, `:upstream` when the proxy could not verify a server and
 `:client_handshake` when a client could not complete the handshake with
 the proxy's forged leaf, with an error type and remediation guidance shown
-in the monitor. `Workers.CertificateExpiryChecker` runs daily and raises a
+in the monitor. `Workers.CertificateExpiryChecker` runs every four hours and raises a
 persistent notification for any tenant certificate, upstream CA, upstream
 identity, inbound client certificate or server certificate expiring within
 30 days, plus one installation-scoped notification for the endpoint

@@ -6,8 +6,7 @@ hostname rather than traffic that leaves *through* a proxy setting. A
 tenant registers a *reverse site*: one or more public hostnames, a fixed
 upstream, a header policy, and a server certificate. Requests for those
 hostnames reach the shared reverse listeners and are forwarded to the
-upstream by the same codecs the forward door uses. Operator setup is in
-`docs/REVERSE_PROXY.md`; this chapter is about mechanism.
+upstream by the same codecs the forward door uses.
 
 Modules, all under `lib/reactive_proxy/reverse_proxy/`:
 
@@ -106,8 +105,7 @@ endif::[]
 
 `Ingress` reads the request head without consuming body bytes it has not
 already received; whatever it read is passed to the codec as initial data
-so forwarding stays byte-preserving. Then it applies the rules in
-`specs/026-reverse-proxy-support/contracts/ingress_behavior.md`:
+so forwarding stays byte-preserving. Then it applies the wire contract:
 
 * `CONNECT` is answered 405 and closed. The reverse listener is never a
   tunnel.

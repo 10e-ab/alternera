@@ -803,3 +803,19 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - ✅ Applied masking to all body displays (request/response, collapsible and modal views)
   - ✅ Protected search functionality from searching on masked body content
   - ✅ Supports patterns like `client_secret=[^&\s]+` for OAuth and `"password":\s*"[^"]*"` for JSON
+- [ ] Remove the docs superseded by the internals guide (`docs/internals/`)
+  - The guide is self-contained and no longer points at these. Each is a
+    design or implementation write-up whose mechanism the guide now describes;
+    check nothing still open in them is lost, then delete them and update the
+    CLAUDE.md pointers: `docs/WS_RECORDER_DROP_RETHINK.md` (recording chapter),
+    `docs/GENERIC_STREAM_BUFFER_DESIGN.md` (observability),
+    `docs/COMPILED_RULE_MATCHING.md` (interception),
+    `docs/RATE_LIMITING_IMPLEMENTATION.md` (tenancy and auth),
+    `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md` (multi-instance),
+    `docs/BODY_MUTATION_DEPRECATION.md` (interception).
+  - Operator and reference docs stay: `METRICS.md`, `SYSTEM_NOTIFICATIONS.md`,
+    `REVERSE_PROXY.md`, `MCP_README.md`, `STORAGE_CONFIGURATION.md`,
+    `FREE_MODE.md`, `LICENSED_FEATURES.md`, `AUTO_MOCK_HEADERS.md`,
+    `TEST_STALENESS.md`, `CONFORMANCE_FINDINGS.md`, `LIVEVIEW_PERFORMANCE.md`
+    and `load_test/TUNING.md`. The guide covers their mechanism; they cover
+    setup and day-to-day use.

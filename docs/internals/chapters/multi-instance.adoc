@@ -1,9 +1,7 @@
 [[multi-instance]]
 == Multi-instance deployment
 
-Several proxy instances can share one database behind a load balancer.
-The plan that made this safe, the hazard inventory it started from and
-the production topology are in `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md`;
+Several proxy instances can share one database behind a load balancer;
 `deploy/ha-example/` is a runnable two-instance HAProxy stack. This
 chapter records what is cluster-safe, what is per node on purpose, and
 what is still open.

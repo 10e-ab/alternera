@@ -24,7 +24,8 @@ a caller uses.
 | MCP
 | `/mcp`
 | The Model Context Protocol server, over a hundred tools, for AI agents
-  and editor integrations. Setup in `docs/MCP_README.md`.
+  and editor integrations. A client authenticates with an API key and
+  keeps a session through the `MCP-Session-ID` header.
 
 | Plain controllers
 | `/api/system`, `/api/test`, `/api/webhooks`, `/export`, `/health`, `/up`

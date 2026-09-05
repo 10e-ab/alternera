@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Proxy.Streaming.H1PoolSupervisor do
   @moduledoc """
-  `DynamicSupervisor` that owns the per-key poolboy pools. Pools are
+  `DynamicSupervisor` that owns the per-key NimblePool pools. Pools are
   started lazily by `H1ConnectionPool.acquire/5` and named via
   `H1PoolRegistry`, so the registry entry's lifetime tracks pool exit.
 

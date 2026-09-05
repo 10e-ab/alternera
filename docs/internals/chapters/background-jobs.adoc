@@ -21,8 +21,10 @@ Queues, from `config/config.exs`:
 | `observatory_scheduler` | 1 | The schedule tick, kept off the `observatory` queue so a multi-minute run can never delay the tick past its minute and silently skip an exact-minute schedule.
 |===
 
-Two plugins run: `Oban.Met` for the dashboard's metrics and a pruner that
-keeps sixty days of completed jobs. Each instance also starts a private
+Three plugins run: `Oban.Met` for the dashboard's metrics, a pruner that
+keeps sixty days of completed jobs, and `Oban.Plugins.Cron`. The crontab
+behind the cadences below lives in `config/runtime.exs`, not
+`config.exs`, because one entry reads `TEST_STALENESS_CRON` at boot. Each instance also starts a private
 `local_only` queue at boot for the Observatory runs pinned to it
 (<<boot-and-supervision>>).
 
@@ -33,12 +35,12 @@ keeps sixty days of completed jobs. Each instance also starts a private
 | Worker | Cadence | What it does
 
 | `Workers.PartitionMaintenanceWorker`
-| daily
+| every 3 hours
 | Ensures tenant partitions exist, creates periods four weeks ahead, moves
   misrouted rows out of the default partition.
 
 | `Workers.PartitionCleanupWorker`
-| hourly, per tenant
+| every 3 hours, per tenant
 | Drops partitions past the tenant's retention per table type and deletes
   the matching body directories.
 
@@ -57,7 +59,7 @@ keeps sixty days of completed jobs. Each instance also starts a private
 | Runs the health self-check and raises or clears notifications.
 
 | `Workers.CertificateExpiryChecker`, `Workers.ApiKeyExpiryChecker`
-| daily
+| every 4 hours
 | Warn 30 days before expiry, escalate at 7, keep warning after, clear on
   delete or disable.
 

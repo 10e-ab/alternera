@@ -81,8 +81,7 @@ the proxy, so the difference is the proxy's overhead. Results are a JSON
 file and an ASCII table; `Observatory.MetricsParser` reads either. The
 scenarios under `load_test/scenarios/` cover connection bursts, slow
 clients and slow upstreams (backpressure in both directions) and mixed
-mock and keep-alive traffic, and `load_test/TUNING.md` explains which
-settings move which numbers. One scenario at a time, `-s 1`, is the way
+mock and keep-alive traffic. One scenario at a time, `-s 1`, is the way
 to iterate; a run is reported as failed when its success rate is zero,
 after a period in which such runs passed silently.
 
@@ -106,8 +105,8 @@ in `ReactiveProxy.Conformance`:
 
 Most are Docker-only and some need a one-time prepare script. The
 findings the suites produced, what was fixed and what was waived with a
-reason, are the register in `docs/CONFORMANCE_FINDINGS.md`;
-`Conformance.Waivers` encodes the waivers so a waived case reads as such
+reason, are kept in a numbered findings register, one entry per finding
+with its status; `Conformance.Waivers` encodes the waivers so a waived case reads as such
 in the matrix. Read the register before touching HTTP/1.1 request parsing
 or the HTTP/2 codec: as of late August 2026 all four HTTP/1.1 suites read
 zero failed, so any red there is new.
@@ -123,7 +122,7 @@ endif::[]
 ifndef::env-github[]
 [mermaid, target=observatory-pipeline, format=svg]
 ....
-flowchart LR
+flowchart TD
     SCH["Observatory.Schedule<br/>(cron, validated at save)"] -->|"minutely tick"| SW["ScheduleWorker<br/>queue :observatory_scheduler"]
     SW -->|"execute job, unique per schedule"| PW["PullWorker"]
     PW -->|"new commits + self-update capable"| RW["RestartWorker<br/>enqueue TestWorker, halt the VM"]
@@ -131,7 +130,7 @@ flowchart LR
     RW -.->|"container restarts"| TW
     TW -->|"wait for target health"| RUN["runner bundle:<br/>system_test / load_test / conformance"]
     RUN --> TR["TestRun + TestResult rows<br/>LiveOutput streamed to the UI"]
-    STUCK["StuckRunCleanupWorker<br/>every 5 min"] -.-> TR
+    STUCK["StuckRunCleanupWorker<br/>every 5 min: fail stuck runs"] -.-> TR
 ....
 endif::[]
 

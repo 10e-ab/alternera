@@ -106,27 +106,28 @@ flowchart TD
     A["Accepted socket<br/>handshake token held"] --> IP{"Per-IP limit"}
     IP -->|exceeded| R503["503, close"]
     IP -->|ok| DET["ConnectionProtocolDetector<br/>first bytes"]
+    DET -->|"timeout / error"| CLOSE0["close"]
     DET -->|"PRI * HTTP/2.0 …"| H2C["h2c prior knowledge"]
     DET -->|"0x16 0x03 …"| TLS["TLS ClientHello"]
-    DET -->|anything else| H1["HTTP/1.1"]
-    DET -->|timeout / error| CLOSE["close"]
+    DET -->|"anything else"| H1["HTTP/1.1"]
 
-    H2C --> POL1{"plaintext policy"}
-    H1 --> POL2{"plaintext policy"}
-    POL1 -->|deny| CLOSE
-    POL2 -->|deny| R400["400, close"]
+    H2C --> POL1{"plaintext<br/>policy"}
+    POL1 -->|deny| CLOSE1["close, no bytes"]
     POL1 -->|allow| H2D["preface check → IP auth →<br/>Http2Handler.dispatch_streaming_or_handle"]
-    POL2 -->|allow| CONNQ{"CONNECT?"}
-    CONNQ -->|yes| CONNECT["Connect.handle_connect_request"]
-    CONNQ -->|no| AUTH["authenticate_for_streaming"]
-    AUTH --> FWD["PathSelector → Forwarder.handle_connection"]
 
     TLS --> SI["SecureIngress.tls_accept<br/>endpoint cert, client cert, preamble"]
-    SI --> CLS["classify decrypted stream"]
-    CLS -->|CONNECT| CONNECT
+    SI --> CLS["classify the decrypted stream"]
+    CLS -->|"TLS record"| CLOSE2["close"]
     CLS -->|h2c| H2D
-    CLS -->|HTTP/1.1| AUTH
-    CLS -->|TLS record| CLOSE
+    CLS -->|CONNECT| CONNECT["Connect.handle_connect_request"]
+    CLS -->|"HTTP/1.1 request"| AUTH["authenticate_for_streaming"]
+
+    H1 --> POL2{"plaintext<br/>policy"}
+    POL2 -->|deny| R400["400, close"]
+    POL2 -->|allow| CONNQ{"CONNECT?"}
+    CONNQ -->|"yes"| CONNECT
+    CONNQ -->|"any other method"| AUTH
+    AUTH --> FWD["PathSelector → Forwarder.handle_connection"]
 ....
 endif::[]
 

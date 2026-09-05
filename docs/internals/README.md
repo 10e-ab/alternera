@@ -35,6 +35,9 @@ Homebrew gem binary on macOS when the asdf shim has no ruby version pinned.
 - Every claim about behaviour points at the module that implements it, so a
   reader can verify the text against the code. When code and text disagree,
   the code wins and the text is the bug.
+- The guide is self-contained. It never points at another file under
+  `docs/`; a fact worth knowing is stated here, and the setup-oriented
+  operator docs are separate by design.
 - Diagrams show mechanism (which process owns what, which order things
   happen in), not decoration. If a diagram would only restate a list, use
   the list.

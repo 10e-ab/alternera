@@ -56,8 +56,8 @@ ifndef::env-github[]
 flowchart LR
     subgraph clients["Clients"]
         C1["Apps and tools<br/>configured to use a proxy"]
-        C2["Browsers, agents,<br/>CI jobs"]
         C3["Internet clients of a<br/>registered hostname"]
+        C2["Browsers, agents,<br/>CI jobs"]
     end
 
     subgraph node["One ReactiveProxy node"]
@@ -68,15 +68,14 @@ flowchart LR
         REC["Recording pipeline"]
     end
 
+    UP["Upstreams<br/>forward: whatever host the request names<br/>reverse: the site's fixed upstream"]
     DB[("PostgreSQL<br/>four repos, partitioned traffic tables")]
-    UP1["Any upstream"]
-    UP2["The site's fixed upstream"]
 
-    C1 --> FWD --> CODECS --> UP1
-    C3 --> REV --> CODECS --> UP2
-    C2 --> WEB
+    C1 --> FWD --> CODECS
+    C3 --> REV --> CODECS
+    CODECS --> UP
     CODECS --> REC --> DB
-    WEB <--> DB
+    C2 --> WEB <--> DB
 ....
 endif::[]
 
@@ -174,8 +173,8 @@ Two mechanisms look alike and are different.
 feature atom is checked against configuration with a default that depends
 on whether the installation is licensed; supervisors read a boot-time
 snapshot instead so that a restart never blocks on a live check. The
-catalogue of what each gate actually blocks is in
-`docs/LICENSED_FEATURES.md`, and it is deliberately precise: several gates
+catalogue of what each gate actually blocks is in <<tenancy-and-auth>>,
+and it is deliberately precise: several gates
 cover only a control or a configuration surface while the engine underneath
 runs regardless.
 

@@ -5,9 +5,7 @@ The UI is Phoenix LiveView. Every page is a LiveView under
 `lib/reactive_proxy_web/live/`, most pages are split into tab
 LiveComponents, and the few JavaScript hooks that exist are for charts,
 clipboard and browser visibility. This chapter is about the patterns the
-pages share, not a tour of each page; the LiveView-specific coding rules
-are in `lib/reactive_proxy_web/CLAUDE.md` and the performance rules in
-`docs/LIVEVIEW_PERFORMANCE.md`.
+pages share, not a tour of each page.
 
 [cols="1,2"]
 |===

@@ -131,7 +131,8 @@ flowchart TD
     UPG -->|websocket| WS["WebSocketUpgrade"]
     UPG -->|h2c| H2C["H2cUpgrade"]
     UPG -->|no| INT["interception:<br/>mocks · rules · body inspection"]
-    INT -->|"mock answered"| REC1["record, next request"]
+    INT -->|"mock answered"| REC1["record the mock exchange"]
+    REC1 -->|"next request"| RH
     INT --> OUT["resolve_outbound_protocol<br/>bridging? → h2/h2c, else http1/https1"]
     OUT --> POL["BridgePolicy.check_outbound_policy"]
     POL -->|refused| R403["refuse"]
@@ -155,7 +156,8 @@ refuses before dispatch. The principle for what is refused was settled by
 the conformance work: refuse what cannot be represented faithfully (a line
 that would be dropped but forwarded, a byte that cannot be recorded, a
 field two hops read differently) and forward everything else untouched.
-`docs/CONFORMANCE_FINDINGS.md` records every case and its decision.
+The conformance findings register records every case and its decision
+(<<testing-and-observatory>>).
 
 The outbound protocol is decided by two facts: the upstream scheme, and
 whether this exchange bridges. Bridging is on when the tenant forces it,

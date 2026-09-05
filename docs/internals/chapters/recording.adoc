@@ -4,10 +4,10 @@
 Recording is the reason the proxy exists, and it has one policy that
 overrides every performance consideration: *nothing is dropped*. When
 recording cannot keep up, traffic slows down. When the database is
-unavailable, traffic stalls until it returns. The history of how that
-policy was reached, and the inventory of every loss point that was found
-and closed, is in `docs/WS_RECORDER_DROP_RETHINK.md`; this chapter
-describes the pipeline that implements it.
+unavailable, traffic stalls until it returns. The policy was settled in
+July 2026 after a sweep that inventoried every point where a row could be
+lost, from buffer shedding to silent rescue clauses, and closed each one;
+this chapter describes the pipeline as it stands.
 
 [cols="1,2"]
 |===
@@ -182,8 +182,8 @@ Forwarding is independent of the tee in every mode. Files live in a date
 tree, `{storage_dir}/tenants/{tenant_id}/[ws/]{YYYY}/{MM}/{DD}/`, and the
 row references the path. An older period tree written by
 `StreamingBodyCollector` is still swept by retention so existing
-installations reclaim it. The storage root is configured per
-`docs/STORAGE_CONFIGURATION.md`.
+installations reclaim it. The storage root is `BODY_STORAGE_DIR`, or the
+application's `priv` directory when unset.
 
 === Redaction and masking
 
@@ -250,10 +250,10 @@ performance metrics. Partition bounds are expressed as UUIDv7 bounds where
 the key is the row id, generated deterministically by `Partition.UUIDv7`
 with the random bits zeroed or maxed.
 
-Two Oban workers maintain this. `PartitionMaintenanceWorker` runs daily:
+Two Oban workers maintain this. `PartitionMaintenanceWorker` runs every three hours:
 it ensures every active tenant has its partitions, creates periods four
 weeks ahead, and moves rows that landed in the default partition to where
-they belong. `PartitionCleanupWorker` runs hourly per tenant: for each
+they belong. `PartitionCleanupWorker` runs on the same cadence, per tenant: for each
 table type it finds partitions older than that tenant's retention setting
 (`http_exchanges_retention`, `websocket_sessions_retention` and the rest,
 each bounded by the installation's minimum and maximum), drops them, which

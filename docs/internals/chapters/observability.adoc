@@ -5,9 +5,7 @@ The proxy watches itself in three ways: it aggregates telemetry into
 per-minute metrics with history, it runs a health self-check and turns
 findings into operator notifications, and it feeds the monitor's live
 views through a batching buffer so a busy node cannot drown a browser
-session. Operator-facing documentation is in `docs/METRICS.md` and
-`docs/SYSTEM_NOTIFICATIONS.md`; this chapter is about how the pieces are
-wired.
+session. This chapter is about how the pieces are wired.
 
 [cols="1,2"]
 |===
@@ -43,9 +41,8 @@ wired.
 Hot paths emit `:telemetry` events fire-and-forget. A handler sends each
 event to `PerformanceMetrics`, a single GenServer that accumulates them in
 memory and flushes a snapshot every minute. Nothing on a hot path ever
-blocks on this process. The list of subscribed events is the contract in
-`specs/033-metrics-rework/contracts/telemetry_events.md`, exposed as
-`subscribed_events/0` so a test can hold the module to it. That contract
+blocks on this process. The list of subscribed events is exposed as `subscribed_events/0`, so a
+test can hold the module to its contract. That contract
 was rebuilt from scratch: before the rework the aggregator subscribed to
 about 95 events of which six still had a live emitter, and carried about
 70 permanently-zero columns behind the rest.
@@ -156,8 +153,8 @@ hidden view stops receiving batches rather than accumulating them; the
 `VisibilityHook` maps a hidden browser tab to a pause. When a buffer is
 full, messages are dropped with a count in the batch. This is the one
 place in the system where dropping is by design: the buffer feeds screens,
-not storage, and `docs/GENERIC_STREAM_BUFFER_DESIGN.md` records the
-reasoning.
+not storage, and a screen that missed a batch is refreshed by the next
+one.
 
 `Telemetry.RecordingBufferDepth` samples every recording buffer's ETS
 depth and mailbox every second, emits a telemetry event per buffer, tracks
