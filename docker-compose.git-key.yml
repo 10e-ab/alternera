@@ -1,0 +1,35 @@
+# Optional overlay: give Observatory an SSH deploy key for git fetch/pull.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.git-key.yml up -d
+#
+# Requires GIT_SSH_KEY_FILE in .env (or the environment) — a HOST path to the
+# private key, e.g. /home/you/.ssh/observatory_deploy. See .env.example.
+#
+# Why this is a separate file rather than a default in docker-compose.yml:
+# the key is optional, and a bind mount has no way to say "absent". Written
+# unconditionally as `${GIT_SSH_KEY_FILE}:/run/secrets/git_deploy_key:ro`, an
+# unset variable produced `:/run/secrets/git_deploy_key:ro`, which compose
+# rejects — and because compose validates the whole file before doing
+# anything, EVERY command failed, including ones that only touched postgres.
+#
+# Supplying a default instead would be worse. PullWorker.git_ssh_env/0
+# (lib/reactive_proxy/observatory/pull_worker.ex) decides on File.exists?
+# alone, so any stand-in counts as a real key: it then runs git with
+# `-i <path> -o IdentitiesOnly=yes`, and IdentitiesOnly explicitly bars the
+# fallback to your SSH agent. An empty /dev/null key therefore fails auth
+# HARDER than no key at all. A non-existent host path is no better — docker
+# creates missing bind sources as DIRECTORIES, which File.exists? also
+# accepts. With the mount simply absent, PullWorker logs "does not exist,
+# using default SSH config" and falls back correctly.
+#
+# `:?` below turns a missing variable into a named error at the point where
+# the key is actually being asked for, instead of a parse failure that takes
+# the whole project down.
+
+services:
+  app:
+    environment:
+      GIT_SSH_KEY_PATH: /run/secrets/git_deploy_key
+    volumes:
+      - ${GIT_SSH_KEY_FILE:?set GIT_SSH_KEY_FILE to the host path of the Observatory deploy key, or drop this -f overlay}:/run/secrets/git_deploy_key:ro
