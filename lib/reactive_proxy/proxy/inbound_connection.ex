@@ -443,8 +443,4 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
       destination_attribute :inbound_connection_id
     end
   end
-
-  aggregates do
-    count :request_count, :http_exchanges
-  end
 end

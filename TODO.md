@@ -111,8 +111,10 @@
     never drops — so today the whole node blocks together)? What would depth
     metrics/graphs look like per tenant, and what's the cost (buffer + writer +
     gauge per tenant per buffer type)?
-- [ ] Four aggregates still read traffic tables unbounded (spun out of the traffic-table
-  time-range rule, 2026-09-02)
+- [x] Four aggregates still read traffic tables unbounded (spun out of the traffic-table
+  time-range rule, 2026-09-02) — DONE 2026-09-05: all four deleted (nothing loaded them;
+  the connection pair was not even public, every consumer reads the stored
+  `total_request_count` counter)
   - `RequireTimeRange` cannot protect aggregates: `count`/`max` over a relationship never
     run a read action, so no preparation sees them. `ProxyUser.total_requests`/`last_used_at`
     were converted to bounded calculations (24h, id-pruned) for exactly this reason, matching

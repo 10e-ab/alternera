@@ -1394,18 +1394,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
       public? true
     end
 
-    count :http_exchange_count, :http_exchanges do
-      description "Total number of HTTP exchanges recorded for this tenant"
-      public? true
-    end
-
     count :api_key_count, :valid_api_keys do
       description "Number of valid API keys for this tenant"
-      public? true
-    end
-
-    count :certificate_error_count, :certificate_errors do
-      description "Number of certificate errors for this tenant"
       public? true
     end
   end
