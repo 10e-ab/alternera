@@ -337,4 +337,62 @@ defmodule ReactiveProxyWeb.ClientCertificatesTabTest do
                Ash.get(UpstreamClientCertificate, cert.id, tenant: tenant.id, authorize?: false)
     end
   end
+
+  describe "pagination" do
+    test "shows ten certificates and moves the eleventh to page 2", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      fx: fx
+    } do
+      certs =
+        for i <- 1..11 do
+          create_cert(tenant, fx, %{name: "Paged Identity #{i}"})
+        end
+
+      first = List.first(certs)
+      eleventh = List.last(certs)
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert row_count(view, "#client-certificates-list") == 10
+      assert has_element?(view, "#client-cert-active-badge-#{first.id}")
+      refute has_element?(view, "#client-cert-active-badge-#{eleventh.id}")
+      assert has_element?(view, "[phx-click='certificates_page'][phx-value-page='2']")
+
+      view
+      |> element("[phx-click='certificates_page'][phx-value-page='2']")
+      |> render_click()
+
+      assert row_count(view, "#client-certificates-list") == 1
+      assert has_element?(view, "#client-cert-active-badge-#{eleventh.id}")
+      refute has_element?(view, "#client-cert-active-badge-#{first.id}")
+    end
+
+    test "renders no pagination control while every certificate fits on one page", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      fx: fx
+    } do
+      for i <- 1..3, do: create_cert(tenant, fx, %{name: "Short List Identity #{i}"})
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert row_count(view, "#client-certificates-list") == 3
+      refute has_element?(view, "[phx-click='certificates_page']")
+    end
+  end
+
+  # Row elements of a `reactive_simple_table` body, which carry
+  # `data-palette-row` and hang directly off the table's id.
+  defp row_count(view, table_selector) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#{table_selector} > [data-palette-row]")
+    |> Enum.count()
+  end
 end

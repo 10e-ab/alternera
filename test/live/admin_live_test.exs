@@ -254,6 +254,46 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
       assert html =~ alice_email
       refute html =~ bob_email
     end
+
+    test "page_change pages users and clamps a page past the end", %{
+      conn: conn,
+      admin_user: admin_user,
+      unique_id: unique_id
+    } do
+      # 21 users in total (the two from setup plus 19 here), so page 2 of the
+      # 20-per-page table holds exactly one row.
+      for i <- 1..19 do
+        create_user(%{
+          email: "paged-#{i}-#{unique_id}@test.com",
+          name: "Paged User #{i}"
+        })
+      end
+
+      conn = log_in_user(conn, admin_user)
+
+      {:ok, view, html} = live(conn, "/admin")
+
+      assert stream_row_count(html, "users") == 20
+      assert html =~ "Page 1"
+
+      html =
+        view
+        |> element("button[phx-click='page_change'][phx-value-page='2']")
+        |> render_click()
+
+      assert html =~ "Page 2"
+      assert stream_row_count(html, "users") == 1
+
+      # A stale page number — the page a delete emptied out — lands on the last
+      # real page rather than an empty table.
+      html =
+        view
+        |> element("button[phx-click='page_change'][phx-value-page='1']")
+        |> render_click(%{"page" => "99"})
+
+      assert html =~ "Page 2"
+      assert stream_row_count(html, "users") == 1
+    end
   end
 
   describe "tenants management" do
@@ -407,6 +447,57 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
       assert html =~ "Alpha Corp"
       refute html =~ "Beta LLC"
     end
+
+    test "page_change pages tenants and clamps a page past the end", %{
+      conn: conn,
+      admin_user: admin_user,
+      unique_id: unique_id
+    } do
+      # The search filter pins the result set to these 21 tenants, so page 2 of
+      # the 20-per-page table holds exactly one row whatever else the database
+      # holds.
+      prefix = "PagedTenant-#{unique_id}"
+      for i <- 0..20, do: create_tenant(%{name: "#{prefix}-#{i}"})
+
+      conn = log_in_user(conn, admin_user)
+
+      {:ok, view, _html} = live(conn, "/admin")
+
+      view
+      |> element("[phx-value-tab='tenants']")
+      |> render_click()
+
+      page_one =
+        view
+        |> element("input[phx-keyup='search_tenants']")
+        |> render_keyup(%{value: prefix})
+
+      assert stream_row_count(page_one, "tenants") == 20
+      assert page_one =~ "Page 1"
+
+      page_two =
+        view
+        |> element("button[phx-click='page_change'][phx-value-page='2']")
+        |> render_click()
+
+      assert page_two =~ "Page 2"
+      assert stream_row_count(page_two, "tenants") == 1
+
+      # The 21st tenant is a row page 1 never showed.
+      [overflow] = matched_names(page_two, prefix)
+      refute page_one =~ overflow
+
+      # A stale page number — the page a delete emptied out — lands on the last
+      # real page rather than an empty table.
+      clamped =
+        view
+        |> element("button[phx-click='page_change'][phx-value-page='1']")
+        |> render_click(%{"page" => "99"})
+
+      assert clamped =~ "Page 2"
+      assert stream_row_count(clamped, "tenants") == 1
+      assert clamped =~ overflow
+    end
   end
 
   describe "error handling" do
@@ -424,4 +515,20 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
   end
 
   # Helper functions are provided by ReactiveProxy.TestHelpers
+
+  # Both admin tables render through LiveView streams, whose rows carry
+  # "<stream name>-<id>" DOM ids — counting those is how we tell a page of
+  # rows from an empty table.
+  defp matched_names(html, prefix) do
+    ~r/#{prefix}-\d+/
+    |> Regex.scan(html)
+    |> List.flatten()
+    |> Enum.uniq()
+  end
+
+  defp stream_row_count(html, stream_name) do
+    ~r/id="#{stream_name}-[0-9a-f-]{36}"/
+    |> Regex.scan(html)
+    |> length()
+  end
 end

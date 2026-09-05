@@ -13,8 +13,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     TenantCertificate
   }
 
-  @per_page 10
-  @domain_certs_per_page 10
+  alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @impl true
   def mount(socket) do
@@ -36,7 +35,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
       |> assign(:domain_cert_total_pages, 1)
       |> assign(:domain_cert_total_count, 0)
       |> assign(:show_domain_cert_form, false)
-      |> assign(:domain_certs_per_page, @domain_certs_per_page)
+      |> assign(:domain_certs_per_page, Pagination.per_page())
       |> assign(:domain_cert_form, to_form(%{"domain" => ""}))
 
     {:ok, socket}
@@ -339,13 +338,11 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   end
 
   def handle_event("certificates_page", %{"page" => page}, socket) do
-    page = page |> String.to_integer() |> max(1) |> min(socket.assigns.certificates_total_pages)
-    {:noreply, paginate_certificates(socket, page)}
+    {:noreply, paginate_certificates(socket, Pagination.parse_page(page))}
   end
 
   def handle_event("domain_cert_page", %{"page" => page}, socket) do
-    page = page |> String.to_integer() |> max(1) |> min(socket.assigns.domain_cert_total_pages)
-    {:noreply, paginate_domain_certs(socket, page)}
+    {:noreply, paginate_domain_certs(socket, Pagination.parse_page(page))}
   end
 
   def handle_event("download_domain_cert", %{"domain" => domain}, socket) do
@@ -405,17 +402,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   end
 
   defp paginate_certificates(socket, page) do
-    all = socket.assigns.all_certificates
-    total = length(all)
-    total_pages = if total > 0, do: ceil(total / @per_page), else: 1
-    page = min(page, total_pages)
-    page_items = all |> Enum.drop((page - 1) * @per_page) |> Enum.take(@per_page)
-
-    socket
-    |> assign(:certificates, page_items)
-    |> assign(:certificates_page, page)
-    |> assign(:certificates_total_pages, total_pages)
-    |> assign(:certificates_total_count, total)
+    Pagination.assign_page(socket, :certificates, socket.assigns.all_certificates, page)
   end
 
   defp generate_and_save_certificate(params, tenant_id, current_user) do
@@ -532,21 +519,9 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   end
 
   defp paginate_domain_certs(socket, page) do
-    all = socket.assigns.all_domain_certificates
-    total = length(all)
-    total_pages = if total > 0, do: ceil(total / @domain_certs_per_page), else: 1
-    page = min(page, total_pages)
-
-    page_items =
-      all
-      |> Enum.drop((page - 1) * @domain_certs_per_page)
-      |> Enum.take(@domain_certs_per_page)
-
-    socket
-    |> assign(:domain_certificates, page_items)
-    |> assign(:domain_cert_page, page)
-    |> assign(:domain_cert_total_pages, total_pages)
-    |> assign(:domain_cert_total_count, total)
+    Pagination.assign_page(socket, :domain_cert, socket.assigns.all_domain_certificates, page,
+      as: :domain_certificates
+    )
   end
 
   defp find_default_cert_id(certificates) do

@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
 
   alias ReactiveProxy.Proxy.ReverseSite
   alias ReactiveProxy.SSL.ServerCertificate
+  alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @scheme_options [{"http", "HTTP"}, {"https", "HTTPS"}]
 
@@ -38,7 +39,8 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
       |> assign(:site_form_error, nil)
       |> assign(:list_error, nil)
       |> assign(:master_switch_error, nil)
-      |> stream(:sites, [])
+      |> assign(:all_sites, [])
+      |> Pagination.assign_page(:sites, [], 1)
 
     {:ok, socket}
   end
@@ -75,6 +77,16 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
   end
 
   @impl true
+  def handle_event("sites_page", %{"page" => page}, socket) do
+    {:noreply,
+     Pagination.assign_page(
+       socket,
+       :sites,
+       socket.assigns.all_sites,
+       Pagination.parse_page(page)
+     )}
+  end
+
   def handle_event("toggle_reverse_proxy", _params, socket) do
     tenant = socket.assigns.tenant_record
     new_value = !socket.assigns.rp_enabled
@@ -328,7 +340,8 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
     socket
     |> assign(:sites_by_id, Map.new(sites, &{&1.id, &1}))
     |> assign(:site_count, length(sites))
-    |> stream(:sites, sites, reset: true)
+    |> assign(:all_sites, sites)
+    |> Pagination.assign_page(:sites, sites, socket.assigns.sites_page)
   end
 
   defp reload_certificates(socket) do

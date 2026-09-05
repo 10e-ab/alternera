@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
   import ReactiveProxyWeb.NotificationHelpers
 
   alias ReactiveProxy.Accounts.User
+  alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @page_size 20
 
@@ -121,38 +122,14 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
     {:noreply, socket}
   end
 
+  # One event for previous/next/goto, like every other paginated table. The
+  # requested page is clamped to the last real page inside load_users/1, which
+  # is the only place that knows how many rows there are.
   @impl true
-  def handle_event("prev_page", _params, socket) do
-    page = max(1, socket.assigns.current_page - 1)
-
+  def handle_event("page_change", %{"page" => page}, socket) do
     socket =
       socket
-      |> assign(:current_page, page)
-      |> load_users()
-
-    {:noreply, socket}
-  end
-
-  @impl true
-  def handle_event("next_page", _params, socket) do
-    page = min(socket.assigns.total_pages, socket.assigns.current_page + 1)
-
-    socket =
-      socket
-      |> assign(:current_page, page)
-      |> load_users()
-
-    {:noreply, socket}
-  end
-
-  @impl true
-  def handle_event("goto_page", %{"page" => page}, socket) do
-    page = SafeParams.to_page(page)
-    page = min(socket.assigns.total_pages, page)
-
-    socket =
-      socket
-      |> assign(:current_page, page)
+      |> assign(:current_page, Pagination.parse_page(page))
       |> load_users()
 
     {:noreply, socket}
@@ -244,9 +221,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
   defp load_users(socket) do
     sort_field = socket.assigns.user_sort_field
     sort_direction = socket.assigns.user_sort_direction
-    page = socket.assigns.current_page
     per_page = socket.assigns.per_page
-    offset = (page - 1) * per_page
     current_user = socket.assigns.current_user
 
     base_query =
@@ -268,6 +243,11 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
           0
       end
 
+    # Clamp before reading: a page number left over from before a delete would
+    # otherwise offset past the end and render an empty table.
+    total_pages = Pagination.total_pages(total_count, per_page)
+    page = socket.assigns.current_page |> Pagination.parse_page() |> min(total_pages)
+
     # Then get paginated results with only needed fields
     query =
       base_query
@@ -282,7 +262,7 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
         :last_signed_in_at
       ])
       |> Ash.Query.sort([{sort_field, sort_direction}])
-      |> Ash.Query.offset(offset)
+      |> Ash.Query.offset(Pagination.offset(page, per_page))
       |> Ash.Query.limit(per_page)
 
     users =
@@ -308,10 +288,10 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
       end
 
     displayed_count = length(users)
-    total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
 
     socket
     |> stream(:users, users, reset: true)
+    |> assign(:current_page, page)
     |> assign(:displayed_count, displayed_count)
     |> assign(:total_count, total_count)
     |> assign(:total_pages, total_pages)

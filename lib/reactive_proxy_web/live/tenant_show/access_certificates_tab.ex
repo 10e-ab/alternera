@@ -45,6 +45,7 @@ defmodule ReactiveProxyWeb.TenantShow.AccessCertificatesTab do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.SSL.Pkcs12
   alias ReactiveProxy.SSL.ProxyClientCertificate
+  alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @expiry_warning_days 30
 
@@ -67,7 +68,8 @@ defmodule ReactiveProxyWeb.TenantShow.AccessCertificatesTab do
       # the reveal cannot be reopened.
       |> assign(:generated_certificate, nil)
       |> assign(:list_error, nil)
-      |> stream(:certificates, [])
+      |> assign(:all_certificates, [])
+      |> Pagination.assign_page(:certificates, [], 1)
 
     {:ok, socket}
   end
@@ -101,6 +103,16 @@ defmodule ReactiveProxyWeb.TenantShow.AccessCertificatesTab do
   end
 
   @impl true
+  def handle_event("certificates_page", %{"page" => page}, socket) do
+    {:noreply,
+     Pagination.assign_page(
+       socket,
+       :certificates,
+       socket.assigns.all_certificates,
+       Pagination.parse_page(page)
+     )}
+  end
+
   def handle_event("show_register_certificate_modal", _params, socket) do
     guard_licensed(socket, fn ->
       socket =
@@ -545,7 +557,8 @@ defmodule ReactiveProxyWeb.TenantShow.AccessCertificatesTab do
     socket
     |> assign(:certificates_by_id, Map.new(certificates, &{&1.id, &1}))
     |> assign(:certificate_count, length(certificates))
-    |> stream(:certificates, certificates, reset: true)
+    |> assign(:all_certificates, certificates)
+    |> Pagination.assign_page(:certificates, certificates, socket.assigns.certificates_page)
   end
 
   # The register form's proxy-user select: the tenant's proxy users, by

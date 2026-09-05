@@ -82,6 +82,14 @@ defmodule ReactiveProxyWeb.ProxyUsersTabTest do
     )
   end
 
+  # Rows are read whole and sliced in memory, and the read has no ORDER BY, so
+  # the tests below assert on WHICH ids are on a page, never on their order.
+  defp visible_user_ids(view, ids) do
+    Enum.filter(ids, &has_element?(view, "#edit-proxy-user-#{&1}"))
+  end
+
+  @pagination "[data-palette-section='Proxy Users'] [data-palette-pagination]"
+
   defp open_create_modal(view) do
     view
     |> element("#new-proxy-user")
@@ -483,6 +491,62 @@ defmodule ReactiveProxyWeb.ProxyUsersTabTest do
 
       view |> element("#close-new-proxy-user") |> render_click()
       refute has_element?(view, "#new-proxy-user-credentials")
+    end
+  end
+
+  describe "pagination" do
+    test "shows ten rows per page and reaches the eleventh on page 2", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      ids =
+        for _ <- 1..11 do
+          create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any}).id
+        end
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert_eventually(fn ->
+        assert length(visible_user_ids(view, ids)) == 10
+      end)
+
+      page_one = visible_user_ids(view, ids)
+      assert has_element?(view, @pagination)
+
+      view |> element(@pagination <> " button", "Next") |> render_click()
+
+      page_two = visible_user_ids(view, ids)
+
+      assert page_two == ids -- page_one,
+             "page 2 must show exactly the row that did not fit on page 1"
+
+      assert length(page_two) == 1
+
+      # ...and back again.
+      view |> element(@pagination <> " button", "Previous") |> render_click()
+      assert visible_user_ids(view, ids) == page_one
+    end
+
+    test "renders no pagination control when every user fits on one page", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      ids =
+        for _ <- 1..3 do
+          create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any}).id
+        end
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert_eventually(fn ->
+        assert length(visible_user_ids(view, ids)) == 3
+      end)
+
+      refute has_element?(view, @pagination)
     end
   end
 

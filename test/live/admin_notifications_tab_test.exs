@@ -195,6 +195,68 @@ defmodule ReactiveProxyWeb.AdminNotificationsTabTest do
     end
   end
 
+  describe "pagination" do
+    setup %{conn: conn, super_admin: super_admin} do
+      {:ok, conn: log_in_user(conn, super_admin)}
+    end
+
+    # Notifications are ordered newest first, so the oldest row is the one
+    # pushed off page 1 — that is the row page 2 has to be holding.
+    defp create_notifications(count) do
+      Enum.map(1..count, fn n ->
+        # inserted_at is microsecond-resolution; make the ordering unambiguous.
+        Process.sleep(2)
+        create_notification(%{title: "Installation notice #{n}"})
+      end)
+    end
+
+    test "a full page shows no pagination control", %{conn: conn} do
+      create_notifications(10)
+
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(view, "#installation-notifications-count", "10")
+      refute has_element?(view, "[data-palette-pagination]")
+    end
+
+    test "an eleventh notification splits the list across two pages", %{conn: conn} do
+      [oldest | _rest] = notifications = create_notifications(11)
+      newest = List.last(notifications)
+
+      {:ok, view, _html} = live(conn, @path)
+
+      # The count badge reports the whole list, not the visible page.
+      assert has_element?(view, "#installation-notifications-count", "11")
+      assert has_element?(view, "[data-palette-pagination]")
+      assert has_element?(view, "#notification-#{newest.id}")
+      refute has_element?(view, "#notification-#{oldest.id}")
+
+      view
+      |> element("[data-palette-pagination] button[phx-value-page='2']")
+      |> render_click()
+
+      assert has_element?(view, "#notification-#{oldest.id}")
+      refute has_element?(view, "#notification-#{newest.id}")
+    end
+
+    test "acknowledging a row on page 2 re-slices against the whole list", %{conn: conn} do
+      [oldest | _rest] = create_notifications(11)
+
+      {:ok, view, _html} = live(conn, @path)
+
+      view
+      |> element("[data-palette-pagination] button[phx-value-page='2']")
+      |> render_click()
+
+      view |> element("#acknowledge-notification-#{oldest.id}") |> render_click()
+
+      # Still on page 2, still showing the row it just acknowledged — an
+      # acknowledge must not silently bounce the reader back to page 1.
+      assert has_element?(view, "#notification-#{oldest.id}")
+      assert has_element?(view, "#installation-notifications-count", "11")
+    end
+  end
+
   describe "actions" do
     setup %{conn: conn, super_admin: super_admin} do
       {:ok, conn: log_in_user(conn, super_admin)}

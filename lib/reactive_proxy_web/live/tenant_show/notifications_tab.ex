@@ -9,10 +9,14 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
   import Ash.Expr
 
   alias ReactiveProxy.Accounts.Notification
+  alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @impl true
   def mount(socket) do
-    {:ok, assign(socket, :notifications, [])}
+    {:ok,
+     socket
+     |> assign(:all_notifications, [])
+     |> Pagination.assign_page(:notifications, [], 1)}
   end
 
   @impl true
@@ -36,6 +40,16 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
   end
 
   @impl true
+  def handle_event("notifications_page", %{"page" => page}, socket) do
+    {:noreply,
+     Pagination.assign_page(
+       socket,
+       :notifications,
+       socket.assigns.all_notifications,
+       Pagination.parse_page(page)
+     )}
+  end
+
   def handle_event("acknowledge", %{"id" => notification_id}, socket) do
     actor = ReactiveProxy.SystemActor.new()
     tenant_id = socket.assigns.tenant.id
@@ -119,7 +133,15 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
           []
       end
 
-    assign(socket, :notifications, notifications)
+    # The full list is kept so acknowledging a row on page 3 re-slices against
+    # every notification rather than against the ten currently on screen.
+    socket
+    |> assign(:all_notifications, notifications)
+    |> Pagination.assign_page(
+      :notifications,
+      notifications,
+      Map.get(socket.assigns, :notifications_page, 1)
+    )
   end
 
   @impl true
@@ -135,14 +157,17 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
                 All notifications for this tenant, including dismissed ones.
               </p>
             </div>
-            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300">
-              {length(@notifications)}
+            <span
+              id="tenant-notifications-count"
+              class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+            >
+              {@notifications_total_count}
             </span>
           </div>
         </div>
 
-        <%= if @notifications == [] do %>
-          <div class="px-6 py-12 text-center">
+        <%= if @notifications_total_count == 0 do %>
+          <div id="tenant-notifications-empty" class="px-6 py-12 text-center">
             <.icon name="hero-bell-slash" class="mx-auto h-12 w-12 text-gray-400" />
             <h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-white">No notifications</h3>
             <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
@@ -150,9 +175,13 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
             </p>
           </div>
         <% else %>
-          <div class="divide-y divide-gray-200 dark:divide-gray-700">
+          <div
+            id="tenant-notifications-list"
+            class="divide-y divide-gray-200 dark:divide-gray-700"
+          >
             <div
               :for={notification <- @notifications}
+              id={"tenant-notification-#{notification.id}"}
               class={[
                 "px-6 py-4 flex items-start gap-4",
                 (notification.acknowledged || notification.resolved_at) &&
@@ -248,6 +277,15 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
               </div>
             </div>
           </div>
+
+          <.reactive_pagination
+            current_page={@notifications_page}
+            total_pages={@notifications_total_pages}
+            total_count={@notifications_total_count}
+            per_page={Pagination.per_page()}
+            page_event="notifications_page"
+            target={@myself}
+          />
         <% end %>
       </div>
     </div>

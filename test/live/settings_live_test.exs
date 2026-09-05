@@ -136,6 +136,61 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
     end
   end
 
+  describe "API keys tab pagination" do
+    # The control used to be gated in the template on a hardcoded
+    # `total_count > 10`; it is now driven by the page count the shared
+    # `ReactiveProxyWeb.Live.Shared.Pagination` helper computes.
+
+    test "a table that exactly fills one page renders no pagination control", %{
+      conn: conn,
+      user: user,
+      tenant: tenant,
+      unique_id: unique_id
+    } do
+      names = create_user_api_keys(user, tenant, unique_id, 10)
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/settings")
+
+      html = view |> element("[phx-value-tab='api']") |> render_click()
+
+      assert length(names_shown(html, names)) == 10
+      refute has_element?(view, "button[phx-click='api_keys_page']")
+    end
+
+    test "one row past a full page opens a second page holding it", %{
+      conn: conn,
+      user: user,
+      tenant: tenant,
+      unique_id: unique_id
+    } do
+      names = create_user_api_keys(user, tenant, unique_id, 11)
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/settings")
+
+      first_page =
+        view
+        |> element("[phx-value-tab='api']")
+        |> render_click()
+        |> names_shown(names)
+
+      assert length(first_page) == 10
+
+      assert has_element?(view, "button[phx-click='api_keys_page'][phx-value-page='2']")
+
+      second_page =
+        view
+        |> element("button[phx-click='api_keys_page'][phx-value-page='2']")
+        |> render_click()
+        |> names_shown(names)
+
+      # The one key the first page could not hold, and no other.
+      assert length(second_page) == 1
+      assert MapSet.new(first_page ++ second_page) == MapSet.new(names)
+    end
+  end
+
   describe "SSL certificates tab" do
     test "shows no-active-CA warning when the tenant has no active CA", %{
       conn: conn,
@@ -270,6 +325,17 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
       assert html =~ "enable HTTPS interception"
     end
   end
+
+  # Names end in a marker so "key-1-1-x" is never a substring of "key-1-10-x".
+  defp create_user_api_keys(user, tenant, unique_id, count) do
+    Enum.map(1..count, fn n ->
+      name = "key-#{unique_id}-#{n}-x"
+      create_api_key(user, tenant, %{name: name})
+      name
+    end)
+  end
+
+  defp names_shown(html, names), do: Enum.filter(names, &String.contains?(html, &1))
 
   # Helper functions are provided by ReactiveProxy.TestHelpers
 end

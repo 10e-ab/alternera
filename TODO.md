@@ -1,7 +1,74 @@
 # TODO List
 - [ ] Add "Download large files from Maven" to observatory
-- [ ] Add pagination to Tables in Admin, i.e Proxy Users, Tenant Members, API Keys
+- [x] Add pagination to Tables in Admin, i.e Proxy Users, Tenant Members, API Keys
   - Also unify the UI in admin
+  - DONE 2026-09-05. Tenant Members and API Keys already paginated; the real gaps
+    were Proxy Users, the four cert/site tabs, Authorization Profiles and both
+    notification feeds. Now: one helper
+    (`ReactiveProxyWeb.Live.Shared.Pagination` — `assign_page/5` slices and writes
+    the four assigns `reactive_pagination` reads, `parse_page/1` re-exports
+    `SafeParams.to_page/1`, `offset/2` + `total_pages/2` for the two tables that
+    page in the DB), replacing seven copy-pasted `paginate_*` helpers. One page
+    size (10) for tenant tables; Admin Users/Tenants keep 20 and keep DB paging —
+    they are the only unbounded ones. One event shape (`page_event=` +
+    `phx-value-page`); the three-event `prev/next/goto` pattern is gone from admin.
+    Every `:if={@x_total_count > 10}` guard deleted — the component already hides
+    itself at one page, and the guard hardcoded the page size.
+  - Table markup unified: Proxy Users (a card list) and the four cert/site tabs
+    (hand-rolled flex tables duplicating `reactive_simple_table`'s header CSS)
+    all render through `reactive_simple_table` now; their streams became plain
+    lists, since none used `stream_insert`/`stream_delete` and pagination needs a
+    list. `reactive_badge` gained `attr :rest, :global` (it could not carry an
+    `id` or `title`, which is *why* tabs hand-rolled badge spans) plus indigo /
+    amber / orange / cyan; `reactive_pagination` gained an optional `id` for pages
+    that render more than one control.
+  - Also fixed en route: `goto_page` never clamped, so a stale page number after a
+    delete rendered an empty admin table — the clamp now lives in `load_users/1` /
+    `load_tenants/1`, the only place that knows the row count, so it covers every
+    path. Authorization Profiles' `find_profile/2` and token-status map now read
+    the full list, not the visible page, or every row on page 2+ would have been
+    "not found" by its own action buttons.
+  - NOT done (deliberate scope): `tests_live`, `observatory_live`,
+    `scenarios_tab`, `executions_tab`, `tests_list_tab`, `metrics_tab` and
+    `routing_rules_live/index` still hand-roll `ceil(total_count / per_page)` —
+    they are other pages, not admin tables, and several page in the database
+    against traffic tables. They are the obvious next users of the helper.
+  - Untested surfaces found: `certificates_tab` (tenant CA + domain certs) and
+    `ssl_verification_tab` (upstream CAs) have no test file at all — their
+    pagination refactor is covered only by the helper's unit tests.
+  - Width fixes found by looking at the running app (none of these are covered by
+    tests — they are layout, and the suite cannot see them):
+    - ⚠️ The conversion to `reactive_simple_table` DROPPED the `min-w-[Nrem]`
+      wrappers the four hand-rolled tables had, and the shared component had no
+      floor of its own (`w-full min-w-0`). Below ~1024px the `flex-1 min-w-0`
+      column shrank toward zero and its `break-all` content stacked ONE CHARACTER
+      PER LINE. `reactive_simple_table` now takes a `min_width` attr (default nil)
+      and the four tabs pass back their original floors (64/64/56/52rem).
+      Any new table with a flexible column holding unbreakable content — a cert
+      subject, a fingerprint, a URL — needs one.
+    - Proxy Users was hiding its Authentication and Usage columns below `lg`/`xl`
+      while the Access Certificates table on the SAME page scrolled instead. Two
+      responsive strategies on one page is the drift this task existed to remove,
+      and hiding Authentication is worst on the tab that is about authentication.
+      Both now scroll.
+    - The Variables tab's environment selector was a tab strip
+      (`nav[aria-label="Environments"]`) with `whitespace-nowrap` tabs,
+      `space-x-8` and NO overflow container, so with SIX environments it was
+      1182px inside an 889px box and pushed the WHOLE PAGE sideways. It is now a
+      dropdown (operator's call) — one control regardless of how
+      many environments exist, and it shares the row with Add Variable. It uses
+      the app's TOOLBAR select style (compact `text-xs px-2 py-1 rounded` inside a
+      `phx-change` form with an `aria-label`, as on the Metrics tab), NOT
+      `reactive_select`/`reactive_filter_select` — those are the form-field and
+      filter-panel styles (`h-[38px] px-3 py-2 text-sm` with a block label above),
+      which is a different control for a different job. The
+      `select_env_tab` handler is unchanged: the select is wrapped in a
+      `phx-change` form whose field is named `id`, so it still arrives as
+      `%{"id" => env_id}`.
+    - The Environments card list was the last unpaginated stream on the tenant
+      page. Paginated — but `environments_list` stays the FULL list, because the
+      selector strip below must offer every environment, not just the visible
+      page. There is a test pinning exactly that.
 - [x] We should improve the notification system to include critical events such as: 
    - Our error logging for "CRITICAL: 3192 ports open (threshold: 1000)
    - Have the system call its own health check and report errors

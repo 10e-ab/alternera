@@ -11,16 +11,15 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   require Ash.Query
 
   alias ReactiveProxy.Testing.{Environment, Variable}
-
-  @per_page 10
+  alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @impl true
   def mount(socket) do
     socket =
       socket
-      |> stream(:environments, [])
       |> assign(:environments_empty?, true)
       |> assign(:environments_list, [])
+      |> Pagination.assign_page(:environments, [], 1)
       |> assign(:all_global_variables, [])
       |> assign(:global_variables, [])
       |> assign(:global_variables_page, 1)
@@ -86,16 +85,22 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
     {:noreply, socket}
   end
 
-  def handle_event("global_variables_page", %{"page" => page}, socket) do
-    page =
-      page |> String.to_integer() |> max(1) |> min(socket.assigns.global_variables_total_pages)
+  def handle_event("environments_page", %{"page" => page}, socket) do
+    {:noreply,
+     Pagination.assign_page(
+       socket,
+       :environments,
+       socket.assigns.environments_list,
+       Pagination.parse_page(page)
+     )}
+  end
 
-    {:noreply, paginate_global_variables(socket, page)}
+  def handle_event("global_variables_page", %{"page" => page}, socket) do
+    {:noreply, paginate_global_variables(socket, Pagination.parse_page(page))}
   end
 
   def handle_event("env_variables_page", %{"page" => page}, socket) do
-    page = page |> String.to_integer() |> max(1) |> min(socket.assigns.env_variables_total_pages)
-    {:noreply, paginate_env_variables(socket, page)}
+    {:noreply, paginate_env_variables(socket, Pagination.parse_page(page))}
   end
 
   # Environment modal handlers
@@ -173,9 +178,9 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
 
             socket =
               socket
-              |> stream(:environments, environments, reset: true)
               |> assign(:environments_empty?, environments == [])
               |> assign(:environments_list, environments)
+              |> Pagination.assign_page(:environments, environments, 1)
               |> assign(:selected_env_id, selected_env_id)
               |> assign(:all_env_variables, env_variables)
               |> paginate_env_variables(1)
@@ -467,9 +472,9 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
         else: []
 
     socket
-    |> stream(:environments, environments, reset: true)
     |> assign(:environments_empty?, environments == [])
     |> assign(:environments_list, environments)
+    |> Pagination.assign_page(:environments, environments, 1)
     |> assign(:all_global_variables, global_variables)
     |> paginate_global_variables(1)
     |> assign(:all_env_variables, env_variables)
@@ -535,31 +540,11 @@ defmodule ReactiveProxyWeb.TenantShow.VariablesTab do
   end
 
   defp paginate_global_variables(socket, page) do
-    all = socket.assigns.all_global_variables
-    total = length(all)
-    total_pages = if total > 0, do: ceil(total / @per_page), else: 1
-    page = min(page, total_pages)
-    page_items = all |> Enum.drop((page - 1) * @per_page) |> Enum.take(@per_page)
-
-    socket
-    |> assign(:global_variables, page_items)
-    |> assign(:global_variables_page, page)
-    |> assign(:global_variables_total_pages, total_pages)
-    |> assign(:global_variables_total_count, total)
+    Pagination.assign_page(socket, :global_variables, socket.assigns.all_global_variables, page)
   end
 
   defp paginate_env_variables(socket, page) do
-    all = socket.assigns.all_env_variables
-    total = length(all)
-    total_pages = if total > 0, do: ceil(total / @per_page), else: 1
-    page = min(page, total_pages)
-    page_items = all |> Enum.drop((page - 1) * @per_page) |> Enum.take(@per_page)
-
-    socket
-    |> assign(:env_variables, page_items)
-    |> assign(:env_variables_page, page)
-    |> assign(:env_variables_total_pages, total_pages)
-    |> assign(:env_variables_total_count, total)
+    Pagination.assign_page(socket, :env_variables, socket.assigns.all_env_variables, page)
   end
 
   defp format_ash_error(%Ash.Error.Invalid{} = error) do

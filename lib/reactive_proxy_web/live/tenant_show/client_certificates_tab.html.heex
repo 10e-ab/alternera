@@ -21,143 +21,130 @@
       <.reactive_alert_box variant="error" class="mb-4" message={@list_error} />
     </div>
 
-    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden border border-gray-300 dark:border-gray-600">
-      <div class="overflow-x-auto">
-        <div class="min-w-[64rem]">
-          <%!-- Header row --%>
-          <div class="flex items-center w-full bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
-            <div class="px-4 py-3 w-44 flex-shrink-0">Name / Status</div>
-            <div class="px-4 py-3 w-56 flex-shrink-0">Subject</div>
-            <div class="px-4 py-3 flex-1 min-w-0">Host Patterns</div>
-            <div class="px-4 py-3 w-48 flex-shrink-0">Expires</div>
-            <div class="px-4 py-3 w-52 flex-shrink-0">Fingerprint (SHA-256)</div>
-            <div class="px-4 py-3 w-28 flex-shrink-0">Actions</div>
-          </div>
+    <.reactive_simple_table
+      min_width="min-w-[64rem]"
+      id="client-certificates-list"
+      rows={@certificates}
+      empty_message="No client certificates yet. Upload one to present a client identity to upstream servers that require mTLS."
+      resizable={false}
+    >
+      <:col :let={cert} label="Name / Status" class="w-44 flex-shrink-0">
+        <div class="font-medium text-gray-900 dark:text-white">
+          <div class="truncate" title={cert.name}>{cert.name}</div>
           <div
-            id="client-certificates-list"
-            phx-update="stream"
-            class="divide-y divide-gray-200 dark:divide-gray-700"
+            :if={cert.description}
+            class="truncate text-xs font-normal text-gray-500 dark:text-gray-300"
+            title={cert.description}
           >
-            <div
-              id="client-certificates-empty"
-              class="hidden only:block px-4 py-6 text-sm text-gray-500 dark:text-gray-300 text-center"
-            >
-              No client certificates yet. Upload one to present a client identity to upstream servers that require mTLS.
-            </div>
-            <div
-              :for={{dom_id, cert} <- @streams.certificates}
-              id={dom_id}
-              class="flex items-center w-full text-sm"
-            >
-              <div class="px-4 py-3 w-44 flex-shrink-0 font-medium text-gray-900 dark:text-white">
-                <div class="truncate" title={cert.name}>{cert.name}</div>
-                <div
-                  :if={cert.description}
-                  class="truncate text-xs font-normal text-gray-500 dark:text-gray-300"
-                  title={cert.description}
-                >
-                  {cert.description}
-                </div>
-                <% {active_color, active_label} = active_badge(cert.active) %>
-                <span id={"client-cert-active-badge-#{cert.id}"} class="inline-block mt-1">
-                  <.reactive_badge color={active_color} variant="small">
-                    {active_label}
-                  </.reactive_badge>
-                </span>
-              </div>
-              <div class="px-4 py-3 w-56 flex-shrink-0">
-                <code
-                  class="text-xs font-mono text-gray-600 dark:text-gray-300 break-all"
-                  title={cert.subject}
-                >
-                  {cert.subject}
-                </code>
-                <div class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                  {cert.key_type}
-                </div>
-              </div>
-              <div class="px-4 py-3 flex-1 min-w-0">
-                <code class="text-sm font-mono text-purple-600 dark:text-purple-400 break-all">
-                  {Enum.join(cert.host_patterns || [], ", ")}
-                </code>
-              </div>
-              <div class="px-4 py-3 w-48 flex-shrink-0">
-                <% {badge_color, badge_label} = expiry_badge(cert.valid_until) %>
-                <div class="flex items-center gap-2">
-                  <span class="text-gray-700 dark:text-gray-300">
-                    {format_date(cert.valid_until)}
-                  </span>
-                  <span id={"client-cert-expiry-badge-#{cert.id}"}>
-                    <.reactive_badge color={badge_color} variant="pill">
-                      {badge_label}
-                    </.reactive_badge>
-                  </span>
-                </div>
-              </div>
-              <div class="px-4 py-3 w-52 flex-shrink-0">
-                <div class="flex items-center gap-1">
-                  <code class="text-xs font-mono text-gray-600 dark:text-gray-300">
-                    {truncated_fingerprint(cert.fingerprint_sha256)}
-                  </code>
-                  <button
-                    :if={cert.fingerprint_sha256}
-                    type="button"
-                    id={"copy-client-fingerprint-#{cert.id}"}
-                    phx-hook="CopyContent"
-                    data-copy-text={cert.fingerprint_sha256}
-                    class="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded transition-colors"
-                    aria-label="Copy full fingerprint"
-                    title="Copy full fingerprint"
-                  >
-                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-              <div class="px-4 py-3 w-28 flex-shrink-0">
-                <div class="flex items-center gap-2">
-                  <button
-                    :if={cert.active}
-                    type="button"
-                    id={"deactivate-client-certificate-#{cert.id}"}
-                    phx-click="deactivate_certificate"
-                    phx-value-id={cert.id}
-                    phx-target={@myself}
-                    class="text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300"
-                    title="Deactivate — stop presenting this identity to upstreams"
-                  >
-                    <.icon name="hero-pause-circle" class="w-4 h-4" />
-                  </button>
-                  <button
-                    :if={!cert.active}
-                    type="button"
-                    id={"activate-client-certificate-#{cert.id}"}
-                    phx-click="activate_certificate"
-                    phx-value-id={cert.id}
-                    phx-target={@myself}
-                    class="text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
-                    title="Activate — present this identity to matching upstreams"
-                  >
-                    <.icon name="hero-play-circle" class="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    id={"delete-client-certificate-#{cert.id}"}
-                    phx-click="delete_certificate"
-                    phx-value-id={cert.id}
-                    phx-target={@myself}
-                    data-confirm={"Are you sure you want to delete the client certificate \"#{cert.name}\"? Upstreams requiring this identity will start rejecting connections."}
-                    class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
-                    title="Delete"
-                  >
-                    <.icon name="hero-trash" class="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            </div>
+            {cert.description}
           </div>
+          <% {active_color, active_label} = active_badge(cert.active) %>
+          <span id={"client-cert-active-badge-#{cert.id}"} class="inline-block mt-1">
+            <.reactive_badge color={active_color} variant="small">
+              {active_label}
+            </.reactive_badge>
+          </span>
         </div>
-      </div>
-    </div>
+      </:col>
+      <:col :let={cert} label="Subject" class="w-56 flex-shrink-0">
+        <code
+          class="text-xs font-mono text-gray-600 dark:text-gray-300 break-all"
+          title={cert.subject}
+        >
+          {cert.subject}
+        </code>
+        <div class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+          {cert.key_type}
+        </div>
+      </:col>
+      <:col :let={cert} label="Host Patterns" class="flex-1 min-w-0">
+        <code class="text-sm font-mono text-purple-600 dark:text-purple-400 break-all">
+          {Enum.join(cert.host_patterns || [], ", ")}
+        </code>
+      </:col>
+      <:col :let={cert} label="Expires" class="w-48 flex-shrink-0">
+        <% {badge_color, badge_label} = expiry_badge(cert.valid_until) %>
+        <div class="flex items-center gap-2">
+          <span class="text-gray-700 dark:text-gray-300">
+            {format_date(cert.valid_until)}
+          </span>
+          <span id={"client-cert-expiry-badge-#{cert.id}"}>
+            <.reactive_badge color={badge_color} variant="pill">
+              {badge_label}
+            </.reactive_badge>
+          </span>
+        </div>
+      </:col>
+      <:col :let={cert} label="Fingerprint (SHA-256)" class="w-52 flex-shrink-0">
+        <div class="flex items-center gap-1">
+          <code class="text-xs font-mono text-gray-600 dark:text-gray-300">
+            {truncated_fingerprint(cert.fingerprint_sha256)}
+          </code>
+          <button
+            :if={cert.fingerprint_sha256}
+            type="button"
+            id={"copy-client-fingerprint-#{cert.id}"}
+            phx-hook="CopyContent"
+            data-copy-text={cert.fingerprint_sha256}
+            class="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded transition-colors"
+            aria-label="Copy full fingerprint"
+            title="Copy full fingerprint"
+          >
+            <.icon name="hero-clipboard-document" class="w-4 h-4" />
+          </button>
+        </div>
+      </:col>
+      <:col :let={cert} label="Actions" class="w-28 flex-shrink-0">
+        <div class="flex items-center gap-2">
+          <button
+            :if={cert.active}
+            type="button"
+            id={"deactivate-client-certificate-#{cert.id}"}
+            phx-click="deactivate_certificate"
+            phx-value-id={cert.id}
+            phx-target={@myself}
+            class="text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300"
+            title="Deactivate — stop presenting this identity to upstreams"
+          >
+            <.icon name="hero-pause-circle" class="w-4 h-4" />
+          </button>
+          <button
+            :if={!cert.active}
+            type="button"
+            id={"activate-client-certificate-#{cert.id}"}
+            phx-click="activate_certificate"
+            phx-value-id={cert.id}
+            phx-target={@myself}
+            class="text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
+            title="Activate — present this identity to matching upstreams"
+          >
+            <.icon name="hero-play-circle" class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            id={"delete-client-certificate-#{cert.id}"}
+            phx-click="delete_certificate"
+            phx-value-id={cert.id}
+            phx-target={@myself}
+            data-confirm={"Are you sure you want to delete the client certificate \"#{cert.name}\"? Upstreams requiring this identity will start rejecting connections."}
+            class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
+            title="Delete"
+          >
+            <.icon name="hero-trash" class="w-4 h-4" />
+          </button>
+        </div>
+      </:col>
+    </.reactive_simple_table>
+
+    <.reactive_pagination
+      id="client-certificates-pagination"
+      current_page={@certificates_page}
+      total_pages={@certificates_total_pages}
+      total_count={@certificates_total_count}
+      per_page={Pagination.per_page()}
+      page_event="certificates_page"
+      target={@myself}
+    />
   </.reactive_section>
 
   <%!-- Upload Modal --%>

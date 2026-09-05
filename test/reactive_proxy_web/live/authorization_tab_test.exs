@@ -266,6 +266,65 @@ defmodule ReactiveProxyWeb.AuthorizationTabTest do
     end
   end
 
+  describe "pagination" do
+    test "an 11th profile moves to page 2 and stays actionable there", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      # by_tenant sorts on host_pattern, so zero-padded patterns fix which
+      # profile lands on which page.
+      profiles =
+        for i <- 1..11 do
+          n = String.pad_leading(to_string(i), 2, "0")
+          create_profile(tenant, %{name: "Paged Profile #{n}", host_pattern: "p#{n}.example.com"})
+        end
+
+      eleventh = List.last(profiles)
+
+      conn = log_in_user(conn, admin)
+
+      {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=authorization")
+
+      assert html =~ "Paged Profile 01"
+      refute html =~ "Paged Profile 11"
+
+      html =
+        view
+        |> element("button[phx-click='profiles_page'][phx-value-page='2']")
+        |> render_click()
+
+      assert html =~ "Paged Profile 11"
+      refute html =~ "Paged Profile 01"
+
+      # Row actions look the profile up in the full list, not the visible page.
+      assert has_element?(view, "#fetch-token-#{eleventh.id}")
+
+      html =
+        view
+        |> element("#toggle-profile-#{eleventh.id}")
+        |> render_click()
+
+      assert html =~ "Disabled"
+      assert html =~ "Paged Profile 11"
+    end
+
+    test "a single-page profile list renders no pagination control", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      create_profile(tenant, %{name: "Only Profile"})
+
+      conn = log_in_user(conn, admin)
+
+      {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=authorization")
+
+      assert html =~ "Only Profile"
+      refute has_element?(view, "button[phx-click='profiles_page']")
+    end
+  end
+
   describe "non-admin member gating (isolated component host)" do
     test "sees the table and masked secrets but no write controls", %{
       tenant: tenant,

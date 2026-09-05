@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
 
   alias ReactiveProxy.Testing.AuthProfile
   alias ReactiveProxy.Testing.AuthTokenCache
+  alias ReactiveProxyWeb.Live.Shared.Pagination
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
 
   @oauth2_grant_types ~w(oauth2_client_credentials oauth2_password oauth2_refresh_token)
@@ -32,7 +33,11 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
   def mount(socket) do
     socket =
       socket
+      |> assign(:all_profiles, [])
       |> assign(:profiles, [])
+      |> assign(:profiles_page, 1)
+      |> assign(:profiles_total_pages, 1)
+      |> assign(:profiles_total_count, 0)
       |> assign(:token_statuses, %{})
       |> assign(:show_profile_modal, false)
       |> assign(:editing_profile, nil)
@@ -95,6 +100,10 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
 
         {:noreply, socket}
     end
+  end
+
+  def handle_event("profiles_page", %{"page" => page}, socket) do
+    {:noreply, Pagination.assign_page(socket, :profiles, socket.assigns.all_profiles, page)}
   end
 
   def handle_event("hide_profile_modal", _params, socket) do
@@ -236,7 +245,9 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
     end
   end
 
-  defp find_profile(socket, id), do: Enum.find(socket.assigns.profiles, &(&1.id == id))
+  # Reads the full list, not the visible page: a row on page 2 is still a row
+  # the fetch/toggle/delete events have to find.
+  defp find_profile(socket, id), do: Enum.find(socket.assigns.all_profiles, &(&1.id == id))
 
   defp create_profile(params, socket) do
     tenant_id = socket.assigns.tenant.id
@@ -354,7 +365,8 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
     profiles = load_profiles(socket.assigns.tenant.id, socket.assigns.current_user)
 
     socket
-    |> assign(:profiles, profiles)
+    |> assign(:all_profiles, profiles)
+    |> Pagination.assign_page(:profiles, profiles, socket.assigns.profiles_page)
     |> refresh_token_statuses()
   end
 
@@ -368,7 +380,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
     tenant_id = socket.assigns.tenant.id
 
     statuses =
-      Map.new(socket.assigns.profiles, fn profile ->
+      Map.new(socket.assigns.all_profiles, fn profile ->
         {profile.id, AuthTokenCache.status(tenant_id, profile.id, nil)}
       end)
 

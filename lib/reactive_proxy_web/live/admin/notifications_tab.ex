@@ -54,14 +54,16 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
   alias ReactiveProxy.Accounts.Notification
   alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.SystemActor
+  alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @impl true
   def mount(socket) do
     {:ok,
      socket
-     |> assign(:notifications, [])
+     |> assign(:all_notifications, [])
      |> assign(:revision, nil)
-     |> assign(:initialized, false)}
+     |> assign(:initialized, false)
+     |> Pagination.assign_page(:notifications, [], 1)}
   end
 
   @impl true
@@ -91,6 +93,16 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
   end
 
   @impl true
+  def handle_event("notifications_page", %{"page" => page}, socket) do
+    {:noreply,
+     Pagination.assign_page(
+       socket,
+       :notifications,
+       socket.assigns.all_notifications,
+       Pagination.parse_page(page)
+     )}
+  end
+
   def handle_event("acknowledge", %{"id" => notification_id}, socket) do
     user_id = socket.assigns.current_user.id
 
@@ -151,13 +163,13 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
 
     case Ash.read(query, actor: SystemActor.new()) do
       {:ok, notifications} ->
-        assign(socket, :notifications, notifications)
+        paginate(socket, notifications)
 
       {:error, error} ->
         Logger.error("Failed to load installation-scoped notifications: #{inspect(error)}")
 
         socket
-        |> assign(:notifications, [])
+        |> paginate([])
         |> notify_error("Failed to load installation notifications")
     end
   end
@@ -189,6 +201,16 @@ defmodule ReactiveProxyWeb.Admin.NotificationsTab do
 
         {:error, "Failed to look up notification"}
     end
+  end
+
+  # The full list is kept so acknowledging a row on page 3 re-slices against
+  # every notification rather than against the ten currently on screen.
+  defp paginate(socket, notifications, page \\ nil) do
+    page = page || Map.get(socket.assigns, :notifications_page, 1)
+
+    socket
+    |> assign(:all_notifications, notifications)
+    |> Pagination.assign_page(:notifications, notifications, page)
   end
 
   defp severity_icon(:error), do: "hero-exclamation-circle"

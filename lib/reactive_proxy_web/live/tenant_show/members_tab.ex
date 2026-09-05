@@ -8,8 +8,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.{User, UserTenantMembership}
-
-  @per_page 10
+  alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @impl true
   def mount(socket) do
@@ -111,8 +110,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
   end
 
   def handle_event("members_page", %{"page" => page}, socket) do
-    page = page |> String.to_integer() |> max(1) |> min(socket.assigns.members_total_pages)
-    {:noreply, paginate_members(socket, page)}
+    {:noreply, paginate_members(socket, Pagination.parse_page(page))}
   end
 
   def handle_event("edit_member_role", %{"member-id" => member_id}, socket) do
@@ -316,17 +314,7 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
   end
 
   defp paginate_members(socket, page) do
-    all = socket.assigns.all_members
-    total = length(all)
-    total_pages = if total > 0, do: ceil(total / @per_page), else: 1
-    page = min(page, total_pages)
-    page_items = all |> Enum.drop((page - 1) * @per_page) |> Enum.take(@per_page)
-
-    socket
-    |> assign(:members, page_items)
-    |> assign(:members_page, page)
-    |> assign(:members_total_pages, total_pages)
-    |> assign(:members_total_count, total)
+    Pagination.assign_page(socket, :members, socket.assigns.all_members, page)
   end
 
   defp get_membership(member_id, current_user) do

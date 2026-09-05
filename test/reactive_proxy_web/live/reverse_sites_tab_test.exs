@@ -286,4 +286,67 @@ defmodule ReactiveProxyWeb.ReverseSitesTabTest do
       assert has_element?(view, "form#reverse-site-form")
     end
   end
+
+  describe "pagination" do
+    test "shows ten sites and moves the eleventh to page 2", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      raise_site_limit!(tenant, 50)
+
+      sites = for i <- 1..11, do: create_site(tenant, %{name: "Paged Site #{i}"})
+
+      first = List.first(sites)
+      eleventh = List.last(sites)
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert row_count(view, "#reverse-sites-list") == 10
+      assert has_element?(view, "#toggle-site-#{first.id}")
+      refute has_element?(view, "#toggle-site-#{eleventh.id}")
+      assert has_element?(view, "[phx-click='sites_page'][phx-value-page='2']")
+
+      view
+      |> element("[phx-click='sites_page'][phx-value-page='2']")
+      |> render_click()
+
+      assert row_count(view, "#reverse-sites-list") == 1
+      assert has_element?(view, "#toggle-site-#{eleventh.id}")
+      refute has_element?(view, "#toggle-site-#{first.id}")
+    end
+
+    test "renders no pagination control while every site fits on one page", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      for i <- 1..3, do: create_site(tenant, %{name: "Short List Site #{i}"})
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert row_count(view, "#reverse-sites-list") == 3
+      refute has_element?(view, "[phx-click='sites_page']")
+    end
+  end
+
+  # `max_reverse_sites` defaults to 10, and `EnforceSiteLimit` refuses the
+  # eleventh create — a second page needs the limit lifted first.
+  defp raise_site_limit!(tenant, limit) do
+    tenant
+    |> Ash.Changeset.for_update(:update_reverse_proxy, %{max_reverse_sites: limit})
+    |> Ash.update!(authorize?: false)
+  end
+
+  # Row elements of a `reactive_simple_table` body, which carry
+  # `data-palette-row` and hang directly off the table's id.
+  defp row_count(view, table_selector) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#{table_selector} > [data-palette-row]")
+    |> Enum.count()
+  end
 end

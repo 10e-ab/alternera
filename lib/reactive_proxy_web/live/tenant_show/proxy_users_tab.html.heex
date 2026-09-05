@@ -25,23 +25,18 @@
     </div>
   <% end %>
 
-  <div
-    data-palette-section="Proxy Users"
-    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg p-6"
-  >
-    <h2 class="text-lg font-semibold mb-4 text-gray-900 dark:text-white">Proxy Users</h2>
-
-    <%!-- Create new proxy user --%>
-    <div class="mb-6">
-      <button
+  <.reactive_section title="Proxy Users">
+    <:action>
+      <.reactive_button
         id="new-proxy-user"
+        type="button"
+        variant="primary"
         phx-click="show_create_proxy_user_modal"
         phx-target={@myself}
-        class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
       >
         New Proxy User
-      </button>
-    </div>
+      </.reactive_button>
+    </:action>
 
     <%!-- New proxy user credentials display --%>
     <%= if @new_proxy_user do %>
@@ -121,255 +116,268 @@
       </div>
     <% end %>
 
-    <%!-- Existing proxy users list --%>
-    <div class="space-y-2">
-      <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-        Active Proxy Users
-      </h3>
-
-      <%= if @proxy_users_empty? do %>
-        <p class="text-gray-500 dark:text-gray-300 text-sm">No proxy users created yet.</p>
-      <% else %>
-        <div id="proxy-users-list" phx-update="stream" class="space-y-2">
-          <%= for {dom_id, user} <- @streams.proxy_users do %>
-            <div
-              id={dom_id}
-              class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 p-3 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg"
-            >
-              <div class="min-w-0 grow shrink basis-full sm:basis-0">
-                <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span class="font-medium text-gray-900 dark:text-white">
-                    {user.display_name}
-                  </span>
-                  <code class="text-xs text-gray-600 dark:text-gray-300 font-mono break-all">
-                    {user.username}
-                  </code>
-                  <%= if user.active do %>
-                    <span class="px-2 py-0.5 text-xs bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200 rounded">
-                      Active
-                    </span>
-                  <% else %>
-                    <span class="px-2 py-0.5 text-xs bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-300 rounded">
-                      Inactive
-                    </span>
-                  <% end %>
-                  <%= if length(user.auth_methods) > 1 do %>
-                    <span
-                      id={"proxy-user-auth-operator-#{user.id}"}
-                      class="px-2 py-0.5 text-xs bg-indigo-100 text-indigo-800 dark:bg-indigo-800 dark:text-indigo-200 rounded"
-                      title={
-                        if user.auth_match == :all,
-                          do: "All selected methods must pass (AND)",
-                          else: "Any selected method authenticates (OR)"
-                      }
-                    >
-                      {format_auth_match(user.auth_match)}
-                    </span>
-                  <% end %>
-                  <%= for method <- user.auth_methods do %>
-                    <span
-                      id={"proxy-user-auth-method-#{method}-#{user.id}"}
-                      class="px-2 py-0.5 text-xs bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200 rounded"
-                    >
-                      {format_auth_method(method)}
-                    </span>
-                  <% end %>
-                  <%= if (user.client_certificate_count || 0) > 0 do %>
-                    <span
-                      id={"proxy-user-cert-indicator-#{user.id}"}
-                      class="px-2 py-0.5 text-xs bg-purple-100 text-purple-800 dark:bg-purple-800 dark:text-purple-200 rounded inline-flex items-center gap-1"
-                      title={"#{user.client_certificate_count} registered access certificate(s)"}
-                    >
-                      <.icon name="hero-shield-check" class="w-3 h-3" />
-                      {user.client_certificate_count} cert{if user.client_certificate_count > 1,
-                        do: "s"}
-                    </span>
-                  <% end %>
+    <%!-- Existing proxy users --%>
+    <.reactive_simple_table
+      min_width="min-w-[64rem]"
+      id="proxy-users-list"
+      rows={@proxy_users}
+      empty_message="No proxy users created yet."
+      resizable={false}
+    >
+      <:col :let={user} label="Name" class="flex-1 min-w-0">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span class="font-medium text-gray-900 dark:text-white">
+              {user.display_name}
+            </span>
+            <code class="text-xs text-gray-600 dark:text-gray-300 font-mono break-all">
+              {user.username}
+            </code>
+            <%= if user.active do %>
+              <.reactive_badge color="green">Active</.reactive_badge>
+            <% else %>
+              <.reactive_badge color="gray">Inactive</.reactive_badge>
+            <% end %>
+          </div>
+          <%!-- Version selectors (only show when compiled versions exist) --%>
+          <%= if has_any_versions?(@available_versions, @rule_available_versions) do %>
+            <div class="flex flex-wrap items-center gap-3 gap-y-1.5 mt-1.5 ml-1">
+              <%= if Map.get(@available_versions, "mock", []) != [] do %>
+                <div class="flex items-center gap-1">
+                  <label class="text-xs text-gray-500 dark:text-gray-300">Mock:</label>
+                  <select
+                    phx-change="update_user_version"
+                    phx-target={@myself}
+                    name="version"
+                    phx-value-user-id={user.id}
+                    phx-value-type="mock"
+                    class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+                  >
+                    <option value="" selected={user.mock_version == nil}>
+                      Tenant Default {if(active_v = Map.get(@active_versions, "mock"),
+                        do: " (v#{active_v})",
+                        else: ""
+                      )}
+                    </option>
+                    <option value="0" selected={user.mock_version == 0}>
+                      Interpreted
+                    </option>
+                    <%= for v <- version_options(Map.get(@available_versions, "mock", []), user.mock_version) do %>
+                      <option value={v} selected={user.mock_version == v}>
+                        v{v}
+                      </option>
+                    <% end %>
+                  </select>
                 </div>
-                <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                  Requests (24h): {user.total_requests || 0}
-                  <%= if user.last_used_at do %>
-                    • Last used: {Calendar.strftime(user.last_used_at, "%Y-%m-%d %H:%M")}
-                  <% end %>
-                </p>
-                <%= if :client_cert in user.auth_methods and (user.client_certificate_count || 0) == 0 do %>
-                  <p
-                    id={"proxy-user-no-cert-warning-#{user.id}"}
-                    class="text-xs text-amber-600 dark:text-amber-400 mt-1"
-                  >
-                    No registered certificate — this user cannot authenticate this way yet
-                  </p>
-                <% end %>
-                <%= if :client_cert in user.auth_methods and user.auth_match == :all do %>
-                  <p
-                    id={"proxy-user-tls-only-note-#{user.id}"}
-                    class="text-xs text-gray-500 dark:text-gray-300 mt-1"
-                  >
-                    Can only connect over TLS to the proxy port
-                  </p>
-                <% end %>
-                <%= if :ip in user.auth_methods do %>
-                  <p class="text-xs text-blue-600 dark:text-blue-400 mt-1">
-                    IP Addresses:
-                    <%= if user.ip_addresses && length(user.ip_addresses) > 0 do %>
-                      {Enum.map_join(user.ip_addresses, ", ", & &1.ip_address)}
-                    <% else %>
-                      None configured - proxy access disabled
-                    <% end %>
-                  </p>
-                <% end %>
-                <%!-- Version selectors (only show when compiled versions exist) --%>
-                <%= if has_any_versions?(@available_versions, @rule_available_versions) do %>
-                  <div class="flex flex-wrap items-center gap-3 gap-y-1.5 mt-1.5 ml-1">
-                    <%= if Map.get(@available_versions, "mock", []) != [] do %>
-                      <div class="flex items-center gap-1">
-                        <label class="text-xs text-gray-500 dark:text-gray-300">Mock:</label>
-                        <select
-                          phx-change="update_user_version"
-                          phx-target={@myself}
-                          name="version"
-                          phx-value-user-id={user.id}
-                          phx-value-type="mock"
-                          class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
-                        >
-                          <option value="" selected={user.mock_version == nil}>
-                            Tenant Default {if(active_v = Map.get(@active_versions, "mock"),
-                              do: " (v#{active_v})",
-                              else: ""
-                            )}
-                          </option>
-                          <option value="0" selected={user.mock_version == 0}>
-                            Interpreted
-                          </option>
-                          <%= for v <- version_options(Map.get(@available_versions, "mock", []), user.mock_version) do %>
-                            <option value={v} selected={user.mock_version == v}>
-                              v{v}
-                            </option>
-                          <% end %>
-                        </select>
-                      </div>
-                    <% end %>
-                    <%= if Map.get(@available_versions, "spy", []) != [] do %>
-                      <div class="flex items-center gap-1">
-                        <label class="text-xs text-gray-500 dark:text-gray-300">Spy:</label>
-                        <select
-                          phx-change="update_user_version"
-                          phx-target={@myself}
-                          name="version"
-                          phx-value-user-id={user.id}
-                          phx-value-type="spy"
-                          class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
-                        >
-                          <option value="" selected={user.spy_version == nil}>
-                            Tenant Default {if(active_v = Map.get(@active_versions, "spy"),
-                              do: " (v#{active_v})",
-                              else: ""
-                            )}
-                          </option>
-                          <option value="0" selected={user.spy_version == 0}>
-                            Interpreted
-                          </option>
-                          <%= for v <- version_options(Map.get(@available_versions, "spy", []), user.spy_version) do %>
-                            <option value={v} selected={user.spy_version == v}>
-                              v{v}
-                            </option>
-                          <% end %>
-                        </select>
-                      </div>
-                    <% end %>
-                    <%= if @rule_available_versions != [] do %>
-                      <div class="flex items-center gap-1">
-                        <label class="text-xs text-gray-500 dark:text-gray-300">Rule:</label>
-                        <select
-                          phx-change="update_user_version"
-                          phx-target={@myself}
-                          name="version"
-                          phx-value-user-id={user.id}
-                          phx-value-type="rule"
-                          class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
-                        >
-                          <option value="" selected={user.rule_version == nil}>
-                            Tenant Default {if(@rule_active_version,
-                              do: " (v#{@rule_active_version})",
-                              else: ""
-                            )}
-                          </option>
-                          <option value="0" selected={user.rule_version == 0}>
-                            Interpreted
-                          </option>
-                          <%= for v <- version_options(@rule_available_versions, user.rule_version) do %>
-                            <option value={v} selected={user.rule_version == v}>
-                              v{v}
-                            </option>
-                          <% end %>
-                        </select>
-                      </div>
-                    <% end %>
-                  </div>
-                <% end %>
-              </div>
-              <div class="flex items-center gap-3 sm:gap-2 basis-full justify-end sm:basis-auto sm:justify-start">
-                <button
-                  id={"edit-proxy-user-#{user.id}"}
-                  phx-click="show_edit_proxy_user_modal"
-                  phx-target={@myself}
-                  phx-value-id={user.id}
-                  title="Edit proxy user"
-                  class="text-indigo-600 hover:text-indigo-800 dark:text-indigo-400"
-                >
-                  <.icon name="hero-pencil-square" class="w-4 h-4" />
-                </button>
-                <%= if :ip in user.auth_methods do %>
-                  <button
-                    phx-click="manage_ip_addresses"
+              <% end %>
+              <%= if Map.get(@available_versions, "spy", []) != [] do %>
+                <div class="flex items-center gap-1">
+                  <label class="text-xs text-gray-500 dark:text-gray-300">Spy:</label>
+                  <select
+                    phx-change="update_user_version"
                     phx-target={@myself}
-                    phx-value-id={user.id}
-                    title="Manage IP addresses"
-                    class="text-green-600 hover:text-green-800 dark:text-green-400"
+                    name="version"
+                    phx-value-user-id={user.id}
+                    phx-value-type="spy"
+                    class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
                   >
-                    <.icon name="hero-globe-alt" class="w-4 h-4" />
-                  </button>
-                <% end %>
-                <%= if :password in user.auth_methods do %>
-                  <button
-                    id={"regenerate-proxy-user-#{user.id}"}
-                    phx-click="regenerate_proxy_password"
+                    <option value="" selected={user.spy_version == nil}>
+                      Tenant Default {if(active_v = Map.get(@active_versions, "spy"),
+                        do: " (v#{active_v})",
+                        else: ""
+                      )}
+                    </option>
+                    <option value="0" selected={user.spy_version == 0}>
+                      Interpreted
+                    </option>
+                    <%= for v <- version_options(Map.get(@available_versions, "spy", []), user.spy_version) do %>
+                      <option value={v} selected={user.spy_version == v}>
+                        v{v}
+                      </option>
+                    <% end %>
+                  </select>
+                </div>
+              <% end %>
+              <%= if @rule_available_versions != [] do %>
+                <div class="flex items-center gap-1">
+                  <label class="text-xs text-gray-500 dark:text-gray-300">Rule:</label>
+                  <select
+                    phx-change="update_user_version"
                     phx-target={@myself}
-                    phx-value-id={user.id}
-                    title="Regenerate password"
-                    class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
+                    name="version"
+                    phx-value-user-id={user.id}
+                    phx-value-type="rule"
+                    class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
                   >
-                    <.icon name="hero-key" class="w-4 h-4" />
-                  </button>
-                <% end %>
-                <button
-                  phx-click="toggle_proxy_user"
-                  phx-target={@myself}
-                  phx-value-id={user.id}
-                  title={if user.active, do: "Deactivate", else: "Activate"}
-                  class="text-gray-600 hover:text-gray-800 dark:text-gray-300"
-                >
-                  <.icon
-                    name={if user.active, do: "hero-pause", else: "hero-play"}
-                    class="w-4 h-4"
-                  />
-                </button>
-                <button
-                  phx-click="delete_proxy_user"
-                  phx-target={@myself}
-                  phx-value-id={user.id}
-                  data-confirm="Are you sure you want to delete this proxy user?"
-                  class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-                >
-                  <.icon name="hero-trash" class="w-4 h-4" />
-                </button>
-              </div>
+                    <option value="" selected={user.rule_version == nil}>
+                      Tenant Default {if(@rule_active_version,
+                        do: " (v#{@rule_active_version})",
+                        else: ""
+                      )}
+                    </option>
+                    <option value="0" selected={user.rule_version == 0}>
+                      Interpreted
+                    </option>
+                    <%= for v <- version_options(@rule_available_versions, user.rule_version) do %>
+                      <option value={v} selected={user.rule_version == v}>
+                        v{v}
+                      </option>
+                    <% end %>
+                  </select>
+                </div>
+              <% end %>
             </div>
           <% end %>
         </div>
-      <% end %>
-    </div>
-  </div>
+      </:col>
+
+      <:col :let={user} label="Authentication" class="w-64">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <%= if length(user.auth_methods) > 1 do %>
+              <.reactive_badge
+                id={"proxy-user-auth-operator-#{user.id}"}
+                color="indigo"
+                variant="small"
+                title={
+                  if user.auth_match == :all,
+                    do: "All selected methods must pass (AND)",
+                    else: "Any selected method authenticates (OR)"
+                }
+              >
+                {format_auth_match(user.auth_match)}
+              </.reactive_badge>
+            <% end %>
+            <%= for method <- user.auth_methods do %>
+              <.reactive_badge
+                id={"proxy-user-auth-method-#{method}-#{user.id}"}
+                color="blue"
+                variant="small"
+              >
+                {format_auth_method(method)}
+              </.reactive_badge>
+            <% end %>
+            <%= if (user.client_certificate_count || 0) > 0 do %>
+              <.reactive_badge
+                id={"proxy-user-cert-indicator-#{user.id}"}
+                color="purple"
+                variant="small"
+                class="gap-1"
+                title={"#{user.client_certificate_count} registered access certificate(s)"}
+              >
+                <.icon name="hero-shield-check" class="w-3 h-3" />
+                {user.client_certificate_count} cert{if user.client_certificate_count > 1,
+                  do: "s"}
+              </.reactive_badge>
+            <% end %>
+          </div>
+          <%= if :ip in user.auth_methods do %>
+            <p class="text-xs text-blue-600 dark:text-blue-400 mt-1">
+              IP Addresses:
+              <%= if user.ip_addresses && length(user.ip_addresses) > 0 do %>
+                {Enum.map_join(user.ip_addresses, ", ", & &1.ip_address)}
+              <% else %>
+                None configured - proxy access disabled
+              <% end %>
+            </p>
+          <% end %>
+          <%= if :client_cert in user.auth_methods and (user.client_certificate_count || 0) == 0 do %>
+            <p
+              id={"proxy-user-no-cert-warning-#{user.id}"}
+              class="text-xs text-amber-600 dark:text-amber-400 mt-1"
+            >
+              No registered certificate — this user cannot authenticate this way yet
+            </p>
+          <% end %>
+          <%= if :client_cert in user.auth_methods and user.auth_match == :all do %>
+            <p
+              id={"proxy-user-tls-only-note-#{user.id}"}
+              class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+            >
+              Can only connect over TLS to the proxy port
+            </p>
+          <% end %>
+        </div>
+      </:col>
+
+      <:col :let={user} label="Usage" class="w-48">
+        <div class="text-xs text-gray-500 dark:text-gray-300">
+          <p>Requests (24h): {user.total_requests || 0}</p>
+          <p :if={user.last_used_at} class="mt-1">
+            Last used: {Calendar.strftime(user.last_used_at, "%Y-%m-%d %H:%M")}
+          </p>
+        </div>
+      </:col>
+
+      <:col :let={user} label="Actions" class="w-32">
+        <div class="flex items-center gap-3 sm:gap-2">
+          <button
+            id={"edit-proxy-user-#{user.id}"}
+            phx-click="show_edit_proxy_user_modal"
+            phx-target={@myself}
+            phx-value-id={user.id}
+            title="Edit proxy user"
+            class="text-indigo-600 hover:text-indigo-800 dark:text-indigo-400"
+          >
+            <.icon name="hero-pencil-square" class="w-4 h-4" />
+          </button>
+          <%= if :ip in user.auth_methods do %>
+            <button
+              phx-click="manage_ip_addresses"
+              phx-target={@myself}
+              phx-value-id={user.id}
+              title="Manage IP addresses"
+              class="text-green-600 hover:text-green-800 dark:text-green-400"
+            >
+              <.icon name="hero-globe-alt" class="w-4 h-4" />
+            </button>
+          <% end %>
+          <%= if :password in user.auth_methods do %>
+            <button
+              id={"regenerate-proxy-user-#{user.id}"}
+              phx-click="regenerate_proxy_password"
+              phx-target={@myself}
+              phx-value-id={user.id}
+              title="Regenerate password"
+              class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
+            >
+              <.icon name="hero-key" class="w-4 h-4" />
+            </button>
+          <% end %>
+          <button
+            phx-click="toggle_proxy_user"
+            phx-target={@myself}
+            phx-value-id={user.id}
+            title={if user.active, do: "Deactivate", else: "Activate"}
+            class="text-gray-600 hover:text-gray-800 dark:text-gray-300"
+          >
+            <.icon
+              name={if user.active, do: "hero-pause", else: "hero-play"}
+              class="w-4 h-4"
+            />
+          </button>
+          <button
+            phx-click="delete_proxy_user"
+            phx-target={@myself}
+            phx-value-id={user.id}
+            data-confirm="Are you sure you want to delete this proxy user?"
+            class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+          >
+            <.icon name="hero-trash" class="w-4 h-4" />
+          </button>
+        </div>
+      </:col>
+    </.reactive_simple_table>
+
+    <.reactive_pagination
+      current_page={@proxy_users_page}
+      total_pages={@proxy_users_total_pages}
+      total_count={@proxy_users_total_count}
+      per_page={Pagination.per_page()}
+      page_event="proxy_users_page"
+      target={@myself}
+    />
+  </.reactive_section>
 
   <%!-- Create Proxy User Modal --%>
   <.reactive_modal
@@ -615,13 +623,9 @@
                         {ip_addr.ip_address}
                       </code>
                       <%= if ip_addr.active do %>
-                        <span class="px-2 py-0.5 text-xs bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200 rounded">
-                          Active
-                        </span>
+                        <.reactive_badge color="green" variant="small">Active</.reactive_badge>
                       <% else %>
-                        <span class="px-2 py-0.5 text-xs bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-300 rounded">
-                          Inactive
-                        </span>
+                        <.reactive_badge color="gray" variant="small">Inactive</.reactive_badge>
                       <% end %>
                     </div>
                     <%= if ip_addr.description do %>
