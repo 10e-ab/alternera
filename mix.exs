@@ -57,6 +57,18 @@ defmodule ReactiveProxy.MixProject do
       {:bcrypt_elixir, "~> 3.0"},
       {:picosat_elixir, "~> 0.2"},
       {:absinthe_phoenix, "~> 2.0"},
+      # `.formatter.exs` loads Spark.Formatter, and `mix precommit` runs `format`
+      # under MIX_ENV=test — so sourceror has to be present in :test, not only
+      # :dev. It used to arrive transitively through igniter, which made this
+      # declaration look redundant; 17f460c9 dropped it and scoped igniter to
+      # :dev in the same commit, taking sourceror out of :test entirely.
+      #
+      # The failure hides behind a warm build: spark wraps the whole formatter in
+      # `if Code.ensure_loaded?(Sourceror)` at ITS compile time, so a _build that
+      # predates 17f460c9 keeps the real formatter and passes, while any clean
+      # build (CI, a fresh clone, a new worktree, `mix clean`) compiles the
+      # raising stub instead and fails `mix precommit` on its first step.
+      {:sourceror, "~> 1.8", only: [:dev, :test]},
       {:open_api_spex, "~> 3.0"},
       {:ash_cloak, "~> 0.1"},
       {:cloak, "~> 1.0"},
