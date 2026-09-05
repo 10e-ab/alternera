@@ -16,6 +16,8 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
   use ReactiveProxy.DataCase, async: true
   use Oban.Testing, repo: ReactiveProxy.ObanRepo
 
+  @moduletag :use_oban_repo
+
   alias ReactiveProxy.Mcp.ObservatoryTools
   alias ReactiveProxy.Observatory.PullWorker
   alias ReactiveProxy.Observatory.Schedule

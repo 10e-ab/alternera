@@ -34,16 +34,18 @@ defmodule ReactiveProxy.Search.Timeline do
   Returns the repo to use for timeline queries.
 
   Defaults to `SearchRepo` (separate pool with higher statement_timeout).
-  Can be overridden per-process via `Process.put(:timeline_repo, repo)`,
-  which is used in tests to route queries through the sandboxed `Repo`.
 
-  **Note:** The process dictionary is not inherited by spawned Tasks.
-  Background tasks (e.g. timeline batch tasks in SearchLive) will use
-  `SearchRepo` regardless of the parent's override. This is safe in tests
-  because `DataCase.setup_sandbox` enrolls `SearchRepo` in the SQL sandbox,
-  but test data visibility depends on sandbox allowances being set correctly.
+  Reads the same `:search_repo` application key as `SearchLive.search_repo/0`,
+  so both halves of a search page agree on their repo. Application env reaches
+  every process; the per-process override this used to use (`Process.put(
+  :timeline_repo, repo)`) did not, because neither a spawned `Task` nor the
+  LiveView process a `LiveViewTest` drives inherits the caller's process
+  dictionary — so timeline queries went to the real `SearchRepo` while the rest
+  of the test ran against the sandboxed `Repo`, and only stayed visible because
+  `DataCase` checked `SearchRepo` into the sandbox too. Same escape hatch as
+  `RoutingRuleEngine.traffic_repo/0`.
   """
-  def repo, do: Process.get(:timeline_repo, ReactiveProxy.SearchRepo)
+  def repo, do: Application.get_env(:reactive_proxy, :search_repo, ReactiveProxy.SearchRepo)
 
   @type resolution ::
           :one_second | :seconds | :minutes | :quarter_hours | :hours | :four_hours | :days

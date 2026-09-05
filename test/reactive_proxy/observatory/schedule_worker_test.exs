@@ -11,6 +11,8 @@ defmodule ReactiveProxy.Observatory.ScheduleWorkerTest do
   use ReactiveProxy.DataCase, async: false
   use Oban.Testing, repo: ReactiveProxy.ObanRepo
 
+  @moduletag :use_oban_repo
+
   alias ReactiveProxy.Observatory.Schedule
   alias ReactiveProxy.Observatory.ScheduleWorker
   alias ReactiveProxy.Observatory.Target
