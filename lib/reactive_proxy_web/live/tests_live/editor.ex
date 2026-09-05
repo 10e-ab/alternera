@@ -622,22 +622,31 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end)
   end
 
-  # Check if a header name is valid
-  defp valid_header_name?(name) when is_binary(name) do
+  # Check if a header name is valid.
+  #
+  # `reserved_allowed?` separates the two questions this used to answer at once:
+  # whether the name is syntactically a header at all (always required), and
+  # whether this test may carry it (only a mock may not — see
+  # `filter_response_headers/2`).
+  defp valid_header_name?(name, reserved_allowed? \\ false)
+
+  defp valid_header_name?(name, reserved_allowed?) when is_binary(name) do
     trimmed = String.trim(name)
     # Must not be empty
-    # Must not be a reserved header (case-insensitive)
+    # Must not be a reserved header, unless this type may carry one
     # Must contain only valid characters (RFC 7230)
     trimmed != "" &&
-      !TestFromExchange.reserved_header?(trimmed) &&
+      (reserved_allowed? or not TestFromExchange.reserved_header?(trimmed)) &&
       Regex.match?(~r/^[a-zA-Z0-9!#$%&'*+\-.^_`|~]+$/, trimmed)
   end
 
-  defp valid_header_name?(_), do: false
+  defp valid_header_name?(_name, _reserved_allowed?), do: false
 
   # Convert structured headers back to flat map for storage
   # Only include headers that are enabled and valid
-  defp convert_headers_to_flat_map(headers) when is_map(headers) do
+  defp convert_headers_to_flat_map(headers, test) when is_map(headers) do
+    reserved_allowed? = Map.get(test, :type) != :mock
+
     headers
     |> Map.values()
     |> Enum.filter(fn header ->
@@ -647,16 +656,18 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       {Map.get(header, "name", ""), Map.get(header, "value", "")}
     end)
     |> Enum.reject(fn {name, _value} ->
-      name == "" || !valid_header_name?(name)
+      name == "" || !valid_header_name?(name, reserved_allowed?)
     end)
     |> Map.new()
   end
 
-  defp convert_headers_to_flat_map(_), do: %{}
+  defp convert_headers_to_flat_map(_headers, _test), do: %{}
 
   # Validate all response headers
   # Returns :ok if all headers are valid, or {:error, [invalid_header_names]} if any are invalid
-  defp validate_response_headers(headers) when is_map(headers) do
+  defp validate_response_headers(headers, test) when is_map(headers) do
+    reserved_allowed? = Map.get(test, :type) != :mock
+
     invalid_headers =
       headers
       |> Map.values()
@@ -666,7 +677,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       end)
       |> Enum.map(fn header -> Map.get(header, "name", "") end)
       |> Enum.reject(fn name ->
-        name == "" || valid_header_name?(name)
+        name == "" || valid_header_name?(name, reserved_allowed?)
       end)
 
     if invalid_headers == [] do
@@ -676,7 +687,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  defp validate_response_headers(_), do: :ok
+  defp validate_response_headers(_headers, _test), do: :ok
 
   # A mock body can be tens of MB; the cap is a sanity limit, not a policy.
   @max_body_upload_bytes 100 * 1024 * 1024
@@ -997,11 +1008,25 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         response_headers:
           test.response_headers
           |> normalize_headers_for_ui()
-          |> filter_illegal_headers()
+          |> filter_response_headers(test)
     }
   end
 
   defp prepare_test_for_display(_test, current_test, false), do: current_test
+
+  # Only a mock serves its stored response headers, and only a mock renders them
+  # (`mock_response_section/1` is gated on the type), so only a mock's are
+  # filtered — the same rule, and the same reason, as
+  # `TestFromExchange.response_headers/3`.
+  #
+  # A spy's stored headers are the reference `ResponseDiffer` compares live
+  # traffic against, and the live samples come out of the same recording
+  # pipeline. Dropping `content-length` from the reference and not from the
+  # samples reports permanent phantom drift on that header — so for a spy these
+  # pass through untouched, visible nowhere and edited by nobody.
+  defp filter_response_headers(headers, test) do
+    if Map.get(test, :type) == :mock, do: filter_illegal_headers(headers), else: headers
+  end
 
   defp maybe_add_default_mock_condition(conditions, test) do
     if is_nil(Map.get(test, :id)) && test.type == :mock && map_size(conditions) == 0 do
@@ -1311,8 +1336,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
-    # Validate response headers before saving
-    case validate_response_headers(test.response_headers) do
+    # Validate response headers before saving. Only a mock's are the editor's to
+    # judge: a reserved name on a spy is recorded reference data, not something
+    # the operator typed, and refusing the save over one would make a seeded spy
+    # unsavable.
+    case validate_response_headers(test.response_headers, test) do
       {:error, invalid_headers} ->
         error_message =
           "Cannot save test with invalid headers: #{Enum.join(invalid_headers, ", ")}. " <>
@@ -1332,7 +1360,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         )
 
         # Convert structured response_headers back to flat map (only enabled headers)
-        response_headers = convert_headers_to_flat_map(test.response_headers)
+        response_headers = convert_headers_to_flat_map(test.response_headers, test)
 
         # Get request_headers and query_params from socket.assigns.test (for request tests)
         request_headers = test.request_headers || %{}
@@ -2944,7 +2972,22 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       "client_ip",
       "user_agent",
       "created_from_request_id",
-      "labels"
+      "labels",
+      # Probe-only fields. The editor renders an input for each of these, and
+      # the allow-list named none of them — so the operator's target, method
+      # and timeout were dropped on every save. On a NEW probe that is fatal
+      # rather than lossy: the resource refuses a probe with no `target_url`,
+      # so creating one here reported "Failed to save test" and wrote nothing.
+      "target_url",
+      "target_method",
+      "timeout_ms",
+      # Rendered as a picker on every type, and dropped the same way.
+      "environment_id",
+      # Set when the test is seeded from a recorded exchange. Every staleness
+      # and drift check reads the snapshot, so a test created here without one
+      # is invisible to all of them.
+      "source_exchange_snapshot",
+      "source_exchange_snapshot_at"
     ]
 
     filtered_params =
@@ -3114,8 +3157,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         # For update, don't include tenant_id
         filtered_params
       else
-        # For create, include tenant_id
-        Map.put(filtered_params, "tenant_id", tenant_id)
+        # For create, include tenant_id and everything the seed knows that this
+        # form has no input for.
+        test
+        |> carried_create_attrs()
+        |> Map.merge(filtered_params)
+        |> Map.put("tenant_id", tenant_id)
       end
 
     Logger.info(
@@ -3170,6 +3217,57 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
+  # What the seed carries that no input on this form renders.
+  #
+  # A test seeded from a recorded exchange arrives here as the full
+  # `TestFromExchange.params/4` map, but the save is built from the form plus a
+  # handful of fields the save handler injects. Everything else would be
+  # dropped on the create, and the result would be a materially different test
+  # from the one the JSON:API action and the MCP tool build from the same
+  # exchange: no link back to its source, no snapshot for the staleness and
+  # drift checks to read, and a body left behind whenever the exchange stored
+  # it on disk rather than inline.
+  #
+  # `Map.merge/2` puts these UNDER the form params, so anything the operator
+  # can actually see and edit still wins. `drop_blank_body_replacement/2` has
+  # already removed a blank body that would otherwise overwrite a file-backed
+  # one.
+  @carried_on_create [
+    :created_from_request_id,
+    :source_exchange_snapshot,
+    :source_exchange_snapshot_at,
+    :client_ip,
+    :user_agent,
+    :response_time_us,
+    :request_binary_body,
+    :request_body_file_path,
+    :request_content_type,
+    :request_body_size,
+    :request_storage_type,
+    :request_is_truncated,
+    :response_binary_body,
+    :response_body_file_path,
+    :response_content_type,
+    :response_body_size,
+    :response_storage_type,
+    :response_is_truncated,
+    # Only `mock_response_section/1` renders a response body, and only the probe
+    # form a request body, so for every other type the form posts neither and
+    # the recorded one would be lost. A spy's is its diff reference.
+    :request_text_body,
+    :response_text_body
+  ]
+
+  defp carried_create_attrs(test) do
+    @carried_on_create
+    |> Enum.reduce(%{}, fn key, acc ->
+      case Map.get(test, key) do
+        nil -> acc
+        value -> Map.put(acc, Atom.to_string(key), value)
+      end
+    end)
+  end
+
   defp finish_save(result, test, socket) do
     case result do
       {:ok, saved_test} ->
@@ -3181,7 +3279,15 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           "[TestEditor.save] SUCCESS! Saved test.request_headers: #{inspect(saved_test.request_headers, pretty: true)}"
         )
 
-        send(self(), {:test_saved, if(Map.get(test, :id), do: :updated, else: :created)})
+        # The saved record travels with the message so the toast can link to the
+        # test it is talking about — the save navigates away, and a message
+        # naming a test with no way to reach it leaves the operator hunting for
+        # it in the list.
+        send(
+          self(),
+          {:test_saved, if(Map.get(test, :id), do: :updated, else: :created), saved_test}
+        )
+
         {:noreply, socket}
 
       {:error, changeset} ->
@@ -3361,11 +3467,30 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp prepare_test_params(params) do
     params
+    |> normalize_environment_id()
     |> Map.update("enabled", true, fn v -> v == "true" end)
     |> Map.update("priority", 100, &to_integer(&1, 100))
     |> Map.update("status_code", 200, &to_integer(&1, 200))
     |> Map.update("response_delay_ms", 0, &to_integer(&1, 0))
     |> decode_json_fields()
+  end
+
+  # "No environment" posts an empty string, which is not a null foreign key.
+  # Only rewritten when the picker was actually rendered: inserting the key
+  # unconditionally would clear the environment of every test saved from a form
+  # that does not show it.
+  defp normalize_environment_id(params) do
+    case Map.fetch(params, "environment_id") do
+      {:ok, value} ->
+        Map.put(
+          params,
+          "environment_id",
+          if(String.trim(to_string(value)) == "", do: nil, else: value)
+        )
+
+      :error ->
+        params
+    end
   end
 
   # A cleared number input arrives as "" — that is a legitimate way to say
@@ -3929,10 +4054,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <span class="text-sm text-gray-600 dark:text-gray-300 font-mono flex-1 truncate">
             {Map.get(@test, :created_from_request_id)}
           </span>
+          <%!-- Keyed on the exchange, not the test: a test seeded from an exchange
+               but not yet saved carries a `created_from_request_id` and no `id`
+               at all, and `@test.id` raised on it. --%>
           <button
             type="button"
             phx-hook="CopyContent"
-            id={"copy-exchange-id-#{@test.id}"}
+            id={"copy-exchange-id-#{Map.get(@test, :created_from_request_id)}"}
             data-copy-text={Map.get(@test, :created_from_request_id)}
             class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
             title="Copy exchange ID"
@@ -4093,6 +4221,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     ~H"""
     <div>
       <label class="inline-flex items-center">
+        <%!-- An unchecked checkbox posts nothing, and `prepare_test_params/1`
+             defaults a missing "enabled" to true — so without this companion,
+             unchecking the box saved the test as enabled anyway and the
+             operator's only way to disable a test silently did nothing. --%>
+        <input type="hidden" name="test[enabled]" value="false" />
         <input
           type="checkbox"
           name="test[enabled]"

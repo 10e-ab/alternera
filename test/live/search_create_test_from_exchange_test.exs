@@ -4,15 +4,21 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
 
   Covers the test-seq header propagation into request_headers and
   routing conditions when creating a test from an exchange.
+
+  The row-menu click creates nothing: it navigates to the test editor on a
+  seeded, unsaved test, and saving there is what writes it. So each case clicks,
+  follows the redirect and saves, through `CreateFromExchangeDriver`. What is
+  pinned here is the test Search's click ultimately produces.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.CreateFromExchangeDriver
   alias ReactiveProxy.Testing.Test
 
-  setup do
+  setup %{conn: conn} do
     tenant = create_tenant()
 
     user =
@@ -23,7 +29,7 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
         auto_pause_on_expand: false
       })
 
-    {:ok, tenant: tenant, user: user}
+    {:ok, tenant: tenant, user: user, conn: log_in_user(conn, user)}
   end
 
   defp create_exchange(tenant, attrs \\ %{}) do
@@ -46,21 +52,29 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
+  # The click navigates to the editor; saving there creates the test.
+  defp create_from_search(conn, view, event, exchange) do
+    path =
+      view
+      |> render_click(event, %{"request_id" => exchange.id})
+      |> CreateFromExchangeDriver.editor_path()
+
+    CreateFromExchangeDriver.create_via_editor(conn, path)
+  end
+
   defp find_created_test(tenant) do
     {:ok, tests} = Test.read(authorize?: false, tenant: tenant.id)
     List.first(tests)
   end
 
   describe "create_mock from exchange" do
-    test "creates a mock test from an exchange", %{conn: conn, user: user, tenant: tenant} do
+    test "creates a mock test from an exchange", %{conn: conn, tenant: tenant} do
       exchange = create_exchange(tenant)
 
       {:ok, view, _html} =
-        conn
-        |> log_in_user(user)
-        |> live(~p"/search")
+        live(conn, ~p"/search")
 
-      view |> render_click("create_mock", %{"request_id" => exchange.id})
+      create_from_search(conn, view, "create_mock", exchange)
 
       test_record = find_created_test(tenant)
       assert test_record != nil
@@ -69,7 +83,6 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
 
     test "copies REACTIVE-PROXY-TEST-SEQ into request_headers when present", %{
       conn: conn,
-      user: user,
       tenant: tenant
     } do
       exchange =
@@ -81,11 +94,9 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
         })
 
       {:ok, view, _html} =
-        conn
-        |> log_in_user(user)
-        |> live(~p"/search")
+        live(conn, ~p"/search")
 
-      view |> render_click("create_mock", %{"request_id" => exchange.id})
+      create_from_search(conn, view, "create_mock", exchange)
 
       test_record = find_created_test(tenant)
       assert test_record != nil
@@ -94,17 +105,14 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
 
     test "does not add REACTIVE-PROXY-TEST-SEQ to request_headers when absent", %{
       conn: conn,
-      user: user,
       tenant: tenant
     } do
       exchange = create_exchange(tenant)
 
       {:ok, view, _html} =
-        conn
-        |> log_in_user(user)
-        |> live(~p"/search")
+        live(conn, ~p"/search")
 
-      view |> render_click("create_mock", %{"request_id" => exchange.id})
+      create_from_search(conn, view, "create_mock", exchange)
 
       test_record = find_created_test(tenant)
       assert test_record != nil
@@ -113,7 +121,6 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
 
     test "adds REACTIVE-PROXY-TEST-SEQ condition when header present", %{
       conn: conn,
-      user: user,
       tenant: tenant
     } do
       exchange =
@@ -125,11 +132,9 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
         })
 
       {:ok, view, _html} =
-        conn
-        |> log_in_user(user)
-        |> live(~p"/search")
+        live(conn, ~p"/search")
 
-      view |> render_click("create_mock", %{"request_id" => exchange.id})
+      create_from_search(conn, view, "create_mock", exchange)
 
       test_record = find_created_test(tenant)
       assert test_record != nil
@@ -144,17 +149,14 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
 
     test "does not add REACTIVE-PROXY-TEST-SEQ condition when header absent", %{
       conn: conn,
-      user: user,
       tenant: tenant
     } do
       exchange = create_exchange(tenant)
 
       {:ok, view, _html} =
-        conn
-        |> log_in_user(user)
-        |> live(~p"/search")
+        live(conn, ~p"/search")
 
-      view |> render_click("create_mock", %{"request_id" => exchange.id})
+      create_from_search(conn, view, "create_mock", exchange)
 
       test_record = find_created_test(tenant)
       assert test_record != nil
@@ -166,7 +168,7 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
   end
 
   describe "create_spy from exchange" do
-    test "creates a spy test", %{conn: conn, user: user, tenant: tenant} do
+    test "creates a spy test", %{conn: conn, tenant: tenant} do
       exchange =
         create_exchange(tenant, %{
           request_headers: %{
@@ -176,11 +178,9 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
         })
 
       {:ok, view, _html} =
-        conn
-        |> log_in_user(user)
-        |> live(~p"/search")
+        live(conn, ~p"/search")
 
-      view |> render_click("create_assertion", %{"request_id" => exchange.id})
+      create_from_search(conn, view, "create_assertion", exchange)
 
       test_record = find_created_test(tenant)
       assert test_record != nil
@@ -189,7 +189,6 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
 
     test "indexes the test-id and SEQ conditions side by side", %{
       conn: conn,
-      user: user,
       tenant: tenant
     } do
       exchange =
@@ -201,11 +200,9 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
         })
 
       {:ok, view, _html} =
-        conn
-        |> log_in_user(user)
-        |> live(~p"/search")
+        live(conn, ~p"/search")
 
-      view |> render_click("create_assertion", %{"request_id" => exchange.id})
+      create_from_search(conn, view, "create_assertion", exchange)
 
       test_record = find_created_test(tenant)
 
@@ -220,17 +217,14 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
 
     test "suggests a REACTIVE-PROXY-TEST-ID, like a mock", %{
       conn: conn,
-      user: user,
       tenant: tenant
     } do
       exchange = create_exchange(tenant)
 
       {:ok, view, _html} =
-        conn
-        |> log_in_user(user)
-        |> live(~p"/search")
+        live(conn, ~p"/search")
 
-      view |> render_click("create_assertion", %{"request_id" => exchange.id})
+      create_from_search(conn, view, "create_assertion", exchange)
 
       test_record = find_created_test(tenant)
 
@@ -244,7 +238,6 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
     for {type, event} <- [mock: "create_mock", spy: "create_assertion"] do
       test "a #{type} reuses the id the request sent, case-insensitively", %{
         conn: conn,
-        user: user,
         tenant: tenant
       } do
         exchange =
@@ -255,12 +248,9 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
             }
           })
 
-        {:ok, view, _html} =
-          conn
-          |> log_in_user(user)
-          |> live(~p"/search")
+        {:ok, view, _html} = live(conn, ~p"/search")
 
-        view |> render_click(unquote(event), %{"request_id" => exchange.id})
+        create_from_search(conn, view, unquote(event), exchange)
 
         test_record = find_created_test(tenant)
 
@@ -275,17 +265,15 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
   end
 
   describe "create_probe from exchange" do
-    test "creates a runnable probe", %{conn: conn, user: user, tenant: tenant} do
+    test "creates a runnable probe", %{conn: conn, tenant: tenant} do
       # Regression: Search never set target_url, which the resource requires for a
       # probe, so this button created nothing and reported "Failed to create".
       exchange = create_exchange(tenant)
 
       {:ok, view, _html} =
-        conn
-        |> log_in_user(user)
-        |> live(~p"/search")
+        live(conn, ~p"/search")
 
-      view |> render_click("create_probe", %{"request_id" => exchange.id})
+      create_from_search(conn, view, "create_probe", exchange)
 
       probe = find_created_test(tenant)
 
@@ -299,17 +287,13 @@ defmodule ReactiveProxyWeb.SearchCreateTestFromExchangeTest do
 
   test "records the source snapshot every staleness check reads", %{
     conn: conn,
-    user: user,
     tenant: tenant
   } do
     exchange = create_exchange(tenant)
 
-    {:ok, view, _html} =
-      conn
-      |> log_in_user(user)
-      |> live(~p"/search")
+    {:ok, view, _html} = live(conn, ~p"/search")
 
-    view |> render_click("create_mock", %{"request_id" => exchange.id})
+    create_from_search(conn, view, "create_mock", exchange)
 
     mock = find_created_test(tenant)
 

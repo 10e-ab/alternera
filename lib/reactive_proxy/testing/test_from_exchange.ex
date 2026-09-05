@@ -107,14 +107,23 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   @doc """
   Attributes for a test of `type` built from `exchange`.
 
-  Accepts `:name` (defaults to `"<METHOD> <url without query>"`), `:enabled`
-  (default `true`) and `:priority` (default `#{@default_priority}`); a nil or
-  blank option falls back to its default.
+  Accepts `:name` (defaults to `default_name/1`), `:enabled` (default `true`)
+  and `:priority` (default `#{@default_priority}`); a nil or blank option falls
+  back to its default. These three are what the create-from-exchange modal lets
+  an operator set, and they are the only options that change the result — every
+  other attribute is derived from the exchange.
+
+  Also accepts `:test_id`, which pins the mock's or spy's test id instead of
+  resolving it from the request. Resolving mints a fresh UUID for a request that
+  carried no id, so a caller that shows the id before creating — the modal shows
+  it, because a minted id is the reason a new mock matches nothing yet — must
+  pin the one it displayed or it would create a test bound to a different id
+  than the operator just copied. Ignored for a probe, which carries no test id.
   """
   @spec params(struct() | map(), atom(), String.t() | nil, keyword()) :: map()
   def params(exchange, type, tenant_id, opts \\ []) do
     url = exchange.url || "/"
-    test_id = test_id(exchange, type)
+    test_id = test_id(exchange, type, opts)
 
     base = %{
       tenant_id: tenant_id,
@@ -235,7 +244,38 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   # Resolving mints a new UUID whenever the request carried none, so the id is
   # resolved once in `params/4` and threaded through — resolving it again per
   # field would bind the condition to a different id than the stored request's.
-  defp test_id(exchange, type), do: TestIdHeader.resolve_for(exchange.request_headers, type)
+  #
+  # `resolve_for/2` decides first so a probe still gets `nil` whatever the
+  # caller passed: a pinned id on a probe would put a header condition on a type
+  # `TestMatcher` never consults.
+  defp test_id(exchange, type, opts) do
+    case TestIdHeader.resolve_for(exchange.request_headers, type) do
+      nil -> nil
+      resolved -> pinned_test_id(opts) || resolved
+    end
+  end
+
+  defp pinned_test_id(opts) do
+    case Keyword.get(opts, :test_id) do
+      value when is_binary(value) and value != "" -> value
+      _ -> nil
+    end
+  end
+
+  @doc """
+  The name a test built from `exchange` carries unless the caller chooses one:
+  the method and the URL without its query string.
+
+  Public so the create-from-exchange modal can prefill its name field with the
+  value `params/4` would have used, rather than keeping a second copy of the
+  rule that would drift from it.
+  """
+  @spec default_name(struct() | map()) :: String.t()
+  def default_name(exchange), do: name(exchange, nil)
+
+  @doc "The priority a test built from an exchange carries unless the caller chooses one."
+  @spec default_priority() :: pos_integer()
+  def default_priority, do: @default_priority
 
   # The default test name: the method and the URL without its query string.
   defp name(_exchange, custom) when is_binary(custom) and custom != "", do: custom

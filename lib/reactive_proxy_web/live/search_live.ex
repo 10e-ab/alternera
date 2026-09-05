@@ -15,7 +15,6 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch, Timeline}
   alias ReactiveProxy.Settings
-  alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxyWeb.HtmlFormatter
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
@@ -1126,19 +1125,19 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, assign(socket, :rule_executions_modal, nil)}
   end
 
-  # Handle create_mock - creates a test with type :mock
+  # Handle create_mock - opens the editor for a test with type :mock
   def handle_event("create_mock", %{"request_id" => request_id}, socket) do
-    handle_create_test_from_exchange(request_id, :mock, socket)
+    {:noreply, open_test_editor(socket, request_id, :mock)}
   end
 
-  # Handle create_spy - creates a test with type :spy
+  # Handle create_spy - opens the editor for a test with type :spy
   def handle_event("create_assertion", %{"request_id" => request_id}, socket) do
-    handle_create_test_from_exchange(request_id, :spy, socket)
+    {:noreply, open_test_editor(socket, request_id, :spy)}
   end
 
-  # Handle create_probe - creates a test with type :probe
+  # Handle create_probe - opens the editor for a test with type :probe
   def handle_event("create_probe", %{"request_id" => request_id}, socket) do
-    handle_create_test_from_exchange(request_id, :probe, socket)
+    {:noreply, open_test_editor(socket, request_id, :probe)}
   end
 
   def handle_event("download_body", %{"record-id" => record_id, "type" => type}, socket) do
@@ -2951,71 +2950,16 @@ defmodule ReactiveProxyWeb.SearchLive do
     format_timeline_buckets("requests", buckets)
   end
 
-  # Private helper to create test from exchange
-  defp handle_create_test_from_exchange(request_id, test_type, socket)
-       when test_type in [:mock, :spy, :probe] do
-    current_user = socket.assigns.current_user
-    current_tenant = socket.assigns.current_tenant
-    tenant_id = if current_tenant, do: current_tenant.id, else: nil
+  # The row menu opens the test editor on a test seeded from this exchange, and
+  # creates nothing — the same route the monitor's HTTP tab takes, so a click
+  # here and a click there land on the same screen with the same seed.
+  defp open_test_editor(socket, request_id, test_type) do
+    return_to = socket.assigns[:current_uri] || ~p"/search"
 
-    case ReactiveProxy.Proxy.HttpExchange
-         |> Ash.get(request_id, actor: current_user, tenant: tenant_id) do
-      {:ok, exchange} ->
-        if exchange.status_code do
-          do_create_test_from_exchange(exchange, test_type, tenant_id, current_user, socket)
-        else
-          test_type_name = test_type_lowercase(test_type)
-          {:noreply, notify_error(socket, "No response available for this #{test_type_name}")}
-        end
-
-      {:error, error} ->
-        Logger.error("[Search] Failed to get exchange #{request_id}: #{inspect(error)}")
-        {:noreply, notify_error(socket, "Request not found")}
-    end
+    push_navigate(socket,
+      to: ~p"/tests/new?type=#{test_type}&from_exchange=#{request_id}&return_to=#{return_to}"
+    )
   end
-
-  defp do_create_test_from_exchange(exchange, test_type, tenant_id, current_user, socket) do
-    params = TestFromExchange.params(exchange, test_type, tenant_id)
-
-    case Ash.create(ReactiveProxy.Testing.Test, params,
-           actor: current_user,
-           tenant: tenant_id,
-           authorize?: true
-         ) do
-      {:ok, created_test} ->
-        notify_search_test_created(created_test, test_type, socket)
-
-      {:error, error} ->
-        test_type_name = test_type_lowercase(test_type)
-        Logger.error("[SearchLive] Failed to create #{test_type_name}: #{inspect(error)}")
-        {:noreply, notify_error(socket, "Failed to create #{test_type_name}")}
-    end
-  end
-
-  defp notify_search_test_created(created_test, test_type, socket) do
-    test_type_name = test_type_titlecase(test_type)
-    message = "#{test_type_name} created successfully"
-
-    socket =
-      socket
-      |> put_flash(:info, message)
-      |> push_event("notification", %{
-        type: "success",
-        message: message,
-        link: "/tests/#{created_test.id}/edit",
-        link_text: "Edit #{String.downcase(test_type_name)}",
-        duration: 10_000
-      })
-
-    {:noreply, socket}
-  end
-
-  defp test_type_titlecase(:mock), do: "Mock"
-  defp test_type_titlecase(:spy), do: "Spy"
-  defp test_type_titlecase(:probe), do: "Probe"
-
-  defp test_type_lowercase(:mock), do: "mock"
-  defp test_type_lowercase(_), do: "assertion"
 
   defp load_and_filter_data(socket, opts \\ []) do
     skip_timeline = Keyword.get(opts, :skip_timeline, false)
