@@ -36,6 +36,7 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
 
   alias ReactiveProxy.SSL.ServerCertificate
   alias ReactiveProxy.SSL.TenantCertificate
+  alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @expiry_warning_days 30
   @default_validity_days 365
@@ -54,7 +55,8 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
       |> assign(:generate_form_error, nil)
       |> assign(:tenant_ca_available, false)
       |> assign(:list_error, nil)
-      |> stream(:certificates, [])
+      |> assign(:all_certificates, [])
+      |> Pagination.assign_page(:certificates, [], 1)
 
     {:ok, socket}
   end
@@ -80,6 +82,16 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
   end
 
   @impl true
+  def handle_event("certificates_page", %{"page" => page}, socket) do
+    {:noreply,
+     Pagination.assign_page(
+       socket,
+       :certificates,
+       socket.assigns.all_certificates,
+       Pagination.parse_page(page)
+     )}
+  end
+
   def handle_event("show_upload_certificate_modal", _params, socket) do
     guard_licensed(socket, fn ->
       socket =
@@ -318,7 +330,8 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
     socket
     |> assign(:certificates_by_id, Map.new(certificates, &{&1.id, &1}))
     |> assign(:certificate_count, length(certificates))
-    |> stream(:certificates, certificates, reset: true)
+    |> assign(:all_certificates, certificates)
+    |> Pagination.assign_page(:certificates, certificates, socket.assigns.certificates_page)
   end
 
   defp default_certificate_form do

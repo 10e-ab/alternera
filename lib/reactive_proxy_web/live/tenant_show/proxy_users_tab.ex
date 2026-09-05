@@ -16,14 +16,14 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   alias ReactiveProxy.RoutingRules.Runtime, as: RoutingRulesRuntime
   alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.Testing.{TestsRuntime, TestsStorage}
-  alias ReactiveProxyWeb.Live.Shared.CompiledVersions
+  alias ReactiveProxyWeb.Live.Shared.{CompiledVersions, Pagination}
 
   @impl true
   def mount(socket) do
     socket =
       socket
-      |> stream(:proxy_users, [])
-      |> assign(:proxy_users_empty?, true)
+      |> assign(:all_proxy_users, [])
+      |> Pagination.assign_page(:proxy_users, [], 1)
       |> assign(:loading, true)
       |> assign(:new_proxy_user, nil)
       |> assign(:show_proxy_password, false)
@@ -60,12 +60,16 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     {:ok, load_proxy_users_async(socket)}
   end
 
-  # Handle async data arriving from Task
+  # Handle async data arriving from Task. The rows are held whole and sliced in
+  # memory: a tenant has tens of proxy users, and every reload (create, delete,
+  # version change) re-reads the list anyway. Staying on the current page keeps
+  # an edit from throwing the operator back to page 1; `assign_page/4` clamps a
+  # page that no longer exists.
   def update(%{__async_proxy_users__: proxy_users}, socket) do
     socket =
       socket
-      |> stream(:proxy_users, proxy_users, reset: true)
-      |> assign(:proxy_users_empty?, proxy_users == [])
+      |> assign(:all_proxy_users, proxy_users)
+      |> Pagination.assign_page(:proxy_users, proxy_users, socket.assigns.proxy_users_page)
       |> assign(:loading, false)
 
     {:ok, socket}
@@ -359,6 +363,18 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
             {:noreply, socket}
         end
     end
+  end
+
+  def handle_event("proxy_users_page", %{"page" => page}, socket) do
+    socket =
+      Pagination.assign_page(
+        socket,
+        :proxy_users,
+        socket.assigns.all_proxy_users,
+        Pagination.parse_page(page)
+      )
+
+    {:noreply, socket}
   end
 
   def handle_event("close_new_proxy_user", _params, socket) do

@@ -79,14 +79,11 @@
   </div>
 
   <.reactive_pagination
-    :if={@total_count > @per_page}
     current_page={@current_page}
     total_pages={@total_pages}
     total_count={@total_count}
     per_page={@per_page}
-    prev_event="prev_page"
-    next_event="next_page"
-    goto_event="goto_page"
+    page_event="page_change"
     target={@myself}
   />
 

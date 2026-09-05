@@ -478,4 +478,62 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
       key_pem: :public_key.pem_encode([{key_type, key_der, :not_encrypted}])
     }
   end
+
+  # Row elements of a `reactive_simple_table` body, which carry
+  # `data-palette-row` and hang directly off the table's id.
+  defp row_count(view, table_selector) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#{table_selector} > [data-palette-row]")
+    |> Enum.count()
+  end
+
+  describe "pagination" do
+    test "shows ten certificates and moves the eleventh to page 2", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      valid_suite: suite
+    } do
+      certs =
+        for i <- 1..11 do
+          create_cert(tenant, suite, %{name: "Paged Cert #{i}"})
+        end
+
+      first = List.first(certs)
+      eleventh = List.last(certs)
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert row_count(view, "#server-certificates-list") == 10
+      assert has_element?(view, "#delete-certificate-#{first.id}")
+      refute has_element?(view, "#delete-certificate-#{eleventh.id}")
+      assert has_element?(view, "[phx-click='certificates_page'][phx-value-page='2']")
+
+      view
+      |> element("[phx-click='certificates_page'][phx-value-page='2']")
+      |> render_click()
+
+      assert row_count(view, "#server-certificates-list") == 1
+      assert has_element?(view, "#delete-certificate-#{eleventh.id}")
+      refute has_element?(view, "#delete-certificate-#{first.id}")
+    end
+
+    test "renders no pagination control while every certificate fits on one page", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      valid_suite: suite
+    } do
+      for i <- 1..3, do: create_cert(tenant, suite, %{name: "Short List Cert #{i}"})
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert row_count(view, "#server-certificates-list") == 3
+      refute has_element?(view, "[phx-click='certificates_page']")
+    end
+  end
 end

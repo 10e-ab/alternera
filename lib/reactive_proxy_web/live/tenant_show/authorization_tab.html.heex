@@ -110,6 +110,15 @@
         </div>
       </:col>
     </.reactive_simple_table>
+
+    <.reactive_pagination
+      current_page={@profiles_page}
+      total_pages={@profiles_total_pages}
+      total_count={@profiles_total_count}
+      per_page={Pagination.per_page()}
+      page_event="profiles_page"
+      target={@myself}
+    />
   </.reactive_section>
 
   <%!-- Profile Modal (create/edit) --%>

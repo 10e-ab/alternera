@@ -11,8 +11,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.{CertificateExtractor, UpstreamCaCertificate}
-
-  @per_page 10
+  alias ReactiveProxyWeb.Live.Shared.Pagination
 
   @impl true
   def mount(socket) do
@@ -185,10 +184,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
   end
 
   def handle_event("ca_certificates_page", %{"page" => page}, socket) do
-    page =
-      page |> String.to_integer() |> max(1) |> min(socket.assigns.ca_certificates_total_pages)
-
-    {:noreply, paginate_ca_certificates(socket, page)}
+    {:noreply, paginate_ca_certificates(socket, Pagination.parse_page(page))}
   end
 
   def handle_event("view_ca_cert_details", %{"id" => id}, socket) do
@@ -281,17 +277,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
   end
 
   defp paginate_ca_certificates(socket, page) do
-    all = socket.assigns.all_ca_certificates
-    total = length(all)
-    total_pages = if total > 0, do: ceil(total / @per_page), else: 1
-    page = min(page, total_pages)
-    page_items = all |> Enum.drop((page - 1) * @per_page) |> Enum.take(@per_page)
-
-    socket
-    |> assign(:ca_certificates, page_items)
-    |> assign(:ca_certificates_page, page)
-    |> assign(:ca_certificates_total_pages, total_pages)
-    |> assign(:ca_certificates_total_count, total)
+    Pagination.assign_page(socket, :ca_certificates, socket.assigns.all_ca_certificates, page)
   end
 
   defp upload_ca_certificate(params, tenant_id, current_user) do

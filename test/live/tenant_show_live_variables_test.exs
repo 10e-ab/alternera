@@ -385,6 +385,146 @@ defmodule ReactiveProxyWeb.TenantShowLiveVariablesTest do
     end
   end
 
+  describe "global variables pagination" do
+    # The control used to be gated in the template on a hardcoded
+    # `total_count > 10`; it is now driven by the page count the shared
+    # `ReactiveProxyWeb.Live.Shared.Pagination` helper computes.
+
+    test "a table that exactly fills one page renders no pagination control", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      keys = create_global_variables(tenant, 10)
+
+      conn = log_in_user(conn, user)
+      {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      assert length(keys_shown(html, keys)) == 10
+      refute has_element?(view, "button[phx-click='global_variables_page']")
+    end
+
+    test "one row past a full page opens a second page holding it", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      keys = create_global_variables(tenant, 11)
+
+      conn = log_in_user(conn, user)
+      {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      first_page = keys_shown(html, keys)
+      assert length(first_page) == 10
+
+      assert has_element?(view, "button[phx-click='global_variables_page'][phx-value-page='2']")
+
+      second_page =
+        view
+        |> element("button[phx-click='global_variables_page'][phx-value-page='2']")
+        |> render_click()
+        |> keys_shown(keys)
+
+      # The one variable the first page could not hold, and no other.
+      assert length(second_page) == 1
+      assert MapSet.new(first_page ++ second_page) == MapSet.new(keys)
+    end
+  end
+
+  describe "environments list pagination" do
+    # The environments card list used to be an unpaginated stream, so a tenant
+    # with many environments got an unbounded wall of cards. The selector strip
+    # below it still has to offer EVERY environment, not just the visible page.
+
+    test "a list that exactly fills one page renders no pagination control", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      # The setup already created one environment, so add nine.
+      names = create_environments(tenant, 9)
+
+      conn = log_in_user(conn, user)
+      {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      assert length(names_shown(html, names)) == 9
+      refute has_element?(view, "#environments-pagination")
+    end
+
+    test "one environment past a full page opens a second page holding it", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      names = create_environments(tenant, 10)
+
+      conn = log_in_user(conn, user)
+      {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      assert has_element?(view, "#environments-pagination")
+      first_page = cards_shown(html)
+      assert length(first_page) == 10
+
+      second_page =
+        view
+        |> element("button[phx-click='environments_page'][phx-value-page='2']")
+        |> render_click()
+        |> cards_shown()
+
+      assert length(second_page) == 1
+      assert MapSet.new(first_page ++ second_page) |> MapSet.size() == 11
+    end
+
+    test "the selector still offers every environment, not just page 1", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      names = create_environments(tenant, 10)
+
+      conn = log_in_user(conn, user)
+      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      # Only ten cards render, but all eleven environments are selectable —
+      # paginating the cards must not narrow the dropdown.
+      assert length(cards_shown(html)) == 10
+
+      options =
+        html
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#environment-selector option")
+
+      assert Enum.count(options) == 11
+    end
+
+    test "picking an environment from the dropdown loads its variables", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, other_env} = create_environment(tenant, %{name: "PAGEENV other X"})
+
+      {:ok, _var} =
+        create_variable(tenant, %{
+          key: "ONLY_IN_OTHER_ENV",
+          environment_id: other_env.id,
+          is_global: false
+        })
+
+      conn = log_in_user(conn, user)
+      {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      refute html =~ "ONLY_IN_OTHER_ENV"
+
+      html =
+        view
+        |> element("form[phx-change='select_env_tab']")
+        |> render_change(%{"id" => other_env.id})
+
+      assert html =~ "ONLY_IN_OTHER_ENV"
+    end
+  end
+
   # Helper functions
   defp create_environment(tenant, attrs) do
     default_attrs = %{
@@ -411,5 +551,34 @@ defmodule ReactiveProxyWeb.TenantShowLiveVariablesTest do
     Variable
     |> Ash.Changeset.for_create(:create, attrs)
     |> Ash.create(authorize?: false, tenant: tenant.id)
+  end
+
+  # Keys end in a marker so "PAGEVAR_1_X" is never a substring of "PAGEVAR_10_X".
+  defp create_global_variables(tenant, count) do
+    Enum.map(1..count, fn n ->
+      key = "PAGEVAR_#{n}_X"
+      {:ok, _var} = create_variable(tenant, %{key: key, is_global: true})
+      key
+    end)
+  end
+
+  defp keys_shown(html, keys), do: Enum.filter(keys, &String.contains?(html, &1))
+
+  # Names end in a marker so "PAGEENV 1 X" is never a substring of "PAGEENV 10 X".
+  defp create_environments(tenant, count) do
+    Enum.map(1..count, fn n ->
+      name = "PAGEENV #{n} X"
+      {:ok, _env} = create_environment(tenant, %{name: name})
+      name
+    end)
+  end
+
+  defp names_shown(html, names), do: Enum.filter(names, &String.contains?(html, &1))
+
+  defp cards_shown(html) do
+    html
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#environments-list > div")
+    |> LazyHTML.attribute("id")
   end
 end

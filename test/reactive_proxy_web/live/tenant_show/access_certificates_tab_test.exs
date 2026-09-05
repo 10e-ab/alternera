@@ -594,4 +594,86 @@ defmodule ReactiveProxyWeb.AccessCertificatesTabTest do
       refute has_element?(view, "form#access-certificate-form")
     end
   end
+
+  describe "pagination" do
+    test "shows ten certificates and moves the eleventh to page 2", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      proxy_user: proxy_user
+    } do
+      certs =
+        for i <- 1..11 do
+          register_cert(tenant, proxy_user, %{
+            name: "Paged Access Cert #{i}",
+            cert_pem: distinct_cert_pem()
+          })
+        end
+
+      first = List.first(certs)
+      eleventh = List.last(certs)
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert row_count(view, "#access-certificates-list") == 10
+      assert has_element?(view, "#access-cert-active-badge-#{first.id}")
+      refute has_element?(view, "#access-cert-active-badge-#{eleventh.id}")
+      assert has_element?(view, "[phx-click='certificates_page'][phx-value-page='2']")
+
+      view
+      |> element("[phx-click='certificates_page'][phx-value-page='2']")
+      |> render_click()
+
+      assert row_count(view, "#access-certificates-list") == 1
+      assert has_element?(view, "#access-cert-active-badge-#{eleventh.id}")
+      refute has_element?(view, "#access-cert-active-badge-#{first.id}")
+    end
+
+    test "renders no pagination control while every certificate fits on one page", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      proxy_user: proxy_user
+    } do
+      for i <- 1..3 do
+        register_cert(tenant, proxy_user, %{
+          name: "Short List Cert #{i}",
+          cert_pem: distinct_cert_pem()
+        })
+      end
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert row_count(view, "#access-certificates-list") == 3
+      refute has_element?(view, "[phx-click='certificates_page']")
+    end
+  end
+
+  # Fingerprint uniqueness on ProxyClientCertificate is global, so a list of
+  # eleven rows means eleven distinct leaves — the shared fixture cert can
+  # only ever be registered once.
+  defp distinct_cert_pem do
+    today = Date.utc_today()
+    validity = {Date.to_erl(today), Date.to_erl(Date.add(today, 90))}
+
+    suite =
+      :public_key.pkix_test_data(%{
+        root: [{:key, {:rsa, 2048, 65_537}}],
+        peer: [{:key, {:rsa, 2048, 65_537}}, {:validity, validity}]
+      })
+
+    :public_key.pem_encode([{:Certificate, suite[:cert], :not_encrypted}])
+  end
+
+  # Row elements of a `reactive_simple_table` body, which carry
+  # `data-palette-row` and hang directly off the table's id.
+  defp row_count(view, table_selector) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#{table_selector} > [data-palette-row]")
+    |> Enum.count()
+  end
 end

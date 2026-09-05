@@ -19,12 +19,12 @@
           id="installation-notifications-count"
           class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
         >
-          {length(@notifications)}
+          {@notifications_total_count}
         </span>
       </div>
     </div>
 
-    <%= if @notifications == [] do %>
+    <%= if @notifications_total_count == 0 do %>
       <div id="installation-notifications-empty" class="px-6 py-12 text-center">
         <.icon name="hero-check-circle" class="mx-auto h-12 w-12 text-green-500" />
         <h3 class="mt-2 text-sm font-medium text-gray-900 dark:text-white">
@@ -140,6 +140,15 @@
           </div>
         </div>
       </div>
+
+      <.reactive_pagination
+        current_page={@notifications_page}
+        total_pages={@notifications_total_pages}
+        total_count={@notifications_total_count}
+        per_page={Pagination.per_page()}
+        page_event="notifications_page"
+        target={@myself}
+      />
     <% end %>
   </div>
 </div>

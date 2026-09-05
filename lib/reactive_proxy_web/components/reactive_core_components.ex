@@ -395,6 +395,15 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     default: false,
     doc: "whether to show borders between columns and around the table"
 
+  attr :min_width, :string,
+    default: nil,
+    doc:
+      "Tailwind min-width class (e.g. \"min-w-[64rem]\") the row area may not shrink below. " <>
+        "Give one to any table with a flexible column holding unbreakable content — a " <>
+        "certificate subject, a fingerprint, a URL. Without it `flex-1 min-w-0` shrinks to " <>
+        "nothing on a narrow viewport and `break-all` content stacks one character per line; " <>
+        "with it the table scrolls horizontally inside its own card instead."
+
   slot :col, required: true do
     attr :label, :string, required: true
     attr :class, :string, doc: "additional CSS classes for the column (th and td)"
@@ -418,7 +427,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
       >
         <div class="overflow-x-auto">
           <%!-- Flexbox-based table for responsive column hiding --%>
-          <div class="w-full min-w-0">
+          <div class={["w-full", @min_width || "min-w-0"]}>
             <%!-- Header row --%>
             <div class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500 relative">
               <div class={["flex items-center w-full", @resizable && "pr-6"]}>
@@ -710,10 +719,29 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
       <.reactive_badge color="red">Disabled</.reactive_badge>
       <.reactive_badge color="blue" variant="pill">Confirmed</.reactive_badge>
       <.reactive_badge color="purple" variant="small">Admin</.reactive_badge>
+
+  An `id` (or any other attribute) passes straight through, so a badge a test
+  or a hook needs to address does not have to be hand-rolled back into a
+  `<span>`:
+
+      <.reactive_badge id={"user-status-\#{@user.id}"} color="green" title="Signed in">
+        Active
+      </.reactive_badge>
   """
   attr :color, :string,
     default: "gray",
-    values: ["green", "red", "blue", "purple", "yellow", "gray"],
+    values: [
+      "green",
+      "red",
+      "blue",
+      "purple",
+      "yellow",
+      "gray",
+      "indigo",
+      "amber",
+      "orange",
+      "cyan"
+    ],
     doc: "badge color variant"
 
   attr :variant, :string,
@@ -723,15 +751,22 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
 
   attr :class, :string, default: nil, doc: "additional CSS classes"
 
+  attr :rest, :global,
+    include: ~w(title),
+    doc: "arbitrary attributes (id, title, data-*) forwarded to the badge element"
+
   slot :inner_block, required: true
 
   def reactive_badge(assigns) do
     ~H"""
-    <span class={[
-      badge_base_classes(@variant),
-      badge_color_classes(@color),
-      @class
-    ]}>
+    <span
+      class={[
+        badge_base_classes(@variant),
+        badge_color_classes(@color),
+        @class
+      ]}
+      {@rest}
+    >
       {render_slot(@inner_block)}
     </span>
     """
@@ -757,6 +792,18 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
 
   defp badge_color_classes("yellow"),
     do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-800 dark:text-yellow-200"
+
+  defp badge_color_classes("indigo"),
+    do: "bg-indigo-100 text-indigo-800 dark:bg-indigo-800 dark:text-indigo-200"
+
+  defp badge_color_classes("amber"),
+    do: "bg-amber-100 text-amber-800 dark:bg-amber-800 dark:text-amber-200"
+
+  defp badge_color_classes("orange"),
+    do: "bg-orange-100 text-orange-800 dark:bg-orange-800 dark:text-orange-200"
+
+  defp badge_color_classes("cyan"),
+    do: "bg-cyan-100 text-cyan-800 dark:bg-cyan-800 dark:text-cyan-200"
 
   defp badge_color_classes("gray"),
     do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200"
@@ -912,6 +959,11 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
         goto_event="goto_page"
       />
   """
+  attr :id, :string,
+    default: nil,
+    doc:
+      "optional DOM id — give one to each control when a page renders more than one paginated table"
+
   attr :current_page, :integer, required: true
   attr :total_pages, :integer, default: nil
   attr :total_count, :integer, default: nil
@@ -981,6 +1033,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     ~H"""
     <div
       :if={@show}
+      id={@id}
       data-palette-pagination
       class="mt-2 flex items-center justify-between text-sm text-gray-500 dark:text-gray-300 rounded-md px-3 py-2 dark:bg-gray-900"
     >
