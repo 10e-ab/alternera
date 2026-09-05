@@ -268,6 +268,133 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
+**037-serialize (rider on 037)** — ONE Observatory run executes at a time,
+whatever its type. ⚠️ Oban does not give this for free: manual triggers are
+pinned to `observatory_instance_<id>` while scheduled runs ride the shared
+`:observatory` queue, so per-queue `limit: 1` does NOT keep the two apart. The
+gate is `TestWorker.queue_gate/1`: another run `:running` ⇒ `{:snooze, 15}`,
+the run stays `:pending` and is stamped `config["queued"]`; a run finished or
+ABORTED while queued ⇒ `:ok` (never resurrect it). ⚠️ The marker is
+load-bearing for `StuckRunCleanupWorker`, whose 5-minute pending timeout would
+otherwise fail exactly the runs the queue is working through — the exemption is
+narrow (only while something is actually `:running`, else a "queued" run is
+stuck after all). The running-run check fails OPEN in the worker (a DB hiccup
+must not wedge the queue) and fails SAFE in the janitor (do not kill what might
+be queued).
+
+**037-kill (rider on 037) — PRE-EXISTING DEFECT, the abort's teeth** — runner
+processes were NEVER killed: not on abort, not on the exit sentinel, not on the
+70-minute timeout. Two bugs at once in `TestWorker.kill_port_process/1`.
+⚠️ (1) `System.cmd("kill", …)` needs a `kill` BINARY; the app image ships it
+only as a SHELL BUILTIN, so every call failed `:enoent` (63 times in one day's
+log) and the code logged a warning and carried on. Signals now go through
+`/bin/sh -c "kill …"`. ⚠️ (2) `setsid --wait` FORKS: the port's `os_pid` is the
+WAITER, and the runner is the child in a session/process group of its own — so
+signalling `-os_pid` hit a group the runner is not in (observed: `kill` returns
+0 and the child lives on). New `Observatory.ProcessTree` reads the real groups
+from `/proc` (⚠️ `/proc/<pid>/stat` cannot be split on whitespace — `comm` may
+contain spaces and brackets; skip to the LAST `)`), and NEVER returns our own
+pgid (a child that did not call setsid shares the BEAM's group — signalling it
+would kill the app). ⚠️ Liveness is `ProcessTree.alive?/1`, which treats a
+ZOMBIE as dead: /proc outlives an unreaped process, so an existence check
+reports a killed runner as still running. Pinned by tests against real
+`setsid` children.
+
+**037-stale-rows (rider on 037)** — ⚠️ the live-update path IGNORED a run that
+stopped passing the list's filters instead of REMOVING it, so a row could sit
+on screen with dead content. It bit the load batch parent, which is shown only
+while `:pending`: the moment it started, the stale "pending" row stayed under
+the children it had already spawned. `handle_info({:run_started|:run_completed,
+…})` now `stream_delete`s a run that no longer passes.
+
+**037-batch-abort (rider on 037)** — aborting one run of a BATCH (multi-suite
+conformance, download "both", LOAD protocol×payload sweep) stops the WHOLE
+batch:
+`TestWorker.batch_aborted?/2` gates each follow-on, so the operator no longer
+has to abort every remaining leg as the loop creates them. ⚠️ CANCELLED stops
+the batch; FAILED does NOT (the remaining legs are independent evidence).
+⚠️ LOAD needed three more things: the batch PARENT is now STARTED (it sat
+`:pending` for the whole sweep, so it was invisible, exempt from nothing, and
+NOT what "abort the running load test" resolved to — the abort hit one child
+while the parent moved to the next protocol); the combination loop checks
+`batch_aborted?` between combinations; and the child's streaming subscribes to
+the PARENT's abort topic (`abort_run_ids`) so an abort kills the tier running
+right now instead of waiting for it to finish. The abort clause matches ANY
+subscribed run — subscriptions define relevance — and unsubscribes after each
+streamed run so a stale message cannot kill the next one.
+⚠️ `Observatory.instance_queue_limit/0` is 5, NOT 1, and the reason is not
+throughput: the queue carries both the long `TestWorker` and the SHORT
+`PullWorker` that CREATES the run row, so at limit 1 a trigger pressed during a
+run left no row at all and the click looked like it did nothing. Runs are
+serialized by the gate, not by the queue.
+
+**037-abort (rider on 037)** — every Observatory run type can be ABORTED. The
+tab's action row carries TWO buttons, each shown only when it has something to
+act on: **Abort current** (`abort_current/3`, the one executing run) and
+**Abort queued (n)** (`abort_queued/3`, the runs that have not started) —
+deliberately separate, since clearing a queue and killing the run in flight are
+different decisions and neither should do the other's job. A single run can also
+be aborted from its detail page. New `Observatory.RunAbort.abort/3` +
+`TestRun` status `:cancelled` and a `:cancel` action. ⚠️ Three things must be
+hit or the run comes back: the ROW (`:cancelled`), the QUEUED JOBS (matched by
+`args->>run_id`, so a job merely waiting behind it is untouched) and the
+RUNNING WORKER (PubSub topic `observatory:abort:<run_id>`, which the worker
+subscribes to in `run_command_streaming/3` — it is blocked in the
+output-collection `receive`, so the message lands there and it kills the
+process group; exit status `130`). ⚠️ The load-bearing guard is in
+`TestRun`'s `:complete` action: **a cancelled run stays cancelled**, because
+the aborted worker unwinds a moment later and completes normally, which would
+otherwise relabel the run failed/passed and erase the operator's decision.
+`:cancelled` is NOT `:failed` — nothing errored. The reason names the operator
+(⚠️ `user.email` is an `Ash.CiString`, so `is_binary/1` guards silently miss).
+
+**037-observatory-download-runs** (T001–T034 DONE test-first; T035 quickstart
+walk OPEN and user-gated. UNCOMMITTED on branch 037-observatory-download-runs)
+— Maven large-file verification becomes the Observatory's FOURTH run type
+(`:download`, beside system/load/conformance). **No migration:** counts ride
+the existing `TestRun` integer columns, run-type figures ride
+`config["download"]`, and only FAILING artifacts become `TestResult` rows
+(`test_file` = repo-relative artifact path, `test_name` =
+missing|unexpected|hash_mismatch, `error_message` = both hashes; a passing run
+compares ~1200 artifacts and the count is the record). New pure modules under
+`lib/reactive_proxy/download/`: `Verifier` (hashing, exclusions, comparison,
+report map — promoted from the deleted `verify_downloads.exs`), `Settings`
+(the two settings.xml documents), `MavenRunner` (orchestration + a PURE
+`docker_args/1`), facade `ReactiveProxy.Download`. ⚠️ **Traps (all
+load-bearing):** (1) Maven runs in a `maven:3-eclipse-temurin-21` SIDECAR —
+the proxy image has no JDK — so `docker` is a hard prerequisite, `--user
+<uid>:<gid>` keeps the repo trees off root, and that then REQUIRES a writable
+home (`-Duser.home=/var/maven` + `MAVEN_CONFIG`) or Maven aborts. (2) A
+loopback `PROXY_HOST` means the container itself inside a sibling container:
+it is rewritten to `host.docker.internal` with `--add-host=…:host-gateway` on
+Linux, and every `-v` source goes through `Conformance.docker_mount_path/1`
+(DooD resolves sources on the HOST fs). (3) Identity is MINTED BASIC AUTH on
+the LOAD tenant (`POST /api/test/tenants/:id/test-identities`), never source
+IP — Maven cannot bind a source address, and the pre-037 suite required a
+`127.0.0.1` tenant mapping that does not exist, so it could not run at all.
+⚠️ Minting ROTATES the tenant's minted set, so a download run refuses to start
+while a LOAD run is active (`Download.start_refusal/0`, consulted by both the
+UI and MCP); no reciprocal guard on the load side by design. (4) ⚠️ The sidecar JVM must TRUST THE TENANT'S CA or the MITM handshake dies with
+`certificate_unknown` and Maven blames a missing `dependency` plugin — the
+runner fetches it from the NEW test endpoint `GET /api/test/tenants/:id/ca`
+and `keytool`-imports it into a COPY of the JDK trust store (copy, not
+replace: passthrough hosts serve real certs). Only the PROXIED leg gets it.
+(5) `http1` maps
+to tenant protocol `https` — Maven Central is HTTPS-only and a cleartext-only
+tenant records zero exchanges. (6) The report's `status` ("completed"|"error")
+is SEPARATE from `result` ("pass"|"fail"): a run with no baseline is an
+`:error` run, never corruption — exit codes 0/1/2/3 carry the same split.
+(7) `ScheduleWorker`'s AND `PullWorker`'s `@load_config_keys` needed `protocol` (SINGULAR — not
+load's `protocols`), or every scheduled download run silently took the first
+leg. (8) Remote targets ARE supported (unlike conformance): nothing dials back
+to 127.0.0.1. Both protocols = two chained runs, and the second runs EVEN IF
+the first failed. Surfaces: Downloads tab (own trigger + Files/Bytes/Overhead
+columns, `download_components.ex` on the run page), MCP `run_download_test`,
+`Schedule.test_type: :download`, Dockerfile runner bundle now copies
+`download_test/`. Docs: `download_test/DOWNLOAD_TEST.md`,
+`docs/OBSERVATORY_COMPILED_MODE.md`. Spec/plan/contracts:
+`specs/037-observatory-download-runs/`.
+
 **036-instance-health** (T001–T022 DONE test-first, 186 tests green across the
 four affected suites; T023 quickstart walk OPEN and user-gated — needs the
 USER to migrate dev and start the server. UNCOMMITTED on branch

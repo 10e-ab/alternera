@@ -348,6 +348,7 @@ defmodule ReactiveProxyWeb.Router do
         :run_system_tests,
         :list_conformance_suites,
         :run_conformance_tests,
+        :run_download_test,
         :list_load_test_options,
         :run_load_test,
         :list_test_runs,
@@ -463,6 +464,10 @@ defmodule ReactiveProxyWeb.Router do
     # Portable test identities (027, FR-050): mint/rotate basic-auth proxy
     # users for the tenant; credentials returned once, never persisted
     post "/tenants/:id/test-identities", TestController, :mint_test_identities
+
+    # The tenant's active interception CA, so a containerised test client can
+    # trust the certificates the proxy mints (037).
+    get "/tenants/:id/ca", TestController, :tenant_ca
 
     # Client-certificate test identity (029): register the caller's public
     # certificate against a fresh cert-authenticated proxy user, so load and

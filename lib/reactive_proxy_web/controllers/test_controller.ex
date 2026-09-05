@@ -49,6 +49,7 @@ defmodule ReactiveProxyWeb.TestController do
   ### Test Identities
   - POST /api/test/tenants/:id/test-identities - Mint basic-auth proxy users
   - POST /api/test/tenants/:id/test-client-certs - Register a client-certificate identity
+  - GET  /api/test/tenants/:id/ca - The tenant's active MITM CA certificate (PEM)
 
   ### Auth & Rate Limiting
   - POST /api/test/auth/clear-rate-limit - Clear auth rate limit for an IP
@@ -69,6 +70,7 @@ defmodule ReactiveProxyWeb.TestController do
   import Ecto.Query
 
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.SSL.TenantCertificate
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Testing.LoadTestSetup
 
@@ -83,7 +85,8 @@ defmodule ReactiveProxyWeb.TestController do
               :configure_passthrough,
               :clear_passthrough,
               :mint_test_identities,
-              :mint_test_client_cert
+              :mint_test_client_cert,
+              :tenant_ca
             ]
 
   plug :audit_log_request
@@ -376,6 +379,51 @@ defmodule ReactiveProxyWeb.TestController do
   @minted_identity_prefix "Minted Test Identity"
   @minted_cert_identity_prefix "Minted Test Cert Identity"
   @max_minted_identities 8
+
+  @doc """
+  GET /api/test/tenants/:id/ca
+
+  Returns the tenant's ACTIVE interception CA as PEM, or `null` when the
+  tenant has none.
+
+  A test client that goes through the proxy over TLS is talking to a
+  certificate this CA minted, so it must trust this CA or the handshake dies
+  with `certificate_unknown` and every request fails for a reason that looks
+  nothing like a trust problem (Maven, for one, reports it as a missing
+  plugin). `certificate: null` is a legitimate answer, not an error: a tenant
+  with no active CA is not intercepted at all, and the client needs no extra
+  trust.
+
+  Public PEM only — the CA private key is never served.
+  """
+  def tenant_ca(conn, %{"id" => tenant_id}) do
+    case TenantCertificate.get_active_for_tenant(
+           %{tenant_id: tenant_id},
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id
+         ) do
+      {:ok, %{ca_cert_pem: pem, name: name}} ->
+        json(conn, %{certificate: pem, name: name})
+
+      {:ok, nil} ->
+        json(conn, %{certificate: nil, name: nil})
+
+      # Ash wraps the NotFound in an Invalid; "no active CA" is a legitimate
+      # answer here, not a failure.
+      {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Query.NotFound{} | _]}} ->
+        json(conn, %{certificate: nil, name: nil})
+
+      {:error, %Ash.Error.Query.NotFound{}} ->
+        json(conn, %{certificate: nil, name: nil})
+
+      {:error, reason} ->
+        Logger.error("Failed to read active CA for tenant #{tenant_id}: #{inspect(reason)}")
+
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "Failed to read the tenant's active certificate"})
+    end
+  end
 
   @doc """
   POST /api/test/tenants/:id/test-identities

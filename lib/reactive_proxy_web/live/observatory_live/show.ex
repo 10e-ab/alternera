@@ -10,12 +10,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
-  alias ReactiveProxy.Observatory.{PerformanceMetric, TestResult, TestRun}
+  alias ReactiveProxy.Observatory.{PerformanceMetric, RunAbort, TestResult, TestRun}
   alias ReactiveProxyWeb.ObservatoryLive.ConformanceComponents
+  alias ReactiveProxyWeb.ObservatoryLive.DownloadComponents
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   import ReactiveProxyWeb.ObservatoryLive.ConformanceComponents,
     only: [conformance_diff_block: 1, conformance_case_table: 1]
+
+  import ReactiveProxyWeb.ObservatoryLive.DownloadComponents,
+    only: [download_summary_block: 1, download_failure_table: 1]
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -35,6 +39,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
            test_results: test_results,
            metrics: metrics,
            conformance_diff: ConformanceComponents.diff(run),
+           download_figures: DownloadComponents.figures(run),
            target_snapshot: target_snapshot(run),
            schedule_name: schedule_name(run),
            show_raw_output: false,
@@ -71,6 +76,32 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
     {:noreply, assign(socket, show_raw_output: !socket.assigns.show_raw_output)}
   end
 
+  def handle_event("abort_run", _params, socket) do
+    run = socket.assigns.run
+    actor = ReactiveProxy.SystemActor.new()
+
+    case RunAbort.abort(run.id, actor, reason: abort_reason(socket)) do
+      {:ok, cancelled} ->
+        {:noreply, socket |> assign(run: cancelled) |> put_flash(:info, "Run aborted")}
+
+      {:error, :not_abortable} ->
+        {:noreply, put_flash(socket, :error, "That run had already finished")}
+
+      {:error, reason} ->
+        Logger.error("Observatory: abort failed for run #{run.id}: #{inspect(reason)}")
+        {:noreply, put_flash(socket, :error, "Could not abort the run")}
+    end
+  end
+
+  # Names the operator in the run's history. `to_string/1` because the email
+  # is an `Ash.CiString`, not a binary.
+  defp abort_reason(socket) do
+    case socket.assigns[:current_user] do
+      %{email: email} when not is_nil(email) -> "Aborted by #{to_string(email)}"
+      _ -> "Aborted by operator"
+    end
+  end
+
   defp load_run_details(run, actor) do
     case run.type do
       :system ->
@@ -88,6 +119,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
           |> Ash.Query.filter(test_run_id == ^run.id)
           |> Ash.read!(actor: actor)
           |> ConformanceComponents.sort_results()
+
+        {results, []}
+
+      :download ->
+        # Only failing artifacts have rows; sorted so the same artifact reads
+        # in the same place run to run.
+        results =
+          TestResult
+          |> Ash.Query.filter(test_run_id == ^run.id)
+          |> Ash.Query.sort([:test_name, :test_file])
+          |> Ash.read!(actor: actor)
 
         {results, []}
 
@@ -125,7 +167,18 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                 <span class="text-gray-400 font-normal">({@run.protocol})</span>
               <% end %>
             </h1>
-            <.run_status_badge status={@run.status} />
+            <div class="flex items-center gap-3">
+              <button
+                :if={@run.status in [:pending, :running]}
+                type="button"
+                phx-click="abort_run"
+                data-confirm="Abort this run? The runner process is killed and the run is recorded as cancelled."
+                class="inline-flex items-center gap-1 px-3 py-1 rounded-md text-sm font-medium bg-red-100 text-red-800 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-300 dark:hover:bg-red-900/50"
+              >
+                <.icon name="hero-stop-circle" class="w-4 h-4" /> Abort run
+              </button>
+              <.run_status_badge status={@run.status} />
+            </div>
           </div>
           <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
             <div>
@@ -291,6 +344,24 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                 </h2>
               </div>
               <.conformance_case_table id="conformance-cases" results={@test_results} />
+            </div>
+          <% end %>
+        <% end %>
+
+        <%!-- Download Verification (037) --%>
+        <%= if @run.type == :download do %>
+          <%= if @download_figures do %>
+            <.download_summary_block id="download-summary" figures={@download_figures} />
+          <% end %>
+          <%= if @test_results != [] do %>
+            <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 mb-6 overflow-hidden">
+              <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+                <h2 class="font-medium">
+                  Differing artifacts
+                  <span class="text-gray-400 font-normal">({length(@test_results)})</span>
+                </h2>
+              </div>
+              <.download_failure_table id="download-failures" results={@test_results} />
             </div>
           <% end %>
         <% end %>

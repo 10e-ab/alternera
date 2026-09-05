@@ -1,5 +1,4 @@
 # TODO List
-- [ ] Add "Download large files from Maven" to observatory
 - [x] Add pagination to Tables in Admin, i.e Proxy Users, Tenant Members, API Keys
   - Also unify the UI in admin
   - DONE 2026-09-05. Tenant Members and API Keys already paginated; the real gaps
@@ -300,6 +299,13 @@ Ideas and features that might be worth exploring but aren't committed yet:
 # Completed Items
 
 ## General
+
+- [x] Add "Download large files from Maven" to observatory
+  - Fourth Observatory run type (`download`, feature 037): Maven resolves the
+    JRuby tree direct and through the proxy in a docker sidecar, every artifact
+    is SHA-256 compared, and the run is triggerable from the Downloads tab, MCP
+    (`run_download_test`) and a cron schedule. Basic auth minted on the Load
+    Test tenant; see `docs/OBSERVATORY_COMPILED_MODE.md`.
 - [x] Do we have FK for connection table and exchange tables, if so can we have different retention times
   - Reviewed 2026-08-22: NO FKs on any traffic table (the UUIDv7 repartition `20260321171500` recreated them without references; `http_exchanges.*_connection_id` were always bare uuids). Per-table retention ALREADY exists: `inbound_connections_retention` / `outbound_connections_retention` on Tenant, used by `PartitionCleanupWorker` (gated by `:advanced_retention`; free tier uses `http_exchanges_retention` for everything). Diverging is safe — links are soft ("show connection" is a filter → empty list), and FKs would block `DROP TABLE` partition retention anyway.
 - [x] Add support for partition by day and by month
