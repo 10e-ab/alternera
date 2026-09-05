@@ -9,6 +9,8 @@ defmodule ReactiveProxy.Observatory.TestWorkerDownloadChainingTest do
   """
   use ReactiveProxy.DataCase, async: true
 
+  @moduletag :use_oban_repo
+
   alias ReactiveProxy.Observatory.RunAbort
   alias ReactiveProxy.Observatory.TestRun
   alias ReactiveProxy.Observatory.TestWorker

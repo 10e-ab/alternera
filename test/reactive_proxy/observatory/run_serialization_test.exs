@@ -14,6 +14,8 @@ defmodule ReactiveProxy.Observatory.RunSerializationTest do
   use ReactiveProxy.DataCase, async: false
   use Oban.Testing, repo: ReactiveProxy.ObanRepo
 
+  @moduletag :use_oban_repo
+
   import Ecto.Query
 
   alias ReactiveProxy.Observatory.RunAbort

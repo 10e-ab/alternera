@@ -8,6 +8,8 @@ defmodule ReactiveProxyWeb.ObservatoryAbortTest do
   """
   use ReactiveProxyWeb.ConnCase, async: false
 
+  @moduletag :use_oban_repo
+
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 

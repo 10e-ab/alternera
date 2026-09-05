@@ -9,6 +9,12 @@ defmodule ReactiveProxy.Observatory.ProcessTreeTest do
   """
   use ExUnit.Case, async: true
 
+  # ProcessTree reads process groups from /proc and these tests spawn real
+  # setsid children; neither exists on macOS, so the file is skipped there.
+  unless File.dir?("/proc") and System.find_executable("setsid") do
+    @moduletag skip: "needs /proc and setsid (Linux only)"
+  end
+
   alias ReactiveProxy.Observatory.ProcessTree
   alias ReactiveProxy.Observatory.TestWorker
 
