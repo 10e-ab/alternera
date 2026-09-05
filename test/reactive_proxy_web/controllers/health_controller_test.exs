@@ -3,9 +3,12 @@ defmodule ReactiveProxyWeb.HealthControllerTest do
 
   alias ReactiveProxy.Proxy.{HttpProxyServer, ProxyHelpers}
 
-  # The DB dependency checks all four repos (from spawned tasks); TrafficRepo's
-  # sandbox is opt-in and shared mode covers the tasks (async: false).
+  # The DB dependency checks all four repos (from spawned tasks); the non-main
+  # sandboxes are opt-in and shared mode covers the tasks (async: false).
+  # SearchRepo needs no tag: the health check resolves it through the
+  # `:search_repo` override, which points at the sandboxed main Repo here.
   @moduletag :use_traffic_repo
+  @moduletag :use_oban_repo
 
   # Token configured in config/test.exs
   @token "test-health-token"

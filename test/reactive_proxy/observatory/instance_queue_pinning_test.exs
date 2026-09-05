@@ -15,6 +15,8 @@ defmodule ReactiveProxy.Observatory.InstanceQueuePinningTest do
   use ReactiveProxy.DataCase, async: false
   use Oban.Testing, repo: ReactiveProxy.ObanRepo
 
+  @moduletag :use_oban_repo
+
   alias ReactiveProxy.Observatory
   alias ReactiveProxy.Observatory.RestartWorker
   alias ReactiveProxy.Observatory.TestWorker

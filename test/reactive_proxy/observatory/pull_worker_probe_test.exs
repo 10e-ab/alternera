@@ -8,6 +8,8 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
   use ReactiveProxy.DataCase, async: false
   use Oban.Testing, repo: ReactiveProxy.ObanRepo
 
+  @moduletag :use_oban_repo
+
   import ExUnit.CaptureLog
 
   alias ReactiveProxy.Observatory.PullWorker

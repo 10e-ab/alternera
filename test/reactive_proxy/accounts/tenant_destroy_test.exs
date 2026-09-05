@@ -2,6 +2,8 @@ defmodule ReactiveProxy.Accounts.TenantDestroyTest do
   @moduledoc "The Tenant :destroy action: refusal with a blocker list, and the cascade on success."
   use ReactiveProxy.DataCase, async: false
 
+  @moduletag :use_oban_repo
+
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.TenantDeletionFixtures
 

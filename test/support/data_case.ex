@@ -37,10 +37,6 @@ defmodule ReactiveProxy.DataCase do
   setup tags do
     ReactiveProxy.DataCase.setup_sandbox(tags)
 
-    # In tests, route timeline queries through the sandboxed Repo so they can
-    # see data inserted via Ash (which uses Repo). In prod/dev, SearchRepo is used.
-    Process.put(:timeline_repo, ReactiveProxy.Repo)
-
     # For async tests, start isolated instances of singletons
     if tags[:async] do
       # `:settings_cache_db` (module tag) lets the isolated cache reach the DB
@@ -96,22 +92,38 @@ defmodule ReactiveProxy.DataCase do
   @doc """
   Sets up the sandbox based on the test tags.
   """
+  # Each `start_owner!` below holds one real Postgres backend for the whole
+  # test, so an unconditional checkout costs `max_cases` connections whether or
+  # not the test uses that repo. Only `Repo` earns that: everything else is
+  # opt-in, which is why `config/test.exs` sizes their pools far below
+  # `schedulers_online() * 2`. Tag a test to get one.
+  #
+  #   :use_traffic_repo — writes that go through `TrafficRepo` from a process
+  #     the test does not own (e.g. ConnectionRecorder's `Task.start`).
+  #   :use_oban_repo    — reads or writes against `oban_jobs`, including
+  #     `use Oban.Testing, repo: ReactiveProxy.ObanRepo`. Oban itself needs
+  #     nothing here: test env runs `testing: :inline`, whose engine executes
+  #     jobs in-process and never touches the database.
+  #   :use_search_repo  — code that reaches `SearchRepo` directly. Application
+  #     code should not: `:search_repo` and `:traffic_repo` point at the
+  #     sandboxed `Repo` in this env, and both `SearchLive.search_repo/0` and
+  #     `Timeline.repo/0` read them from application env, which every process
+  #     sees.
   def setup_sandbox(tags) do
     pid = Sandbox.start_owner!(ReactiveProxy.Repo, shared: not tags[:async])
-    oban_pid = Sandbox.start_owner!(ReactiveProxy.ObanRepo, shared: not tags[:async])
-    search_pid = Sandbox.start_owner!(ReactiveProxy.SearchRepo, shared: not tags[:async])
 
-    # Opt-in: checkout TrafficRepo sandbox for tests tagged with :use_traffic_repo.
-    # Required by ConnectionRecorder tests where Task.start processes write via TrafficRepo.
-    if tags[:use_traffic_repo] do
-      traffic_pid = Sandbox.start_owner!(ReactiveProxy.TrafficRepo, shared: not tags[:async])
-      on_exit(fn -> Sandbox.stop_owner(traffic_pid) end)
-    end
+    optional =
+      for {tag, repo} <- [
+            use_traffic_repo: ReactiveProxy.TrafficRepo,
+            use_oban_repo: ReactiveProxy.ObanRepo,
+            use_search_repo: ReactiveProxy.SearchRepo
+          ],
+          tags[tag],
+          do: Sandbox.start_owner!(repo, shared: not tags[:async])
 
     on_exit(fn ->
+      Enum.each(optional, &Sandbox.stop_owner/1)
       Sandbox.stop_owner(pid)
-      Sandbox.stop_owner(oban_pid)
-      Sandbox.stop_owner(search_pid)
     end)
   end
 

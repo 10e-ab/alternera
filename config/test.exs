@@ -84,36 +84,53 @@ System.put_env("DISABLE_PROXY_SERVER", "true")
 # The MIX_TEST_PARTITION environment variable can be used
 # to provide built-in test partitioning in CI environment.
 # Run `mix help test` for more information.
+# Every sandbox checkout pins one real Postgres backend for the length of the
+# test, so a repo's pool has to cover the tests that check it out CONCURRENTLY
+# — not the whole suite. `Repo` is checked out by every test, so it needs
+# `max_cases` (ExUnit's own default is `schedulers_online() * 2`). The other
+# three are opt-in per `DataCase.setup_sandbox/1` tags and only a handful of
+# files carry them, nearly all `async: false` and therefore serialized.
+#
+# This matters beyond tidiness: four `max_cases` pools meant ONE `mix test`
+# opened 80 backends. Against a `max_connections=200` server also serving a dev
+# instance (34) and any second app, two concurrent runs could not both start.
+db_pool_size = System.schedulers_online() * 2
+
 config :reactive_proxy, ReactiveProxy.Repo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
   database: "reactive_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: System.schedulers_online() * 2
+  pool_size: db_pool_size
 
-# TrafficRepo for high-throughput traffic inserts (synchronous_commit=off)
+# TrafficRepo for high-throughput traffic inserts (synchronous_commit=off).
+# Opt-in via `@moduletag :use_traffic_repo` — ~38 files, 33 of them async: false.
 config :reactive_proxy, ReactiveProxy.TrafficRepo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
   database: "reactive_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: System.schedulers_online() * 2
+  pool_size: 6
 
-# SearchRepo for search queries (separate pool, higher statement_timeout)
+# SearchRepo for search queries (separate pool, higher statement_timeout).
+# Opt-in via `@moduletag :use_search_repo`, and application code should never
+# need it here — see the `:search_repo` override below.
 config :reactive_proxy, ReactiveProxy.SearchRepo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
   database: "reactive_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: System.schedulers_online() * 2
+  pool_size: 2
 
-# Route SearchLive reads through the sandboxed main Repo in tests so search
-# queries can see rows inserted inside the test's sandbox transaction
-# (SearchRepo's separate sandbox connection cannot). Same escape hatch as
-# Timeline.repo/0 (Process :timeline_repo, set in DataCase).
+# Route search reads through the sandboxed main Repo in tests so they can see
+# rows inserted inside the test's sandbox transaction (SearchRepo's separate
+# sandbox connection cannot). Read from application env by BOTH
+# `SearchLive.search_repo/0` and `Timeline.repo/0`, which is what lets the
+# LiveView process and its spawned timeline tasks honour it — a process
+# dictionary override could not reach either.
 config :reactive_proxy, :search_repo, ReactiveProxy.Repo
 
 # Same escape hatch for rule-execution writes, which `RoutingRuleEngine` sends
@@ -121,14 +138,17 @@ config :reactive_proxy, :search_repo, ReactiveProxy.Repo
 # main Repo's sandbox connection and cannot see TrafficRepo's transaction.
 config :reactive_proxy, :traffic_repo, ReactiveProxy.Repo
 
-# ObanRepo for background jobs (keeps Oban queries out of app metrics)
+# ObanRepo for background jobs (keeps Oban queries out of app metrics).
+# Opt-in via `@moduletag :use_oban_repo` — 6 files, 5 of them async: false.
+# Oban itself issues no queries in this env: `testing: :inline` selects
+# `Oban.Engines.Inline`, which runs jobs in-process and never touches the DB.
 config :reactive_proxy, ReactiveProxy.ObanRepo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
   database: "reactive_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: System.schedulers_online() * 2
+  pool_size: 4
 
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
