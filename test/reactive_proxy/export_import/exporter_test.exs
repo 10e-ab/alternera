@@ -130,6 +130,29 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       assert is_map(result["retention"])
       assert is_map(result["storage"])
       assert is_map(result["connection_quota"])
+      assert is_map(result["redaction"])
+      assert is_map(result["monitor"])
+      assert is_map(result["testing"])
+      assert is_map(result["reverse_proxy"])
+    end
+
+    test "redaction rules travel in their own section, apart from the masking lists", %{
+      tenant: tenant
+    } do
+      {:ok, tenant} =
+        Ash.update(
+          tenant,
+          %{redaction_enabled: true, redact_headers: ["authorization"], mask_headers: ["cookie"]},
+          action: :update_masking,
+          authorize?: false
+        )
+
+      result = Exporter.export_settings(tenant)
+
+      assert result["redaction"]["redaction_enabled"] == true
+      assert result["redaction"]["redact_headers"] == ["authorization"]
+      assert result["masking"]["mask_headers"] == ["cookie"]
+      refute Map.has_key?(result["masking"], "redaction_enabled")
     end
 
     test "recording section has correct fields", %{tenant: tenant} do

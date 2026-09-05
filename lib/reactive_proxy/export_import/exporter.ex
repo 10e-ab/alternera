@@ -53,28 +53,48 @@ defmodule ReactiveProxy.ExportImport.Exporter do
     }
   end
 
-  @doc "Export Tenant settings to a YAML-ready map grouped by category."
+  @doc """
+  Export Tenant settings to a YAML-ready map grouped by category.
+
+  Every field in `ReactiveProxy.Accounts.Tenant.settings_field_groups/0` lands
+  in exactly one section, except the identity pair `name` and `disabled`:
+  importing those would rename or disable the destination tenant, which is not
+  a setting an operator carries between instances. A guard test
+  (`settings_coverage_test.exs`) walks the Tenant's field groups and fails on
+  any field no section carries, so a setting added to the resource cannot be
+  dropped from the export silently.
+
+  Sections are additive and each one is optional on import: the importer treats
+  a missing block as "no statement about those fields", so an export written
+  before a section existed still imports unchanged. The section-to-action
+  pairing lives in `ReactiveProxy.ExportImport.Importer`; note that `ssl` is
+  imported through the protocol action and `redaction` through the masking
+  action, and that `storage` mixes retention-owned caps with buffer tuning
+  (the importer splits it by owning action).
+  """
   def export_settings(%{} = tenant) do
     %{
       "format_version" => Format.current_version(),
       "resource_type" => "tenant_settings",
-      "recording" => %{
-        "recording_mode" => to_string(tenant.recording_mode),
-        "recorded_hosts" => tenant.recorded_hosts || [],
-        "ignored_hosts" => tenant.ignored_hosts || [],
-        "save_large_payload_to_file_domains" => tenant.save_large_payload_to_file_domains || []
-      },
+      "recording" => recording_section(tenant),
       "protocol" => %{
-        "outbound_protocol_preference" => to_string(tenant.outbound_protocol_preference),
-        "inbound_protocol_preference" => to_string(tenant.inbound_protocol_preference),
+        "outbound_protocol_preference" => atom_to_string(tenant.outbound_protocol_preference),
+        "inbound_protocol_preference" => atom_to_string(tenant.inbound_protocol_preference),
         "websocket_enabled" => tenant.websocket_enabled,
-        "protocol_bridging" => tenant.protocol_bridging,
-        "enable_response_decompression" => tenant.enable_response_decompression
+        # nil means "not set, use the default" for the allow-lists; it must
+        # not be flattened to [] — an empty allow-list refuses every protocol.
+        "allowed_inbound_protocols" => atoms_to_strings(tenant.allowed_inbound_protocols),
+        "allowed_outbound_protocols" => atoms_to_strings(tenant.allowed_outbound_protocols),
+        "protocol_bridging" => atom_to_string(tenant.protocol_bridging),
+        "allowed_protocol_bridges" => atoms_to_strings(tenant.allowed_protocol_bridges),
+        "retry_policy" => atom_to_string(tenant.retry_policy),
+        "enable_response_decompression" => tenant.enable_response_decompression,
+        "body_inspect_max_bytes" => tenant.body_inspect_max_bytes,
+        "streaming_bridge_h2_to_h1" => atom_to_string(tenant.streaming_bridge_h2_to_h1),
+        "streaming_bridge_h1_to_h2" => atom_to_string(tenant.streaming_bridge_h1_to_h2),
+        "bridge_refusal_action" => atom_to_string(tenant.bridge_refusal_action)
       },
-      "ssl" => %{
-        "ssl_verification_mode" => to_string(tenant.ssl_verification_mode),
-        "ssl_skip_verification_hostnames" => tenant.ssl_skip_verification_hostnames || []
-      },
+      "ssl" => ssl_section(tenant),
       "rate_limits" => %{
         "rate_limit_enabled" => tenant.rate_limit_enabled,
         "rate_limit_http_per_second" => tenant.rate_limit_http_per_second,
@@ -88,7 +108,13 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         "rate_limit_websocket_per_hour" => tenant.rate_limit_websocket_per_hour,
         "rate_limit_websocket_per_day" => tenant.rate_limit_websocket_per_day,
         "rate_limit_websocket_per_week" => tenant.rate_limit_websocket_per_week,
-        "rate_limit_websocket_per_month" => tenant.rate_limit_websocket_per_month
+        "rate_limit_websocket_per_month" => tenant.rate_limit_websocket_per_month,
+        "rate_limit_persist_second" => tenant.rate_limit_persist_second,
+        "rate_limit_persist_minute" => tenant.rate_limit_persist_minute,
+        "rate_limit_persist_hour" => tenant.rate_limit_persist_hour,
+        "rate_limit_persist_day" => tenant.rate_limit_persist_day,
+        "rate_limit_persist_week" => tenant.rate_limit_persist_week,
+        "rate_limit_persist_month" => tenant.rate_limit_persist_month
       },
       "pool" => %{
         "http1_pool_size" => tenant.http1_pool_size,
@@ -98,18 +124,22 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         "http2_busy_threshold" => tenant.http2_busy_threshold,
         "http2_call_timeout_ms" => tenant.http2_call_timeout_ms,
         "http2_queue_timeout_ms" => tenant.http2_queue_timeout_ms,
+        "http2_retry_max_attempts" => tenant.http2_retry_max_attempts,
+        "http2_retry_wait_increment_ms" => tenant.http2_retry_wait_increment_ms,
         "http2_fallback_to_http1" => tenant.http2_fallback_to_http1,
         "http2_idle_timeout_ms" => tenant.http2_idle_timeout_ms,
         "read_timeout_ms" => tenant.read_timeout_ms,
         "inbound_body_min_rate_bytes_per_sec" => tenant.inbound_body_min_rate_bytes_per_sec,
+        "inbound_http2_max_concurrent_streams" => tenant.inbound_http2_max_concurrent_streams,
+        "streaming_h1_pool_size" => tenant.streaming_h1_pool_size,
         "upstream_connect_timeout_ms" => tenant.upstream_connect_timeout_ms
       },
-      "masking" => %{
-        "mask_headers" => tenant.mask_headers || [],
-        "mask_query_params" => tenant.mask_query_params || [],
-        "mask_body_patterns" => tenant.mask_body_patterns || [],
-        "allow_filter_on_masked_data" => tenant.allow_filter_on_masked_data
-      },
+      "masking" => masking_section(tenant),
+      # Redaction is destructive at record time: the source destroyed these
+      # values before storing anything. Its own block keeps that visible to an
+      # operator reading the file; the importer feeds it to the same masking
+      # action as the block above.
+      "redaction" => redaction_section(tenant),
       "retention" => %{
         "http_exchanges_retention" => tenant.http_exchanges_retention,
         "websocket_sessions_retention" => tenant.websocket_sessions_retention,
@@ -125,10 +155,20 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         "max_http_exchanges_storage_mb" => tenant.max_http_exchanges_storage_mb,
         "max_websocket_messages_storage_mb" => tenant.max_websocket_messages_storage_mb,
         "cleanup_interval_hours" => tenant.cleanup_interval_hours,
-        "compiled_versions_to_keep" => tenant.compiled_versions_to_keep
+        "compiled_versions_to_keep" => tenant.compiled_versions_to_keep,
+        "body_max_size_bytes" => tenant.body_max_size_bytes,
+        "websocket_max_body_size_bytes" => tenant.websocket_max_body_size_bytes
+      },
+      "monitor" => %{
+        "monitor_max_scan_rows" => tenant.monitor_max_scan_rows
       },
       "connection_quota" => %{
         "max_concurrent_connections" => tenant.max_concurrent_connections
+      },
+      "testing" => testing_section(tenant),
+      "reverse_proxy" => %{
+        "reverse_proxy_enabled" => tenant.reverse_proxy_enabled,
+        "max_reverse_sites" => tenant.max_reverse_sites
       }
     }
   end
@@ -276,6 +316,65 @@ defmodule ReactiveProxy.ExportImport.Exporter do
   defp export_map(nil), do: %{}
   defp export_map(map) when is_map(map), do: map
   defp export_map(other), do: other
+
+  defp recording_section(tenant) do
+    %{
+      "recording_mode" => atom_to_string(tenant.recording_mode),
+      "recorded_hosts" => tenant.recorded_hosts || [],
+      "ignored_hosts" => tenant.ignored_hosts || [],
+      "save_large_payload_to_file_domains" => tenant.save_large_payload_to_file_domains || []
+    }
+  end
+
+  defp ssl_section(tenant) do
+    %{
+      "ssl_verification_mode" => atom_to_string(tenant.ssl_verification_mode),
+      "ssl_skip_verification_hostnames" => tenant.ssl_skip_verification_hostnames || []
+    }
+  end
+
+  defp masking_section(tenant) do
+    %{
+      "mask_headers" => tenant.mask_headers || [],
+      "mask_query_params" => tenant.mask_query_params || [],
+      "mask_body_patterns" => tenant.mask_body_patterns || [],
+      "allow_filter_on_masked_data" => tenant.allow_filter_on_masked_data
+    }
+  end
+
+  defp redaction_section(tenant) do
+    %{
+      "redaction_enabled" => tenant.redaction_enabled,
+      "redact_headers" => tenant.redact_headers || [],
+      "redact_query_params" => tenant.redact_query_params || [],
+      "redact_body_patterns" => tenant.redact_body_patterns || []
+    }
+  end
+
+  defp testing_section(tenant) do
+    %{
+      "strip_mock_response_headers" => tenant.strip_mock_response_headers || [],
+      "default_test_organize_by" => tenant.default_test_organize_by || [],
+      "auto_mock_create_enabled" => tenant.auto_mock_create_enabled,
+      "auto_mock_update_enabled" => tenant.auto_mock_update_enabled,
+      "auto_mock_delete_enabled" => tenant.auto_mock_delete_enabled,
+      "ignored_diff_patterns" => export_map(tenant.ignored_diff_patterns),
+      "assertion_ignored_field_patterns" => tenant.assertion_ignored_field_patterns || [],
+      "staleness_sample_size" => tenant.staleness_sample_size,
+      "staleness_similarity_threshold" => tenant.staleness_similarity_threshold,
+      "staleness_window_hours" => tenant.staleness_window_hours,
+      "staleness_check_interval_hours" => tenant.staleness_check_interval_hours,
+      "staleness_max_pending_candidates" => tenant.staleness_max_pending_candidates
+    }
+  end
+
+  # Atom-typed settings travel as strings; Ash casts them back on import. nil
+  # stays nil so "unset, use the default" survives the round-trip.
+  defp atom_to_string(nil), do: nil
+  defp atom_to_string(atom) when is_atom(atom), do: Atom.to_string(atom)
+
+  defp atoms_to_strings(nil), do: nil
+  defp atoms_to_strings(atoms) when is_list(atoms), do: Enum.map(atoms, &atom_to_string/1)
 
   defp maybe_add_request(map, test) do
     request = %{}

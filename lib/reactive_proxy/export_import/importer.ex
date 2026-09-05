@@ -544,10 +544,31 @@ defmodule ReactiveProxy.ExportImport.Importer do
     case apply_settings_update(tenant, :update_recording, recording, actor) do
       {:ok, tenant} ->
         # Apply more settings categories
-        tenant = try_update_settings(tenant, :update_protocol, settings["protocol"], actor)
+        # The export splits the protocol action's fields into "protocol" and
+        # "ssl" blocks for readability; both are owned by :update_protocol.
+        tenant =
+          try_update_settings(
+            tenant,
+            :update_protocol,
+            merge_settings(settings["protocol"], settings["ssl"] || %{}),
+            actor
+          )
+
         tenant = try_update_settings(tenant, :update_rate_limits, settings["rate_limits"], actor)
         tenant = try_update_settings(tenant, :update_pool_settings, settings["pool"], actor)
-        tenant = try_update_settings(tenant, :update_masking, settings["masking"], actor)
+
+        # Same split for masking: the "redaction" block carries the permanent
+        # redaction rules, which the resource keeps in the masking group. An
+        # export written before the block existed has no "redaction" key and
+        # imports the mask lists alone, exactly as before.
+        tenant =
+          try_update_settings(
+            tenant,
+            :update_masking,
+            merge_settings(settings["masking"], settings["redaction"] || %{}),
+            actor
+          )
+
         # The export's "storage" section mixes the storage CAPS
         # (max_*_storage_mb, cleanup_interval_hours, compiled_versions_to_keep —
         # accepted only by :update_retention) with the body-buffer tuning that
@@ -566,13 +587,19 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
         tenant = try_update_settings(tenant, :update_storage_settings, storage_tuning, actor)
 
-        _tenant =
+        tenant =
           try_update_settings(
             tenant,
             :update_connection_quota,
             settings["connection_quota"],
             actor
           )
+
+        tenant = try_update_settings(tenant, :update_monitor, settings["monitor"], actor)
+        tenant = try_update_settings(tenant, :update_testing, settings["testing"], actor)
+
+        _tenant =
+          try_update_settings(tenant, :update_reverse_proxy, settings["reverse_proxy"], actor)
 
         update_in(results, [:settings, :updated], &(&1 + 1))
 

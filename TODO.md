@@ -93,7 +93,7 @@
   that keep decompression ON (the default) and still want faithful replays.
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
 - [ ] Record exchange disposition for client-abandoned/aborted exchanges. `status_code` stays whatever upstream actually said (nullable — null if the head never arrived), plus new fields: `disposition` (`:delivered` | `:client_aborted` | `:upstream_aborted` | `:proxy_error`), `abort_phase` (`:request_body` | `:awaiting_response_head` | `:response_body`, nil when delivered), and delivered-bytes vs advertised (content-length). It's the only shape that would have let us read `019e9cf4-f069` (page-11 attempt 1, 2026-06-06) at a glance: "200, 7.9 MB advertised, 0 delivered, client aborted while awaiting head." Today that row records as a plain 200 with 0 bytes — indistinguishable from a real empty 200. Bonus: lets latency percentiles/UI exclude aborted exchanges (its 41 s "response time" was time-until-a-head-nobody-waited-for). Prior art: HAProxy termination flags / Envoy response flags (not nginx-style fake 499 in `status_code`, which destroys the real upstream status).
-- [ ] Export/import does not cover all tenant settings — four whole groups are silently dropped
+- [x] Export/import does not cover all tenant settings — four whole groups are silently dropped
   - Surveyed 2026-08-29. `ExportImport.Exporter` writes nine settings sections
     (`recording`, `protocol`, `ssl`, `rate_limits`, `pool`, `masking`,
     `retention`, `storage`, `connection_quota`). Missing against the Tenant
@@ -118,7 +118,27 @@
   - Cheap guard worth adding with the fix: a test that walks the Tenant
     resource's field-group attributes and fails on any field no export section
     carries, so the next added setting cannot be forgotten.
-- [ ] MCP settings tools do not cover all tenant settings groups
+  - DONE 2026-09-05 (uncommitted). `Tenant.settings_field_groups/0` is now the
+    single source of truth (`{group, action, fields}` triples) and
+    `Tenant.settings_fields/0` the union. The export carries EVERY settings
+    field except the identity pair `name`/`disabled`: new blocks `redaction`
+    (own block, fed to `:update_masking` merged with `masking`), `testing`,
+    `monitor` (new dedicated `:update_monitor` action + JSON:API
+    `PATCH /tenants/:id/monitor`) and `reverse_proxy`, plus the fields the
+    existing blocks had quietly skipped (protocol allow-lists, retry policy,
+    body_inspect cap, bridge tri-states, `rate_limit_persist_*`, H2 retry
+    knobs, `inbound_http2_max_concurrent_streams`, `streaming_h1_pool_size`,
+    and BOTH storage-tuning fields — `body_max_size_bytes` /
+    `websocket_max_body_size_bytes` had never been exported). Found en route:
+    the `ssl` block was exported but never imported (now merged into the
+    protocol update). Format version stays 1 — blocks are additive and a
+    missing block is "no statement", so old exports import unchanged (pinned
+    by a test). Guards: `test/reactive_proxy/export_import/
+    settings_coverage_test.exs` (every field in exactly one section, no
+    unknown keys, no duplicates) and `settings_round_trip_test.exs` (every
+    field non-default on a source tenant → export → import → equal on the
+    destination; the fixture itself is checked against the field list).
+- [x] MCP settings tools do not cover all tenant settings groups
   - Surveyed 2026-08-29. `Mcp.SettingsTools` exposes ten update actions
     (`basic`, `masking`, `recording`, `protocol`, `retention`, `rate_limits`,
     `pool`, `storage`, `connection_quota`, `reverse_proxy`). Missing:
@@ -131,6 +151,19 @@
     list plus an action, not new logic.
   - Same guard idea as the export item: assert every field group has an MCP
     action, so the two cannot drift.
+  - DONE 2026-09-05 (uncommitted). `Mcp.SettingsTools` no longer hand-copies
+    field lists — `get_tenant_settings` and the rate-limit gate read
+    `Tenant.settings_field_groups/0`. New `update_tenant_testing` (staleness
+    knobs stripped when `advanced_staleness` is off, mirroring the retention
+    gate) and `update_tenant_monitor`; `update_tenant_protocol` gained the four
+    streaming/bridge fields and `update_tenant_pool` the two it lacked. Found
+    en route: `update_tenant_reverse_proxy` was registered in the MCP domain
+    but missing from the router's `tools:` allowlist, so no client ever saw it
+    — added. Guard: `settings_coverage_test.exs` asserts every group has an
+    `update_tenant_<group>` action whose arguments equal the group's fields,
+    and that every settings tool is both registered in `ReactiveProxy.Mcp`
+    and allowed through the router. Tool tests in
+    `test/reactive_proxy/mcp/settings_tools_test.exs`.
 ### Database
 
 ## Code Quality & Refactoring

@@ -232,6 +232,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
       patch :update_pool_settings, route: "/:id/pool"
       patch :update_storage_settings, route: "/:id/storage"
       patch :update_connection_quota, route: "/:id/connection-quota"
+      patch :update_monitor, route: "/:id/monitor"
       patch :update_testing, route: "/:id/testing"
       patch :update_reverse_proxy, route: "/:id/reverse-proxy"
       delete :destroy
@@ -426,6 +427,12 @@ defmodule ReactiveProxy.Accounts.Tenant do
       accept @connection_quota_fields
       require_atomic? false
       description "Update connection quota settings"
+    end
+
+    update :update_monitor do
+      accept @monitor_fields
+      require_atomic? false
+      description "Update monitor scan-cap settings"
     end
 
     update :update_testing do
@@ -1710,6 +1717,38 @@ defmodule ReactiveProxy.Accounts.Tenant do
   @doc "Every field the `:update_retention` action accepts (retention + storage caps)."
   @spec retention_fields() :: [atom()]
   def retention_fields, do: @retention_fields
+
+  @doc """
+  The single source of truth for every focused settings-field group: each
+  `{group, action, fields}` triple names a settings concern, the tenant
+  update action that accepts it, and the exact attributes in that group.
+
+  Every other settings surface — export/import, the MCP settings tools,
+  and any guard tests that check for drift — derives its field lists from
+  this function instead of hand-copying them. Adding a new settings field
+  group means adding a triple here (and nowhere else).
+  """
+  @spec settings_field_groups() :: [{atom(), atom(), [atom()]}]
+  def settings_field_groups do
+    [
+      {:basic, :update_basic, @basic_fields},
+      {:masking, :update_masking, @masking_fields},
+      {:recording, :update_recording, @recording_fields},
+      {:protocol, :update_protocol, @protocol_fields},
+      {:retention, :update_retention, @retention_fields},
+      {:rate_limits, :update_rate_limits, @rate_limit_fields},
+      {:pool, :update_pool_settings, @pool_tuning_fields},
+      {:storage, :update_storage_settings, @storage_tuning_fields},
+      {:monitor, :update_monitor, @monitor_fields},
+      {:connection_quota, :update_connection_quota, @connection_quota_fields},
+      {:testing, :update_testing, @testing_fields},
+      {:reverse_proxy, :update_reverse_proxy, @reverse_proxy_fields}
+    ]
+  end
+
+  @doc "Every settings field across all groups (the union list accepted by the combined create/update actions)."
+  @spec settings_fields() :: [atom()]
+  def settings_fields, do: @tenant_settings_fields
 
   @doc """
   The partition interval actually in force for a tenant.
