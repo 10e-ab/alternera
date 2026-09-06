@@ -7,8 +7,7 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
   @moduledoc """
-  Step 5 of `docs/PHASE_B_H1_PARTIAL_FLUSH.md` — over-cap body with a
-  URL-only mock match.
+  Over-cap body with a URL-only mock match.
 
   When a tenant has body-matcher rules active (driving
   `body_inspection_required: true`) AND a URL-only mock, and a client

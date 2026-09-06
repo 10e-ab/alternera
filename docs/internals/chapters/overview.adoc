@@ -1,0 +1,210 @@
+[[overview]]
+== Overview and mental model
+
+ReactiveProxy is an HTTP proxy that records everything that passes through
+it, per tenant, and lets you act on that traffic: inspect it live, search it
+later, rewrite it with rules, answer it with mocks, assert on it with tests,
+and replay it. It is one Elixir application with two kinds of network
+surface: the *data plane*, where client traffic enters and leaves, and the
+*control plane*, the web application and its APIs, where people and programs
+look at what was recorded and change what the proxy does.
+
+This chapter gives the map. Later chapters follow each path in detail.
+
+=== The front doors
+
+[cols="1,1,3"]
+|===
+| Port | Surface | What it accepts
+
+| 8888
+| Forward proxy (`Proxy.HttpProxyServer`)
+| Plain HTTP/1.1 proxy requests, HTTP/2 cleartext with prior knowledge or
+  the `Upgrade: h2c` handshake (<<streaming-path>>), `CONNECT` tunnels,
+  and a TLS ClientHello. TLS on this port is the
+  *secure ingress*: the proxy terminates it with its own endpoint
+  certificate and can authenticate the client by certificate. `CONNECT`
+  tunnels are either passed through blind or intercepted (TLS termination
+  with a per-host certificate minted from the tenant's CA) depending on the
+  tenant's configuration.
+
+| 8443 and 8080
+| Reverse proxy (`ReverseProxy.Listener`)
+| Ordinary HTTPS and HTTP requests addressed to a hostname the tenant has
+  registered as a *reverse site*. The site's own certificate is served by
+  SNI and the request is forwarded to the site's fixed upstream. Present
+  only when the reverse proxy is enabled and licensed.
+
+| 4000
+| Web application (`ReactiveProxyWeb.Endpoint`)
+| The LiveView UI, the JSON:API under `/api` and `/api/json`, GraphQL under
+  `/gql`, the MCP server under `/mcp`, webhooks, the readiness probe
+  `GET /up` and the token-gated deep check `GET /health`
+  (<<observability>>), and the tenant-scoped REST endpoints used by the
+  system and load tests. In a production release the endpoint runs behind
+  `force_ssl` (`config/prod.exs`): everything except `/up` and localhost is
+  redirected to HTTPS and HSTS is set, honouring `X-Forwarded-Proto` from a
+  TLS-terminating load balancer. `/up` is excluded on purpose, since a 301
+  would read as healthy to any load balancer that accepts 3xx, and a
+  draining node would never leave the rotation.
+|===
+
+All three ports are served by the same node and share the same database, so
+a `CONNECT` intercepted on 8888 and a request arriving on 8443 end up as
+rows in the same `http_exchanges` table, distinguished by a `direction`
+column.
+
+ifdef::env-github[]
+image::images/front-doors.svg[front doors]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=front-doors, format=svg]
+....
+flowchart LR
+    subgraph clients["Clients"]
+        C1["Apps and tools<br/>configured to use a proxy"]
+        C3["Internet clients of a<br/>registered hostname"]
+        C2["Browsers, agents,<br/>CI jobs"]
+    end
+
+    subgraph node["One ReactiveProxy node"]
+        FWD["Forward door :8888<br/>HttpProxyServer"]
+        REV["Reverse door :8443 / :8080<br/>ReverseProxy.Listener"]
+        WEB["Web :4000<br/>LiveView · JSON:API · GraphQL · MCP"]
+        CODECS["Streaming codecs<br/>H1PoolForwarder · H2HolderCodec · WebSocketRelay"]
+        REC["Recording pipeline"]
+    end
+
+    UP["Upstreams<br/>forward: whatever host the request names<br/>reverse: the site's fixed upstream"]
+    DB[("PostgreSQL<br/>four repos, partitioned traffic tables")]
+
+    C1 --> FWD --> CODECS
+    C3 --> REV --> CODECS
+    CODECS --> UP
+    CODECS --> REC --> DB
+    C2 --> WEB <--> DB
+....
+endif::[]
+
+Both doors converge on the same forwarding machinery. After the door has
+classified the connection and authenticated it, the request is handed to
+`Streaming.Forwarder.handle_connection/3`, which dispatches on the
+decision's codec: `H2HolderCodec` for HTTP/2, and `H1PoolForwarder` for
+both HTTP/1.1 and a connection already marked for WebSocket relay, since
+the handoff to `WebSocketRelay` happens inside the H1 codec once the 101
+is through. The codecs own the byte loops, the upstream connections,
+interception and
+recording. The reverse door passes a `reverse` context that pins the
+upstream and the header policy; a codec that sees no such key behaves as a
+forward proxy. See <<streaming-path>>.
+
+=== Tenants
+
+Everything the proxy stores belongs to a tenant. A tenant is an
+organisation-level record (`Accounts.Tenant`) that carries its own proxy
+settings, masking and redaction rules, retention, rate limits, pools and
+feature toggles. Traffic is attributed to a tenant at authentication time,
+so a proxy connection must first be tied to a tenant before anything about
+it is recorded.
+
+Two kinds of identity exist and must not be confused:
+
+* *Proxy users* (`Accounts.ProxyUser`) are credentials a client presents to
+  the data plane: a username and password, a source IP address, a client
+  certificate, or a combination. Each belongs to one tenant, and its
+  display name is what appears in the recorded rows.
+* *Users* (`Accounts.User`) sign in to the web application. A user is a
+  member of one or more tenants with a role, and API keys for the
+  programmatic surfaces are minted per tenant.
+
+Multi-tenancy is enforced in the data layer: the Ash resources are
+tenant-scoped, queries carry the tenant, and the traffic tables are
+partitioned. The single-user "Free mode" installation is the same system
+with one tenant and one user; see <<tenancy-and-auth>>.
+
+=== What can happen to a request
+
+In order, on the forward door:
+
+. *Admission*. A global limit on concurrent handshakes protects the node
+  before any TLS work is done; a per-tenant connection quota is applied once
+  the tenant is known.
+. *Classification*. The first bytes decide whether this is plaintext
+  HTTP/1.1, an HTTP/2 preface, or a TLS record.
+. *Authentication*. Basic credentials, the source IP, a client certificate,
+  or the relay preamble resolve to a proxy user and therefore a tenant. A
+  failed attempt is rate-limited per source address.
+. *Interception*. Before the request is forwarded, the tenant's routing
+  rules can rewrite it or short-circuit it, a mock can answer it without
+  touching the upstream, and a spy can observe it. Tests match requests by
+  conditions and record assertions.
+. *Forwarding*. The request goes upstream over a pooled HTTP/1.1 connection
+  or a shared HTTP/2 connection, bridging between the two when the client
+  and the upstream disagree. Flow control, per-tenant stream budgets and
+  memory pressure bound what a single tenant can consume.
+. *Recording*. The exchange, its bodies, timing, the inbound and outbound
+  connections, TLS details and any certificate errors are written through
+  buffered recorders. The policy is never dropping: buffers absorb,
+  flushers retry, nothing is shed.
+
+Every step names a chapter: <<inbound-lifecycle>>, <<interception>>,
+<<streaming-path>>, <<recording>>.
+
+=== Where traffic can be observed
+
+* The *monitor* (`/monitor`) shows exchanges, WebSocket messages,
+  connections and certificate errors as they happen. It is fed by
+  `StreamBuffer`, which batches high-frequency events so a busy proxy cannot
+  overwhelm a LiveView process.
+* *Search* (`/search`) queries recorded history through a dedicated
+  database pool with a longer statement timeout.
+* *Metrics* on the monitor show per-minute history of throughput, queues,
+  pools, memory and the runtime itself.
+* The same data is reachable programmatically: the JSON:API and the MCP
+  tools an AI agent uses to search exchanges, fetch bodies, create tests
+  and run suites. GraphQL is mounted but exposes no resource; the schema
+  is still the AshGraphql scaffold with `domains: []`
+  (<<programmatic-surfaces>>).
+
+=== Storage
+
+One PostgreSQL database, reached through four Ecto repos with separate
+pools so one kind of load cannot starve another: `Repo` for the control
+plane, `TrafficRepo` for high-volume traffic inserts with asynchronous
+commit, `ObanRepo` for background jobs, and `SearchRepo` for search queries.
+Traffic tables are range-partitioned and swept by retention workers. Large
+bodies live on disk under the configured body-storage path, referenced from
+the exchange row. Secrets such as variables, authorization-profile tokens
+and certificate private keys are encrypted at rest through a Cloak vault.
+API keys are not: only a hash is stored, so a key is shown once at
+creation and never recoverable.
+
+=== Feature gates
+
+Two mechanisms look alike and are different.
+
+`ReactiveProxy.Licensing.feature_enabled?/1` is the license gate. Each
+feature atom is checked against configuration with a default that depends
+on whether the installation is licensed; supervisors read a boot-time
+snapshot instead so that a restart never blocks on a live check. The
+catalogue of what each gate actually blocks is in <<tenancy-and-auth>>,
+and it is deliberately precise: several gates
+cover only a control or a configuration surface while the engine underneath
+runs regardless.
+
+`ReactiveProxy.Features` is a set of plain operational toggles (probes,
+scenarios, Observatory) read from the same configuration key. They are not
+licensing. All three default to false, in `config/config.exs` and again in
+`config/prod.exs`, so those subsystems are dark until `PROBES_ENABLED`,
+`SCENARIOS_ENABLED` or `OBSERVATORY_ENABLED` is set. Schedulers check the
+license first and the toggle second.
+
+=== The rest of the guide
+
+<<boot-and-supervision>> explains how the process tree is shaped so that
+recording problems never close the listener. <<inbound-lifecycle>> follows a
+connection from accept to dispatch. <<streaming-path>> is the forwarding
+core. <<reverse-ingress>> covers the second door. <<interception>>,
+<<recording>> and <<tls>> each take one concern across both doors. The
+remaining chapters cover the control plane, background work, testing, and
+running more than one node.

@@ -7,7 +7,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerLegacyDispatchTest do
   indeterminate partial head (`:incomplete` → a `Proxy-Authorization` tenant
   may still be in the unread bytes, so callers must NOT 407). This guards the
   regression where an authenticated request whose head is split across packets
-  would be wrongly rejected. See docs/LEGACY_CODE_REMOVAL_PLAN.md.
+  would be wrongly rejected.
   """
   use ReactiveProxy.DataCase, async: true
 

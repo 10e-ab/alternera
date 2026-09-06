@@ -1,0 +1,394 @@
+[[boot-and-supervision]]
+== Boot and supervision
+
+This chapter describes what happens between `mix phx.server` and the first
+accepted connection, and how the process tree is shaped so that a crash in
+one part of the system restarts as little as possible.
+
+The entry point is `ReactiveProxy.Application` in
+`lib/reactive_proxy/application.ex`. Everything below is read from that file
+and from the supervisors it starts.
+
+=== Before the tree starts
+
+`Application.start/2` does a fixed amount of work before it starts a single
+child. Almost all of it is creating ETS tables that are *owned by the
+application process* rather than by the process that uses them. That
+ownership choice is the whole point: a GenServer that crashes takes its
+tables with it, and several of these tables must survive a restart of their
+user so the proxy keeps serving from cached data during a database outage.
+
+Tables and state created here, in order:
+
+* `InstanceIdentity.init/0` resolves this instance's stable id from
+  `INSTANCE_ID`, falling back to `node()`. Anything that stamps rows with an
+  instance id or scopes a sweep to one instance depends on it.
+* A boot timestamp is captured. It is the cutoff for "orphan" cleanup: rows
+  and runs older than this boot belong to a previous run of this instance.
+* `ProxyHelpers.reset_draining_on_boot/0` clears a drain flag that would
+  otherwise survive an in-VM restart.
+* Caches: `CertificateManager`, `Authenticator`, `VariableSubstitutor`,
+  `AuthHostMatcher`, `TestsStorage`, `TestMatcher`, `RoutingRules`,
+  `TenantFlags`, `RecordCache`, `SettingsCache`, `SiteCache`, plus the
+  Observatory `LiveOutput` table, the MCP `SessionStore` and the H1 TLS
+  connect-gate table (`H1Connection.init_tls_gate/0`).
+* `ConnectionCleanupWorker.record_boot_time/0` stores the cutoff the
+  connection sweeper uses.
+* `Licensing.snapshot_features_at_boot/0` freezes licensing decisions.
+  Supervisor `init/1` callbacks run again on every restart, and none of them
+  may block on a live licensing check, so they read this snapshot instead.
+* File logging is configured (`logs/debug.log`, `logs/reactive_proxy.log`,
+  `logs/error.log`).
+
+=== The tree
+
+The application supervisor is `:one_for_one`. Its children fall into four
+groups: infrastructure, node-wide caches the proxy needs before accepting,
+the proxy itself, and the web endpoint. The reverse proxy, when enabled, is
+appended as a sibling of the forward proxy, never as a child of it.
+
+ifdef::env-github[]
+image::images/supervision-tree.svg[supervision tree]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=supervision-tree, format=svg]
+....
+flowchart LR
+    APP["ReactiveProxy.Supervisor<br/>(Application, one_for_one)<br/>children start in the numbered order"]
+
+    subgraph infra["1. Infrastructure"]
+        direction LR
+        A1["Telemetry<br/>Repo · TrafficRepo<br/>ObanRepo · SearchRepo"]
+        A2["Vault · Oban<br/>DNSCluster · PubSub"]
+        A3["LiveViewRegistry<br/>TaskSupervisor<br/>ProxyMonitorMetrics"]
+        A4["Monitoring.<br/>InstanceHeartbeat"]
+        A1 ~~~ A2 ~~~ A3 ~~~ A4
+    end
+
+    subgraph stores["2. Certificate stores"]
+        direction LR
+        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"]
+    end
+
+    subgraph proxy["3. Proxy.Supervisor"]
+        direction LR
+        PX["rest_for_one, 10 restarts / 10 s<br/>forward-proxy tree, see next diagram"]
+    end
+
+    subgraph web["4. Web"]
+        direction LR
+        EP["ReactiveProxyWeb.Endpoint"] ~~~ ABS["Absinthe.Subscription"] ~~~ GQLB["AshGraphql batcher"] ~~~ AUTH["AshAuthentication.Supervisor"]
+    end
+
+    subgraph rev["5. ReverseProxy.Supervisor"]
+        direction LR
+        SC["SiteCache"] ~~~ LP["Listener :plain 8080"] ~~~ LT["Listener :tls 8443"]
+    end
+
+    APP --> infra
+    APP --> stores
+    APP --> proxy
+    APP --> web
+    APP -.-> rev
+....
+endif::[]
+
+Two placements in this tree are deliberate and worth calling out.
+
+`InstanceHeartbeat` lives at the top level, not inside the proxy tree. In a
+multi-instance deployment a peer that stops seeing this node's heartbeat
+will declare it dead and close its live connection rows. If the heartbeat
+sat inside a subtree that can escalate and die, a recording problem on this
+node would make another node close connections that are still open here.
+
+`ClientIdentityStore` and `ProxyClientCertStore` start before
+`Proxy.Supervisor`. The outbound dial path reads the first on every TLS
+connect and the secure-ingress accept path reads the second after every
+client-certificate handshake. Both own their ETS tables, so they must exist
+before the listener can accept anything.
+
+=== The proxy tree
+
+`ReactiveProxy.Proxy.Supervisor` is `:rest_for_one`: when a child crashes,
+it and every child *after* it are restarted, in order. The children list is
+therefore a dependency order, and the listener is last so that it never runs
+against a dependency that is mid-restart. The rule for membership is stated
+in the module's documentation: a direct child is something the data plane
+depends on. Everything that only records, measures or cleans up lives one
+level down, in the recording island described below.
+
+ifdef::env-github[]
+image::images/proxy-supervisor.svg[proxy supervisor]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=proxy-supervisor, format=svg]
+....
+flowchart TB
+    subgraph PS["Proxy.Supervisor · rest_for_one"]
+        direction LR
+        RBT["RecordingBufferTables"] --> ISL["RecordingAndCleanup<br/>Supervisor"] --> INT["PoolManager<br/>RoutingRuleEngine<br/>rule and test runtimes<br/>RateLimitManager"] --> BUD["Http2HandlerRegistry<br/>MemoryPressure<br/>StreamBudget<br/>SettingsCache"] --> ADM["ConnectionAdmission<br/>AuthRateLimiter · InternalAuth<br/>AuthTokenCache<br/>ConnectionReaper<br/>AcceptWorkerSupervisor"] --> UPS["H2 and H1 registries,<br/>supervisors and sweeper<br/>(H1Dialer pools: off by default)"] --> LSN["HttpProxyServer<br/>:8888"]
+    end
+    subgraph ISLAND["RecordingAndCleanupSupervisor · one_for_one"]
+        direction LR
+        I1["StreamBuffer"] ~~~ I2["ExchangeBuffer<br/>WebSocket buffers<br/>TestExecutionBuffer"] ~~~ I3["StreamBufferMetrics<br/>PerformanceMetrics<br/>RecordingBufferDepth"] ~~~ I4["SocketMonitor<br/>PassthroughStatsCollector"] ~~~ I5["WebSocketRecorder<br/>SessionStatsSweeper<br/>SessionCleanupWorker"] ~~~ I6["ConnectionCleanupWorker<br/>TempFileCleanup"]
+    end
+    PS -.->|"a crash in the island restarts one child; only an exhausted 30-in-10 s budget escalates into the row above"| ISLAND
+....
+endif::[]
+
+Reading the children in start order:
+
+. `RecordingBufferTables` owns the ETS tables that the recorders and buffers
+  write to. It comes first so that queued rows survive a crash of the process
+  that was draining them. The ordering is enforced structurally, not by
+  convention: it raises at init if a table already exists with a foreign
+  owner, and each island child asserts its tables exist rather than creating
+  them. A wrong order fails the boot loudly.
+. The recording island (next section) starts before the listener because
+  `ConnectionCleanupWorker`'s boot sweep and the WebSocket recorder's
+  registration must complete before the first accept. The recording policy
+  is "never drop", and a connection accepted before the recorder is up would
+  be a drop.
+. `PoolManager`, the routing-rule engine and the three hot-reload runtimes
+  (compiled rules, rule compilation, compiled tests) provide the interception
+  machinery every request consults.
+. `MemoryPressure` is placed before `StreamBudget` so the persistent term it
+  publishes exists before any HTTP/2 window expansion logic runs.
+. `StreamBudget` is placed before `SettingsCache` on purpose. Under
+  `:rest_for_one` a crash there restarts the settings cache and the listener,
+  giving a clean state, but does *not* restart the island, the rate limiter
+  or the runtimes above it.
+. `SettingsCache` must precede the listener, which reads it on every
+  connection. Its ETS table is owned by the application process (see above),
+  so a restart here reloads into a table that still holds the last good
+  values.
+. `ConnectionReaper` precedes `AcceptWorkerSupervisor` so accept workers can
+  hand handler monitoring to it instead of blocking their own accept loops.
+. The upstream-side registries and supervisors precede the listener because
+  the codecs acquire HTTP/2 holders and HTTP/1.1 pool connections through
+  them on the first request. The `H1Dialer` fleet is spliced in at the same
+  point but is empty on a default install: `H1Dialer.pool_specs/0` returns
+  `[]` unless `:h1_eager_dial` is on, because sixteen always-on GenServers
+  inside the `:rest_for_one` chain earn nothing when their only caller is
+  the eager-dial path (<<streaming-path>>).
+. `HttpProxyServer` is last. Its port and accept-worker count come from
+  `:proxy` (environment overrides) with `:proxy_defaults` (`config.exs`) as
+  fallback: 8888 and 10 workers by default. It is also the one member of
+  this list that can be absent: `DISABLE_PROXY_SERVER=true` drops it,
+  leaving a web-only node where everything above still starts but nothing
+  binds 8888. The test suite runs this way, and `GET /up` knows the shape,
+  answering 200 with a "proxy server disabled" note rather than the 503 it
+  returns when the listener should be there and is not.
+
+One table does not follow the application-ownership pattern from the
+previous section. `ConnectionTracker`'s table is created in
+`HttpProxyServer.init/1`, so the listener owns it and it dies with the
+listener. That is survivable only because the listener traps exits and its
+child spec buys it `shutdown_drain_seconds` plus three seconds:
+`terminate/2` runs the whole graceful drain on every restart path, not only
+on SIGTERM, so a cascade from any earlier child costs up to the full drain
+budget and then force-kills whatever is left rather than orphaning it.
+Writes into the table are guarded by a table-exists check, so in the window
+where it is gone, between the old listener's exit and the new one's
+`init/1`, registrations are dropped rather than crashing the handler.
+
+The restart intensity, 10 restarts in 10 seconds, is chosen explicitly and
+the reasoning is in the module. Each cascade through the listener costs
+roughly ten seconds of graceful drain, so a slow cascade can never trip the
+limit. The ceiling only matters for fast failures such as a child crashing in
+`init/1` during a database outage, where it rides out a brief blip instead of
+giving up after three attempts. If the budget is exhausted, `Proxy.Supervisor`
+dies and the application supervisor restarts it under OTP's default of three
+in five seconds; exhaust that and the application stops. That is the intended
+outcome: a proxy tree that cannot come up should end as a node the
+orchestrator replaces, not as a half-started VM that still answers health
+checks.
+
+=== The recording island
+
+`ReactiveProxy.Proxy.RecordingAndCleanupSupervisor` is a `:one_for_one`
+supervisor inside the proxy tree. Nothing on the data plane depends on its
+children being alive, so a crash there restarts one child and never the
+listener. The module documentation records why this exists: before the
+isolation, a `WebSocketRecorder` crash under database saturation cascaded
+through the parent's `:rest_for_one` to the listener, closed port 8888 and
+produced roughly 24,000 connection failures.
+
+Its children:
+
+[cols="1,2"]
+|===
+| Child | Role
+
+| `StreamBuffer`
+| Batches high-frequency events for LiveView subscribers. UI-only and
+  drop-tolerant by design.
+
+| `ExchangeBuffer`, `WebSocketSessionBuffer`, `WebSocketMessageBuffer`,
+  `Testing.TestExecutionBuffer`
+| The recording buffers (<<recording>>): ETS tables with a flusher each,
+  for exchanges, WebSocket sessions and messages, and test executions.
+  Their tables are owned by `RecordingBufferTables`. Only `ExchangeBuffer`
+  is behind a flag, `:exchange_buffer_enabled`, on by default and off in
+  the test suite so recorder writes stay on the test's sandbox connection.
+
+| `Telemetry.StreamBufferMetrics`
+| Metrics for the stream buffer. Its table is owned by
+  `RecordingBufferTables` in the parent tree.
+
+| `Telemetry.PerformanceMetrics`
+| The per-minute metrics aggregator (<<observability>>). Present only
+  when `:metrics` is licensed in the boot snapshot.
+
+| `Telemetry.RecordingBufferDepth`
+| Samples buffer and mailbox depths every second. Observes only.
+
+| `SocketMonitor`
+| Detects socket leaks; raises the ports-not-draining system notification.
+
+| `PassthroughStatsCollector`
+| Aggregates passthrough statistics. Rollups and cleanup run in an Oban cron
+  worker so they happen once cluster-wide, not once per node.
+
+| `WebSocketRecorder`
+| Records WebSocket sessions and messages. Must precede the two workers
+  below, which call into it and assert its counters table.
+
+| `WebSocketSessionStatsSweeper`
+| Bulk-writes live session tallies, one `UPDATE` per tick for all changed
+  sessions.
+
+| `WebSocketSessionCleanupWorker`
+| Periodic stale-session removal.
+
+| `ConnectionCleanupWorker`
+| Closes orphaned connection rows at boot, before the listener accepts, and
+  periodically afterwards.
+
+| `TempFileCleanup`
+| Removes orphaned streaming body files.
+|===
+
+The membership contract is strict. A child belongs here only if the data
+plane tolerates its brief absence, which means its data-plane call sites are
+casts, `whereis`-guarded casts, or direct writes to ETS tables owned outside
+the island. Adding a synchronous data-plane dependency on an island child is
+a design error: either guard the call site or move the child out.
+
+The island's intensity is 30 restarts in 10 seconds, sized for the realistic
+failure mode, which is correlated: database saturation crashes several
+database-touching children at once. If the budget is exhausted the island
+dies, the parent's `:rest_for_one` restarts it and everything after it
+including the listener. That escalation is the standard OTP ladder and is
+meant to mean "truly broken", never "the database is slow".
+
+=== The reverse proxy
+
+`ReactiveProxy.ReverseProxy.Supervisor` is appended to the application
+children only when both gates hold: the installation flag
+`config :reactive_proxy, :reverse_proxy, enabled: true` and the boot
+licensing snapshot for `:reverse_proxy`. With the flag off no reverse
+process starts and no reverse port is opened, whatever tenants have
+configured. Tenant-level and site-level gating are runtime concerns of the
+`SiteCache`, not of supervision.
+
+It is a `:one_for_one` sibling of the forward proxy on purpose: a reverse
+listener restart never bounces the forward proxy and the reverse of that is
+also true. The isolation is at the process level only: both trees register
+into the one `ConnectionTracker` table, which the forward listener owns, so
+a restart anywhere in the forward `:rest_for_one` chain runs that
+listener's drain over the reverse connections too and ends them (see
+<<shutdown-drain>>). Its children are `SiteCache` and two `Listener` instances,
+`:plain` and `:tls`, on 8080 and 8443 by default and overridable through
+`REVERSE_PROXY_HTTP_PORT` and `REVERSE_PROXY_TLS_PORT`. Both read the one
+`:accept_workers` value, four by default, and each runs its own pool of that
+size. Each listener binds its port in its own `init/1`, so both ports are
+listening by the time the supervisor's `start_link/2` returns.
+
+=== After the tree is up
+
+Once `Supervisor.start_link/2` returns, `Application.start/2` runs a few
+tasks that need the tree but must not delay it. Each is a fire-and-forget
+`Task` unless noted.
+
+* Close WebSocket sessions that *this* instance's previous run left open.
+  The sweep is scoped to this instance id, so booting here never closes
+  another instance's live sessions; dead instances are handled by the
+  cluster-wide `OrphanSweepWorker`.
+* Fail this instance's own Observatory runs left `:running` by the restart,
+  using the boot timestamp captured earlier.
+* Seed the local Observatory target, only when the Observatory is enabled.
+  The test environment disables this: a boot-time task commits outside the
+  ExUnit sandbox and would leak a row into the test database.
+* Provision the secure-ingress endpoint certificate when nothing was
+  provided through `SECURE_INGRESS_CERTFILE` and `SECURE_INGRESS_KEYFILE`
+  and the feature is licensed. Idempotent, and it also re-materialises the
+  certificate files on a fresh node whose data directory was wiped. The test
+  environment turns it off through `provision_endpoint_cert: false`, for
+  the same sandbox reason as the Observatory seed.
+* Attach telemetry handlers (`PassthroughMetrics`, `RoutingRulesHandler`).
+  These run synchronously.
+* Start this instance's private Observatory run queue in Oban with
+  `local_only: true`. The default `start_queue` propagates to every Oban
+  instance on the shared database, which is exactly what run pinning must
+  avoid. Its concurrency is five, not one: the queue also carries the
+  short job that creates a run row, and runs are serialised by the
+  worker's own gate instead (<<testing-and-observatory>>).
+
+[[shutdown-drain]]
+=== Shutdown
+
+`prep_stop/1` runs on `SIGTERM` while the tree is still fully up. Its one
+job is to make the shutdown visible to a load balancer. OTP stops children
+in reverse order and the web endpoint is listed after the proxy, so by the
+time the listener's `terminate/2` marks the node as shutting down, Phoenix
+has already stopped answering `GET /up`. A load balancer polling that route
+never saw a 503, only refused connections, and evicted the node abruptly.
+Marking the node as draining in `prep_stop/1` gives the balancer a window in
+which `GET /up` answers 503 while in-flight requests finish. The window is
+`shutdown_drain_hold_seconds`, zero by default and capped at 120: a hold
+longer than the orchestrator's grace period would be `SIGKILL`ed mid-sleep
+before any connection is drained, which is worse than no hold at all.
+
+The drain itself runs in the listener's `terminate/2`, once the tree starts
+coming down. It closes the listen socket, so the accept workers exit on
+their own, and sets the `:shutting_down` flag. Two kinds of connection read
+that flag: a fresh HTTP/1.1 or TLS-leg connection, which is answered 503
+and closed instead of being registered, and the MITM'd HTTPS request loop
+inside the `CONNECT` path, which bails before reading the next request so a
+handler in the middle of a response finishes it and then exits. The plain
+HTTP/1.1 streaming path checks the flag only when the connection is
+established; once it is looping on keep-alive it is released by the socket
+nudge in phase 3 below. `ConnectionTracker.shutdown_all/1` then walks every
+registered connection in five phases, bounded by `shutdown_drain_seconds`
+(ten by default):
+
+* HTTP/2 connections receive `:graceful_shutdown`, which the codec answers
+  with `GOAWAY(NO_ERROR)` before draining its streams; a connection that
+  never established a protocol is killed at once. Nothing registers a
+  WebSocket-specific target (the tracker's `{:websocket, pid}` clause has no
+  writer), so an upgraded WebSocket drains as whatever its underlying
+  HTTP/1.1 or MITM'd HTTPS leg registered: a socket target.
+* A soft window of half the budget lets mid-request HTTP/1.1 handlers finish
+  naturally.
+* Survivors parked in a blocking `recv` between keep-alive requests never
+  saw the flag, so their sockets are `shutdown(:read_write)` to unblock
+  them into the normal cleanup path.
+* The rest of the budget waits for those, plus any HTTP/2 handler still
+  winding down.
+* Whatever is left is force-killed, and a second snapshot sweeps up
+  connections that registered during the drain.
+
+The tracker is shared, so reverse-ingress connections (<<reverse-ingress>>)
+are walked by the same drain even though their own supervisor stops first:
+their handlers are unlinked processes and outlive the reverse listener. They
+are not drained gently, though. The reverse listener only calls
+`ConnectionTracker.register/2`, never `set_type/2` or
+`set_shutdown_target/2`, so every reverse connection is still `:pending`
+with no target when the walk reaches it, which is the branch killed outright
+in phase 1. The
+listener's child spec sets its shutdown timeout to the budget plus three
+seconds so the supervisor does not `:brutal_kill` it mid-drain, and
+`ExchangeBuffer` sits earlier in the `:rest_for_one` chain, so it is still
+alive to flush the last exchanges the drain recorded. An orchestrator's stop
+grace period must exceed hold plus drain plus five seconds.

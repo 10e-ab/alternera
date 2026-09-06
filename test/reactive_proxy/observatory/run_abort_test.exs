@@ -15,6 +15,8 @@ defmodule ReactiveProxy.Observatory.RunAbortTest do
   @moduletag :use_oban_repo
   use Oban.Testing, repo: ReactiveProxy.ObanRepo
 
+  @moduletag :use_oban_repo
+
   import Ecto.Query
 
   alias ReactiveProxy.ObanRepo

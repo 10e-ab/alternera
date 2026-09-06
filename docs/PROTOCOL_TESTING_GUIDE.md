@@ -23,9 +23,10 @@ Tests should be explicit about which axis they care about.
 | `:http1` | HTTP/1.1 cleartext | `"HTTP/1.1"` |
 | `:h2c` | HTTP/2 cleartext (prior knowledge) | `"HTTP/2"` |
 
-> TLS inbound (h2 via ALPN) is not covered by current system tests — the proxy
-> uses CONNECT tunnelling for HTTPS, so `client_protocol` always shows `"HTTP/1.1"`
-> at the CONNECT level regardless of what ALPN negotiates inside the tunnel.
+> TLS inbound through CONNECT is covered by `https_protocol_configs/0`: inside
+> an intercepted tunnel the proxy negotiates ALPN, and an h2 client records
+> `client_protocol` `"HTTP/2"` (the `:http2_https` entry). Direct TLS to the
+> proxy port (secure ingress) is not part of this matrix.
 
 ### Outbound (proxy → upstream)
 Configure via `SystemTestHelper.update_tenant_outbound_protocol/2`:
@@ -65,7 +66,7 @@ Pre-built configurations are available in `ProtocolRequestHelper`:
 | Helper | Protocols |
 |--------|-----------|
 | `protocol_configs/0` | `:http1`, `:http2` (HTTPS CONNECT) |
-| `http_protocol_configs/0` | `:http1`, `:h2c` |
+| `http_protocol_configs/0` | `:http1`, `:h2c` (`:h2c` is dropped in basic identity mode — prior knowledge has no credential path) |
 | `https_protocol_configs/0` | HTTPS/1.1 and HTTPS/2 via CONNECT |
 | `cleartext_protocol_matrix/0` | http1→http1, http2→http1 |
 | `full_protocol_matrix/0` | All 5 combinations including HTTPS |

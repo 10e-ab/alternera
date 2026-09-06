@@ -1,0 +1,431 @@
+[[recording]]
+== The recording pipeline
+
+Recording is the reason the proxy exists, and it has one policy that
+overrides every performance consideration: *nothing is dropped*. When
+recording cannot keep up, traffic slows down. When the database is
+unavailable, traffic stalls until it returns. The policy was settled in
+July 2026 after a sweep that inventoried every point where a row could be
+lost, from buffer shedding to silent rescue clauses, and closed each one;
+this chapter describes the pipeline as it stands.
+
+[cols="1,2"]
+|===
+| Module | Role
+
+| `Proxy.HttpExchangeRecorder`
+| Builds the exchange row from what a codec captured and routes it to the
+  buffer or, failing that, to a direct insert.
+
+| `Proxy.ExchangeBuffer`, `Proxy.WebSocketMessageBuffer`, `Proxy.WebSocketSessionBuffer`, `Testing.TestExecutionBuffer`
+| ETS buffers with a flusher each. The first two drain in bounded, parallel
+  batches; the session buffer switches to batching by rate, and the test
+  buffer flushes its whole table sequentially.
+
+| `Proxy.RecordingBufferTables`
+| Owns every buffer's ETS table so parked rows survive a flusher crash.
+
+| `Proxy.RecordingRetry`
+| Failure classification: retry forever, retry bounded, or quarantine.
+
+| `Proxy.BodyTee`, `BodyStorage`
+| Body capture modes and on-disk layout.
+
+| `Proxy.WebSocketRecorder`, `Proxy.WebSocketFrameRecorder`
+| Sessions and the streaming per-message capture beside the relay.
+
+| `DataRedactor`, `DataMasker`
+| Permanent removal before storage versus hiding in the UI.
+
+| `Partition.*`, `Workers.PartitionMaintenanceWorker`, `Workers.PartitionCleanupWorker`
+| Partitioned traffic tables and their retention.
+|===
+
+=== From codec to row
+
+ifdef::env-github[]
+image::images/recording-pipeline.svg[recording pipeline]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=recording-pipeline, format=svg]
+....
+flowchart TD
+    CODEC["codec<br/>(request head seen)"] -->|"Recording.emit_pending"| SB["StreamBuffer<br/>:http_exchanges"] --> LV["monitor LiveViews"]
+    CODEC -->|"BodyTee capture<br/>(memory / file / truncate / discard)"| TEE["captured bodies"]
+    CODEC -->|"response complete"| REC["HttpExchangeRecorder<br/>redact, size, store bodies"]
+    TEE --> REC
+    REC -->|"write row"| ETS["ETS buffer table<br/>(owned by RecordingBufferTables)"]
+    REC -.->|"buffer off or unavailable:<br/>bounded retry ladder"| DIR["direct insert_all"] --> DB
+    ETS -->|"bounded parallel insert_all"| FL["ExchangeBuffer flusher"]
+    FL --> DB[("TrafficRepo<br/>http_exchanges partition")]
+    FL -->|"after durable insert"| SB
+    ETS -.->|"depth sampled every second<br/>(warning only, nothing blocks)"| DEPTH["RecordingBufferDepth"]
+....
+endif::[]
+
+A codec calls `Streaming.Recording.emit_pending/2` as soon as it has a
+request head, before any upstream work. The pending request goes to
+`StreamBuffer` on the `:http_exchanges` stream and appears in the monitor
+immediately, with no database write. (`HttpExchangeRecorder.broadcast_request/5`
+is the `CONNECT` path's variant: it builds the prepared request for a
+failure recording and broadcasts the same pending row.) When the response
+completes, the codec hands over the captured request and response, the
+timing fields, and the connection-level context, and
+`HttpExchangeRecorder.build_and_record_async/4` builds the row
+(`record_exchange_async/4` is the same commit for the WebSocket-upgrade
+exchange). Building includes redaction (below) and deciding where each
+body lives. The row's UUIDv7 primary key is not minted here: the codec
+generated it when it first saw the request head, which is what lets the
+pending broadcast and the completed row be the same row. The id is also
+what makes retries idempotent: every insert runs with `on_conflict: :nothing`,
+so a row that landed before a crash or a partial flush is a no-op on
+replay.
+
+The exchange row goes into a public ETS table. There is no GenServer on
+the ingest path, so ingest can never queue behind database work.
+`ExchangeBuffer` is the *flusher*: on a short interval it drains the table
+in bounded, parallel batches against the `TrafficRepo` pool, drains again
+immediately while a backlog remains, and idles once caught up. It never
+copies the whole table. Each buffer also has a `terminate/2` that drains
+one last time, `ExchangeBuffer` and `WebSocketMessageBuffer` until a pass
+makes no progress and the other two a single pass, but none of the four
+traps exits, so a supervisor shutdown kills them before that callback
+runs. What actually saves the tail of a shutdown is placement: the buffers
+sit early in the recording island's chain and the island sits before the
+listener, so they are still ticking while the connection drain is
+producing its last exchanges (<<boot-and-supervision>>). Rows a tick
+cannot land are still only in ETS, so a `SIGKILL` or a VM crash loses
+them; never-drop is a policy about what the pipeline does, not durability
+across a hard kill.
+
+[cols="2,1,1,1,1"]
+|===
+| Buffer | Idle interval | Rows per insert | Concurrent inserts | Rows per pass
+
+| `ExchangeBuffer` | 100 ms | 100 | 10 | 5000
+| `WebSocketMessageBuffer` | 50 ms | 200 | 10 | 5000
+| `TestExecutionBuffer` | 200 ms | 50 | | 
+|===
+
+`WebSocketSessionBuffer` is adaptive instead: single inserts for immediate
+visibility at normal rates, switching to buffering when the insert rate
+exceeds a threshold (100 per second by default over a five-second window)
+and back only once it falls below a lower cooldown threshold (50 per
+second), so a session rate hovering near the limit does not flap between
+modes.
+
+Broadcasts of the *completed* exchange to the monitor happen after the
+durable insert, not before, so what the monitor shows as recorded is
+recorded. The reverse does not hold: both broadcast paths pass the row
+through `StreamBuffer.fresh?/1` first and skip the broadcast for an
+exchange that completed more than five seconds ago. A backlog draining
+after a burst, or a row that spent its retry ladder, is recorded and
+visible in history views but is not replayed into the live tail as news.
+The buffer sat behind a flag that defaulted off outside
+development for months, so released builds never buffered; it has been on
+by default since August 2026.
+
+=== Why the tables are owned elsewhere
+
+Each buffer used to create its ETS table in its own `init/1`. A crash in a
+flush loop therefore destroyed every buffered row with the process.
+`RecordingBufferTables` now starts before the buffers, creates every
+table from each buffer's `ets_table_specs/0`, and then does nothing; table
+lifetime is tied to a process that has no logic to crash. The ownership is
+enforced, not assumed: `RecordingBufferTables` raises if a table already
+exists, and each buffer's `init/1` calls `ensure_tables!/1`, which raises
+if a table is missing rather than creating and owning it. A buffer that
+restarts drains whatever it finds in its table.
+
+=== Retry and quarantine
+
+`RecordingRetry` classifies every insert failure for all four buffers:
+
+* *Known transient*: the pool is down, the checkout exited, or the server
+  answered with an SQLSTATE in the connection, transaction, resource or
+  operator-intervention classes. Rows stay in the table and retry forever.
+  The rows are fine; the outage will end.
+* *Poison*: the bytes themselves are the problem, so retrying identical
+  bytes can never succeed. Either the server rejected them (a constraint
+  violation, or any other SQLSTATE outside the transient classes) or the
+  client-side encoder did before they were sent: a header name that is not
+  UTF-8 raises `Jason.EncodeError` in the jsonb extension, and the server
+  never sees the row. An Ash writer's `Invalid` and `Forbidden` verdicts
+  count too. After a row-by-row salvage pass that lets the good rows of
+  the batch land, the bad row is quarantined with an error log carrying
+  its id and a telemetry event. Quarantine is the only removal path and it
+  is never silent.
+* *Unrecognised*: anything else lands on the retriable path but with a
+  bounded age, ten minutes from when the row was buffered, one policy for
+  every buffer (`config :reactive_proxy, :recording_retry, max_age_ms`).
+  After the window the row is quarantined loudly instead of pinning its
+  batch forever, unless the salvage attempt itself meets a known-transient
+  error, in which case the row keeps the exemption it had a moment
+  earlier. A header name containing a `0x85` byte once did exactly that,
+  once a second, until restart.
+
+The split protects both directions. Without the bound, one misclassified
+poison row blocks a buffer until restart. Without the known-transient
+exemption, a database down for longer than the window would destroy every
+row buffered before it, converting an outage into permanent loss. The
+salvage pass is also kept off the hot path of an outage, because
+row-by-row inserts against a dead pool cost one checkout timeout each,
+serially, in the buffer process.
+
+=== Backpressure
+
+There is none, by measurement rather than by omission. A producer's cost
+is one `:ets.insert` into a public table; nothing on the ingest path
+checks the table's size, and no codec ever waits for a flusher. The
+flusher drains in bounded parallel batches, drains again immediately while
+a backlog remains, and backs off for a second when a pass makes no
+progress. Rows are size-bounded before they are queued (bodies are
+truncated to the inline threshold or already spilled to a file), so queue
+depth is the memory bound and bytes need not be counted.
+
+A high-water and low-water design, where a producer above the mark would
+make a blocking call that the flusher answers once the drain crosses the
+low mark, was specified and then parked. Load tests at the overload tier
+landed every row: the buffer absorbed the whole burst in memory, about
+1 GB at a 400,000-row peak, and repaid it within minutes, and unbounded
+growth needed sustained input above the bulk drain rate, tens of thousands
+of rows per second indefinitely. The tripwire is
+`Telemetry.RecordingBufferDepth`, which samples every buffer's ETS depth
+and mailbox each second and logs a throttled warning past 5,000 rows. It
+observes only. A deployment that logs that warning repeatedly under
+sustained load, not bursts, is the trigger for building the watermark.
+
+The consequence is that a database outage costs memory, not traffic:
+inserts fail transiently, the flusher keeps the rows and retries, the
+tables grow at the ingest rate, and everything drains when the database
+returns. Traffic is never stalled for recording's sake and nothing is
+dropped; the only removal path is quarantine of a row the database itself
+rejects. There is no outage mode and no notification machinery beyond the
+depth telemetry.
+
+The direct writers are the weaker path, and deliberately so. A writer with
+no buffer table behind it holds the only copy of its row in its own
+process, so it retries in place through `RecordingRetry.insert_with_retry/3`
+on a bounded ladder of four sleeps totalling 1.6 seconds (`[50, 150, 400,
+1000]` ms, `config :reactive_proxy, :recording_retry, direct_backoffs_ms`).
+An unbounded ladder there would pin one sleeping process per unrecorded
+row for the length of an outage. `ConnectionRecorder`,
+`CertificateErrorRecorder`, rule executions and an exchange that falls
+back from the buffer run off a spawned writer and take the whole ladder.
+Two callers deliberately take none of it and attempt exactly once, because
+they run where sleeping costs someone else: an exchange carrying a
+scenario header, which is committed synchronously on the connection
+process, and `TestExecutionRecorder.create/2`, which is reached from the
+client-facing assertion path and from `ExchangeBuffer`'s own flush loop.
+When the
+ladder is spent the row is not recorded, and both failure classes are
+logged at error level through `log_lost_row/4`: never silent, but
+genuinely lost. A database outage therefore costs memory on the buffered
+path and rows on the direct path, which is why the buffer is the design
+and the direct insert the fallback.
+
+=== Bodies
+
+`BodyTee` is a pure byte sink the codecs feed as bytes pass through. It
+does not read sockets, decompress or redact. Four modes, chosen at init
+from the tenant's settings and the target domain:
+
+* `:memory` buffers until the inline threshold (64 KiB by default), then
+  transitions according to `on_overflow`;
+* `:file` flushes the buffer to a file at `BodyStorage`'s canonical path
+  and streams the rest there, used when the domain is in the tenant's
+  `save_large_payload_to_file_domains`;
+* `:truncate` keeps the first threshold bytes and counts the rest, marking
+  the recording truncated with the true total size;
+* `:discard` captures nothing, for tenants with recording off or a
+  per-stream opt-out.
+
+Forwarding is independent of the tee in every mode. Files live in a date
+tree, `{storage_dir}/tenants/{tenant_id}/[ws/]{YYYY}/{MM}/{DD}/`, and the
+row references the path. An older period tree written by
+`StreamingBodyCollector` is still swept by retention so existing
+installations reclaim it. The storage root is `BODY_STORAGE_DIR`, or the
+application's `priv` directory when unset.
+
+Two outcomes are neither inline nor a file. A body larger than the
+tenant's `body_max_size_bytes` is refused by `BodyStorage` outright: the
+exchange row is still recorded, with a logged error and no body content.
+And the file path degrades rather than crashes. If the overflow file
+cannot be opened the tee falls back to truncating, and if a write fails
+mid-stream the tee closes the descriptor, deletes the partial file and
+marks the capture failed, because the in-memory prefix was flushed when
+file mode opened and reporting the remainder as a truncated inline body
+would fabricate a capture that never happened. Forwarding to the peer is
+unaffected in every one of these cases.
+
+=== Redaction and masking
+
+Two mechanisms with different guarantees. `DataRedactor` runs before
+storage and permanently removes matches from headers, query parameters and
+bodies according to the tenant's `redact_*` settings; what it removes is
+gone. `DataMasker` runs when data is displayed and hides matches according
+to `mask_*` settings; the stored value is intact, and
+`allow_filter_on_masked_data` decides whether searches may still match it.
+Tests created from exchanges store credentials as recorded, because
+probes replay those request headers; the policy for that is redaction, not
+stripping.
+
+Body redaction has a boundary that follows from the byte-sink design.
+`BodyTee` writes a spilled body to disk *as the bytes pass*, before any
+redaction can run, and the redactor works on bytes in memory. The codec's
+`Streaming.Recording` step therefore decides per body whether the tee's
+pre-baked result can be stored as-is or has to go back through the
+recorder's decompression-and-redaction pipeline. Two conditions send it
+back: the tenant has `redaction_enabled` on *and* a non-empty
+`redact_body_patterns` list, or the body carries a `content-encoding` the
+recorder must inflate, since a compressed body stored verbatim would land
+in the database still compressed and unsearchable. The second applies even
+to tenants with redaction switched off entirely.
+When it goes back, what happens depends on the tee's result:
+
+* an inline body, including a truncated prefix, is handed to the
+  recorder's pipeline and redacted. A pattern that straddles the
+  truncation point is not matched, since only the prefix exists;
+* a spilled file no larger than `max_decompressed_body_bytes` (32 MiB by
+  default) is tagged `realize_before_store`. The recorder's asynchronous
+  commit task reads it back, decompresses and redacts it, writes a fresh
+  file and deletes the staged one. The read happens there rather than in
+  the codec because a blocking read inside an HTTP/2 codec process stalls
+  every multiplexed stream;
+* a spilled file *larger* than that ceiling is stored verbatim,
+  unredacted. The recording path never materialises a whole large body in
+  memory and there is no streaming redactor, so the file holds exactly the
+  bytes the upstream sent. A truncated *compressed* prefix is kept as-is
+  for a related reason: it cannot be inflated, so it cannot be searched.
+
+WebSocket message payloads take a different route through both
+mechanisms. `DataRedactor` is never consulted, so `redact_body_patterns`
+do not apply to them. `DataMasker` is, but not at display time:
+`WebSocketRecorder`'s `store_payload/4` masks a printable payload according
+to the tenant's `mask_*` settings *before* choosing inline or file storage,
+so the masked form is what is written and the original is not kept. This
+is the one place where masking is destructive rather than a display
+filter. The `payload_preview` column is generated from the unmasked
+prefix, so a value masked out of the payload can still appear in the
+preview. The row's `is_masked` flag is never set by the recorder and is
+always false. Body redaction is therefore complete for HTTP bodies up to
+the ceiling, absent above it, and for WebSocket traffic replaced by
+storage-time masking. A tenant that must keep a secret off disk entirely
+should keep it out of the recorded traffic by scope, through
+`ignored_hosts` or `record_selected`.
+
+Whether an exchange is recorded at all is decided per tenant and host by
+`ProxyHelpers.should_ignore_host?/2`: `recording_mode` is `record_all`
+(record everything except `ignored_hosts`) or `record_selected` (record
+only `recorded_hosts`). On the `CONNECT` path the verdict decides tunnel
+versus intercept; on plain HTTP/1.1 the request is proxied normally either
+way and a passthrough host simply writes aggregate `passthrough_stats`
+instead of an exchange row. A separate flag, `record_exchange` in the
+authentication context, is set only by the single-use loopback tokens the
+replay path issues, so an internal replay can opt out of being persisted
+as a new exchange.
+
+Two more gates sit in front of the recorders and neither is a tenant scope
+setting. The per-window rate limits bound recording rather than traffic
+(<<tenancy-and-auth>>): when a window's limit is reached the tenant flips
+to passthrough and exchanges and WebSocket messages flow unrecorded until
+every window is below its threshold or expired, not merely the one that
+tripped. An admin's manual recording pause is checked separately and
+first, because the limit check short-circuits for tenants that have rate
+limiting disabled and would otherwise ignore the pause. A skipped
+WebSocket message still counts toward the session's byte totals but not
+its message counts or its sequence numbering, so the session row's bytes
+stay honest about traffic the message rows do not show while its message
+counts agree with them. Failure recordings bypass both gates: an upstream that is down
+must stay visible in the monitor, and failed requests should not spend the
+tenant's budget.
+
+=== WebSocket
+
+A session row is written when the upgrade completes and updated as the
+session lives. `WebSocketFrameRecorder` sits beside the relay as a passive
+observer per direction. It consumes each data frame's payload
+*incrementally* as socket chunks arrive, never holding a whole frame or
+message, and feeds a per-message `BodyTee` in truncate mode. Every
+completed text or binary message is recorded with its captured prefix, its
+true total size and a truncated flag, so recording memory per connection is
+about one inline threshold plus one socket chunk regardless of message
+size. `permessage-deflate` payloads are inflated incrementally with the
+zlib context preserved across messages as the extension requires; a
+decompression-output ceiling bounds the CPU cost of a deflate bomb, and
+hitting it, or an unparseable stream, is the one condition that stops
+recording for the session, stamped on the row as `recording_stopped_reason`
+so the gap is visible. Control frames are consumed and not recorded. A
+failure in the recorder must never affect forwarding; the relay wraps
+every callback.
+
+Live message counters are kept in ETS and written by
+`WebSocketSessionStatsSweeper` as one `UPDATE … FROM unnest(...)` per tick
+for every changed session, replacing a per-session update every ten
+messages. This write is deliberately outside the never-drop path: the
+counters are absolute and monotonic, so a failed or skipped sweep loses
+nothing, the next tick writes newer whole values, and `GREATEST` keeps a
+late sweep from moving a counter backwards. There is no retry and no
+parked row. The authoritative final tallies are written by the recorder's
+close path, which snapshots the same counters and then deletes them.
+
+=== Other recorders
+
+* `ConnectionRecorder` writes inbound and outbound connection rows through
+  `TrafficRepo` from short-lived spawned writers; connection volume does
+  not justify a buffer. Open, close, the auth stamp and the mid-life
+  flushes are independent spawns, so the recorder keeps a per-row registry
+  of writer pids in an ETS table (owned, like the buffer tables, by
+  `RecordingBufferTables`): the caller registers the insert writer before
+  releasing it, and every follow-up writer waits for that writer to finish
+  before running. Without the wait a close could update zero rows and
+  leave the connection open forever, since a zero-row `UPDATE` looks
+  exactly like success; with it, zero rows means the insert was rejected
+  or the partition was dropped under a long-lived connection, and it is
+  logged as such.
+* `CertificateErrorRecorder` inserts directly with `insert_all`.
+* Rule executions are written after the exchange row, into their own
+  partitioned table.
+* `PassthroughStatsCollector` aggregates tunnel statistics in ETS and
+  flushes periodically; hourly and daily rollups run in an Oban worker so
+  they happen once per cluster rather than once per node.
+
+=== Storage and retention
+
+`TrafficRepo` is a separate pool with `synchronous_commit` off, so a
+traffic insert never waits for the WAL flush that a control-plane write
+does. The trade is bounded and deliberate: the server acknowledges an
+insert before the WAL is flushed, so a PostgreSQL crash can lose roughly
+the last 600 ms of traffic rows. There is no corruption risk, the database
+still recovers to a consistent state, and the control-plane `Repo` keeps
+synchronous commit, so tenants, settings and users are never in that
+window. It is the one durability gap the never-drop policy does not close,
+because it is on the far side of the acknowledgement the pipeline treats
+as durable. The traffic tables are partitioned twice: `LIST` by tenant, then
+`RANGE` by time within the tenant, in day, week or month periods named
+`d20260316`, `2026w11` or `m202603`. Anything but the weekly period, like
+the per-table retention values below, needs the `advanced_retention`
+licence (<<tenancy-and-auth>>); unlicensed, every tenant is weekly
+whatever the stored value says. `Partition.Naming` covers ten table
+types, from exchanges and WebSocket messages to connections and
+performance metrics. Partition bounds are expressed as UUIDv7 bounds where
+the key is the row id, generated deterministically by `Partition.UUIDv7`
+with the random bits zeroed or maxed.
+
+Two Oban workers maintain this. `PartitionMaintenanceWorker` runs every
+three hours: it first moves rows that landed in the top-level default
+partition to where they belong, because rows sitting there make
+`CREATE … PARTITION OF` fail with a check violation, so the move has to
+precede everything; then it ensures every active tenant has its partitions
+and creates periods ahead, four weeks, or 28 days or two months for a
+tenant on the other intervals. A tenant that still hits the check
+violation gets its rows moved and the creation retried in place.
+`PartitionCleanupWorker` runs on the same cadence, per tenant: for each
+table type it finds partitions older than that tenant's retention setting
+(`http_exchanges_retention`, `websocket_sessions_retention` and the rest,
+each bounded by the installation's minimum and maximum), drops them, which
+is instant, and deletes the matching body directories through
+`Partition.FileCleanup`. Only the period tree used to be swept, so every
+body the streaming path spilled survived retention forever; both trees are
+swept now, and today's directory is never touched. `DataCleanupWorker`
+handles the non-partitioned leftovers.

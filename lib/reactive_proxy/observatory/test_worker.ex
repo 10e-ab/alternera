@@ -1825,6 +1825,52 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
+  # An abort stops the BATCH, not just the combination that happened to be
+  # running: without this the operator aborted one protocol and the loop
+  # calmly started the next, over and over.
+  defp run_load_combinations(combinations, run_id, load_test_opts, project_root, actor) do
+    combinations
+    |> Enum.reduce_while([], fn {protocol, payload}, acc ->
+      if batch_aborted?(run_id, actor) do
+        Logger.info(
+          "Observatory: load batch #{run_id} aborted, " <>
+            "#{length(combinations) - length(acc)} combination(s) not started"
+        )
+
+        {:halt, acc}
+      else
+        # Reset server metrics before each run so the after-snapshot
+        # contains only this run's data (not cumulative from prior runs)
+        PerformanceMetrics.reset()
+        result = run_load_test_protocol(protocol, payload, load_test_opts, project_root, actor)
+        {:cont, [result | acc]}
+      end
+    end)
+    |> Enum.reverse()
+  end
+
+  # An empty batch is recorded as a visible failed sub-run (the UI hides the
+  # wrapper parent), and the message names the likely cause.
+  defp load_batch_output([], run_id, protocols, payloads, args, actor) do
+    message =
+      "Load run executed NOTHING: protocols=#{inspect(protocols)} " <>
+        "payloads=#{inspect(payloads)} (requested protocols=" <>
+        "#{inspect(Map.get(args, "protocols"))}, payloads=" <>
+        "#{inspect(Map.get(args, "payloads"))}). Protocols not in " <>
+        "Observatory.protocols/0 are dropped silently — a requested name " <>
+        "missing from the resolved list is the cause."
+
+    summary = "No protocol/payload combination to run"
+    Logger.error("Observatory: #{message} (run #{run_id})")
+    record_invisible_load_failure(run_id, args, message, summary, actor)
+    {message, summary}
+  end
+
+  defp load_batch_output(_results, _run_id, protocols, payloads, _args, _actor) do
+    {"Load tests completed for protocols: #{Enum.join(protocols, ", ")}, " <>
+       "payloads: #{Enum.join(payloads, ", ")}", nil}
+  end
+
   defp do_run_load_tests(run_id, tenant_id, target, project_root, actor, args) do
     protocols = protocols_from_args(args)
     payloads = payloads_from_args(args)
@@ -1862,29 +1908,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     }
 
     combinations = for protocol <- protocols, payload <- payloads, do: {protocol, payload}
-
-    # An abort stops the BATCH, not just the combination that happened to be
-    # running: without this the operator aborted one protocol and the loop
-    # calmly started the next, over and over.
-    results =
-      combinations
-      |> Enum.reduce_while([], fn {protocol, payload}, acc ->
-        if batch_aborted?(run_id, actor) do
-          Logger.info(
-            "Observatory: load batch #{run_id} aborted, " <>
-              "#{length(combinations) - length(acc)} combination(s) not started"
-          )
-
-          {:halt, acc}
-        else
-          # Reset server metrics before each run so the after-snapshot
-          # contains only this run's data (not cumulative from prior runs)
-          PerformanceMetrics.reset()
-          result = run_load_test_protocol(protocol, payload, load_test_opts, project_root, actor)
-          {:cont, [result | acc]}
-        end
-      end)
-      |> Enum.reverse()
+    results = run_load_combinations(combinations, run_id, load_test_opts, project_root, actor)
 
     # Determine parent status from sub-run outcomes.
     #
@@ -1899,23 +1923,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     parent_status = if all_ok, do: :passed, else: :failed
 
     {raw_output, failure_summary} =
-      if results == [] do
-        message =
-          "Load run executed NOTHING: protocols=#{inspect(protocols)} " <>
-            "payloads=#{inspect(payloads)} (requested protocols=" <>
-            "#{inspect(Map.get(args, "protocols"))}, payloads=" <>
-            "#{inspect(Map.get(args, "payloads"))}). Protocols not in " <>
-            "Observatory.protocols/0 are dropped silently — a requested name " <>
-            "missing from the resolved list is the cause."
-
-        summary = "No protocol/payload combination to run"
-        Logger.error("Observatory: #{message} (run #{run_id})")
-        record_invisible_load_failure(run_id, args, message, summary, actor)
-        {message, summary}
-      else
-        {"Load tests completed for protocols: #{Enum.join(protocols, ", ")}, " <>
-           "payloads: #{Enum.join(payloads, ", ")}", nil}
-      end
+      load_batch_output(results, run_id, protocols, payloads, args, actor)
 
     # Complete the original run reflecting aggregate outcome
     log_ash_error(
@@ -2610,16 +2618,18 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
     port_env = sanitized_port_env(env)
 
-    # Use setsid (Linux) to start the process in its own session/process group.
-    # This ensures kill_port_process can reliably kill the entire process tree
-    # via negative PID, rather than inheriting the BEAM's process group.
-    # On macOS, setsid is unavailable — fall back to running the command directly.
-    # Kill-by-process-group won't work on timeout/cancel, but normal runs are unaffected.
+    # Use setsid (util-linux) to start the process in a session and process
+    # group of its own, so kill_port_process can signal the whole tree as one
+    # group. Without a setsid binary (macOS) the command runs directly; ERTS
+    # still gives the port's process a group of its own, and should a child
+    # ever land in the BEAM's group, ProcessTree.kill_targets/2 names it and
+    # every descendant explicitly instead — the kill lands either way.
     try do
       case System.find_executable("setsid") do
         nil ->
-          Logger.warning(
-            "Observatory: setsid not found in PATH, running without process group isolation (macOS?)"
+          Logger.info(
+            "Observatory: setsid not found in PATH, running the runner without a session " <>
+              "of its own; aborts signal its process tree directly"
           )
 
           run_command_with_port(run_id, nil, executable, args, cd, port_env)
@@ -2772,8 +2782,9 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   # 2. The port's own pid is setsid's WAITER, not the runner: `setsid --wait`
   #    forks, and the child gets a session and process group of its own.
   #    Signalling the waiter's pid left the runner alive. `ProcessTree` reads
-  #    the real groups out of /proc, and never returns our own (signalling
-  #    that would kill the application).
+  #    the real groups from the OS (/proc on Linux, ps and pgrep elsewhere),
+  #    and never returns our own (signalling that would kill the application):
+  #    a child in our group is named explicitly with its descendants instead.
   # `kill` through /bin/sh: the builtin is there even when the binary is not.
   # Failures are logged rather than raised — a process that has already exited
   # is not an error — but they are LOGGED, because silence here is what let

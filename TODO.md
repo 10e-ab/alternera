@@ -894,3 +894,480 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - ✅ Applied masking to all body displays (request/response, collapsible and modal views)
   - ✅ Protected search functionality from searching on masked body content
   - ✅ Supports patterns like `client_secret=[^&\s]+` for OAuth and `"password":\s*"[^"]*"` for JSON
+- [ ] Remove the docs superseded by the internals guide (`docs/internals/`)
+  - The guide is self-contained and no longer points at these. Each is a
+    design or implementation write-up whose mechanism the guide now describes;
+    check nothing still open in them is lost, then delete them and update the
+    CLAUDE.md pointers: `docs/WS_RECORDER_DROP_RETHINK.md` (recording chapter),
+    `docs/GENERIC_STREAM_BUFFER_DESIGN.md` (observability),
+    `docs/COMPILED_RULE_MATCHING.md` (interception),
+    `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md` (multi-instance),
+    `docs/BODY_MUTATION_DEPRECATION.md` (interception).
+  - Operator and reference docs stay: `METRICS.md`, `SYSTEM_NOTIFICATIONS.md`,
+    `REVERSE_PROXY.md`, `MCP_README.md`, `STORAGE_CONFIGURATION.md`,
+    `FREE_MODE.md`, `LICENSED_FEATURES.md`, `AUTO_MOCK_HEADERS.md`,
+    `TEST_STALENESS.md`, `CONFORMANCE_FINDINGS.md`, `LIVEVIEW_PERFORMANCE.md`
+    and `load_test/TUNING.md`. The guide covers their mechanism; they cover
+    setup and day-to-day use.
+- [x] Internals guide: four statements contradict the code (found in the 2026-09-06 docs audit) — DONE 2026-09-06, all five corrected in the chapters; the recording-pipeline diagram regenerated
+  - `recording.adoc` "Backpressure" (and the glossary's "Never drop") describe
+    producers blocking at a high watermark until the drain crosses low-water.
+    Nothing blocks: `ExchangeBuffer.buffer_insert/3` and the WS message buffer
+    are bare `:ets.insert`, both moduledocs say "never blocks ingest", and
+    `Telemetry.RecordingBufferDepth` is explicitly observe-only (warns at
+    depth 5_000, controls nothing). `docs/WS_RECORDER_DROP_RETHINK.md` records
+    the L4 watermark as parked after measurement — keep that doc until the
+    chapter says the same.
+  - `tenancy-and-auth.adoc` says each rate-limit transition is written as a
+    `RateLimitEvent`. `RateLimitEventLogger` has zero callers; the manager's
+    three event helpers are `Logger.debug` stubs ("Will be implemented in T019",
+    `rate_limit_manager.ex:604-622`). Either state that, or wire it.
+  - `interception.adoc` says compiled test matching "falls back to
+    interpretation". A compiled `{:error, :no_match}` is final; interpretation
+    runs only on `{:fallback, :interpreted}` = no compiled module
+    (`test_matcher.ex:609-616`; its own moduledoc line 14 is stale the same way).
+  - `streaming-path.adoc` says inline body *assertions* set
+    `body_inspection_required`. Only conditions do — an assertion runs after a
+    match and the codec captures that one body lazily
+    (`tenant_flags.ex` moduledoc "Body inspection sources").
+  - Minor: the appendix lists `MAILGUN_API_KEY`/`MAILGUN_DOMAIN`, which exist
+    only in a commented-out block of `runtime.exs`; nothing reads them.
+- [ ] Internals guide: verified mechanism the chapters lack (mined from the 60
+  docs deleted 2026-09-06; every item was checked against `lib/` at that time)
+  - streaming-path: StreamBudget admission — recovery targets 75% and is capped
+    at 85% of the last level a decrease fired at; `claim_stream/1` refuses only
+    above `max(budget, Σ advertised max_concurrent_streams)` read from the
+    `Http2HandlerRegistry` values; post-decrease grace window ≤10 ticks;
+    fair-share divisor is a 30 s-decaying peak connection count with 70%
+    headroom; early claim release at END_STREAM through the single
+    `release_when_end_stream/3` choke point (`stream_budget.ex:190-201,
+    914-937, 1240-1290`; `h2_holder_codec.ex:5603-5625`).
+  - streaming-path: the TLS connect gate — every outbound `:ssl.connect`
+    serialises through OTP's singleton `tls_connection_sup`; the gate is a
+    pid-keyed ETS slot table (48 slots, 20 s wait) because an `:atomics`
+    counter's `after` release never ran under `Process.exit(:kill)`;
+    saturated waiters sweep dead holders' rows; shed maps to 503 /
+    REFUSED_STREAM (`h1_connection.ex:780-832`). NimblePool is FIFO, so a
+    cold pool round-robins all workers before reusing a warm one, and
+    `H1PoolSweeper` tears down whole pools at 60 s.
+  - streaming-path: bridge operator controls — tri-state
+    `streaming_bridge_h2_to_h1` / `_h1_to_h2` (`:auto|:force_on|:disabled`) and
+    `bridge_refusal_action` (`:error|:retry_on_h1` ⇒ RST_STREAM
+    HTTP_1_1_REQUIRED, H2-inbound only); app-env fallback applies to
+    UNCACHED tenants only (`settings.ex:262-285`); every refusal is recorded
+    as a failure exchange row; policy refusal is 403, `:disabled` is 502/RST
+    (`tenant.ex:797-825`, `h1_pool_forwarder.ex:3245-3322`,
+    `h2_holder_codec.ex:4457-4491`). Under `protocol_bridging: :explicit` a
+    cross-protocol key in `allowed_protocol_bridges` auto-engages the bridge
+    (`explicit_cross_protocol_allowed?/3`). `bridge_key` hardcodes inbound
+    "HTTP/1.1", so TLS-in and cleartext-in key identically (documented as
+    intentional in `bridge_policy.ex:196-207`).
+  - streaming-path: keep-alive safety — TE+CL refused, duplicate TE refused,
+    non-final chunked coding refused, bytes coalesced after a bodyless
+    response head mark the connection `discard?`, translator aborts on
+    Content-Length overflow (`h1_pool_forwarder.ex:2458-2475`,
+    `h1_connection.ex:414-425`, `h2_to_h1_translator.ex:545-552`).
+  - streaming-path: H2→H1 request-side credit-on-ack (codec marks DATA
+    unacked, translator acks after the blocking H1 write, codec credits on
+    `{:ack_recv, n}`); H2→H2 uploads withhold only the stream-level
+    WINDOW_UPDATE via `holder_flow_paused`; holder send caps 16 MiB per stream
+    and 4× aggregate, `:send_queue_overflow` aborts only the queuing stream;
+    `open_stream`/`send_trailers` are synchronous 30 s calls from inside the
+    codec loop while DATA is a cast (`h2_holder_codec.ex:413, 3213-3217,
+    5041-5045, 5142-5147`; `h2_connection_holder.ex:88-95, 678-751`).
+  - streaming-path: H2 correctness traps — peer SETTINGS_HEADER_TABLE_SIZE
+    resizes the encoder only; padded DATA credited at full frame size;
+    `closed_sids` carries three flavours (`:we_reset` ignore, `:peer_reset`
+    stream error, `:completed` CONNECTION error) in a bounded FIFO with
+    `evicted_sid_watermark`, and `:completed` is claimed only once the client
+    finished its request half; RST_STREAM(NO_ERROR) after a response whose
+    request half is still open; coordinator `idle_gen` guards a stale
+    `:idle_terminate`; codec monitors holder pids and aborts only that
+    holder's streams; `available_send/2` clamps a DATA chunk to
+    min(stream, connection) window; router validates PRIORITY (stream 0,
+    self-dependency) and runs the CONTINUATION interleave check on frames it
+    skips; HPAX raises map to COMPRESSION_ERROR and nil static-table values
+    to "" (`h2_hpack_codec_pair.ex`, `h2_frame_router.ex:209-225, 336-340,
+    453-474`, `h2_flow_control.ex:119-129`, `h2_holder_codec.ex:350-372`).
+  - streaming-path: REFUSED_STREAM vs INTERNAL_ERROR mapping — `:no_capacity`,
+    `:goaway`, `:pool_full` and `:connect_gate_timeout` become REFUSED_STREAM
+    because no upstream request was sent (`h2_holder_codec.ex:4171-4180`);
+    per-connection `advertised_max_streams` is deliberately unenforced
+    (`:3411-3440`); the H1→H2 bridge retries REFUSED_STREAM once under strict
+    preconditions (`h1_to_h2_translator.ex:457-484`).
+  - streaming-path: h2c upgrade — `HTTP2-Settings` is decoded but never
+    applied (`decode_http2_settings/1` has no caller); `streaming_decision`
+    and `auth_info` are threaded into the codec or body-matcher mocks silently
+    never fire; the preface read is a 5 s blocking recv (`h2c_upgrade.ex`).
+  - streaming-path: WebSocket — request line rewritten to origin-form; a
+    non-101 upstream head is forwarded verbatim so 426/401 flows work;
+    verifier error fails closed; `upstream_recv`/non-101 map to 500, dial
+    failure to 502; port-less Host on a TLS inbound defaults to 443
+    (`websocket_upgrade.ex:277-280, 390-392, 599-621, 684-688`).
+  - streaming-path: what each H1 grammar module actually checks and the
+    "validate RAW bytes, enforce caps on the ASSEMBLED head" invariant
+    (`H1Grammar.trim_ows/1` is SP/HTAB only because `String.trim/1` eats
+    CR/FF/VT); `H1ChunkedDecoder` is the shared body framer for BOTH
+    directions (refusal is 400 request-side, 502 response-side) with its
+    4 KiB/16 KiB caps and trailer-section refusal.
+  - streaming-path: the three known open conformance behaviours as
+    invariants — F6 `Connection`/`Keep-Alive` forwarded to a pooled upstream
+    (`@upstream_strip_request_headers` strips only proxy-*), F14 a forward
+    `http://` dial takes h2c prior knowledge with nothing to fall back from
+    (`bridge_auto_engages?/4` has three conditions), F24
+    `send_error_response/5` hardcodes `Connection: keep-alive` on closing
+    errors.
+  - inbound-lifecycle: the H2 peek loop is a second minimal H2 endpoint that
+    exists to learn `:authority` before `H2HolderCodec` (1:1 with an upstream
+    authority) can start — server SETTINGS first, everything before the first
+    HEADERS answered there, a frame merely ignored is one nothing ever
+    answers; absolute-URI `:path` deferred to the holder; self-loop
+    `:authority` overridden from Host or refused; registers a `{:http2,
+    self()}` shutdown target (`http2_handler.ex:205-262, 346-421, 462-500,
+    859-900`).
+  - inbound-lifecycle: why the passthrough tunnel is ONE process — the
+    previous three-process shape measured 43% overhead at 2000 tunnels from
+    scheduler contention; the loop is transport-generic so the TLS leg's
+    CONNECT shares it (`connect.ex:2124-2191`).
+  - inbound-lifecycle / tls: inbound MITM sets `session_tickets: :disabled`
+    because `:ssl.handshake/3` on an upgraded socket creates only a
+    `session_id_tracker`, while outbound dials use `:auto`
+    (`connect.ex:947-976`, `tls_config.ex:178-181`). The secure-ingress
+    per-listener tracker exists for the same reason; `stateless_with_cert`
+    restores the leaf so the fingerprint match re-runs on every resumed
+    connection; 0-RTT never enabled (`session_tickets.ex`).
+  - inbound-lifecycle / multi-instance: the PROXY-header trust boundary —
+    with `PROXY_PROTOCOL_ENABLED` the listener believes the header
+    (`http_proxy_server.ex:2875`), so a directly reachable port lets anyone
+    forge `PROXY TCP4 127.0.0.1 …` and impersonate an IP-authorised proxy
+    user; only v1 is parsed; ports must be reachable only from the LB.
+  - inbound-lifecycle: `max_pending_handshakes` is 1000 not 500 because on
+    the TLS leg the token spans the whole handshake; intercepted tunnels are
+    not SSRF-checked at CONNECT time and the leaf is minted before any dial,
+    so an authenticated client can mint one cert per never-resolving
+    hostname, bounded only by the tenant quota (`secure_ingress.ex:1458,
+    1742-1770`).
+  - inbound-lifecycle: timeout precedence — `:inbound`/`:outbound` env
+    overrides, then `:proxy_defaults` with an `inbound_`/`outbound_` prefix
+    (`proxy_helpers.ex:23-45`).
+  - recording: body storage decision order — `body_max_size_bytes` (0 =
+    unlimited) REJECTS with `{:error, :body_too_large}` rather than spilling;
+    `<= threshold` inline (a `BodyTee`-truncated body arrives exactly at
+    threshold, so `already_truncated` must be honoured or the row lies about
+    completeness); file only for `should_store_to_file?/2` domains, else
+    truncate; the inline threshold is cached in `:persistent_term` by
+    `HttpProxyServer.init/1`; the inline/file decision uses the DECODED size
+    while `size` reports the wire size (`body_storage.ex:15-27, 170-212`).
+  - recording: `within_storage_root?/1` — body file paths sit in
+    API-writable columns, so a path read back from the DB is untrusted input
+    and every read/delete gates on it; changing `BODY_STORAGE_DIR` makes old
+    bodies unreadable by design; compare is expanded-string, no realpath
+    (symlink gap). MCP `save_to_file` resolves with `Path.safe_relative/2`
+    under `mcp_export_dir`. `date_dir/3` is the single function every writer
+    AND `Partition.FileCleanup` use — the leak the guide mentions happened
+    when the layouts drifted.
+  - recording: the three timing stamps — `response_time_us` = now −
+    `started_mono` at emit, and `start_stream/1` accepts `:started_mono` so a
+    mock's delay is inside it; `first_byte_mono` is first-write-wins in
+    `capture_response_headers/2` on every path (trailers/re-entry never move
+    it); `request_last_byte_mono` is last-write-wins, so one-shot capture
+    sites must pass `at` or the value inflates (`streaming/recording.ex:76-92,
+    163-203, 265-325, 899`).
+  - recording: connection rows — carry in process state, write at close,
+    mid-life flush only for values operators need live; `maybe_add_stat`
+    skips nil AND 0 while `maybe_add_field` skips nil only (nil = never
+    happened); `proxy_user_id` deliberately has no FK so async inserts
+    survive user deletion; `tls_session_resumed` is recorded on both rows.
+  - recording: exchange topology derivation — mock ⇒ `upstream_protocol` nil,
+    bridge ⇒ `client_protocol ≠ upstream_protocol`, WebSocket ⇒ status 101;
+    the reliable mock signal is `executed_test_id`.
+  - recording / observability: the default recording flushers (2 × 10)
+    exactly equal the default TrafficRepo pool (20), and `db_*_queue_timeouts`
+    is the only lost-work signal; `metric_snapshots` has no unique index on
+    `(tenant_id, snapshot_at)` because PostgreSQL will not propagate it into
+    RANGE sub-partitions without the partition key.
+  - interception: rules have NO runtime enabled toggle — disabled rules are
+    filtered at compile (`rules_compiler.ex:203`), so a toggle needs a
+    recompile, while tests use the `TestsRuntime.test_enabled?` ETS overlay;
+    `runtime_toggling: false` forces `include_disabled: false` and the module
+    exports `runtime_toggling?/0`, applied only when present so older modules
+    keep the overlay. Rule cascade re-derives match slots from the
+    TRANSFORMED request and resumes after the matched index; identical heads
+    share one clause; `RoutingRuleMatcher.compiled_*` are frozen API called by
+    stored bytecode across releases. Rule mutations rebuild the H1 head while
+    restoring each surviving header's wire case from the raw `headers_block`
+    (`h1_pool_forwarder.ex:1485-1493, 1641`).
+  - interception: body-matcher defer-upstream — `inspect_body_then_forward/2`
+    buffers the whole body and runs the matcher before ANY upstream contact; a
+    no-mock forward replays from `parsed.prebuffered_body`, which is what
+    makes the head-send retry safe (`h1_pool_forwarder.ex:587-610, 979`).
+  - interception: the control-header set has a single source
+    (`TestMatcher.control_headers/0`) and the label rule is
+    `starts_with?("REACTIVE-PROXY-") and not control`; body ASSERTIONS cost
+    nothing tenant-wide (`capture_request_body_for_assertions/4`) while a
+    body CONDITION forces InspectionBuffer for the whole tenant; UPDATE
+    re-baselines in place and never upgrades presence→value; unreadable
+    `MAX-DEPTH` ⇒ refuse; `Reactive-Proxy-Test-Report` folds the entry verdict
+    into `calls["0"]`. Body-mutation compile refusal is all-or-nothing: one
+    lingering rule fails the tenant's whole rule set (`rules_compiler.ex:67-95`).
+    Spy crash reports `:failure`, never a false success; response rule
+    transforms fail open. File-backed mock bodies are served chunked in
+    64 KiB pieces.
+  - interception: staleness — endpoint templates (value-shape promotion,
+    first-segment/adjacent/`api`/`v\d`/date vetoes, OData keyed segments);
+    the parent-witness rule (a sample counts for a path only if it carried
+    the path's parent container, `body_paths.ex:93-101`); gate cap 100
+    newest-first, drift pool 1000, only non-mock-answered exchanges sampled;
+    scheduled fan-out no-ops without `:advanced_staleness`, on-demand is free.
+  - interception: auth-profile token fetches go THROUGH the proxy with
+    `InternalAuth.issue(tenant_id, record_exchange: true)`, so the
+    form-encoded `client_secret`/`password` lands in `http_exchanges` unless
+    `mask_body_patterns` (default `[]`) is configured; cache key
+    `{tenant, profile, environment}`, valid while `now < expires_at − 30 s`,
+    missing `expires_in` ⇒ 300 s, single-flight, failed fetch negatively
+    cached 30 s; the `auth_profiles` license gate lives in
+    `AuthHostMatcher.match/2` because the runtime path runs
+    `authorize?: false`.
+  - tenancy-and-auth: disabled-tenant enforcement — every surface refuses a
+    disabled tenant as an UNKNOWN subject (407 / unknown fingerprint / 421 /
+    missing tenant) at identity establishment: `Authenticator.active_ip_query`
+    and `verify_from_database`, `ProxyClientCertStore` loader, `SiteCache`,
+    `AshJsonApiRouter.validate_tenant_enabled` (tenant-management routes
+    exempt so re-enable works), `McpSessionTenant.refuse_disabled_tenant`
+    (MCP cannot re-enable). The basic-auth cache holds only the Bcrypt result
+    and `proxy_user_status/1` re-checks on EVERY cached hit with three
+    outcomes — `:unknown` (DB down) serves the cached entry (`authenticator.ex
+    :470-560`) — which is why disabling is immediate for basic auth but
+    TTL-bound for IP auth. `RefreshAuthCachesOnDisabledChange` RELOADS the
+    tenant's IP rows rather than deleting them, because the miss path refuses
+    to reload while `:last_refresh` is fresh (otherwise a re-enabled tenant is
+    locked out until TTL and trips `AuthRateLimiter`). The admin UI cascade
+    also disables API keys and deactivates proxy users; MCP/JSON:API only set
+    the flag. In-flight connections keep running.
+  - tenancy-and-auth: rate limits — manual override survives auto-resume
+    (`check_auto_resume/1` skips `@manual_override_reason`), `manually_paused?`
+    consulted before every check; the 1 s tick does both window reset and
+    auto-resume; counters ARE persisted across restarts (`load_persisted_
+    counters/1`, `save_persisted_counters/1` — but `delete_all` then insert with
+    no instance column, still the open H7).
+  - tenancy-and-auth: tenant deletion — blocker order = message order; routing
+    rules are additionally an `ON DELETE RESTRICT` FK and the count exists to
+    turn a Postgres refusal into a message; `disabled` is read fresh from the
+    DB, the acting user's own membership is excluded; partition drops run
+    `after_transaction` because a DROP inside the transaction holds ACCESS
+    EXCLUSIVE on all ten global traffic parents until commit; a failed drop is
+    an orphan and `drop_tenant_partitions/1` is idempotent; the maintenance
+    worker deletes default-partition rows whose tenant no longer exists so a
+    late recording retry cannot resurrect a partition; buffers are flushed
+    only when there are no blockers; JSON:API 409 `tenant_has_dependents`
+    carries `meta.blockers`.
+  - tenancy-and-auth: licensing traps — a data-layer gate does not protect an
+    `authorize?: false` caller, so `SystemController.update_tenant` strips
+    non-default licensed fields at source and MCP `gate_licensed_fields/2` +
+    `admin_tools.ex:1400` gate `:multi_tenant` explicitly; paper-trail WRITES
+    are bypassed in `PaperTrail.VersionJsonApi` so parent updates persist on
+    the free tier; `reverse_proxy` is enforced as an Ash VALIDATION (runs
+    before authorization, so it holds for system actors); `advanced_retention`
+    uniformity is enforced by the worker reading `http_exchanges_retention`
+    for every table when unlicensed; reverse-site/certificate writes are 403
+    `feature_not_licensed` and flipping `reverse_proxy_enabled` needs the
+    licence. `@free_features` is `test_staleness` AND `secure_ingress`.
+  - tenancy-and-auth: free mode — console reset sets `must_change_password`
+    and `log_out_everywhere` revokes all sessions; `reset_admin_password/1`
+    re-enables the oldest DISABLED super admin only when no enabled one
+    exists; `claim_initial_setup` is race-safe (update filtered on
+    `setup_pending == true`).
+  - tenancy-and-auth / programmatic-surfaces: `TestController.
+    verify_tenant_access` — the key's tenant must equal `:id` in the path and
+    `log_viewer` keys are refused on writes; the MCP router `tools:` allowlist
+    is a SECOND gate, a tool declared in `ReactiveProxy.Mcp` but absent there
+    is unreachable; `SystemController.convert_atom_params` silently drops
+    unlisted atom fields with a 200.
+  - tls: endpoint certificate — renewal within 30 days REUSES the keypair so
+    public-key pins survive while file-pinning clients must re-download;
+    provisioning no-ops while an active current row exists, so
+    `SECURE_INGRESS_HOSTNAMES` only reaches a fresh cert; validity 365 days;
+    operator-file revalidation stamp = inode + mtime + size + mode/uid/gid per
+    connection, an unstat'able file is never cached; `:ssl`'s PEM cache (~2
+    min) can keep presenting the old cert after `regenerate/1`; rotation is
+    per-node with no reconcile of active row vs disk
+    (`endpoint_certificate_provisioner.ex:72-119`, `secure_ingress.ex:1818-1835`).
+  - tls: `signature_algs` pinned to the TLS 1.3 defaults minus SHA-1 at both
+    doors, `signature_algs_cert` on the ingress only (`tls_config.ex:85-152`);
+    an unassigned client certificate registration authenticates as nobody
+    (`:unassigned`), certificates-first ordering, deleting a proxy user leaves
+    its certs unassigned; not-yet-valid upstream identities are refused at
+    upload because a stored identity is immediately selectable; expiry does
+    not auto-deactivate; server-certificate provenance (`:uploaded` vs
+    `:tenant_ca`, 398-day and CA-remaining-lifetime caps, `tenant_ca_
+    unavailable`); why there is no mTLS testssl suite (`clientAuth: optional`
+    IS the 029 wire contract).
+  - observability: `empty_window?/1` needs a gauge clause — a gauge is a map,
+    never `== 0`, so without it every tenant writes a row per minute forever;
+    the attribution rule for system-vs-tenant counters is "what the emitter
+    can know" (reverse accepts and handshake refusals are system rows, a
+    completed reverse handshake is the tenant's); `stream_budget_reclaimed`
+    is a per-interval delta seeded from the live counter at init; the live
+    Instance Health tile reads `last_instance_sample`, never a gauge; range
+    percentiles return both a sample-weighted average of per-minute p95s and
+    the worst minute because a true range percentile cannot be recomputed; a
+    WS upgrade counts as a request (1xx), the session never does.
+  - observability: `StreamBuffer` — one GenServer with per-tenant stream atoms
+    inheriting config from twelve base types; `add_message/3` skips the cast
+    when the buffer's mailbox exceeds 2000; full buffer flushes inline if
+    ≥100 ms since the last flush, else drops oldest; no-subscriber messages
+    are dropped, idle buffers reaped after 5 minutes; `StreamBuffer.fresh?/2`
+    (5 s, capture-time) is applied by every high-volume producer so a backlog
+    drain is recorded but not broadcast as news (`stream_buffer.ex:204-206,
+    295-321, 643-702`). `messages_recording_skipped` is rendered but no
+    producer feeds it.
+  - observability: a total database outage cannot raise a notification about
+    itself; `/up` touches no DB and `/health` still answers 503; `/health`
+    reports a drained node as `UP` with `draining: true` while `/up` answers
+    503 — two endpoints, two questions; `HealthCheckWorker` uniqueness period
+    240 s is deliberately shorter than the 5-minute tick so consecutive runs
+    are never deduped away; expiry checks are skipped and existing warnings
+    retired while a feature is unlicensed, because the certificate could then
+    be neither acted on nor deleted.
+  - multi-instance: the health-notification flip-flop — node-local findings
+    (listener, BEAM, buffers) are filed under an installation-wide reference
+    by a cluster-deduplicated job, so node B's healthy tick resolves node A's
+    real problem; only `metadata.node` records who observed it; the honest
+    fix is per-node scheduling, not per-node references. `/up` carries no node
+    identity and must never depend on the DB (a shared dependency would evict
+    all N nodes). Shared `SECRET_KEY_BASE`/signing salt is the real cross-node
+    requirement; cookie stickiness is for the longpoll fallback, not the
+    WebSocket transport. No `SO_REUSEPORT`: instances on one host need
+    distinct ports and H1 pools fragment into N pools of K.
+  - boot-and-supervision: `:draining` is a SEPARATE flag from
+    `:shutting_down` because the latter is read by the keep-alive loops to
+    bail before the next request (right for a closing listener, wrong for a
+    drain); `reset_draining_on_boot/0` exists because `:persistent_term`
+    outlives an in-VM restart; the hold is clamped at 120 s because a hold
+    longer than the orchestrator's grace is SIGKILLed before the drain runs.
+  - testing-and-observatory: job pinning — which worker enqueues what onto
+    which queue; `ScheduleWorker`'s `PullWorker` is deliberately UNPINNED and
+    whoever takes it pins the rest of the chain; `INSTANCE_ID` must be stable
+    across restarts or the post-restart `TestWorker` is stranded; test
+    identity modes (`auto`/`ip`/`basic`/`none`), minted-per-run credentials
+    held only in memory, h2c dropped in basic mode; the runner evaluates dev
+    config at spawn so `DB_*` container env applies to it.
+  - testing-and-observatory: conformance harness mechanism —
+    `ProbeUpstream` never answers 4xx/5xx because a strict origin's 400
+    scored as OUR pass on 11 cases, echoes header names byte-verbatim and
+    closes when unframed; four validity gates per probe run plus a post-run
+    canary; forward suites reach :8888 via `LoopbackRelay` from 127.0.0.3 with
+    half-close propagated; `--add-host` uses a resolved gateway, not
+    `host-gateway` (IPv6 on Docker Desktop); h2spec-forward pins
+    `allowed_outbound_protocols` to `[http1]` (F14) and refuses the native
+    binary on the forward door; the forward garden echo owns port 80 on its
+    own bridge (`172.31.244.10`) and `/etc/hosts` must agree; garden verdict
+    classifies from RAW emitted bytes because `categorize_discrepancy([], [])`
+    scores a refusal and garbage as agreement; testssl-reverse mints a
+    TWO-level CA and trusts only the root so a green chain proves the
+    intermediate was served; ingress `-h` is off because every HTTP probe
+    names the proxy itself; Autobahn's WS upstream is an in-process Bandit
+    echo because `wstest echoserver` never negotiates permessage-deflate;
+    autobahn-client runs as 13 per-family slices because the master report
+    is written only at `/updateReports`; waivers are skip-with-reason,
+    single source, narrowest suite; a transforming rule cannot be used to
+    reach the echo because `rule_request_to_h1_parsed/2` rebuilds
+    `headers_block` from parsed pairs (a transformed request is re-serialised,
+    an untransformed one is verbatim). Harness gotcha: never run two
+    `run_system_test.sh` invocations against one proxy concurrently.
+  - reverse-ingress: reverse keys are materialised under
+    `ssl_certs_dir/reverse` (`site_cache.ex:527`).
+  - web-application: tree collapse — node stays, leaf acts on the parent's
+    subtree, collapse all the way down but expand one level; direction is
+    decided by `any_descendant?`, not node state; search's leaf set is
+    id-keyed so path predicates cannot see it (hence `open_exchange?` and the
+    explicit `close_subtree_exchanges` walk); the trailing-dot rule in
+    `TreePaths`.
+  - appendix: the listen backlog is clamped by `somaxconn`, so `backlog: 1024`
+    is a no-op on macOS and older Linux.
+- [ ] Docs kept after the 2026-09-06 audit that each carry ONE wrong section
+  - `CONFORMANCE_FINDINGS.md`: the intro block, summary table and "Still open"
+    section lag the finding bodies — F30 is FIXED (own bridge, 2026-08-27)
+    but listed OPEN; F35/F36 have FIXED sections but no summary rows; the
+    RSA+SHA1 "decision" line is closed by F34; N1/N6 rows say "Not a bug"
+    while the headings say WAIVED; the forward probe line still shows N4
+    unwaived (`158/1/54`, sweep table and `waivers.ex` say `158/0/55`);
+    F13/F23 headings lack their "— FIXED" suffix.
+  - `CONFORMANCE_TESTING.md` "Waived cases": says "six", lists four, and
+    states N1, N6 and `cert_revocation` "stay failing, NOT waived" —
+    `waivers.ex:128-157` has twelve entries across eight suites including
+    all three. Regenerate the section from `waivers.ex`.
+  - `STORAGE_CONFIGURATION.md` CA section: describes a system CA "created on
+    first run … the certificate users need to install" — there is no system
+    CA (`certificate_manager.ex:168-172`); `CA_SERIAL_FILE` /
+    `CA_SERIAL_BACKUP_FILE` are still in config but have no consumer in
+    `lib/` (dead keys — code cleanup too); omits `mcp_export_dir`; ">64KB"
+    should be "> threshold, and truncated unless the domain is allowlisted".
+  - `AUTO_MOCK_HEADERS.md` Prerequisites: says all operations are opt-in;
+    `auto_mock_create/update/delete_enabled` all default TRUE
+    (`tenant.ex:1282-1300`).
+  - `STREAMING_TENANT_SETTINGS.md`: only the `body_inspect_max_bytes` section
+    is true; `body_mutation_required`, `force_parse_reserialize`, the backfill
+    script and the "translator strips accept-encoding" claim are all gone or
+    reversed (`header_translator.ex:474` "deliberately PRESERVED").
+  - `SECURE_INGRESS.md`: "Phase 2 companion agent not started" (the relay
+    exists and the same doc's rpsr/1 section describes it); "No HTTP/2 on the
+    proxy leg" (an H2 preface on the TLS leg IS served, only ALPN `h2` is
+    absent); "daily" expiry check (every 4 h).
+  - `LICENSED_FEATURES.md`: `@free_features` "(currently test_staleness)" is
+    `test_staleness` and `secure_ingress`; the table omits `secure_ingress`
+    and `secure_relay`; every `file:line` in the audit narrative has drifted —
+    drop the line lists.
+  - `DISABLING_A_TENANT.md` "Deleting versus disabling": says deletion needs
+    every child row cleared by hand and leaves partitions behind — superseded
+    by `Accounts.TenantDeletion` (cascade + partition drop).
+  - `MCP_README.md`: `mix run create_mcp_api_key.exs` is
+    `scripts/create_mcp_api_key.exs`; 20 routed tools missing from the tables
+    (auth profiles, proxy client certs, upstream client certs, conformance,
+    download); lists `list_observatory_targets`/`list_observatory_schedules`,
+    which are defined in `mcp.ex` but NOT in the router allowlist (code
+    defect). Regenerate the tables from the router list.
+  - `SECURITY_AUDIT.md`: two "FIXED" rows never landed — "Certificate serial
+    race: file-based locking" (serial file replaced by random 128-bit
+    serials) and "Unauthenticated webhooks: IP/token rate limiting + UUID
+    validation" (`webhook_controller.ex:23-98` has neither — a real open
+    item). Annotate or drop the rows.
+  - `UPSTREAM_MTLS.md`: "daily certificate expiry check" is `0 */4 * * *`.
+  - `PROTOCOL_TESTING_GUIDE.md`: "TLS inbound (h2 via ALPN) is not covered …
+    client_protocol always shows HTTP/1.1" is contradicted by its own
+    `https_protocol_configs/0` (`:http2_https`, expected "HTTP/2") and by the
+    recorder; also missing: `http_protocol_configs/0` drops h2c in basic mode.
+  - `METRICS.md`: `get_metrics_summary/0` backs `GET /api/test/metrics/report`,
+    not `/api/test/metrics`.
+  - `BODY_MUTATION_DEPRECATION.md`: "Migration window" still speaks of the
+    legacy path executing existing rules; References says `tenant_flags.ex`
+    still computes `body_mutation_required` (it computes only
+    `body_inspection_required`).
+  - `MULTI_INSTANCE_DEPLOYMENT_PLAN.md`: stamp it as a dated decision record —
+    "fly.toml already does LB+proxy_proto" (no `fly.toml` exists anywhere in
+    history), "PubSub uses the `:pg` adapter (application.ex:107)" (no adapter
+    option is set; `:pg` is merely the default), and every §1–§2 `file:line`
+    anchor is stale.
+  - Code defects found by the same audit, not doc issues: `editor.ex` process-
+    dictionary `{__MODULE__, :local_test}` state (32 sites) regressed through
+    merge 4b02452b after ff78a6a2 removed it; `mix.exs` `test.system` alias
+    calls the deleted `scripts/run_integration_tests.exs`; `test_matcher.ex`
+    moduledoc line 14 misstates the compiled fallback; the two unrouted
+    Observatory MCP tools above — and 21 more tools declared in
+    `ReactiveProxy.Mcp` but absent from the router `tools:` allowlist (same
+    on `main`): `update_tenant_reverse_proxy`, the five reverse-site tools,
+    the five server-certificate tools, the six export/import tools and the
+    four version-history tools. `MCP_README.md` now lists only what is
+    routed; adding a tool to the router means adding it there too.
+- [ ] Body redaction gaps (found while documenting recording, 2026-09-05)
+  - A spilled HTTP body larger than `max_decompressed_body_bytes` (32 MiB) is
+    stored verbatim, unredacted: `Streaming.Recording.realize_body_if_needed/4`
+    skips the recorder pipeline past the ceiling because nothing may read a
+    whole large body back into memory, and there is no streaming redactor.
+    Fix shape: a chunked redactor over the staged file with an overlap window
+    at least as long as the longest pattern, run in the async commit task.
+  - WebSocket message payloads never pass through `DataRedactor` at all
+    (`WebSocketRecorder.store_payload/4`, inline and file). Routing the captured
+    prefix through `redact_body/2` before storage closes the inline case.
+  - Both are documented in `docs/internals/chapters/recording.adoc`
+    ("Redaction and masking").

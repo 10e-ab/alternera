@@ -11,7 +11,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolSweeper do
   whose last activity is older than `:close_ms`.
 
   This pull-from-ETS model is why we don't infer idleness from
-  `:poolboy.status/1` alone: with the production 30s tick interval, a
+  a pool status read alone: with the production 30s tick interval, a
   burst of sub-millisecond transactions could complete entirely between
   ticks and the sweeper would never observe the checkout — torn-down
   hot pools would be the result.

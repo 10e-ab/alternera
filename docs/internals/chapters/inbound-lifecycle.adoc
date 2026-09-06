@@ -1,0 +1,572 @@
+[[inbound-lifecycle]]
+== Inbound connection lifecycle
+
+This chapter follows one TCP connection on the forward door, port 8888,
+from the moment the kernel hands it to the proxy until it is handed to a
+codec. It covers admission, wire-protocol classification, proxy
+authentication, the TLS leg with client certificates, and `CONNECT`
+tunnels. The reverse door has its own chapter, <<reverse-ingress>>; what
+happens after dispatch is <<streaming-path>>.
+
+The modules involved, in the order a connection meets them:
+
+[cols="1,2"]
+|===
+| Module | Role
+
+| `Proxy.HttpProxyServer`
+| Owns the listen socket and the drain on shutdown. `handle_connection/3` is
+  the per-connection entry point that every accepted socket runs through.
+
+| `Proxy.AcceptWorker`
+| One process per accept slot, looping on `:gen_tcp.accept/2`.
+
+| `Proxy.ConnectionAdmission`
+| Overload protection: handshake slots, per-IP limits, per-tenant quotas.
+
+| `Proxy.ConnectionProtocolDetector`
+| Classifies the first bytes as HTTP/1.1, an HTTP/2 preface, or TLS.
+
+| `Proxy.Authenticator`, `Proxy.AuthRateLimiter`
+| Resolve a proxy user and tenant; throttle failed attempts per source.
+
+| `Proxy.SecureIngress`
+| TLS termination on the shared port, client-certificate identity, the
+  relay preamble.
+
+| `Proxy.Connect`
+| `CONNECT` handling: passthrough tunnels and TLS interception.
+
+| `Proxy.ConnectionTracker`, `Proxy.ConnectionReaper`, `Proxy.ConnectionRecorder`
+| Live connection registry, handler-death cleanup, and the inbound and
+  outbound connection rows.
+|===
+
+=== Accept
+
+`HttpProxyServer` binds the listen socket in its `init/1` and, once the
+tree is up, asks `AcceptWorkerSupervisor` for a pool of accept workers
+(ten by default, from `:proxy_defaults`). Each worker is a GenServer that
+blocks in `:gen_tcp.accept/2` with a five-second timeout and re-enters the
+loop after every result, so a worker never sits on a stale socket and a
+closed listen socket stops it cleanly.
+
+Before each accept the worker compares the live connection count from
+`ConnectionTracker` with its `max_connections`; above the limit it backs
+off for 100 ms instead of accepting, and emits a throttle telemetry event.
+`:emfile` from the kernel backs off for a full second.
+
+An accepted socket then goes through the first admission gate.
+`ConnectionAdmission.request_admission/1` grants a *handshake token* if the
+number of connections still in their handshake phase is below
+`max_pending_handshakes`; otherwise the socket is closed immediately with no
+bytes sent. The point of this gate is to refuse work *before* any TLS
+computation happens, because a burst of handshakes is the cheapest way to
+exhaust CPU. The same call carries a second, independent ceiling: the live
+count from `ConnectionTracker` against `max_total_connections` (5000 by
+default). Both refusals look identical on the wire, socket closed and no
+bytes, but the telemetry distinguishes them. The handshake limit is a
+burst guard that clears in milliseconds; the total limit is the node's
+real capacity ceiling and is the one that fires when connections
+accumulate faster than they drain. The admission call itself has a one-second timeout and is
+treated as a refusal when it expires. If the admission process is not
+running at all the connection is admitted, so a crash there degrades to
+"no overload protection" rather than "no service".
+
+With a token in hand, the worker spawns the *handler process* for the
+connection, registers it in `ConnectionTracker` under a unique connection
+id, transfers the admission token to it, asks `ConnectionReaper` to monitor
+it, and hands over socket ownership with `:gen_tcp.controlling_process/2`.
+The handler's `after` block unregisters, releases the token and closes the
+socket on every exit path.
+
+`ConnectionReaper` exists because that `after` block is not enough. The
+handler links to per-connection sub-processes such as an `Http2Handler`, and
+an abnormal exit of one of those kills the handler through the link without
+running `after`. The reaper is a process that is never blocked, so it sees
+the `:DOWN` immediately and cleans the tracker row. The accept workers used
+to do this monitoring themselves and could not keep up, because a process
+parked in `accept/2` cannot service its mailbox.
+
+=== Classification
+
+`handle_connection/3` resets the socket to raw, passive, binary mode,
+resolves the client IP (from the PROXY protocol header when
+`:proxy_protocol_enabled` is set, otherwise from the peer address), and
+applies the second admission gate: `request_admission_for_ip/1` refuses
+with a 503 when one source address already holds `max_connections_per_ip`
+connections. Unlike the handshake token, this slot is not released at
+classification. It is an atomic increment against a per-IP counter, with
+the handler process monitored by `ConnectionAdmission`, and the slot comes
+back only when that process dies. `max_connections_per_ip` is therefore a
+ceiling on concurrent live connections from one source address, which is
+what makes it the limit that matters behind a NAT or the companion relay,
+where the observed peer address is shared by every client behind it.
+
+Then `ConnectionProtocolDetector.detect_protocol/2` reads the first bytes
+and returns one of three shapes. The handshake token is released at this
+point, whatever the outcome: the "handshake phase" it protects is exactly
+accept-to-classification. The detector's read budget is one second per
+`recv`, including the extra reads it takes when the bytes so far are a
+proper prefix of the H2 preface or of a TLS record header; a client that
+connects and then says nothing for a second is closed as
+`protocol_detection_failed`. The same budget applies again after
+`200 Connection established` on an intercepted `CONNECT`, where the
+tunnel's first byte decides between the inner TLS handshake and the
+plaintext front door.
+
+ifdef::env-github[]
+image::images/inbound-classification.svg[inbound classification]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=inbound-classification, format=svg]
+....
+flowchart TD
+    A["Accepted socket<br/>handshake token held"] --> IP{"Per-IP limit"}
+    IP -->|exceeded| R503["503, close"]
+    IP -->|ok| DET["ConnectionProtocolDetector<br/>first bytes"]
+    DET -->|"timeout / error"| CLOSE0["close"]
+    DET -->|"PRI * HTTP/2.0 …"| H2C["h2c prior knowledge"]
+    DET -->|"0x16 0x03 …"| TLS["TLS ClientHello"]
+    DET -->|"anything else"| H1["HTTP/1.1"]
+
+    H2C --> POL1{"plaintext<br/>policy"}
+    POL1 -->|deny| CLOSE1["close, no bytes"]
+    POL1 -->|allow| H2D["preface check → IP auth →<br/>Http2Handler.dispatch_streaming_or_handle"]
+
+    TLS --> SI["SecureIngress.tls_accept<br/>endpoint cert, client cert, preamble"]
+    SI --> CLS["classify the decrypted stream"]
+    CLS -->|"TLS record"| CLOSE2["close"]
+    CLS -->|h2c| H2D
+    CLS -->|CONNECT| SICONN["SecureIngress.handle_connect_over_tls<br/>(shares Connect's intercept policy and dialer)"]
+    CLS -->|"HTTP/1.1 request"| AUTH["authenticate_for_streaming"]
+
+    H1 --> POL2{"plaintext<br/>policy"}
+    POL2 -->|deny| R400["400, close"]
+    POL2 -->|allow| CONNQ{"CONNECT?"}
+    CONNQ -->|"yes"| CONNECT["Connect.handle_connect_request"]
+    CONNQ -->|"any other method"| AUTH
+    AUTH --> FWD["PathSelector → Forwarder.handle_connection"]
+....
+endif::[]
+
+The plaintext policy is a boot-time setting of the secure ingress
+(`SECURE_INGRESS_PLAINTEXT=deny`). Under `deny`, an HTTP/1.1 connection is
+answered with a minimal 400 so a person debugging a misconfigured client can
+see why, while an h2c connection is closed with no bytes, because an HTTP/2
+client cannot display a status line.
+
+=== Plain HTTP/1.1
+
+The plain branch first checks the shutdown flag and answers 503 to a fresh
+connection during a drain. It registers the connection type and a
+*shutdown target* in `ConnectionTracker`: the socket and its transport
+module, so the drain coordinator can later nudge a handler parked in a
+blocking `recv` with `shutdown(:read_write)` after the soft window expires.
+
+A definite `CONNECT` (the full method token is present) goes to the parse
+front door, which after feature 024 exists only to establish tunnels. A
+fragment too short to decide the method flows into the streaming dispatch,
+which reads more of the head and re-checks. This ordering is deliberate:
+the front door serves only `CONNECT`, so routing a short prefix there would
+wrongly refuse a method that merely shares its first letters.
+
+Everything else is `do_maybe_dispatch_streaming/4`, whose first job is
+authentication.
+
+==== Authentication on the plain leg
+
+`authenticate_for_streaming/2` peeks the request head from the bytes read so
+far without consuming them. The head is bounded at 64 KiB and by the
+header-count and header-size limits; exceeding them is answered 431 before
+any authentication work, and a head that already violates the request
+grammar is answered 400 immediately instead of reading more bytes until
+the cap is hit.
+
+If the head is incomplete and the source IP does not resolve a user on its
+own, the dispatcher reads more from the socket and retries. On the plain
+leg the only hard bound is the 64 KiB cap: each `recv` gets a fresh
+`initial_request_timeout_ms` (30 s), so a client trickling bytes under
+that timeout holds the connection until it exceeds the cap. The TLS leg is
+stricter: `read_more_request_head_ssl/2` carries one deadline for the
+whole head phase, as does `SecureIngress.read_connect_head/2` for a
+`CONNECT` head, so a trickling client there is bounded in time as well as
+in bytes. If the head is complete and nothing resolves, the
+connection is definitively unauthenticated: an IP already over the failure
+threshold gets 429, everyone else gets 407 with `Proxy-Authenticate` and a
+failure recorded against their IP. `AuthRateLimiter` blocks a source after
+`failed_auth_max_attempts` failures (default 10) for
+`failed_auth_block_duration_ms` (default one minute). Without the
+`blocked?/1` check here, the front door could only ever answer 407 and a
+brute-force source was never slowed down.
+
+`Authenticator.authenticate/2` resolves in a fixed order:
+
+. An *internal single-use token* on a loopback connection. The replay and
+  probe executors loop back through the proxy and name the exact tenant of
+  the exchange they are replaying, which loopback IP attribution could not.
+  The token is only honoured from loopback so a remote client can never
+  assume a tenant with it.
+. *IP authentication*, from an ETS cache of proxy IP addresses that only
+  contains users whose `auth_methods` include `:ip`.
+. *Basic authentication* from `Proxy-Authorization`, which only succeeds for
+  users whose methods include `:password`.
+
+A proxy user selects its methods from `password`, `ip` and `client_cert`
+and combines them with `auth_match`: `:any` means one satisfied method is
+enough, `:all` means every selected method must hold. Under `:all` with
+`{password, ip}`, an IP hit must be confirmed by credentials that resolve
+to the *same* user. Under `:all` with `client_cert` selected, the plain leg
+always fails, because a certificate can only be presented on the TLS leg,
+where the certificate-leg dispatcher enforces the remaining methods itself
+and never consults this path. The authentication result carries the tenant,
+the display name, and the pinned rule, mock and spy versions the request
+will be evaluated against.
+
+==== From authenticated to dispatched
+
+With a tenant known, two protocol checks run before any forwarding:
+
+* the tenant's `allowed_inbound_protocols` must contain `http1`, else 403;
+* HTTP/1.1 must be *reachable* outbound: the tenant allows `http1` or
+  `https1`, or allows an HTTP/2 variant and has H1-to-H2 bridging enabled.
+  Otherwise 403.
+
+Then `PathSelector.select_streaming/3` produces the codec decision (see
+<<streaming-path>>), the inbound connection row is recorded, the
+authentication map is narrowed to the fields the codecs need, and
+`Forwarder.handle_connection/3` takes the socket together with the bytes
+already read. A `:hijacked` result means the codec kept the socket (a
+WebSocket relay, for instance); any other result closes it.
+
+Plain HTTP seen *inside* an already-authenticated `CONNECT` tunnel re-enters
+this same path with a `:pre_auth` option carrying the tunnel's identity.
+The inner requests carry no `Proxy-Authorization`, because the `CONNECT`
+consumed it, so without the pre-authenticated context a credential-only
+tenant would fail IP re-authentication and loop on 407.
+
+=== HTTP/2 cleartext
+
+An h2c client with prior knowledge sends the 24-byte preface first. The
+handler validates it, attributes the connection by IP authentication alone
+(a preface carries no headers), and checks that the tenant allows `h2c`
+inbound. If not, it sends an empty `SETTINGS` frame followed by `GOAWAY`
+with error code `HTTP_1_1_REQUIRED` and closes, which a well-behaved client
+treats as an instruction to fall back to HTTP/1.1. Otherwise
+`Http2Handler.dispatch_streaming_or_handle/3` takes over. The IP-derived
+identity is connection-level attribution, and on this leg it is the *only*
+authentication the connection gets: `auth_info` is handed to the codec
+empty, and neither `Http2Handler` nor `H2HolderCodec` re-authenticates per
+stream. An h2c client whose source address resolves no proxy user is
+therefore served with `tenant_id` set to `nil`, with no tenant rules and no
+recording attribution, rather than refused, because h2c carries no
+credential the front door could challenge and HTTP/2 has no 407. The one
+per-`HEADERS` credential check that does exist,
+`Http2Handler.password_owed_and_unmet?/2`, is armed only by the TLS leg
+for a certificate identity that still owes `:password`. Operators who need
+h2c authenticated should put it behind the TLS leg, which refuses
+anonymous H2 outright.
+
+=== The TLS leg
+
+A ClientHello on 8888 is the *secure ingress* (feature 029). It is licensed
+as `:secure_ingress`, checked against the boot snapshot, and needs an
+endpoint certificate: either the operator's `SECURE_INGRESS_CERTFILE` and
+`KEYFILE`, or the self-provisioned one from
+`SSL.EndpointCertificateProvisioner`. Missing either, the socket is closed
+before any handshake and the refusal is logged with throttling.
+
+`SecureIngress.tls_accept/3` pushes the detector's consumed bytes back with
+`:gen_tcp.unrecv/2` so the handshake sees an untouched stream, then runs the
+server handshake with these options, each of which is load-bearing:
+
+* `verify: :verify_peer` with `fail_if_no_peer_cert: false` asks for a
+  client certificate without requiring one.
+* `cacerts: []` with `certificate_authorities: false` and an accept-all
+  `verify_fun`. The proxy pins client certificates by fingerprint, not by
+  chain, so no CA list is sent. Without `certificate_authorities: false`
+  clients silently send no certificate at all.
+* ALPN offers `http/1.1`, and `rpsr/1` in front of it when the relay
+  feature is licensed.
+* TLS 1.3 and 1.2, session resumption on, with tickets handled by
+  `SecureIngress.SessionTickets`.
+
+After the handshake, `resolve_identity/3` reads the peer certificate. No
+certificate means an anonymous connection that will authenticate per
+request exactly like the plain leg. A certificate is fingerprinted and
+looked up in `SSL.ProxyClientCertStore`, a per-node ETS table loaded at
+boot and refreshed on writes. A certificate that is presented but not
+matched is *never* downgraded to anonymous: the connection is refused after
+the handshake, logged, counted, and recorded as a certificate error when a
+tenant is attributable. The refusal also counts as a failed authentication
+against the source address, so a client replaying a revoked registration
+is throttled like any other guesser, and once that address is blocked the
+error rows stop being written, which is what keeps a replay loop from
+turning into a row storm on the victim tenant's certificate-error surface.
+A matched certificate whose user requires `:ip`
+under `:all` is also checked against the source address here.
+
+==== The relay preamble
+
+When ALPN negotiated `rpsr/1`, the peer is the companion relay and the
+first bytes inside TLS are a preamble: a magic line, `key: value` fields,
+and a blank line, at most 4096 bytes. `SecureIngress.Preamble.parse/1` is a
+pure incremental parser that distinguishes "need more" from every invalid
+case, and returns the bytes *after* the terminator untouched. That over-read
+matters: the relay coalesces the preamble and the first client bytes into
+one write, so those bytes must become the connection's initial data, never
+a fresh read.
+
+The preamble can carry a Basic credential and the relay's observed client
+address. The resulting identity has three shapes: certificate, credential,
+or anonymous. A matched certificate keeps its identity; a credential
+alongside it must resolve to the same user and marks the password method
+satisfied, while a missing credential is a refusal only when the
+registration's `:all` policy owes `:password`. A credential with no
+certificate selects the identity on its own (evaluated credential-first,
+never through the IP-first `authenticate/2`, so an ambient IP allowlist
+hit cannot override it). Neither certificate nor credential leaves the
+connection anonymous, with the asserted client address dropped as a spoof
+guard. The asserted address is attribution only: it
+never satisfies the `:ip` method, and the observed peer address feeds the
+limiter and admission in every state. Refusals close with zero bytes,
+because a relay forwards whatever it receives to a client that may be
+speaking h2c or TLS and can only report a status line as a framing error.
+
+==== Inside the TLS leg
+
+Back in `HttpProxyServer`, an authenticated identity claims a per-tenant
+connection slot (`ConnectionAdmission.claim_tenant_slot/1`, the second
+phase of admission) and the inbound connection row is recorded with
+`tls_to_proxy`, the fingerprint and the ALPN protocol. Only an identity
+known at handshake gets that row there and then: `tenant_id` is NOT NULL,
+so an anonymous connection carries the transport facts as a pending record
+and `ConnectionRecorder.materialize_pending_inbound/4` inserts them the
+moment per-request auth names the tenant, the same point at which the
+plain leg records its rows. A certificate that still owes `:password`
+under `:all` gets its row immediately but unattributed, and the dispatcher
+stamps the user onto it once the credentials pass, so a connection that
+ends in 407 never leaves a row claiming it authenticated. Then the
+decrypted stream is classified again, this time with a small state
+machine:
+
+* `CONNECT` goes to `Connect`, with the same interception policy as the
+  plain leg. Terminating an inner TLS session over an `:sslsocket` is
+  something `:ssl` will not drive directly, so the inner handshake runs on a
+  custom transport (`SecureIngress.TlsInTls`) that makes the outer socket
+  masquerade as the inner one.
+* An HTTP/2 preface is served by the same H2 stack over `socket_type:
+  :ssl`. The endpoint's ALPN offers only `http/1.1`, so an H2 client
+  reaches the TLS leg the way it reaches the plain port, by writing the
+  preface. Refusing it stranded every h2c client behind the relay.
+  Identity resolves in the order certificate, then relay channel, then
+  IP, and an anonymous connection is *refused* with `SETTINGS` plus
+  `GOAWAY(HTTP_1_1_REQUIRED)`, which is stricter than the plain port. The
+  leg answers 407 to unauthenticated HTTP/1.1, so admitting
+  unauthenticated H2 would be a hole that exists only because H2 has
+  no 407. A certificate that still owes `:password` under `:all` rides into
+  the codec as `require_password_user_id` and is checked against the first
+  `HEADERS` frame, which the codec already decodes for `:authority`.
+* A TLS record where a request line belongs means the client is running
+  TLS to the proxy over a leg that is already TLS. It is refused loudly:
+  parsing the ClientHello as a request would answer the handshake with a
+  plaintext 400 that the peer can only report as an unsupported record type.
+* Anything else is HTTP/1.1 and goes to the streaming dispatch with the
+  identity's authentication already satisfied where the identity says so.
+* Too few bytes to tell these apart triggers another read. Every shape that
+  routes somewhere other than HTTP/1.1 must be listed as an "ambiguous
+  prefix", because an unlisted one is treated as HTTP/1.1 and never looked
+  at again. This matters precisely because the preamble's over-read hands
+  this function relay-chosen fragment boundaries.
+
+=== CONNECT
+
+`Connect.handle_connect_request/3` runs once a `CONNECT` has been
+authenticated. It parses the target authority, including bracketed IPv6,
+and routes on two decisions.
+
+First, a *test header* on the `CONNECT` (`TestMatcher.check_test_header/1`)
+sends the tunnel to the mocked island, where the proxy terminates TLS with
+a certificate for the host and answers from the test instead of dialling
+anything.
+
+Second, `should_intercept_connect?/3` decides between interception and a
+blind tunnel. The rule is short and its order matters:
+
+. Internal traffic (probes, token fetches, replay through the proxy) is
+  *always* intercepted. Those clients skip verification of the inner TLS
+  on the assumption that the tunnel ends at the proxy's own forged
+  certificate; if such a connection fell through to passthrough, that
+  `verify_none` would apply to the real upstream and an on-path attacker
+  could capture the credentials the proxy injects. Forcing interception
+  keeps the assumption true by construction.
+. No tenant context means nothing to record against: never intercept.
+. Otherwise intercept every host the tenant has not listed in
+  `ignored_hosts`. This is a documented change from the earlier behaviour
+  of intercepting only hosts with routing rules; tenants that want a
+  transparent tunnel add the host to the ignore list.
+
+The interception policy is a property of the tenant and host, never of the
+leg the request arrived on, which is why the function is public and the TLS
+leg calls the same one.
+
+ifdef::env-github[]
+image::images/connect-intercept.svg[connect intercept]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=connect-intercept, format=svg]
+....
+sequenceDiagram
+    participant C as Client
+    participant P as Proxy (Connect)
+    participant CM as CertificateManager
+    participant U as Upstream
+
+    C->>P: CONNECT host:443 + Proxy-Authorization
+    P->>P: authenticate, should_intercept_connect?
+    alt intercept
+        P->>CM: get_certificate_for_domain(host, tenant)
+        CM-->>P: leaf signed by the tenant's CA
+        P-->>C: 200 Connection established
+        C->>P: first tunnel bytes
+        P->>P: detect: TLS / plain HTTP / WebSocket
+        P->>C: server TLS handshake (ALPN from tenant protocols)
+        P->>P: dispatch decrypted stream to a codec
+        P->>U: upstream connection from the codec
+    else passthrough
+        P->>U: dial_passthrough (SSRF check + connect)
+        P-->>C: 200 Connection established
+        P->>P: forward + capture ClientHello / ServerHello for the connection row
+        C-->>U: bytes relayed both ways
+    end
+....
+endif::[]
+
+==== Interception
+
+`CertificateManager.get_certificate_for_domain/2` mints or fetches a leaf
+for the host signed by the tenant's active CA. With a certificate in hand,
+the proxy answers `200 Connection established` and then *detects the
+tunnel's protocol* before driving anything at it: a tunnel need not carry
+TLS at all, because `ws://` and plain `http://` through a `CONNECT` open
+with a request head, and cleartext is handed straight to the HTTP/1.1
+front door with the tunnel's identity as `:pre_auth`. A TLS ClientHello
+gets the server handshake with the minted certificate. The ALPN list is
+computed by `Connect.compute_alpn_protocols/2` from the tenant's allowed
+inbound set intersected with "has any HTTP outbound at all": `h2` is
+advertised when inbound allows `:h2`, and `http/1.1` when inbound allows
+`:https1`, in either case as long as some outbound protocol is permitted.
+The asymmetry with an h1-only or h2-only outbound is left to the holder
+bridges, which serve across protocols in both directions. This gate does
+not read the per-tenant bridge settings: a tenant with an h1-only outbound
+that has disabled the H2-to-H1 bridge is still offered `h2` here, and the
+refusal surfaces later, per request, from the codec. When neither protocol
+qualifies no ALPN is advertised at all. After the handshake, an `h2` negotiation dispatches to
+`Http2Handler`, and `http/1.1` to `Forwarder`, exactly as on the front door.
+
+When no certificate can be produced, most often because the tenant has no
+active CA, the tunnel *falls back to passthrough* and the fallback is
+counted in the passthrough statistics with its reason. The fallback is
+always a blind tunnel, never a silent downgrade of the client's TLS. That
+counting is the plain leg's; the TLS leg's passthrough is thinner. It logs
+the missing CA and relays, without the fallback statistic, the connection
+telemetry, or the ClientHello/ServerHello capture, so a passthrough behind
+the companion relay reaches the byte counters but not the connection
+counts and leaves an inbound row with no TLS facts on it.
+
+There is a second fallback, on the other side of the handshake. If the
+client refuses the minted leaf (certificate pinning, an unsupported
+cipher, or a first byte that only looked like TLS), `perform_ssl_handshake`
+records a certificate error against the tenant, evicts the leaf from the
+cache when the failure names the certificate file itself, and hands the
+connection to `fallback_to_tunnel/6`, which relays blind. That fallback
+dials through `dial_passthrough/3` like every other blind relay, and for a
+specific reason: an intercepted target is otherwise SSRF-checked only
+after a successful inner handshake, so a client that deliberately fails
+the handshake would otherwise reach a raw TCP tunnel to an internal
+address. The TLS leg deliberately does *not* do this.
+`SecureIngress.mitm_inner_tls/7` closes the tunnel on the same failure:
+the client has already been told the tunnel is established, and relaying
+its bytes onward at that point would hand an unverified origin a
+connection the tenant asked the proxy to inspect.
+
+==== Passthrough
+
+`Connect.dial_passthrough/3` performs the SSRF allowlist check and the TCP
+connect as one step, so that no blind relay can exist without the check.
+It is the one correct place for this guard on the passthrough path, because
+a passthrough dials exactly the authority the client named; on the
+intercepted path rules may rewrite the host, so the codecs validate the
+post-rewrite target instead. `SsrfProtection` resolves the host and refuses
+private, loopback, link-local and cloud-metadata ranges unless allowlisted.
+
+A refused dial answers a fixed refusal response; a failed dial answers 502
+and records a *failed CONNECT exchange* so the attempt is visible in the
+monitor even though no request body ever existed. A successful dial relays
+bytes in both directions in one loop and, without decrypting anything,
+captures the ClientHello and ServerHello so the connection row can carry
+the SNI, the negotiated version and the upstream's certificate.
+
+=== Bookkeeping
+
+`ConnectionTracker` is an ETS table keyed by connection id holding the
+handler pid, last activity, the connection type (`:pending`, `:http`,
+`:https`, `:http2`, `:websocket`) and the shutdown target. It is what the
+accept workers read for their connection count, what the monitor reads for
+live connections, and what the drain walks on shutdown. Every 30 seconds
+`HttpProxyServer` runs `ConnectionTracker.cleanup_stale/0` over the table.
+It is not only a backstop for rows whose handler died: any row whose
+`last_activity` is older than `connection_idle_timeout_s` (300 by default)
+has its handler killed with `Process.exit(pid, :timeout)` and its row
+deleted. This is the inbound idle timeout. A connection that sends and
+receives nothing for five minutes is torn down, whatever protocol it
+speaks. Staying alive is what the codecs' `ConnectionTracker.touch/1`
+calls are for: the streaming forwarder, the H2 holder and the WebSocket
+relay touch their row as bytes move, and the intercepted-HTTPS keep-alive
+loop touches once per request. The blind `CONNECT` tunnel loop is the
+exception. It never touches, so a passthrough tunnel is killed 300 seconds
+after it was registered even while bytes are still moving, and its own
+`inbound_tunnel_idle_timeout_ms` (ten minutes) is never reached.
+
+`ConnectionRecorder` writes the inbound and outbound connection rows
+through `TrafficRepo` in a `Task`, never on the connection's own process.
+Connection volume is orders of magnitude below exchange volume, so unlike
+exchanges these writes are not buffered or batched.
+
+=== Limits at a glance
+
+[cols="2,1,2"]
+|===
+| Limit | Where | Effect when exceeded
+
+| Concurrent handshakes (`max_pending_handshakes`)
+| `ConnectionAdmission`, at accept
+| Socket closed, no bytes
+
+| Total live connections (`max_total_connections`)
+| `ConnectionAdmission`, at accept
+| Socket closed, no bytes
+
+| Connections per source IP (`max_connections_per_ip`)
+| `ConnectionAdmission`, before classification
+| 503
+
+| Connections per tenant (tenant quota)
+| `ConnectionAdmission.claim_tenant_slot/1`, after authentication
+| 503 (zero bytes on a relay channel). Claimed on the TLS leg at identity
+  resolution and on a `CONNECT` on either leg; plain HTTP/1.1 streaming
+  connections and h2c connections claim no slot.
+
+| Request head size (64 KiB) and header limits
+| `HttpProxyServer` head peek
+| 431
+
+| Failed authentications (10 per source, counted from the first failure
+  and forgotten two minutes after it)
+| `AuthRateLimiter`
+| 429 instead of 407, for one minute
+
+| Handshake time
+| `SecureIngress`
+| Closed, counted as `handshake_failed`
+|===

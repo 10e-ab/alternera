@@ -2,16 +2,16 @@
 
 Date: 2026-08-23. Branch `claude/http-testing-tools-research-53d334`
 (rebased onto `origin/main` the same day), worktree
-`.claude/worktrees/magical-lehmann-e766e2`. Supersedes
-[H2SPEC_FORWARD_HANDOFF.md](H2SPEC_FORWARD_HANDOFF.md), whose §6 spike
-this document records in §2.
+`.claude/worktrees/magical-lehmann-e766e2`. Supersedes the planning
+brief (since deleted), whose spike this document records in §2.
 
 **Status: built and baselined 2026-08-23.** The spike found a defect that
 blocked the suite outright (§3), fixed the same day; the suite exists,
 runs from `./conformance/run_conformance.sh h2spec-forward`, and its first
 baseline is **147: 92 / 54 / 1**. §12 records where this plan was wrong.
 
-The model is [HTTP11PROBE_PLAN.md](HTTP11PROBE_PLAN.md): §0 is the
+The model was the http11probe plan (since folded into
+[CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md)): §0 is the
 decision table, §12 is reserved for where the build proves it wrong.
 
 ## 0. Decisions in one screen
@@ -40,7 +40,7 @@ one measures `HttpProxyServer.handle_http2_connection/4` →
 — a stage the reverse door does not have — plus any forward-only routing
 (`:authority` dial, host override, self-loop guard).
 
-The [tooling doc](HTTP_CONFORMANCE_TOOLING.md) §6 inferred that the 45
+The tooling research (since deleted) inferred that the 45
 reverse reds "apply to the forward door too, because the same codec
 serves forward H2". The spike shows the inference is incomplete in the
 other direction: the forward door has reds the reverse door cannot have.
@@ -360,7 +360,7 @@ measurement from this door.
    zero case differences. §9 was off (see §12).
 8. ~~Docs~~ **Done**: `CONFORMANCE_TESTING.md` (tenth suite, baseline,
    gates, blast radius), `CONFORMANCE_FINDINGS.md` (F14, F15; F13 updated),
-   `HTTP_CONFORMANCE_TOOLING.md` §3 and §6, §12 below.
+   the tooling research doc (since deleted), §12 below.
 
 ## 12. As built
 
@@ -446,10 +446,9 @@ occurred — the peek does not decode far enough to reach them.
 ## 13. Starting a fresh session on this
 
 Read, in this order: this file (§0, §3.3, §6–§9, §11), then
-[H2SPEC_FORWARD_HANDOFF.md](H2SPEC_FORWARD_HANDOFF.md) **§5** for the
-machine state (server env, tenant, allowlist, aliases) and **§4.3–4.4**
-for the split-horizon and h2spec-CLI facts; the rest of the handoff is
-superseded here. The code to copy from is `Http11ProbeRunner`
+[CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) for the host
+prerequisites and the split-horizon and h2spec-CLI facts (the planning
+brief that carried them was deleted). The code to copy from is `Http11ProbeRunner`
 (forward branch: `resolve_gateway/1`, `relay_bind/2`, `with_origin/5`,
 `with_relay/4`, `annotate/4`, `reverse_baseline/1`) and the existing
 `H2specRunner`/`H2specJunit`; the tests to mirror are theirs.

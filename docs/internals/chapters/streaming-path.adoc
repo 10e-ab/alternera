@@ -1,0 +1,542 @@
+[[streaming-path]]
+== The streaming forwarding path
+
+Everything that is forwarded, on either door, goes through the modules
+under `lib/reactive_proxy/proxy/streaming/`. The path is called
+*streaming* because bodies are relayed as they arrive rather than parsed,
+buffered and re-serialised: the proxy reads a request head, decides where
+it goes, and then copies bytes with bounded buffering in both directions.
+The older parse-and-reserialise path was deleted in feature 024, so this is
+the only forwarding path.
+
+[cols="1,2"]
+|===
+| Module | Role
+
+| `Streaming.PathSelector`
+| Pure decision: codec, transport, whether to allocate an inspection buffer.
+
+| `Streaming.Forwarder`
+| Dispatch glue from a door to a codec; connection and exchange telemetry.
+
+| `Streaming.H1PoolForwarder`
+| The HTTP/1.1 codec. Owns the request loop and all interception on H1.
+
+| `Streaming.H1ConnectionPool`, `H1Connection`, `H1Dialer`, `H1PoolSweeper`
+| Upstream HTTP/1.1 connections: pooled, passive, dialled from stable
+  processes, swept when idle.
+
+| `Streaming.H2HolderCodec`
+| The HTTP/2 codec. One per inbound H2 connection.
+
+| `Streaming.H2ConnectionHolder`, `H2Connector`, `H2AcquireCoordinator`, `H2AlpnCache`
+| Shared upstream HTTP/2 connections and how they are acquired.
+
+| `Streaming.H2FrameRouter`, `H2HpackCodecPair`, `H2FlowControl`
+| Frame parsing, header compression, window bookkeeping. One instance per
+  hop.
+
+| `Streaming.Bridge.*`
+| H1-to-H2 and H2-to-H1 translation. `Proxy.BridgePolicy` is the gate.
+
+| `Streaming.WebSocketUpgrade`, `WebSocketRelay`
+| The 101 handshake and the post-upgrade byte relay.
+
+| `Proxy.StreamBudget`, `Proxy.MemoryPressure`, `Streaming.InspectionBuffer`
+| What bounds a tenant: concurrent streams, receive windows, inspection
+  memory.
+|===
+
+=== Choosing a codec
+
+`PathSelector.decide/1` is a pure function over the inbound protocol, the
+transport, the tenant's flags and its allowed outbound protocols. It
+returns a decision of the shape:
+
+[source,elixir]
+----
+{:streaming, %{
+  codec: :h1 | :h2 | :ws_relay,
+  transport: :tcp | :tls,
+  inspection_buffer: :allocate | :skip,
+  inspection_cap_bytes: pos_integer | nil
+}}
+----
+
+The inspection buffer is allocated only when the tenant needs to look
+inside bodies before a match decision: it has body-matching mocks or body
+predicates in rules. Body assertions are deliberately not a source. An
+assertion runs after its test has matched, and the codec captures that one
+exchange's body on demand, so it costs nothing on requests it does not
+apply to. The flag is `body_inspection_required`, derived and
+cached by `Settings.TenantFlags` when tests or rules change, and the cap is
+the tenant's `body_inspect_max_bytes` (default 1 MiB). Neither influences
+*which* codec runs; they only decide whether memory is set aside for
+inspection.
+
+The selector still knows two `:legacy` outcomes, for a deferred h2c
+upgrade and for an inbound protocol the tenant's outbound set cannot
+serve. The legacy path they named no longer exists, so the front door
+answers such a decision with 502 and a log line. In practice the tenant
+protocol checks in <<inbound-lifecycle>> refuse those cases with 403
+before the selector runs. The `Upgrade: h2c` case is handled inside the
+H1 codec instead, by `Streaming.H2cUpgrade`, which answers 101, reads the
+preface, turns the upgrading request into stream 1 and hands the socket to
+the H2 codec.
+
+`Forwarder.handle_connection/3` then dispatches on the codec, deriving the
+upstream scheme from the inbound transport (a TLS inbound socket means an
+`https` target, with the exception of the TLS-to-proxy leg, whose targets
+are whatever the request names), and emits one connection-level and one
+exchange-level telemetry span around the codec.
+
+ifdef::env-github[]
+image::images/streaming-dispatch.svg[streaming dispatch]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=streaming-dispatch, format=svg]
+....
+flowchart TD
+    DOOR["Forward or reverse door<br/>authenticated, classified"] --> PS["PathSelector.decide"]
+    PS --> FWD["Forwarder.handle_connection"]
+    FWD -->|"codec :h1 / :ws_relay"| H1["H1PoolForwarder"]
+    FWD -->|"codec :h2"| H2["H2HolderCodec"]
+    H1 -->|"same protocol"| POOL["H1ConnectionPool<br/>one NimblePool per key"]
+    H1 -->|"bridge"| B12["Bridge.H1ToH2Translator"]
+    H1 -->|"Upgrade: websocket"| WS["WebSocketUpgrade → WebSocketRelay<br/>dedicated upstream socket"]
+    H1 -->|"Upgrade: h2c"| H2CU["H2cUpgrade"] --> H2
+    H2 -->|"same protocol"| HOLD["H2ConnectionHolder<br/>shared upstream connections per key"]
+    H2 -->|"bridge"| B21["Bridge.H2ToH1Translator"]
+    B12 --> HOLD
+    B21 --> POOL
+    POOL --> UP[("Upstream")]
+    HOLD --> UP
+    WS --> UP
+....
+endif::[]
+
+=== HTTP/1.1
+
+`H1PoolForwarder.handle_connection/2` runs a loop per inbound connection.
+Each iteration reads one request head from the inbound socket, and the
+request then passes through interception (<<interception>>), the outbound
+protocol decision, the bridge policy, the stream budget, and finally the
+pool transaction:
+
+ifdef::env-github[]
+image::images/h1-request-loop.svg[h1 request loop]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=h1-request-loop, format=svg]
+....
+flowchart TD
+    RH["read_request_head<br/>(bounded, grammar-checked)"] --> UPG{"Upgrade?"}
+    UPG -->|websocket| WS["WebSocketUpgrade"]
+    UPG -->|h2c| H2C["H2cUpgrade"]
+    UPG -->|no| INT["interception:<br/>rules · body inspection · mocks"]
+    INT -->|"mock answered"| REC1["record the mock exchange"]
+    REC1 -->|"next request"| RH
+    INT --> OUT["resolve_outbound_protocol<br/>bridging? → h2/h2c, else http1/https1"]
+    OUT --> POL["BridgePolicy.check_outbound_policy"]
+    POL -->|refused| R403["refuse"]
+    POL --> SB["StreamBudget.claim_stream"]
+    SB -->|exhausted| R503["503"]
+    SB --> TX["H1ConnectionPool.transaction"]
+    TX --> S1["send request head verbatim"] --> S2["stream request body<br/>Content-Length / chunked / none"]
+    S2 --> S3["recv response head"] --> S4["response rules, spies, forward head verbatim"]
+    S4 --> S5["recv body to inbound"] --> S6["confirm_drain → keep or discard"]
+    S6 --> REC2["record exchange, release budget"]
+    REC2 -->|"keep-alive"| RH
+    REC2 -->|"close signalled"| END["close"]
+....
+endif::[]
+
+"Verbatim" is the default, not an absolute. Three things change between
+the inbound head and the upstream one. An absolute-form request target is
+rewritten to origin form, which is what an origin server expects.
+`proxy-authorization` and `proxy-connection` are dropped: the proxy is
+their sole consumer. And `Expect: 100-continue` is answered at the proxy
+boundary. The codec writes `HTTP/1.1 100 Continue` to the client itself
+and strips the header, so the upstream never has to participate in the
+continuation handshake; an HTTP/1.0 client gets no interim response but
+still has the header stripped. Everything else, including original header
+casing and order, reaches the upstream as the client wrote it, on the
+forward door. A reverse connection applies its site's `Host` policy and
+forwarded-headers policy to the same block just before the upstream send
+(<<reverse-ingress>>).
+
+The request head is parsed by `H1PoolForwarder.parse_request_head/2`,
+which is the assembly point for the shared HTTP/1.1 grammar
+(`Streaming.H1Grammar`, `Streaming.Http1Head`). Both doors run all of it;
+the reverse ingress only keeps its own copy of the checks because it
+refuses before dispatch. The principle for what is refused was settled by
+the conformance work: refuse what cannot be represented faithfully (a line
+that would be dropped but forwarded, a byte that cannot be recorded, a
+field two hops read differently) and forward everything else untouched.
+The conformance findings register records every case and its decision
+(<<testing-and-observatory>>).
+
+The outbound protocol is decided by two facts: the upstream scheme, and
+whether this exchange bridges. Bridging is on when the tenant sets
+`streaming_bridge_h1_to_h2` to `:force_on`, when its
+`outbound_protocol_preference` names HTTP/2, or when it is required
+because the tenant's outbound set has no HTTP/1.1 variant. Without
+bridging the target is `http1` or `https1`; with it, `h2c` or `h2`. A
+tenant that set the control to `:disabled` is refused with 403 before any
+upstream is contacted, but only on the exchanges that would actually have
+bridged; plain HTTP/1.1 traffic for such a tenant is unaffected.
+Everything else reaches `BridgePolicy.check_outbound_policy/3`, which
+checks the result against `allowed_outbound_protocols`,
+`protocol_bridging` and `allowed_protocol_bridges`. It is a pure function
+and the single policy gate for both codecs, evaluated at connect time. A
+refusal from either gate is a 403 with a recorded exchange, not a 502.
+
+==== The pool
+
+`H1ConnectionPool` is a pool of pools: one `NimblePool` per key
+
+[source,elixir]
+----
+{tenant_id, host, port, scheme, reverse_trusted?, client_identity_fp}
+----
+
+spawned lazily on first use and registered in `H1PoolRegistry`. Two
+callers racing to create the same pool are resolved by the registry: the
+loser gets `{:already_started, pid}` and uses the winner. The last two key
+elements exist so that a reverse site that trusts its upstream and a
+tenant identity presented to the upstream (<<tls>>) never share a
+connection with traffic that must not carry them.
+
+`transaction/3` checks out an `H1Connection` *struct*, not a process, and
+runs the caller's function in the caller's own process. Every operation on
+the connection is a plain function doing socket I/O. This is deliberate
+and measured: the first version wrapped each connection in a GenServer and
+paid five to seven call round-trips per request, about 17% of throughput.
+Per response the connection derives its body framing from the headers:
+none for 1xx, 204, 304 and `Content-Length: 0`; exactly N bytes;
+chunked to the terminator; or close-delimited. Close-delimited marks the
+connection for discard, and so does anything else that makes reuse
+unsafe: the upstream announcing `Connection: close` (or answering
+HTTP/1.0 without `keep-alive`), bytes left unread in the receive buffer,
+a bodyless response (`HEAD`, 204 or 304) that the upstream nevertheless
+followed with bytes on the socket, which the next request on this worker
+would parse as its own response head, or an upstream dripping more than
+eight interim 1xx heads. `confirm_drain/1`
+reports any of these to the codec, which drops the worker from the pool
+rather than race the upstream's `FIN` into a 502 on the next request.
+
+A pooled connection is not assumed live. On check-in the socket is armed
+`{:active, :once}` so a real `FIN` or `RST` while the worker sits idle
+removes it from the pool before anyone checks it out. A worker that has
+been idle longer than the tenant's `http1_idle_timeout_ms` is discarded at
+checkout instead of used, because a middlebox that silently reaps an idle
+keep-alive flow leaves the socket looking open and the next request would
+block for the full read timeout. Whatever survives both is caught by the
+first write: `send_request_head/3` is the liveness probe, and a transport
+error there (`:closed`, `:tls_closed`, `:epipe`, `:econnreset`, a TLS
+alert) returns `{:retry, _}` to the pool, which drops the worker and runs
+the exchange once more on a fresh one. The retry is safe precisely because
+nothing has been consumed from the inbound socket yet; when it too fails
+the codec answers 502 and records the exchange, and a pool that
+disappeared between the two attempts is reported as `:retry_exhausted`
+rather than as the "nothing was sent" `:noproc`.
+
+By default a pool dials lazily: the first caller to check out a
+never-connected worker performs the `:gen_tcp` or `:ssl` connect inline,
+behind the TLS connect gate in `H1Connection`. Eager dialling, connecting
+workers at pool-init time so checkout always hands out a warm socket, sits
+behind `:h1_eager_dial`, which ships off; with the flag off the dialer
+fleet is not even started (<<boot-and-supervision>>).
+
+When it is on, connections are dialled by `H1Dialer`, a fixed set of
+long-lived dial executors. They exist because of a crash: when the pool's
+async worker-init task dialled, owned the socket briefly, transferred it
+and exited, that owner-dies-right-after-transfer pattern coincided with
+reproducible VM segfaults under load. Long-lived dialers keep every socket
+owner stable along the chain dialer, pool, caller, pool. The dialer count
+also caps concurrent eager dials node-wide, and a dial request that has
+waited longer than its checkout would tolerate is answered `:dial_expired`
+instead of being performed. The flag ships off because the eager path is
+itself the proven segfault trigger and lazy init measured full success at
+every load tier once the connect gate kept inline dials short.
+
+`H1PoolSweeper` terminates pools whose last activity is older than
+`:close_ms`. Activity is written to a public ETS table at both ends of
+every transaction, because with a 30-second tick a burst of
+sub-millisecond transactions could complete entirely between ticks and a
+pool status read alone would mistake a hot pool for an idle one. A second
+table records in-flight checkouts as `{pool, caller}` rows, and a pool
+with a live caller is never terminated however stale its timestamp looks,
+since an exchange longer than `:close_ms` would otherwise lose its pool
+mid-flight. The row carries the caller pid rather than a count because
+`mark_idle/1` runs in an `after` block that a hard kill skips: a dead
+caller's row can be pruned, where a stuck counter wedged the pool as busy
+for ever. A new pool gets one full grace period.
+
+==== What the client gets when it fails
+
+Every refusal below records an exchange row before answering, so the
+monitor and the wire agree.
+
+* A head that will not parse: 431 when a header field blew a cap, 505 for
+  an unsupported version, 400 otherwise. An empty `Host` is 400.
+* A bridge or outbound-protocol refusal: 403, naming the policy in the
+  body so it is distinguishable from an auth 403.
+* Capacity: 503 with `Retry-After: 2`, and the specific gate named in the
+  body: the tenant stream budget, the pool checkout, or the node's
+  outbound TLS-handshake concurrency limit.
+* An upstream TLS handshake failure: 502 with the verification error in
+  the body, plus a `certificate_errors` row carrying host, port and error
+  type (<<tls>>).
+* An upstream that produces no response head within the tenant's
+  `read_timeout_ms`: 504, not 502, so "upstream slow" and "upstream
+  broken" stay distinguishable in the monitor. A reused pooled connection
+  that times out on an idempotent, bodyless request is retried once on a
+  fresh one first, since a keep-alive flow reaped inside the idle window
+  looks identical to a slow origin.
+* A request body the client stops sending, or drips below the tenant's
+  rate floor: 408, with the reason (`inbound_body_timeout` or
+  `inbound_body_too_slow`) in the log and the exchange row. On HTTP/2 the
+  408 is synthesized on the stream and followed by `RST_STREAM(NO_ERROR)`,
+  the RFC 9113 §8.1 way to stop an upload while the client keeps the
+  response.
+* Anything else from the upstream: 502 naming the concrete failure.
+
+The one case that is *not* a 502 is a chunked-framing error in the
+client's own request body: invalid chunk size, missing CRLF, malformed
+trailer. Those are answered 400. Blaming a named backend for bytes the
+client sent makes a client-side defect read as an infrastructure
+incident, and the 502 body would quote the upstream's address on a
+failure it had no part in.
+
+The request-body deadline is one value that bounds two things. The idle
+bound is the tenant's `read_timeout_ms`, the gap allowed between two
+chunks; on its own it does not stop a slow drip, since one real byte
+inside every idle window holds an upstream pool worker forever at a cost
+of a few bytes a minute. `Streaming.BodyRateFloor` adds a throughput
+floor, `inbound_body_min_rate_bytes_per_sec` (500 by default, `0` to
+disable), with the rule Apache's `mod_reqtimeout` uses: progress
+*extends* the deadline by `bytes / rate` seconds instead of resetting it,
+clamped to one idle window from now. A client above the floor sees
+exactly the idle bound it always had, one at the floor keeps pace, and a
+one-byte drip earns two milliseconds per frame and is refused on its
+second. The first byte still gets a full idle window of grace, and time
+the proxy spent blocked on the upstream write or a flow-control pause is
+handed back, so a slow upstream cannot get a healthy client refused.
+Every path that reads an inbound body shares the arithmetic: the H1 pumps
+and prebuffer, the bridge translators, and the H2 codec's own streams,
+which check the same deadline from a per-stream timer because their
+frames arrive as messages rather than blocking reads. The floor is pure
+deadline arithmetic taking `now` as an argument, so it is unit-tested
+without sockets.
+
+=== HTTP/2
+
+`H2HolderCodec` is one process per inbound HTTP/2 connection. It owns the
+inbound side entirely: the socket, an HPACK codec pair, flow-control
+windows, and the stream map. For each stream it decides between an
+upstream HTTP/2 stream and a bridge to HTTP/1.1, evaluated through the
+same `BridgePolicy` gate at connect time. A refusal on this side does not
+take the H1 403 shape. The default is a synthesized error response on the
+stream, 403 from the policy gate and 502 from the `:disabled` kill switch
+or from an ALPN fallback the policy forbids, and a tenant that set
+`bridge_refusal_action` to `:retry_on_h1` gets
+`RST_STREAM(HTTP_1_1_REQUIRED)` instead, so a conforming client retries
+the request over HTTP/1.1 (<<reverse-ingress>>). Every one of them
+records an exchange row first.
+
+The upstream side is shared. `H2ConnectionHolder` is a long-lived
+GenServer wrapping one upstream HTTP/2 connection, keyed like the H1 pools,
+on which several inbound codecs multiplex streams via `open_stream/3`. It
+owns the upstream socket in active mode, its own HPACK pair, flow control
+and frame router, the odd stream-id allocator, a registry of which caller
+owns which upstream stream, and the GOAWAY drain and idle-close timers.
+`H2Connector` opens a fresh upstream connection up to the point where the
+preface and the initial `SETTINGS` exchange are complete, then hands the
+socket to a new holder.
+
+A key holds a *set* of holders, not one. `acquire/5` asks every holder
+registered under the key for its capacity and returns the least loaded of
+those still usable; a holder is skipped when it is draining, and it counts
+as full at 80% of the upstream's advertised `MAX_CONCURRENT_STREAMS`. When
+nothing is usable a new holder is spawned for the same key, and if the
+reason was saturation rather than a cold start, that is genuine outbound
+pressure and is reported to the tenant's `StreamBudget`. A holder starts
+draining when the upstream sends `GOAWAY`: it keeps serving streams at or
+below the peer's `last_stream_id`, answers the rest with
+`RST_STREAM(REFUSED_STREAM)`, and drops out of selection so replacement
+traffic lands on a fresh connection.
+
+Acquiring a holder is serialised per key by `H2AcquireCoordinator`, a
+short-lived GenServer registered in `H2AcquireRegistry`. Before it existed,
+two codecs missing the registry at the same time each connected and each
+registered, leaving duplicate upstream connections. The first call through
+the coordinator connects; the rest find the holder in `H2HolderRegistry`.
+`H2AlpnCache` is the complement for *sequential* misses: an upstream that
+answered the `["h2", "http/1.1"]` offer with `http/1.1` cannot hold a
+holder, and without the cache every inbound H2 request to it paid a full
+TLS handshake to rediscover that. Entries live for `:h2_alpn_no_h2_ttl_ms`
+(default one minute), a live holder always wins over a cache entry, and a
+read while the table is absent fails open to one real dial.
+
+Frames are parsed by `H2FrameRouter`, which reassembles `HEADERS` and
+`CONTINUATION` into one logical frame and treats interleaving as a
+protocol error; a bad or oversized `CONTINUATION` sequence is answered
+with `GOAWAY` rather than mis-parsed. `H2HpackCodecPair` preserves header
+order and wire byte forms at the field layer; the HPACK layer itself may
+choose Huffman and table encodings freely. `H2FlowControl` keeps
+connection-level and per-stream windows per side, with receive-side
+*credit-on-ack*: bytes received from the upstream shrink the window
+immediately but only count as drained, and so only earn a `WINDOW_UPDATE`,
+once the consumer has written or bounded-queued them toward the inbound
+side. A stream that dies mid-flight folds its unacknowledged bytes back
+into the connection accounting so the shared window cannot leak.
+
+The connection idle timeout is 30 seconds, or the tenant's
+`read_timeout_ms` when that is larger, since a tenant configured for
+long-poll or sparse-SSE upstreams must not have its connection reaped at
+30 seconds mid-exchange. Each stream claims a slot from the tenant's
+`StreamBudget`; exhaustion is answered with
+`RST_STREAM(REFUSED_STREAM)`, and the codec sweeps its claims at teardown.
+
+=== Bridging
+
+When the inbound and outbound protocols differ, the codec delegates the
+exchange to a translator process. `Bridge.H2ToH1Translator` holds an H1
+pool checkout open for the length of one exchange and is driven by the H2
+codec with body chunks, trailers and aborts; `Bridge.H1ToH2Translator` is
+its inverse, taking ownership of the inbound H1 socket, acquiring a holder,
+opening a stream and writing the body as `DATA` frames. `HeaderTranslator`
+and `TrailerTranslator` are the pure parts: pseudo-headers in and out,
+hop-by-hop headers dropped at the boundary, names lowercased on the H2
+side, and a fixed refusal set in trailers in both directions:
+pseudo-headers, so an upstream cannot smuggle `:status` into an H1 trailer
+line; the framing fields `content-length` and `transfer-encoding`, which a
+lenient downstream would otherwise re-read as framing and desync on; and
+any name or value carrying CR, LF or NUL, which would inject a line into
+the H1 trailer block or draw a `GOAWAY(PROTOCOL_ERROR)` from a strict H2
+upstream.
+
+Response-side backpressure on an H2-to-H1 bridge uses watermarks: the
+codec pauses the translator once 1 MiB is queued toward a slow inbound
+stream and resumes at 256 KiB. A bridge that cannot get an H1 pool worker
+synthesises a 503 with a two-second `Retry-After`. Cross-protocol exchanges
+are recorded like any other, and both directions keep auto-mock and spy
+injection, so a bridged exchange behaves exactly like a same-protocol one.
+Where the work sits differs: the H1-to-H2 translator runs the spy
+evaluation and response-rule transforms itself, while on the H2-to-H1
+side the codec does it on the shared response-headers path that holder
+and bridge streams both pass through.
+
+=== WebSocket
+
+A request with `Connection: upgrade` and `Upgrade: websocket` leaves the
+pool path. `WebSocketUpgrade` re-validates the four RFC 6455 preconditions
+(answering 400 before touching the upstream), then runs two protocol
+gates: the tenant must allow `ws` or `wss` inbound for this transport, and
+its `allowed_outbound_protocols` must contain an HTTP/1.1 variant. The
+second is not redundant. `PathSelector` runs once per connection, before
+any `Upgrade` has been read, so without it a WebSocket session would
+tunnel an HTTP/1.1 upstream past an HTTP/2-only outbound policy. Both fail
+closed if the settings lookup does.
+
+It then opens a *dedicated* upstream socket and forwards the request
+head: every header line byte-for-byte, including `Sec-WebSocket-Key`,
+`-Version`, `-Protocol` and `-Extensions`, with only the request line
+rewritten from absolute to origin form, which a strict origin server
+requires. If the upstream answers 101 the head is written verbatim to the
+inbound and the relay takes over; any other status (a `426` naming the
+versions the upstream accepts, an auth challenge) is forwarded to the
+client verbatim instead and the connection closed, so the client can
+retry. The pool is not used because the pool contract requires a drained,
+reusable socket at the end of a transaction, and a hijacked socket is
+neither. One outbound connection per WebSocket session is the inherent
+shape of the protocol.
+
+`WebSocketRelay` then copies bytes in both directions without decoding
+frames, preserving masking keys, `permessage-deflate` state, fragmentation
+and ordering. One process per direction owns its source socket in
+`active: :once`; when the destination's `send` blocks the source is not
+re-armed, so TCP itself throttles the sender, and a slow client never
+blocks server-to-client traffic. When one direction ends, the relay shuts
+the write half of the other destination so the peer sees a `FIN`, waits
+briefly for the in-flight bytes, then closes both sockets. Frame-level
+recording happens alongside the relay; see <<recording>>.
+
+=== What bounds a tenant
+
+`StreamBudget` is a per-tenant governor on concurrent in-flight upstream
+requests spanning both protocols: an HTTP/2 stream claims one slot, and so
+does one in-flight HTTP/1.1 request, so a tenant cannot escape its stream
+cap by switching protocols. Claims and releases are lock-free ETS
+operations from the caller's process. The budget is a governor rather than
+a hard wall: a claim over the limit is still admitted while a
+post-decrease grace window is open, or while the tenant's live H2
+connections collectively hold fewer streams than the
+`max_concurrent_streams` the proxy has already advertised to them.
+Refusing a client that honoured every `SETTINGS` frame we sent it is a
+contract violation, so the budget governs by shrinking future
+advertisements instead.
+
+Adaptation is AIMD and HTTP/2 only. Every quiet tick probes upward by a
+tenth of the remaining deficit, gated on the absence of a decrease signal
+rather than on low utilisation so a saturated tenant can still recover;
+once a decrease has fired, recovery is ceilinged at 85% of the level that
+proved unsustainable rather than climbing back to the initial budget. Two
+signals decrease it: a timeout report halves it, and an outbound-pressure
+report, raised when every `H2ConnectionHolder` for an upstream key is at
+80% of its stream capacity, nudges it down a fifth.
+
+What is pushed to H2 connections is not the budget but a per-connection
+fair share: 70% of the budget divided by the recent peak connection count,
+floored at `min_per_connection`, sent as a `SETTINGS` frame through
+`Http2HandlerRegistry`. The peak, not the live count, is the divisor
+because a draining connection generation keeps its last advertisement
+until a new `SETTINGS` reaches it, and the 30% headroom absorbs the gap
+between a client seeing a stream finish and the codec releasing its slot.
+A *claimant janitor* monitors every claiming
+process and releases its outstanding claims when it dies, because a
+hard-killed handler never runs its `after` block; before it existed a
+long-running node leaked one slot per such kill.
+
+`MemoryPressure` polls available RAM every five seconds and publishes an
+HTTP/2 receive-window size in a `persistent_term`, from 4 MiB with more
+than 6 GB available down to the protocol default of 65,535 bytes under
+256 MB. It writes only when the tier changes, since a `persistent_term`
+write triggers a global GC scan.
+
+The tier is read once per connection, at establishment, and fixed for
+that connection's life: HTTP/2 cannot retroactively shrink a window it has
+already advertised, so under RAM pressure only new connections come up
+smaller. Only the upstream leg uses it. `H2Connector` samples the tier for
+the `SETTINGS_INITIAL_WINDOW_SIZE` it advertises to the upstream, clamped
+to the range 65,535 bytes to 4 MiB, and an `H2ConnectionHolder` grows its
+connection-level receive window to four times that per-stream value so one
+stalled consumer's unacknowledged bytes cannot pin every other stream
+multiplexed on it. The inbound codec is not adaptive: it advertises a
+fixed 4 MiB per-stream window to the client, followed by a stream-0
+`WINDOW_UPDATE` for the difference from the protocol default.
+
+`InspectionBuffer` is the bounded body buffer used for body-matching mocks
+and body predicates. Its cap applies to the *decoded*
+size, so a compressed body that inflates past the cap exceeds it even when
+its wire bytes fit; the decompressor runs incrementally and stops the
+moment the cap is crossed. `gzip`, `deflate`, `br` and `zstd` are
+supported, anything else is `:encoding_unsupported`. A buffer that goes
+over cap, over its five-second budget, or hits an unsupported encoding
+drops its decoded bytes and releases the decompressor; the exchange is
+still forwarded, only the inspection is skipped, and a telemetry event
+says why.
+
+Two guards run at dial time in both codecs. `SelfLoopGuard` refuses an
+upstream that is one of this node's own listeners (the forward port on port
+alone; the reverse ports only on loopback, since 8080 and 8443 are common
+upstream ports). The SSRF check runs against the *post-rewrite* target on
+intercepted and forward traffic, because a rule may retarget the request
+after the door saw it; the passthrough tunnel's check lives at its dial
+instead (<<inbound-lifecycle>>). Only one of the two is unconditional. A
+reverse-trusted dial, a site's operator-configured `fixed_upstream`,
+key-isolated in both the H1 pool and the H2 holder, skips the client-SSRF
+check, since the target is configuration rather than a client-chosen
+host; `SelfLoopGuard` still runs, and is the reason its loopback rule
+matters most on that door (<<reverse-ingress>>).

@@ -17,7 +17,7 @@ per-feature; verify against code before relying on any status here.
   the free tier every feature returns `false` unless individually overridden —
   **except** `@free_features`, which fall back to `true` (enabled on free).
 - **Free-by-default features:** `@free_features` in `lib/reactive_proxy/licensing.ex`
-  (currently `test_staleness`). These keep their flag — the atom, every
+  (currently `test_staleness` and `secure_ingress`). These keep their flag — the atom, every
   `feature_enabled?/1` call site, and the config override — so they can be re-gated
   later by removing them from that list; a `%{feature => false}` override still
   forces them off.
@@ -64,6 +64,8 @@ Every feature falls into one of three categories:
 | `metrics` | Fully gated | The collector engine (GenServer not started) + dashboard | No metrics collection, no Metrics tab |
 | `variables` | Fully gated | `Variable` Ash resource (all actions incl. read) + UI + MCP | No variables/environments usable |
 | `reverse_proxy` | Fully gated | Reverse-site & server-cert writes (data-layer validation) + listeners (boot supervisor + SiteCache) | No reverse sites; listeners never serve inbound traffic |
+| `secure_ingress` | Free (in `@free_features`) | TLS + client-certificate auth on the shared proxy port (`Proxy.SecureIngress`, `lib/reactive_proxy/proxy/secure_ingress.ex`); free so unlicensed installs are not pushed into sending `Proxy-Authorization` in cleartext | Free: TLS on the proxy port with password / IP / client-cert auth |
+| `secure_relay` | Fully gated | The companion relay's channel auth: `Proxy.SecureIngress` withholds the `rpsr/1` ALPN token from its offer when unlicensed (`alpn_offer/0`, boot snapshot), and the handshake path refuses an `rpsr/1` channel as a second line of defence | A relay still connects over `http/1.1` (per-request auth, no channel identity or real-client attribution) |
 | `version_history` | Read-gated (UI + MCP + JSON:API) | Reading paper-trail *version history* for settings, tests, and rules across every surface | History still recorded; UI hidden; MCP returns `feature_not_licensed`; JSON:API reads filter to empty |
 | `auth_profiles` | Fully gated | Host-bound authorization profiles — UI tab, MCP tools, data-layer writes, and the runtime token path | No Authorization tab; MCP returns `feature_not_licensed`; writes forbidden; runtime applies no profile token (upstream auth stops) |
 | `advanced_retention` | Config surface | Per-table retention, non-week partition intervals, cleanup-cadence tuning | Free: one weekly retention value (0–12, 0 = keep forever) for **all** tables + fixed 1h cleanup; the worker drives every table from it |
@@ -82,17 +84,17 @@ create/delete/disable (deletion rules: [TENANT_DELETION.md](TENANT_DELETION.md))
 an explicit member of.
 
 **Enforcement:**
-- `lib/reactive_proxy/policies/super_admin_check.ex:21` — core Ash check
-  (`bypass` in resource policies, e.g. `accounts/user.ex:388`)
-- `lib/reactive_proxy_web/plugs/require_super_admin.ex:17` — `/admin` route plug
-- `lib/reactive_proxy_web/live/admin_live.ex:27` — Admin LiveView mount
-- `lib/reactive_proxy_web/ash_json_api_router.ex:105` — JSON:API cross-tenant access
-- `lib/reactive_proxy_web/live_user_auth.ex:137` — LiveView tenant resolution
-- `lib/reactive_proxy_web/components/layouts.ex:249` — top-nav Admin link
-- `lib/reactive_proxy_web/live/tenant_show_live.ex:49,677,718` — tenant mgmt actions
-- `lib/reactive_proxy_web/live/tenant_show/api_tab.ex:75,110,323` — super-admin API keys
-- `lib/reactive_proxy_web/live/tenant_show/user_api_tab.ex:482` — Super Admin key role
-- `lib/reactive_proxy_web/components/replay_modal.ex:323` — auth-profile mgmt path
+- `lib/reactive_proxy/policies/super_admin_check.ex` — core Ash check
+  (`bypass` in resource policies, e.g. `accounts/user.ex`)
+- `lib/reactive_proxy_web/plugs/require_super_admin.ex` — `/admin` route plug
+- `lib/reactive_proxy_web/live/admin_live.ex` — Admin LiveView mount
+- `lib/reactive_proxy_web/ash_json_api_router.ex` — JSON:API cross-tenant access
+- `lib/reactive_proxy_web/live_user_auth.ex` — LiveView tenant resolution
+- `lib/reactive_proxy_web/components/layouts.ex` — top-nav Admin link
+- `lib/reactive_proxy_web/live/tenant_show_live.ex` — tenant mgmt actions
+- `lib/reactive_proxy_web/live/tenant_show/api_tab.ex` — super-admin API keys
+- `lib/reactive_proxy_web/live/tenant_show/user_api_tab.ex` — Super Admin key role
+- `lib/reactive_proxy_web/components/replay_modal.ex` — auth-profile mgmt path
 
 ### `multi_user` — Fully gated
 
@@ -117,7 +119,7 @@ single-user install it is redundant with the personal **Settings → API** page
 revoke/delete) for the user's own keys. Hiding it removes no free capability.
 
 **Enforcement:**
-- `lib/reactive_proxy/accounts/user.ex:430` —
+- `lib/reactive_proxy/accounts/user.ex` —
   `policy action_type(:create)` with `forbid_unless {FeatureEnabled, feature: :multi_user}`
   (the data-layer gate)
 - `lib/reactive_proxy_web/live/tenant_show_live.html.heex` — API & Integration
@@ -138,11 +140,11 @@ rejected; member add/role/disable return "requires a PRO license" (member
 searches can only be private.
 
 **Enforcement:**
-- `lib/reactive_proxy_web/live_user_auth.ex:169` — membership list truncated to 1 (functional)
-- `lib/reactive_proxy_web/controllers/tenant_switch_controller.ex:15` — switch blocked
-- `lib/reactive_proxy_web/components/layouts.ex:189` — tenant switcher hidden (UI only)
-- `lib/reactive_proxy_web/live/tenant_show/users_tab.ex:80,144,179,229` — member CRUD events
-- `lib/reactive_proxy_web/live/search/advanced_search_tab.ex:348` — `shared` flag forced false (control only)
+- `lib/reactive_proxy_web/live_user_auth.ex` — membership list truncated to 1 (functional)
+- `lib/reactive_proxy_web/controllers/tenant_switch_controller.ex` — switch blocked
+- `lib/reactive_proxy_web/components/layouts.ex` — tenant switcher hidden (UI only)
+- `lib/reactive_proxy_web/live/tenant_show/users_tab.ex` — member CRUD events
+- `lib/reactive_proxy_web/live/search/advanced_search_tab.ex` — `shared` flag forced false (control only)
 
 ### `compiled_rules` — Control only
 
@@ -156,9 +158,9 @@ interpreted path.
 or activate compiled versions; compile controls hidden.
 
 **Enforcement:**
-- `lib/reactive_proxy_web/live/tests_live.ex:1191,1210,1229` — compile-action handlers
-- `lib/reactive_proxy_web/live/tests_live.html.heex:39` — Compilation Controls bar hidden
-- `lib/reactive_proxy_web/live/routing_rules_live/index.ex:1789` — compile permission ANDs the feature
+- `lib/reactive_proxy_web/live/tests_live.ex` — compile-action handlers
+- `lib/reactive_proxy_web/live/tests_live.html.heex` — Compilation Controls bar hidden
+- `lib/reactive_proxy_web/live/routing_rules_live/index.ex` — compile permission ANDs the feature
 
 ### `compiled_proxy_users` — Control only
 
@@ -175,8 +177,8 @@ nothing to pin regardless, so this gate is largely secondary.
 hidden.
 
 **Enforcement:**
-- `lib/reactive_proxy_web/live/tenant_show/proxy_users_tab.ex:696` — `has_any_versions?/2`
-- `lib/reactive_proxy_web/live/tenant_show/proxy_users_tab.html.heex:172` — version dropdowns wrapped
+- `lib/reactive_proxy_web/live/tenant_show/proxy_users_tab.ex` — `has_any_versions?/2`
+- `lib/reactive_proxy_web/live/tenant_show/proxy_users_tab.html.heex` — version dropdowns wrapped
 
 ### `protocol_bridging` — Control only
 
@@ -190,9 +192,9 @@ toggles and "Bridge Refusal Action" are **not** gated. `BridgePolicy` defaults t
 version-pairs is hidden.
 
 **Enforcement:**
-- `lib/reactive_proxy_web/live/tenant_show/settings_tab.ex:467` — save gated on the feature
-- `lib/reactive_proxy_web/live/tenant_show/settings_tab.html.heex:776,1221` — policy selector / display hidden
-- Policy evaluated in `lib/reactive_proxy/proxy/bridge_policy.ex:99` (`:any` short-circuits to `:ok`)
+- `lib/reactive_proxy_web/live/tenant_show/settings_tab.ex` — save gated on the feature
+- `lib/reactive_proxy_web/live/tenant_show/settings_tab.html.heex` — policy selector / display hidden
+- Policy evaluated in `lib/reactive_proxy/proxy/bridge_policy.ex` (`:any` short-circuits to `:ok`)
 
 ### `rate_limiting` — Config only
 
@@ -212,10 +214,10 @@ MCP `update_tenant_rate_limits` tool).
 > the config card is hidden.
 
 **Enforcement:**
-- `lib/reactive_proxy_web/live/tenant_show/settings_tab.ex:802` — `section_feature_enabled?("rate_limits")`
-- `lib/reactive_proxy_web/live/tenant_show/settings_tab.ex:103,138` — edit/save blocked
-- `lib/reactive_proxy_web/live/tenant_show/settings_tab.html.heex:1482` — settings card hidden
-- Enforcement (ungated): `lib/reactive_proxy/rate_limiting/rate_limit_checker.ex:38,87,141`
+- `lib/reactive_proxy_web/live/tenant_show/settings_tab.ex` — `section_feature_enabled?("rate_limits")`
+- `lib/reactive_proxy_web/live/tenant_show/settings_tab.ex` — edit/save blocked
+- `lib/reactive_proxy_web/live/tenant_show/settings_tab.html.heex` — settings card hidden
+- Enforcement (ungated): `lib/reactive_proxy/rate_limiting/rate_limit_checker.ex`
 
 ### `scheduled_probes` — Automation only
 
@@ -228,9 +230,9 @@ immediately. Manual probe execution is **not** gated — the UI "run" handlers c
 cron settings are never acted on.
 
 **Enforcement:**
-- `lib/reactive_proxy/workers/probe_scheduler.ex:28` — worker `perform/1` gate
-- Ungated manual runs: `lib/reactive_proxy_web/live/tests_live.ex:1580`,
-  `lib/reactive_proxy_web/live/tests/tests_list_tab.ex:2258`
+- `lib/reactive_proxy/workers/probe_scheduler.ex` — worker `perform/1` gate
+- Ungated manual runs: `lib/reactive_proxy_web/live/tests_live.ex`,
+  `lib/reactive_proxy_web/live/tests/tests_list_tab.ex`
 
 ### `scheduled_scenarios` — Automation only
 
@@ -242,10 +244,10 @@ scenario execution are **not** gated.
 `run_scenario` tool. Only cron-based recurring execution is withheld.
 
 **Enforcement:**
-- `lib/reactive_proxy/workers/scenario_scheduler.ex:27` — worker `perform/1` gate
-- Ungated runs: `lib/reactive_proxy_web/live/tests/scenarios_tab.ex:204` (manual),
-  `lib/reactive_proxy_web/controllers/webhook_controller.ex:34` (webhook),
-  `lib/reactive_proxy/mcp/testing_tools.ex:1001` (MCP)
+- `lib/reactive_proxy/workers/scenario_scheduler.ex` — worker `perform/1` gate
+- Ungated runs: `lib/reactive_proxy_web/live/tests/scenarios_tab.ex` (manual),
+  `lib/reactive_proxy_web/controllers/webhook_controller.ex` (webhook),
+  `lib/reactive_proxy/mcp/testing_tools.ex` (MCP)
 
 ### `test_staleness` — Free detection, PRO scheduled scan
 
@@ -306,11 +308,11 @@ when disabled, and every public API goes through `ensure_started/0` which return
 `:telemetry` events still fire system-wide, but nothing collects/aggregates them.)
 
 **Enforcement:**
-- `lib/reactive_proxy/proxy/recording_and_cleanup_supervisor.ex:108` —
+- `lib/reactive_proxy/proxy/recording_and_cleanup_supervisor.ex` —
   `feature_enabled_at_boot?(:metrics)`; collector not started when false
 - `lib/reactive_proxy/telemetry/performance_metrics.ex` — `enabled?/0` +
   `ensure_started/0` short-circuit all APIs
-- `lib/reactive_proxy_web/live/proxy_monitor_live.ex:1504` —
+- `lib/reactive_proxy_web/live/proxy_monitor_live.ex` —
   `:performance_metrics_enabled` assign; Metrics tab hidden when false
 
 **Modules behind the gate** (feature 033 reworked all of them — see
@@ -342,12 +344,12 @@ scenarios; the `Variable` Ash resource and variable MCP tools are fully forbidde
 for normal actors.
 
 **Enforcement:**
-- `lib/reactive_proxy/testing/variable.ex:304` — top-level `forbid_unless` policy (the real gate)
-- `lib/reactive_proxy/mcp/admin_tools.ex:1279,1307` — MCP variable tools
+- `lib/reactive_proxy/testing/variable.ex` — top-level `forbid_unless` policy (the real gate)
+- `lib/reactive_proxy/mcp/admin_tools.ex` — MCP variable tools
 - UI (on top of the data gate):
-  `lib/reactive_proxy_web/live/tenant_show_live.html.heex:136,201`,
-  `lib/reactive_proxy_web/live/tests_live/editor.ex:704,3498`,
-  `lib/reactive_proxy_web/live/tests/scenarios_tab.ex:995`
+  `lib/reactive_proxy_web/live/tenant_show_live.html.heex`,
+  `lib/reactive_proxy_web/live/tests_live/editor.ex`,
+  `lib/reactive_proxy_web/live/tests/scenarios_tab.ex`
 
 ### `reverse_proxy` — Fully gated
 
@@ -373,23 +375,23 @@ no server certificates can be created/updated/destroyed; the tenant-level
 no inbound traffic is recorded.
 
 **Enforcement:**
-- `lib/reactive_proxy/proxy/reverse_site/validations/feature_licensed.ex:24` —
+- `lib/reactive_proxy/proxy/reverse_site/validations/feature_licensed.ex` —
   data-layer validation on `ReverseSite` `create`/`update`/`enable`/`disable`/
   `destroy` (raises `ReverseSite.Errors.FeatureNotLicensed`, JSON:API 403); plus a
   redundant `forbid_unless {FeatureEnabled, feature: :reverse_proxy}` policy at
-  `lib/reactive_proxy/proxy/reverse_site.ex:206`
-- `lib/reactive_proxy/ssl/server_certificate.ex:164` — `ServerCertificate`
+  `lib/reactive_proxy/proxy/reverse_site.ex`
+- `lib/reactive_proxy/ssl/server_certificate.ex` — `ServerCertificate`
   create/update/destroy policy `forbid_unless {FeatureEnabled, feature: :reverse_proxy}`,
-  error overridden to `SSL.Errors.FeatureNotLicensed` (`:167`)
-- `lib/reactive_proxy/accounts/tenant.ex:1636` — `update_reverse_proxy` blocks
+  error overridden to `SSL.Errors.FeatureNotLicensed`
+- `lib/reactive_proxy/accounts/tenant.ex` — `update_reverse_proxy` blocks
   turning `reverse_proxy_enabled` on (turning off stays allowed)
-- `lib/reactive_proxy/reverse_proxy/supervisor.ex:43` —
+- `lib/reactive_proxy/reverse_proxy/supervisor.ex` —
   `feature_enabled_at_boot?`; supervisor + both listeners not started when unlicensed
-- `lib/reactive_proxy/reverse_proxy/site_cache.ex:288,153` — loader skips the DB
+- `lib/reactive_proxy/reverse_proxy/site_cache.ex` — loader skips the DB
   and `effective?/1` ANDs the license into every materialized vhost row
-- MCP: `lib/reactive_proxy/mcp/reverse_proxy_tools.ex:570`
+- MCP: `lib/reactive_proxy/mcp/reverse_proxy_tools.ex`
   (`require_reverse_proxy_license/0` for cert writes; site writes gated via the
-  resource validation), `lib/reactive_proxy/mcp/settings_tools.ex:468`
+  resource validation), `lib/reactive_proxy/mcp/settings_tools.ex`
   (`update_tenant_reverse_proxy` routes through the gated tenant action)
 - UI (on top of the data gate): the tenant-admin **Reverse Sites** tab (slot +
   content branch) is hidden on the free tier via
@@ -675,13 +677,13 @@ skip Ash policies (both only gate non-default values, per the revert rule):
 Most leaks trace to two shared patterns, not twelve independent bugs:
 
 1. **`SystemController.update_tenant` does `Tenant.update(..., authorize?: false)`**
-   (`controllers/system_controller.ex:96-150`) with a broad field allowlist
-   (`:434`) → it bypasses *every* Ash policy for `rate_limiting` and
+   (`controllers/system_controller.ex`) with a broad field allowlist
+   → it bypasses *every* Ash policy for `rate_limiting` and
    `protocol_bridging`, and is reachable by any tenant API key on the `:tenant_api`
    pipeline. Adding data-layer policies will **not** protect this path; it must
    strip gated fields explicitly on free tier (or stop bypassing authorization).
 2. **`admin_tools.ex extract_context/1` passes `authorize?: false`**
-   (`mcp/admin_tools.ex:1333`) → all MCP membership tools skip data-layer policies
+   (`mcp/admin_tools.ex`) → all MCP membership tools skip data-layer policies
    entirely. This is what makes `multi_tenant` fully open over MCP.
 
 Plus a structural gap (**since addressed** — see "Fixes applied" above): the audit

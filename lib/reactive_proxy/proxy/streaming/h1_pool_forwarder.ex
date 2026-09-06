@@ -3369,7 +3369,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # upstream request here and release it on completion (success, failure, or
   # crash via `after`). This makes the per-tenant concurrency cap span BOTH
   # protocols — a tenant saturating its H2 budget can no longer push unlimited
-  # concurrent H1 requests. The H1 pool's poolboy already bounds real upstream
+  # concurrent H1 requests. The H1 pool already bounds real upstream
   # concurrency, so this is the tenant-fairness ceiling, the H1 analog of H2's
   # REFUSED_STREAM. `claim_stream(nil)` is a no-op, so untenanted (IP-auth-miss)
   # traffic is unaffected. Note: H1 does not feed AIMD (no timeout/pressure

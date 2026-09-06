@@ -1,13 +1,15 @@
 # Open proxy findings from conformance testing
 
-Date: 2026-08-23, last updated 2026-08-25. **Fixed so far: F1–F5, F7–F13,
-F15–F23, F25–F28. Open, in the proxy: F6 (`Connection` forwarded to the
+Date: 2026-08-23, last updated 2026-09-06. **Fixed so far: F1–F5, F7–F13,
+F15–F23, F25–F36. Open, in the proxy: F6 (`Connection` forwarded to the
 upstream), F14 (h2c prior knowledge on a cleartext upstream) and F24
-(`Connection: keep-alive` on a closing error response). Open, in the
-CONFORMANCE HARNESS: F30 (the forward garden needs host port 80), which is
-an environment constraint rather than a code defect. F29, F31, F32 and F33
-were all FIXED 2026-08-25, the day the first unattended sweep of all ten
-suites found all five — see [2026-08-25](#sweep-2026-08-25). Harness
+(`Connection: keep-alive` on a closing error response). Nothing is open in
+the CONFORMANCE HARNESS: F29, F31, F32 and F33 were all FIXED 2026-08-25,
+the day the first unattended sweep of all ten suites found all five — see
+[2026-08-25](#sweep-2026-08-25) — and F30 (the forward garden needed host
+port 80) was FIXED 2026-08-27 by giving the echo a bridge of its own, so it
+no longer depends on who holds the host's port 80. F35 and F36 were found
+by the 2026-08-29 sweep and fixed the same day. Harness
 findings gate the others' value: they are what stops a suite from
 producing a result anyone can trust.** These are defects and decisions the conformance suites surfaced,
 written down so they can be worked on independently of the suites that found
@@ -15,8 +17,9 @@ them.
 
 **Both HTTP/1.1 probe suites have no addressable red left** (2026-08-24):
 `http11probe-reverse` **159 / 0 / 54** and `http11probe-forward`
-**158 / 1 / 54**, the one being [N4](#n4), which is the tool applying a
-server's expectations to a proxy port. The last two H1 changes were
+**158 / 0 / 55**, the 55th skip being [N4](#n4) — the tool applying a
+server's expectations to a proxy port, waived on the forward suite since
+2026-08-24. The last two H1 changes were
 [F25](#f25) and the reversal of F1's chunk-ext decision (candidates 23–24).
 
 F12 and N4 were measured on 2026-08-23 by `http11probe-forward`. F13
@@ -42,10 +45,10 @@ re-running just those.
 Facts marked **(inferred)** are reasoning from the code, not measurements —
 they are the parts to check first, not to trust.
 
-**Continuing this work in a fresh session?** Start with
-[CONFORMANCE_FIXES_HANDOFF.md](CONFORMANCE_FIXES_HANDOFF.md) — branch and
-commit state, current baselines for all four suites, the decisions already
-made (so they are not silently revisited), and the traps. The ranked table
+**Continuing this work in a fresh session?** The fixing arc landed on
+`main` on 2026-08-29; the session handoff that carried its branch state
+was deleted afterwards. The decisions already made are recorded in each
+finding's body (so they are not silently revisited). The ranked table
 below is the work queue.
 
 **2026-08-24 — re-measured after the H1 pass (`23640c7d`), from the dev
@@ -55,9 +58,8 @@ both H2 suites are 0-failed now, see the 2026-08-25 sweep below.**
 **106 / 40 / 1** — both unchanged, so the H1 work moved neither, as
 predicted. The 36 reverse reds map one-to-one onto F19 (5) + F20 (4) + F21
 (3) + F22 (9) + F23 (14) + N5 (1); the forward door's four extra are F15's.
-The sequenced work plan for that last cluster, with code anchors
-re-verified on this date, is
-[H2_CODEC_CONFORMANCE_PLAN.md](H2_CODEC_CONFORMANCE_PLAN.md).
+The sequenced work plan for that last cluster was the H2 codec plan
+(since deleted; every step in it landed on 2026-08-24).
 
 ## 2026-08-25 — the first scheduled sweep of all ten suites {#sweep-2026-08-25}
 
@@ -158,12 +160,12 @@ which is the actual evidence. Reading guide and full baseline:
 | [F4](#f4) | obs-fold continuation lines forwarded verbatim — **FIXED 2026-08-23** (reverse door) | 1 | was Low–Medium |
 | [F5](#f5) | Unknown HTTP minor version — and asterisk-form with a non-OPTIONS method — forwarded verbatim — **FIXED 2026-08-23** | 4 | was Low |
 | [F6](#f6) | `Connection` (and `Keep-Alive`) forwarded to the upstream | 0 — quirks only | Medium (spec) |
-| [F7](#f7) | **Forward door:** field lines with no colon, a NUL, a high byte, or whitespace before the colon are accepted and forwarded verbatim; `Name : n` is read as `Name` and a missing body is waited for | 4 | **High** |
+| [F7](#f7) | **Forward door:** field lines with no colon, a NUL, a high byte, or whitespace before the colon are accepted and forwarded verbatim; `Name : n` is read as `Name` and a missing body is waited for — **FIXED 2026-08-23** | 4 | was **High** |
 | [F8](#f8) | **Recording:** a non-UTF-8 header name made a whole insert batch retry forever — **FIXED 2026-08-22** | 1 | was High (operational) |
 | [F9](#f9) | **We answer `421` where RFC 9112 requires `400`** — a missing, empty or malformed `Host` is not a misdirected request — **FIXED 2026-08-23** | 5 → 8 | was Medium |
 | [F10](#f10) | **A client-side framing error is reported as `502 upstream unreachable`** — we blame the backend for bytes the client sent — **FIXED 2026-08-23** | 7 | was Medium |
 | [F11](#f11) | **We send `100 Continue` to an HTTP/1.0 client** (RFC 9110 §10.1.1 MUST NOT) — **FIXED 2026-08-23** | 1 | was Low–Medium |
-| [F12](#f12) | **Forward door:** oversized header names, values, methods and header COUNTS are forwarded, where the reverse listener refuses | 3 → 5 | Medium |
+| [F12](#f12) | **Forward door:** oversized header names, values, methods and header COUNTS are forwarded, where the reverse listener refuses — **FIXED 2026-08-23** (the limits existed at both doors and were never enforced on a head that had already arrived) | 3 → 5 | was Medium |
 | [F13](#f13) | **Forward door, HTTP/2:** the client's SETTINGS was not ACKed until the first HEADERS arrived — a client that completes the handshake first hung (RFC 9113 §6.5.3 MUST) — **FIXED 2026-08-23** | 43 of 44 `generic` (timeout) | was Medium |
 | [F14](#f14) | **Forward door, HTTP/2:** an `http://` upstream is dialled with **h2c prior knowledge**, so an HTTP/1.1-only origin gets `502` — the reverse door bridges the same shape | preflight; whole suite | Medium |
 | [F15](#f15) | **Forward door, HTTP/2:** the HEADERS peek loop ACKs SETTINGS without validating any parameter, and ignores the connection-level frames it does not need — **FIXED 2026-08-24** (SETTINGS half by `4d0d550f`; the peek also had to take on F23's idle rule) | 9 → 8 → 0 | was Medium |
@@ -175,12 +177,12 @@ which is the actual evidence. Reading guide and full baseline:
 | [F21](#f21) | **H2 codec:** frame types the parser skips bypass the CONTINUATION interleave check — **FIXED 2026-08-24** | 3 | was Low–Medium |
 | [F22](#f22) | **H2 codec:** request-header validation gaps (unknown/response pseudo-headers, pseudo in trailers or after a regular field, `connection`/`te`, uppercase names, missing `:scheme`, trailers without END_STREAM) — and the direct H2→H2 path runs no validator at all — **FIXED 2026-08-24** | 9 | was Medium |
 | [F23](#f23) | **H2 codec:** no stream-state enforcement — frames on idle, half-closed and closed streams are silently dropped or served — **FIXED 2026-08-24** | 14 | was Medium |
-| [N1](#n1) | We refuse bare-LF request heads that every reference accepts | 1 | Not a bug |
+| [N1](#n1) | We refuse bare-LF request heads that every reference accepts — **WAIVED 2026-08-27** (both garden doors; a decision with a named revisit trigger) | 1 × 2 suites | Not a bug |
 | [N2](#n2) | The forward door routes absolute-form by its authority and ignores `Host` | 1 | Not a bug |
 | [N3](#n3) | Four cases where the normative suite and the differential suite disagree — and the normative one is right | 4 | Not a bug |
-| [N4](#n4) | The forward door answers `CONNECT` with `200 Connection established`, which a server-tester scores as a failure | 1 | Not a bug |
+| [N4](#n4) | The forward door answers `CONNECT` with `200 Connection established`, which a server-tester scores as a failure — **WAIVED 2026-08-24** (forward suite only; the reverse listener answers 405 and passes) | 1 | Not a bug |
 | [N5](#n5) | `SETTINGS_MAX_CONCURRENT_STREAMS` is advertised but not enforced per connection — a deliberate revert, not an oversight — **WAIVED 2026-08-24, expected to be revisited** | 1 | Decision (taken) |
-| [N6](#n6) | We refuse a trailing space in a chunk-size line where all three references forward it — alone in the strictest SAFE option | 1 | Not a bug |
+| [N6](#n6) | We refuse a trailing space in a chunk-size line where all three references forward it — alone in the strictest SAFE option — **WAIVED 2026-08-27** (both garden doors; green would mean failing the normative suite) | 1 × 2 suites | Not a bug |
 | [N7](#n7) | `http2/3.5/2` is red at the forward door because two CORRECT behaviours meet — **WAIVED 2026-08-24** (skip-with-reason, forward suite only) | 1 | Not a bug |
 | [N8](#n8) | `testssl-ingress` `cert_chain_of_trust` is red because the scanner's bundled OpenSSL 1.0.2 refuses the endpoint's own `CA:FALSE` leaf as a trust anchor — **WAIVED 2026-08-24** (ingress suite only) | 1 | Not a bug |
 | [N10](#n10) | `testssl` `fs/FS_KEMs` cannot see our hybrid ML-KEM: the probe only sends an ML-KEM key share when that group is FIRST in `supported_groups`, and we answer a classical key share instead of forcing a HelloRetryRequest — **WAIVED 2026-08-24** (both testssl suites) | 1 × 2 suites | Not a bug |
@@ -192,11 +194,13 @@ which is the actual evidence. Reading guide and full baseline:
 | [F27](#f27) | **Both TLS listeners:** OTP's default suite list includes four static-ECDH suites, which do key agreement with the certificate's own key — no forward secrecy, and contrary to `keyUsage: digitalSignature` on any public-CA EC certificate; invisible while the listeners served RSA certificates — **FIXED 2026-08-24** | 1 (`cert_keyUsage`, only with an EC certificate) | was Medium |
 | [F26](#f26) | **Both doors:** the 4 KiB chunk-size-line cap was enforced only while the line was still arriving, so a line that arrived WITH its CRLF skipped it — an 80 KB extension was forwarded — **FIXED 2026-08-24** | 1 (flapping) | was Low–Medium |
 | [F29](#f29) | **Harness, `http-garden-*`:** run from the app container, the compose bind `./tools` resolves against the HOST filesystem, so each reference transducer's forked echo is missing and every reference answers 5xx — and the run is still recorded as a matrix — **FIXED 2026-08-25** (both halves: the compose project directory is translated, and a run whose reference canaries all failed is now an error) | 15 (all bogus) | **High** (harness) |
-| [F30](#f30) | **Harness, `http-garden-forward`:** the echo must publish host port 80 (the corpus says `Host: a`), which the host's own web server owns — the suite cannot start here | whole suite | Medium (harness) |
+| [F30](#f30) | **Harness, `http-garden-forward`:** the echo must publish host port 80 (the corpus says `Host: a`), which the host's own web server owns — the suite could not start here — **FIXED 2026-08-27** (the echo runs on a bridge of its own, `conformance-garden-echo-net` at `172.31.244.10`, and publishes nothing; `/etc/hosts` maps `a` there) | whole suite | Medium (harness) |
 | [F31](#f31) | **Harness, `testssl-reverse`:** the site fixture is hardcoded to `localhost` / `host.docker.internal`, so a scan named by an operator hostname hits unknown SNI, the listener cancels the handshake, and testssl reports "not a TLS server" — **FIXED 2026-08-25** (the fixture site and its certificate are built from the scanned name, which also becomes the leaf CN) | whole suite | Medium (harness) |
 | [F32](#f32) | **Harness, `autobahn-client`:** a fuzzingserver container from an earlier run is never reaped and keeps port 9001, so every later run refuses to start — **FIXED 2026-08-25** (a leftover from another run is reaped, then the port is re-checked) | whole suite | Medium (harness) |
 | [F33](#f33) | **Harness, `h2spec-forward`:** the reverse baseline is ranked by filename, and the pre-rename `conformance_h2spec_*` name always sorts above `conformance_h2spec-reverse_*` — the forward suite diffs against a stale pre-fix report forever — **FIXED 2026-08-25** (rank on the stamp the filename carries, not the filename) | 46 phantom `differing` | Low–Medium (harness) |
 | [F34](#f34) | **Both TLS listeners:** OTP keeps RFC 8446's SHA-1 legacy schemes in the supported list it uses for TLS 1.2 too, so a client whose `signature_algorithms` offer has nothing better is answered with an `RSA+SHA1` ServerKeyExchange — real, measured on the wire, and not the fixture's fault — **FIXED 2026-08-27** (`signature_algs` pinned to OTP's TLS 1.3 defaults minus the two SHA-1 schemes, at both front doors) | 1 (`FS_TLS12_sig_algs`) | was Low |
+| [F35](#f35) | **Forward door, HTTP/2:** a PRIORITY error (self-dependency, bad length) arriving BEFORE the first HEADERS fell through the peek loop's catch-all and was never answered — both sides waited, h2spec timed out; a regression from the `56fc1d3d` per-stream downgrade, which the reverse door handles because it dispatches straight into the codec — **FIXED 2026-08-29** (the peek halts on `{:priority_error, _, reason}` with the codec's own codes) | 1 (`http2/5.3.1/2`) | was Medium |
+| [F36](#f36) | **Harness, `http-garden-reverse`:** with our own backend dead for the whole run (the shared tenant had been left at `outbound_protocol_preference: :http2`, so every well-formed request bridged to h2c at an HTTP/1.1-only echo), the run was diffed into 51 phantom `[poisoned]` findings instead of being refused — the F29 gate checked the references' canaries and deliberately not ours — **FIXED 2026-08-29** (`validity_problems/2` applies the same rule to `us`; `Fixtures.steer_warnings/1` warns on an H2 outbound preference, and both doors now warn about enabled rules, mocks and spies) | 51 (all bogus) | Medium (harness) |
 
 ### Fix candidates, ranked
 
@@ -468,7 +472,7 @@ untouched, and its leniency remains its own open finding
 ([F7](#f7)/[F12](#f12), candidate #14) to be decided on its own terms.
 
 Note the design doc the tension cites,
-[BYTE_FAITHFUL_FORWARDING.md](BYTE_FAITHFUL_FORWARDING.md), is **stale** —
+`BYTE_FAITHFUL_FORWARDING.md` (since deleted), was **stale** —
 it describes an opt-in per-tenant path and a `forwarding_mode` column that
 features 023/024 removed. The substance still held (the H1 path does forward
 header bytes verbatim), but the document should not be read as current.
@@ -726,7 +730,7 @@ and the forwarder must never emit a line it dropped from its parsed view.
 **Verify with:** the four cases above on `http-garden-forward` go
 `alone-strict`/pass; the reverse suite must not move.
 
-## F8 — A non-UTF-8 header name stalled an ExchangeBuffer batch forever {#f8}
+## F8 — A non-UTF-8 header name stalled an ExchangeBuffer batch forever — FIXED {#f8}
 
 **FIXED 2026-08-22, the same day** (uncommitted with the forward suite).
 Kept here because the forward suite is what found it, and because the
@@ -1047,7 +1051,7 @@ supposed to enforce the same policy.
 
 ---
 
-## F13 — The forward door's H2 handshake never ACKs SETTINGS before the first request {#f13}
+## F13 — The forward door's H2 handshake never ACKs SETTINGS before the first request — FIXED {#f13}
 
 **Cases:** every h2spec case that performs a handshake — 43 of the 44
 `generic` cases timed out in the 2026-08-23 spike (forward proxy port,
@@ -1215,7 +1219,7 @@ it. **Four cases remain**, all of them the "ignores the frame, waits out the
 timeout" half: `http2/6.9/1`, `6.9.1/2`, `8.2/1`, `3.5/2`. Re-measured
 2026-08-23: forward 147 / 106 / 40 / 1, four differing from reverse;
 confirmed unchanged 2026-08-24. Fix: option A, three inline answers in
-the peek — [plan step 6](H2_CODEC_CONFORMANCE_PLAN.md). `3.5/2` is the
+the peek (step 6 of the H2 codec plan, since deleted). `3.5/2` is the
 odd one out: over plain h2c the preface *is* the protocol detection, so
 bytes that are not `PRI * HTTP/2.0` are an HTTP/1.1 request or garbage,
 not "an invalid H2 preface" — the door can only know the client meant
@@ -1478,7 +1482,7 @@ END_STREAM bookkeeping already handles a chunk that is not the last.
 windows, floored at 0 — **already exists** at `h2_flow_control.ex:126`,
 added for the synthetic-response accounting; nothing on the DATA path
 calls it. The fix is one clause in `try_send_data_chunks/4` —
-[plan step 1](H2_CODEC_CONFORMANCE_PLAN.md).)*
+step 1 of the H2 codec plan, since deleted.)*
 
 **Severity: Medium.** Correct bytes, late. Five cases, one small change.
 
@@ -1630,7 +1634,7 @@ the code path; the nine served requests are measured.
 
 ---
 
-## F23 — No stream-state enforcement: idle, half-closed and closed streams {#f23}
+## F23 — No stream-state enforcement: idle, half-closed and closed streams — FIXED {#f23}
 
 **Cases:** fourteen, in three groups.
 
@@ -1883,8 +1887,7 @@ case should not be read as one.
   written); the forward variant moves by exactly the same cases and is
   re-baselined at 147 / 106 / 40 / 1. **Both confirmed unchanged on
   2026-08-24** after the H1 pass. The expected count after each fix is
-  the trajectory table in
-  [H2_CODEC_CONFORMANCE_PLAN.md](H2_CODEC_CONFORMANCE_PLAN.md) §3.
+  the trajectory table in the H2 codec plan (since deleted).
 
 * **The forward door codes its refusals separately.** Until candidate #21
   lands, `Http2Handler.goaway_error_code/1` answers `HTTP_1_1_REQUIRED`
@@ -2313,8 +2316,8 @@ incomplete)`. Red on `testssl-ingress` in every run since 2026-08-24 (08:34,
 run — the endpoint certificate is minted at boot by
 `SSL.EndpointCertificateProvisioner` — so it reads the served certificate off
 the listener in preflight and hands that same certificate to testssl as the
-trust anchor (`--add-ca`). Tautological by design (TESTSSL_CONFORMANCE_PLAN.md
-§3): the point was to turn a permanent, meaningless CRITICAL into a green so
+trust anchor (`--add-ca`). Tautological by design (a decision recorded in
+the testssl plan, since deleted): the point was to turn a permanent, meaningless CRITICAL into a green so
 the certificate checks that DO carry information stay visible.
 
 **What actually happens (reproduced 2026-08-24):**
@@ -2810,7 +2813,7 @@ measures that certificate and must count again.
 
 ---
 
-## F34 — the SHA-1 legacy schemes OTP keeps for TLS 1.2 {#f34}
+## F34 — the SHA-1 legacy schemes OTP keeps for TLS 1.2 — FIXED {#f34}
 
 **FIXED 2026-08-27.** Root-caused 2026-08-25 as far as the fixture, then
 finished on the wire: the earlier reading — "the fixture's certificate
@@ -3036,8 +3039,7 @@ the triage of this very run lost time to that misreading.
 ## Still open from the other suites
 
 Not from the garden, not triaged here, listed so this file is the one place
-to start. Details in [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) and
-[CONFORMANCE_HANDOFF.md](CONFORMANCE_HANDOFF.md).
+to start. Details in [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md).
 
 * The **45 red h2spec cases were triaged** as [F16](#f16)–[F23](#f23) and
   [N5](#n5) (8 + 1 + 5 + 4 + 3 + 9 + 14 + 1 = 45); the HPAX Huffman crash
@@ -3052,9 +3054,11 @@ to start. Details in [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) and
   [2026-08-25 sweep](#sweep-2026-08-25). The only cases either door does
   not pass are waived — [N5](#n5), [N7](#n7), and h2spec's own
   `http2/6.9.2/2` skip.
-* **Two testssl decisions, not defects:** the endpoint certificate was minted
-  for 3650 days (default now 365), and the reverse listener advertises `RSA+SHA1` among its
-  TLS 1.2 signature algorithms while the secure ingress does not. A third
+* **One testssl decision, not a defect:** the endpoint certificate was minted
+  for 3650 days (default now 365). The reverse listener advertising `RSA+SHA1`
+  among its TLS 1.2 signature algorithms was a real defect after all — [F34](#f34),
+  **fixed 2026-08-27** by pinning `signature_algs` at both front doors
+  (`TlsConfig.server_signature_algs/0`). A third
   testssl red appeared on 2026-08-24 and is the **scanner's**: the ingress
   `cert_chain_of_trust` fails because testssl's bundled OpenSSL 1.0.2
   refuses the `CA:FALSE` endpoint leaf as a trust anchor — waived,

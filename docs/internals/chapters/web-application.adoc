@@ -1,0 +1,158 @@
+[[web-application]]
+== The web application
+
+The UI is Phoenix LiveView. Every page is a LiveView under
+`lib/reactive_proxy_web/live/`, and most pages are split into tab
+LiveComponents. The client side is thinner than the server side but is
+not three files: `app.js` registers around thirty-five hooks, of which the
+ones worth knowing are the chart hooks, `PageVisibility`, `CopyContent`,
+`Notification` (the toast channel components use in place of a flash) and
+`Modal` with `ModalFocus`, which own dialog focus because a LiveView
+patch can move it out from under a dialog that is opening. This chapter is
+about the patterns the pages share, not a tour of each page.
+
+[cols="1,2"]
+|===
+| Page | Module
+
+| Monitor (`/`, `/monitor`) | `ProxyMonitorLive` with tab components for HTTP, WebSocket sessions and messages, connections, certificate errors, passthrough and metrics.
+| Search (`/search`) | `SearchLive`, with `Search.QueryBuilder` and the timeline aggregation.
+| Tests (`/tests`) | `TestsLive`, with the editor under `tests_live/` and the list, executions and scenarios tabs under `tests/`.
+| Routing rules (`/routing-rules`) | `RoutingRulesLive.Index`.
+| Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings: tabs for personal settings, security, API keys and SSL certificates.
+| Tenant (`/tenants/:id`) | `TenantShowLive`, tabs for members, proxy users, certificates of every kind, reverse sites.
+| Admin (`/admin`) | `AdminLive`, super-admin only: users, tenants, notifications.
+| Observatory (`/observatory`) | `ObservatoryLive` and its run and compare views.
+| Import, setup, sign-in, password | `ImportLive`, `SetupLive`, `SignInLive`, `ChangePasswordLive`.
+|===
+
+=== Page authentication
+
+Live routes are not gated by an authentication plug. They sit in
+`ash_authentication_live_session :authenticated_routes` under the plain
+`:browser` pipeline, which loads the session and runs one gate of its
+own, `require_password_changed`, which redirects the dead render to
+`/change-password`, exempting only `/change-password`, `/auth`, `/sign-in`
+and `/sign-out` by exact path or true sub-path so a future
+`/sign-in-history` cannot slip through a prefix match. Authentication
+itself is the `on_mount` each LiveView declares for itself. `LiveUserAuth` offers
+`:live_user_required` (redirect to `/sign-in` when absent, then to
+`/change-password` while `must_change_password` is set, then resolve the
+tenant), `:live_no_user` for sign-in and setup, and
+`:live_password_change` for the password page itself, which needs a user
+but must skip the gate it is the destination of. A page that forgets the
+declaration is not refused: it mounts with `current_user` nil and fails
+later, wherever it first dereferences it. What the hook does once it has a
+user, per-tab tenant selection and the notification banner, is in
+<<tenancy-and-auth>>, including how it kills the open pages of a user who
+was just disabled.
+
+=== Live data
+
+Live pages never subscribe to PubSub topics directly for traffic. They
+subscribe to `StreamBuffer` streams for the tenant, declare which tab is
+active, and receive batches (<<observability>>). Rows arrive in the
+LiveView as `{:stream_batch, type, batch}` and are folded into Phoenix
+streams, so the server keeps no copy of the rendered rows.
+
+Subscribing is half of the contract. `StreamBuffer` keeps its subscribers
+in its own state, so a restart drops every subscription and the page goes
+quiet rather than erroring. The monitor is the only page that recovers on
+its own: it monitors the buffer and resubscribes on `:DOWN`. The reason is
+read off the exit: a `:shutdown` or `:normal` exit is the node stopping
+and must not be resubscribed to, while a crash is resubscribed,
+remonitored and announced to the user, with the first batch's
+dropped-message count ignored because it counts what was lost while
+nobody was listening. The tests and routing-rules pages subscribe without
+monitoring, so a buffer crash leaves them quiet until they remount.
+`terminate/2` unsubscribes on all of them.
+
+Pause is a URL parameter. `Shared.FrozenWindow` expresses "paused" as
+`paused_at`, the millisecond timestamp of the moment the user paused,
+with no separate boolean, so a paused view can never disagree with the
+instant it is frozen at. The parameter gates live delivery *and* anchors
+every query window, because a list re-reads the database on remount (tab
+switch, reconnect, back navigation) and suppressing broadcasts alone would
+still let rows recorded during the pause appear. `Hooks.VisibilityHook`
+pauses timers when the browser tab is hidden, lets the process hibernate,
+and shows a short "woke up" indicator when the tab returns after long
+enough that hibernation happened.
+
+=== Bounded queries
+
+Traffic tables are bounded in the query, never sliced in memory. Three
+preparations under `Proxy.Preparations` enforce it. `RequireTimeRange` is
+installed on every partitioned traffic resource and refuses any read that
+cannot prune partitions, whichever action or relationship load issued it;
+a query counts as bounded when it filters on the UUIDv7 primary key or on
+a time range. `LimitDefaultDateRange` gives the UI search actions a
+24-hour default window and a scan cap. `DefaultTrafficWindow` covers the
+named reads that carry a filter of their own but no bound, which is
+exactly the case `LimitDefaultDateRange` skips; its default is one unit of
+the tenant's partition interval, a day, a week or a month, with no scan
+cap, and where the read exists because of another row it uses that row's
+own id as the floor instead. Neither preparation touches a query whose
+caller passed `date_from` or `date_to`. The
+MCP query guards apply the same rule at the tool boundary. Admin tables, which are small by nature, are read whole and
+sliced by `Shared.Pagination`, except users and tenants, which page in the
+database. Search runs on `SearchRepo`, a separate three-connection pool
+with a 30-second statement timeout, set on the query as a data-layer
+context so a slow search cannot starve the main pool.
+
+`RecordCache` is a shared TTL-bounded ETS cache for the short-lived
+memoisation that render paths need, such as resolving a proxy user's or
+rule's name for an expanded row. It replaced per-process dictionary caches
+that grew for the life of a LiveView and were never invalidated, so a
+renamed tenant kept its old name on screen.
+
+=== URL state
+
+Expanded rows, sort order and tree expansion live in the URL, so a
+reload, a shared link or the back button restores the view.
+`Shared.ExpansionIds` carries the last twelve hex characters of each
+expanded row's UUIDv7 rather than the whole id, and only the first fifty
+expansions are written out: past that the ids stay in the tab's assigns,
+so a reload or a shared link restores fifty rows and no more, which is the
+URL-length limit the short encoding was sized against. The leading
+characters are a millisecond timestamp shared by rows recorded together,
+the trailing ones are random, and over a thousand-row page the collision
+probability is
+around one in a billion. `Shared.TreePaths` writes down once the
+dot-joined path arithmetic that the tests, rules and search trees share,
+so "collapse this node and everything beneath it" is a prefix operation
+over a set. Search's tree mode groups in memory over the current page of
+up to a thousand rows.
+
+=== Timeline charts
+
+`Components.TimelineChart` renders ApexCharts through a hook for both the
+search timeline (requests, status codes, response time, body size) and the
+Metrics tab graphs. `Search.Timeline` fills the search chart one bucket at
+a time, a single count query per window, batched several buckets per task
+to amortise the message round-trip; total fill time scales with the
+number of buckets, which is the accepted trade-off for keeping each query
+fast at any range. The shared `TimelineChart` hook pads every series
+across the whole configured window before drawing, the search timeline
+included, because ApexCharts derives bar width from the smallest gap
+between points and shifts the axis by half a bar, so a ragged series
+re-lays the plot out sideways every time a bucket lands; past two thousand
+buckets it pads the data's own extent instead. A missing bucket is filled
+with zero for the count-shaped series and null for the value-shaped ones,
+because "no row" means "no traffic that minute" for a count and "nothing
+measured" for a latency. The Metrics tab appends the current minute as a
+provisional bucket and re-pushes it on the five-second live broadcast,
+unless the window is pinned (paused or a custom range) or narrowed to
+another node.
+
+=== Forms and components
+
+`core_components.ex` provides the `<.input>`, `<.icon>` and layout
+components every page uses, and `Layouts.app` wraps every template. Two
+LiveView behaviours are worth knowing before touching a form. A flash set
+inside a LiveComponent only reaches the parent if the same branch also
+navigates; a toast from a component is a `push_event` instead. And an
+`<input type="number">` swallows the change event while the browser
+considers the value malformed, so server-side validation of junk text
+never runs; nothing in the app currently works around it, so a numeric
+field's server-side validation only sees values the browser already
+accepted.

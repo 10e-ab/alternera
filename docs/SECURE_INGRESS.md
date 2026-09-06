@@ -7,8 +7,10 @@ behave exactly as before. Clients can authenticate with a **registered client
 certificate** presented during the TLS handshake, instead of (or in addition
 to) proxy credentials.
 
-Phase 1 of a two-phase plan: phase 2 (a local companion agent that speaks
-this protocol) is not started.
+Phase 1 of a two-phase plan. Phase 2, the companion relay that speaks this
+protocol (`reactive-proxy-secure-relay`), exists and is described under
+[Channel auth for the companion relay](#channel-auth-for-the-companion-relay-rpsr1)
+below.
 
 ## Licensing
 
@@ -78,7 +80,7 @@ TLS is off until all three hold:
      (authenticated). Boot logs name which source is active.
 
      The generated certificate is valid for one year and **auto-renews**
-     within 30 days of expiry (checked at boot and daily by
+     within 30 days of expiry (checked at boot and every four hours by
      `CertificateExpiryChecker`). Renewal reuses the **same keypair**, so
      public-key pins (`curl --pinnedpubkey`) keep working across renewals
      — but a renewal reissues the certificate itself, so clients pinning
@@ -534,8 +536,10 @@ Operational notes:
 
 ## Limitations
 
-- **No HTTP/2 on the proxy leg itself** (tunneled/absolute-form traffic to
-  upstreams is unaffected).
+- **No ALPN `h2` on the proxy leg.** The TLS leg does not advertise `h2`. An
+  HTTP/2 connection preface sent over the TLS leg is still served (the relay's
+  h2c clients rely on it); tunneled/absolute-form traffic to upstreams is
+  unaffected.
 
 ## Validation
 

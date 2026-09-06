@@ -241,6 +241,34 @@ end
 * All test scripts should be placed in the `scripts` directory, such as `scripts/test.sh`
 * All docs should be placed in the `docs` directory, such as `docs/PERFORMANCE_GUIDLINES.md`
 
+## Internals guide (`docs/internals/`)
+
+`docs/internals/` is the AsciiDoc developer guide (one chapter per subsystem
+under `chapters/`, Mermaid diagrams inline, committed SVGs under
+`chapters/images/`). It was audited line by line against the code and
+**must stay that way**: when a change alters a mechanism the guide
+describes (a default, a timeout, a limit, a port, a queue, a status code, an
+evaluation order, a cache, a supervisor child, a module's role), update the
+chapter in the same change. The guide describes what the code does, not
+what the spec says; verify against `lib/` and `config/`, never against
+`specs/` or this file.
+
+- Prose: concrete, present tense, mechanism and reasons; no marketing, no
+  status reports. A real code bug goes into a task chip, and the guide
+  documents the current behaviour honestly in the meantime.
+- Numbers, module names and config keys must match the code literally.
+- A wrapped line that starts with a number can become a list item; rewrap.
+- Render check before committing a docs change (the `rouge` gem warning is
+  pre-existing noise, anything else is yours):
+  `ASDF_RUBY_VERSION=3.4.3 asciidoctor -o /dev/null --failure-level=WARN docs/internals/index.adoc`
+- Diagrams: edit the Mermaid block in the chapter, then run
+  `scripts/build_internals_docs.sh` (needs `mmdc`) and commit the
+  regenerated SVG with the chapter. The script re-renders every diagram;
+  restore the SVGs whose source did not change so the diff carries no
+  renderer noise.
+- Never run `.specify/scripts/bash/update-agent-context.sh`; it empties
+  this file.
+
 ## Connecting to Running Instance
 When the Phoenix server is started with `iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server`, you can connect to it remotely and run commands:
 
@@ -881,8 +909,8 @@ the last Mint.WebSocket dep. Mint HTTP-client deletion already done (FR-024). St
 integrates with `StreamBudget` (RST_STREAM(REFUSED_STREAM) on exhaustion). Deferred to Phase 3.5:
 connection-pool integration (1:1 upstream mapping) + outbound-connection recording
 (`http_exchanges.outbound_connection_id` nil on streaming path). H1↔H2 *bridging* default-on
-flip (T093) gated on a 7-day canary (T092). See `docs/LEGACY_CODE_REMOVAL_PLAN.md`,
-`docs/STREAMING_POOL_INTEGRATION.md`, `docs/CANARY_024_BRIDGING.md`, `docs/024_HANDOFF.md`.
+flip (T093) gated on a 7-day canary (T092). The internals guide (`docs/internals/`,
+streaming-path chapter) is the current description of this path.
 
 ### Commands
 - `/specify [feature description]`: Create new feature specification
@@ -935,8 +963,7 @@ against an H1-only origin (finding F14). ⚠️ The probe's origin
 (`Conformance.ProbeUpstream`) never answers 4xx/5xx by design — a strict origin
 made 11 cases score as OUR pass. See `docs/CONFORMANCE_TESTING.md`.
 ⚠️ The suites FOUND defects; the fixing arc landed on `main` 2026-08-29 (the
-`conformance-fixes` branch is merged and deleted — do not look for it; plan
-for the H2 group: `docs/H2_CODEC_CONFORMANCE_PLAN.md`): the register is
+`conformance-fixes` branch is merged and deleted — do not look for it): the register is
 `docs/CONFORMANCE_FINDINGS.md` (FIXED F1–F5, F7–F13, F15–F23, F25–F28; OPEN
 in the proxy: F6 `Connection` forwarded upstream, F14 h2c prior knowledge on
 a cleartext upstream, F24 `Connection: keep-alive` on a closing error

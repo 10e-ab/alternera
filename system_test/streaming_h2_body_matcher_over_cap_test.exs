@@ -7,8 +7,8 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
   @moduledoc """
-  Phase B (H2) over-cap partial-flush — analogue of the H1 step 5
-  work in `docs/PHASE_B_H1_PARTIAL_FLUSH.md`.
+  H2 over-cap partial-flush — analogue of the H1 over-cap URL-mock case
+  in `streaming_body_matcher_over_cap_url_mock_test.exs`.
 
   Phase B's eligibility gate (`H2Codec.phase_b_eligible?/3`) admits a
   request when the advertised `content-length` is ≤ the inspection

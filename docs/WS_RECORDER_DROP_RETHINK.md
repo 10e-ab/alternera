@@ -519,8 +519,8 @@ notes remain parked above for the same trigger.
   send errors (see L1 verification notes above).
 - Working tree clean as of 2026-07-05 (branch up to date with
   `origin/024-streaming-bridging`). The load-test / doc edits from the previous
-  WS session (`load_test/load_test.exs`, `load_test/support/websocket_client.exs`,
-  `docs/PROXY_PROTOCOL_FLOWS.md`) all landed (`218effea`, `65d0650c`, and
+  WS session (`load_test/load_test.exs`, `load_test/support/websocket_client.exs`
+  and a since-deleted flows doc) all landed (`218effea`, `65d0650c`, and
   siblings).
 - Box fact: macOS clamps listen backlog to `kern.ipc.somaxconn=128`; don't run
   simultaneous connect bursts ≥1500 against one listener.

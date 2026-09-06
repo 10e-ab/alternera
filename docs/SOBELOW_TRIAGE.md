@@ -15,9 +15,8 @@ compiled-module atoms in `rules_compiler.ex` / `tests_compiler.ex`, literal-key
 recorder / forwarder / `search_live` file sinks at shifted line numbers. They
 are now in the baseline, which holds 207 fingerprints.
 
-This supersedes the triage section of `docs/SOBELOW_SCAN_RESULTS.md`, which is a
-2026-02-14 snapshot whose "likely false positive" claims were never verified
-call-site by call-site.
+This supersedes the 2026-02-14 scan snapshot (since deleted), whose "likely
+false positive" claims were never verified call-site by call-site.
 
 ## How the scans relate
 
