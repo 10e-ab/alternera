@@ -11,7 +11,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeDispositionTest do
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
+  alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
   alias ReactiveProxy.Proxy.Streaming.H2HolderRegistry
+  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
   alias ReactiveProxy.TrafficRepo
 
   @gate :h1_to_h2_bridge_disposition_gate
@@ -284,5 +286,107 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeDispositionTest do
     assert row.status_code == 200
     assert row.disposition == "upstream_aborted"
     assert row.abort_phase == "response_body"
+  end
+
+  test "upstream RST_STREAM ⇒ upstream_aborted, NOT client_aborted", %{tenant: tenant} do
+    # The inbound client here speaks HTTP/1.1 and has no way to reset a
+    # stream, so a `{:rst_stream, _}` finalize reason on this path is ALWAYS
+    # the upstream's. Routing it through `Disposition`'s client-side RST
+    # clause blamed the wrong side and stamped an `rst_stream_*` CLIENT
+    # reason on an upstream abort.
+    #
+    # Bandit will not reliably emit RST_STREAM on demand, so the upstream is
+    # scripted at the frame level: HEADERS + DATA (no END_STREAM), then
+    # RST_STREAM(CANCEL).
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, upstream_port} = :inet.port(listener)
+    parent = self()
+    upstream = spawn_link(fn -> scripted_resetting_upstream(listener, parent) end)
+    on_exit(fn -> Process.exit(upstream, :kill) end)
+
+    {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+    :ok = :gen_tcp.send(client, get_request(upstream_port, "/upstream-rst"))
+
+    assert_receive :upstream_sent_head, 5_000
+    assert {:ok, first} = :gen_tcp.recv(client, 0, 3_000)
+    assert first =~ "HTTP/1.1 200"
+    send(upstream, :reset_now)
+
+    row = fetch_row(tenant.id)
+    Task.shutdown(task, :brutal_kill)
+
+    assert row.status_code == 200
+    assert row.disposition == "upstream_aborted"
+    assert row.abort_reason == "upstream_reset"
+  end
+
+  # ── scripted resetting upstream (fake h2c server) ────────────────────────
+  #
+  # Serves a chunked-shaped response head plus one DATA frame WITHOUT
+  # END_STREAM, then RST_STREAMs on cue.
+  defp scripted_resetting_upstream(listener, parent) do
+    {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+    ps = h2_server_handshake(sock)
+    {{:headers, sid, _es?, _eh?, _block}, _ps} = server_recv_frame_of_type(sock, ps, :headers)
+
+    hpack = H2HpackCodecPair.new(4096, 4096)
+
+    {:ok, header_block, _hpack} =
+      H2HpackCodecPair.encode(hpack, [
+        {":status", "200"},
+        {"content-type", "application/octet-stream"}
+      ])
+
+    # HEADERS (END_HEADERS) + DATA, neither carrying END_STREAM.
+    :ok = :gen_tcp.send(sock, encode_frame(0x1, 0x4, sid, header_block))
+    :ok = :gen_tcp.send(sock, encode_frame(0x0, 0x0, sid, :binary.copy("a", 256)))
+    send(parent, :upstream_sent_head)
+
+    receive do
+      :reset_now -> :ok
+    after
+      5_000 -> :ok
+    end
+
+    # RST_STREAM(CANCEL = 0x8).
+    :ok = :gen_tcp.send(sock, encode_frame(0x3, 0x0, sid, <<0x8::32>>))
+
+    # Hold the socket open — closing would race a holder `{:closed, _}`
+    # broadcast into the exchange and mask the reset.
+    receive do
+      :never -> :ok
+    end
+  end
+
+  # Server side of the H2Connector handshake: consume the 24-byte client
+  # preface, then advertise empty server SETTINGS and ACK the client's.
+  defp h2_server_handshake(sock) do
+    {:ok, _preface} = :gen_tcp.recv(sock, 24, 5_000)
+    :ok = :gen_tcp.send(sock, encode_frame(0x4, 0x0, 0, <<>>))
+    :ok = :gen_tcp.send(sock, encode_frame(0x4, 0x1, 0, <<>>))
+    %{router: H2FrameRouter.new(), pending: []}
+  end
+
+  defp server_recv_frame_of_type(sock, %{pending: [frame | rest]} = ps, type) do
+    if elem(frame, 0) == type do
+      {frame, %{ps | pending: rest}}
+    else
+      server_recv_frame_of_type(sock, %{ps | pending: rest}, type)
+    end
+  end
+
+  defp server_recv_frame_of_type(sock, %{pending: []} = ps, type) do
+    case :gen_tcp.recv(sock, 0, 5_000) do
+      {:ok, bytes} ->
+        {:ok, frames, router} = H2FrameRouter.feed(ps.router, bytes)
+        server_recv_frame_of_type(sock, %{ps | router: router, pending: frames}, type)
+
+      other ->
+        raise "scripted upstream recv failed: #{inspect(other)}"
+    end
+  end
+
+  defp encode_frame(type, flags, stream_id, payload) do
+    <<byte_size(payload)::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
   end
 end

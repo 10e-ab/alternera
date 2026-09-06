@@ -329,6 +329,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
     assert row.response_delivered_bytes < row.response_body_size
   end
 
+  test "(i2) window-queued bytes are undelivered on CONNECTION teardown too", %{tenant: tenant} do
+    # Same accounting as (i), but reached through `cleanup_streams/2` instead
+    # of `release_stream/3`: the client vanishes with the stream still open,
+    # so the codec tears the whole connection down. That path omitted
+    # `undelivered_bytes:` and recorded every window-queued byte as delivered
+    # — in exactly the abnormal case an operator is looking at.
+    port = start_bandit(BigPlug)
+    conn = connect_recording(tenant)
+    conn = send_request(conn, 1, get_headers("127.0.0.1:#{port}", "/big"))
+
+    {{:headers, 1, false, true, _block}, conn} = recv_content_frame(conn)
+    # Let the codec pull the body from upstream and fill the client's window.
+    Process.sleep(300)
+    :gen_tcp.close(conn.sock)
+
+    row = fetch_row(tenant.id)
+    assert row.disposition == "client_aborted"
+    assert row.abort_reason == "inbound_closed"
+    assert row.response_advertised_bytes == 262_144
+    assert row.response_delivered_bytes < row.response_body_size
+  end
+
   test "(h) a completed stream ⇒ delivered, no abort fields", %{tenant: tenant} do
     port = start_bandit(EchoPlug)
     conn = connect_recording(tenant)

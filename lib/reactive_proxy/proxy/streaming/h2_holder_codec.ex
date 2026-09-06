@@ -806,7 +806,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       request_done? =
         MapSet.member?(state.inbound_done_sids, sid) or Map.get(stream, :inbound_done?, false)
 
-      emit_recording(state, sid, stream, termination: termination, request_done?: request_done?)
+      # Feature 038, step 2: same accounting as `release_stream/3` — response
+      # bytes captured into the recording but still queued behind the client's
+      # flow-control window never reached it. `close/2` clears
+      # `pending_send_bytes` only AFTER this pass, so the queue is still live
+      # here; without this an abnormal teardown (the case where it matters
+      # most) records every queued byte as delivered.
+      undelivered = Map.get(state.pending_send_bytes, sid, 0)
+
+      emit_recording(state, sid, stream,
+        termination: termination,
+        request_done?: request_done?,
+        undelivered_bytes: undelivered
+      )
 
       # Free any still-deferred InspectionBuffer decompressor on abnormal
       # teardown (RST / GOAWAY / idle timeout / codec catch) — otherwise the

@@ -12,7 +12,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
   """
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog, only: [with_log: 1]
+
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
+  alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.TrafficRepo
 
   setup do
@@ -146,6 +150,49 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
       other ->
         flunk("no exchange row recorded: #{inspect(other)}")
     end
+  end
+
+  # A spy matching GET <path>, so the response rides the spy body-buffering
+  # collector (`spy_collect_chunk/8`) rather than the plain streaming path.
+  defp create_spy(tenant, path) do
+    {:ok, spy} =
+      Test
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        name: "GET #{path}",
+        type: :spy,
+        enabled: true,
+        priority: 100,
+        status_code: 200,
+        conditions: %{
+          "1" => %{"type" => "method", "value" => "GET", "enabled" => true},
+          "2" => %{
+            "type" => "path",
+            "pattern" => path,
+            "operator" => "equals",
+            "enabled" => true
+          }
+        },
+        assertions: %{
+          "combinator" => "and",
+          "groups" => [],
+          "assertions" => [
+            # A RESPONSE BODY assertion is what makes the codec take the
+            # buffering collector (`spy_needs_response_body?/4`); a header or
+            # status assertion streams straight through.
+            %{
+              "id" => "assert-body",
+              "type" => "response_body",
+              "operator" => "not_empty",
+              "enabled" => true
+            }
+          ]
+        }
+      })
+      |> Ash.create(authorize?: false, tenant: tenant.id)
+
+    :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
+    spy
   end
 
   defp get_request(port, path \\ "/") do
@@ -395,6 +442,68 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
     assert row.disposition == "proxy_error"
     assert row.abort_phase == "request_body"
     assert row.abort_reason == "request_framing"
+  end
+
+  test "(j) spy overflow leg: the head-already-sent guard fires", %{tenant: tenant} do
+    # The spy body path buffers up to `body_inspect_max_bytes`; past the cap it
+    # switches to pass-through, writing the chunked head and then the buffered
+    # bytes in ONE collector call. A send failure there is tagged
+    # `{:head_sent, inner}` so the caller knows the head is already on the
+    # wire and must NOT splice a 502 after it.
+    #
+    # `H1Connection.recv_body_to/4` wraps every sink error as
+    # `{:inbound_send_failed, _}` first, so the tag arrives nested and the
+    # bare-shape match never fired: the guard was dead and the 502 went out
+    # behind the head. The warning below is emitted only on the guarded leg.
+    #
+    # A cap big enough that the buffered blob the overflow leg flushes dwarfs
+    # any socket buffer: the small head write lands, the buffered write that
+    # follows it in the same call cannot.
+    spy_tenant = ReactiveProxy.TestHelpers.create_tenant(%{body_inspect_max_bytes: 400_000})
+    create_spy(spy_tenant, "/spy-overflow")
+
+    port =
+      start_upstream(fn sock, parent ->
+        {:ok, _} = read_head(sock)
+        :ok = :gen_tcp.send(sock, "HTTP/1.1 200 OK\r\nContent-Length: #{@big_len}\r\n\r\n")
+        send(parent, :head_sent)
+        # Nothing reaches the client while the spy buffers, so the client is
+        # long gone by the time the cap is crossed.
+        Process.sleep(150)
+
+        Enum.reduce_while(1..40, :ok, fn _, _ ->
+          case :gen_tcp.send(sock, :binary.copy("z", 25_000)) do
+            :ok -> {:cont, :ok}
+            _ -> {:halt, :ok}
+          end
+        end)
+      end)
+
+    # The test env runs `config :logger, level: :none`; raise it for this
+    # module only so the guard's warning reaches the capture handler.
+    Logger.put_module_level(H1PoolForwarder, :warning)
+    on_exit(fn -> Logger.delete_module_level(H1PoolForwarder) end)
+
+    {row, log} =
+      with_log(fn ->
+        {client, task} = start_forwarder(tenant_id: spy_tenant.id, upstream_scheme: :http)
+        :ok = :gen_tcp.send(client, get_request(port, "/spy-overflow"))
+        assert_receive :head_sent, 3_000
+        # A PLAIN close (FIN, not this file's usual linger-0 RST) on purpose:
+        # the overflow leg's small head write still lands in the kernel
+        # buffer, so the failure falls on the big buffered write after it.
+        :gen_tcp.close(client)
+
+        row = fetch_row(spy_tenant.id)
+        finish(task)
+        row
+      end)
+
+    assert log =~ "spy response body failed after head sent"
+    # And the row still names the client, not an unclassified proxy error.
+    assert row.disposition == "client_aborted"
+    assert row.abort_reason == "inbound_send_failed"
+    _ = tenant
   end
 
   test "(i) a complete exchange ⇒ delivered, no abort fields", %{tenant: tenant} do

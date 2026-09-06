@@ -172,6 +172,9 @@ defmodule ReactiveProxy.Proxy.Streaming.DispositionTest do
       {{:alpn_no_h2_cached, :no_alpn}, {:upstream_aborted, :upstream_unreachable}},
       {{:tls_alert, {:handshake_failure, "x"}}, {:upstream_aborted, :upstream_tls_error}},
       {{:tls_connect_failed, {:tls_alert, {:x, "y"}}}, {:upstream_aborted, :upstream_tls_error}},
+      {{:tls_connect_failed, {:options, :bad_cacertfile}},
+       {:upstream_aborted, :upstream_tls_error}},
+      {{:tls_connect_failed, :ssl_not_started}, {:upstream_aborted, :upstream_tls_error}},
       {{:tls_verification_failed, :expired}, {:upstream_aborted, :upstream_tls_error}},
       {{:tls_opts_unavailable, :x}, {:upstream_aborted, :upstream_tls_error}},
       {{:client_cert_rejected, "h", "fp"}, {:upstream_aborted, :upstream_tls_error}},
@@ -181,6 +184,20 @@ defmodule ReactiveProxy.Proxy.Streaming.DispositionTest do
       {{:goaway_refused, 0x7}, {:upstream_aborted, :upstream_goaway}},
       {{:upstream_framing, :bad_chunk}, {:upstream_aborted, :upstream_protocol_error}},
       {:invalid_chunk_size, {:upstream_aborted, :upstream_protocol_error}},
+      # An H2 RST_STREAM the UPSTREAM sent. Distinct term from `{:rst_stream,
+      # _}` (which is always the client): on the H1->H2 bridge the client
+      # speaks HTTP/1.1 and cannot reset a stream at all.
+      {{:upstream_rst_stream, 0x8}, {:upstream_aborted, :upstream_reset}},
+      {{:upstream_rst_stream, 0x0}, {:upstream_aborted, :upstream_reset}},
+      {{:upstream_rst_stream, 0x2}, {:upstream_aborted, :upstream_reset}},
+      {{:upstream_rst_stream, 0x7}, {:upstream_aborted, :upstream_reset}},
+      {{:upstream_rst_stream, 0xB}, {:upstream_aborted, :upstream_reset}},
+      {{:upstream_rst_stream, 0x77}, {:upstream_aborted, :upstream_reset}},
+      # Framing-shaped codes carry the more specific reason.
+      {{:upstream_rst_stream, 0x1}, {:upstream_aborted, :upstream_protocol_error}},
+      {{:upstream_rst_stream, 0x3}, {:upstream_aborted, :upstream_protocol_error}},
+      {{:upstream_rst_stream, 0x6}, {:upstream_aborted, :upstream_protocol_error}},
+      {{:upstream_rst_stream, 0x9}, {:upstream_aborted, :upstream_protocol_error}},
       {{:send_error, :send_queue_overflow}, {:upstream_aborted, :upstream_send_failed}},
       {{:upstream_send_failed, :closed}, {:upstream_aborted, :upstream_send_failed}},
       # ── proxy side ─────────────────────────────────────────────────
@@ -237,6 +254,29 @@ defmodule ReactiveProxy.Proxy.Streaming.DispositionTest do
 
       assert log =~ "unclassified termination"
       assert log =~ "{:something_new, 42}"
+    end
+
+    test "a TLS-connect wrapper never warns, whatever it wraps" do
+      # The wrapper is already as specific as the vocabulary gets, so the
+      # inner term must not be run through the warning-emitting fallback.
+      Logger.put_module_level(Disposition, :warning)
+      on_exit(fn -> Logger.delete_module_level(Disposition) end)
+
+      log =
+        capture_log(fn ->
+          for inner <- [{:options, :bad_cacertfile}, :ssl_not_started, {:totally_new, 1}] do
+            assert Disposition.classify({:tls_connect_failed, inner}) ==
+                     {:upstream_aborted, :upstream_tls_error}
+          end
+        end)
+
+      refute log =~ "unclassified termination"
+    end
+
+    test "an upstream RST_STREAM is never blamed on the client" do
+      for code <- 0..0xF do
+        assert {:upstream_aborted, _} = Disposition.classify({:upstream_rst_stream, code})
+      end
     end
 
     test "every expected termination in the table is inside the vocabulary" do

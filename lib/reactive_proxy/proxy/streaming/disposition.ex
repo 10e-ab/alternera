@@ -177,17 +177,26 @@ defmodule ReactiveProxy.Proxy.Streaming.Disposition do
   def classify({:goaway_refused, _}), do: {:upstream_aborted, :upstream_goaway}
   def classify({:upstream_framing, _}), do: {:upstream_aborted, :upstream_protocol_error}
   def classify(:invalid_chunk_size), do: {:upstream_aborted, :upstream_protocol_error}
+
+  # An H2 RST_STREAM the UPSTREAM sent. Deliberately a different term from
+  # `{:rst_stream, _}` above, which always means the client cancelled: on the
+  # H1->H2 bridge the client speaks HTTP/1.1 and cannot reset a stream at all,
+  # so routing an upstream reset through the client clause would blame the
+  # wrong side. The RFC 9113 §7 code names are NOT reused here — they are
+  # client reasons — but the framing-shaped codes earn the more specific
+  # `:upstream_protocol_error`. The raw code is logged at the emit site.
+  def classify({:upstream_rst_stream, code}) when is_integer(code),
+    do: {:upstream_aborted, upstream_rst_reason(code)}
+
   def classify({:send_error, _}), do: {:upstream_aborted, :upstream_send_failed}
   def classify({:upstream_send_failed, _}), do: {:upstream_aborted, :upstream_send_failed}
 
-  # Wrappers `UpstreamFailure.describe/1` also unwraps: the inner term decides,
-  # except a TLS wrapper around a non-TLS reason stays a dial failure.
-  def classify({:tls_connect_failed, inner}) do
-    case classify(inner) do
-      {:upstream_aborted, :upstream_tls_error} = t -> t
-      _ -> {:upstream_aborted, :upstream_tls_error}
-    end
-  end
+  # Wrappers `UpstreamFailure.describe/1` also unwraps. A TLS-connect wrapper
+  # is already as specific as the vocabulary gets, whatever it wraps
+  # (`{:tls_alert, _}`, `{:options, _}`, `:ssl_not_started`, ...), so the inner
+  # term is not consulted at all — running it through `classify/1` would emit a
+  # bogus "unclassified termination" warning for every non-alert inner reason.
+  def classify({:tls_connect_failed, _inner}), do: {:upstream_aborted, :upstream_tls_error}
 
   def classify({:connect_failed, inner}), do: unwrap_dial(inner)
   def classify({:pool_acquire, inner}), do: unwrap_dial(inner)
@@ -219,6 +228,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Disposition do
       _ -> {:upstream_aborted, :upstream_unreachable}
     end
   end
+
+  # PROTOCOL_ERROR / FLOW_CONTROL_ERROR / FRAME_SIZE_ERROR / COMPRESSION_ERROR
+  # say the upstream's framing was wrong; every other code is a plain reset.
+  defp upstream_rst_reason(code) when code in [0x1, 0x3, 0x6, 0x9],
+    do: :upstream_protocol_error
+
+  defp upstream_rst_reason(_code), do: :upstream_reset
 
   # `classify/1` without the fallback warning, for wrappers whose inner term
   # is allowed to be anything (the wrapper itself decides the disposition).

@@ -160,4 +160,69 @@ defmodule ReactiveProxy.Testing.CreateFromExchangeDispositionTest do
       assert {:ok, %Test{}} = AutoMockCreator.create_test_from_view(view, "session-b", tenant.id)
     end
   end
+
+  # The UPDATE path needs the same gate as create, and for a sharper reason:
+  # create refuses and leaves nothing behind, while an ungated update
+  # OVERWRITES a working mock with the aborted exchange's short body. The
+  # `truncated_response?/1` guard already there does not cover this — it reads
+  # `response_is_truncated`, which is about the CAPTURE limit, not about who
+  # ended the exchange.
+  describe "AutoMockCreator update (REACTIVE-PROXY-TEST-UPDATE)" do
+    setup %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{})
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "session-upd", tenant.id)
+      %{good_body: test.response_text_body}
+    end
+
+    test "update_mock/4 refuses a non-delivered row and keeps the mock body", %{
+      tenant: tenant,
+      good_body: good_body
+    } do
+      aborted = create_exchange(tenant, Map.merge(@aborted, %{response_text_body: "trunc"}))
+
+      assert {:error, :not_delivered} =
+               AutoMockCreator.update_mock(aborted.id, "session-upd", tenant.id)
+
+      assert [%Test{response_text_body: ^good_body}] = tests_for(tenant, "session-upd")
+    end
+
+    test "update_mock_from_view/4 refuses a non-delivered in-memory view", %{
+      tenant: tenant,
+      good_body: good_body
+    } do
+      exchange = create_exchange(tenant, %{response_text_body: "trunc"})
+
+      view =
+        exchange
+        |> Map.from_struct()
+        |> Map.put(:disposition, :upstream_aborted)
+        |> Map.put(:abort_phase, :response_body)
+        |> Map.put(:abort_reason, :upstream_closed)
+
+      assert {:error, :not_delivered} =
+               AutoMockCreator.update_mock_from_view(view, "session-upd", tenant.id)
+
+      assert [%Test{response_text_body: ^good_body}] = tests_for(tenant, "session-upd")
+    end
+
+    test "a delivered exchange still updates the mock", %{tenant: tenant, good_body: good_body} do
+      fresh =
+        create_exchange(tenant, %{
+          disposition: :delivered,
+          response_text_body: ~s({"name":"Bob"})
+        })
+
+      assert {:ok, _} = AutoMockCreator.update_mock(fresh.id, "session-upd", tenant.id)
+
+      assert [%Test{response_text_body: updated}] = tests_for(tenant, "session-upd")
+      refute updated == good_body
+      assert updated =~ "Bob"
+    end
+  end
+
+  # `test_id` is a CONDITION on the test, not an attribute — and each of these
+  # cases has exactly one test in its tenant, so read them all.
+  defp tests_for(tenant, _test_id) do
+    Ash.read!(Test, authorize?: false, tenant: tenant.id)
+  end
 end

@@ -4302,6 +4302,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp bridge_termination(:complete), do: Disposition.delivered()
   defp bridge_termination(nil), do: Disposition.delivered()
+
+  # The translator's `{:rst_stream, code}` is set only by
+  # `handle_rst_stream_abort/2` — an UPSTREAM reset. The inbound client here
+  # speaks HTTP/1.1 and has no way to reset a stream, so it must not go
+  # through `Disposition`'s client-side RST clause; re-tag it for the side
+  # that actually sent it.
+  defp bridge_termination({:rst_stream, code}) when is_integer(code),
+    do: Disposition.classify({:upstream_rst_stream, code})
+
   defp bridge_termination(reason), do: Disposition.classify(reason)
 
   # A failure while the bridge was still forwarding the CLIENT's request
@@ -5268,18 +5277,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         finalize_spy_buffered(state, conn, parsed, acc, resp_headers, status, spy_info, fold)
 
       {:error, reason, fold, _conn} ->
-        # `fold.rec` carries the upstream status/headers plus whatever
-        # body prefix was captured before the failure.
-        emit_failure_recording_with_status(state, parsed, fold.rec, reason)
-
-        # `{:head_sent, _}` is spy_collect_chunk's overflow-leg signal that
-        # the chunked head hit the wire in the same collector call that then
-        # failed — fold.head_sent? is stale (pre-call) in that case.
+        # `{:head_sent, _}` is spy_collect_chunk's overflow-leg signal that the
+        # chunked head hit the wire in the same collector call that then
+        # failed — `fold.head_sent?` is stale (pre-call) in that case.
+        #
+        # It arrives NESTED: `H1Connection.recv_body_to/4` wraps every sink
+        # error as `{:inbound_send_failed, reason}` before returning it (all
+        # six of its sink-error sites do), so the bare shape never reaches
+        # here. Matching only the bare one left the guard dead — `head_sent?`
+        # stayed false and `run_transaction` spliced a 502 after a head and
+        # body chunks that were already on the wire, the exact outcome the
+        # tag exists to prevent. Unwrap to the plain send failure so the
+        # recording still classifies as `client_aborted/inbound_send_failed`.
         {head_sent?, reason} =
           case reason do
+            {:inbound_send_failed, {:head_sent, inner}} -> {true, {:inbound_send_failed, inner}}
             {:head_sent, inner} -> {true, inner}
             other -> {fold.head_sent?, other}
           end
+
+        # `fold.rec` carries the upstream status/headers plus whatever
+        # body prefix was captured before the failure.
+        emit_failure_recording_with_status(state, parsed, fold.rec, reason)
 
         if head_sent? do
           # The overflow leg already put the chunked head + leading chunks on
