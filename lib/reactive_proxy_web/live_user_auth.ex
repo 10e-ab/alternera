@@ -184,6 +184,13 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       tenant_membership_includes?(user, tenant_id)
   end
 
+  # A DISABLED membership grants nothing: the JSON:API router, the MCP
+  # session plug and `Checks.ActorTenantMembership` all honour the flag, and
+  # the browser must agree — before this, disabling a membership revoked API
+  # and MCP access while the user could still list, switch into and use the
+  # tenant here. The preloaded `user.tenant_memberships` carries every row,
+  # so the flag is checked per membership; `load_user_tenants/1` filters it
+  # out at the query.
   defp tenant_membership_includes?(user, tenant_id) do
     memberships =
       case user.tenant_memberships do
@@ -191,14 +198,20 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
         _ -> load_user_tenants(user)
       end
 
-    Enum.any?(memberships, &(to_string(&1.tenant_id) == to_string(tenant_id)))
+    Enum.any?(memberships, fn membership ->
+      not membership_disabled?(membership) and
+        to_string(membership.tenant_id) == to_string(tenant_id)
+    end)
   end
+
+  defp membership_disabled?(%{disabled: true}), do: true
+  defp membership_disabled?(_), do: false
 
   defp load_user_tenants(current_user) do
     query =
       ReactiveProxy.Accounts.UserTenantMembership
-      |> Ash.Query.select([:id, :tenant_id, :role])
-      |> Ash.Query.filter(user_id == ^current_user.id)
+      |> Ash.Query.select([:id, :tenant_id, :role, :disabled])
+      |> Ash.Query.filter(user_id == ^current_user.id and disabled == false)
       |> Ash.Query.load(
         tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name, :disabled])
       )
@@ -528,7 +541,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   defp claim_enabled_tenant(socket, user) do
     query =
       UserTenantMembership
-      |> Ash.Query.filter(user_id == ^user.id and tenant.disabled == false)
+      |> Ash.Query.filter(user_id == ^user.id and disabled == false and tenant.disabled == false)
       |> Ash.Query.select([:id, :tenant_id])
       |> Ash.Query.limit(1)
 

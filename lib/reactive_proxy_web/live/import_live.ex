@@ -46,10 +46,10 @@ defmodule ReactiveProxyWeb.ImportLive do
     tenant_id = params["tenant_id"] || socket.assigns.current_user.current_tenant_id
     user = socket.assigns.current_user
 
-    # Verify the user has a membership to the target tenant
+    # Verify the user has an ENABLED membership to the target tenant
     membership_query =
       ReactiveProxy.Accounts.UserTenantMembership
-      |> Ash.Query.filter(user_id == ^user.id and tenant_id == ^tenant_id)
+      |> Ash.Query.filter(user_id == ^user.id and tenant_id == ^tenant_id and disabled == false)
 
     has_membership =
       case Ash.read(membership_query, actor: user) do

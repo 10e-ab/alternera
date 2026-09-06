@@ -111,6 +111,25 @@ defmodule ReactiveProxy.ReverseProxy.ReverseProxyTelemetryTest do
              "a pre-resolution refusal must not claim a tenant: #{inspect(meta)}"
     end
 
+    test "a plaintext foreign-authority 421 is attributed to the Host-matched site", ctx do
+      # The Host matched a site before this refusal fired, so the owning
+      # tenant should see it in front_door_refusals. On the plaintext listener
+      # there is no SNI-pinned entry, and this used to be counted in the
+      # installation-global unattributed bucket instead.
+      request =
+        "GET http://#{unique_hostname("elsewhere")}/x HTTP/1.1\r\n" <>
+          "Host: #{ctx.host}\r\n" <>
+          "Connection: close\r\n\r\n"
+
+      assert {:ok, %{status: 421}} = raw_h1_request(ctx.http_port, request)
+
+      assert {%{count: 1}, meta} = assert_event(ctx.ref, @refused, timeout: 2_000)
+      assert meta.status == 421
+      assert meta.reason == :foreign_authority
+      assert meta.tenant_id == ctx.tenant.id
+      assert meta.site_id == ctx.site.id
+    end
+
     test "CONNECT emits refused 405 attributed to the pinned site's tenant", ctx do
       # CONNECT arrives on the TLS listener where SNI already pinned the
       # site, so the refusal IS tenant-attributable.

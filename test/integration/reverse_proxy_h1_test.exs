@@ -16,6 +16,9 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.ReverseProxyTestHelpers
+  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
+
+  alias ReactiveProxy.Proxy.ConnectionTracker
 
   @moduletag :integration
   @moduletag :reverse_proxy
@@ -373,6 +376,48 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
       assert response.status == 200
       assert upstream_request_count(ctx.upstream) == 1
     end
+  end
+
+  describe "ConnectionTracker classification" do
+    # The Listener registers every reverse connection as `:pending` before the
+    # head is read. Until the ingress promoted it, the row stayed `:pending`
+    # with a nil shutdown target for the connection's whole life, so the
+    # shutdown coordinator force-killed it in phase 1 instead of letting a
+    # mid-response handler finish, and `/up` / the monitor counted it as a
+    # protocol-less connection.
+    test "a dispatched plain-HTTP connection is tracked as :http with a socket target", ctx do
+      slow_upstream = start_upstream!(delay_ms: 1_500)
+      slow_host = unique_hostname("slow")
+      create_reverse_site!(ctx.tenant, hostname: slow_host, upstream_port: slow_upstream.port)
+
+      ConnectionTracker.init_table()
+      before = tracked_conn_ids()
+
+      {:ok, client} = open_http_client(ctx.http_port)
+      :ok = send_raw(client, build_h1_request("GET", "/slow", [{"Host", slow_host}]))
+
+      # The response is still pending at the upstream, so the handler is
+      # inside the codec — exactly where a shutdown would find it.
+      row =
+        assert_eventually(fn ->
+          new_rows = Enum.reject(tracked_rows(), fn {id, _, _, _, _} -> id in before end)
+
+          assert [row] = new_rows,
+                 "expected exactly one new tracked connection, got #{inspect(new_rows)}"
+
+          row
+        end)
+
+      assert {_conn_id, pid, _last_activity, :http, {:sync_socket, socket, :gen_tcp}} = row
+      assert Process.alive?(pid)
+      assert is_port(socket)
+
+      assert {:ok, %{status: 200}} = recv_http_response(client)
+      close_client(client)
+    end
+
+    defp tracked_rows, do: :ets.tab2list(:proxy_connections)
+    defp tracked_conn_ids, do: MapSet.new(tracked_rows(), fn {id, _, _, _, _} -> id end)
   end
 
   describe "upstream failure surfaces" do

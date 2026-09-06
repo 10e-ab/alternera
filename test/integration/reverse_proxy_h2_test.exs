@@ -29,6 +29,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
   import Bitwise
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
   alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
   alias ReactiveProxy.ReverseProxyTestHelpers, as: RP
@@ -86,6 +87,37 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
       upstream_a: upstream_a,
       upstream_b: upstream_b
     }
+  end
+
+  describe "ConnectionTracker classification" do
+    # Same defect as the H1 door: the Listener's `:pending` row was never
+    # promoted, so the shutdown coordinator force-killed h2 reverse connections
+    # in phase 1 instead of sending them `:graceful_shutdown` (GOAWAY + drain).
+    test "a dispatched h2 connection is tracked as :http2 with a message target", ctx do
+      ConnectionTracker.init_table()
+      before = MapSet.new(:ets.tab2list(:proxy_connections), fn {id, _, _, _, _} -> id end)
+
+      {sock, _ps} = h2_connect(ctx.tls_port, ctx.host_a)
+
+      row =
+        assert_eventually(fn ->
+          new_rows =
+            Enum.reject(:ets.tab2list(:proxy_connections), fn {id, _, _, _, _} ->
+              id in before
+            end)
+
+          assert [row] = new_rows,
+                 "expected exactly one new tracked connection, got #{inspect(new_rows)}"
+
+          row
+        end)
+
+      assert {_conn_id, pid, _last_activity, :http2, {:http2, target_pid}} = row
+      assert target_pid == pid
+      assert Process.alive?(pid)
+
+      :ssl.close(sock)
+    end
   end
 
   describe "H2 ingress bridging to an HTTP/1.1-only upstream" do

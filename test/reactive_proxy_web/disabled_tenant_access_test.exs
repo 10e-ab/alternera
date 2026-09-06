@@ -6,10 +6,12 @@ defmodule ReactiveProxyWeb.DisabledTenantAccessTest do
   """
   use ReactiveProxyWeb.ConnCase, async: false
 
+  import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
   require Ash.Query
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxyWeb.LiveUserAuth
 
   defp user_with_membership(tenant, attrs \\ %{}) do
@@ -20,6 +22,26 @@ defmodule ReactiveProxyWeb.DisabledTenantAccessTest do
 
   defp disable!(tenant) do
     Ash.update!(tenant, %{disabled: true}, action: :update, authorize?: false)
+  end
+
+  defp disable_membership!(user, tenant) do
+    {:ok, [membership]} =
+      UserTenantMembership.by_user_and_tenant(user.id, tenant.id,
+        authorize?: false,
+        tenant: tenant.id
+      )
+
+    Ash.update!(membership, %{disabled: true}, authorize?: false, tenant: tenant.id)
+  end
+
+  defp reload_user(user), do: Ash.get!(ReactiveProxy.Accounts.User, user.id, authorize?: false)
+
+  # Tenant switching outside the current tenant is licence-gated; enable it so
+  # a refusal below is the membership check, not the licence check (the flash
+  # text pins which one fired).
+  defp enable_multi_tenant! do
+    ReactiveProxy.Licensing.put_test_override(:pro, true)
+    ReactiveProxy.Licensing.put_test_override(:features, %{multi_tenant: true})
   end
 
   describe "resolve_tenant_from_params/2" do
@@ -151,6 +173,134 @@ defmodule ReactiveProxyWeb.DisabledTenantAccessTest do
                LiveUserAuth.resolve_tenant_from_params(%{"tenant_id" => tenant.id}, user)
 
       assert resolved.name == renamed.name
+    end
+  end
+
+  # A disabled MEMBERSHIP (as opposed to a disabled tenant) is honoured by the
+  # JSON:API router, the MCP session plug and Checks.ActorTenantMembership.
+  # The browser used to ignore it: the user could still list, switch into and
+  # work in the tenant.
+  describe "disabled membership" do
+    test "has_tenant_access?/2 refuses it when memberships are loaded from the DB" do
+      tenant = create_tenant()
+      user = user_with_membership(tenant)
+      assert LiveUserAuth.has_tenant_access?(user, tenant.id)
+
+      disable_membership!(user, tenant)
+
+      refute LiveUserAuth.has_tenant_access?(reload_user(user), tenant.id)
+    end
+
+    test "has_tenant_access?/2 refuses it when memberships are preloaded on the user" do
+      tenant = create_tenant()
+      user = user_with_membership(tenant)
+      disable_membership!(user, tenant)
+
+      user = Ash.load!(reload_user(user), [:tenant_memberships], authorize?: false)
+      assert [%{disabled: true}] = user.tenant_memberships
+
+      refute LiveUserAuth.has_tenant_access?(user, tenant.id)
+    end
+
+    test "resolve_tenant_from_params/2 answers :no_access" do
+      tenant = create_tenant()
+      user = user_with_membership(tenant)
+      disable_membership!(user, tenant)
+
+      assert {:error, :no_access} =
+               LiveUserAuth.resolve_tenant_from_params(
+                 %{"tenant_id" => tenant.id},
+                 reload_user(user)
+               )
+    end
+
+    test "mount parks the user in an enabled membership, never a disabled one" do
+      revoked = create_tenant()
+      enabled = create_tenant()
+      user = create_user(%{})
+      create_membership(user, revoked)
+      create_membership(user, enabled)
+      disable_membership!(user, revoked)
+
+      socket = mount_socket(reload_user(user))
+
+      assert socket.assigns.current_tenant_id == enabled.id
+    end
+
+    test "the rendered tenant switcher omits it", %{conn: conn} do
+      enable_multi_tenant!()
+      home = create_tenant()
+      revoked = create_tenant()
+      user = create_user(%{timezone: "UTC"})
+      create_membership(user, home)
+      create_membership(user, revoked)
+
+      user =
+        Ash.update!(reload_user(user), %{current_tenant_id: home.id},
+          action: :set_current_tenant,
+          authorize?: false
+        )
+
+      disable_membership!(user, revoked)
+
+      {:ok, view, _html} = live(log_in_user(conn, user), "/monitor?monitor_tab=http")
+
+      hrefs =
+        view
+        |> render()
+        |> Floki.parse_fragment!()
+        |> Floki.find("a[data-tenant-switch]")
+        |> Floki.attribute("href")
+
+      assert Enum.any?(hrefs, &(&1 =~ home.id)),
+             "the switcher rendered no links: #{inspect(hrefs)}"
+
+      refute Enum.any?(hrefs, &(&1 =~ revoked.id)),
+             "a disabled membership must not be offered by the switcher: #{inspect(hrefs)}"
+    end
+
+    test "GET /switch-tenant refuses it and leaves the current tenant alone", %{conn: conn} do
+      enable_multi_tenant!()
+      home = create_tenant()
+      revoked = create_tenant()
+      user = create_user(%{})
+      create_membership(user, home)
+      create_membership(user, revoked)
+
+      user =
+        Ash.update!(reload_user(user), %{current_tenant_id: home.id},
+          action: :set_current_tenant,
+          authorize?: false
+        )
+
+      disable_membership!(user, revoked)
+
+      conn = conn |> log_in_user(user) |> get("/switch-tenant/#{revoked.id}")
+
+      assert redirected_to(conn)
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "don't have access"
+      assert reload_user(user).current_tenant_id == home.id
+    end
+
+    test "GET /switch-tenant still works for an enabled membership", %{conn: conn} do
+      enable_multi_tenant!()
+      home = create_tenant()
+      other = create_tenant()
+      user = create_user(%{})
+      create_membership(user, home)
+      create_membership(user, other)
+
+      user =
+        Ash.update!(reload_user(user), %{current_tenant_id: home.id},
+          action: :set_current_tenant,
+          authorize?: false
+        )
+
+      conn = conn |> log_in_user(user) |> get("/switch-tenant/#{other.id}")
+
+      assert redirected_to(conn)
+      assert is_nil(Phoenix.Flash.get(conn.assigns.flash, :error))
+      assert reload_user(user).current_tenant_id == other.id
     end
   end
 

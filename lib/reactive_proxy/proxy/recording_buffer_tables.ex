@@ -73,6 +73,19 @@ defmodule ReactiveProxy.Proxy.RecordingBufferTables do
   end
 
   @doc """
+  Supervisor `shutdown:` budget (ms) shared by the four recording buffers.
+
+  Each buffer's `terminate/2` flushes what is still in its ETS table, and
+  that flush is DB round trips with retry — well past the 5000ms default a
+  `use GenServer` child spec gets, after which the supervisor `:brutal_kill`s
+  the buffer mid-drain. Configurable via `:recording_buffer_shutdown_ms`.
+  """
+  @spec shutdown_budget_ms() :: pos_integer()
+  def shutdown_budget_ms do
+    Application.get_env(:reactive_proxy, :recording_buffer_shutdown_ms, 30_000)
+  end
+
+  @doc """
   Asserts that `module`'s recording-buffer ETS tables exist (created and
   owned by this process). Buffer children call this from `init/1` instead
   of creating tables themselves: a missing table means the child started

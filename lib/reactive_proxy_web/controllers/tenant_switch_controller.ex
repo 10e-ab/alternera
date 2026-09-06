@@ -26,9 +26,11 @@ defmodule ReactiveProxyWeb.TenantSwitchController do
   defp do_switch_tenant(conn, current_user, tenant_id) do
     user_id = current_user.id
 
+    # A disabled membership must not be switchable into — the API and MCP
+    # surfaces already refuse it, and the switcher never lists it.
     query =
       ReactiveProxy.Accounts.UserTenantMembership
-      |> Ash.Query.filter(user_id == ^user_id and tenant_id == ^tenant_id)
+      |> Ash.Query.filter(user_id == ^user_id and tenant_id == ^tenant_id and disabled == false)
 
     case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [_membership | _]} ->

@@ -56,6 +56,20 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBuffer do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
 
+  @doc false
+  # `terminate/2` drains the buffer table to the DB; give it the shared
+  # recording-buffer budget instead of the 5000ms `use GenServer` default,
+  # which would `:brutal_kill` the flush mid-drain on a clean SIGTERM.
+  def child_spec(opts) do
+    %{
+      id: __MODULE__,
+      start: {__MODULE__, :start_link, [opts]},
+      type: :worker,
+      restart: :permanent,
+      shutdown: RecordingBufferTables.shutdown_budget_ms()
+    }
+  end
+
   @doc """
   Buffer a WebSocket message for durable insert. Writes straight into the ETS
   buffer table (no GenServer round-trip); the flusher drains it. Fire-and-forget.
@@ -99,6 +113,12 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBuffer do
 
   @impl true
   def init(opts) do
+    # Without this the supervisor's `:shutdown` exit signal kills the process
+    # outright and `terminate/2` never runs — rows still in the ETS table at
+    # a clean SIGTERM were lost, and the flush-on-shutdown below was dead
+    # code. Trapping turns the signal into the parent-EXIT message that
+    # GenServer routes to `terminate/2`.
+    Process.flag(:trap_exit, true)
     RecordingBufferTables.ensure_tables!(__MODULE__)
 
     config = %{

@@ -413,6 +413,31 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   def check_test_header(_), do: :no_header
 
+  @doc """
+  True when the request carries a REACTIVE-PROXY-TEST-{CREATE,UPDATE,DELETE}
+  header, i.e. it is an auto-mock MUTATION. Such requests must reach the
+  upstream so the post-emit `AutoMockDispatch` hook captures the REAL
+  response — never short-circuit them on an existing mock (an UPDATE would
+  otherwise re-record the stale mock's own answer as the "real" one, and the
+  upstream route would never be hit). Shared by the H1 and H2 codecs so the
+  two doors cannot disagree; accepts the header list form both decode into.
+  """
+  @spec auto_mock_mutation?([{String.t(), String.t()}] | map()) :: boolean()
+  def auto_mock_mutation?(headers) when is_list(headers) do
+    headers |> Map.new() |> auto_mock_mutation?()
+  end
+
+  def auto_mock_mutation?(headers) when is_map(headers) do
+    case check_test_header(headers) do
+      {:auto_create, _, _} -> true
+      {:auto_update, _, _} -> true
+      {:auto_delete, _, _} -> true
+      _ -> false
+    end
+  end
+
+  def auto_mock_mutation?(_), do: false
+
   # Resolves the request-body assertion headers into the opts every create /
   # update carries. Absent means `:auto` — the assertion is on by default, so
   # a mock records what the request looked like without anyone asking.

@@ -459,8 +459,8 @@ defmodule ReactiveProxyWeb.Layouts do
 
         query =
           ReactiveProxy.Accounts.UserTenantMembership
-          |> Ash.Query.select([:id, :tenant_id, :role])
-          |> Ash.Query.filter(user_id == ^user_id)
+          |> Ash.Query.select([:id, :tenant_id, :role, :disabled])
+          |> Ash.Query.filter(user_id == ^user_id and disabled == false)
           |> Ash.Query.load(
             tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name, :disabled])
           )
@@ -497,9 +497,12 @@ defmodule ReactiveProxyWeb.Layouts do
         # even for members. The button label still resolves from the full
         # membership list, so a user parked on a tenant that was disabled
         # mid-session still sees its name.
+        # A disabled MEMBERSHIP is filtered too: the loaders above already
+        # exclude it, and this keeps a list built elsewhere from listing it.
         selectable =
           Enum.filter(assigns[:user_tenants] || [], fn m ->
-            not is_nil(m.tenant) and not m.tenant.disabled
+            not is_nil(m.tenant) and not m.tenant.disabled and
+              Map.get(m, :disabled) != true
           end)
 
         # Compute tenant switch paths from current URI so they reflect latest URL params

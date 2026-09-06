@@ -34,14 +34,11 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
   def execute(%Scenario{} = scenario, tenant_id, opts \\ []) do
     triggered_by = Keyword.get(opts, :triggered_by, :manual)
     actor = Keyword.get(opts, :actor)
+    # `%{environment_id => execution_id}` — lets a caller that answers before
+    # the run finishes (the webhook) hand out ids that will really exist.
+    execution_ids = Keyword.get(opts, :execution_ids, %{})
 
-    # Determine which environments to run for
-    environment_ids =
-      case scenario.environment_ids do
-        nil -> [nil]
-        [] -> [nil]
-        ids -> ids
-      end
+    environment_ids = environment_ids(scenario)
 
     Logger.info(
       "[ScenarioExecutor] Executing scenario #{scenario.id} (#{scenario.name}) " <>
@@ -51,7 +48,14 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     # Execute for each environment
     results =
       Enum.map(environment_ids, fn environment_id ->
-        execute_for_environment(scenario, tenant_id, environment_id, triggered_by, actor)
+        execute_for_environment(
+          scenario,
+          tenant_id,
+          environment_id,
+          triggered_by,
+          actor,
+          Map.get(execution_ids, environment_id)
+        )
       end)
 
     # Aggregate results
@@ -72,14 +76,39 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     end
   end
 
-  defp execute_for_environment(scenario, tenant_id, environment_id, triggered_by, actor) do
+  @doc """
+  The environments a scenario runs for: its `environment_ids`, or `[nil]`
+  (one global run) when it names none. One `ScenarioExecution` row is
+  created per entry.
+  """
+  @spec environment_ids(Scenario.t()) :: [String.t() | nil]
+  def environment_ids(%Scenario{environment_ids: ids}) when is_list(ids) and ids != [], do: ids
+  def environment_ids(%Scenario{}), do: [nil]
+
+  defp execute_for_environment(
+         scenario,
+         tenant_id,
+         environment_id,
+         triggered_by,
+         actor,
+         execution_id
+       ) do
     env_label = if environment_id, do: "env:#{environment_id}", else: "global"
     Logger.info("[ScenarioExecutor] Running scenario #{scenario.id} for #{env_label}")
 
     started_at = DateTime.utc_now()
     start_time = System.monotonic_time(:microsecond)
 
-    do_execute(scenario, tenant_id, environment_id, triggered_by, actor, started_at, start_time)
+    do_execute(
+      scenario,
+      tenant_id,
+      environment_id,
+      triggered_by,
+      actor,
+      started_at,
+      start_time,
+      execution_id
+    )
   end
 
   defp do_execute(
@@ -89,7 +118,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          triggered_by,
          actor,
          started_at,
-         start_time
+         start_time,
+         execution_id
        ) do
     # Sort steps by order
     steps = Enum.sort_by(scenario.steps, & &1["order"])
@@ -105,10 +135,15 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
       steps_total: length(steps)
     }
 
-    case Ash.create(ScenarioExecution, initial_attrs,
-           tenant: tenant_id,
-           actor: ReactiveProxy.SystemActor.new()
-         ) do
+    initial_changeset =
+      ScenarioExecution
+      |> Ash.Changeset.for_create(:create, initial_attrs,
+        tenant: tenant_id,
+        actor: ReactiveProxy.SystemActor.new()
+      )
+      |> maybe_force_execution_id(execution_id)
+
+    case Ash.create(initial_changeset) do
       {:ok, execution} ->
         # Execute steps, passing the scenario_execution_id and environment_id
         {step_results, final_status, enabled_mocks} =
@@ -702,4 +737,10 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
   end
 
   defp extract_status_code_from_assertions(_), do: nil
+
+  # The primary key is not writable, so a caller-supplied id is forced in.
+  defp maybe_force_execution_id(changeset, nil), do: changeset
+
+  defp maybe_force_execution_id(changeset, execution_id),
+    do: Ash.Changeset.force_change_attribute(changeset, :id, execution_id)
 end

@@ -130,7 +130,16 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
     end
 
     update :activate do
+      accept []
+      require_atomic? false
+
       change set_attribute(:active, true)
+      # Deactivates the tenant's other active certificate (so the partial
+      # unique index never fires), materializes the CA to disk, refreshes the
+      # settings cache, and reconciles the "no active CA" notification — see
+      # the change module moduledoc. Every caller (UI, MCP, JSON:API,
+      # provisioner) gets this from calling `:activate` alone.
+      change ReactiveProxy.SSL.Changes.ActivateTenantCertificateExclusively
     end
 
     update :deactivate do

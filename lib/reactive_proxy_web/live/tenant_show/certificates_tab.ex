@@ -137,26 +137,14 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
   def handle_event("activate_cert", %{"id" => id}, socket) do
     cert = Enum.find(socket.assigns.all_certificates, &(&1.id == id))
-    tenant_id = socket.assigns.tenant.id
 
     if cert do
-      current_user = socket.assigns.current_user
-
-      # Deactivate any currently active certificates
-      Enum.each(socket.assigns.all_certificates, fn c ->
-        if c.active && c.id != cert.id do
-          TenantCertificate.deactivate(c, actor: current_user)
-        end
-      end)
-
-      # Activate the selected certificate
+      # `:activate` now deactivates any other active certificate for this
+      # tenant, materializes the CA to disk, refreshes the settings cache,
+      # and reconciles the "no active CA" notification itself — see
+      # `ReactiveProxy.SSL.Changes.ActivateTenantCertificateExclusively`.
       case TenantCertificate.activate(cert, actor: socket.assigns.current_user) do
         {:ok, _} ->
-          # Update filesystem and clear cache
-          CertificateManager.activate_tenant_certificate(tenant_id, cert.id)
-          # Resolve the "no active CA -> 100% passthrough" warning (now active).
-          CaNotifications.reconcile(tenant_id, current_user)
-
           socket =
             socket
             |> load_certificates()

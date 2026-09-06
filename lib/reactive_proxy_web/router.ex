@@ -404,7 +404,9 @@ defmodule ReactiveProxyWeb.Router do
     get "/up", UpController, :show
   end
 
-  # Webhook routes (no authentication required, uses token-based auth)
+  # Webhook routes: the `:api` pipeline requires an API key (or session
+  # user); the scenario token in the path is then resolved only inside the
+  # caller's tenants — see WebhookController.
   scope "/api/webhooks", ReactiveProxyWeb do
     pipe_through [:api]
 

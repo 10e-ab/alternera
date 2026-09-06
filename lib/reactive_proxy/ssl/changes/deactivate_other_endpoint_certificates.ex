@@ -3,11 +3,13 @@ defmodule ReactiveProxy.SSL.Changes.DeactivateOtherEndpointCertificates do
   Enforces "at most one active `ReactiveProxy.SSL.EndpointCertificate`
   installation-wide" from inside the `:activate` action itself.
 
-  `TenantCertificate` gets away with leaving exclusivity to the caller
-  because it has a `tenant_id` column an identity can key off
-  (`unique_active_per_tenant`); `EndpointCertificate` has no such scoping
-  column, so this change bulk-deactivates every other active row as a
-  `before_action` hook, in the same transaction as the activation.
+  `TenantCertificate` enforces the same kind of exclusivity from inside its
+  own `:activate` action too (see
+  `ReactiveProxy.SSL.Changes.ActivateTenantCertificateExclusively`), scoped to
+  a `tenant_id` column an identity can key off (`unique_active_per_tenant`).
+  `EndpointCertificate` has no such scoping column — it is exclusive
+  installation-wide — so this change bulk-deactivates every other active row
+  as a `before_action` hook, in the same transaction as the activation.
   """
   use Ash.Resource.Change
 
