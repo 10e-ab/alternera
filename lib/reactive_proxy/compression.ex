@@ -27,6 +27,20 @@ defmodule ReactiveProxy.Compression do
 
   @supported_encodings ["gzip", "x-gzip", "deflate", "br", "zstd"]
 
+  # THE serve-time content-coding vocabulary: the codings a mock can be
+  # re-compressed with before it is served (`compress/2` produces all four).
+  # Every surface that names them derives from this list — `TestExecutor`'s
+  # `negotiate/2` candidates, the creation-time filter in `TestFromExchange`,
+  # the `Test.response_content_encoding` constraint, the editor's "Serve
+  # compressed as" picker and the MCP tool descriptions — so the vocabulary is
+  # edited in one place.
+  #
+  # The ORDER is load-bearing: `negotiate/2` breaks q-value ties by the first
+  # candidate, and gzip must stay first because it is by far the cheapest to
+  # produce. `identity` and the `x-gzip` alias are deliberately absent: neither
+  # is a coding a mock is stored as.
+  @serve_time_encodings ["gzip", "br", "zstd", "deflate"]
+
   # Output buffer per NIF call for ezstd streaming decompression.
   # The NIF iterates internally if a chunk decompresses to more than this,
   # so this is a performance tuning value, not a correctness limit. 128 KB.
@@ -122,7 +136,23 @@ defmodule ReactiveProxy.Compression do
     end
   end
 
-  defp canonical_coding(encoding),
+  @doc """
+  The canonical token for a `Content-Encoding` or `Accept-Encoding` coding:
+  trimmed, downcased, with the `x-gzip` alias resolved to `gzip`.
+
+  `*` keeps its wildcard meaning and a blank or missing value is `identity`.
+
+  ## Examples
+
+      iex> ReactiveProxy.Compression.canonical_coding(" X-Gzip ")
+      "gzip"
+      iex> ReactiveProxy.Compression.canonical_coding("BR")
+      "br"
+      iex> ReactiveProxy.Compression.canonical_coding(nil)
+      "identity"
+  """
+  @spec canonical_coding(String.t() | nil) :: String.t()
+  def canonical_coding(encoding),
     do: encoding |> normalize_encoding() |> normalize_accept_coding()
 
   defp parse_accept_entry(entry) do
@@ -169,6 +199,18 @@ defmodule ReactiveProxy.Compression do
   """
   @spec supported_encodings() :: [String.t()]
   def supported_encodings, do: @supported_encodings
+
+  @doc """
+  The codings a mock's body can be re-compressed with at serve time, in the
+  order `negotiate/2` should be offered them (see `@serve_time_encodings`).
+
+  ## Examples
+
+      iex> ReactiveProxy.Compression.serve_time_encodings()
+      ["gzip", "br", "zstd", "deflate"]
+  """
+  @spec serve_time_encodings() :: [String.t()]
+  def serve_time_encodings, do: @serve_time_encodings
 
   @doc """
   Checks if the given encoding is supported for compression/decompression.

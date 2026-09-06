@@ -689,7 +689,10 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   # with the stale `content-encoding`, since it describes the plaintext. A
   # failure to read or compress is logged and the body is served as stored —
   # a plaintext replay is a degraded replay, a broken one is not.
-  @negotiable_codings ~w(gzip br zstd deflate)
+  # Candidate order is the list's own — `Compression.negotiate/2` breaks q-ties
+  # by the first candidate, and `Compression.serve_time_encodings/0` is ordered
+  # for exactly that.
+  @negotiable_codings Compression.serve_time_encodings()
   @serve_compression_opts [brotli_quality: 5, zstd_level: 3]
   @reframed_headers ~w(content-encoding content-length transfer-encoding)
 

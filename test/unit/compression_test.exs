@@ -3,7 +3,9 @@ defmodule ReactiveProxy.CompressionTest do
 
   alias ReactiveProxy.Compression
 
-  doctest ReactiveProxy.Compression, only: [accepted?: 2, negotiate: 2], import: true
+  doctest ReactiveProxy.Compression,
+    only: [accepted?: 2, negotiate: 2, serve_time_encodings: 0, canonical_coding: 1],
+    import: true
 
   describe "accepted?/2" do
     test "a listed coding is accepted, an unlisted one is not" do

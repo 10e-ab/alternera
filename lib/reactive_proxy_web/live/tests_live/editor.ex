@@ -6,6 +6,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Compression
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing
@@ -605,20 +606,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp filter_illegal_headers(_), do: %{}
 
-  # A body the recorder decompressed is stored as plaintext, so the recorded
-  # `content-encoding` header would mislabel it (same rule as
-  # `TestFromExchange.response_headers/3`). The coding survives in
-  # `response_content_encoding` instead. `== true` also guards `%Ash.NotLoaded{}`.
-  defp drop_stale_content_encoding_header(headers, exchange) when is_map(headers) do
-    if Map.get(exchange, :response_body_decompressed) == true do
-      headers
-      |> Enum.reject(fn {_key, header} ->
-        header |> Map.get("name", "") |> to_string() |> String.downcase() == "content-encoding"
-      end)
-      |> Map.new()
-    else
-      headers
-    end
+  # Only a mock's stored headers are filtered at creation; every other type
+  # keeps them as recorded (see `filter_response_headers/2`).
+  defp header_filter_type(test) do
+    if to_string(Map.get(test, :type)) == "mock", do: :mock, else: :spy
   end
 
   # One sensitivity check per row rather than one per attribute that needs it —
@@ -1810,13 +1801,21 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
              tenant: socket.assigns.tenant_id
            ) do
         {:ok, exchange} ->
-          # Update only response fields, keeping conditions and assertions unchanged
-          # Filter out illegal headers like content-length and date
+          # Update only response fields, keeping conditions and assertions
+          # unchanged. The headers go through the SAME builder creation uses,
+          # so a repopulated mock drops exactly what a freshly created one
+          # would: the reserved names, redacted values, the tenant's
+          # `strip_mock_response_headers` and a `content-encoding` that
+          # mislabels a body the recorder decompressed. A non-mock type asks
+          # for `:spy`, which keeps every header, because a spy's stored
+          # headers are `ResponseDiffer`'s reference.
           normalized_headers =
-            exchange.response_headers
+            exchange
+            |> TestFromExchange.response_headers(
+              header_filter_type(test),
+              socket.assigns.tenant_id
+            )
             |> normalize_headers_for_ui()
-            |> filter_illegal_headers()
-            |> drop_stale_content_encoding_header(exchange)
 
           # Mirrors `TestFromExchange.params/4`: a decompressed body loses its
           # recorded content-encoding header and remembers the coding here so
@@ -3648,17 +3647,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     """
   end
 
-  # Value/label pairs for the "Serve compressed as" picker. The values are the
-  # codings `Test.response_content_encoding` accepts; "" posts "Not compressed"
-  # and is mapped to nil before the params reach Ash.
-  @serve_compressed_options [
-    {"", "Not compressed"},
-    {"gzip", "gzip"},
-    {"deflate", "deflate"},
-    {"br", "br"},
-    {"zstd", "zstd"},
-    {"negotiate", "Negotiate with client"}
-  ]
+  # Value/label pairs for the "Serve compressed as" picker. The codings come
+  # from the one serve-time list `Test.response_content_encoding`'s constraint
+  # is built from, so the picker cannot offer a value the attribute refuses.
+  # "" posts "Not compressed" and is mapped to nil before the params reach Ash.
+  @serve_compressed_options [{"", "Not compressed"}] ++
+                              Enum.map(Compression.serve_time_encodings(), &{&1, &1}) ++
+                              [{"negotiate", "Negotiate with client"}]
 
   @doc """
   Renders the Mock Response section - status code, headers, and body.

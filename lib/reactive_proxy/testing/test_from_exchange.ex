@@ -51,15 +51,13 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       one the proxy created from the same call.
   """
 
+  alias ReactiveProxy.Compression
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestIdHeader
-
-  # The codings `TestExecutor` can re-apply at serve time (`Compression.compress/2`).
-  @serve_time_encodings ~w(gzip deflate br zstd)
 
   # Headers the proxy owns on the wire — serving a recorded copy of these would
   # contradict the response actually being sent.
@@ -431,9 +429,8 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
              "content-encoding"
            ) do
         value when is_binary(value) ->
-          encoding = value |> String.trim() |> String.downcase()
-          encoding = if encoding == "x-gzip", do: "gzip", else: encoding
-          if encoding in @serve_time_encodings, do: encoding
+          encoding = Compression.canonical_coding(value)
+          if encoding in Compression.serve_time_encodings(), do: encoding
 
         _ ->
           nil

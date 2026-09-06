@@ -102,7 +102,9 @@ defmodule ReactiveProxy.Testing.TestExecutorTest do
     end
 
     test "every serve-time coding round-trips", %{tenant: tenant} do
-      for encoding <- ~w(gzip deflate br zstd) do
+      # The vocabulary itself, not a copy of it — a coding added to
+      # `Compression.serve_time_encodings/0` is covered here without an edit.
+      for encoding <- ReactiveProxy.Compression.serve_time_encodings() do
         mock = create_encoded_mock(tenant, encoding)
 
         assert {:ok, response} =
