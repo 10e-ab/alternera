@@ -23,6 +23,7 @@ defmodule ReactiveProxyWeb.WebhookControllerTest do
   alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.{Scenario, ScenarioExecution}
+  alias ReactiveProxyWeb.Plugs.ClientIp
 
   setup %{conn: conn} do
     AuthRateLimiter.clear_all()
@@ -193,6 +194,25 @@ defmodule ReactiveProxyWeb.WebhookControllerTest do
     end
 
     assert %{"error" => "Too many requests"} = json_response(trigger(conn, "not-a-token"), 429)
+  end
+
+  test "behind a trusted proxy, callers are limited per forwarded client, not per hop", %{
+    conn: conn
+  } do
+    # Without this the rate limiter keys on the balancer's address, so one
+    # token guesser locks out every other webhook caller behind it.
+    ClientIp.configure!("127.0.0.1")
+    on_exit(fn -> ClientIp.configure!(nil) end)
+
+    guesser = fn -> put_req_header(recycle(conn), "x-forwarded-for", "203.0.113.9") end
+    bystander = put_req_header(recycle(conn), "x-forwarded-for", "203.0.113.10")
+
+    for _ <- 1..Defaults.failed_auth_max_attempts() do
+      assert json_response(trigger(guesser.(), "not-a-token"), 404)
+    end
+
+    assert json_response(trigger(guesser.(), "not-a-token"), 429)
+    assert json_response(trigger(bystander, "not-a-token"), 404)
   end
 
   test "a blocked IP cannot use a valid token either", %{conn: conn, scenario: scenario} do

@@ -208,7 +208,11 @@ behind a load balancer an MCP session must stick to one node.
   exactly the unknown-token probes the rate limiter exists to bound. A token that resolves
   nowhere is 404 whether it is unknown or another tenant's, and each such
   miss counts as a failed authentication for the client address in
-  `AuthRateLimiter`, whose block is answered 429 before any lookup. Two
+  `AuthRateLimiter`, whose block is answered 429 before any lookup. That
+  address is the socket peer unless `WEB_TRUSTED_PROXIES` names the
+  balancer in front of the endpoint (<<multi-instance>>), so behind an
+  unconfigured balancer the limit is shared by every caller rather than
+  applied per caller. Two
   flags then decide the answer, `webhook_enabled` false is 403 and
   `enabled` false is 409, and the 202 carries the id of every
   `ScenarioExecution` row the run creates (one per environment), minted
