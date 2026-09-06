@@ -652,8 +652,8 @@ defmodule LoadTest.Scenarios do
   # no matter how fast the app accepts, and dropped SYNs retry on the kernel's
   # 1s/2s/4s backoff. At 1500-2000 conc the deepest retry waves intermittently
   # exceeded the client connect timeout, producing connect_failed :etimedout
-  # errors that measured the harness box, not the proxy (root cause in
-  # docs/PERFORMANCE_FINDINGS_AND_PLAN.md backlog #1). Peak 1000 carries a
+  # errors that measured the harness box, not the proxy (the listen backlog
+  # is clamped by the kernel's somaxconn). Peak 1000 carries a
   # mild ~0.5-1s retry tail; Overload 1200 shows a deeper staircase while
   # staying out of the error zone.
   def for_protocol(:http_passthrough) do

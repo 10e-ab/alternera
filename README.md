@@ -41,7 +41,7 @@ docker-compose -f docker-compose.dev.yml up
 docker-compose up -d --build
 ```
 
-For detailed Docker setup instructions, see [Docker Setup Guide](docs/DOCKER_SETUP.md).
+The compose files carry their own setup notes in their header comments; the dev container's entrypoint migrates and seeds on every start.
 
 ### Option 4: Manual Setup
 ```bash
@@ -224,21 +224,13 @@ See [Load Test Documentation](load_test/LOAD_TEST.md) and [Tuning Guide](load_te
 
 ReactiveProxy supports configurable timeouts for different phases of request processing. By default, the proxy allows up to 10 minutes for upstream responses while using shorter timeouts for client connections.
 
-Key timeout settings:
-- **Client timeouts**: 30s for initial request, 60s for body upload
-- **Upstream timeouts**: 10 minutes for response, 30s for connection
-- **Tunnel timeouts**: 30s idle timeout for HTTPS CONNECT tunnels
+Key timeout defaults (`config/config.exs`, overridable with the `REACTIVE_PROXY_INBOUND_*` and `REACTIVE_PROXY_OUTBOUND_*` environment variables):
+- **Inbound**: 30s for the initial request, 10s for headers, 60s for a body, 10 minutes idle, 10 minutes idle for CONNECT tunnels
+- **Outbound**: 60s read timeout, 30s HTTP/1.1 pool checkout, 30s HTTP/2 call timeout
 
-See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for detailed configuration options and examples.
+### Forwarding
 
-### Forwarding paths (HTTP/1.1)
-
-ReactiveProxy can forward HTTP/1.1 traffic in two modes:
-
-- **Parse-and-reserialize (default)** — every request is parsed, recorded, and reserialized to the upstream. All recording, redaction, and routing-rule features apply.
-- **Byte-faithful (opt-in per tenant)** — the proxy parses just enough for routing decisions but copies the original client bytes to the upstream verbatim. Useful for upstreams that enforce header case, ordering, or signed canonical-headers schemes.
-
-Toggle via the tenant settings page: uncheck "Force parse-and-reserialize for HTTP/1.1". Some recording-related settings become no-ops on the byte-faithful path; no `X-Forwarded-For` is injected. See [docs/BYTE_FAITHFUL_FORWARDING.md](docs/BYTE_FAITHFUL_FORWARDING.md) and the spec at [`specs/021-implement-a-byte/`](specs/021-implement-a-byte/) for details.
+HTTP/1.1, HTTP/2 and WebSocket traffic all ride one streaming forwarding path: the client's bytes are copied to the upstream as they arrive, with the parsing needed for recording, rules and mocks done alongside. See the streaming-path chapter of the internals guide under `docs/internals/`.
 
 ## 📝 Development
 

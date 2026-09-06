@@ -1,7 +1,6 @@
 # Plan — `http-garden-forward`
 
-Date: 2026-08-22. Answers [HTTP_GARDEN_FORWARD_HANDOFF.md](HTTP_GARDEN_FORWARD_HANDOFF.md)
-§3. **Plan only — nothing here is built.** The model is
+Date: 2026-08-22. Answers the planning brief (since deleted). **Plan only — nothing here is built.** The model is
 [HTTP_GARDEN_PLAN.md](HTTP_GARDEN_PLAN.md): §0 is the decision table,
 §12 is reserved for where the build disagrees with it.
 

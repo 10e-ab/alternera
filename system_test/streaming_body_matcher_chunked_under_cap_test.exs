@@ -7,8 +7,8 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherChunkedUnderCapTest do
   @moduledoc """
-  Steps 3 and 4 of `docs/PHASE_B_H1_PARTIAL_FLUSH.md` — chunked body
-  matcher dispatch (under-cap full + over-cap prefix-then-stream).
+  Chunked body matcher dispatch (under-cap full + over-cap
+  prefix-then-stream).
 
   Tenant has a mock with a `request_body_json` matcher. The proxy:
 

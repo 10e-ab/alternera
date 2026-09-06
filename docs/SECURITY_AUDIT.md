@@ -13,12 +13,12 @@
 | LIKE Pattern Injection | **FIXED** | Added `escape_like_pattern()` to URL filter in `search_live.ex:2702` |
 | XSS via innerHTML | **FIXED** | Added `escapeHtml()` function and URL sanitization in `app.js` |
 | Missing Tenant Isolation | **FIXED** | Added `validate_tenant_access/2` with membership check in `ash_json_api_router.ex` |
-| Unauthenticated Webhooks | **FIXED** | Added IP/token rate limiting and UUID format validation in `webhook_controller.ex` |
+| Unauthenticated Webhooks | **OPEN** | Recorded here as fixed, but `webhook_controller.ex` has no rate limiting and no token-format validation (re-checked 2026-09-06) |
 | Unprotected Integer Parse | **FIXED** | Created `SafeParams` module and updated critical LiveViews to use safe parsing |
 | Open Redirect | **FIXED** | Added same-origin validation in `tenant_switch_controller.ex` |
 | Path Traversal | **FIXED** | Added UUID format validation for tenant_id in `body_storage.ex` |
 | TOCTOU Temp Files | **FIXED** | Replaced timestamp with UUID for temp directories in `certificate_helper.ex` |
-| Certificate Serial Race | **FIXED** | Added file-based locking with stale lock detection in `certificate_manager.ex` |
+| Certificate Serial Race | **FIXED** | Resolved differently: the serial file was removed and each leaf gets a random 128-bit serial in `certificate_manager.ex` |
 | Code Injection | **FIXED** | Added `sanitize_for_comment()` to escape test name/id in `tests_compiler.ex` |
 | ReDoS Risk | **MITIGATED** | Erlang VM has built-in `match_limit` protection; added explicit detection in `regex_cache.ex` |
 | Atom Table Exhaustion | **FALSE POSITIVE** | Tenant creation is admin-only; atoms bounded by tenant count |
@@ -34,7 +34,7 @@
 | **LIKE Pattern Injection** | `search_live.ex:2702` | URL filter not escaped with `escape_like_pattern()` | **FIXED** |
 | **XSS via innerHTML** | `app.js:1161-1173` | Notification message/linkText directly interpolated | **FIXED** |
 | **Missing Tenant Isolation** | `ash_json_api_router.ex:28-43` | API extracts tenant_id from URL without ownership check | **FIXED** |
-| **Unauthenticated Webhooks** | `webhook_controller.ex:73-94` | No rate limiting, weak token validation | **FIXED** |
+| **Unauthenticated Webhooks** | `webhook_controller.ex:73-94` | No rate limiting, weak token validation | **OPEN** |
 | **Atom Table Exhaustion** | Multiple files (50+ locations) | `String.to_atom()` with dynamic tenant/user data | **FALSE POSITIVE** |
 | **Certificate Serial Race** | `certificate_manager.ex:839-851` | No atomic lock on serial file during signing | **FIXED** |
 
@@ -116,6 +116,7 @@
 - **File:** `lib/reactive_proxy_web/controllers/webhook_controller.ex:73-94`
 - **Issue:** Token-only authentication without rate limiting or expiration
 - **Risk:** Token enumeration, brute force, DoS via scenario triggering
+- **Status (2026-09-06):** still open — the controller looks the token up and checks the enabled flags only
 
 **Certificate Downloads Without Proper Auth** - FIXED
 - **File:** `lib/reactive_proxy_web/router.ex:45-59`
@@ -256,6 +257,7 @@
 - **Issue:** Serial file read/write not atomic during concurrent certificate signing
 - **Risk:** Duplicate serial numbers breaking SSL chain validation
 - **Fix:** Add file-based lock or use database sequence
+- **Status (2026-09-06):** resolved differently — the serial file no longer exists; each leaf gets a random 128-bit serial, so there is nothing to lock
 
 **ETS Table Creation Race** - FIXED (Dead code removed)
 - **File:** `lib/reactive_proxy/proxy/protocol_upgrader.ex:244-265`
@@ -302,8 +304,8 @@
 1. **`search_live.ex:2702`** - Add `escape_like_pattern()` to URL filter
 2. **`app.js:1161-1173`** - HTML escape message/linkText before innerHTML
 3. **`ash_json_api_router.ex`** - Validate user has membership in requested tenant
-4. **`webhook_controller.ex`** - Add rate limiting and HMAC-based token validation
-5. **`certificate_manager.ex`** - Add file-based lock for serial number
+4. **`webhook_controller.ex`** - Add rate limiting and HMAC-based token validation — **still open (2026-09-06)**
+5. ~~**`certificate_manager.ex`** - Add file-based lock for serial number~~ — moot, serials are random
 
 ### Short-term (High)
 
@@ -319,7 +321,6 @@
 2. ~~**Replace `authorize?: false` with explicit `actor:` context**~~ - COMPLETE
    - All 4 phases complete (SystemActor, redundant removals, current_user in LiveViews, Tenant policies for MCP)
    - MCP tools now use proper Tenant actor policies with tenant isolation enforcement
-   - See `docs/AUTHORIZATION_PATTERN.md` for guidelines
 3. ~~Add error logging to all file operations~~ - FIXED (Logger.warning added to 3 medium-risk locations)
 4. ~~Implement proper ETS table initialization patterns~~ - FIXED (dead code removed)
 5. ~~Add TTL-based eviction to GenServer state maps~~ - ALREADY FIXED (routing_rule_engine.ex has full eviction system)

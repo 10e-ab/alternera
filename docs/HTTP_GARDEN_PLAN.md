@@ -1,6 +1,6 @@
 # Plan — HTTP Garden as an Observatory conformance suite
 
-Date: 2026-08-22. Answers the brief in `HTTP_GARDEN_HANDOFF.md` §3.
+Date: 2026-08-22. Answers the planning brief (since deleted).
 **BUILT the same day — the suite is implemented, tested and has a live
 baseline; see §12 for where the build differed from this plan, and
 [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) for the operator doc and
@@ -11,7 +11,8 @@ reasoning; where the spike overrode a decision, §11 says so and §0 carries a
 pointer. Facts marked **(verified)** were checked against this tree,
 the garden source at `b417e806` (cloned 2026-08-22), or by running our
 parsers on the garden's own payloads (`§8`); **(predicted)** means "replace
-with the first baseline". `TESTSSL_CONFORMANCE_PLAN.md` is the model.
+with the first baseline". The testssl plan (since folded into
+[CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md)) was the model.
 
 ## 0. Decisions in one screen
 
@@ -706,7 +707,7 @@ the registry with no UI change, as §6 predicted.
 
 The suite shipped as `http-garden` and was renamed **`http-garden-reverse`**
 the same day, once the forward-port sibling was planned
-([HTTP_GARDEN_FORWARD_HANDOFF.md](HTTP_GARDEN_FORWARD_HANDOFF.md)). Reason:
+([HTTP_GARDEN_FORWARD_PLAN.md](HTTP_GARDEN_FORWARD_PLAN.md)). Reason:
 every other multi-target tool qualifies both suites
 (`testssl-ingress`/`testssl-reverse`, `autobahn-server`/`autobahn-client`),
 and a bare `http-garden` beside `http-garden-forward` says nothing about

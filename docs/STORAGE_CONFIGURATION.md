@@ -1,6 +1,6 @@
 # Storage Configuration
 
-ReactiveProxy allows you to configure where certificates and large request/response bodies are stored. By default, these are stored under the `priv` directory, but you can customize the locations for production deployments.
+ReactiveProxy allows you to configure where certificates, large request/response bodies and MCP exports are stored. By default, these are stored under the `priv` directory, but you can customize the locations for production deployments.
 
 ## Configuration Options
 
@@ -13,18 +13,20 @@ In your `config/config.exs` or `config/runtime.exs`:
 ```elixir
 config :reactive_proxy,
   storage_paths: [
-    # Directory for storing SSL certificates
+    # Directory for generated leaf certificates
     ssl_certs_dir: "/var/lib/reactive_proxy/ssl/certs",
-    
-    # CA certificate file
+
+    # SSL base directory anchor. Only its DIRECTORY is used: tenant CAs,
+    # per-tenant leaf certificates, reverse-proxy keys and the endpoint
+    # certificate are all materialised under Path.dirname(ca_cert_file).
+    # No file is written at this path itself.
     ca_cert_file: "/var/lib/reactive_proxy/ssl/ca-cert.pem",
-    
-    # CA serial number file
-    ca_serial_file: "/var/lib/reactive_proxy/ssl/ca-cert.srl",
-    ca_serial_backup_file: "/var/lib/reactive_proxy/ssl/ca-cert.srl.backup",
-    
+
     # Directory for storing large request/response bodies
-    body_storage_dir: "/var/lib/reactive_proxy/body_storage"
+    body_storage_dir: "/var/lib/reactive_proxy/body_storage",
+
+    # Root for MCP `save_to_file` exports (client paths are resolved inside it)
+    mcp_export_dir: "/var/lib/reactive_proxy/mcp_exports"
   ]
 ```
 
@@ -32,19 +34,21 @@ config :reactive_proxy,
 
 You can override the configuration using environment variables:
 
-- `SSL_CERTS_DIR` - Directory for storing generated SSL certificates
-- `CA_CERT_FILE` - Path to the CA certificate file
-- `CA_SERIAL_FILE` - Path to the CA serial number file
-- `CA_SERIAL_BACKUP_FILE` - Path to the CA serial backup file
+- `SSL_CERTS_DIR` - Directory for generated leaf certificates
+- `CA_CERT_FILE` - Anchor for the SSL base directory (its directory part is what matters)
 - `BODY_STORAGE_DIR` - Directory for storing large request/response bodies
+- `MCP_EXPORT_DIR` - Root directory for MCP `save_to_file` exports
+
+`CA_SERIAL_FILE` and `CA_SERIAL_BACKUP_FILE` are still accepted by the
+configuration but nothing reads them: leaf certificates get a random 128-bit
+serial, so there is no serial file.
 
 Example:
 ```bash
 export SSL_CERTS_DIR="/data/reactive_proxy/ssl/certs"
 export CA_CERT_FILE="/data/reactive_proxy/ssl/ca-cert.pem"
-export CA_SERIAL_FILE="/data/reactive_proxy/ssl/ca-cert.srl"
-export CA_SERIAL_BACKUP_FILE="/data/reactive_proxy/ssl/ca-cert.srl.backup"
 export BODY_STORAGE_DIR="/data/reactive_proxy/bodies"
+export MCP_EXPORT_DIR="/data/reactive_proxy/mcp_exports"
 ```
 
 ## Default Paths
@@ -52,10 +56,9 @@ export BODY_STORAGE_DIR="/data/reactive_proxy/bodies"
 If not configured, the following defaults are used:
 
 - `ssl_certs_dir`: `priv/ssl/certs`
-- `ca_cert_file`: `priv/ssl/ca-cert.pem`
-- `ca_serial_file`: `priv/ssl/ca-cert.srl`
-- `ca_serial_backup_file`: `priv/ssl/ca-cert.srl.backup`
+- `ca_cert_file`: `priv/ssl/ca-cert.pem` (so the SSL base directory is `priv/ssl`)
 - `body_storage_dir`: `priv/body_storage`
+- `mcp_export_dir`: `priv/mcp_exports`
 
 ## Storage Requirements
 
@@ -64,14 +67,20 @@ If not configured, the following defaults are used:
 - Will automatically create subdirectories as needed
 - Stores generated certificates for each domain
 
-### CA Certificate File
-- Must be readable by the application
-- Will be created if it doesn't exist on first run
-- This is the certificate users need to install in their browsers
+### SSL Base Directory
+- Must be writable by the application
+- There is no system-wide CA. Each tenant has its own CA, stored in the
+  database and materialised under `<base>/tenants/<tenant_id>/` when it is
+  needed; users download a tenant's CA from that tenant's page
+- Reverse-proxy server keys and the secure-ingress endpoint certificate are
+  materialised under the same base directory
 
 ### Body Storage Directory
 - Must be writable by the application
-- Stores large request/response bodies (>64KB)
+- Stores request/response bodies larger than the inline threshold
+  (`REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`, default 64 KiB) when the
+  domain qualifies for file storage; otherwise the stored body is truncated at
+  the threshold
 - Recorded traffic is organized by tenant and date:
   - HTTP bodies: `tenants/<tenant_id>/YYYY/MM/DD/<record_id>_<endpoint>.<ext>`
   - WebSocket payloads: `tenants/<tenant_id>/ws/YYYY/MM/DD/<message_id>_<endpoint>.dat`
@@ -86,11 +95,11 @@ If not configured, the following defaults are used:
 
 For production deployments:
 
-1. **Persistent Storage**: Ensure storage directories are on persistent volumes, especially for the CA certificate and serial files.
+1. **Persistent Storage**: Ensure storage directories are on persistent volumes, especially the body storage directory; recorded bodies exist nowhere else.
 
 2. **Permissions**: The application user must have read/write permissions to all configured directories.
 
-3. **Backup**: Regular backups of the CA certificate and key are critical. If lost, all browsers will need to reinstall the new CA certificate.
+3. **Backup**: Tenant CAs live in the database; the files under the SSL base directory are materialised copies and are recreated on demand. Back up the database. If a tenant CA is lost, every client that trusts it must install its replacement.
 
 4. **Disk Space**: Monitor disk usage for the body storage directory, especially if proxying large files.
 

@@ -144,8 +144,8 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
   # call, and PathSelector only blocks when no outbound at all could serve the
   # request. Without the H2 atoms here, H1-in/h2-only-out short-circuits to
   # legacy parse-reserialize before the (already-built) streaming bridge can
-  # engage — the documented "auto-engage, no flag required" path
-  # (`docs/CANARY_024_BRIDGING.md`) would be unreachable for that subcase.
+  # engage — the "auto-engage, no flag required" path would be unreachable
+  # for that subcase.
   defp protocol_compatible?(:http1, allowed),
     do: has_any?(allowed, [:http1, :https1, :h2, :h2c, :http2, :https2])
 

@@ -282,6 +282,5 @@ grep "Test API access" logs/info.log
 
 ## Additional Resources
 
-- [Remote Testing Support Documentation](REMOTE_TESTING_SUPPORT.md)
 - [API Authentication Guide](API_AUTHENTICATION.md) *(if exists)*
 - [Security Review Framework](SECURITY_REVIEW.md)

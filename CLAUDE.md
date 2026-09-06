@@ -881,8 +881,8 @@ the last Mint.WebSocket dep. Mint HTTP-client deletion already done (FR-024). St
 integrates with `StreamBudget` (RST_STREAM(REFUSED_STREAM) on exhaustion). Deferred to Phase 3.5:
 connection-pool integration (1:1 upstream mapping) + outbound-connection recording
 (`http_exchanges.outbound_connection_id` nil on streaming path). H1↔H2 *bridging* default-on
-flip (T093) gated on a 7-day canary (T092). See `docs/LEGACY_CODE_REMOVAL_PLAN.md`,
-`docs/STREAMING_POOL_INTEGRATION.md`, `docs/CANARY_024_BRIDGING.md`, `docs/024_HANDOFF.md`.
+flip (T093) gated on a 7-day canary (T092). The internals guide (`docs/internals/`,
+streaming-path chapter) is the current description of this path.
 
 ### Commands
 - `/specify [feature description]`: Create new feature specification
@@ -935,8 +935,7 @@ against an H1-only origin (finding F14). ⚠️ The probe's origin
 (`Conformance.ProbeUpstream`) never answers 4xx/5xx by design — a strict origin
 made 11 cases score as OUR pass. See `docs/CONFORMANCE_TESTING.md`.
 ⚠️ The suites FOUND defects; the fixing arc landed on `main` 2026-08-29 (the
-`conformance-fixes` branch is merged and deleted — do not look for it; plan
-for the H2 group: `docs/H2_CODEC_CONFORMANCE_PLAN.md`): the register is
+`conformance-fixes` branch is merged and deleted — do not look for it): the register is
 `docs/CONFORMANCE_FINDINGS.md` (FIXED F1–F5, F7–F13, F15–F23, F25–F28; OPEN
 in the proxy: F6 `Connection` forwarded upstream, F14 h2c prior knowledge on
 a cleartext upstream, F24 `Connection: keep-alive` on a closing error

@@ -13,9 +13,6 @@ spec section and a `+N new / −M fixed` diff, and a run's status is simply
 `passed` (no red cases) or `failed` (some red cases) — nothing downstream
 consumes it.
 
-Background research on which suites exist and why these were picked:
-[HTTP_CONFORMANCE_TOOLING.md](HTTP_CONFORMANCE_TOOLING.md).
-
 ## Suites
 
 | Suite | What it checks | Target | Runner |
@@ -791,23 +788,28 @@ reader meets.
 Waiving does **not** drop the case. The suite keeps its full case count, so its
 totals stay comparable with the other door's and with every baseline below —
 a waived case shows up in the `skipped` column, which is why `h2spec-forward`
-reads `144 / 1 / 2` where the reverse door reads `145 / 1 / 1`.
+reads `144 / 0 / 3` where the reverse door reads `145 / 0 / 2`.
 
-Today, six:
+Today, nine cases — thirteen entries across eight suites, since a case
+waived at two doors is two entries:
 
 | suite | case | in short |
 |---|---|---|
-| `testssl-ingress`, `testssl-reverse` | `fs/FS_KEMs` | We offer and prefer `X25519MLKEM768`, but testssl only sends an ML-KEM key share when that group is first in `supported_groups`, and we answer a classical key share instead of forcing a HelloRetryRequest ([N10](CONFORMANCE_FINDINGS.md#n10)). Green would cost a round trip on every handshake. |
+| `autobahn-server` only | `6.1.2` | A zero-byte non-final continuation frame is refused with close 1008 by the Bandit echo fixture behind the relay, which forwarded every byte ([N9](CONFORMANCE_FINDINGS.md#n9)). `autobahn-client` has no Bandit in its path and is not waived. |
 | `testssl-ingress` only | `serverDefaults/cert_chain_of_trust` | The anchor is the endpoint's own `CA:FALSE` leaf, and testssl's bundled OpenSSL 1.0.2 refuses a non-CA anchor; OpenSSL 3 accepts the same files ([N8](CONFORMANCE_FINDINGS.md#n8)). The reverse suite trusts a real root and is **not** waived. |
+| `testssl-ingress`, `testssl-reverse` | `fs/FS_KEMs` | We offer and prefer `X25519MLKEM768`, but testssl only sends an ML-KEM key share when that group is first in `supported_groups`, and we answer a classical key share instead of forcing a HelloRetryRequest ([N10](CONFORMANCE_FINDINGS.md#n10)). Green would cost a round trip on every handshake. |
+| `testssl-reverse` only | `serverDefaults/cert_revocation` | The certificate graded is the suite's own, minted per run from a throwaway CA, so it can never carry CRL or OCSP URIs ([N11](CONFORMANCE_FINDINGS.md#n11)). Still scored on `testssl-ingress`, where the certificate is the operator's. |
 | `h2spec-reverse`, `h2spec-forward` | `http2/5.1.2/1` | We advertise `SETTINGS_MAX_CONCURRENT_STREAMS` and limit concurrency with the per-tenant `StreamBudget` instead of enforcing it per connection ([N5](CONFORMANCE_FINDINGS.md#n5)). **A decision, expected to be revisited** — the module says what stays open and what would reopen it. |
 | `h2spec-forward` only | `http2/3.5/2` | Over plain h2c the preface IS the protocol detection, so an invalid one is indistinguishable from a malformed HTTP/1.1 request and gets the `400` that [F10](CONFORMANCE_FINDINGS.md#f10) asked for ([N7](CONFORMANCE_FINDINGS.md#n7)). The reverse listener has ALPN and genuinely passes, so it is **not** waived there. |
+| `http11probe-forward` only | `compliance/COMP-METHOD-CONNECT` | `CONNECT` is the forward port's purpose, so `200 Connection established` is the right answer to a case written for a server that does not tunnel ([N4](CONFORMANCE_FINDINGS.md#n4)). The reverse listener answers 405 and genuinely passes. |
+| `http-garden-reverse`, `http-garden-forward` | `ours/trailing-space-chunk-size` | We refuse `5 \r\n` where the references normalise, re-frame or forward it; green here is only reachable by failing the normative `SMUG-CHUNK-SIZE-TRAILING-OWS` ([N6](CONFORMANCE_FINDINGS.md#n6)). A permanent fact. |
+| `http-garden-reverse`, `http-garden-forward` | `trophy/16-bare-lf-head` | We answer a bare-LF head with a fast `400` where the references normalise it to CRLF; RFC 9112 only permits acceptance ([N1](CONFORMANCE_FINDINGS.md#n1)). **A decision** — a real client that works through nginx and breaks against us reopens it. |
 
-**Most deliberate reds are NOT waived, on purpose** — N1, N6 and the
-testssl `cert_extlifeSpan` / `cert_revocation` stay
-failing, because each is a behaviour we might still change and a red line is
-the cheapest reminder. The module's moduledoc carries the bar a waiver has to
-clear and lists those exclusions, so that file is the whole picture rather than
-half of it. Read it before adding one.
+**Not every deliberate red is waived** — the testssl `cert_extlifeSpan`
+finding stays failing on purpose, because it is a behaviour we might still
+change and a red line is the cheapest reminder. The module's moduledoc
+carries the bar a waiver has to clear and lists that exclusion, so that file
+is the whole picture rather than half of it. Read it before adding one.
 
 ## Triaging an Autobahn run: look past the case matrix
 
@@ -938,8 +940,9 @@ above).
 
 **Closed the whole H2 codec group on 2026-08-24**, 110 → 145 in six
 measured steps, 0 new failures at any of them
-([H2_CODEC_CONFORMANCE_PLAN.md](H2_CODEC_CONFORMANCE_PLAN.md) §6 records
-each step's diff line):
+(the per-step diff lines were recorded in the H2 codec plan, since
+deleted; the fixes are F15 and F19–F23 in
+[CONFORMANCE_FINDINGS.md](CONFORMANCE_FINDINGS.md)):
 
 | step | fixed | after |
 |---|---|---|

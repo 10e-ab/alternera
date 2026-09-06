@@ -1,5 +1,11 @@
 # Multi-Instance Deployment Plan
 
+> **Status of this document:** a dated decision record (written 2026-07 to
+> 2026-08). The current description of the multi-instance mechanism is the
+> internals guide (`docs/internals/`, "Multi-instance deployment" chapter).
+> The `file:line` anchors below are as of writing and have not been kept
+> current.
+
 Status: **Phase 1 + CA-removal complete and MERGED TO MAIN** via PR #66
 (merge `d4c6e97b`, verified on main 2026-07-18 — H6 compile retry, system-CA
 removal, and the `drop_legacy_ca_certificates` migration are all present).
@@ -256,8 +262,9 @@ by design, and the availability comes from 2–3 separate VMs. Shape:
   watch `ConnectionTracker.count()` fall → `docker compose pull && up -d` →
   `/up` green → next host. At 2–3 nodes this script IS the orchestrator.
 - Declined: Kubernetes (operational weight unneeded at this scale), Swarm
-  (legacy), Fly (fly.toml already does LB+proxy_proto+SIGTERM managed — the
-  escape hatch if self-hosting stops being worth it).
+  (legacy), Fly.io (a managed platform whose proxy would have to provide the
+  LB, PROXY protocol and SIGTERM-managed restarts — the escape hatch if
+  self-hosting stops being worth it).
 - Note for later clustering: cross-host BEAM distribution needs EPMD +
   distribution ports open between VMs and `RELEASE_DISTRIBUTION=name`;
   workable with host networking.
@@ -367,8 +374,9 @@ performance implications.
 ```
 
 - **One shared Postgres database.** See §5.
-- **Instances are BEAM-clustered** (Erlang distribution). Phoenix.PubSub
-  already uses the `:pg` adapter (`application.ex:107`), which fans out
+- **Instances are BEAM-clustered** (Erlang distribution). Phoenix.PubSub is
+  started with no adapter option (`{Phoenix.PubSub, name: ReactiveProxy.PubSub}`
+  in `application.ex`), so it runs on the default `:pg` adapter, which fans out
   cluster-wide once nodes are connected. `DNSCluster` is already a dependency;
   it just needs `DNS_CLUSTER_QUERY` set (currently Fly-specific via
   `rel/env.sh.eex`). For non-DNS environments, add a libcluster static/gossip
@@ -583,7 +591,7 @@ rows" from "your live rows".
     `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS +
     REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS + 5s` (runtime.exs already warns).
 14. Config hygiene: use `REACTIVE_PROXY_PORT` (the `PROXY_PORT` var in
-    fly.toml/compose does **not** configure the listener — it only feeds the
+    `docker-compose.yml` does **not** configure the listener — it only feeds the
     Observatory test worker; it happens to match the 8888 default). No
     `SO_REUSEPORT` support ⇒ instances on one host need distinct ports; for
     real redundancy prefer separate hosts anyway.
@@ -601,10 +609,11 @@ rows" from "your live rows".
   `timeout client/server/tunnel` values.
 
 Alternatives: nginx `stream` module (fine, weaker drain ergonomics),
-Fly.io's proxy (already does all of this — fly.toml already enables
-`proxy_proto` + SIGTERM), cloud NLBs (AWS NLB supports PROXY v2 only ⇒ would
-need v2 parsing added). LB redundancy itself: keepalived/VRRP pair, DNS
-round-robin, or the cloud LB's own HA.
+Fly.io's proxy (would have to be configured to provide PROXY protocol and
+SIGTERM-managed restarts — there is no Fly configuration in this tree), cloud
+NLBs (AWS NLB supports PROXY v2 only ⇒ would need v2 parsing added). LB
+redundancy itself: keepalived/VRRP pair, DNS round-robin, or the cloud LB's
+own HA.
 
 For the Phoenix UI, the same HAProxy can front :4000/:8080 in HTTP mode.
 *(Revised 2026-07-18: enable cookie stickiness on the whole UI backend — the

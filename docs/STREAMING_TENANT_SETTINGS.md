@@ -69,63 +69,35 @@ following exists:
 
 - A routing rule with a body predicate
 - A mock with a `request_body*` matcher
-- A test with an inline body assertion on a mocked request
+
+Body **assertions** are deliberately not a source: an assertion runs after its
+test has already matched, and the codec captures that one exchange's body on
+demand (`capture_request_body_for_assertions/4`). Only a matcher or condition,
+which must see the body *before* a decision, forces tenant-wide buffering.
 
 When true, the streaming forwarder allocates an `InspectionBuffer` on every
 exchange. When false, the streaming forwarder forwards bytes without ever
 buffering — the cheapest possible path.
 
-The backfill script `priv/repo/scripts/backfill_tenant_streaming_flags.exs`
-populates this flag for existing tenants on first deploy of feature 023.
-
-## `body_mutation_required` *(derived, do not set manually)*
-
-**Type:** `:boolean`
-**Default:** `false`
-
-Derived flag, written by `ReactiveProxy.Settings.TenantFlags.compute/1` (T030).
-True when any tenant rule **mutates** a body (transforms, replaces, or
-synthesizes payload).
-
-The streaming path cannot mutate bodies (it forwards bytes verbatim by design).
-When this flag is true, the rule compiler also sets
-`force_parse_reserialize: true` so `PathSelector` (T039) routes the tenant to
-the legacy parse-and-reserialize path. Removing all body-mutating rules
-re-clears the flag and lets the tenant migrate back to streaming.
-
-## `streaming_bridge_h1_to_h2` — compression trade-off
+## `streaming_bridge_h1_to_h2` and compression
 
 **Type:** `:auto | :force_on | :disabled`
 **Default:** `:auto` (bridge engages on ALPN/protocol mismatch)
 
-Responses crossing the H1→H2 bridge are always **uncompressed**: the request
-translator strips `accept-encoding` before forwarding upstream
-(`HeaderTranslator.h1_to_h2/3`). The bridge forwards response DATA frames
-verbatim and cannot decompress on the fly, so allowing the upstream to
-compress would (a) break body-matching rules/spies that inspect the response
-and (b) hand the inbound H1 client a `content-encoding` it never asked for.
+The bridge does **not** change content-coding negotiation. The request
+translator forwards `accept-encoding` verbatim (`HeaderTranslator`), response
+DATA is forwarded verbatim with `content-encoding` intact, and inspection
+(`InspectionBuffer`) and recording (`BodyStorage.decompress_response_body`)
+each decompress their own copy. A compressed upstream body therefore costs no
+extra upstream bandwidth on a bridged exchange compared with the direct paths.
 
-Operator consequence: tenants pushing high-throughput compressible payloads
-(JSON/HTML APIs) through bridged exchanges see higher upstream bandwidth than
-on the direct H1→H1 or H2→H2 paths. If that cost matters more than bridging,
-set `streaming_bridge_h1_to_h2: :disabled` (protocol-mismatched requests then
-follow `bridge_refusal_action`) or ensure the upstream is reachable over
-HTTP/1.1 so the bridge never engages.
-
-## Relationship to `force_parse_reserialize`
-
-`force_parse_reserialize` (an operator-settable flag, pre-existing) is the
-**migration lever**: setting it true keeps a tenant on the legacy path even
-when streaming would otherwise be eligible. The two derived flags above are
-**automatic gates**: `body_mutation_required` triggers `force_parse_reserialize`
-implicitly because streaming is functionally incapable of doing what those
-tenants need.
-
+If bridging itself is unwanted, set `streaming_bridge_h1_to_h2: :disabled`;
+protocol-mismatched requests then follow `bridge_refusal_action`.
 ## Telemetry
 
 - `[:reactive_proxy, :path_selector, :decision]` — emitted with `decision:`
-  `:streaming | :legacy` and a `reason:` covering `force_parse_reserialize_set`,
-  `body_mutation_required`, `protocol_mismatch`, etc.
+  `:streaming | :legacy` and a `reason:`; the only `:legacy` reasons left are
+  `:h2c_upgrade_deferred` and `:protocol_mismatch`.
 - `[:reactive_proxy, :streaming, :body_inspection, :buffered]` — fires when an
   inspection buffer completes (`:complete` outcome).
 - `[:reactive_proxy, :streaming, :body_inspection, :skipped]` — fires when an

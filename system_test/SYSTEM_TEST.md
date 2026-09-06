@@ -296,7 +296,5 @@ lsof -i :9000-9100
 ## Related Documentation
 
 - [PLAN.md](PLAN.md) - Detailed test coverage and gap analysis
-- [docs/TESTING.md](../docs/TESTING.md) - Overall testing guide
-- [docs/TESTING_STRATEGY.md](../docs/TESTING_STRATEGY.md) - Testing philosophy and test pyramid
-- [docs/TEST_EXAMPLES.md](../docs/TEST_EXAMPLES.md) - Code examples for writing tests
-- [docs/CERTIFICATE_TESTING_GUIDE.md](../docs/CERTIFICATE_TESTING_GUIDE.md) - SSL/TLS testing specifics
+- [docs/PROTOCOL_TESTING_GUIDE.md](../docs/PROTOCOL_TESTING_GUIDE.md) - Writing protocol-matrix system tests
+- [docs/internals/](../docs/internals/) - The internals guide; its testing chapter describes the test tiers
