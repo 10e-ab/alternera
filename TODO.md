@@ -13,8 +13,21 @@
     metrics/graphs look like per tenant, and what's the cost (buffer + writer +
     gauge per tenant per buffer type)?
 - [ ] Should we "copy" claude codes command-k: Press "Tab" for actions?
-- [ ] Generated test ids defeat the staleness relevance gate (split out of the
+- [x] Generated test ids defeat the staleness relevance gate (split out of the
   completed "Unify the four create-from-exchange surfaces" item, 2026-08-29)
+  - DONE 2026-09-06 (uncommitted), bounded to `RequestIdentity.evaluate/3`.
+    Generated vs adopted is read off `source_exchange_snapshot["request_headers"]`
+    (the exchange's own headers, verbatim — the test's `request_headers` are
+    not evidence, creation writes the minted id into them). For a generated id
+    the `REACTIVE-PROXY-TEST-ID equals <id>` condition is split out of the
+    conditions gate and satisfied by a request carrying NO test id; a request
+    carrying a different id is still evaluated against it by the serving-time
+    rules and fails. Adopted ids, non-equality operators and tests without a
+    snapshot are enforced as written. The pairing explanation lists only the
+    conditions actually paired on (`["method", "url"]`), so the UI needed no
+    change. Tests: `request_identity_test.exs` ("generated test ids") and an
+    end-to-end block in `similarity_matcher_relevance_test.exs`. Doc:
+    `docs/TEST_STALENESS.md` relevance-gate section.
   - `RequestIdentity.evaluate/3` runs `ConditionEvaluator.conditions_match?` first,
     so a mock or spy whose id was GENERATED (the request sent none) can never be
     `:adoptable` — always `{:drift, :conditions}`. The `source_exchange_snapshot`

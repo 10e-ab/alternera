@@ -95,6 +95,144 @@ defmodule ReactiveProxy.Testing.RequestIdentityTest do
     end
   end
 
+  describe "evaluate/3 — generated test ids" do
+    @test_id "11111111-2222-4333-8444-555555555555"
+    @test_id_condition %{
+      "type" => "header",
+      "field" => "REACTIVE-PROXY-TEST-ID",
+      "operator" => "equals",
+      "value" => @test_id
+    }
+
+    # A mock created from an exchange that sent no test id: the id was minted
+    # at creation, the condition and stored request carry it, the snapshot's
+    # request headers (the exchange's own) do not.
+    defp generated_id_mock(extra_conditions \\ %{}) do
+      build_mock(%{
+        request_headers: %{"Accept" => "application/json", "REACTIVE-PROXY-TEST-ID" => @test_id},
+        conditions:
+          Map.merge(
+            %{
+              "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
+              "1" => %{
+                "type" => "url",
+                "operator" => "equals_without_query",
+                "pattern" => "https://api.example.com/person/1"
+              },
+              "2" => @test_id_condition
+            },
+            extra_conditions
+          ),
+        source_exchange_snapshot: %{
+          "method" => "GET",
+          "url" => "https://api.example.com/person/1",
+          "request_headers" => %{"Accept" => "application/json"}
+        }
+      })
+    end
+
+    test "live traffic without the header is adoptable, and the id is not what it was paired on" do
+      request = RequestIdentity.build_request(build_exchange(), never_loaded())
+
+      assert {:adoptable, explanation} =
+               RequestIdentity.evaluate(generated_id_mock(), request,
+                 test_body_loader: never_loaded()
+               )
+
+      assert explanation["conditions"] == ["method", "url"]
+    end
+
+    test "a request that started sending the generated id is adoptable too" do
+      exchange =
+        build_exchange(%{
+          request_headers: %{"Accept" => "application/json", "reactive-proxy-test-id" => @test_id}
+        })
+
+      request = RequestIdentity.build_request(exchange, never_loaded())
+
+      assert {:adoptable, _} =
+               RequestIdentity.evaluate(generated_id_mock(), request,
+                 test_body_loader: never_loaded()
+               )
+    end
+
+    test "a request addressed to a different test id still fails the gate" do
+      exchange =
+        build_exchange(%{
+          request_headers: %{"Accept" => "application/json", "REACTIVE-PROXY-TEST-ID" => "other"}
+        })
+
+      request = RequestIdentity.build_request(exchange, never_loaded())
+
+      assert {:drift, :conditions} =
+               RequestIdentity.evaluate(generated_id_mock(), request,
+                 test_body_loader: never_loaded()
+               )
+    end
+
+    test "the other conditions are still enforced" do
+      mock =
+        generated_id_mock(%{
+          "3" => %{
+            "type" => "header",
+            "field" => "REACTIVE-PROXY-TEST-SEQ",
+            "operator" => "equals",
+            "value" => "3"
+          }
+        })
+
+      request = RequestIdentity.build_request(build_exchange(), never_loaded())
+
+      assert {:drift, :conditions} =
+               RequestIdentity.evaluate(mock, request, test_body_loader: never_loaded())
+
+      assert {:drift, :query_values} =
+               RequestIdentity.evaluate(
+                 generated_id_mock(),
+                 RequestIdentity.build_request(
+                   build_exchange(%{query_params: %{"full" => "true"}}),
+                   never_loaded()
+                 ),
+                 test_body_loader: never_loaded()
+               )
+    end
+
+    test "an adopted id (the recorded request carried it) is enforced as written" do
+      mock =
+        generated_id_mock()
+        |> put_in(
+          [:source_exchange_snapshot, "request_headers"],
+          %{"Accept" => "application/json", "Reactive-Proxy-Test-Id" => @test_id}
+        )
+
+      request = RequestIdentity.build_request(build_exchange(), never_loaded())
+
+      assert {:drift, :conditions} =
+               RequestIdentity.evaluate(mock, request, test_body_loader: never_loaded())
+    end
+
+    test "without a source snapshot the condition is enforced as written" do
+      for snapshot <- [nil, %{}, %{"request_headers" => nil}] do
+        mock = Map.put(generated_id_mock(), :source_exchange_snapshot, snapshot)
+        request = RequestIdentity.build_request(build_exchange(), never_loaded())
+
+        assert {:drift, :conditions} =
+                 RequestIdentity.evaluate(mock, request, test_body_loader: never_loaded())
+      end
+    end
+
+    test "only an equality condition on the test-id header is relaxed" do
+      mock =
+        generated_id_mock()
+        |> put_in([:conditions, "2", "operator"], "contains")
+
+      request = RequestIdentity.build_request(build_exchange(), never_loaded())
+
+      assert {:drift, :conditions} =
+               RequestIdentity.evaluate(mock, request, test_body_loader: never_loaded())
+    end
+  end
+
   describe "evaluate/3 — conditions gate" do
     test "a request matching all enabled conditions is adoptable" do
       request = RequestIdentity.build_request(build_exchange(), never_loaded())

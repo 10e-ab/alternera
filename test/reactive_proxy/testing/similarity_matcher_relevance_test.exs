@@ -147,6 +147,81 @@ defmodule ReactiveProxy.Testing.SimilarityMatcherRelevanceTest do
     end
   end
 
+  describe "generated test ids (relevance gate)" do
+    @generated_id "11111111-2222-4333-8444-555555555555"
+
+    # A mock created from an exchange that sent no test id: creation minted the
+    # id into the condition and the stored request, and snapshotted the
+    # exchange's own headers, which carry none.
+    defp generated_id_mock(tenant) do
+      mock_map(tenant, %{
+        request_headers: %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-ID" => @generated_id},
+        conditions: %{
+          "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
+          "1" => %{
+            "type" => "url",
+            "operator" => "equals_without_query",
+            "pattern" => "https://api.example.com/users/123"
+          },
+          "2" => %{
+            "type" => "header",
+            "field" => "REACTIVE-PROXY-TEST-ID",
+            "operator" => "equals",
+            "value" => @generated_id
+          }
+        },
+        source_exchange_snapshot: %{
+          "method" => "GET",
+          "url" => "https://api.example.com/users/123",
+          "request_headers" => %{"host" => "api.example.com"}
+        }
+      })
+    end
+
+    test "the traffic the mock was built from is adoptable", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
+
+      assert [%{exchange: matched, explanation: explanation}] =
+               analyze(tenant, generated_id_mock(tenant)).matches
+
+      assert matched.id == exchange.id
+      assert explanation["conditions"] == ["method", "url"]
+    end
+
+    test "traffic addressed to another test id is drift, not a candidate", %{tenant: tenant} do
+      other =
+        create_exchange(tenant, %{
+          url: "https://api.example.com/users/123",
+          request_headers: %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-ID" => "other"}
+        })
+
+      analysis = analyze(tenant, generated_id_mock(tenant))
+
+      assert analysis.matches == []
+
+      assert Enum.any?(analysis.drift_pool, fn entry ->
+               entry.exchange.id == other.id and entry.reason == :conditions
+             end)
+    end
+
+    test "an adopted id keeps the header condition as written", %{tenant: tenant} do
+      mock =
+        tenant
+        |> generated_id_mock()
+        |> put_in(
+          [:source_exchange_snapshot, "request_headers"],
+          %{"host" => "api.example.com", "REACTIVE-PROXY-TEST-ID" => @generated_id}
+        )
+
+      create_exchange(tenant, %{url: "https://api.example.com/users/123"})
+
+      analysis = analyze(tenant, mock)
+
+      assert analysis.matches == []
+      assert Enum.any?(analysis.drift_pool, &(&1.reason == :conditions))
+    end
+  end
+
   describe "matches_pattern?/2 escape order" do
     test "a wildcard pattern matches a real URL" do
       assert SimilarityMatcher.matches_pattern?(
