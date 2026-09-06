@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   require Logger
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Compression
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.Response
 
@@ -328,7 +329,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       evaluate_mock_request_assertions(test, request, request_assertions_structure, tenant_id)
 
     # Always return mock response, but include assertion failure metadata
-    {:ok, response} = execute_mock_response(test)
+    {:ok, response} = execute_mock_response(test, request)
 
     # The execution row is written HERE, after the response exists, rather
     # than the moment the assertions finished: written early it could only
@@ -486,7 +487,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   @doc false
   # Removes the mock response delay ACTUALLY slept (stamped into the mock
-  # response metadata by execute_mock_response/1) from a measured window, so
+  # response metadata by execute_mock_response/2) from a measured window, so
   # scheduler overshoot is not billed as work. Floors at 0.
   def subtract_response_delay(measured_us, {:ok, response}) when is_map(response) do
     case get_in(response, [Access.key(:metadata, %{}), Access.key(:response_delay_us)]) do
@@ -636,7 +637,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   # Execute the actual mock response (after assertions pass)
-  defp execute_mock_response(test) do
+  defp execute_mock_response(test, request) do
     # Apply response delay if configured. The sleep is MEASURED rather than
     # assumed: Process.sleep/1 can overshoot under scheduler pressure, and
     # subtracting the configured value would bill that overshoot as work.
@@ -644,11 +645,88 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
     # Build response with streaming for file-backed bodies
     {:ok, response_body} = retrieve_response_body(test)
-    response = build_mock_response(test, response_body)
+
+    response =
+      test
+      |> build_mock_response(response_body)
+      |> maybe_recompress(test, request)
 
     # Carried in metadata, which already flows back up to the timing code.
     {:ok, put_metadata(response, :response_delay_us, slept_us)}
   end
+
+  # A mock built from a response the recorder decompressed stores plaintext
+  # and remembers the origin's coding in `response_content_encoding`. Re-apply
+  # it here so the replay keeps the origin's framing — but only when the
+  # client said it accepts that coding: an origin that only speaks gzip
+  # answers a `br`-only client with identity, and so does the mock. A missing
+  # Accept-Encoding is identity too (see `Compression.accepted?/2`).
+  #
+  # `negotiate` (opt-in, never prefilled) drops the fidelity rule and picks
+  # whatever the client prefers, like a CDN in front of the origin would.
+  # Ties go to gzip: brotli and zstd cost real CPU per serve, and browsers
+  # list all of them on every request.
+  #
+  # The body is materialized for compression (a file-backed body arrives as a
+  # stream marker); both codecs frame from the final bytes, so the smaller
+  # body needs no further bookkeeping. A failure to read or compress is logged
+  # and the body is served as stored — a plaintext replay is a degraded
+  # replay, a broken one is not.
+  @negotiable_codings ~w(gzip br zstd deflate)
+
+  defp maybe_recompress(response, test, request) do
+    case Map.get(test, :response_content_encoding) do
+      "negotiate" ->
+        case Compression.negotiate(accept_encoding_of(request), @negotiable_codings) do
+          nil -> response
+          coding -> recompress(response, test, coding)
+        end
+
+      encoding when is_binary(encoding) and encoding != "" ->
+        if Compression.accepted?(accept_encoding_of(request), encoding) do
+          recompress(response, test, encoding)
+        else
+          response
+        end
+
+      _ ->
+        response
+    end
+  end
+
+  defp accept_encoding_of(request) do
+    HeaderUtils.get_header_case_insensitive(request[:headers] || %{}, "accept-encoding")
+  end
+
+  defp recompress(response, test, encoding) do
+    with {:ok, bytes} <- materialize_body(response.body),
+         {:ok, compressed} <- Compression.compress(bytes, encoding) do
+      headers =
+        response.headers
+        |> Enum.reject(fn {name, _} -> String.downcase(to_string(name)) == "content-encoding" end)
+        |> Map.new()
+        |> Map.put("content-encoding", encoding)
+
+      %{response | headers: headers, body: compressed}
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "[TestExecutor] Serving mock #{Map.get(test, :id)} uncompressed: " <>
+            "#{encoding} re-compression failed: #{inspect(reason)}"
+        )
+
+        response
+    end
+  end
+
+  defp materialize_body(nil), do: {:ok, <<>>}
+  defp materialize_body(bytes) when is_binary(bytes), do: {:ok, bytes}
+
+  defp materialize_body({:stream_file, path, _size}) do
+    BodyStorage.retrieve_body(%{storage_type: :file, file_path: path})
+  end
+
+  defp materialize_body(other), do: {:error, {:unexpected_body, other}}
 
   defp sleep_for_response_delay(%{response_delay_ms: ms}) when is_integer(ms) and ms > 0 do
     started = System.monotonic_time(:microsecond)

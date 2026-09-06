@@ -1127,6 +1127,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       response_storage_type: exchange.response_storage_type,
       response_is_truncated: exchange.response_is_truncated,
       response_time_us: exchange.response_time_us,
+      response_content_encoding: TestFromExchange.response_content_encoding(exchange, type),
       last_updated_from_exchange_id: exchange.id,
       source_exchange_snapshot: ExchangeSnapshot.build_snapshot(exchange),
       source_exchange_snapshot_at: DateTime.utc_now()
@@ -1294,6 +1295,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       response_is_truncated: exchange.response_is_truncated,
       response_time_us: exchange.response_time_us,
       response_delay_ms: resolve_response_delay_ms(delay, exchange),
+      response_content_encoding: TestFromExchange.response_content_encoding(exchange, type),
       assertions: assertions,
       client_ip: exchange.client_ip,
       user_agent: Test.cap_metadata(exchange.user_agent),

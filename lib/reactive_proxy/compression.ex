@@ -33,6 +33,138 @@ defmodule ReactiveProxy.Compression do
   @zstd_decompress_buf_size 131_072
 
   @doc """
+  Whether an `Accept-Encoding` request header value accepts `encoding`
+  (RFC 9110 §12.5.3).
+
+  A missing or empty header accepts nothing here: the RFC lets a server pick
+  any coding then, but a client that did not ask (curl without
+  `--compressed`, a raw socket) expects identity, and the callers of this
+  function use it to decide whether to *add* compression to a response that
+  is stored uncompressed — identity is the safe reading. `*` stands for every
+  coding not named explicitly; a `q=0` refuses; `x-gzip` and `gzip` are the
+  same coding.
+
+  ## Examples
+
+      iex> ReactiveProxy.Compression.accepted?("gzip, deflate, br", "gzip")
+      true
+      iex> ReactiveProxy.Compression.accepted?("br;q=1.0, gzip;q=0", "gzip")
+      false
+      iex> ReactiveProxy.Compression.accepted?("*", "zstd")
+      true
+      iex> ReactiveProxy.Compression.accepted?(nil, "gzip")
+      false
+  """
+  @spec accepted?(String.t() | nil, encoding()) :: boolean()
+  def accepted?(accept_encoding, encoding) when is_binary(accept_encoding) do
+    quality(parse_accept_encoding(accept_encoding), canonical_coding(encoding)) > 0
+  end
+
+  def accepted?(_accept_encoding, _encoding), do: false
+
+  @doc """
+  Picks the coding a client prefers among `candidates`, from its
+  `Accept-Encoding` header value, or `nil` when it accepts none of them.
+
+  The client's `q` decides; among equally weighted codings the FIRST candidate
+  wins, so callers pass candidates in their own order of preference (gzip is
+  by far the cheapest to produce). Codings covered only by `*` inherit its
+  weight. A missing or empty header picks nothing, for the same reason
+  `accepted?/2` refuses it.
+
+  ## Examples
+
+      iex> ReactiveProxy.Compression.negotiate("gzip, deflate, br", ["gzip", "br", "zstd", "deflate"])
+      "gzip"
+      iex> ReactiveProxy.Compression.negotiate("gzip;q=0.5, br", ["gzip", "br", "zstd", "deflate"])
+      "br"
+      iex> ReactiveProxy.Compression.negotiate("*, gzip;q=0", ["gzip", "br"])
+      "br"
+      iex> ReactiveProxy.Compression.negotiate("identity", ["gzip", "br"])
+      nil
+  """
+  @spec negotiate(String.t() | nil, [encoding()]) :: encoding() | nil
+  def negotiate(accept_encoding, candidates)
+      when is_binary(accept_encoding) and is_list(candidates) do
+    entries = parse_accept_encoding(accept_encoding)
+
+    candidates
+    |> Enum.map(&{&1, quality(entries, canonical_coding(&1))})
+    |> Enum.filter(fn {_coding, q} -> q > 0 end)
+    |> Enum.max_by(fn {_coding, q} -> q end, fn -> nil end)
+    |> case do
+      {coding, _q} -> coding
+      nil -> nil
+    end
+  end
+
+  def negotiate(_accept_encoding, _candidates), do: nil
+
+  defp parse_accept_encoding(accept_encoding) do
+    accept_encoding
+    |> String.split(",", trim: true)
+    |> Enum.map(&parse_accept_entry/1)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  # The client's weight for a coding: its own entry, else the wildcard's,
+  # else nothing.
+  defp quality(entries, coding) do
+    case List.keyfind(entries, coding, 0) do
+      {_coding, q} ->
+        q
+
+      nil ->
+        case List.keyfind(entries, "*", 0) do
+          {"*", q} -> q
+          nil -> 0.0
+        end
+    end
+  end
+
+  defp canonical_coding(encoding),
+    do: encoding |> normalize_encoding() |> normalize_accept_coding()
+
+  defp parse_accept_entry(entry) do
+    case entry |> String.trim() |> String.split(";", trim: true) |> Enum.map(&String.trim/1) do
+      [] ->
+        nil
+
+      ["" | _] ->
+        nil
+
+      [coding | params] ->
+        q =
+          Enum.find_value(params, 1.0, fn param ->
+            case String.split(param, "=", parts: 2) do
+              [key, value] -> if String.downcase(String.trim(key)) == "q", do: parse_q(value)
+              _ -> nil
+            end
+          end)
+
+        {normalize_accept_coding(coding), q}
+    end
+  end
+
+  # Only gzip has an alias; `*` and identity stay as written so `*` keeps its
+  # wildcard meaning and identity never matches a real coding.
+  defp normalize_accept_coding("*"), do: "*"
+
+  defp normalize_accept_coding(coding) do
+    case String.downcase(coding) do
+      "x-gzip" -> "gzip"
+      other -> other
+    end
+  end
+
+  defp parse_q(value) do
+    case Float.parse(String.trim(value)) do
+      {q, _rest} -> q
+      :error -> 0.0
+    end
+  end
+
+  @doc """
   Returns list of supported compression encodings.
   """
   @spec supported_encodings() :: [String.t()]

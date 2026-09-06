@@ -3,6 +3,74 @@ defmodule ReactiveProxy.CompressionTest do
 
   alias ReactiveProxy.Compression
 
+  doctest ReactiveProxy.Compression, only: [accepted?: 2, negotiate: 2], import: true
+
+  describe "accepted?/2" do
+    test "a listed coding is accepted, an unlisted one is not" do
+      assert Compression.accepted?("gzip, deflate, br", "gzip")
+      assert Compression.accepted?("gzip, deflate, br", "br")
+      refute Compression.accepted?("gzip, deflate, br", "zstd")
+    end
+
+    test "q=0 refuses a coding, a positive q accepts it" do
+      refute Compression.accepted?("gzip;q=0, br", "gzip")
+      assert Compression.accepted?("gzip;q=0.5", "gzip")
+      assert Compression.accepted?("gzip; q=1.0", "gzip")
+    end
+
+    test "* stands for every coding not named explicitly" do
+      assert Compression.accepted?("*", "zstd")
+      assert Compression.accepted?("gzip, *;q=0.1", "br")
+      refute Compression.accepted?("gzip, *;q=0", "br")
+      refute Compression.accepted?("*, gzip;q=0", "gzip")
+    end
+
+    test "x-gzip and gzip are the same coding, case-insensitively" do
+      assert Compression.accepted?("x-gzip", "gzip")
+      assert Compression.accepted?("GZIP", "gzip")
+      assert Compression.accepted?("gzip", "x-gzip")
+    end
+
+    test "a missing, empty or malformed header accepts nothing" do
+      refute Compression.accepted?(nil, "gzip")
+      refute Compression.accepted?("", "gzip")
+      refute Compression.accepted?("identity", "gzip")
+      refute Compression.accepted?(",,;", "gzip")
+    end
+  end
+
+  describe "negotiate/2" do
+    @candidates ~w(gzip br zstd deflate)
+
+    test "the client's q decides" do
+      assert Compression.negotiate("gzip;q=0.3, br;q=0.8, zstd;q=0.5", @candidates) == "br"
+      assert Compression.negotiate("br;q=0.8, zstd;q=0.9", @candidates) == "zstd"
+    end
+
+    test "equal weights fall to the first candidate" do
+      assert Compression.negotiate("br, zstd, gzip, deflate", @candidates) == "gzip"
+      assert Compression.negotiate("br, zstd", @candidates) == "br"
+      assert Compression.negotiate("br, zstd", ["zstd", "br"]) == "zstd"
+    end
+
+    test "* covers the unnamed codings at its own weight" do
+      assert Compression.negotiate("*", @candidates) == "gzip"
+      assert Compression.negotiate("*;q=0.1, br;q=0.5", @candidates) == "br"
+      assert Compression.negotiate("*, gzip;q=0", @candidates) == "br"
+    end
+
+    test "refused or unknown codings are never picked" do
+      assert Compression.negotiate("gzip;q=0, br;q=0", @candidates) == nil
+      assert Compression.negotiate("identity, compress", @candidates) == nil
+      assert Compression.negotiate("x-gzip", @candidates) == "gzip"
+    end
+
+    test "a missing or empty header picks nothing" do
+      assert Compression.negotiate(nil, @candidates) == nil
+      assert Compression.negotiate("", @candidates) == nil
+    end
+  end
+
   describe "decompress_capped/3 (storage-path bomb guard)" do
     test "roundtrips under the cap for every encoding" do
       data = String.duplicate("hello capped world ", 100)

@@ -23,6 +23,7 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
           status_code: 201,
           response_text_body: ~s({"created": true}),
           response_content_type: "application/json",
+          response_content_encoding: "gzip",
           response_headers: %{"x-custom" => "value"},
           priority: 50,
           conditions: %{"method" => "POST"}
@@ -43,6 +44,7 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
       assert imported.status_code == 201
       assert imported.response_text_body == ~s({"created": true})
       assert imported.response_content_type == "application/json"
+      assert imported.response_content_encoding == "gzip"
       assert imported.response_headers == %{"x-custom" => "value"}
       assert imported.priority == 50
       assert imported.conditions == %{"method" => "POST"}

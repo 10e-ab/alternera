@@ -1582,6 +1582,9 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       response_binary_body: get_field(test, "response_binary_body"),
       response_delay_ms: get_field(test, "response_delay_ms") || 0,
       response_content_type: get_field(test, "response_content_type"),
+      # Serve-time re-compression (see TestExecutor.maybe_recompress/3); a
+      # compiled mock is served from this map, so it must be baked in too.
+      response_content_encoding: get_field(test, "response_content_encoding"),
       # File-backed bodies (`Test.maybe_store_large_response_body_to_file/1`
       # spills anything over the inline threshold) live ONLY on disk —
       # `response_text_body` is nil for them. Baking just the inline fields

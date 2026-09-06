@@ -1222,7 +1222,23 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
   # gauge contents. Park it far enough out that only the test's own explicit
   # ticks land, while leaving it non-nil so `handle_info(:sample_queues, …)`
   # still processes them.
+  # Parking the timer once is not enough: `enable/0` (file setup) arms a
+  # 500ms tick, and under suite load that tick can already sit in the mailbox
+  # when it is cancelled here. When it runs it folds a REAL reading into the
+  # window and re-arms the 500ms timer — which is how the sentinel tests saw
+  # `memory_available.count == 1` on a window that should have been empty.
+  # So: park, drain the mailbox, park whatever the drained tick re-armed,
+  # then clear what it folded. From here only the test's own sends tick.
   defp quiesce_queue_sampler(_context) do
+    park_queue_sampler()
+    sync()
+    park_queue_sampler()
+    PerformanceMetrics.reset()
+
+    :ok
+  end
+
+  defp park_queue_sampler do
     :sys.replace_state(PerformanceMetrics, fn state ->
       if state.queue_sample_timer, do: Process.cancel_timer(state.queue_sample_timer)
 
@@ -1231,8 +1247,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
         | queue_sample_timer: Process.send_after(PerformanceMetrics, :sample_queues, 60_000)
       }
     end)
-
-    :ok
   end
 
   defp tick_queue_sample do

@@ -32,6 +32,7 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
   # `description` are in here deliberately: Search used to prefix the type and
   # the LiveViews left the description empty.
   @compared_fields [
+    :response_content_encoding,
     :name,
     :description,
     :type,

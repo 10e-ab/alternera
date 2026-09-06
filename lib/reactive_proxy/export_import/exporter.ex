@@ -411,6 +411,11 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         else: response
 
     response =
+      if test.response_content_encoding,
+        do: Map.put(response, "content_encoding", test.response_content_encoding),
+        else: response
+
+    response =
       if test.response_headers && map_size(test.response_headers) > 0,
         do: Map.put(response, "headers", test.response_headers),
         else: response

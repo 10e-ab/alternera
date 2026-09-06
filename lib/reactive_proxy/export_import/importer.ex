@@ -306,6 +306,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {["response", "status_code"], :status_code},
       {["response", "delay_ms"], :response_delay_ms},
       {["response", "content_type"], :response_content_type},
+      {["response", "content_encoding"], :response_content_encoding},
       {["response", "headers"], :response_headers}
     ]
 
@@ -737,6 +738,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       status_code: get_in(data, ["response", "status_code"]) || 200,
       response_delay_ms: get_in(data, ["response", "delay_ms"]) || 0,
       response_content_type: get_in(data, ["response", "content_type"]),
+      response_content_encoding: get_in(data, ["response", "content_encoding"]),
       response_headers: get_in(data, ["response", "headers"]) || %{}
     }
     # The resource's create/update hooks derive response_storage_type from

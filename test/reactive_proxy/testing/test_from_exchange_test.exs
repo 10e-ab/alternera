@@ -276,6 +276,59 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
     end
   end
 
+  describe "response_content_encoding — the coding a mock re-applies at serve time" do
+    defp encoding_for(type, overrides) do
+      TestFromExchange.params(full_exchange(overrides), type, "tenant-1").response_content_encoding
+    end
+
+    test "a mock built from a decompressed body remembers the origin's coding" do
+      assert encoding_for(:mock, %{
+               response_headers: %{"Content-Encoding" => "gzip"},
+               response_body_decompressed: true
+             }) == "gzip"
+    end
+
+    test "the coding is normalized to what the executor compresses with" do
+      assert encoding_for(:mock, %{
+               response_headers: %{"content-encoding" => " X-Gzip "},
+               response_body_decompressed: true
+             }) == "gzip"
+
+      assert encoding_for(:mock, %{
+               response_headers: %{"content-encoding" => "BR"},
+               response_body_decompressed: true
+             }) == "br"
+    end
+
+    test "a coding the executor cannot produce yields nil" do
+      assert encoding_for(:mock, %{
+               response_headers: %{"content-encoding" => "compress"},
+               response_body_decompressed: true
+             }) == nil
+    end
+
+    test "a body stored as recorded replays with its own header, so nil" do
+      assert encoding_for(:mock, %{
+               response_headers: %{"content-encoding" => "gzip"},
+               response_body_decompressed: false
+             }) == nil
+    end
+
+    test "an uncompressed origin response yields nil" do
+      assert encoding_for(:mock, %{response_body_decompressed: true}) == nil
+    end
+
+    test "spies and probes never carry one" do
+      overrides = %{
+        response_headers: %{"content-encoding" => "gzip"},
+        response_body_decompressed: true
+      }
+
+      assert encoding_for(:spy, overrides) == nil
+      assert encoding_for(:probe, overrides) == nil
+    end
+  end
+
   describe "redacted response headers" do
     test "are not stored on a test built from a redacted exchange" do
       params =

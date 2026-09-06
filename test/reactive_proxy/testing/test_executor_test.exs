@@ -64,4 +64,140 @@ defmodule ReactiveProxy.Testing.TestExecutorTest do
       assert response.body == body
     end
   end
+
+  describe "execute_mock/4 — serve-time re-compression" do
+    @plain ~s({"name":"Alice","age":30})
+
+    defp create_encoded_mock(tenant, encoding, attrs \\ %{}) do
+      Test
+      |> Ash.Changeset.for_create(
+        :create,
+        Map.merge(
+          %{
+            tenant_id: tenant.id,
+            name: "GET https://api.example.com/compressed",
+            type: :mock,
+            status_code: 200,
+            response_text_body: @plain,
+            response_headers: %{"content-type" => "application/json"},
+            response_content_encoding: encoding
+          },
+          attrs
+        )
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+    end
+
+    defp request_accepting(value), do: %{headers: %{"Accept-Encoding" => value}}
+
+    test "compresses with the remembered coding when the client accepts it", %{tenant: tenant} do
+      mock = create_encoded_mock(tenant, "gzip")
+
+      assert {:ok, response} =
+               TestExecutor.execute_mock(mock, request_accepting("gzip, deflate, br"), tenant.id)
+
+      assert response.headers["content-encoding"] == "gzip"
+      assert :zlib.gunzip(response.body) == @plain
+      assert response.headers["content-type"] == "application/json"
+    end
+
+    test "every serve-time coding round-trips", %{tenant: tenant} do
+      for encoding <- ~w(gzip deflate br zstd) do
+        mock = create_encoded_mock(tenant, encoding)
+
+        assert {:ok, response} =
+                 TestExecutor.execute_mock(mock, request_accepting(encoding), tenant.id)
+
+        assert response.headers["content-encoding"] == encoding
+        assert {:ok, @plain} = ReactiveProxy.Compression.decompress(response.body, encoding)
+      end
+    end
+
+    test "serves identity when the client accepts a different coding only", %{tenant: tenant} do
+      mock = create_encoded_mock(tenant, "gzip")
+
+      assert {:ok, response} = TestExecutor.execute_mock(mock, request_accepting("br"), tenant.id)
+
+      assert response.body == @plain
+      refute Map.has_key?(response.headers, "content-encoding")
+    end
+
+    test "serves identity when the request carries no Accept-Encoding", %{tenant: tenant} do
+      mock = create_encoded_mock(tenant, "gzip")
+
+      assert {:ok, response} = TestExecutor.execute_mock(mock, %{headers: %{}}, tenant.id)
+      assert response.body == @plain
+      refute Map.has_key?(response.headers, "content-encoding")
+
+      # The by-id path (no request at all) is identity too.
+      assert {:ok, response} = TestExecutor.get_test_response(mock.id, tenant.id)
+      assert response.body == @plain
+    end
+
+    test "a mock without a remembered coding is served as stored", %{tenant: tenant} do
+      mock = create_encoded_mock(tenant, nil)
+
+      assert {:ok, response} =
+               TestExecutor.execute_mock(mock, request_accepting("gzip"), tenant.id)
+
+      assert response.body == @plain
+      refute Map.has_key?(response.headers, "content-encoding")
+    end
+
+    test "a stale content-encoding header on the mock is replaced, not duplicated", %{
+      tenant: tenant
+    } do
+      mock =
+        create_encoded_mock(tenant, "gzip", %{
+          response_headers: %{"Content-Encoding" => "identity", "content-type" => "text/plain"}
+        })
+
+      assert {:ok, response} =
+               TestExecutor.execute_mock(mock, request_accepting("gzip"), tenant.id)
+
+      encoding_headers =
+        Enum.filter(response.headers, fn {k, _} -> String.downcase(k) == "content-encoding" end)
+
+      assert encoding_headers == [{"content-encoding", "gzip"}]
+    end
+
+    test "negotiate picks the client's preferred coding", %{tenant: tenant} do
+      mock = create_encoded_mock(tenant, "negotiate")
+
+      assert {:ok, response} =
+               TestExecutor.execute_mock(mock, request_accepting("br"), tenant.id)
+
+      assert response.headers["content-encoding"] == "br"
+      assert {:ok, @plain} = ReactiveProxy.Compression.decompress(response.body, "br")
+
+      assert {:ok, response} =
+               TestExecutor.execute_mock(mock, request_accepting("gzip;q=0.5, zstd"), tenant.id)
+
+      assert response.headers["content-encoding"] == "zstd"
+      assert {:ok, @plain} = ReactiveProxy.Compression.decompress(response.body, "zstd")
+    end
+
+    test "negotiate ties go to gzip, and no acceptable coding means identity", %{tenant: tenant} do
+      mock = create_encoded_mock(tenant, "negotiate")
+
+      assert {:ok, response} =
+               TestExecutor.execute_mock(
+                 mock,
+                 request_accepting("br, zstd, gzip, deflate"),
+                 tenant.id
+               )
+
+      assert response.headers["content-encoding"] == "gzip"
+
+      for request <- [request_accepting("identity"), %{headers: %{}}, %{}] do
+        assert {:ok, response} = TestExecutor.execute_mock(mock, request, tenant.id)
+        assert response.body == @plain
+        refute Map.has_key?(response.headers, "content-encoding")
+      end
+    end
+
+    test "the resource refuses a coding the executor cannot produce", %{tenant: tenant} do
+      assert_raise Ash.Error.Invalid, fn -> create_encoded_mock(tenant, "compress") end
+    end
+  end
 end

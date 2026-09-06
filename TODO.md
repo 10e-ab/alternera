@@ -90,7 +90,7 @@
 ## Proxy/Backend
 
 ### Features
-- [ ] Support compressed mock responses. Today a mock built from an exchange
+- [x] Support compressed mock responses. Today a mock built from an exchange
   whose body the recorder decompressed serves plaintext, and creation drops the
   recorded `content-encoding` (`TestFromExchange.response_headers/3`) so
   clients don't try to gunzip it — correct, but the replay is no longer
@@ -104,6 +104,23 @@
   the stored body is the raw compressed bytes and the header survives
   creation, so the mock replays compressed today — this item is about tenants
   that keep decompression ON (the default) and still want faithful replays.
+  - DONE 2026-09-06 (uncommitted): option (a), re-compress at serve time. New
+    nullable `tests.response_content_encoding` (migration
+    `20260906063344`, applied to the TEST db only — the USER migrates dev),
+    prefilled by `TestFromExchange.response_content_encoding/2` on every
+    create-from-exchange surface and in auto-mock create/update, editable in
+    the editor ("Serve compressed as"), carried by JSON:API, MCP
+    create/update/get_test, YAML export (`response.content_encoding`) and the
+    compiled-mock bake. `TestExecutor.maybe_recompress/3` compresses only
+    when the request's Accept-Encoding accepts the coding
+    (`Compression.accepted?/2`, RFC 9110 §12.5.3); a different-coding-only
+    client, a missing header or a compress failure serve identity. Option (b)
+    rejected: every consumer of a mock body (editor, diff, staleness,
+    export, assertions) works on plaintext, so a second compressed copy goes
+    stale on the first edit. Plus opt-in `negotiate` (never prefilled):
+    `Compression.negotiate/2` picks the client's highest-q coding among
+    gzip/br/zstd/deflate, ties to gzip for CPU. Doc:
+    `docs/MOCK_COMPRESSED_RESPONSES.md`.
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
 - [ ] Record exchange disposition for client-abandoned/aborted exchanges. `status_code` stays whatever upstream actually said (nullable — null if the head never arrived), plus new fields: `disposition` (`:delivered` | `:client_aborted` | `:upstream_aborted` | `:proxy_error`), `abort_phase` (`:request_body` | `:awaiting_response_head` | `:response_body`, nil when delivered), and delivered-bytes vs advertised (content-length). It's the only shape that would have let us read `019e9cf4-f069` (page-11 attempt 1, 2026-06-06) at a glance: "200, 7.9 MB advertised, 0 delivered, client aborted while awaiting head." Today that row records as a plain 200 with 0 bytes — indistinguishable from a real empty 200. Bonus: lets latency percentiles/UI exclude aborted exchanges (its 41 s "response time" was time-until-a-head-nobody-waited-for). Prior art: HAProxy termination flags / Envoy response flags (not nginx-style fake 499 in `status_code`, which destroys the real upstream status).
 - [x] Export/import does not cover all tenant settings — four whole groups are silently dropped
