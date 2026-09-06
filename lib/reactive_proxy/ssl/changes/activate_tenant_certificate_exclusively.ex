@@ -15,10 +15,14 @@ defmodule ReactiveProxy.SSL.Changes.ActivateTenantCertificateExclusively do
 
   ## Before-action: exclusivity
 
-  Bulk-deactivates every OTHER currently-active certificate row for this
-  tenant in the same transaction as the activation, so the partial unique
-  index never fires. Runs as the system actor — this is bookkeeping, not a
-  user-initiated deactivation.
+  Takes this tenant's activation advisory lock (see
+  `ReactiveProxy.SSL.CertificateActivationLock`), then bulk-deactivates every
+  OTHER currently-active certificate row for this tenant in the same
+  transaction as the activation, so the partial unique index never fires. The
+  lock is what makes the read-then-write pair atomic: without it two
+  concurrent activations for one tenant each see no sibling to deactivate and
+  the second one is refused by the index. Runs as the system actor — this is
+  bookkeeping, not a user-initiated deactivation.
 
   ## After-action: materialize + notify (best-effort)
 
@@ -38,6 +42,7 @@ defmodule ReactiveProxy.SSL.Changes.ActivateTenantCertificateExclusively do
   require Logger
 
   alias ReactiveProxy.SSL.CaNotifications
+  alias ReactiveProxy.SSL.CertificateActivationLock
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.SSL.TenantCertificate
 
@@ -55,6 +60,10 @@ defmodule ReactiveProxy.SSL.Changes.ActivateTenantCertificateExclusively do
     id = changeset.data.id
     tenant_id = changeset.tenant || Ash.Changeset.get_attribute(changeset, :tenant_id)
     actor = ReactiveProxy.SystemActor.new()
+
+    # Held for the rest of this update transaction, so a concurrent activation
+    # for the same tenant waits here and then sees this row as its sibling.
+    CertificateActivationLock.acquire_tenant_xact!(tenant_id)
 
     TenantCertificate
     |> Ash.Query.set_tenant(tenant_id)
