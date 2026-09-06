@@ -55,8 +55,7 @@ so a crash-restart cannot silently re-enable what someone turned off.
 Disabling detaches the telemetry handlers and flushes whatever had
 accumulated; from then on the periodic flush writes nothing at all rather
 than a row per minute claiming the node saw no traffic. A gap in the system
-timeline is therefore honest: it means nobody was measuring, which is the
-same reason an unsampled gauge is stored as `nil`.
+timeline is therefore honest: it means nobody was measuring.
 
 Two accumulators feed two tables, and the split is the important design
 decision. Signals that can be tied to a tenant's request, such as requests,
@@ -71,8 +70,13 @@ row, which over-reported them by the tenant count in any cross-tenant
 aggregate. The split has a corollary: a tenant-attributable event whose
 metadata carries no tenant is dropped rather than folded anywhere, because
 inventing an attribution is the defect this replaced. Requests the proxy
-could not tie to a tenant therefore appear in neither table, and the
-system row is the untenanted front-door and recording signals, not an
+could not tie to a tenant therefore appear in neither table. The one
+exception is the reverse-proxy refusal, which fires both before and after
+SNI has resolved a site: with a tenant it counts as that tenant's
+front-door refusal, without one it counts in the system row under its own
+column, `reverse_unattributed_refusals`, so the two populations stay
+distinguishable instead of one silently absorbing the other. The system
+row is the untenanted front-door and recording signals, not an
 installation total. Retention differs between the two tables as well: the
 tenant table is partitioned and dropped per tenant, while the system table
 is not partitioned and is swept against the installation-wide default
@@ -86,9 +90,15 @@ maximum gauge for the minute. Every five seconds a slower tick takes the
 O(ports) socket walk and the per-tenant pool gauges. Three rules govern
 the runtime reads: a failed `InstanceHealth` or memory read is skipped,
 never folded as zero, because "nobody measured" and "idle" are different
-statements, and an unsampled gauge flushes as `nil`; no reset-on-read
-counter is ever used, since `:cpu_sup.util/0` would leave the health check
-reading fragments; and every runtime read is an O(1) BIF. The queue half of
+statements, and the series where a zero would be a claim rather than a
+reading (CPU utilisation, load per core, free memory, the H2 window and
+the stream budget) flush as `nil` when the minute held no sample, while
+every other gauge flushes as 0, because zero ports or zero queued rows is
+a real measurement; no reset-on-read counter is ever used, since
+`:cpu_sup.util/0` would leave the health check reading fragments; and
+every runtime read is an O(1) BIF except the host load average, which is
+a call into `os_mon` and is the only one that can fail or answer `nil`.
+The queue half of
 the same tick is the exception on both counts: reading the accept workers,
 the database pools and the HTTP/2 pools means calling into those processes
 (the H2 read is a `:sys.get_state/2` with a 100 ms cap), and each of those
@@ -117,7 +127,15 @@ million-process limit next to nine hundred processes flattens every line.
 and reduces each to `UP`, `DEGRADED` or `DOWN`, with an overall verdict.
 `DEGRADED` is resource pressure (CPU load, low memory, a full disk, BEAM
 limits approaching, an Oban backlog, a recording-buffer backlog); `DOWN`
-is a hard failure of something the service cannot work without. Two
+is a hard failure of something the service cannot work without. The
+database dependency is `SELECT 1` against all four repos, main, traffic,
+oban and search, in parallel, with a two-second query timeout inside a
+five-second kill budget per repo; a probe that exits or times out is
+scored `DOWN` rather than taking the report down with it, since a dead
+pool exits its caller instead of raising. Any one repo failing makes the
+whole dependency `DOWN`, so an unreachable oban or search database
+answers 503 here even though the proxy keeps forwarding and `GET /up`
+keeps answering 200. Two
 callers share it. `GET /health` renders it for an external monitor, gated
 by a bearer token that fails closed when unset. `HealthCheckWorker` runs it
 every five minutes and calls the module directly, because a self-request
@@ -160,7 +178,10 @@ supervisor child count and an ETS counter. It answers 503 when the node is
 shutting down, when an operator marked it draining
 (<<boot-and-supervision>>), when the listener process is gone, or when no
 accept worker is running, and 200 otherwise, including while the database
-is unreachable. That exclusion is the point: failing readiness on a shared
+is unreachable and on a web-only node that never had a listener to begin
+with (<<boot-and-supervision>>; the drain checks run first, so a web-only
+node can still be drained). That exclusion is the point: failing
+readiness on a shared
 dependency would evict every node at once, and the proxy keeps forwarding
 without the database. `DEGRADED` is not a reason to stop serving either;
 that belongs in `/health`, which an operator reads.
@@ -175,15 +196,20 @@ Rotation and compression are the handlers' own; the directory, the sizes
 and the file counts are environment-tunable, and
 `LOG_ROTATION_ENABLED=false` turns file logging off entirely.
 
-The formatter carries four metadata keys, `request_id`, `con_id`, `ten_id`
-and `exch_id`, and they are how a line becomes traceable: the accept
-worker stamps `con_id` when it takes a connection and the tenant is added
-once resolved, so every line a connection produces afterwards, in any
-module, carries the same identifiers. `error.log` is also the reporting
-path of last resort. When the main database is the thing that is down, the
-health worker cannot write a notification about it, so the failure is
-logged there and `GET /up` answers 503, which is why both are worth
-watching directly and not only through the UI.
+Four metadata keys make a line traceable: `request_id`, `con_id`, `ten_id`
+and `exch_id`. The accept worker stamps `con_id` when it takes a
+connection and the tenant is added once resolved, so every line a
+connection produces afterwards, in any module, carries the same
+identifiers. They are rendered by the console formatter
+(`:default_formatter`); the three rotating file handlers install their own
+`:logger_formatter` template of time, level and message, so a line read
+out of `logs/` carries the text but not the identifiers. `error.log` is
+also the reporting path of last resort. When the main database is the
+thing that is down, the health worker cannot write a notification about
+it, so the failure is logged there and `GET /health` answers 503, while
+`GET /up` deliberately keeps answering 200 through a database outage; the
+log file and the deep endpoint are what is worth watching directly, not
+only the UI.
 
 === System notifications
 
@@ -245,8 +271,11 @@ filtering per subscriber is unnecessary and tenant data never crosses a
 buffer boundary. Subscribers declare their active tab, and a paused or
 hidden view stops receiving batches rather than accumulating them; the
 `VisibilityHook` maps a hidden browser tab to a pause. Dropping is by
-design here, and it happens in four places, all of them protecting a
-screen rather than storage. A message for a stream nobody is subscribed to
+design here, and it happens in five places, all of them protecting a
+screen rather than storage. A stream turned off in configuration, either
+the global `stream_buffer` flag or that stream's own `enabled` key, drops
+at the door with a telemetry event and no counter, since there is no batch
+for a count to arrive on. A message for a stream nobody is subscribed to
 is dropped at the door and never buffered. A full buffer is flushed inline
 instead, at most once every 100 ms; when that rate limit says no, the
 *oldest* message is dropped and the new one kept, so the live tail never

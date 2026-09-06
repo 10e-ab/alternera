@@ -138,13 +138,13 @@ flowchart TD
     SI --> CLS["classify the decrypted stream"]
     CLS -->|"TLS record"| CLOSE2["close"]
     CLS -->|h2c| H2D
-    CLS -->|CONNECT| CONNECT["Connect.handle_connect_request"]
+    CLS -->|CONNECT| SICONN["SecureIngress.handle_connect_over_tls<br/>(shares Connect's intercept policy and dialer)"]
     CLS -->|"HTTP/1.1 request"| AUTH["authenticate_for_streaming"]
 
     H1 --> POL2{"plaintext<br/>policy"}
     POL2 -->|deny| R400["400, close"]
     POL2 -->|allow| CONNQ{"CONNECT?"}
-    CONNQ -->|"yes"| CONNECT
+    CONNQ -->|"yes"| CONNECT["Connect.handle_connect_request"]
     CONNQ -->|"any other method"| AUTH
     AUTH --> FWD["PathSelector → Forwarder.handle_connection"]
 ....
@@ -297,8 +297,13 @@ request exactly like the plain leg. A certificate is fingerprinted and
 looked up in `SSL.ProxyClientCertStore`, a per-node ETS table loaded at
 boot and refreshed on writes. A certificate that is presented but not
 matched is *never* downgraded to anonymous: the connection is refused after
-the handshake, logged, recorded as a certificate error when a tenant is
-attributable, and counted. A matched certificate whose user requires `:ip`
+the handshake, logged, counted, and recorded as a certificate error when a
+tenant is attributable. The refusal also counts as a failed authentication
+against the source address, so a client replaying a revoked registration
+is throttled like any other guesser, and once that address is blocked the
+error rows stop being written, which is what keeps a replay loop from
+turning into a row storm on the victim tenant's certificate-error surface.
+A matched certificate whose user requires `:ip`
 under `:all` is also checked against the source address here.
 
 ==== The relay preamble
@@ -313,13 +318,16 @@ one write, so those bytes must become the connection's initial data, never
 a fresh read.
 
 The preamble can carry a Basic credential and the relay's observed client
-address. The resulting identity has three shapes. A matched certificate
-plus a credential that resolves to the same user marks the password method
-satisfied; a credential with no certificate selects the identity on its own
-(evaluated credential-first, never through the IP-first `authenticate/2`,
-so an ambient IP allowlist hit cannot override it); and no credential at
-all leaves the connection anonymous, with the asserted client address
-dropped as a spoof guard. The asserted address is attribution only: it
+address. The resulting identity has three shapes: certificate, credential,
+or anonymous. A matched certificate keeps its identity; a credential
+alongside it must resolve to the same user and marks the password method
+satisfied, while a missing credential is a refusal only when the
+registration's `:all` policy owes `:password`. A credential with no
+certificate selects the identity on its own (evaluated credential-first,
+never through the IP-first `authenticate/2`, so an ambient IP allowlist
+hit cannot override it). Neither certificate nor credential leaves the
+connection anonymous, with the asserted client address dropped as a spoof
+guard. The asserted address is attribution only: it
 never satisfies the `:ip` method, and the observed peer address feeds the
 limiter and admission in every state. Refusals close with zero bytes,
 because a relay forwards whatever it receives to a client that may be
@@ -329,9 +337,18 @@ speaking h2c or TLS and can only report a status line as a framing error.
 
 Back in `HttpProxyServer`, an authenticated identity claims a per-tenant
 connection slot (`ConnectionAdmission.claim_tenant_slot/1`, the second
-phase of admission), the inbound connection row is recorded with
-`tls_to_proxy`, the fingerprint and the ALPN protocol, and the decrypted
-stream is classified again, this time with a small state machine:
+phase of admission) and the inbound connection row is recorded with
+`tls_to_proxy`, the fingerprint and the ALPN protocol. Only an identity
+known at handshake gets that row there and then: `tenant_id` is NOT NULL,
+so an anonymous connection carries the transport facts as a pending record
+and `ConnectionRecorder.materialize_pending_inbound/4` inserts them the
+moment per-request auth names the tenant, the same point at which the
+plain leg records its rows. A certificate that still owes `:password`
+under `:all` gets its row immediately but unattributed, and the dispatcher
+stamps the user onto it once the credentials pass, so a connection that
+ends in 407 never leaves a row claiming it authenticated. Then the
+decrypted stream is classified again, this time with a small state
+machine:
 
 * `CONNECT` goes to `Connect`, with the same interception policy as the
   plain leg. Terminating an inner TLS session over an `:sslsocket` is
@@ -419,8 +436,8 @@ sequenceDiagram
     else passthrough
         P->>U: dial_passthrough (SSRF check + connect)
         P-->>C: 200 Connection established
+        P->>P: forward + capture ClientHello / ServerHello for the connection row
         C-->>U: bytes relayed both ways
-        P->>P: capture ClientHello / ServerHello for the connection row
     end
 ....
 endif::[]
@@ -450,7 +467,12 @@ qualifies no ALPN is advertised at all. After the handshake, an `h2` negotiation
 When no certificate can be produced, most often because the tenant has no
 active CA, the tunnel *falls back to passthrough* and the fallback is
 counted in the passthrough statistics with its reason. The fallback is
-always a blind tunnel, never a silent downgrade of the client's TLS.
+always a blind tunnel, never a silent downgrade of the client's TLS. That
+counting is the plain leg's; the TLS leg's passthrough is thinner. It logs
+the missing CA and relays, without the fallback statistic, the connection
+telemetry, or the ClientHello/ServerHello capture, so a passthrough behind
+the companion relay reaches the byte counters but not the connection
+counts and leaves an inbound row with no TLS facts on it.
 
 There is a second fallback, on the other side of the handshake. If the
 client refuses the minted leaf (certificate pinning, an unsupported
@@ -475,7 +497,7 @@ connect as one step, so that no blind relay can exist without the check.
 It is the one correct place for this guard on the passthrough path, because
 a passthrough dials exactly the authority the client named; on the
 intercepted path rules may rewrite the host, so the codecs validate the
-post-rewrite target instead. `SSRFProtection` resolves the host and refuses
+post-rewrite target instead. `SsrfProtection` resolves the host and refuses
 private, loopback, link-local and cloud-metadata ranges unless allowlisted.
 
 A refused dial answers a fixed refusal response; a failed dial answers 502
@@ -499,9 +521,12 @@ has its handler killed with `Process.exit(pid, :timeout)` and its row
 deleted. This is the inbound idle timeout. A connection that sends and
 receives nothing for five minutes is torn down, whatever protocol it
 speaks. Staying alive is what the codecs' `ConnectionTracker.touch/1`
-calls are for: the streaming forwarder, the H2 holder, the WebSocket relay
-and the `CONNECT` tunnel loop all touch their row as bytes move, so only
-genuinely silent connections are swept.
+calls are for: the streaming forwarder, the H2 holder and the WebSocket
+relay touch their row as bytes move, and the intercepted-HTTPS keep-alive
+loop touches once per request. The blind `CONNECT` tunnel loop is the
+exception. It never touches, so a passthrough tunnel is killed 300 seconds
+after it was registered even while bytes are still moving, and its own
+`inbound_tunnel_idle_timeout_ms` (ten minutes) is never reached.
 
 `ConnectionRecorder` writes the inbound and outbound connection rows
 through `TrafficRepo` in a `Task`, never on the connection's own process.
@@ -536,7 +561,8 @@ exchanges these writes are not buffered or batched.
 | `HttpProxyServer` head peek
 | 431
 
-| Failed authentications (10, counted per source until forgotten)
+| Failed authentications (10 per source, counted from the first failure
+  and forgotten two minutes after it)
 | `AuthRateLimiter`
 | 429 instead of 407, for one minute
 

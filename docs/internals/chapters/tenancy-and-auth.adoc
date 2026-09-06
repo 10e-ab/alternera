@@ -1,11 +1,17 @@
 [[tenancy-and-auth]]
 == Tenancy, accounts and authorization
 
-The control plane is built on Ash. Every resource that holds tenant data
-declares attribute-based multitenancy on `tenant_id`, every read and write
-carries a tenant, and the policies on each resource decide what an actor
-may do. This chapter covers the identities, the roles, the license gates
-and the settings that the rest of the system reads.
+The control plane is built on Ash. Almost every resource that holds tenant
+data declares attribute-based multitenancy on `tenant_id`, and its reads
+and writes carry a tenant. Five declare `global? true` as well, `ApiKey`,
+`ProxyUser`, `ProxyIpAddress`, `ProxyClientCertificate` and
+`Notification`, because they are read before a tenant is known: API-key
+authentication, the data plane's credential lookups, and the
+installation-scoped notifications whose `tenant_id` is nil.
+`UserTenantMembership` declares no multitenancy at all, being the row that
+decides it. The policies on each resource decide what an actor may do.
+This chapter covers the identities, the roles, the license gates and the
+settings that the rest of the system reads.
 
 === Identities
 
@@ -26,7 +32,8 @@ and the settings that the rest of the system reads.
   `log_viewer`. Can be disabled without being deleted.
 
 | `Accounts.ApiKey`
-| Programmatic credential for JSON:API, GraphQL and MCP. Carries a role,
+| Programmatic credential for JSON:API and MCP; the GraphQL endpoint takes
+  session bearer tokens only. Carries a role,
   including `super_admin`, which only a super admin may mint and which
   cannot be scoped to a tenant; tenant keys carry a `tenant_id` and cannot
   exceed their creator's own role in that tenant, on the ladder super
@@ -74,17 +81,31 @@ dead and controller routes with an exact-path exemption list, and
 `LiveUserAuth`'s `:live_user_required` enforces the same gate on live
 mounts.
 
+The console is also the way out of a lockout. A disabled super admin is
+invisible to sign-in and to the normal reset path, so when no enabled
+super admin is left the console re-enables the disabled one before
+resetting it, since shell access already owns the installation. While an
+enabled super admin still exists it refuses instead, names them, and
+changes no password; with several enabled ones the zero-arity form refuses
+as ambiguous and the operator passes the email to
+`reset_admin_password/1`.
+
 === Roles and policies
 
 `Accounts.TenantRole` answers "is this user a tenant admin of that
 tenant" with three outcomes, not two: yes, no, and *could not be
 determined*, when the membership read failed. Callers that gate access
 must not present the third as the second, since "you don't have
-permission" is false when the question was never answered. It is also the
-only place that treats a disabled membership as absent: the Ash policies on
-`UserTenantMembership` and the `SharesTenantWithActor` check match on
-`user_id` and `role` alone, so disabling a membership hides the tenant from
-the switcher without revoking those grants.
+permission" is false when the question was never answered. A disabled
+membership is treated as absent here, in the JSON:API router's
+session-actor check, in `Checks.ActorTenantMembership`, and in the MCP
+session plug and tools, but not in the Ash policies on
+`UserTenantMembership` nor in `SharesTenantWithActor`, which match on
+`user_id` and `role` alone. Nor in the web tenant switcher: it filters on
+the *tenant's* `disabled` flag, so a disabled membership still lists the
+tenant and `TenantSwitchController` still switches into it. Disabling a
+membership therefore narrows the programmatic surfaces and the
+tenant-admin answer, and leaves the browser ones alone.
 
 Four policy checks under `lib/reactive_proxy/policies/` recur across the
 resources:
@@ -111,7 +132,12 @@ resources:
 The web layer adds plugs. `RequireSuperAdmin` gates the product's admin
 panel, which is licensed; `RequireOperator` checks only the
 `is_super_admin` flag, so the operator's infrastructure pages (LiveDashboard
-and the Oban dashboard) stay reachable on every tier. `HealthToken`
+and the Oban dashboard) stay reachable on every tier. Both are also behind
+a runtime kill switch, `live_dashboard_enabled` and
+`oban_dashboard_enabled`, set from `LIVE_DASHBOARD_ENABLED` and
+`OBAN_DASHBOARD_ENABLED` and off outside dev and test; it is checked before
+authentication, so a disabled dashboard answers 404 and is
+indistinguishable from a route that does not exist. `HealthToken`
 protects `/health` with a shared bearer token and rejects everything when
 the token is unset, so the endpoint never falls open by accident.
 
@@ -146,7 +172,15 @@ super-admin key walks the session's stored state, then the key's
 `default_tenant_id`, then the actor's current tenant and first enabled
 membership; only here does `switch_tenant` have anything to update. Any
 other actor, a session-signed-in user, resolves from its current tenant
-and first enabled membership alone.
+and first enabled membership alone. Whatever source answers, the tenant is
+dropped if it is disabled or cannot be read, and the request runs with no
+tenant context at all, so tenant-scoped tools fail with their ordinary
+missing-tenant error rather than operating on a disabled tenant. Only the
+user fallback re-homes: a user parked on a disabled tenant falls through
+to an enabled membership. A pinned key's tenant and a session tenant never
+silently switch to another tenant, which is why re-enabling a tenant is
+not reachable over MCP; it takes the tenant admin page or the JSON:API
+route.
 
 `Plugs.CachedApiKeyAuth` caches successful API-key authentications in ETS
 for a short TTL, because the MCP protocol makes many rapid requests and
@@ -156,9 +190,10 @@ the end of that TTL, so `Changes.InvalidateApiKeyCache` drops the entries
 after the write commits. It invalidates by user, not by key: entries are
 keyed on the raw key, which never reaches the database, so a revoked key
 cannot be located from its record, and every cached key for that user is
-dropped and re-verified. It hangs off `ApiKey` updates and destroys and
-off the `User` actions that carry `disabled`, and deliberately not off
-`record_sign_in` or preference writes, which fire during ordinary UI use.
+dropped and re-verified. It hangs off `ApiKey` updates and destroys, and
+off the `User` destroy and `update_admin_status`, the action that carries
+`disabled`, and deliberately not off `record_sign_in` or preference
+writes, which fire during ordinary UI use.
 
 === Licensing
 
@@ -202,7 +237,10 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
 | Pinning a proxy user to rule, mock and spy versions.
 
 | `protocol_bridging`
-| The bridging *restriction* policy. Unlicensed, any bridge is allowed.
+| Writing `protocol_bridging` or `allowed_protocol_bridges` to a
+  non-default value. The engine enforces whatever is stored, so a lapsed
+  licence leaves an existing restriction in force; reverting to `:any`
+  stays allowed.
 
 | `rate_limiting`
 | The rate-limit settings card. The engine enforces whatever is configured.
@@ -251,13 +289,14 @@ read from the same configuration key, and is not licensing.
 
 === Settings
 
-Tenant settings live as attributes on `Accounts.Tenant`, grouped by
-`Settings.Defaults.section/1`: masking, redaction, retention, network,
-pool tuning and storage tuning, plus the protocol and bridging settings
-the codecs read. Installation defaults and bounds (for instance the
-minimum and maximum retention) come from configuration through
-`Settings.Defaults`, and a tenant value outside the bounds is refused at
-write time.
+Tenant settings live as attributes on `Accounts.Tenant`, edited one
+section at a time by the settings tab: basic, masking, redaction, proxy,
+file storage, rate limits, pool tuning, storage tuning, monitor and
+testing, plus the protocol and bridging settings the codecs read.
+Installation defaults and bounds (for instance the minimum and maximum
+retention) come from configuration through `Settings.Defaults`, whose
+`section/1` backs the tab's "Load Defaults" button, and a tenant value
+outside the bounds is refused at write time.
 
 The data plane never reads the tenant row. `ReactiveProxy.Settings` is a
 facade of typed getters over `SettingsCache`, an ETS table with read
@@ -287,7 +326,10 @@ them: the manager's event hooks are debug-log stubs. Each tenant and
 traffic type sits in `:recording` or `:passthrough`, plus a sticky third
 state: an admin's manual pause, written with the reason `manual_override`,
 which the auto-resume sweep deliberately skips and only an explicit resume
-clears. The counters are consulted at recording time, by
+clears. The recorders check that pause separately and before the limit
+check, because the limit check short-circuits for tenants with rate
+limiting disabled and would otherwise ignore it (<<recording>>). The
+counters are consulted at recording time, by
 `RateLimitChecker.check_http_limit/1` and its WebSocket twin, and they
 count exchanges that were actually recorded: the check runs first and only
 an admitted exchange increments every configured window, so nothing

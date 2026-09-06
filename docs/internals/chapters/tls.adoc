@@ -61,12 +61,22 @@ flowchart LR
 ....
 endif::[]
 
-All private keys are stored encrypted. Reverse-site, endpoint and upstream
-client keys are encrypted directly with the Cloak vault (AES-GCM, key from
-`CLOAK_KEY`); tenant CA keys use a tenant-keyed envelope in
-`SSL.CertificateHelper`. A raw key crosses the API exactly once, as a
-write-only create argument, and is never echoed back, never logged, and
-absent from every read. Certificate material is immutable after create:
+All private keys are stored encrypted in the database, though the
+interception path materialises the tenant CA key and the leaves it signs
+as plaintext files under the SSL storage path, where `openssl` and the
+listener read them (the CA key is written `0600`). Reverse-site, endpoint
+and upstream client keys are encrypted directly with the Cloak vault
+(AES-GCM, key from `CLOAK_KEY`); tenant CA keys use a tenant-keyed
+envelope in `SSL.CertificateHelper`. A raw key crosses the API exactly
+once, as a write-only create argument, and is never echoed back, never
+logged, and absent from every read. For upstream client identities the
+key is also normalised on the way in: `SSL.ClientKeyDecryptor` accepts a
+plaintext PEM, a traditional encrypted PEM or PKCS#8 PBES2 with PBKDF2,
+decrypts it with the write-only `key_password` argument and re-encodes it
+plainly before the vault encrypts it. The dial path therefore handles
+exactly one key shape, and a wrong password or an unsupported KDF (PKCS#8
+with scrypt, which OTP cannot read) fails the upload instead of the first
+dial. Certificate material is immutable after create:
 rotation is create-new then delete-old, which keeps the fingerprint-to-user
 and fingerprint-to-material bindings that the stores and pool keys rely on.
 
@@ -74,7 +84,10 @@ and fingerprint-to-material bindings that the stores and pool keys rely on.
 
 Every tenant is born with its own CA. `SSL.TenantCaProvisioner` runs from
 an after-action hook on tenant creation and generates, encrypts, persists
-and activates a CA in one step; a backfill exists for tenants created
+and activates a CA in one step, but in a fire-and-forget `Task` outside
+the create transaction, so the tenant exists for the moments the openssl
+run takes and survives a provisioning failure with no CA at all (the hook
+is skipped entirely under the test sandbox); a backfill exists for tenants created
 before this was true, which persists an *inactive* CA so it can be
 installed on clients before it starts signing. The invariant "an active
 tenant has an active CA" is what makes interception work by default, and
@@ -83,8 +96,12 @@ warning on any tenant without an active CA, whose HTTPS traffic passes
 through untouched. Reconciliation is not a resource hook: it is called
 from the certificates tab on activate, deactivate and delete, and from
 every run of the certificate expiry checker. An activation driven from
-somewhere else, such as the MCP certificate tools, leaves the warning
-stale until the next scheduled run.
+somewhere else, such as the MCP certificate tools, does not reconcile the
+warning and does not refresh the settings cache either: the signing path
+reads the active CA id from `SettingsCache` (<<tenancy-and-auth>>), which
+the certificates tab refreshes explicitly on activation and every other
+node picks up only on its scheduled refresh, so the new CA starts signing
+there a refresh interval later.
 
 `CertificateManager.get_certificate_for_domain/2` is the hot path. It
 checks an ETS cache keyed by `{hostname, tenant_id}` without touching the
@@ -115,7 +132,11 @@ but is otherwise separate: caller-supplied SAN list, once at the user's
 request, into the database as PEM, no cache. SAN entries are validated
 against a strict DNS-name grammar *before* they are written into the
 `openssl` configuration, which is the boundary keeping operator input out
-of that config grammar.
+of that config grammar. The validity rule differs from the manager's: the
+minter caps at the smallest of the requested lifetime, the CA's remaining
+lifetime and 398 days (365 when the caller asks for nothing), and refuses
+outright with `:ca_expired` rather than issue a leaf from a CA with no
+life left.
 
 === The endpoint certificate
 
@@ -137,12 +158,19 @@ workflow.
 A self-provisioned endpoint certificate is minted for one year and renews
 itself: `Workers.CertificateExpiryChecker` calls
 `EndpointCertificateProvisioner.ensure_provisioned/0` once the active row
-is within 30 days of expiry, behind the same two gates as the boot task,
-namely that this installation provisions its own certificate and no
-`SECURE_INGRESS_CERTFILE`/`KEYFILE` pair is configured. Renewal rewrites
-the materialised files and the listener reads them per connection, so no
-restart is involved. An operator-supplied certificate is never renewed
-here, only warned about: rotation belongs to whoever supplied it.
+is within 30 days of expiry, gated on this installation provisioning its
+own certificate and on no `SECURE_INGRESS_CERTFILE`/`KEYFILE` pair being
+configured. The boot task adds a third gate the renewal does not have,
+`:secure_ingress` licensed at boot (<<boot-and-supervision>>), so an
+installation that lost the licence still renews a certificate it would no
+longer provision from scratch. Renewal reuses the active row's keypair
+rather than minting a new one, so clients pinning the public key keep
+working across the reissue; only clients pinning the certificate file
+itself must re-download it (a key that cannot be decrypted falls back to
+a fresh keypair, logged as such). Renewal rewrites the materialised files
+and the listener reads them per connection, so no restart is involved. An
+operator-supplied certificate is never renewed here, only warned about:
+rotation belongs to whoever supplied it.
 
 === Verifying upstreams
 
@@ -155,7 +183,11 @@ options for every outbound dial from the tenant's settings:
   in this mode must upload every anchor it needs), or `:verify_none`;
 * `ssl_skip_verification_hostnames` lists hosts, with `*.suffix`
   wildcards matched by `SSL.HostnameMatcher`, for which verification is
-  skipped regardless of the mode.
+  skipped regardless of the mode;
+* both verifying modes also pin a maximum chain depth of 4 and turn on
+  hostname verification with the HTTPS match function and SNI set to the
+  dialled host; neither is tenant-settable, so a chain deeper than four
+  intermediates fails whichever trust store is in use.
 
 Custom-CA mode is deliberately laxer than a CA store. It installs a
 `partial_chain` callback and a `verify_fun` that accept any uploaded
@@ -164,7 +196,12 @@ including a self-signed leaf, which is what makes "upload the server's own
 certificate" work the way a Java truststore does. It also has a sharp
 edge: a tenant in custom mode with no uploaded rows still asks for
 `:verify_peer` but supplies no `cacerts`, so every dial fails rather than
-quietly falling back to the system store.
+quietly falling back to the system store. Unlike the client identities,
+the anchors are not cached: every fresh dial in custom mode reads the
+tenant's `UpstreamCaCertificate` rows from the database and decodes them.
+A failed read is logged and treated as an empty list, so a database
+problem lands in the same state as an empty trust store, and every dial
+for that tenant fails closed.
 
 `get_ssl_options_with_identity/3` adds the upstream client identity when
 one matches the host, as `certs_keys`, and returns the identity's
@@ -223,7 +260,7 @@ missing table.
 The proxy can also *generate* an access certificate: an RSA self-signed
 leaf whose issuer is irrelevant because it is pinned by fingerprint. The
 private key is returned once, in the create response, and never stored.
-`SSL.PKCS12` builds the passphrase-protected `.p12` form for stacks that
+`SSL.Pkcs12` builds the passphrase-protected `.p12` form for stacks that
 want one, shelling out to `openssl` because OTP can parse but not create
 PKCS#12; the key and passphrase reach `openssl` through the environment
 and anonymous pipes, never argv or a temporary file.
@@ -232,11 +269,18 @@ and anonymous pipes, never argv or a temporary file.
 
 `Proxy.CertificateError` records verification failures in both
 directions, `:upstream` when the proxy could not verify a server and
-`:client_handshake` when a client could not complete the handshake with
-the proxy's forged leaf, with an error type and remediation guidance shown
-in the monitor. `Workers.CertificateExpiryChecker` runs every four hours and raises a
-persistent notification for any tenant certificate, upstream CA, upstream
-identity, inbound client certificate or server certificate expiring within
+`:client_handshake` for the two failures on the inbound side: a client
+that could not complete the handshake with the proxy's forged leaf, and a
+client certificate the secure ingress refused
+(`:proxy_client_cert_rejected`, <<inbound-lifecycle>>), the latter only
+when the fingerprint still resolves to a tenant to attribute it to. Each
+row carries an error type and remediation guidance shown in the monitor.
+`Workers.CertificateExpiryChecker` is enqueued every four hours but takes
+a 20-hour uniqueness window over Oban's default states, so it effectively
+performs once a day (<<background-jobs>>). It raises a persistent
+notification for the active tenant certificates, upstream CAs, upstream
+identities and inbound client certificates, and, only when the reverse
+proxy is licensed, the reverse-site server certificates, expiring within
 30 days, plus one installation-scoped notification for the endpoint
 certificate, visible to super admins.
 
@@ -245,9 +289,16 @@ after two of them grew byte-identical copies that received fixes
 separately. It answers "what does this certificate say" and leaves policy,
 which failures are fatal and what they are called, to each validator.
 `SSL.TLSConfig` supplies the cipher suites and signature schemes for the
-two front doors, the secure ingress and the reverse listener. Both are
-OTP's TLS 1.3 defaults with a subtraction: static-ECDH key exchanges, and
-the SHA-1 signature schemes. Pinning `signature_algs` at all is the part
+two front doors, the secure ingress and the reverse listener. Both take
+OTP's TLS 1.3 defaults minus the static-ECDH key exchanges and the SHA-1
+signature schemes. The doors then diverge on certificates: the secure
+ingress also pins `signature_algs_cert` to OTP's full list, SHA-1
+included, because it authenticates client certificates that may have been
+signed years ago, and since OTP picks the handshake signature out of that
+list too, a client that narrows its offer far enough can still be answered
+with SHA-224 there. The reverse listener requests no client certificate,
+leaves the option unset, and refuses that walk outright. Pinning
+`signature_algs` at all is the part
 that matters, because left unset OTP falls back to a wider list that will
 sign a TLS 1.2 ServerKeyExchange with RSA and SHA-1. The MITM handshake in
 `Proxy.Connect` deliberately does not pin it: refusing a client that

@@ -23,8 +23,11 @@ on status and time alone. Today each instance closes only its own rows.
 boot, once per boot; its periodic tick only retries a sweep the database
 refused and is a no-op after the first success, so a row orphaned mid-life
 waits for the next boot. `WebSocketSessionCleanupWorker` does sweep on its
-ticks, closing this instance's sessions idle past the stale threshold, on
-top of a boot pass over the whole retention horizon. Everything owned by
+ticks, closing this instance's sessions idle past the stale threshold,
+five minutes, but the tick is hourly, so a session orphaned mid-life can
+read as connected for up to an hour. That is on top of a boot pass with a
+zero-minute threshold over the whole retention horizon, which is the only
+thing that closes what this instance's previous run left open. Everything owned by
 an instance that never comes back is left to `Workers.OrphanSweepWorker`,
 which, once a minute cluster-wide, reads the `instance_registry` heartbeat
 table for instances whose last heartbeat is older than the dead threshold
@@ -56,10 +59,21 @@ is up.
 
 === What is safe
 
+* Shared secrets, and only if they match: every instance must boot with
+  the same `CLOAK_KEY`, `SECRET_KEY_BASE`, `LIVE_VIEW_SIGNING_SALT` and
+  `TOKEN_SIGNING_SECRET` (<<appendix>>). The database holds tenant CA
+  keys, the endpoint key and stored variables encrypted under the Cloak
+  key, and a balancer is free to move a LiveView socket or a session to
+  any node; an instance with a different key cannot read what its peers
+  wrote and cannot verify what they signed.
 * Recording writes: UUID primary keys minted in process, per-session
   sequence numbers, plain inserts, `on_conflict: :nothing`.
 * Oban workers: single execution cluster-wide through the shared database.
   Per-node GenServers that did rollups have been converted for this reason.
+  The exception is deliberate: Observatory run-execution jobs are enqueued
+  onto a queue named after this instance's id, which only this instance
+  polls, because the run's broadcasts and its output stream are node-local
+  (<<background-jobs>>).
 * Certificates: tenant CAs live in the database and are materialised to
   local disk as a cache; leaf serials are random 128-bit values, so two
   nodes signing from the same CA never collide; the endpoint certificate
@@ -78,15 +92,28 @@ is up.
 === What converges by TTL
 
 Caches are node-local and reconcile on their own schedule: settings
-through the periodic refresh, the site cache and the certificate stores
-through their periodic reload, API-key and proxy-authentication caches
-through their TTLs, compiled rule modules through the database-backed
-active version. A change made on one node is live there before the write
-returns and on the others within the window. `StreamBuffer` fans out
-through PubSub, which is local until the nodes are clustered; with
-`DNS_CLUSTER_QUERY` set, `DNSCluster` joins them and a monitor on one
-node sees traffic recorded on another. The license snapshot needs each
-node restarted.
+through the periodic refresh (five minutes), the site cache and the
+certificate stores through their periodic reload (thirty seconds), API
+keys through their TTL, compiled rule modules through the database-backed
+active version, whose eval-mode cache revalidates after five minutes and
+is forced to read after fifteen (<<interception>>). Proxy authentication
+is the exception: the cache holds only the bcrypt verification, and every
+cached hit re-reads whether the proxy user is still active and its tenant
+still enabled, so a revocation or a tenant disable takes effect on every
+node at once; the TTL bounds the lag only while the database cannot
+answer. A change made on one node is live there before the write returns
+and on the others within the window. `StreamBuffer` is node-local end to
+end: producers cast to the locally registered process and it sends
+batches straight to the subscriber pids it holds in its own state, with no
+PubSub and no cross-node forwarding. A monitor open on one node therefore
+shows only that node's live tail, clustered or not; the database-backed
+history and the node-stamped metric snapshots are what make the other
+nodes visible (<<observability>>). Phoenix PubSub, used for notifications
+and for test, scenario and routing-rule events, is local until the nodes
+are clustered; with `DNS_CLUSTER_QUERY` set, `DNSCluster` joins them,
+which also needs distribution configured (`RELEASE_DISTRIBUTION=name` and
+a shared cookie), something the release's `rel/env.sh.eex` sets only
+under Fly. The license snapshot needs each node restarted.
 
 === What is still per node
 

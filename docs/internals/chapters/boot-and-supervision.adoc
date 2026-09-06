@@ -182,12 +182,15 @@ Reading the children in start order:
 
 One table does not follow the application-ownership pattern from the
 previous section. `ConnectionTracker`'s table is created in
-`HttpProxyServer.init/1`, so the listener owns it and a listener restart
-wipes it. Handlers are spawned unlinked and survive that restart, but with
-no row describing them: registration is guarded by a table-exists check, so
-the writes are dropped rather than crashing the handler. Connections
-established before a listener restart are therefore invisible to the
-connection count, the monitor and the shutdown drain afterwards.
+`HttpProxyServer.init/1`, so the listener owns it and it dies with the
+listener. That is survivable only because the listener traps exits and its
+child spec buys it `shutdown_drain_seconds` plus three seconds:
+`terminate/2` runs the whole graceful drain on every restart path, not only
+on SIGTERM, so a cascade from any earlier child costs up to the full drain
+budget and then force-kills whatever is left rather than orphaning it.
+Writes into the table are guarded by a table-exists check, so in the window
+where it is gone, between the old listener's exit and the new one's
+`init/1`, registrations are dropped rather than crashing the handler.
 
 The restart intensity, 10 restarts in 10 seconds, is chosen explicitly and
 the reasoning is in the module. Each cascade through the listener costs
@@ -291,7 +294,11 @@ configured. Tenant-level and site-level gating are runtime concerns of the
 
 It is a `:one_for_one` sibling of the forward proxy on purpose: a reverse
 listener restart never bounces the forward proxy and the reverse of that is
-also true. Its children are `SiteCache` and two `Listener` instances,
+also true. The isolation is at the process level only: both trees register
+into the one `ConnectionTracker` table, which the forward listener owns, so
+a restart anywhere in the forward `:rest_for_one` chain runs that
+listener's drain over the reverse connections too and ends them (see
+<<shutdown-drain>>). Its children are `SiteCache` and two `Listener` instances,
 `:plain` and `:tls`, on 8080 and 8443 by default and overridable through
 `REVERSE_PROXY_HTTP_PORT` and `REVERSE_PROXY_TLS_PORT`. Both read the one
 `:accept_workers` value, four by default, and each runs its own pool of that
@@ -328,6 +335,7 @@ tasks that need the tree but must not delay it. Each is a fire-and-forget
   short job that creates a run row, and runs are serialised by the
   worker's own gate instead (<<testing-and-observatory>>).
 
+[[shutdown-drain]]
 === Shutdown
 
 `prep_stop/1` runs on `SIGTERM` while the tree is still fully up. Its one
@@ -344,28 +352,41 @@ before any connection is drained, which is worse than no hold at all.
 
 The drain itself runs in the listener's `terminate/2`, once the tree starts
 coming down. It closes the listen socket, so the accept workers exit on
-their own, and sets the `:shutting_down` flag that the HTTP/1.1 keep-alive
-loops and the `CONNECT` path check before reading the next request. A
-handler in the middle of a response therefore finishes it and then exits; a
-fresh connection is answered 503. `ConnectionTracker.shutdown_all/1` then
-walks every registered connection in five phases, bounded by
-`shutdown_drain_seconds` (ten by default):
+their own, and sets the `:shutting_down` flag. Two kinds of connection read
+that flag: a fresh HTTP/1.1 or TLS-leg connection, which is answered 503
+and closed instead of being registered, and the MITM'd HTTPS request loop
+inside the `CONNECT` path, which bails before reading the next request so a
+handler in the middle of a response finishes it and then exits. The plain
+HTTP/1.1 streaming path checks the flag only when the connection is
+established; once it is looping on keep-alive it is released by the socket
+nudge in phase 3 below. `ConnectionTracker.shutdown_all/1` then walks every
+registered connection in five phases, bounded by `shutdown_drain_seconds`
+(ten by default):
 
-* HTTP/2 connections receive `GOAWAY` and WebSocket relays a `Close(1001)`;
-  a connection that never established a protocol is killed at once.
+* HTTP/2 connections receive `:graceful_shutdown`, which the codec answers
+  with `GOAWAY(NO_ERROR)` before draining its streams; a connection that
+  never established a protocol is killed at once. Nothing registers a
+  WebSocket-specific target (the tracker's `{:websocket, pid}` clause has no
+  writer), so an upgraded WebSocket drains as whatever its underlying
+  HTTP/1.1 or MITM'd HTTPS leg registered: a socket target.
 * A soft window of half the budget lets mid-request HTTP/1.1 handlers finish
   naturally.
 * Survivors parked in a blocking `recv` between keep-alive requests never
   saw the flag, so their sockets are `shutdown(:read_write)` to unblock
   them into the normal cleanup path.
-* The rest of the budget waits for those, plus any HTTP/2 or WebSocket
-  handler still winding down.
+* The rest of the budget waits for those, plus any HTTP/2 handler still
+  winding down.
 * Whatever is left is force-killed, and a second snapshot sweeps up
   connections that registered during the drain.
 
 The tracker is shared, so reverse-ingress connections (<<reverse-ingress>>)
-are drained by the same walk even though their own supervisor stops first:
-their handlers are unlinked processes and outlive the reverse listener. The
+are walked by the same drain even though their own supervisor stops first:
+their handlers are unlinked processes and outlive the reverse listener. They
+are not drained gently, though. The reverse listener only calls
+`ConnectionTracker.register/2`, never `set_type/2` or
+`set_shutdown_target/2`, so every reverse connection is still `:pending`
+with no target when the walk reaches it, which is the branch killed outright
+in phase 1. The
 listener's child spec sets its shutdown timeout to the budget plus three
 seconds so the supervisor does not `:brutal_kill` it mid-drain, and
 `ExchangeBuffer` sits earlier in the `:rest_for_one` chain, so it is still

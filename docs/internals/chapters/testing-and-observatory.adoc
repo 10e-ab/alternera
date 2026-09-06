@@ -90,22 +90,32 @@ scenarios under `load_test/scenarios/` cover connection bursts, slow
 clients and slow upstreams (backpressure in both directions) and mixed
 mock and keep-alive traffic. One scenario at a time, `-s 1`, is the way
 to iterate. A run passes only when the runner exited cleanly *and* the
-traffic succeeded: `TestWorker.determine_load_test_status/3` takes the
-lowest proxy-side success rate across the scenarios numbered below five
-and fails the run if it is anything under 100%, because `load_test.exs`
-prints its own verdict and still exits zero, and for a period such runs
-passed silently. Scenarios five and above are the overload tier (the four
-under `load_test/scenarios/` are all in it) and their pass rate is
-reported but never fails a run: pushing past the knee is the point of
-them. A run whose output says metrics could not be enabled is `:error`
-rather than `:failed`; nothing was measured.
+traffic succeeded. `load_test.exs` computes its own verdict, the lowest
+proxy-side success rate across the scenarios numbered below five, which
+must be 100%, prints it, and halts 1 when it fails, so the exit code
+already carries it. `TestWorker.determine_load_test_status/3` recomputes
+the same rule from the parsed metrics, because for a period the script
+printed the verdict and still exited zero and such runs passed silently.
+Scenarios five and above are the overload tier (the four under
+`load_test/scenarios/` are all in it) and their pass rate is reported but
+never fails a run: pushing past the knee is the point of them.
+`determine_load_test_status/3` also has an `:error` verdict for a run
+whose output says metrics could not be enabled, but the exit code is
+checked first and the runner exits 1 on that path, so such a run is
+recorded `:failed` in practice.
 
 A load run is not one row. The run `PullWorker` creates is a wrapper
-parent with a `nil` protocol that the run list hides; `TestWorker` resolves
-the requested protocols against `Observatory.protocols/0`, crosses them
-with the payload sizes, and creates one child `TestRun` per combination,
-running them one after another and completing the parent from their
-aggregate. So a load batch has two rows `:running` at once, and a failure
+parent with a `nil` protocol that the run list hides once it starts;
+while it is still `:pending` it is shown, because it has no children yet
+and is the only thing an operator could abort. `TestWorker` filters the
+requested protocols against `Observatory.protocols/0`, dropping any name
+missing from it silently, crosses them with the payload sizes, and
+creates one child `TestRun` per combination, running them one after
+another and completing the parent from their aggregate. A run that names
+no protocols gets the narrower `Observatory.default_protocols/0` instead:
+the secure-ingress variants are selectable but never default, since they
+fail on any target whose proxy port does not terminate TLS. So a load
+batch has two rows `:running` at once, and a failure
 that happens before the first child exists (a pre-run health check, a
 missing load key, a protocol name that resolution dropped) is recorded as
 a synthetic failed child by `record_invisible_load_failure/5`, or the whole
@@ -217,7 +227,10 @@ run's configuration, so no migration was needed.
 === The Observatory
 
 The Observatory runs the live tiers on a schedule or on demand, against
-this instance or a remote one, and keeps the history.
+this instance or a remote one, and keeps the history. Every entry point,
+the schedule tick, `PullWorker` and the tab's trigger, is behind the
+`observatory_enabled` operational toggle and returns silently when it is
+off, which is the default (<<overview>>).
 
 ifdef::env-github[]
 image::images/observatory-pipeline.svg[observatory pipeline]
@@ -230,7 +243,7 @@ flowchart TD
     UI["Tab trigger"] -->|"instance queue"| PW
     MCP["MCP tool"] -->|"shared observatory queue"| PW
     SW -->|"execute job, unique per schedule"| PW["PullWorker<br/>creates the TestRun row"]
-    PW -->|"new commits + self-update capable"| RW["RestartWorker<br/>enqueue TestWorker, halt the VM"]
+    PW -->|"scheduled + new commits<br/>+ self-update capable"| RW["RestartWorker<br/>enqueue TestWorker, halt the VM"]
     PW -->|"otherwise"| TW["TestWorker"]
     RW -.->|"container restarts"| TW
     TW -->|"queue_gate: one run at a time,<br/>the rest stay pending, marked queued"| RUN["runner bundle:<br/>system_test / load_test /<br/>conformance / download_test"]
@@ -259,21 +272,28 @@ endif::[]
   the code as checked out. A pull that fails does not lose the run: it
   executes against the current code with its branch relabelled
   `STALE (pull failed)`, which is what makes a stuck repo visible instead
-  of silence. A release without git or Mix takes the same direct path,
+  of silence. The fallback covers the pull only: a `mix deps.get` or
+  `mix compile` that fails afterwards returns before the row is created,
+  so the trigger leaves nothing on screen, three Oban attempts and then a
+  log line. A release without git or Mix takes the same direct path,
   with the SHA and branch read from the runner manifest.
 * `TestWorker` waits for the target to report healthy, distinguishing
   unreachable, authentication failed, and test mode disabled, then runs
   the suite from the runner bundle. In a checkout the source tree is the
   bundle; in a release the Docker image bakes `system_test/`, `load_test/`,
-  a development build and a pre-warmed dependency cache at an absolute path
-  (`/app/runner`), because Mix manifests embed absolute paths. Output is
+  `conformance/` and `download_test/`, a development build and a
+  pre-warmed dependency cache at an absolute path (`/app/runner`), because
+  Mix manifests embed absolute paths. Output is
   streamed to the UI through `Observatory.LiveOutput`, an ETS table plus
   PubSub, so a late viewer can catch up.
 * `TestRun` and `TestResult` hold the history; a conformance run stores
   its per-case outcomes as results and a diff against the previous run of
   the same suite and target. `StuckRunCleanupWorker` fails runs pending
-  for five minutes or running for an hour, and cancels the Oban job a
-  little later. A pending run marked as queued is exempt, but only while
+  for five minutes or running for an hour, and cancels the Oban job at
+  sixty-five. Neither stops the process: failing the row and cancelling
+  the job only fix the record, and the runner keeps going until
+  `TestWorker`'s own 70-minute port timeout kills its process tree. A
+  pending run marked as queued is exempt, but only while
   another run is actually executing; a queued run with nothing running is
   stuck after all.
 

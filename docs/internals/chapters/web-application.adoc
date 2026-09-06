@@ -17,9 +17,9 @@ about the patterns the pages share, not a tour of each page.
 
 | Monitor (`/`, `/monitor`) | `ProxyMonitorLive` with tab components for HTTP, WebSocket sessions and messages, connections, certificate errors, passthrough and metrics.
 | Search (`/search`) | `SearchLive`, with `Search.QueryBuilder` and the timeline aggregation.
-| Tests (`/tests`) | `TestsLive` and the editor, list and history views under `tests_live/`.
+| Tests (`/tests`) | `TestsLive`, with the editor under `tests_live/` and the list, executions and scenarios tabs under `tests/`.
 | Routing rules (`/routing-rules`) | `RoutingRulesLive.Index`.
-| Settings (`/settings`) | `SettingsLive`, one card per settings group.
+| Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings: tabs for personal settings, security, API keys and SSL certificates.
 | Tenant (`/tenants/:id`) | `TenantShowLive`, tabs for members, proxy users, certificates of every kind, reverse sites.
 | Admin (`/admin`) | `AdminLive`, super-admin only: users, tenants, notifications.
 | Observatory (`/observatory`) | `ObservatoryLive` and its run and compare views.
@@ -28,10 +28,14 @@ about the patterns the pages share, not a tour of each page.
 
 === Page authentication
 
-Live routes are not gated by a plug. They sit in
+Live routes are not gated by an authentication plug. They sit in
 `ash_authentication_live_session :authenticated_routes` under the plain
-`:browser` pipeline, which only loads the session; the gate is the
-`on_mount` each LiveView declares for itself. `LiveUserAuth` offers
+`:browser` pipeline, which loads the session and runs one gate of its
+own, `require_password_changed`, which redirects the dead render to
+`/change-password`, exempting only `/change-password`, `/auth`, `/sign-in`
+and `/sign-out` by exact path or true sub-path so a future
+`/sign-in-history` cannot slip through a prefix match. Authentication
+itself is the `on_mount` each LiveView declares for itself. `LiveUserAuth` offers
 `:live_user_required` (redirect to `/sign-in` when absent, then to
 `/change-password` while `must_change_password` is set, then resolve the
 tenant), `:live_no_user` for sign-in and setup, and
@@ -53,13 +57,15 @@ streams, so the server keeps no copy of the rendered rows.
 
 Subscribing is half of the contract. `StreamBuffer` keeps its subscribers
 in its own state, so a restart drops every subscription and the page goes
-quiet rather than erroring; each subscriber therefore monitors the buffer
-and resubscribes on `:DOWN`. The reason is read off the exit: a
-`:shutdown` or `:normal` exit is the node stopping and must not be
-resubscribed to, while a crash is resubscribed, remonitored and announced
-to the user, with the first batch's dropped-message count ignored because
-it counts what was lost while nobody was listening. `terminate/2`
-unsubscribes.
+quiet rather than erroring. The monitor is the only page that recovers on
+its own: it monitors the buffer and resubscribes on `:DOWN`. The reason is
+read off the exit: a `:shutdown` or `:normal` exit is the node stopping
+and must not be resubscribed to, while a crash is resubscribed,
+remonitored and announced to the user, with the first batch's
+dropped-message count ignored because it counts what was lost while
+nobody was listening. The tests and routing-rules pages subscribe without
+monitoring, so a buffer crash leaves them quiet until they remount.
+`terminate/2` unsubscribes on all of them.
 
 Pause is a URL parameter. `Shared.FrozenWindow` expresses "paused" as
 `paused_at`, the millisecond timestamp of the moment the user paused,
@@ -80,8 +86,13 @@ installed on every partitioned traffic resource and refuses any read that
 cannot prune partitions, whichever action or relationship load issued it;
 a query counts as bounded when it filters on the UUIDv7 primary key or on
 a time range. `LimitDefaultDateRange` gives the UI search actions a
-24-hour default window and a scan cap, and `DefaultTrafficWindow` does the
-same for named reads that carry a filter of their own but no bound. The
+24-hour default window and a scan cap. `DefaultTrafficWindow` covers the
+named reads that carry a filter of their own but no bound, which is
+exactly the case `LimitDefaultDateRange` skips; its default is one unit of
+the tenant's partition interval, a day, a week or a month, with no scan
+cap, and where the read exists because of another row it uses that row's
+own id as the floor instead. Neither preparation touches a query whose
+caller passed `date_from` or `date_to`. The
 MCP query guards apply the same rule at the tool boundary. Admin tables, which are small by nature, are read whole and
 sliced by `Shared.Pagination`, except users and tenants, which page in the
 database. Search runs on `SearchRepo`, a separate three-connection pool
@@ -99,9 +110,13 @@ renamed tenant kept its old name on screen.
 Expanded rows, sort order and tree expansion live in the URL, so a
 reload, a shared link or the back button restores the view.
 `Shared.ExpansionIds` carries the last twelve hex characters of each
-expanded row's UUIDv7 rather than the whole id: the leading characters are
-a millisecond timestamp shared by rows recorded together, the trailing ones
-are random, and over a thousand-row page the collision probability is
+expanded row's UUIDv7 rather than the whole id, and only the first fifty
+expansions are written out: past that the ids stay in the tab's assigns,
+so a reload or a shared link restores fifty rows and no more, which is the
+URL-length limit the short encoding was sized against. The leading
+characters are a millisecond timestamp shared by rows recorded together,
+the trailing ones are random, and over a thousand-row page the collision
+probability is
 around one in a billion. `Shared.TreePaths` writes down once the
 dot-joined path arithmetic that the tests, rules and search trees share,
 so "collapse this node and everything beneath it" is a prefix operation
@@ -116,9 +131,18 @@ Metrics tab graphs. `Search.Timeline` fills the search chart one bucket at
 a time, a single count query per window, batched several buckets per task
 to amortise the message round-trip; total fill time scales with the
 number of buckets, which is the accepted trade-off for keeping each query
-fast at any range. The Metrics tab pads the whole window before drawing,
-because ApexCharts re-lays out every bar when the series length changes,
-and appends the current minute live every five seconds.
+fast at any range. The shared `TimelineChart` hook pads every series
+across the whole configured window before drawing, the search timeline
+included, because ApexCharts derives bar width from the smallest gap
+between points and shifts the axis by half a bar, so a ragged series
+re-lays the plot out sideways every time a bucket lands; past two thousand
+buckets it pads the data's own extent instead. A missing bucket is filled
+with zero for the count-shaped series and null for the value-shaped ones,
+because "no row" means "no traffic that minute" for a count and "nothing
+measured" for a latency. The Metrics tab appends the current minute as a
+provisional bucket and re-pushes it on the five-second live broadcast,
+unless the window is pinned (paused or a custom range) or narrowed to
+another node.
 
 === Forms and components
 
@@ -129,4 +153,6 @@ inside a LiveComponent only reaches the parent if the same branch also
 navigates; a toast from a component is a `push_event` instead. And an
 `<input type="number">` swallows the change event while the browser
 considers the value malformed, so server-side validation of junk text
-never runs; text inputs with `inputmode` are used where validation matters.
+never runs; nothing in the app currently works around it, so a numeric
+field's server-side validation only sees values the browser already
+accepted.

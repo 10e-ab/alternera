@@ -16,7 +16,7 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
 | `RoutingRules.RoutingRule`, `RoutingRules.Transformation`
 | The rule resource and its embedded transformations.
 
-| `Proxy.RoutingRuleEngine`, `RoutingRules.RuleEvaluator`, `RoutingRules.Evaluator`
+| `Proxy.RoutingRuleEngine`, `RoutingRules.RuleEvaluator`, `Proxy.RoutingRuleMatcher`, `Proxy.RoutingRuleTransformer`
 | Evaluate rules: fast host pre-check, compiled or interpreted matching,
   transformations.
 
@@ -39,9 +39,23 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
 
 === Order of evaluation
 
-The HTTP/1.1 codec fixes the order, and the HTTP/2 codec follows the same
-one per stream. Reading `H1PoolForwarder` top to bottom after the request
-head is parsed and the upgrade checks have passed:
+The HTTP/1.1 codec fixes the order below and the HTTP/2 codec runs the
+same three stages per stream, rules, then mock and spy matching, then the
+response side, with two differences. H1 sends an auto-mock
+CREATE/UPDATE/DELETE request to the upstream before matching anything, so
+the hook sees the real response; H2 has no such branch. And where H1
+buffers an inspectable body first and runs a single matching pass over
+it, H2 matches against the headers first and only holds the stream (Phase
+B) when the matched test asserts on the request body, or when the tenant
+has body matchers and the stream is eligible, so on H2 a URL-only mock
+can answer before the body arrives. Nothing below applies to a WebSocket:
+the upgrade branch is taken before the rule engine runs, so a rule cannot
+retarget or rewrite a WebSocket handshake, no mock or spy is matched
+against it, and `WebSocketRelay` copies frames without consulting either
+family (<<streaming-path>>); a WebSocket session's only
+interception-adjacent behaviour is frame recording. Reading
+`H1PoolForwarder` top to bottom after the request head is parsed and the
+upgrade checks have passed:
 
 ifdef::env-github[]
 image::images/interception-order.svg[interception order]
@@ -54,12 +68,13 @@ flowchart TD
     RE -->|"transformed / unchanged"| AM{"auto-mock<br/>headers?"}
     AM -->|yes| AMF["forward normally, then<br/>create/update the mock<br/>from the real response"]
     AM -->|no| BI{"body inspection<br/>required and eligible?"}
-    BI -->|yes| BUF["InspectionBuffer: buffer + decode<br/>body-matcher mocks, body predicates"]
-    BI -->|"no, or over cap"| UHM["url / header mock lookup<br/>(TestMatcher)"]
-    BUF --> UHM
-    UHM -->|"mock matched"| SERVE2["serve mock, record execution"]
-    UHM -->|"spy matched"| SPY["forward with spy_info"]
-    UHM -->|none| FWD["forward normally"]
+    BI -->|yes| BUF["InspectionBuffer: buffer + decode,<br/>then one TestExecutor pass<br/>with the decoded body"]
+    BI -->|"no, or over cap"| UHM["TestExecutor pass<br/>against the head only<br/>(empty body)"]
+    BUF --> OUTC{"mock / spy / none"}
+    UHM --> OUTC
+    OUTC -->|"mock matched"| SERVE2["serve mock, record execution"]
+    OUTC -->|"spy matched"| SPY["forward with spy_info"]
+    OUTC -->|none| FWD["forward normally"]
     SPY --> RESP["upstream response"]
     FWD --> RESP
     AMF --> RESP
@@ -95,10 +110,13 @@ transformations, one applied to the request and one to the response.
 `continue` decides whether a matched rule ends the scan or lets lower
 priority rules also apply. Transformations act on headers, query
 parameters, path, host, scheme, port and method. Body transformations
-still exist in the schema but are refused at compile time: a streaming
-proxy cannot rewrite a
-body it does not buffer, and the deprecated feature was retired rather
-than reintroducing the buffer.
+still exist in the schema but cannot be saved: `Transformation.changeset/2`
+rejects the `body.*` and `xml_*` types and the mutating actions on type
+`body`, and `RulesCompiler` refuses to compile a tenant whose rules
+contain one anyway, so a direct database write or a row predating the
+retirement is caught there rather than silently compiled. A streaming
+proxy cannot rewrite a body it does not buffer, and the deprecated feature
+was retired rather than reintroducing the buffer.
 
 `RoutingRuleEngine.apply_rules/3` is called on the request's own process.
 Its fast path asks an ETS cache whether *any* rule's host pattern matches
@@ -124,17 +142,44 @@ rows.
 Compiled rule evaluation degrades rather than fails. A version whose
 bytecode the VM refuses to load resolves to interpreted, and that answer
 is cached; a version whose bytecode could not be *read* (a database blip)
-is not cached at all, so the next request retries rather than pinning the
-tenant to interpreted. An exception raised inside the compiled module is
-rescued and the request is re-evaluated by the interpreter. Compiled
-*tests* are the opposite: a compiled no-match is final, and interpretation
-runs only for a tenant with no compiled module at all.
+is never cached as a mode, so the tenant is not pinned to interpreted for
+a full TTL. It does open a five-second negative window instead: within it
+no request and no refresh re-reads, and everyone is served the stale mode
+if there is one, so a failing database costs one read per tenant per
+window rather than one per request. An exception raised inside the
+compiled module is rescued and the request is re-evaluated by the
+interpreter. Compiled *tests* are the opposite: a compiled no-match is
+final, and interpretation runs only for a tenant with no compiled module
+at all.
+
+Which of the two runs is itself a cached answer. `get_evaluation_mode/2`
+keeps the tenant's mode in node-local ETS and serves it
+stale-while-revalidate: under five minutes it is served as is, past that
+it is still served immediately while a supervised task rebuilds it off
+the request path, and only past fifteen minutes, a tenant idle that long,
+does the caller pay for the compilation-status read, falling back to the
+stale mode if that read fails. One refresh at a time per tenant, through
+a slot that becomes stealable after thirty seconds so a killed task
+cannot wedge the tenant, and the refresh writes only if the entry it set
+out to replace is still the one in the table, so an activation that
+landed meanwhile is never overwritten by an older read. A mode that
+actually changed also drops the per-host "any rule matches" verdicts,
+which were computed under the old mode. Invalidation is node-local, so on
+a multi-instance deployment this expiry is what notices another node's
+activation (<<multi-instance>>); `Storage.set_active_version/2` and the
+compilation-status writes re-prime the entry on the node that made the
+change, so the first request there does not pay for it.
 
 The GenServer behind the engine only owns the cache and statistics and
 reacts to change notifications; evaluation never queues behind it. Rules
-are cached per tenant in ETS by `RoutingRules.Cache`, and both the cache
-and the compiled modules are invalidated by the write hooks on the rule
-resource.
+are cached per tenant in ETS by `RoutingRules.Cache`, and a write hook on
+the rule resource broadcasts on `routing_rules:changes` after the
+transaction commits, which drops that cache, the compiled host patterns
+and the per-host "any rule matches" verdicts. It does *not* touch the
+compiled module or the cached evaluation mode: a tenant running a compiled
+version keeps serving that version's rules until it recompiles and
+activates the new one. Only a compilation-status write or
+`Storage.set_active_version/2` re-primes the mode.
 
 === Compiling rules and tests
 
@@ -175,23 +220,34 @@ of the proxy. Two differences from rules follow from the split. Enabling
 or disabling a test does not need a recompile: the generated module checks
 `TestsRuntime.test_enabled?/3` against an ETS overlay and reports a
 disabled match as a miss, where a disabled *rule* is filtered at compile
-time and a toggle costs a recompile. And because the two types are
+time and a toggle costs a recompile. That holds for the default
+`runtime_toggling` compile; a version compiled without it is static, only
+enabled tests are baked in, no check is emitted, and `TestsRuntime`
+deliberately does not apply the overlay on top, so a later toggle needs a
+recompile there too. And because the two types are
 separate modules, `execute_match/3` consults mocks first and lets a
 matching spy win only when its rank beats the mock's, which is what one
 interpreted priority scan over both would have returned.
 
 The pipeline around both compilers is the same shape:
 
-. `CompilationSupervisor` fetches the tenant's definitions, compiles them
-  with a 60-second timeout, and refuses concurrent compilations for one
-  tenant.
+. Rules go through `CompilationSupervisor`: it fetches the tenant's rules,
+  compiles them in a task with a 60-second timeout, refuses a second
+  concurrent compilation for the same tenant unless forced, and is the
+  single place the `compiled_rules` licence is checked. Tests have no
+  equivalent: `TestsCompiler.compile_and_store/3` is called directly from
+  the editor and the MCP tool, on the caller's process, with no timeout
+  and no concurrency guard.
 . `Storage` (or `TestsStorage`) writes the bytecode and source to the
   database as a versioned `CompiledModule`, and tracks a
   `CompilationStatus`. Each tenant can hold many versions with one active
   per type; clearing the active version means "interpret".
-. `Runtime` (or `TestsRuntime`) loads bytecode with `:code.load_binary/3`
-  and purges superseded versions, so a new version is a hot code swap with
-  no restart.
+. `Runtime` (or `TestsRuntime`) loads bytecode with `:code.load_binary/3`,
+  so a new version is live with no restart. Each version has its own
+  module name, so nothing is superseded and nothing is purged on load:
+  previously loaded versions stay resident in the code server until the
+  tenant's modules are explicitly unloaded, which is the only path that
+  purges.
 . `CompiledVersionPruner`, run by the data cleanup worker, keeps
   `compiled_versions_to_keep` versions per tenant *per kind*; `0`
   disables pruning. The tenant's active version and any version pinned on
@@ -215,7 +271,18 @@ A `Testing.Test` has a `type` of `:mock`, `:spy` or `:probe`, a `priority`,
 an `enabled` flag, `conditions`, `assertions`, and a recorded request and
 response including bodies, which for large bodies live in files. A mock's
 response can be served from that stored body, streamed from a file, and
-delayed by `response_delay_ms`.
+delayed by `response_delay_ms`. Its stored response headers are filtered
+once, at creation, because whatever survives is what it will send: the
+names the proxy owns on the wire and the `reactive-proxy-*` control
+headers go, so do values the redactor replaced with a placeholder, so do
+the names in the tenant's `strip_mock_response_headers` (`set-cookie` by
+default, since a recorded one would hand a captured session to whoever
+hits the mock), and `content-encoding` goes when the recorded body was
+stored decompressed, since serving plaintext labelled `gzip` breaks a
+client that honours the header. A spy's stored headers are left exactly
+as recorded: they are the reference the staleness differ compares live
+samples against, and any creation-time filtering would read as permanent
+drift.
 
 Matching is by conditions, or by the `REACTIVE-PROXY-TEST-ID` header: a
 test created from a recorded exchange is addressed by an id, the
@@ -228,10 +295,17 @@ runs only for a tenant with no compiled module. The matcher keeps a
 no-match cache, and substitutes `{{VARIABLE}}` references from the test's
 environment and the global variables before comparing.
 
-A matched mock is executed by `TestExecutor`, which builds the response,
-and every execution is recorded through `TestExecutionBuffer`, a batched
-ETS-and-flush writer with the same never-drop contract as the exchange
-buffer. A mock's request assertions are diagnostic: they are evaluated,
+A matched mock is executed by `TestExecutor`, which builds the response.
+An ordinary mock hit is recorded through `TestExecutionBuffer`, a batched
+ETS-and-flush writer with the never-drop contract of the exchange buffer
+(<<recording>>). Three paths write directly through
+`TestExecutionRecorder` instead, with a single attempt and no retry
+ladder, because they must not sleep: a mock execution carrying assertion
+results and a scenario step both run inline on the connection process
+between the match and the response the client is waiting for, and a spy's
+execution is written from the exchange buffer's own flush loop. A failed
+insert on those three is logged and lost. A mock's request assertions are
+diagnostic: they are evaluated,
 recorded and shown in the UI, but they never withhold the response, since
 the request matched the mock's conditions and so the mock answers. The
 whole evaluation is wrapped, because an exception there is turned into
@@ -281,11 +355,18 @@ inserts a new test.
 `REACTIVE-PROXY-*` headers ride through to the upstream unchanged (the
 streaming path strips only `proxy-authorization` and `proxy-connection`),
 so an instrumented client's headers are visible to the backend it is
-testing. They are dropped in two other places: `TestFromExchange` refuses
-to store them on a created test, because they instruct the proxy rather
-than describe the call, and replay strips them so a replayed exchange
-cannot re-trigger creation. Any `REACTIVE-PROXY-*` header that is not one
-of the control headers below becomes a label on the created test.
+testing. A created test stores the request headers as recorded, prefix
+included. Two narrower rules apply instead: `TestFromExchange` never
+derives a condition from a creation-instruction header (`-CREATE`,
+`-UPDATE`, `-DELETE`, the URL and depth scopes, `-LABELS`, `-DELAY`, the
+assert-body pair), because a test conditioned on one could only match
+another creation request, while every other `reactive-proxy-*` header the
+call carried becomes a header-equality condition; and a mock's stored
+*response* headers drop every `reactive-proxy-*` name, since the proxy
+writes those itself. Replay strips the prefix outright so a replayed
+exchange cannot re-trigger creation. Any `REACTIVE-PROXY-*` header that is
+not one of the control headers below also becomes a label on the created
+test.
 
 [cols="2,3"]
 |===
@@ -332,10 +413,14 @@ An instrumented client answers with a `Reactive-Proxy-Test-Report` header
 summarising its own outbound calls; the proxy folds the entry request's
 spy verdict into that report on the way back. A spy-matched exchange also
 carries the verdict in `Reactive-Proxy-Test-Result` alongside
-`-test-executed`, `-test-type`, `-test-id` and, on failure,
-`-test-failure-reason`. A mock-served response carries none of these: it
-is the recorded response, byte for byte, plus whatever headers the mock
-stores.
+`-test-executed`, `-test-type`, `-test-id`, `-test-seq` when the request
+carried one, and, on failure, `-test-failure-reason`. A mock-served
+response is the recorded one plus its own set:
+`Reactive-Proxy-Test-Executed`, `-Test-Id`, `-Test-Type`,
+`-Test-Executed-At`, the test name, the seq and the configured delay, and
+`-Test-Result` when the mock has request assertions. Those metadata
+headers are merged *over* the stored ones, so a mock cannot serve a
+recorded header of the same name.
 
 ==== Probes, scenarios, variables and credentials
 

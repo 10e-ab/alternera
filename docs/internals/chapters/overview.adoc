@@ -88,10 +88,12 @@ endif::[]
 
 Both doors converge on the same forwarding machinery. After the door has
 classified the connection and authenticated it, the request is handed to
-`Streaming.Forwarder.handle_connection/3`, which dispatches to one of three
-codecs: `H1PoolForwarder` for HTTP/1.1, `H2HolderCodec` for HTTP/2, and
-`WebSocketRelay` for a connection that has completed a WebSocket upgrade.
-The codecs own the byte loops, the upstream connections, interception and
+`Streaming.Forwarder.handle_connection/3`, which dispatches on the
+decision's codec: `H2HolderCodec` for HTTP/2, and `H1PoolForwarder` for
+both HTTP/1.1 and a connection already marked for WebSocket relay, since
+the handoff to `WebSocketRelay` happens inside the H1 codec once the 101
+is through. The codecs own the byte loops, the upstream connections,
+interception and
 recording. The reverse door passes a `reverse` context that pins the
 upstream and the header policy; a codec that sees no such key behaves as a
 forward proxy. See <<streaming-path>>.
@@ -158,9 +160,11 @@ Every step names a chapter: <<inbound-lifecycle>>, <<interception>>,
   database pool with a longer statement timeout.
 * *Metrics* on the monitor show per-minute history of throughput, queues,
   pools, memory and the runtime itself.
-* The same data is reachable programmatically: JSON:API, GraphQL, and the
-  MCP tools an AI agent uses to search exchanges, fetch bodies, create tests
-  and run suites.
+* The same data is reachable programmatically: the JSON:API and the MCP
+  tools an AI agent uses to search exchanges, fetch bodies, create tests
+  and run suites. GraphQL is mounted but exposes no resource; the schema
+  is still the AshGraphql scaffold with `domains: []`
+  (<<programmatic-surfaces>>).
 
 === Storage
 

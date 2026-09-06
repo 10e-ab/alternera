@@ -40,11 +40,22 @@
 === Environment variables
 
 Read in `config/runtime.exs`. The table lists the groups; the file is the
-reference for each variable's default. Three are read elsewhere:
+reference for each variable's default. Some are read elsewhere.
 `INSTANCE_ID` (`ReactiveProxy.InstanceIdentity`), `DISABLE_PROXY_SERVER`
-(`Proxy.Supervisor`, omits the forward listener entirely) and
-`ENABLE_SSL_DEBUG` (`ReactiveProxy.Application`, OTP `:ssl` debug
-logging).
+(`Proxy.Supervisor` omits the forward listener entirely; `/up` and
+`Monitoring.HealthCheck` also read it, and report the listener `UP` with
+a "proxy server disabled" note instead of `DOWN`, so a web-only node stays
+in rotation) and `ENABLE_SSL_DEBUG` (`ReactiveProxy.Application`, OTP
+`:ssl` debug logging) are read at boot or per request.
+`ROUTING_RULES_CACHE_TTL_MS` (600000), `ROUTING_RULES_MAX_PENDING` (50000)
+and `ROUTING_MAX_CONCURRENT` (500) are read by `Proxy.RoutingRuleEngine`
+into module attributes, so they are fixed at *compile* time: setting them
+on a release has no effect, and changing them means a rebuild. The
+Observatory and conformance runners read their own set when a run starts:
+`OBSERVATORY_PROTOCOLS`, `OBSERVATORY_PAYLOAD`, `OBSERVATORY_WARMUP_ROUNDS`,
+`OBSERVATORY_SCENARIOS`, `LOAD_TEST_MULTIPLIER`, `GIT_SSH_KEY_PATH`,
+`HOST_PROJECT_DIR`, `API_BASE_URL`, `MAVEN_IMAGE`, `AUTOBAHN_IMAGE` and
+`TESTSSL_IMAGE` (<<testing-and-observatory>>).
 
 [cols="1,3"]
 |===

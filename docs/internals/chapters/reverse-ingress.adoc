@@ -8,7 +8,8 @@ upstream, a header policy, and a server certificate. Requests for those
 hostnames reach the shared reverse listeners and are forwarded to the
 upstream by the same codecs the forward door uses.
 
-Modules, all under `lib/reactive_proxy/reverse_proxy/`:
+Modules; the first four under `lib/reactive_proxy/reverse_proxy/`, the
+resources under `lib/reactive_proxy/proxy/` and `lib/reactive_proxy/ssl/`:
 
 [cols="1,2"]
 |===
@@ -67,11 +68,14 @@ the hello extensions, and resolves the site with `SiteCache.match/1`:
 
 * a site with a certificate continues the handshake with that site's
   materialised `certfile` and `keyfile`, offering ALPN `h2` then
-  `http/1.1`;
-* no SNI, no match, or a site without a certificate cancels the handshake
-  with a fatal alert. No certificate is ever served for an unknown name and
-  there is no default certificate, so an attacker cannot enumerate sites by
-  probing names.
+  `http/1.1`, on the cipher suites and signature schemes `SSL.TLSConfig`
+  pins for both front doors (<<tls>>);
+* no SNI, no match, or a site whose certificate cannot be materialised
+  cancels the handshake with a fatal alert. No certificate is ever served
+  for a name the cache does not hold and there is no default certificate,
+  so a disabled site, an unlicensed one and a name that was never
+  registered are indistinguishable from each other: the cache holds none
+  of them.
 
 No client certificate is requested on this door. The site resolved at hello
 time is pinned and handed to the ingress, so a later `Host` header cannot
@@ -94,12 +98,14 @@ sequenceDiagram
     C->>L: ClientHello (SNI = shop.example.com)
     L->>L: :ssl.handshake(handshake: :hello)
     L->>SC: match("shop.example.com")
-    alt site with certificate
-        SC-->>L: entry + cert paths
+    alt site with a usable certificate
+        SC-->>L: {:ok, entry}
+        L->>SC: materialize_cert(entry.cert_id, entry.tenant_id)
+        SC-->>L: {certfile, keyfile}
         L->>C: handshake_continue with the site's cert, ALPN h2 / http/1.1
         L->>I: handle_h2 or handle_h1_tls (site pinned)
-    else no match
-        SC-->>L: :miss
+    else no match, or no / unusable certificate
+        SC-->>L: :no_match | {:error, reason}
         L->>C: handshake_cancel (fatal alert, no certificate)
     end
 ....
@@ -125,6 +131,11 @@ so forwarding stays byte-preserving. Then it applies the wire contract:
   else 421.
 * No match at all is a generic 421. Disabled, unlicensed and unknown sites
   are indistinguishable, because the cache holds none of them.
+* Both listeners resolve the same table, and a site cannot require TLS: a
+  site with a server certificate is still served in cleartext on 8080 with
+  no redirect, because the certificate governs only the TLS door's
+  handshake. An installation that must not answer in cleartext keeps the
+  plain port unreachable rather than configuring it per site.
 
 Before any of that, the head has to be well formed, and the reverse door
 refuses what it cannot forward faithfully: it hands the client's header
@@ -143,8 +154,12 @@ when the header fields grew, 400 when the request line did) and it must
 complete within thirty seconds overall, else 408, since a per-recv timeout
 alone would let a client trickling a byte at a time hold a handler open.
 The ingress parses the head only far enough to route; the codec re-parses
-the same bytes it was handed and applies the tenant's header-count and
-header-size caps.
+the same bytes it was handed and applies the installation's header caps,
+`max_header_count` (100) and `max_header_size_bytes` (8192). Those are
+proxy-wide configuration under `:proxy_defaults`, overridable with
+`REACTIVE_PROXY_MAX_HEADER_COUNT` and `REACTIVE_PROXY_MAX_HEADER_SIZE_BYTES`,
+not tenant settings; both doors read them through `Streaming.Http1Head`, so
+they cannot measure a head differently.
 
 Admission on this door happens in three places, not one. Before any
 handshake or head read, the handler takes a handshake token from
@@ -157,8 +172,12 @@ what makes `max_total_connections` the binding cap, and releases the
 handshake token as soon as the transient phase ends: right after
 `handshake_continue` on the TLS listener, immediately on the plain one.
 Both early slots are monitored on the handler pid, so a crash releases
-them, and the tracker registration is what lets the shutdown drain reach
-these connections (<<boot-and-supervision>>).
+them, and the tracker registration is what puts these connections in the
+shutdown walk. They are registered as `:pending` and never reclassified,
+since nothing on the reverse path calls `set_type/2` or
+`set_shutdown_target/2`, so the drain force-kills them in its first phase
+rather than giving them the GOAWAY, soft window and socket nudge a forward
+connection gets (<<shutdown-drain>>).
 
 After routing, the third gate applies: the tenant's connection quota is
 claimed (`ConnectionAdmission.claim_tenant_slot/1`, 503 when exhausted),
@@ -210,11 +229,16 @@ outbound protocol set, because the upstream is site configuration rather
 than the tenant's forward-proxy policy, and a `legacy` decision, which
 cannot occur, is refused 500 rather than misrouted. The upstream protocol
 is not the client's: an h2 client reaching a site whose upstream scheme is
-`http` always takes the H2-to-H1 bridge, since a cleartext dial has no ALPN
+`http` auto-engages the H2-to-H1 bridge, since a cleartext dial has no ALPN
 and an origin behind a reverse proxy is overwhelmingly HTTP/1.1, and a
 prior-knowledge h2c preface would hang the SETTINGS exchange and surface
-as a 502. An `https` upstream stays on the holder path, where ALPN fallback
-already covers H1-only origins (<<streaming-path>>).
+as a 502. A plaintext upstream is one of the bridge's auto-engage
+conditions, so a tenant that set `streaming_bridge_h2_to_h1` to
+`:disabled` turns that same condition into a refusal: the stream is
+answered 502, or `RST_STREAM(HTTP_1_1_REQUIRED)` under
+`bridge_refusal_action: :retry_on_h1`. An `https` upstream stays on the
+holder path, where ALPN fallback already covers H1-only origins
+(<<streaming-path>>).
 
 For HTTP/2 there is no request head to read, but there is still a
 pre-read: `H2HolderCodec` expects its caller to have consumed the 24-byte
@@ -246,10 +270,14 @@ always add up, a handshake event whose duration spans SNI resolution,
 certificate materialisation and the crypto, and a handshake-refusal event
 carrying the reason. The ingress emits its refusal counter from the one
 place the wire response is written, so a new refusal path cannot be added
-without being measured. Attribution follows what was actually resolved: a
-refusal after a site match carries the tenant and site and lands in that
-tenant's front-door refusals, while one that predates resolution carries
-neither and lands in the installation-global snapshot (<<observability>>).
+without being measured. Attribution follows the site the connection was
+pinned to, not the one a refusal happened to touch: refusals on a TLS
+connection carry that connection's tenant and site and land in that
+tenant's front-door refusals, as do the post-routing 503 and 500.
+Everything on the plaintext listener, and anything that fails before a site
+is pinned, carries neither and lands in the installation-global snapshot.
+That includes a 421 for a foreign absolute-form authority, which resolved a
+site by `Host` but has no pinned entry to attribute to (<<observability>>).
 TLS key material is never logged.
 
 === The site cache
