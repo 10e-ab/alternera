@@ -241,6 +241,34 @@ end
 * All test scripts should be placed in the `scripts` directory, such as `scripts/test.sh`
 * All docs should be placed in the `docs` directory, such as `docs/PERFORMANCE_GUIDLINES.md`
 
+## Internals guide (`docs/internals/`)
+
+`docs/internals/` is the AsciiDoc developer guide (one chapter per subsystem
+under `chapters/`, Mermaid diagrams inline, committed SVGs under
+`chapters/images/`). It was audited line by line against the code and
+**must stay that way**: when a change alters a mechanism the guide
+describes (a default, a timeout, a limit, a port, a queue, a status code, an
+evaluation order, a cache, a supervisor child, a module's role), update the
+chapter in the same change. The guide describes what the code does, not
+what the spec says; verify against `lib/` and `config/`, never against
+`specs/` or this file.
+
+- Prose: concrete, present tense, mechanism and reasons; no marketing, no
+  status reports. A real code bug goes into a task chip, and the guide
+  documents the current behaviour honestly in the meantime.
+- Numbers, module names and config keys must match the code literally.
+- A wrapped line that starts with a number can become a list item; rewrap.
+- Render check before committing a docs change (the `rouge` gem warning is
+  pre-existing noise, anything else is yours):
+  `ASDF_RUBY_VERSION=3.4.3 asciidoctor -o /dev/null --failure-level=WARN docs/internals/index.adoc`
+- Diagrams: edit the Mermaid block in the chapter, then run
+  `scripts/build_internals_docs.sh` (needs `mmdc`) and commit the
+  regenerated SVG with the chapter. The script re-renders every diagram;
+  restore the SVGs whose source did not change so the diff carries no
+  renderer noise.
+- Never run `.specify/scripts/bash/update-agent-context.sh`; it empties
+  this file.
+
 ## Connecting to Running Instance
 When the Phoenix server is started with `iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server`, you can connect to it remotely and run commands:
 
