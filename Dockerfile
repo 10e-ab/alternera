@@ -112,7 +112,7 @@ RUN apk add --no-cache git \
   && rm -rf /src/testssl/.git /src/testssl/t /src/testssl/bin
 
 # Observatory runner bundle (027): the system_test/ + load_test/ +
-# conformance/ suites, pre-built for MIX_ENV=dev (the suites hard-require
+# conformance/ + download_test/ suites, pre-built for MIX_ENV=dev (the suites hard-require
 # dev/test-only deps such as :test_server), with a pre-warmed Mix.install
 # cache so NOTHING compiles or fetches at run time. Contract:
 # specs/027-observatory-compiled-mode/contracts/runner_bundle.md.
@@ -155,6 +155,10 @@ COPY config/runtime.exs config/
 COPY system_test system_test
 COPY load_test load_test
 COPY conformance conformance
+# 037: the Maven download verification suite. It ships no toolchain of its
+# own — Maven runs in a sidecar container at run time — so this is just the
+# runner script, the pom and the reports directory.
+COPY download_test download_test
 
 # Conformance suite binaries land in /usr/local/bin, which the final image
 # copies wholesale from this stage (together with the Elixir toolchain).
@@ -183,7 +187,7 @@ RUN set -e; \
   else \
     sha=unknown; branch=unknown; \
   fi; \
-  mkdir -p system_test/reports load_test/reports conformance/reports; \
+  mkdir -p system_test/reports load_test/reports conformance/reports download_test/reports download_test/tmp; \
   { \
     echo "runner_version=1"; \
     echo "git_sha=$sha"; \

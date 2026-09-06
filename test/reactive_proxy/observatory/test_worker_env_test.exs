@@ -89,6 +89,46 @@ defmodule ReactiveProxy.Observatory.TestWorkerEnvTest do
                TestWorker.build_runner_env(target, :conformance, @opts)
     end
 
+    test "download runs reuse the LOAD key and LOAD tenant (037)" do
+      # A download run drives the same tenant a load run does, so it draws the
+      # same credential; the system key would authorise against the wrong
+      # tenant's settings.
+      target = create_target(%{})
+      env = env_map(target, :download, @opts)
+
+      assert env["TEST_API_KEY"] == "load-key"
+      assert env["LOAD_TEST_TENANT_ID"] == target.load_tenant_id
+      refute Map.has_key?(env, "TEST_TENANT_ID")
+    end
+
+    test "download runs need the LOAD key — its absence is the reported error" do
+      target = create_target(%{load_api_key: nil})
+
+      assert {:error, {:missing_api_key, :load}} =
+               TestWorker.build_runner_env(target, :download, @opts)
+    end
+
+    test "a download run's environment differs from a load run's only by additions" do
+      target = create_target(%{})
+      load_env = env_map(target, :load, @opts)
+      download_env = env_map(target, :download, @opts)
+
+      for {key, value} <- load_env do
+        assert download_env[key] == value,
+               "#{key} differs between load and download runs"
+      end
+    end
+
+    test "a remote target is accepted — download runs are not local-only (D4)" do
+      # Unlike conformance, nothing in this suite dials back to 127.0.0.1: it
+      # needs the target's proxy address and the target's API, both of which a
+      # remote target supplies.
+      target = create_target(%{is_local: false, proxy_host: "203.0.113.7"})
+
+      assert {:ok, env} = TestWorker.build_runner_env(target, :download, @opts)
+      assert Map.new(env)["PROXY_HOST"] == "203.0.113.7"
+    end
+
     test "missing key for the run type is an error, not a silent blank" do
       target = create_target(%{system_api_key: nil})
 

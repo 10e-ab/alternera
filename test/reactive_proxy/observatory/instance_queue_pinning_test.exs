@@ -74,6 +74,7 @@ defmodule ReactiveProxy.Observatory.InstanceQueuePinningTest do
         "cases" => ["http2/5.1/2"],
         "exclude_cases" => ["http2/6.9/1"],
         "test_files" => ["system_test/proxy_flow_test.exs"],
+        "protocol" => "https",
         "protocols" => ["http"],
         "payloads" => ["small"],
         "scenarios" => ["s1"],
@@ -109,7 +110,7 @@ defmodule ReactiveProxy.Observatory.InstanceQueuePinningTest do
       keys = Observatory.run_config_keys()
 
       for key <-
-            ~w(protocols payloads warmup scenarios multiplier test_files suite suites sections cases exclude_cases) do
+            ~w(protocols payloads warmup scenarios multiplier test_files suite suites sections cases exclude_cases protocol) do
         assert key in keys, "#{key} missing from Observatory.run_config_keys/0"
       end
 

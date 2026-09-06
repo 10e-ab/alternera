@@ -58,14 +58,18 @@ defmodule ReactiveProxy.Observatory do
   """
   def default_protocols, do: @default_load_test_protocols
 
-  @run_config_keys ~w(protocols payloads warmup scenarios multiplier test_files suite suites sections cases exclude_cases)
+  @run_config_keys ~w(protocols payloads warmup scenarios multiplier test_files suite suites sections cases exclude_cases protocol)
 
   @doc """
   Every run-configuration key a trigger may carry and `TestWorker` reads:
   the load-test knobs (`protocols`, `payloads`, `warmup`, `scenarios`,
   `multiplier`), the system-test file subset (`test_files`) and the
   conformance selection (`suite`/`suites`, `sections`, `cases`,
-  `exclude_cases`).
+  `exclude_cases`) and the download run's leg (`protocol`).
+
+  ⚠️ `protocol` (singular) is the DOWNLOAD run's leg; `protocols` (plural)
+  is the load run's protocol list. They are different keys, and dropping
+  the singular one would silently run the first leg every time.
 
   This is THE list every hop of a run chain forwards — `ScheduleWorker` →
   `PullWorker` → (`RestartWorker` →) `TestWorker`. Each worker used to keep
@@ -103,6 +107,24 @@ defmodule ReactiveProxy.Observatory do
   def instance_queue do
     @instance_queue_prefix <> ReactiveProxy.InstanceIdentity.id()
   end
+
+  @doc """
+  Concurrency for the per-instance run queue.
+
+  ⚠️ Must be greater than 1, and the reason is not throughput. The queue
+  carries two very different jobs: `TestWorker`, which occupies it for the
+  whole length of a run (minutes to an hour), and `PullWorker`, which is
+  short and — crucially — is what CREATES the run row. At a limit of 1 a
+  trigger pressed while a run executes left its `PullWorker` sitting
+  `available` behind it, so no row existed and the operator's click showed
+  nothing at all: no queued run, no feedback, seemingly nothing happened.
+
+  Runs are still executed one at a time; that is enforced by
+  `TestWorker.queue_gate/1`, which keeps a waiting run `:pending` and snoozes
+  its job. The queue's job is only to let a row be created promptly.
+  """
+  @spec instance_queue_limit() :: pos_integer()
+  def instance_queue_limit, do: 5
 
   @doc """
   Prefix shared by every instance queue, as a SQL LIKE pattern

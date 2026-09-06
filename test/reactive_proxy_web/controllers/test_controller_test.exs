@@ -37,7 +37,8 @@ defmodule ReactiveProxyWeb.TestControllerTest do
     "/api/test/routing-rules/compilation-status?tenant_id=fake",
     "/api/test/routing-rules/engine-stats",
     "/api/test/rate-limiting/stats?tenant_id=fake&traffic_type=http",
-    "/api/test/rule-executions?tenant_id=fake"
+    "/api/test/rule-executions?tenant_id=fake",
+    "/api/test/tenants/00000000-0000-0000-0000-000000000000/ca"
   ]
 
   setup do
@@ -145,6 +146,66 @@ defmodule ReactiveProxyWeb.TestControllerTest do
 
   describe "authenticated requests with test mode enabled" do
     # test_mode_enabled is already true in config/test.exs
+
+    test "GET tenant ca returns the tenant's active interception CA", %{
+      conn: conn,
+      raw_key: raw_key,
+      tenant: tenant
+    } do
+      # A containerised test client must trust this CA or every TLS request
+      # through the proxy dies with certificate_unknown (037).
+      pem = "-----BEGIN CERTIFICATE-----\nMIIBfakeCA\n-----END CERTIFICATE-----\n"
+
+      cert =
+        ReactiveProxy.SSL.TenantCertificate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            name: "CA for #{tenant.id}",
+            ca_cert_pem: pem,
+            organization: "Test",
+            common_name: "Test CA"
+          },
+          tenant: tenant.id,
+          actor: ReactiveProxy.SystemActor.new()
+        )
+        |> Ash.create!()
+        |> Ash.Changeset.for_update(:activate, %{},
+          tenant: tenant.id,
+          actor: ReactiveProxy.SystemActor.new()
+        )
+        |> Ash.update!()
+
+      response =
+        conn
+        |> put_req_header("authorization", "Bearer #{raw_key}")
+        |> get("/api/test/tenants/#{tenant.id}/ca")
+
+      assert response.status == 200
+      body = Jason.decode!(response.resp_body)
+      assert body["certificate"] =~ "BEGIN CERTIFICATE"
+      assert body["certificate"] == cert.ca_cert_pem
+      # Public PEM only: the CA private key is never served.
+      refute body["certificate"] =~ "PRIVATE KEY"
+      refute Map.has_key?(body, "private_key")
+    end
+
+    test "GET tenant ca answers null when the tenant has no active CA", %{
+      conn: conn,
+      raw_key: raw_key,
+      tenant: tenant
+    } do
+      # Not an error: an un-intercepted tenant needs no extra trust, and the
+      # runner has to be able to tell that apart from a failure.
+      response =
+        conn
+        |> put_req_header("authorization", "Bearer #{raw_key}")
+        |> get("/api/test/tenants/#{tenant.id}/ca")
+
+      assert response.status == 200, "got #{response.status}: #{response.resp_body}"
+      assert Jason.decode!(response.resp_body)["certificate"] == nil
+    end
 
     test "GET engine-stats returns 200 with valid API key", %{conn: conn, raw_key: raw_key} do
       response =
