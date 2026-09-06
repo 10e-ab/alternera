@@ -174,11 +174,15 @@ handshake token as soon as the transient phase ends: right after
 Both early slots are monitored on the handler pid, so a crash releases
 them, and the tracker registration is what puts these connections in the
 shutdown walk. They are registered as `:pending` and reclassified at
-dispatch, once routing has resolved a site: the ingress calls `set_type/2`
-and `set_shutdown_target/2` with the same shapes the forward door uses, a
+dispatch, once routing has resolved a site: the ingress calls
+`set_type_and_target/3` with the same shapes the forward door uses, a
 socket target for HTTP/1.1 and a message target for h2, so the drain gives
 them the GOAWAY, soft window and socket nudge a forward connection gets
-(<<shutdown-drain>>). A connection still reading or routing its head when
+(<<shutdown-drain>>). Type and target go in as ONE write on purpose: the
+shutdown walk reads a snapshot of the whole table from another process at
+any moment, and a row caught between two writes — a negotiated protocol
+with no target yet — matches no drain clause and lands in the force-kill
+catch-all, which is the outcome classifying it exists to avoid. A connection still reading or routing its head when
 the drain starts is the only one left `:pending` and killed outright.
 
 After routing, the third gate applies: the tenant's connection quota is

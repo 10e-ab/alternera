@@ -1,6 +1,5 @@
 defmodule ReactiveProxyWeb.TenantSwitchController do
   use ReactiveProxyWeb, :controller
-  require Ash.Query
   require Logger
 
   def switch(conn, %{"tenant_id" => tenant_id}) do
@@ -30,7 +29,10 @@ defmodule ReactiveProxyWeb.TenantSwitchController do
     # surfaces already refuse it, and the switcher never lists it.
     query =
       ReactiveProxy.Accounts.UserTenantMembership
-      |> Ash.Query.filter(user_id == ^user_id and tenant_id == ^tenant_id and disabled == false)
+      |> Ash.Query.for_read(:enabled_for_user_and_tenant, %{
+        user_id: user_id,
+        tenant_id: tenant_id
+      })
 
     case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, [_membership | _]} ->

@@ -497,8 +497,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       send_tls_leg_unavailable(accept)
       :ssl.close(ssl_socket)
     else
-      ConnectionTracker.set_type(connection_id, :https)
-      ConnectionTracker.set_shutdown_target(connection_id, {:sync_socket, ssl_socket, :ssl})
+      ConnectionTracker.set_type_and_target(
+        connection_id,
+        :https,
+        {:sync_socket, ssl_socket, :ssl}
+      )
 
       case claim_slot_for_identity(identity) do
         :ok ->
@@ -1314,11 +1317,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       ProxyHelpers.send_error_response(socket, 503, "Service Unavailable - Proxy shutting down")
       :gen_tcp.close(socket)
     else
-      ConnectionTracker.set_type(connection_id, :http)
-
-      # Register the socket as the shutdown target so the drain coordinator can
-      # nudge idle handlers parked in :gen_tcp.recv after the soft drain window.
-      ConnectionTracker.set_shutdown_target(connection_id, {:sync_socket, socket, :gen_tcp})
+      # Type and socket in one write: the socket is the shutdown target, so
+      # the drain coordinator can nudge an idle handler parked in
+      # :gen_tcp.recv after the soft drain window, and a snapshot taken
+      # mid-pair can never see :http with no target.
+      ConnectionTracker.set_type_and_target(
+        connection_id,
+        :http,
+        {:sync_socket, socket, :gen_tcp}
+      )
 
       do_handle_http1_connection(socket, initial_data, connection_id, real_client_ip, opts)
     end

@@ -540,8 +540,9 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
             {:h1, _} -> {:http, {:sync_socket, socket, :gen_tcp}}
           end
 
-        ConnectionTracker.set_type(conn_id, conn_type)
-        ConnectionTracker.set_shutdown_target(conn_id, target)
+        # One write: a shutdown snapshot taken between two would see a
+        # negotiated protocol with no target and force-kill the connection.
+        ConnectionTracker.set_type_and_target(conn_id, conn_type, target)
         :ok
     end
   end

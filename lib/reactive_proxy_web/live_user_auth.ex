@@ -210,8 +210,8 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   defp load_user_tenants(current_user) do
     query =
       ReactiveProxy.Accounts.UserTenantMembership
+      |> Ash.Query.for_read(:enabled_for_user, %{user_id: current_user.id})
       |> Ash.Query.select([:id, :tenant_id, :role, :disabled])
-      |> Ash.Query.filter(user_id == ^current_user.id and disabled == false)
       |> Ash.Query.load(
         tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name, :disabled])
       )
@@ -566,7 +566,10 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   defp enabled_membership?(user_id, tenant_id) do
     query =
       UserTenantMembership
-      |> Ash.Query.filter(user_id == ^user_id and tenant_id == ^tenant_id and disabled == false)
+      |> Ash.Query.for_read(:enabled_for_user_and_tenant, %{
+        user_id: user_id,
+        tenant_id: tenant_id
+      })
       |> Ash.Query.select([:id])
       |> Ash.Query.limit(1)
 
@@ -594,7 +597,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   defp claim_enabled_tenant(socket, user) do
     query =
       UserTenantMembership
-      |> Ash.Query.filter(user_id == ^user.id and disabled == false and tenant.disabled == false)
+      |> Ash.Query.for_read(:enabled_in_enabled_tenants, %{user_id: user.id})
       |> Ash.Query.select([:id, :tenant_id])
       |> Ash.Query.limit(1)
 

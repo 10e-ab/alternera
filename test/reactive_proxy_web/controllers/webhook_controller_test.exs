@@ -58,6 +58,24 @@ defmodule ReactiveProxyWeb.WebhookControllerTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
+  # A tenant-LESS super-admin key: it is pinned to no tenant, so the bypass
+  # (not a membership) is what decides which tenants it reaches.
+  defp super_admin_key(user) do
+    ReactiveProxy.Accounts.ApiKey
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        user_id: user.id,
+        name: "super admin key #{System.unique_integer([:positive])}",
+        role: :super_admin,
+        expires_at: DateTime.add(DateTime.utc_now(), 365, :day)
+      },
+      authorize?: false
+    )
+    |> Ash.create!()
+    |> then(& &1.__metadata__[:plaintext_api_key])
+  end
+
   defp trigger(conn, token), do: post(conn, "/api/webhooks/scenarios/#{token}")
 
   test "202 carries the id of the execution row the run creates", %{
@@ -84,6 +102,37 @@ defmodule ReactiveProxyWeb.WebhookControllerTest do
     )
   end
 
+  test "a scenario naming the same environment twice runs it once", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    # Nothing validates uniqueness on `environment_ids` — it is a plain
+    # `{:array, :uuid}` writable over JSON:API and MCP — and a repeat used to
+    # hand both entries the SAME pre-minted execution id: the second create
+    # collided on the primary key and was swallowed by the executor's
+    # partial-success aggregation, so the caller held an id that never existed.
+    environment_id = Ecto.UUID.generate()
+    scenario = create_scenario(tenant, %{environment_ids: [environment_id, environment_id]})
+
+    assert %{"execution_id" => execution_id, "execution_ids" => ids} =
+             json_response(trigger(conn, scenario.webhook_token), 202)
+
+    assert ids == [execution_id],
+           "a duplicated environment promised more execution ids than rows: #{inspect(ids)}"
+
+    assert_eventually(
+      fn ->
+        assert {:ok, [execution]} =
+                 ScenarioExecution
+                 |> Ash.Query.filter(scenario_id == ^scenario.id)
+                 |> Ash.read(authorize?: false, tenant: tenant.id)
+
+        assert execution.id == execution_id
+      end,
+      timeout: 5_000
+    )
+  end
+
   test "a key from another tenant gets 404, and the scenario does not run", %{
     conn: conn,
     tenant: tenant,
@@ -100,6 +149,40 @@ defmodule ReactiveProxyWeb.WebhookControllerTest do
              ScenarioExecution
              |> Ash.Query.filter(scenario_id == ^scenario.id)
              |> Ash.read(authorize?: false, tenant: tenant.id)
+  end
+
+  test "a super admin key runs a scenario in a tenant it has no membership in", %{
+    conn: conn,
+    tenant: tenant,
+    scenario: scenario
+  } do
+    # The tenant-less super-admin key is the reason the lookup cannot simply
+    # demand a membership: under the licensed bypass it reaches every tenant.
+    # It used to get there by enumerating every tenant in the installation and
+    # probing the token in each; now the token names its tenant and the key is
+    # checked against that one.
+    ReactiveProxy.Licensing.put_test_override(:pro, true)
+    ReactiveProxy.Licensing.put_test_override(:features, %{super_admin_bypass: true})
+
+    super_admin = create_user(%{is_super_admin: true})
+
+    admin_conn =
+      conn
+      |> recycle()
+      |> put_req_header("authorization", "Bearer #{super_admin_key(super_admin)}")
+
+    assert %{"execution_id" => execution_id} =
+             json_response(trigger(admin_conn, scenario.webhook_token), 202)
+
+    assert_eventually(
+      fn ->
+        assert {:ok, execution} =
+                 Ash.get(ScenarioExecution, execution_id, authorize?: false, tenant: tenant.id)
+
+        assert execution.scenario_id == scenario.id
+      end,
+      timeout: 5_000
+    )
   end
 
   test "an unknown token is 404 and, repeated, blocks the client IP with 429", %{conn: conn} do

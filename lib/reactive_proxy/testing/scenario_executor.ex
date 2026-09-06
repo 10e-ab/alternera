@@ -80,9 +80,20 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
   The environments a scenario runs for: its `environment_ids`, or `[nil]`
   (one global run) when it names none. One `ScenarioExecution` row is
   created per entry.
+
+  Deduplicated, because nothing validates uniqueness on the way in — the
+  attribute is a plain `{:array, :uuid}` writable over JSON:API and MCP — and
+  a repeated environment is a data error rather than a request for two
+  identical runs. It used to be worse than a wasted run: a caller that
+  pre-mints one execution id per environment (the webhook) handed the same id
+  to both entries, so the second `Ash.create` collided on the primary key and
+  was swallowed by the partial-success aggregation above, leaving a promised
+  execution id that never existed.
   """
   @spec environment_ids(Scenario.t()) :: [String.t() | nil]
-  def environment_ids(%Scenario{environment_ids: ids}) when is_list(ids) and ids != [], do: ids
+  def environment_ids(%Scenario{environment_ids: ids}) when is_list(ids) and ids != [],
+    do: Enum.uniq(ids)
+
   def environment_ids(%Scenario{}), do: [nil]
 
   defp execute_for_environment(

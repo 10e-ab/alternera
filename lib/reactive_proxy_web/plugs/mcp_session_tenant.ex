@@ -146,12 +146,12 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
   defp first_membership_tenant(user_id) do
     import Ash.Query
 
-    # `tenant.disabled == false` mirrors LiveUserAuth's default-tenant
+    # `:enabled_in_enabled_tenants` mirrors LiveUserAuth's default-tenant
     # selection: falling back to a disabled tenant's membership would just be
     # nilled out by refuse_disabled_tenant/1, hiding an enabled one.
     query =
       ReactiveProxy.Accounts.UserTenantMembership
-      |> filter(user_id == ^user_id and not disabled and tenant.disabled == false)
+      |> for_read(:enabled_in_enabled_tenants, %{user_id: user_id})
       |> limit(1)
 
     case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do

@@ -4,7 +4,6 @@ defmodule ReactiveProxyWeb.Layouts do
   used by your application.
   """
   use ReactiveProxyWeb, :html
-  require Ash.Query
   require Logger
 
   import ReactiveProxyWeb.Components.CommandPalette
@@ -459,8 +458,8 @@ defmodule ReactiveProxyWeb.Layouts do
 
         query =
           ReactiveProxy.Accounts.UserTenantMembership
+          |> Ash.Query.for_read(:enabled_for_user, %{user_id: user_id})
           |> Ash.Query.select([:id, :tenant_id, :role, :disabled])
-          |> Ash.Query.filter(user_id == ^user_id and disabled == false)
           |> Ash.Query.load(
             tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name, :disabled])
           )

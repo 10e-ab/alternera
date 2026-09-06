@@ -7,14 +7,16 @@ defmodule ReactiveProxyWeb.WebhookController do
   session user); the token — 32 random bytes minted by the `Scenario`
   resource — then names the scenario. Three guards:
 
-    * the token is looked up ONLY inside the tenants the caller may act in
-      (a tenant-bound key: its tenant; a personal key / session user: the
-      tenants of its enabled memberships; a super admin with the licensed
-      bypass: every tenant). Any other caller gets the same `404` an unknown
-      token gets, so a token cannot be probed across tenants. `Scenario` is
-      attribute-multitenant, so this is also what makes the lookup possible
-      at all — the old tenant-less `Ash.read_one` failed with `TenantRequired`
-      on every call and was logged as "not found";
+    * the token resolves its scenario's tenant, and the caller must be allowed
+      to act in THAT tenant — `ReactiveProxyWeb.TenantAccess`, the same rule
+      the JSON:API router enforces (a tenant-bound key: its own tenant only;
+      a personal key / session user: an enabled membership; a super admin:
+      every tenant, under the licensed bypass). Any other caller gets the
+      same `404` an unknown token gets, so a token cannot be probed across
+      tenants. `Scenario` is attribute-multitenant, which is why the tenant
+      has to be resolved first at all — the old tenant-less `Ash.read_one`
+      failed with `TenantRequired` on every call and was logged as
+      "not found";
     * token guessing is rate limited per client IP through
       `ReactiveProxy.Proxy.AuthRateLimiter` — an unknown or foreign token
       counts as a failed authentication, and a blocked IP is answered `429`
@@ -31,8 +33,13 @@ defmodule ReactiveProxyWeb.WebhookController do
 
   require Logger
 
+  import Ecto.Query, only: [from: 2]
+
+  require Ash.Query
+
   alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Testing.{Scenario, ScenarioExecutor}
+  alias ReactiveProxyWeb.TenantAccess
 
   @doc """
   Triggers a scenario execution via webhook token.
@@ -66,10 +73,15 @@ defmodule ReactiveProxyWeb.WebhookController do
     else
       case find_scenario_by_token(token, conn) do
         {:ok, scenario} ->
+          # Bound once and used for both the id map and the ordered response
+          # list, so the ids handed to the caller cannot disagree with the ids
+          # the executor runs with.
+          environment_ids = ScenarioExecutor.environment_ids(scenario)
+
           execution_ids =
-            scenario
-            |> ScenarioExecutor.environment_ids()
-            |> Map.new(fn environment_id -> {environment_id, Ash.UUID.generate()} end)
+            Map.new(environment_ids, fn environment_id ->
+              {environment_id, Ash.UUID.generate()}
+            end)
 
           # Execute in background task
           Task.start(fn ->
@@ -87,10 +99,7 @@ defmodule ReactiveProxyWeb.WebhookController do
             end
           end)
 
-          ordered_ids =
-            scenario
-            |> ScenarioExecutor.environment_ids()
-            |> Enum.map(&Map.fetch!(execution_ids, &1))
+          ordered_ids = Enum.map(environment_ids, &Map.fetch!(execution_ids, &1))
 
           conn
           |> put_status(:accepted)
@@ -125,107 +134,82 @@ defmodule ReactiveProxyWeb.WebhookController do
     end
   end
 
+  # The token names the scenario, and the scenario row names its tenant — so
+  # the tenant is resolved from the token in ONE query and the caller is then
+  # checked against that single tenant, rather than probing the token in every
+  # tenant the caller might be allowed to use. That loop cost one sequential
+  # query per candidate tenant, and for a super admin under the licensed
+  # bypass that was every tenant in the installation before answering 404 —
+  # paid by exactly the unknown-token probes `AuthRateLimiter` exists to
+  # bound.
   defp find_scenario_by_token(token, conn) do
-    import Ash.Query
+    with {:ok, tenant_id} <- scenario_tenant_id(token),
+         {:ok, actor} <- caller(conn),
+         :ok <- TenantAccess.allows?(actor, tenant_id),
+         {:ok, scenario} <- read_scenario(token, tenant_id) do
+      cond do
+        not scenario.enabled -> {:error, :scenario_disabled}
+        not scenario.webhook_enabled -> {:error, :webhook_disabled}
+        true -> {:ok, scenario}
+      end
+    else
+      # A caller who may not act in the scenario's tenant gets the same 404 an
+      # unknown token gets, so a token cannot be probed across tenants.
+      {:error, :forbidden} -> {:error, :not_found}
+      {:error, reason} -> {:error, reason}
+    end
+  end
 
-    query = filter(Scenario, webhook_token == ^token)
-    system = ReactiveProxy.SystemActor.new()
+  defp caller(conn) do
+    case Ash.PlugHelpers.get_actor(conn) do
+      nil -> {:error, :not_found}
+      actor -> {:ok, actor}
+    end
+  end
 
-    found =
-      conn
-      |> caller_tenant_ids()
-      |> Enum.find_value(fn tenant_id ->
-        case Ash.read_one(query, actor: system, tenant: tenant_id) do
-          {:ok, nil} ->
-            nil
+  # `Scenario` is attribute-multitenant, so an Ash read needs the tenant up
+  # front — and the token is the only thing that names it. This one lookup is
+  # therefore deliberately outside Ash: it reads a tenant id and nothing else,
+  # and everything the caller actually receives comes from the tenant-scoped
+  # read below, under the resource's policies.
+  defp scenario_tenant_id(token) do
+    query =
+      from(s in "scenarios",
+        where: s.webhook_token == ^token,
+        select: type(s.tenant_id, Ecto.UUID),
+        limit: 1
+      )
 
-          {:ok, scenario} ->
-            scenario
+    case ReactiveProxy.Repo.one(query) do
+      nil -> {:error, :not_found}
+      tenant_id -> {:ok, tenant_id}
+    end
+  rescue
+    error ->
+      Logger.error(
+        "[WebhookController] could not resolve tenant for webhook token: #{inspect(error)}"
+      )
 
-          {:error, error} ->
-            Logger.error(
-              "[WebhookController] Database error finding scenario by token in tenant " <>
-                "#{tenant_id}: #{inspect(error)}"
-            )
+      {:error, :not_found}
+  end
 
-            nil
-        end
-      end)
+  defp read_scenario(token, tenant_id) do
+    query = Ash.Query.filter(Scenario, webhook_token == ^token)
 
-    case found do
-      nil ->
+    case Ash.read_one(query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id) do
+      {:ok, nil} ->
         {:error, :not_found}
 
-      scenario ->
-        cond do
-          not scenario.enabled -> {:error, :scenario_disabled}
-          not scenario.webhook_enabled -> {:error, :webhook_disabled}
-          true -> {:ok, scenario}
-        end
-    end
-  end
-
-  # The tenants a token may resolve in — same rule as
-  # `AshJsonApiRouter.validate_tenant_access/2`: a tenant-bound API key is
-  # confined to its tenant whatever the user could otherwise do; a personal
-  # key / session user gets its enabled memberships; a super admin gets every
-  # tenant only under the licensed bypass.
-  defp caller_tenant_ids(conn) do
-    case Ash.PlugHelpers.get_actor(conn) do
-      nil ->
-        []
-
-      actor ->
-        case Map.get(actor.__metadata__ || %{}, :api_key) do
-          %{tenant_id: key_tenant_id} when is_binary(key_tenant_id) -> [key_tenant_id]
-          _ -> user_tenant_ids(actor)
-        end
-    end
-  end
-
-  defp user_tenant_ids(%{is_super_admin: true} = actor) do
-    if ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
-      all_tenant_ids()
-    else
-      membership_tenant_ids(actor)
-    end
-  end
-
-  defp user_tenant_ids(actor), do: membership_tenant_ids(actor)
-
-  defp membership_tenant_ids(actor) do
-    import Ash.Query
-
-    query =
-      ReactiveProxy.Accounts.UserTenantMembership
-      |> filter(user_id == ^actor.id and disabled == false)
-      |> select([:tenant_id])
-
-    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
-      {:ok, memberships} ->
-        Enum.map(memberships, & &1.tenant_id)
+      {:ok, scenario} ->
+        {:ok, scenario}
 
       {:error, error} ->
         Logger.error(
-          "[WebhookController] could not load memberships of #{actor.id}: #{inspect(error)}"
+          "[WebhookController] Database error finding scenario by token in tenant " <>
+            "#{tenant_id}: #{inspect(error)}"
         )
 
-        []
-    end
-  end
-
-  defp all_tenant_ids do
-    import Ash.Query
-
-    query = select(ReactiveProxy.Accounts.Tenant, [:id])
-
-    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
-      {:ok, tenants} ->
-        Enum.map(tenants, & &1.id)
-
-      {:error, error} ->
-        Logger.error("[WebhookController] could not list tenants: #{inspect(error)}")
-        []
+        {:error, :not_found}
     end
   end
 end

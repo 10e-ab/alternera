@@ -71,7 +71,7 @@ defmodule ReactiveProxy.Mcp.SessionTools do
                 # switcher: they are not selectable contexts.
                 query =
                   ReactiveProxy.Accounts.UserTenantMembership
-                  |> filter(user_id == ^actor.id and not disabled and tenant.disabled == false)
+                  |> for_read(:enabled_in_enabled_tenants, %{user_id: actor.id})
                   |> load([:tenant])
 
                 case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do

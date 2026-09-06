@@ -56,18 +56,11 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
   end
 
   @doc false
-  # `terminate/2` drains the buffer table to the DB; give it the shared
-  # recording-buffer budget instead of the 5000ms `use GenServer` default,
-  # which would `:brutal_kill` the flush mid-drain on a clean SIGTERM.
-  def child_spec(opts) do
-    %{
-      id: __MODULE__,
-      start: {__MODULE__, :start_link, [opts]},
-      type: :worker,
-      restart: :permanent,
-      shutdown: RecordingBufferTables.shutdown_budget_ms()
-    }
-  end
+  # `terminate/2` drains the buffer table to the DB, so this needs the shared
+  # recording-buffer shutdown budget rather than the 5000ms `use GenServer`
+  # default — see `RecordingBufferTables.draining_child_spec/2`, which also
+  # names the other half of the contract (trapping exits in `init/1`).
+  def child_spec(opts), do: RecordingBufferTables.draining_child_spec(__MODULE__, opts)
 
   @doc """
   Whether a row handed to `record_exchange_async/3` can actually become durable:

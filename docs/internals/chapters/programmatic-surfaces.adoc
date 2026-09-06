@@ -195,12 +195,17 @@ behind a load balancer an MCP session must stick to one node.
   `/api/webhooks/scenarios/:token`. Despite the name, the token is not the
   credential: the route runs through the JSON:API pipeline, so the request
   must still carry an API key or a bearer token, and a caller with the
-  token alone gets 401, not a run. The token then selects the scenario
-  only inside the tenants the caller may act in: a tenant-bound key's own
-  tenant, a personal key's or session user's enabled memberships, every
-  tenant for a super admin under the licensed bypass. `Scenario` is
-  attribute-multitenant, so this is also what makes the lookup possible;
-  the earlier tenant-less read failed on every call. A token that resolves
+  token alone gets 401, not a run. The token then resolves its scenario's
+  tenant in one lookup, and the caller must be allowed to act in that
+  tenant — `ReactiveProxyWeb.TenantAccess`, the same rule the JSON:API
+  router enforces: a tenant-bound key reaches its own tenant only, a
+  personal key or session user needs an enabled membership, a super admin
+  reaches every tenant under the licensed bypass. `Scenario` is
+  attribute-multitenant, which is why the tenant has to be resolved before
+  the read at all; the earlier tenant-less read failed on every call, and
+  the loop that replaced it probed the token in every candidate tenant in
+  turn — for a super admin, every tenant in the installation, paid on
+  exactly the unknown-token probes the rate limiter exists to bound. A token that resolves
   nowhere is 404 whether it is unknown or another tenant's, and each such
   miss counts as a failed authentication for the client address in
   `AuthRateLimiter`, whose block is answered 429 before any lookup. Two
