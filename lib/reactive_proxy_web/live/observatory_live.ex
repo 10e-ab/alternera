@@ -3066,18 +3066,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             id="observatory-runs"
             rows={@streams.runs}
             row_id={fn run -> run.id end}
-            row_label={
-              fn run ->
-                id8 = String.slice(to_string(run.id), 0, 8)
-
-                cond do
-                  run.type == :conformance -> "#{run.protocol} conformance run #{id8}"
-                  run.type == :download -> "#{run.protocol} download run #{id8}"
-                  run.protocol -> "#{run.protocol} run #{id8}"
-                  true -> "System run #{id8}"
-                end
-              end
-            }
+            row_label={&run_row_label/1}
             empty_message="No test runs found"
             expanded_ids={@expanded_ids}
             expand_event="toggle_expand"
@@ -3101,18 +3090,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   checked={MapSet.member?(@selected_runs, run.id)}
                   phx-click="toggle_select"
                   phx-value-id={run.id}
+                  aria-label={"Select #{run_row_label(run)}"}
                   class="rounded border-gray-300"
                 />
                 <% {run_label, run_note} = run_label(run, @active_tab) %>
                 <span class="font-medium">{run_label}</span>
-                <span :if={run_note} class="text-xs text-gray-400">{run_note}</span>
+                <span :if={run_note} class="text-xs text-gray-500 dark:text-gray-300">{run_note}</span>
                 <%= if @active_tab == "load" and run.payload do %>
-                  <span class="text-xs text-gray-400">({run.payload})</span>
+                  <span class="text-xs text-gray-500 dark:text-gray-300">({run.payload})</span>
                 <% end %>
                 <% schedule_name = run_schedule_name(run) %>
                 <span
                   :if={schedule_name}
-                  class="text-xs text-gray-400 italic truncate"
+                  class="text-xs text-gray-500 dark:text-gray-300 italic truncate"
                   title={"Triggered by schedule #{schedule_name}"}
                 >
                   {schedule_name}
@@ -3140,14 +3130,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               </div>
             </:col>
             <:col :let={run} label="Started" class="w-44">
-              <span class="text-gray-500">
+              <span class="text-gray-500 dark:text-gray-300">
                 {format_absolute_datetime(run.started_at || run.inserted_at, @timezone)}
               </span>
             </:col>
             <:col :let={run} :if={@active_tab == "load"} label="Min Res" class="w-24">
               <%= if ms = Map.get(run, :min_response_ms) do %>
                 <span class="font-mono">{ms}</span>
-                <span class="text-xs text-gray-400">ms</span>
+                <span class="text-xs text-gray-500 dark:text-gray-300">ms</span>
               <% else %>
                 —
               <% end %>
@@ -3155,7 +3145,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             <:col :let={run} :if={@active_tab == "load"} label="Avg Res" class="w-24">
               <%= if ms = Map.get(run, :avg_response_ms) do %>
                 <span class="font-mono">{ms}</span>
-                <span class="text-xs text-gray-400">ms</span>
+                <span class="text-xs text-gray-500 dark:text-gray-300">ms</span>
               <% else %>
                 —
               <% end %>
@@ -3163,7 +3153,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             <:col :let={run} :if={@active_tab == "load"} label="Max Res" class="w-24">
               <%= if ms = Map.get(run, :max_response_ms) do %>
                 <span class="font-mono">{ms}</span>
-                <span class="text-xs text-gray-400">ms</span>
+                <span class="text-xs text-gray-500 dark:text-gray-300">ms</span>
               <% else %>
                 —
               <% end %>
@@ -3171,7 +3161,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             <:col :let={run} :if={@active_tab == "load"} label="Avg" class="w-28">
               <%= if tp = Map.get(run, :avg_throughput) do %>
                 <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
-                <span class="text-xs text-gray-400">req/s</span>
+                <span class="text-xs text-gray-500 dark:text-gray-300">req/s</span>
               <% else %>
                 —
               <% end %>
@@ -3179,7 +3169,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             <:col :let={run} :if={@active_tab == "load"} label="Max" class="w-28">
               <%= if tp = Map.get(run, :max_throughput) do %>
                 <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
-                <span class="text-xs text-gray-400">req/s</span>
+                <span class="text-xs text-gray-500 dark:text-gray-300">req/s</span>
               <% else %>
                 —
               <% end %>
@@ -3224,7 +3214,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   ~0s
                 </span>
               <% else %>
-                <span class="text-gray-500">
+                <span class="text-gray-500 dark:text-gray-300">
                   {format_duration(run.started_at, run.finished_at)}
                 </span>
               <% end %>
@@ -3246,7 +3236,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                         {if nominal == 100.0, do: "✓", else: "✗"} {nominal}%
                       </span>
                     <% is_nil(nominal) -> %>
-                      <span class="text-gray-500 text-sm">{overload}% overload</span>
+                      <span class="text-gray-500 dark:text-gray-300 text-sm">{overload}% overload</span>
                     <% true -> %>
                       <span class={
                         if nominal == 100.0,
@@ -3258,7 +3248,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       <span class={[
                         "text-xs",
                         if(overload >= 90.0,
-                          do: "text-gray-400",
+                          do: "text-gray-500 dark:text-gray-300",
                           else: "text-amber-600 dark:text-amber-400"
                         )
                       ]}>
@@ -3299,7 +3289,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       <span :if={diff.fixed > 0} class="text-green-600 dark:text-green-400">
                         +{diff.fixed} fixed
                       </span>
-                      <span :if={diff.new == 0 and diff.fixed == 0} class="text-gray-400">
+                      <span
+                        :if={diff.new == 0 and diff.fixed == 0}
+                        class="text-gray-500 dark:text-gray-300"
+                      >
                         unchanged
                       </span>
                     </span>
@@ -3318,7 +3311,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               <%= if mult do %>
                 <span class="text-xs font-mono">{mult}×</span>
               <% else %>
-                <span class="text-gray-400 text-xs">—</span>
+                <span class="text-gray-500 dark:text-gray-300 text-xs">—</span>
               <% end %>
             </:col>
             <:col :let={run} label="Branch" class="min-w-40">
@@ -3457,9 +3450,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
       <%= if @data[:test_results] && @data.test_results != [] do %>
         <div class="mt-4">
-          <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+          <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
             Test Results ({length(@data.test_results)} results)
-          </h4>
+          </h3>
           <div class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
             <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-sm">
               <thead class="bg-gray-50 dark:bg-gray-900">
@@ -3493,7 +3486,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                     <td class="px-3 py-1.5">
                       <.obs_status_badge status={result.status} />
                     </td>
-                    <td class="px-3 py-1.5 text-right text-gray-500">
+                    <td class="px-3 py-1.5 text-right text-gray-500 dark:text-gray-300">
                       <%= if result.duration_us do %>
                         {FormatHelpers.format_duration_us(result.duration_us)}
                       <% end %>
@@ -3514,7 +3507,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                           >{result.error_message}</pre>
                           <%= if result.stacktrace do %>
                             <details class="mt-1">
-                              <summary class="text-xs text-gray-500 cursor-pointer">
+                              <summary class="text-xs text-gray-500 dark:text-gray-300 cursor-pointer">
                                 Stacktrace
                               </summary>
                               <pre
@@ -3576,9 +3569,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
       <%= if @data[:test_results] && @data.test_results != [] do %>
         <div class="mt-4">
-          <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+          <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
             Cases ({length(@data.test_results)})
-          </h4>
+          </h3>
           <.conformance_case_table
             id={"conformance-cases-#{@run.id}"}
             results={@data.test_results}
@@ -3689,29 +3682,29 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <%= if @summary[:throughput] do %>
             <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-              <div class="text-xs text-gray-500 mb-1">Avg Throughput</div>
+              <div class="text-xs text-gray-500 dark:text-gray-300 mb-1">Avg Throughput</div>
               <div class="text-lg font-bold font-mono">
                 {format_metric_value(@summary.throughput, "req/s")}
               </div>
-              <div class="text-xs text-gray-400">req/s</div>
+              <div class="text-xs text-gray-500 dark:text-gray-300">req/s</div>
             </div>
           <% end %>
           <%= if @summary[:max_throughput] do %>
             <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-              <div class="text-xs text-gray-500 mb-1">Max Throughput</div>
+              <div class="text-xs text-gray-500 dark:text-gray-300 mb-1">Max Throughput</div>
               <div class="text-lg font-bold font-mono">
                 {format_metric_value(@summary.max_throughput, "req/s")}
               </div>
-              <div class="text-xs text-gray-400">req/s (peak)</div>
+              <div class="text-xs text-gray-500 dark:text-gray-300">req/s (peak)</div>
             </div>
           <% end %>
           <%= if @summary[:p95_response_time] do %>
             <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-              <div class="text-xs text-gray-500 mb-1">P95 Response Time</div>
+              <div class="text-xs text-gray-500 dark:text-gray-300 mb-1">P95 Response Time</div>
               <div class="text-lg font-bold font-mono">
                 {format_metric_value(@summary.p95_response_time, "ms")}
               </div>
-              <div class="text-xs text-gray-400">ms</div>
+              <div class="text-xs text-gray-500 dark:text-gray-300">ms</div>
             </div>
           <% end %>
           <%= if @summary[:success_rate] do %>
@@ -3722,7 +3715,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 else: "bg-amber-50 dark:bg-amber-900/10 border-amber-200 dark:border-amber-800"
               )
             ]}>
-              <div class="text-xs text-gray-500 mb-1">Success Rate</div>
+              <div class="text-xs text-gray-500 dark:text-gray-300 mb-1">Success Rate</div>
               <div class={[
                 "text-lg font-bold font-mono",
                 if(@summary.success_rate >= 99.0,
@@ -3732,12 +3725,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               ]}>
                 {Float.round(@summary.success_rate, 1)}%
               </div>
-              <div class="text-xs text-gray-400">avg across scenarios</div>
+              <div class="text-xs text-gray-500 dark:text-gray-300">avg across scenarios</div>
             </div>
           <% end %>
         </div>
         <%= if @summary[:proxy_overhead_pct] do %>
-          <div class="text-sm text-gray-500">
+          <div class="text-sm text-gray-500 dark:text-gray-300">
             Proxy overhead:
             <span class="font-mono font-medium">{Float.round(@summary.proxy_overhead_pct, 1)}%</span>
             slower than direct
@@ -3757,11 +3750,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               expanded={scenario_number == 1}
             >
               <:subtitle>
-                <span class="flex items-center gap-3 text-xs font-normal text-gray-400">
+                <span class="flex items-center gap-3 text-xs font-normal text-gray-500 dark:text-gray-300">
                   <%= if summary.throughput do %>
                     <span class="font-mono">
                       {format_metric_value(summary.throughput, "req/s")}
-                      <span class="text-gray-500">req/s</span>
+                      <span class="text-gray-500 dark:text-gray-300">req/s</span>
                     </span>
                   <% end %>
                   <%= if summary.error_rate do %>
@@ -3769,7 +3762,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       "font-mono",
                       if(summary.error_rate > 0, do: "text-red-400", else: "text-green-400")
                     ]}>
-                      {Float.round(summary.error_rate, 2)}% <span class="text-gray-500">errors</span>
+                      {Float.round(summary.error_rate, 2)}%
+                      <span class="text-gray-500 dark:text-gray-300">errors</span>
                     </span>
                   <% end %>
                 </span>
@@ -3778,16 +3772,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 <table class="w-full text-sm">
                   <thead>
                     <tr class="border-b border-gray-200 dark:border-gray-700">
-                      <th class="text-left py-1 pr-4 text-xs font-medium text-gray-400 uppercase tracking-wider">
+                      <th class="text-left py-1 pr-4 text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
                         Metric
                       </th>
-                      <th class="text-right py-1 px-4 text-xs font-medium text-gray-400 uppercase tracking-wider">
+                      <th class="text-right py-1 px-4 text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
                         Direct
                       </th>
-                      <th class="text-right py-1 px-4 text-xs font-medium text-gray-400 uppercase tracking-wider">
+                      <th class="text-right py-1 px-4 text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
                         Proxy
                       </th>
-                      <th class="text-right py-1 pl-4 text-xs font-medium text-gray-400 uppercase tracking-wider">
+                      <th class="text-right py-1 pl-4 text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">
                         Overhead
                       </th>
                     </tr>
@@ -3795,21 +3789,21 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
                     <%= for {label, proxy_val, direct_val, unit} <- table.rows do %>
                       <tr>
-                        <td class="py-1 pr-4 text-gray-500">{label}</td>
+                        <td class="py-1 pr-4 text-gray-500 dark:text-gray-300">{label}</td>
                         <td class="py-1 px-4 text-right font-mono">
                           <%= if direct_val do %>
                             {format_metric_value(direct_val, unit)}
-                            <span class="text-gray-400 text-xs">{unit}</span>
+                            <span class="text-gray-500 dark:text-gray-300 text-xs">{unit}</span>
                           <% else %>
-                            <span class="text-gray-300">—</span>
+                            <span class="text-gray-500 dark:text-gray-300">—</span>
                           <% end %>
                         </td>
                         <td class="py-1 px-4 text-right font-mono">
                           <%= if proxy_val do %>
                             {format_metric_value(proxy_val, unit)}
-                            <span class="text-gray-400 text-xs">{unit}</span>
+                            <span class="text-gray-500 dark:text-gray-300 text-xs">{unit}</span>
                           <% else %>
-                            <span class="text-gray-300">—</span>
+                            <span class="text-gray-500 dark:text-gray-300">—</span>
                           <% end %>
                         </td>
                         <td class="py-1 pl-4 text-right font-mono text-xs">
@@ -3820,7 +3814,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   </tbody>
                 </table>
               </div>
-              <div class="mt-2 flex flex-wrap gap-4 text-xs text-gray-400">
+              <div class="mt-2 flex flex-wrap gap-4 text-xs text-gray-500 dark:text-gray-300">
                 <%= if table.overhead do %>
                   <span>
                     Proxy overhead:
@@ -3871,6 +3865,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         phx-hook="LiveOutput"
         phx-update="ignore"
         data-run-id={@run.id}
+        tabindex="0"
+        role="region"
+        aria-label="Live output"
         class="text-xs overflow-auto max-h-96 whitespace-pre-wrap p-3 bg-gray-900 text-green-400 font-mono"
       >{@live_output}</pre>
     </div>
@@ -3907,7 +3904,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       <%!-- Pool Lifecycle & HTTP/2 Flow Control --%>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-          <h5 class="text-xs font-semibold text-gray-500 uppercase mb-2">Pool Lifecycle</h5>
+          <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase mb-2">
+            Pool Lifecycle
+          </h3>
           <dl class="text-xs space-y-1">
             <.telemetry_stat label="Connections created" value={@pool["http2_connections_created"]} />
             <.telemetry_stat
@@ -3923,7 +3922,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         </div>
 
         <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-          <h5 class="text-xs font-semibold text-gray-500 uppercase mb-2">HTTP/2 Flow Control</h5>
+          <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase mb-2">
+            HTTP/2 Flow Control
+          </h3>
           <dl class="text-xs space-y-1">
             <.telemetry_stat
               label="Fallback found"
@@ -3956,7 +3957,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           </dl>
           <%= if @pool["http2_fallback_reasons"] && @pool["http2_fallback_reasons"] != %{} do %>
             <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
-              <span class="text-xs text-gray-400">Fallback reasons:</span>
+              <span class="text-xs text-gray-500 dark:text-gray-300">Fallback reasons:</span>
               <dl class="text-xs space-y-0.5 mt-1">
                 <%= for {reason, count} <- @pool["http2_fallback_reasons"] do %>
                   <.telemetry_stat label={reason} value={count} />
@@ -3975,20 +3976,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       <%= if h1_timing || h2_timing do %>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div class="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-3 border border-blue-200 dark:border-blue-800">
-            <h5 class="text-xs font-semibold text-blue-700 dark:text-blue-300 uppercase mb-2">
+            <h3 class="text-xs font-semibold text-blue-700 dark:text-blue-300 uppercase mb-2">
               HTTP/1.1 Overhead
-            </h5>
+            </h3>
             <%= if h1_timing do %>
               <dl class="text-xs space-y-1">
                 <.telemetry_stat label="Requests" value={h1_timing["count"]} />
                 <div class="flex justify-between">
-                  <dt class="text-gray-500">Total Avg</dt>
+                  <dt class="text-gray-500 dark:text-gray-300">Total Avg</dt>
                   <dd class="font-mono text-gray-700 dark:text-gray-300">
                     {format_us_value(h1_timing["avg"])}
                   </dd>
                 </div>
                 <div class="flex justify-between">
-                  <dt class="text-gray-500">Total P95</dt>
+                  <dt class="text-gray-500 dark:text-gray-300">Total P95</dt>
                   <dd class="font-mono text-gray-700 dark:text-gray-300">
                     {format_us_value(h1_timing["p95"])}
                   </dd>
@@ -4009,25 +4010,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 <% end %>
               </dl>
             <% else %>
-              <p class="text-xs text-gray-400">No HTTP/1.1 data</p>
+              <p class="text-xs text-gray-500 dark:text-gray-300">No HTTP/1.1 data</p>
             <% end %>
           </div>
 
           <div class="bg-green-50 dark:bg-green-900/20 rounded-lg p-3 border border-green-200 dark:border-green-800">
-            <h5 class="text-xs font-semibold text-green-700 dark:text-green-300 uppercase mb-2">
+            <h3 class="text-xs font-semibold text-green-700 dark:text-green-300 uppercase mb-2">
               HTTP/2 Overhead
-            </h5>
+            </h3>
             <%= if h2_timing do %>
               <dl class="text-xs space-y-1">
                 <.telemetry_stat label="Requests" value={h2_timing["count"]} />
                 <div class="flex justify-between">
-                  <dt class="text-gray-500">Total Avg</dt>
+                  <dt class="text-gray-500 dark:text-gray-300">Total Avg</dt>
                   <dd class="font-mono text-gray-700 dark:text-gray-300">
                     {format_us_value(h2_timing["avg"])}
                   </dd>
                 </div>
                 <div class="flex justify-between">
-                  <dt class="text-gray-500">Total P95</dt>
+                  <dt class="text-gray-500 dark:text-gray-300">Total P95</dt>
                   <dd class="font-mono text-gray-700 dark:text-gray-300">
                     {format_us_value(h2_timing["p95"])}
                   </dd>
@@ -4048,7 +4049,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 <% end %>
               </dl>
             <% else %>
-              <p class="text-xs text-gray-400">No HTTP/2 data</p>
+              <p class="text-xs text-gray-500 dark:text-gray-300">No HTTP/2 data</p>
             <% end %>
           </div>
         </div>
@@ -4058,26 +4059,40 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       <% timing_rows = build_timing_rows(@timing) %>
       <%= if timing_rows != [] do %>
         <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-          <h5 class="text-xs font-semibold text-gray-500 uppercase mb-2">Server-Side Timing</h5>
+          <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase mb-2">
+            Server-Side Timing
+          </h3>
           <div class="overflow-x-auto">
             <table class="w-full text-xs">
               <thead>
                 <tr class="border-b border-gray-200 dark:border-gray-700">
-                  <th class="text-left py-1 pr-3 text-xs font-medium text-gray-400 uppercase">
+                  <th class="text-left py-1 pr-3 text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                     Metric
                   </th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">Count</th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">Avg</th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">P50</th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">P95</th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">P99</th>
-                  <th class="text-right py-1 pl-2 text-xs font-medium text-gray-400">Max</th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                    Count
+                  </th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                    Avg
+                  </th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                    P50
+                  </th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                    P95
+                  </th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                    P99
+                  </th>
+                  <th class="text-right py-1 pl-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                    Max
+                  </th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
                 <%= for {label, stats} <- timing_rows do %>
                   <tr>
-                    <td class="py-1 pr-3 text-gray-500">{label}</td>
+                    <td class="py-1 pr-3 text-gray-500 dark:text-gray-300">{label}</td>
                     <td class="py-1 px-2 text-right font-mono">{stats["count"]}</td>
                     <td class="py-1 px-2 text-right font-mono">
                       {format_us_value(stats["avg"])}
@@ -4108,24 +4123,34 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       pool_queue = db_gauge(@db["traffic_pool_queue"]) %>
       <%= if db_rows != [] or db_counters != [] or not is_nil(pool_queue) do %>
         <div class="bg-gray-50 dark:bg-gray-900/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-          <h5 class="text-xs font-semibold text-gray-500 uppercase mb-2">Database</h5>
+          <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase mb-2">
+            Database
+          </h3>
           <div class={["overflow-x-auto", db_rows == [] && "hidden"]}>
             <table class="w-full text-xs">
               <thead>
                 <tr class="border-b border-gray-200 dark:border-gray-700">
-                  <th class="text-left py-1 pr-3 text-xs font-medium text-gray-400 uppercase">
+                  <th class="text-left py-1 pr-3 text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
                     Metric
                   </th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">Count</th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">Avg</th>
-                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-400">P95</th>
-                  <th class="text-right py-1 pl-2 text-xs font-medium text-gray-400">Max</th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                    Count
+                  </th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                    Avg
+                  </th>
+                  <th class="text-right py-1 px-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                    P95
+                  </th>
+                  <th class="text-right py-1 pl-2 text-xs font-medium text-gray-500 dark:text-gray-300">
+                    Max
+                  </th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
                 <%= for {label, stats} <- db_rows do %>
                   <tr>
-                    <td class="py-1 pr-3 text-gray-500">{label}</td>
+                    <td class="py-1 pr-3 text-gray-500 dark:text-gray-300">{label}</td>
                     <td class="py-1 px-2 text-right font-mono">{stats["count"]}</td>
                     <td class="py-1 px-2 text-right font-mono">
                       {format_us_value(stats["avg"])}
@@ -4147,7 +4172,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             <% end %>
             <%= if pool_queue do %>
               <div class="flex justify-between">
-                <dt class="text-gray-500">Traffic pool queue (min/avg/max)</dt>
+                <dt class="text-gray-500 dark:text-gray-300">Traffic pool queue (min/avg/max)</dt>
                 <dd class="font-mono text-gray-700 dark:text-gray-300">{pool_queue}</dd>
               </div>
             <% end %>
@@ -4163,7 +4188,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
     ~H"""
     <div class="flex justify-between">
-      <dt class="text-gray-500">{@label}</dt>
+      <dt class="text-gray-500 dark:text-gray-300">{@label}</dt>
       <dd class={[
         "font-mono",
         if(@warn_above && is_number(@value) && @value > @warn_above,
@@ -4307,30 +4332,30 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         <%= if @runner_manifest do %>
           <dl class="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
             <div>
-              <dt class="text-xs text-gray-500">Git SHA</dt>
+              <dt class="text-xs text-gray-500 dark:text-gray-300">Git SHA</dt>
               <dd class="font-mono text-gray-700 dark:text-gray-300">
                 {String.slice(@runner_manifest["git_sha"] || "—", 0, 7)}
               </dd>
             </div>
             <div>
-              <dt class="text-xs text-gray-500">Branch</dt>
+              <dt class="text-xs text-gray-500 dark:text-gray-300">Branch</dt>
               <dd class="text-gray-700 dark:text-gray-300">
                 {@runner_manifest["git_branch"] || "—"}
               </dd>
             </div>
             <div>
-              <dt class="text-xs text-gray-500">Built At</dt>
+              <dt class="text-xs text-gray-500 dark:text-gray-300">Built At</dt>
               <dd class="text-gray-700 dark:text-gray-300">{@runner_manifest["built_at"] || "—"}</dd>
             </div>
             <div>
-              <dt class="text-xs text-gray-500">Mix Env</dt>
+              <dt class="text-xs text-gray-500 dark:text-gray-300">Mix Env</dt>
               <dd class="font-mono text-gray-700 dark:text-gray-300">
                 {@runner_manifest["mix_env"] || "—"}
               </dd>
             </div>
           </dl>
         <% else %>
-          <p class="mt-1 text-xs text-gray-500">
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
             Dev checkout — running tests from the source tree (no bundled runner manifest).
           </p>
         <% end %>
@@ -4493,7 +4518,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         "inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium",
         if(@set?,
           do: "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300",
-          else: "bg-gray-100 text-gray-400 dark:bg-gray-700 dark:text-gray-500"
+          else: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
         )
       ]}
     >
@@ -5083,6 +5108,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       </:body>
     </.reactive_modal>
     """
+  end
+
+  defp run_row_label(run) do
+    id8 = String.slice(to_string(run.id), 0, 8)
+
+    cond do
+      run.type == :conformance -> "#{run.protocol} conformance run #{id8}"
+      run.type == :download -> "#{run.protocol} download run #{id8}"
+      run.protocol -> "#{run.protocol} run #{id8}"
+      true -> "System run #{id8}"
+    end
   end
 
   defp run_target_name(run) do
