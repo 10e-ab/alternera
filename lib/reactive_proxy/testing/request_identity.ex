@@ -119,18 +119,24 @@ defmodule ReactiveProxy.Testing.RequestIdentity do
   # from fails the gate on that one condition before query or body identity
   # is ever considered.
   #
-  # The snapshot's request headers are the exchange's own, verbatim (the
-  # test's `request_headers` are not evidence: creation writes the minted id
-  # into them). No snapshot means no evidence, and the condition stays.
+  # Which case applies is stamped on the condition itself at creation
+  # (`TestIdHeader.condition/2`, `"generated" => true`), so it survives
+  # export/import, where neither the source exchange nor its snapshot travel.
+  # Tests created before the stamp existed fall back to the source snapshot,
+  # whose request headers are the exchange's own, verbatim (the test's
+  # `request_headers` are not evidence: creation writes the minted id into
+  # them). Neither stamp nor snapshot means no evidence, and the condition
+  # stays.
   defp split_generated_test_id_conditions(test, conditions) do
-    if generated_test_id?(test) do
-      Enum.split_with(conditions, &(not test_id_equality_condition?(&1)))
-    else
-      {conditions, []}
-    end
+    snapshot_generated? = snapshot_says_generated?(test)
+
+    Enum.split_with(conditions, fn condition ->
+      not (test_id_equality_condition?(condition) and
+             (TestIdHeader.generated_condition?(condition) or snapshot_generated?))
+    end)
   end
 
-  defp generated_test_id?(test) do
+  defp snapshot_says_generated?(test) do
     case Map.get(test, :source_exchange_snapshot) do
       %{"request_headers" => headers} when is_map(headers) -> not TestIdHeader.adopted?(headers)
       _ -> false

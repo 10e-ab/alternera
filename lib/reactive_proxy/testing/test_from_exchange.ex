@@ -302,7 +302,16 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       }
     ]
 
-    test_id_conditions = if test_id, do: [TestIdHeader.condition(test_id)], else: []
+    # Generated iff the recorded request carried no usable id of its own — the
+    # gate reads that stamp (see `TestIdHeader.condition/2`).
+    test_id_conditions =
+      if test_id,
+        do: [
+          TestIdHeader.condition(test_id,
+            generated: not TestIdHeader.adopted?(exchange.request_headers)
+          )
+        ],
+        else: []
 
     (base ++ test_id_conditions ++ reactive_header_conditions(exchange))
     |> Enum.with_index()

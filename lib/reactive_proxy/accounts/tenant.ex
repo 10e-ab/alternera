@@ -106,6 +106,22 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :cleanup_interval_hours
   ]
 
+  # Fields gated behind `:protocol_bridging` — they share `:update_protocol`
+  # with free-tier protocol settings.
+  @protocol_bridging_fields [:protocol_bridging, :allowed_protocol_bridges]
+
+  # Fields gated behind `:advanced_staleness`. Staleness detection itself is
+  # free (a Free tenant runs on the attribute defaults); tuning any of these
+  # five knobs is licensed. They share `:update_testing` with the free
+  # auto-mock and organization fields.
+  @advanced_staleness_fields [
+    :staleness_sample_size,
+    :staleness_similarity_threshold,
+    :staleness_window_hours,
+    :staleness_check_interval_hours,
+    :staleness_max_pending_candidates
+  ]
+
   @rate_limit_fields [
     :rate_limit_enabled,
     :rate_limit_http_per_second,
@@ -505,8 +521,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # settings.
     policy [
       action_type(:update),
-      {ReactiveProxy.Policies.ChangingAnyAttribute,
-       attributes: [:protocol_bridging, :allowed_protocol_bridges]}
+      {ReactiveProxy.Policies.ChangingAnyAttribute, attributes: @protocol_bridging_fields}
     ] do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :protocol_bridging}
       authorize_if always()
@@ -534,14 +549,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # after a license lapse.
     policy [
       action_type(:update),
-      {ReactiveProxy.Policies.ChangingAnyAttribute,
-       attributes: [
-         :staleness_sample_size,
-         :staleness_similarity_threshold,
-         :staleness_window_hours,
-         :staleness_check_interval_hours,
-         :staleness_max_pending_candidates
-       ]}
+      {ReactiveProxy.Policies.ChangingAnyAttribute, attributes: @advanced_staleness_fields}
     ] do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :advanced_staleness}
       authorize_if always()
@@ -1713,6 +1721,54 @@ defmodule ReactiveProxy.Accounts.Tenant do
   """
   @spec advanced_retention_fields() :: [atom()]
   def advanced_retention_fields, do: @advanced_retention_fields
+
+  @doc "Fields gated behind the `:advanced_staleness` license (the five staleness_* knobs)."
+  @spec advanced_staleness_fields() :: [atom()]
+  def advanced_staleness_fields, do: @advanced_staleness_fields
+
+  @doc """
+  Which licensed feature gates which settings fields — the one table behind
+  the `ChangingAnyAttribute` + `FeatureEnabled` policies above and behind
+  `strip_unlicensed_settings/1`, so a surface that bypasses the policies
+  (the MCP tools run with `authorize?: false`; the importer with no actor)
+  gates exactly what the policies gate.
+  """
+  @spec licensed_settings_gates() :: [{atom(), [atom()]}]
+  def licensed_settings_gates do
+    [
+      {:rate_limiting, @rate_limit_fields},
+      {:protocol_bridging, @protocol_bridging_fields},
+      {:advanced_retention, @advanced_retention_fields},
+      {:advanced_staleness, @advanced_staleness_fields}
+    ]
+  end
+
+  @doc """
+  Drops from `attrs` (atom keys) every licensed settings field that is set to
+  a NON-default value while its feature is not enabled, and reports what was
+  dropped as `[{feature, fields}]`.
+
+  Same rule as the policies: only a move AWAY from the free-tier default is
+  gated, so reverting a field to its default stays possible after a license
+  lapse. A caller that wants the free-tier fields of a mixed block to land
+  applies the kept map; a policy would have refused the whole changeset.
+  """
+  @spec strip_unlicensed_settings(map()) :: {map(), [{atom(), [atom()]}]}
+  def strip_unlicensed_settings(attrs) when is_map(attrs) do
+    Enum.reduce(licensed_settings_gates(), {attrs, []}, fn {feature, fields}, {kept, stripped} ->
+      gated =
+        Enum.filter(fields, fn field ->
+          Map.has_key?(kept, field) and
+            ReactiveProxy.Licensing.sets_non_default?(__MODULE__, field, Map.get(kept, field))
+        end)
+
+      if gated != [] and not ReactiveProxy.Licensing.feature_enabled?(feature) do
+        {Map.drop(kept, gated), stripped ++ [{feature, gated}]}
+      else
+        {kept, stripped}
+      end
+    end)
+  end
 
   @doc "Every field the `:update_retention` action accepts (retention + storage caps)."
   @spec retention_fields() :: [atom()]

@@ -20,6 +20,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   }
 
   alias ReactiveProxy.Testing.{
+    MockCompressionCache,
     Test,
     TestExecutionBuffer,
     TestExecutionRecorder,
@@ -275,8 +276,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   @doc """
   Gets a test response by ID (for backward compatibility).
+
+  `request` is the request the mock answers, as far as the caller has it —
+  the mocked-CONNECT island passes the tunnelled request's headers so
+  serve-time re-compression can read its `Accept-Encoding`; without them a
+  mock with a remembered coding is served as identity, since a client that
+  did not ask for a coding must not receive one.
   """
-  def get_test_response(test_id, tenant_id) do
+  def get_test_response(test_id, tenant_id, request \\ %{}) do
     Logger.debug(
       "[TestExecutor] get_test_response called with test_id=#{test_id}, tenant_id=#{tenant_id}"
     )
@@ -284,7 +291,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     case Ash.get(Test, test_id, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id) do
       {:ok, test} when not is_nil(test) and test.enabled == true and test.type == :mock ->
         Logger.debug("[TestExecutor] Test found and enabled: #{test.name}")
-        execute_mock(test, %{}, tenant_id)
+        execute_mock(test, request, tenant_id)
 
       {:ok, test} when not is_nil(test) and test.enabled == false ->
         Logger.debug("[TestExecutor] Test found but disabled: #{test.name}")
@@ -667,12 +674,24 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   # Ties go to gzip: brotli and zstd cost real CPU per serve, and browsers
   # list all of them on every request.
   #
+  # The compressed bytes are a pure function of the stored body and the
+  # coding, so they are computed once per test version and coding and served
+  # from `MockCompressionCache` after that — compressing on every serve made a
+  # 1 MB brotli mock cost about a second of scheduler time per hit, and a
+  # file-backed body (which the executor otherwise streams off disk) was read
+  # whole into the serving process every time. Brotli and zstd run at a
+  # CDN-style level rather than their libraries' maximum: the first
+  # compression of a large body still happens on a request's critical path.
+  #
   # The body is materialized for compression (a file-backed body arrives as a
   # stream marker); both codecs frame from the final bytes, so the smaller
-  # body needs no further bookkeeping. A failure to read or compress is logged
-  # and the body is served as stored — a plaintext replay is a degraded
-  # replay, a broken one is not.
+  # body needs no further bookkeeping — a stored `content-length` is dropped
+  # with the stale `content-encoding`, since it describes the plaintext. A
+  # failure to read or compress is logged and the body is served as stored —
+  # a plaintext replay is a degraded replay, a broken one is not.
   @negotiable_codings ~w(gzip br zstd deflate)
+  @serve_compression_opts [brotli_quality: 5, zstd_level: 3]
+  @reframed_headers ~w(content-encoding content-length transfer-encoding)
 
   defp maybe_recompress(response, test, request) do
     case Map.get(test, :response_content_encoding) do
@@ -699,16 +718,18 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   defp recompress(response, test, encoding) do
-    with {:ok, bytes} <- materialize_body(response.body),
-         {:ok, compressed} <- Compression.compress(bytes, encoding) do
-      headers =
-        response.headers
-        |> Enum.reject(fn {name, _} -> String.downcase(to_string(name)) == "content-encoding" end)
-        |> Map.new()
-        |> Map.put("content-encoding", encoding)
+    case compressed_body(response.body, test, encoding) do
+      {:ok, compressed} ->
+        headers =
+          response.headers
+          |> Enum.reject(fn {name, _} ->
+            String.downcase(to_string(name)) in @reframed_headers
+          end)
+          |> Map.new()
+          |> Map.put("content-encoding", encoding)
 
-      %{response | headers: headers, body: compressed}
-    else
+        %{response | headers: headers, body: compressed}
+
       {:error, reason} ->
         Logger.warning(
           "[TestExecutor] Serving mock #{Map.get(test, :id)} uncompressed: " <>
@@ -716,6 +737,20 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         )
 
         response
+    end
+  end
+
+  defp compressed_body(body, test, encoding) do
+    key = MockCompressionCache.key(test, encoding)
+
+    with :miss <- MockCompressionCache.fetch(key),
+         {:ok, bytes} <- materialize_body(body),
+         {:ok, compressed} <- Compression.compress(bytes, encoding, @serve_compression_opts) do
+      MockCompressionCache.put(key, compressed)
+      {:ok, compressed}
+    else
+      {:hit, compressed} -> {:ok, compressed}
+      {:error, _reason} = error -> error
     end
   end
 

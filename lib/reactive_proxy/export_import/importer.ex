@@ -623,6 +623,21 @@ defmodule ReactiveProxy.ExportImport.Importer do
         end
       end)
 
+    # An export always carries the licensed knobs (staleness tuning, per-table
+    # retention, bridging, rate limits) at whatever the source had them. The
+    # resource policies refuse a WHOLE update when any of them moves to a
+    # non-default value unlicensed — which used to drop every free-tier field
+    # in the same block on import — and do not run at all without an actor,
+    # which used to write the licensed knobs onto a Free tenant. Strip them
+    # first, from the same table the policies use; the rest of the block lands.
+    {atom_params, stripped} = Tenant.strip_unlicensed_settings(atom_params)
+
+    Enum.each(stripped, fn {feature, fields} ->
+      Logger.warning(
+        "Import: skipping #{inspect(fields)} for #{action} — #{inspect(feature)} is not enabled"
+      )
+    end)
+
     opts = if actor, do: [actor: actor], else: [authorize?: false]
 
     tenant

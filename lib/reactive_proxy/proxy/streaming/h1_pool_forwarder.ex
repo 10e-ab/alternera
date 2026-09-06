@@ -639,12 +639,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # Couldn't read the full request body off inbound (client closed /
         # timed out mid-body), or a chunked body exceeded the inspection cap.
         # No upstream was contacted; record the failed exchange and close.
-        # `:body_too_large` → 413; everything else → 400.
-        status = if reason == :body_too_large, do: 413, else: 400
+        # `:body_too_large` → 413; a floor expiry → 408; everything else → 400.
+        status = prebuffer_failure_status(reason)
         _ = InspectionBuffer.release(buf)
         acc = recording_for_failed_body(state, parsed, partial_body)
         emit_failure_recording(state, parsed, acc, status)
-        send_error_safe(state, status)
+        send_error_safe(state, status, prebuffer_failure_body(reason))
         incr_counter(state, @ctr_requests, 1)
         :ok
     end
@@ -1061,13 +1061,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             "(#{parsed.method} #{parsed.host}): #{inspect(reason)} — refusing"
         )
 
-        status = if reason == :body_too_large, do: 413, else: 400
+        status = prebuffer_failure_status(reason)
         acc = recording_for_failed_body(state, parsed, partial_body)
         emit_failure_recording(state, parsed, acc, status)
-        send_error_safe(state, status)
+        send_error_safe(state, status, prebuffer_failure_body(reason))
         {:refused, state}
     end
   end
+
+  # Status for a request body the prebuffer could not read in full. A floor
+  # expiry is the client's fault on THIS hop and answers the same 408 as the
+  # forward pump (`request_failure_status/1`), the bridge and the H2 door —
+  # the prebuffer used to fold it into the generic 400, so the same drip was
+  # a "bad request" on a body-inspecting tenant and a "request timeout"
+  # everywhere else.
+  defp prebuffer_failure_status(:body_too_large), do: 413
+
+  defp prebuffer_failure_status(reason)
+       when reason in [:inbound_body_timeout, :inbound_body_too_slow],
+       do: BodyRateFloor.refusal_status()
+
+  defp prebuffer_failure_status(_reason), do: 400
+
+  # `nil` keeps `send_error_safe/3`'s default body for the status.
+  defp prebuffer_failure_body(reason)
+       when reason in [:inbound_body_timeout, :inbound_body_too_slow],
+       do: BodyRateFloor.refusal_body(reason)
+
+  defp prebuffer_failure_body(_reason), do: nil
 
   # Build the rule-engine request map from the parsed H1 head with an
   # empty body. URL/header-only matchers don't need the body; body-matcher
@@ -3156,9 +3177,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     else
       # `read_n_raw` reads exactly `n` bytes (recv_buffer first, then socket) and
       # leaves any pipelined bytes after the body untouched in recv_buffer.
-      case read_n_raw(state, n, []) do
+      # This is a body loop like any other, so it starts its own floor: on a
+      # keep-alive connection the state still carries the PREVIOUS request's
+      # floor, and reading under that one refused the upgrade body outright
+      # once the earlier body had finished more than one idle window ago.
+      case read_n_raw(start_body_floor(state), n, []) do
         {:ok, state, raw} -> {:ok, state, raw}
-        {:error, _} = err -> err
+        {:error, reason, _state, _partial} -> {:error, reason}
       end
     end
   end
@@ -3661,11 +3686,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         H1ToH2Translator.abort(handle, reason)
         status = bridge_body_error_status(reason)
 
+        # A floor expiry is the client's doing: its body names the client's
+        # drip, never the upstream (which was never at fault and whose
+        # address the 502 body would quote).
         failure_body =
-          case status do
-            400 -> "Bad request - failed to read the request body from the client"
-            504 -> "Gateway timeout - bridged upstream stalled (backpressure timeout)"
-            _ -> upstream_502_body(parsed, reason)
+          cond do
+            reason in [:inbound_body_timeout, :inbound_body_too_slow] ->
+              BodyRateFloor.refusal_body(reason)
+
+            status == 400 ->
+              "Bad request - failed to read the request body from the client"
+
+            status == 504 ->
+              "Gateway timeout - bridged upstream stalled (backpressure timeout)"
+
+            true ->
+              upstream_502_body(parsed, reason)
           end
 
         emit_bridge_failure_recording(state, parsed, rec_acc, status, failure_body)
@@ -5368,22 +5404,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       _ -> @recv_timeout_default
     end
   rescue
-    _ -> @recv_timeout_default
+    # Falling back to the default is right; the lookup failure itself must
+    # not be silent — it can mean the settings cache is broken for the tenant.
+    e ->
+      Logger.warning(
+        "[H1PoolForwarder] read_timeout_ms lookup failed for tenant=#{tenant_id} " <>
+          "(using default): #{Exception.message(e)}"
+      )
+
+      @recv_timeout_default
   end
 
-  # Resolve the tenant's `inbound_body_min_rate_bytes_per_sec` once (at init).
-  # Falls back to the global default; 0 disables the floor.
-  defp tenant_body_min_rate(nil),
-    do: Defaults.inbound_body_min_rate_bytes_per_sec()
+  # Resolve the tenant's `inbound_body_min_rate_bytes_per_sec` once (at init);
+  # 0 disables the floor. `get_pool_setting/2` already falls back to the
+  # integer default for an unset tenant value, so no second fallback here —
+  # the H2 codec reads the same setting the same bare way.
+  defp tenant_body_min_rate(nil), do: Defaults.inbound_body_min_rate_bytes_per_sec()
 
-  defp tenant_body_min_rate(tenant_id) do
-    case ReactiveProxy.Settings.get_pool_setting(tenant_id, :inbound_body_min_rate_bytes_per_sec) do
-      rate when is_integer(rate) and rate >= 0 -> rate
-      _ -> Defaults.inbound_body_min_rate_bytes_per_sec()
-    end
-  rescue
-    _ -> Defaults.inbound_body_min_rate_bytes_per_sec()
-  end
+  defp tenant_body_min_rate(tenant_id),
+    do: ReactiveProxy.Settings.get_pool_setting(tenant_id, :inbound_body_min_rate_bytes_per_sec)
 
   ## ── inbound request-body deadline (idle bound + rate floor) ─────────────
   #
@@ -5419,6 +5458,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       timeout ->
         case do_recv_inbound(state, n, timeout) do
           {:ok, bytes} ->
+            bytes = top_up_body_read(state, bytes)
             floor = BodyRateFloor.progress(floor, byte_size(bytes))
             {:ok, bytes, Map.put(state, :body_floor, floor)}
 
@@ -5428,6 +5468,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           {:error, _} = err ->
             err
         end
+    end
+  end
+
+  # A length-0 read returns whatever the transport had ready, which on a TLS
+  # socket is a single decrypted record (16 KiB) and on the reverse listener's
+  # default buffer under 10 KiB — a quarter to a seventh of the 64 KiB the
+  # pumps used to ask for, i.e. that many more upstream writes per body. The
+  # length-0 read is still what lets a slow client show progress, so keep it
+  # for the blocking read and then sweep up, without waiting, what has already
+  # arrived behind it. Over-read stays safe: every caller takes only the bytes
+  # its body still owes from `recv_buffer`.
+  @body_read_chunk 64 * 1024
+
+  defp top_up_body_read(_state, bytes) when byte_size(bytes) >= @body_read_chunk, do: bytes
+
+  defp top_up_body_read(state, bytes) do
+    case do_recv_inbound(state, 0, 0) do
+      {:ok, more} -> top_up_body_read(state, bytes <> more)
+      {:error, _} -> bytes
     end
   end
 

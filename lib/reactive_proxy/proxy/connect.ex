@@ -1764,14 +1764,18 @@ defmodule ReactiveProxy.Proxy.Connect do
         )
 
         # Always use the mock request ID from the CONNECT header
-        # The actual request might not have the header, so we use the one from CONNECT
+        # The actual request might not have the header, so we use the one from CONNECT.
+        # The inner request's headers still matter: serve-time re-compression
+        # negotiates on ITS `Accept-Encoding`, so a mock with a remembered
+        # coding answers this door the same way it answers the streaming one.
         handle_mocked_ssl_request_with_id(
           ssl_socket,
           mock_mock_id,
           host,
           port,
           client_ip,
-          auth_info
+          auth_info,
+          %{headers: Map.get(request_data, :headers) || %{}}
         )
 
       {:error, :closed} ->
@@ -1803,12 +1807,20 @@ defmodule ReactiveProxy.Proxy.Connect do
     end
   end
 
-  defp handle_mocked_ssl_request_with_id(ssl_socket, test_id, host, port, client_ip, auth_info) do
+  defp handle_mocked_ssl_request_with_id(
+         ssl_socket,
+         test_id,
+         host,
+         port,
+         client_ip,
+         auth_info,
+         request
+       ) do
     Logger.info("🎭 Retrieving test response for ID: #{test_id}")
 
     tenant_id = Map.get(auth_info, :tenant_id)
 
-    case TestExecutor.get_test_response(test_id, tenant_id) do
+    case TestExecutor.get_test_response(test_id, tenant_id, request) do
       {:ok, test_response} ->
         # Create a Response from the test data
         response = TestExecutor.create_response(test_response)

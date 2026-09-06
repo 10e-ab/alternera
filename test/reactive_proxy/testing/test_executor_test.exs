@@ -199,5 +199,64 @@ defmodule ReactiveProxy.Testing.TestExecutorTest do
     test "the resource refuses a coding the executor cannot produce", %{tenant: tenant} do
       assert_raise Ash.Error.Invalid, fn -> create_encoded_mock(tenant, "compress") end
     end
+
+    test "a stored content-length describes the plaintext and is dropped with the body it framed",
+         %{tenant: tenant} do
+      # The H1 door re-synthesizes framing, but the H2 door forwards mock
+      # headers as authored — a plaintext length on a compressed body is a
+      # malformed H2 response.
+      mock =
+        create_encoded_mock(tenant, "gzip", %{
+          response_headers: %{
+            "Content-Length" => Integer.to_string(byte_size(@plain)),
+            "content-type" => "application/json"
+          }
+        })
+
+      assert {:ok, response} =
+               TestExecutor.execute_mock(mock, request_accepting("gzip"), tenant.id)
+
+      assert response.headers["content-encoding"] == "gzip"
+      refute Enum.any?(response.headers, fn {k, _} -> String.downcase(k) == "content-length" end)
+      assert response.headers["content-type"] == "application/json"
+    end
+
+    test "the compressed body is computed once per test version and coding", %{tenant: tenant} do
+      alias ReactiveProxy.Testing.MockCompressionCache
+
+      mock = create_encoded_mock(tenant, "gzip")
+      key = MockCompressionCache.key(mock, "gzip")
+      assert :miss = MockCompressionCache.fetch(key)
+
+      assert {:ok, first} = TestExecutor.execute_mock(mock, request_accepting("gzip"), tenant.id)
+      assert {:hit, cached} = MockCompressionCache.fetch(key)
+      assert cached == first.body
+
+      assert {:ok, second} = TestExecutor.execute_mock(mock, request_accepting("gzip"), tenant.id)
+      assert second.body == first.body
+
+      # An edit moves `updated_at`, so the stale bytes are never served again.
+      {:ok, edited} =
+        Ash.update(mock, %{response_text_body: ~s({"name":"Bob"})}, authorize?: false)
+
+      assert MockCompressionCache.key(edited, "gzip") != key
+
+      assert {:ok, response} =
+               TestExecutor.execute_mock(edited, request_accepting("gzip"), tenant.id)
+
+      assert :zlib.gunzip(response.body) == ~s({"name":"Bob"})
+    end
+
+    test "get_test_response/3 negotiates on the request the caller passes", %{tenant: tenant} do
+      # The mocked-CONNECT island resolves the mock by id and used to pass no
+      # request at all, so a remembered coding was silently ignored there.
+      mock = create_encoded_mock(tenant, "gzip")
+
+      assert {:ok, response} =
+               TestExecutor.get_test_response(mock.id, tenant.id, request_accepting("gzip"))
+
+      assert response.headers["content-encoding"] == "gzip"
+      assert :zlib.gunzip(response.body) == @plain
+    end
   end
 end

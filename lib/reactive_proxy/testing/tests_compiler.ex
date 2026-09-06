@@ -1584,7 +1584,10 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       response_content_type: get_field(test, "response_content_type"),
       # Serve-time re-compression (see TestExecutor.maybe_recompress/3); a
       # compiled mock is served from this map, so it must be baked in too.
+      # `updated_at` is the version `MockCompressionCache` keys the compressed
+      # body on — without it a compiled mock would be re-compressed per serve.
       response_content_encoding: get_field(test, "response_content_encoding"),
+      updated_at: get_field(test, "updated_at"),
       # File-backed bodies (`Test.maybe_store_large_response_body_to_file/1`
       # spills anything over the inline threshold) live ONLY on disk —
       # `response_text_body` is nil for them. Baking just the inline fields

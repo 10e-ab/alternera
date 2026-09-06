@@ -169,12 +169,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyAssertionTest do
   end
 
   describe "a request body that never fully arrives" do
-    test "is answered 400 and recorded from the bytes that DID arrive" do
+    test "is answered 408 and recorded from the bytes that DID arrive" do
       # The failed prebuffer has already taken bytes off the socket and they
       # are gone from the connection. Re-draining the body for the recording
-      # made the client wait out a second read budget for its 400 and spliced
-      # the pre- and post-loss halves together as if contiguous; the partial
-      # bytes now come back with the error instead.
+      # made the client wait out a second read budget for its refusal and
+      # spliced the pre- and post-loss halves together as if contiguous; the
+      # partial bytes now come back with the error instead.
+      #
+      # The status is the 408 every other door answers when a request body
+      # never completes (`BodyRateFloor.refusal_status/0`): the client went
+      # silent on THIS hop, which is neither a malformed request (400) nor an
+      # upstream fault. The assertion prebuffer used to fold it into 400.
       tenant = create_tenant()
 
       # The client keeps the connection open, so the refusal is driven by the
@@ -210,10 +215,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyAssertionTest do
       # Re-draining the body for the recording made the client wait out a
       # second budget (@drain_budget_ms, 1.5s) on top of the read timeout.
       assert elapsed < 2_000,
-             "the 400 took #{elapsed}ms — the refusal is draining the body again"
+             "the 408 took #{elapsed}ms — the refusal is draining the body again"
 
-      assert String.starts_with?(response, "HTTP/1.1 400"),
-             "expected a 400 for the truncated body, got: #{inspect(response)}"
+      assert String.starts_with?(response, "HTTP/1.1 408"),
+             "expected a 408 for the truncated body, got: #{inspect(response)}"
+
+      assert response =~ "request body not received in time"
 
       assert wait_for_recorded_request_body(tenant.id, partial),
              "the recorded exchange lost the body bytes the client did send"

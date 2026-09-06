@@ -1,8 +1,10 @@
 defmodule ReactiveProxy.Proxy.Streaming.BodyRateFloor do
   @moduledoc """
   Deadline arithmetic for reading an inbound request body: an idle bound AND a
-  throughput floor in one value, shared by every inbound body loop (the H2→H1
-  translator, the H1→H1 pumps, the H1→H2 drain and the body prebuffer).
+  throughput floor in one value, shared by every inbound body path (the H2→H1
+  translator, the H1→H1 pumps, the H1→H2 drain, the body prebuffer, and the H2
+  codec's own streams, which check it from a per-stream timer since their
+  frames arrive as messages rather than blocking reads).
 
   The idle bound alone (`read_timeout_ms`) closes the "client went silent"
   case but not the slow drip: one real byte just inside every idle window holds

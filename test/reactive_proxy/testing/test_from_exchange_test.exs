@@ -494,6 +494,25 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
     end
   end
 
+  describe "params/4 test-id condition" do
+    test "a minted id is stamped `generated` on its condition" do
+      params = TestFromExchange.params(full_exchange(), :mock, "tenant-1")
+
+      assert %{"2" => %{"type" => "header", "generated" => true}} = params.conditions
+    end
+
+    test "an adopted id is not" do
+      params =
+        full_exchange(%{
+          request_headers: %{"host" => "api.example.com", "reactive-proxy-test-id" => "cart-42"}
+        })
+        |> TestFromExchange.params(:mock, "tenant-1")
+
+      assert %{"2" => %{"type" => "header", "value" => "cart-42"} = condition} = params.conditions
+      refute Map.has_key?(condition, "generated")
+    end
+  end
+
   describe "params/4 with a pinned :test_id" do
     test "binds the mock to the id the caller passed" do
       # The create-from-exchange modal shows the id before creating, and
@@ -501,11 +520,14 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
       # mock would be bound to an id other than the one displayed and copied.
       params = TestFromExchange.params(full_exchange(), :mock, "tenant-1", test_id: "shown-id")
 
+      # Pinned or not, the request sent no id of its own, so the id shown and
+      # bound here was minted — the condition says so.
       assert params.conditions["2"] == %{
                "type" => "header",
                "field" => "REACTIVE-PROXY-TEST-ID",
                "operator" => "equals",
-               "value" => "shown-id"
+               "value" => "shown-id",
+               "generated" => true
              }
 
       assert params.request_headers["REACTIVE-PROXY-TEST-ID"] == "shown-id"

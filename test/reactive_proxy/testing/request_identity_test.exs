@@ -221,6 +221,46 @@ defmodule ReactiveProxy.Testing.RequestIdentityTest do
       end
     end
 
+    test "a condition stamped `generated` at creation is relaxed without any snapshot" do
+      # The stamp travels with the test through export/import, where the
+      # source exchange and its snapshot do not — an imported generated-id
+      # mock must not fall back to being permanently unadoptable.
+      mock =
+        generated_id_mock()
+        |> Map.put(:source_exchange_snapshot, nil)
+        |> put_in([:conditions, "2"], Map.put(@test_id_condition, "generated", true))
+
+      request = RequestIdentity.build_request(build_exchange(), never_loaded())
+
+      assert {:adoptable, explanation} =
+               RequestIdentity.evaluate(mock, request, test_body_loader: never_loaded())
+
+      assert explanation["conditions"] == ["method", "url"]
+
+      # Addressed to another test: still a miss, stamp or no stamp.
+      other =
+        RequestIdentity.build_request(
+          build_exchange(%{
+            request_headers: %{"Accept" => "application/json", "REACTIVE-PROXY-TEST-ID" => "x"}
+          }),
+          never_loaded()
+        )
+
+      assert {:drift, :conditions} =
+               RequestIdentity.evaluate(mock, other, test_body_loader: never_loaded())
+    end
+
+    test "the stamp is what `TestIdHeader.condition/2` writes" do
+      alias ReactiveProxy.Testing.TestIdHeader
+
+      assert TestIdHeader.condition(@test_id, generated: true) ==
+               Map.put(@test_id_condition, "generated", true)
+
+      assert TestIdHeader.condition(@test_id) == @test_id_condition
+      assert TestIdHeader.generated_condition?(TestIdHeader.condition(@test_id, generated: true))
+      refute TestIdHeader.generated_condition?(TestIdHeader.condition(@test_id))
+    end
+
     test "only an equality condition on the test-id header is relaxed" do
       mock =
         generated_id_mock()

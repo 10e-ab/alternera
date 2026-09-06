@@ -613,101 +613,33 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
   # Several tenant-setting groups are licensed. do_update runs with
   # authorize?: false (see load_tenant), so the Tenant resource's data-layer
-  # policies do NOT apply on this path — gate the licensed fields explicitly.
-  # Rate limiting has a dedicated action, so reject the whole call; protocol
-  # bridging shares its action with free-tier fields, so strip only the gated
-  # fields and let the rest through. In both cases only fields set to a
-  # NON-default value are gated — reverting to the free-tier default (e.g.
-  # rate_limit_enabled: false, protocol_bridging: :any) must stay possible
-  # after a license lapse. See Licensing.sets_non_default?/3.
-  defp gate_licensed_fields(attrs, :update_rate_limits) do
-    if non_default_fields(attrs, group_fields(:rate_limits)) != [] and
-         not ReactiveProxy.Licensing.feature_enabled?(:rate_limiting) do
-      Logger.warning("MCP update_tenant_rate_limits blocked: :rate_limiting not enabled")
-      {:error, "Rate limiting requires a license"}
-    else
-      {:ok, attrs}
+  # policies do NOT apply on this path — gate the licensed fields explicitly,
+  # from the same table the policies read (`Tenant.strip_unlicensed_settings/1`
+  # over `Tenant.licensed_settings_gates/0`). Rate limiting has a dedicated
+  # action, so reject the whole call; the other licensed knobs (protocol
+  # bridging, advanced retention, the staleness tuning) share their action
+  # with free-tier fields, so strip only the gated fields and let the rest
+  # through. Either way only fields set to a NON-default value are gated —
+  # reverting to the free-tier default (e.g. rate_limit_enabled: false,
+  # protocol_bridging: :any) must stay possible after a license lapse.
+  defp gate_licensed_fields(attrs, action_name) do
+    case Tenant.strip_unlicensed_settings(attrs) do
+      {_kept, []} ->
+        {:ok, attrs}
+
+      {_kept, _stripped} when action_name == :update_rate_limits ->
+        Logger.warning("MCP update_tenant_rate_limits blocked: :rate_limiting not enabled")
+        {:error, "Rate limiting requires a license"}
+
+      {kept, stripped} ->
+        Enum.each(stripped, fn {feature, fields} ->
+          Logger.warning(
+            "MCP #{action_name}: stripping #{inspect(fields)}, #{inspect(feature)} not enabled"
+          )
+        end)
+
+        {:ok, kept}
     end
-  end
-
-  defp gate_licensed_fields(attrs, :update_protocol) do
-    bridging_fields = [:protocol_bridging, :allowed_protocol_bridges]
-    gated = non_default_fields(attrs, bridging_fields)
-
-    if gated != [] and not ReactiveProxy.Licensing.feature_enabled?(:protocol_bridging) do
-      Logger.warning(
-        "MCP update_tenant_protocol: stripping #{inspect(gated)}, :protocol_bridging not enabled"
-      )
-
-      {:ok, Map.drop(attrs, gated)}
-    else
-      {:ok, attrs}
-    end
-  end
-
-  # Advanced retention (per-table values + cleanup cadence) is licensed and
-  # shares its MCP action with the free `http_exchanges_retention` + storage-MB
-  # caps, so strip only the gated fields (mirrors :update_protocol). Derived
-  # from `Tenant.advanced_retention_fields/0` (the single source of truth) minus
-  # `:partition_interval`, which this tool doesn't accept.
-  defp gate_licensed_fields(attrs, :update_retention) do
-    gated_fields = Tenant.advanced_retention_fields() -- [:partition_interval]
-
-    gated = non_default_fields(attrs, gated_fields)
-
-    if gated != [] and not ReactiveProxy.Licensing.feature_enabled?(:advanced_retention) do
-      Logger.warning(
-        "MCP update_tenant_retention: stripping #{inspect(gated)}, :advanced_retention not enabled"
-      )
-
-      {:ok, Map.drop(attrs, gated)}
-    else
-      {:ok, attrs}
-    end
-  end
-
-  # The five staleness_* fields are the licensed `advanced_staleness` feature;
-  # they share the `:update_testing` action with the free-tier auto-mock and
-  # organization fields, so strip only the gated fields (mirrors
-  # :update_protocol / :update_retention above).
-  defp gate_licensed_fields(attrs, :update_testing) do
-    gated_fields = [
-      :staleness_sample_size,
-      :staleness_similarity_threshold,
-      :staleness_window_hours,
-      :staleness_check_interval_hours,
-      :staleness_max_pending_candidates
-    ]
-
-    gated = non_default_fields(attrs, gated_fields)
-
-    if gated != [] and not ReactiveProxy.Licensing.feature_enabled?(:advanced_staleness) do
-      Logger.warning(
-        "MCP update_tenant_testing: stripping #{inspect(gated)}, :advanced_staleness not enabled"
-      )
-
-      {:ok, Map.drop(attrs, gated)}
-    else
-      {:ok, attrs}
-    end
-  end
-
-  defp gate_licensed_fields(attrs, _action_name), do: {:ok, attrs}
-
-  # Fields present in attrs whose value differs from the Tenant attribute
-  # default (= the free-tier default).
-  defp non_default_fields(attrs, fields) do
-    Enum.filter(fields, fn field ->
-      Map.has_key?(attrs, field) and
-        ReactiveProxy.Licensing.sets_non_default?(Tenant, field, Map.get(attrs, field))
-    end)
-  end
-
-  # Looks up a settings field group's fields by group name from the single
-  # source of truth (`Tenant.settings_field_groups/0`).
-  defp group_fields(group) do
-    {^group, _action, fields} = List.keyfind(Tenant.settings_field_groups(), group, 0)
-    fields
   end
 
   defp format_tenant_settings(tenant) do

@@ -203,6 +203,45 @@ defmodule ReactiveProxy.ExportImport.SettingsRoundTripTest do
     assert reloaded.max_reverse_sites == 3
   end
 
+  test "an unlicensed destination keeps a block's free-tier fields and skips its licensed knobs" do
+    # The resource policy refuses a whole `:update_testing` when a staleness
+    # knob moves off its default unlicensed — which dropped the auto-mock
+    # toggles exported beside it — and never runs without an actor, which
+    # wrote the knobs onto a Free tenant. The importer strips them first.
+    source = configured_source()
+    destination = TestHelpers.create_tenant()
+    yaml = source |> Exporter.export_settings() |> Exporter.to_yaml()
+
+    base =
+      case Application.get_env(:reactive_proxy, :features) do
+        map when is_map(map) -> map
+        list when is_list(list) -> Map.new(list)
+        _ -> %{}
+      end
+
+    ReactiveProxy.Licensing.put_test_override(
+      :features,
+      Map.merge(base, %{advanced_staleness: false, advanced_retention: false})
+    )
+
+    try do
+      assert {:ok, _results} = Importer.apply_import(yaml, destination.id, :update_existing)
+    after
+      ReactiveProxy.Licensing.delete_test_override(:features)
+    end
+
+    reloaded = Ash.get!(Tenant, destination.id, authorize?: false)
+
+    # Free-tier fields of the mixed blocks landed …
+    assert reloaded.auto_mock_create_enabled == false
+    assert reloaded.strip_mock_response_headers == ["x-strip"]
+    assert reloaded.http_exchanges_retention == 2
+
+    # … the licensed knobs beside them stayed at their defaults.
+    assert reloaded.staleness_sample_size == 10
+    assert reloaded.websocket_sessions_retention != 3
+  end
+
   defp configured_source do
     {:ok, source} =
       Ash.update(TestHelpers.create_tenant(), @source_values, action: :update, authorize?: false)
