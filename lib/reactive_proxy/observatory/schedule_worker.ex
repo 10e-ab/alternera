@@ -33,8 +33,6 @@ defmodule ReactiveProxy.Observatory.ScheduleWorker do
   alias ReactiveProxy.Observatory.PullWorker
   alias ReactiveProxy.Observatory.Schedule
 
-  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files mode suite suites)
-
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
     if Features.observatory_enabled?() do
@@ -140,9 +138,12 @@ defmodule ReactiveProxy.Observatory.ScheduleWorker do
   end
 
   defp enqueue_pull_worker(schedule) do
+    # `schedule.options` is the trigger UI's shape and also carries `mode`,
+    # which no worker reads (PullWorker never forwarded it); only the run
+    # configuration keys travel.
     options =
       (schedule.options || %{})
-      |> Map.take(@load_config_keys)
+      |> Map.take(ReactiveProxy.Observatory.run_config_keys())
 
     args =
       Map.merge(options, %{

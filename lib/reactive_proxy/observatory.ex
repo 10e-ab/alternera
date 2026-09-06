@@ -58,6 +58,25 @@ defmodule ReactiveProxy.Observatory do
   """
   def default_protocols, do: @default_load_test_protocols
 
+  @run_config_keys ~w(protocols payloads warmup scenarios multiplier test_files suite suites sections cases exclude_cases)
+
+  @doc """
+  Every run-configuration key a trigger may carry and `TestWorker` reads:
+  the load-test knobs (`protocols`, `payloads`, `warmup`, `scenarios`,
+  `multiplier`), the system-test file subset (`test_files`) and the
+  conformance selection (`suite`/`suites`, `sections`, `cases`,
+  `exclude_cases`).
+
+  This is THE list every hop of a run chain forwards — `ScheduleWorker` →
+  `PullWorker` → (`RestartWorker` →) `TestWorker`. Each worker used to keep
+  its own copy, and the copies drifted: `RestartWorker` forwarded only the
+  load keys, so a scheduled conformance or file-subset run that took the
+  self-update path came back from the restart with its selection gone and
+  ran the default suite / every file instead. Add a new key here, never in
+  a worker.
+  """
+  def run_config_keys, do: @run_config_keys
+
   @doc """
   This instance's private Oban queue for Observatory run execution.
 

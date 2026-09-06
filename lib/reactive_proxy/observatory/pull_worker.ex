@@ -68,12 +68,10 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files suite suites sections cases exclude_cases)
-
   defp do_perform(args, attempt) do
     test_type = Map.get(args, "test_type", "system")
     trigger = if Map.get(args, "trigger") == "manual", do: :manual, else: :scheduled
-    load_config = Map.take(args, @load_config_keys)
+    load_config = Map.take(args, ReactiveProxy.Observatory.run_config_keys())
     type_atom = parse_test_type(test_type)
 
     cond do
