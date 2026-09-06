@@ -13,8 +13,8 @@ Queues, from `config/config.exs`:
 |===
 | Queue | Concurrency | Used by
 
-| `default` | 10 | Ad-hoc jobs: candidate sweeps, compilation follow-ups, exports.
-| `maintenance` | 1 | Partition maintenance and cleanup, data cleanup, health check, expiry checkers, orphan sweep, passthrough rollups, staleness scans.
+| `default` | 10 | Nothing today. No worker declares it and nothing enqueues into it; it is the stock Oban lane, kept for ad-hoc jobs.
+| `maintenance` | 1 | Every recurring job: partition maintenance and cleanup, data cleanup, health check, expiry checkers, orphan sweep, passthrough rollups, staleness scans, candidate sweeps. Concurrency one, so these run strictly one at a time; a long partition drop delays the minute-cadence orphan sweep behind it.
 | `probes` | 5 | Probe executions.
 | `scenarios` | 3 | Scenario executions.
 | `observatory` | 1 | Scheduled Observatory runs. Manual runs use the per-instance queue instead; one run at a time is enforced by the worker's queue gate, not by either limit (<<testing-and-observatory>>).
@@ -45,9 +45,17 @@ pinned to it (<<boot-and-supervision>>).
   the matching body directories.
 
 | `Workers.DataCleanupWorker`
-| hourly
-| The non-partitioned leftovers: acknowledged and recovered
-  notifications, old compiled module versions.
+| hourly tick, then per tenant
+| Two clauses. The cron tick prunes the installation-global tables no
+  per-tenant sweep can reach, `system_metric_snapshots` against the
+  installation retention default and notifications with no tenant, then
+  enqueues one job per tenant. The per-tenant job deletes acknowledged and
+  recovered notifications older than 30 days and prunes old compiled
+  module versions, but skips itself unless the tenant's
+  `cleanup_interval_hours` has elapsed since its last successful run, so
+  the hourly tick only sets the resolution. The storage tab's button and
+  the `trigger_data_cleanup` MCP tool enqueue the same job with
+  `manual_trigger`, which bypasses that gate.
 
 | `Workers.OrphanSweepWorker`
 | every minute
@@ -87,10 +95,27 @@ pinned to it (<<boot-and-supervision>>).
 | The Observatory pipeline (<<testing-and-observatory>>).
 |===
 
-Uniqueness is used where a duplicate would be harmful rather than
-wasteful: the health worker is unique for four minutes across incomplete
-states, and a schedule's execute job is unique per schedule for a minute,
-so a slow tick cannot fire the same schedule twice.
+Almost every worker sets `unique:`, and for the cron workers uniqueness
+is what dedupes the tick itself, so the window and the states it counts
+are part of the schedule rather than a detail. Two shapes are in use. A
+worker whose runs are merely wasteful when duplicated takes a window
+*shorter* than its cron interval under Oban's default states:
+`Workers.DataCleanupWorker` 50 minutes against an hourly tick,
+`Workers.TestStalenessChecker` 55 minutes, `Workers.OrphanSweepWorker` 55
+seconds against a minutely tick. Those default states include
+`completed`, so a window longer than the interval makes the last
+completed run swallow the next insert: a 23-hour window once cut the
+staleness scan to a quarter of its schedule, and a period given as a bare
+integer is *seconds*, so `:timer.minutes(55)` was a 38-day window that
+stopped the scan after its first run. A worker that must never overlap
+does the opposite: `Workers.PassthroughStatsWorker` takes 90 minutes
+against an hourly tick with `states: :incomplete`, so an overrunning run
+still blocks the next tick while a completed one does not. Beyond the
+cron ticks, `Workers.HealthCheckWorker` is unique for four minutes across
+incomplete states and a schedule's execute job is unique per schedule for
+a minute, so a slow tick cannot fire the same schedule twice. Leave the
+unique `fields` at Oban's default: dropping `:worker` made one maintenance
+worker's dedup check match another's job.
 
 === Conventions
 

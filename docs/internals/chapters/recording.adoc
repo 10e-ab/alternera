@@ -77,7 +77,13 @@ the ingest path, so ingest can never queue behind database work.
 `ExchangeBuffer` is the *flusher*: on a short interval it drains the table
 in bounded, parallel batches against the `TrafficRepo` pool, drains again
 immediately while a backlog remains, and idles once caught up. It never
-copies the whole table.
+copies the whole table. On shutdown the same drain runs one last time: each
+buffer's `terminate/2` drains until a pass makes no progress and logs what
+it flushed. That is why the buffers sit early in the recording island's
+chain, so they outlive the connection drain that is still producing
+exchanges (<<boot-and-supervision>>). Rows a stalled drain cannot land are
+still only in ETS, so a `SIGKILL` or a VM crash loses them; never-drop is
+a policy about what the pipeline does, not durability across a hard kill.
 
 [cols="2,1,1,1,1"]
 |===
@@ -91,11 +97,18 @@ copies the whole table.
 `WebSocketSessionBuffer` is adaptive instead: single inserts for immediate
 visibility at normal rates, switching to buffering when the insert rate
 exceeds a threshold (100 per second by default over a five-second window)
-and back when it drops.
+and back only once it falls below a lower cooldown threshold (50 per
+second), so a session rate hovering near the limit does not flap between
+modes.
 
 Broadcasts of the *completed* exchange to the monitor happen after the
 durable insert, not before, so what the monitor shows as recorded is
-recorded. The buffer sat behind a flag that defaulted off outside
+recorded. The reverse does not hold: both broadcast paths pass the row
+through `StreamBuffer.fresh?/1` first and skip the broadcast for an
+exchange that completed more than five seconds ago. A backlog draining
+after a burst, or a row that spent its retry ladder, is recorded and
+visible in history views but is not replayed into the live tail as news.
+The buffer sat behind a flag that defaulted off outside
 development for months, so released builds never buffered; it has been on
 by default since August 2026.
 
@@ -113,8 +126,7 @@ restarts drains whatever it finds in its table.
 
 === Retry and quarantine
 
-`RecordingRetry` classifies every insert failure for all four buffers and
-for the direct writers used when a buffer is not in the path:
+`RecordingRetry` classifies every insert failure for all four buffers:
 
 * *Known transient*: the pool is down, the checkout exited, or the server
   answered with an SQLSTATE in the connection, transaction, resource or
@@ -166,9 +178,21 @@ inserts fail transiently, the flusher keeps the rows and retries, the
 tables grow at the ingest rate, and everything drains when the database
 returns. Traffic is never stalled for recording's sake and nothing is
 dropped; the only removal path is quarantine of a row the database itself
-rejects. Low-volume writers (connection rows, certificate errors) retry
-the same way. There is no outage mode and no notification machinery
-beyond the depth telemetry.
+rejects. There is no outage mode and no notification machinery beyond the
+depth telemetry.
+
+The direct writers are the weaker path, and deliberately so. A writer with
+no buffer table behind it (`ConnectionRecorder`, `CertificateErrorRecorder`,
+rule and test executions, and any exchange that falls back from the
+buffer) holds the only copy of its row in its own process, so it retries in
+place through `RecordingRetry.insert_with_retry/3` on a bounded ladder of
+four sleeps totalling 1.6 seconds. An unbounded ladder there would pin one
+sleeping process per unrecorded row for the length of an outage. When the
+ladder is spent the row is not recorded, and both failure classes are
+logged at error level through `log_lost_row/4`: never silent, but
+genuinely lost. A database outage therefore costs memory on the buffered
+path and rows on the direct path, which is why the buffer is the design
+and the direct insert the fallback.
 
 === Bodies
 
@@ -193,6 +217,17 @@ row references the path. An older period tree written by
 installations reclaim it. The storage root is `BODY_STORAGE_DIR`, or the
 application's `priv` directory when unset.
 
+Two outcomes are neither inline nor a file. A body larger than the
+tenant's `body_max_size_bytes` is refused by `BodyStorage` outright: the
+exchange row is still recorded, with a logged error and no body content.
+And the file path degrades rather than crashes. If the overflow file
+cannot be opened the tee falls back to truncating, and if a write fails
+mid-stream the tee closes the descriptor, deletes the partial file and
+marks the capture failed, because the in-memory prefix was flushed when
+file mode opened and reporting the remainder as a truncated inline body
+would fabricate a capture that never happened. Forwarding to the peer is
+unaffected in every one of these cases.
+
 === Redaction and masking
 
 Two mechanisms with different guarantees. `DataRedactor` runs before
@@ -207,9 +242,15 @@ stripping.
 
 Body redaction has a boundary that follows from the byte-sink design.
 `BodyTee` writes a spilled body to disk *as the bytes pass*, before any
-redaction can run, and the redactor works on bytes in memory. So when a
-tenant has `redact_body_patterns`, the codec's `Streaming.Recording` step
-decides per body what happens to the tee's result:
+redaction can run, and the redactor works on bytes in memory. The codec's
+`Streaming.Recording` step therefore decides per body whether the tee's
+pre-baked result can be stored as-is or has to go back through the
+recorder's decompression-and-redaction pipeline. Two conditions send it
+back: the tenant has `redact_body_patterns`, or the body carries a
+`content-encoding` the recorder must inflate, since a compressed body
+stored verbatim would land in the database still compressed and
+unsearchable. The second applies even to tenants with no redaction at all.
+When it goes back, what happens depends on the tee's result:
 
 * an inline body, including a truncated prefix, is handed to the
   recorder's pipeline and redacted. A pattern that straddles the
@@ -226,21 +267,40 @@ decides per body what happens to the tee's result:
   bytes the upstream sent. A truncated *compressed* prefix is kept as-is
   for a related reason: it cannot be inflated, so it cannot be searched.
 
-WebSocket message payloads are not redacted at all. `WebSocketRecorder`
-stores each captured payload, inline or to a file, without consulting
-`DataRedactor`, and `DataMasker` is not applied to them on display either
-(the message rows' `is_masked` flag is the RFC 6455 frame mask bit, not a
-privacy mask). Body redaction is therefore complete for HTTP bodies up to
-the ceiling, absent above it, and absent for WebSocket traffic. A tenant
-that must keep a secret off disk should keep it out of the recorded bodies
-by scope, through `ignored_hosts` or `record_selected`, rather than rely
-on body patterns.
+WebSocket message payloads take a different route through both
+mechanisms. `DataRedactor` is never consulted, so `redact_body_patterns`
+do not apply to them. `DataMasker` is, but not at display time:
+`WebSocketRecorder`'s `store_payload/4` masks a printable payload according
+to the tenant's `mask_*` settings *before* choosing inline or file storage,
+so the masked form is what is written and the original is not kept. This
+is the one place where masking is destructive rather than a display
+filter. The `payload_preview` column is generated from the unmasked
+prefix, so a value masked out of the payload can still appear in the
+preview. The row's `is_masked` flag is never set by the recorder and is
+always false. Body redaction is therefore complete for HTTP bodies up to
+the ceiling, absent above it, and for WebSocket traffic replaced by
+storage-time masking. A tenant that must keep a secret off disk entirely
+should keep it out of the recorded traffic by scope, through
+`ignored_hosts` or `record_selected`.
 
 Whether an exchange is recorded at all is decided per tenant and host:
 `recording_mode` is `record_all` or `record_selected` (with
 `recorded_hosts`), `ignored_hosts` are tunnelled rather than intercepted,
 and the codec receives the decision as `record_exchange` in the
 authentication context.
+
+Two more gates sit in front of the recorders and neither is a tenant scope
+setting. The per-window rate limits bound recording rather than traffic
+(<<tenancy-and-auth>>): when a window's limit is reached the tenant flips
+to passthrough and exchanges and WebSocket messages flow unrecorded until
+it resets. An admin's manual recording pause is checked separately and
+first, because the limit check short-circuits for tenants that have rate
+limiting disabled and would otherwise ignore the pause. A skipped
+WebSocket message still counts toward the session's byte and message
+totals, so the session row stays honest about traffic the message rows do
+not show. Failure recordings bypass both gates: an upstream that is down
+must stay visible in the monitor, and failed requests should not spend the
+tenant's budget.
 
 === WebSocket
 
@@ -264,12 +324,27 @@ every callback.
 Live message counters are kept in ETS and written by
 `WebSocketSessionStatsSweeper` as one `UPDATE … FROM unnest(...)` per tick
 for every changed session, replacing a per-session update every ten
-messages.
+messages. This write is deliberately outside the never-drop path: the
+counters are absolute and monotonic, so a failed or skipped sweep loses
+nothing, the next tick writes newer whole values, and `GREATEST` keeps a
+late sweep from moving a counter backwards. There is no retry and no
+parked row. The authoritative final tallies are written by the recorder's
+close path, which snapshots the same counters and then deletes them.
 
 === Other recorders
 
 * `ConnectionRecorder` writes inbound and outbound connection rows through
-  `TrafficRepo` in a `Task`; connection volume does not justify a buffer.
+  `TrafficRepo` from short-lived spawned writers; connection volume does
+  not justify a buffer. Open, close, the auth stamp and the mid-life
+  flushes are independent spawns, so the recorder keeps a per-row registry
+  of writer pids in an ETS table (owned, like the buffer tables, by
+  `RecordingBufferTables`): the caller registers the insert writer before
+  releasing it, and every follow-up writer waits for that writer to finish
+  before running. Without the wait a close could update zero rows and
+  leave the connection open forever, since a zero-row `UPDATE` looks
+  exactly like success; with it, zero rows means the insert was rejected
+  or the partition was dropped under a long-lived connection, and it is
+  logged as such.
 * `CertificateErrorRecorder` inserts directly with `insert_all`.
 * Rule executions are written after the exchange row, into their own
   partitioned table.
@@ -281,7 +356,14 @@ messages.
 
 `TrafficRepo` is a separate pool with `synchronous_commit` off, so a
 traffic insert never waits for the WAL flush that a control-plane write
-does. The traffic tables are partitioned twice: `LIST` by tenant, then
+does. The trade is bounded and deliberate: the server acknowledges an
+insert before the WAL is flushed, so a PostgreSQL crash can lose roughly
+the last 600 ms of traffic rows. There is no corruption risk, the database
+still recovers to a consistent state, and the control-plane `Repo` keeps
+synchronous commit, so tenants, settings and users are never in that
+window. It is the one durability gap the never-drop policy does not close,
+because it is on the far side of the acknowledgement the pipeline treats
+as durable. The traffic tables are partitioned twice: `LIST` by tenant, then
 `RANGE` by time within the tenant, in day, week or month periods named
 `d20260316`, `2026w11` or `m202603`. `Partition.Naming` covers ten table
 types, from exchanges and WebSocket messages to connections and

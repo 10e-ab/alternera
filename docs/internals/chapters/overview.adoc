@@ -19,8 +19,9 @@ This chapter gives the map. Later chapters follow each path in detail.
 
 | 8888
 | Forward proxy (`Proxy.HttpProxyServer`)
-| Plain HTTP/1.1 proxy requests, HTTP/2 cleartext with prior knowledge,
-  `CONNECT` tunnels, and a TLS ClientHello. TLS on this port is the
+| Plain HTTP/1.1 proxy requests, HTTP/2 cleartext with prior knowledge or
+  the `Upgrade: h2c` handshake (<<streaming-path>>), `CONNECT` tunnels,
+  and a TLS ClientHello. TLS on this port is the
   *secure ingress*: the proxy terminates it with its own endpoint
   certificate and can authenticate the client by certificate. `CONNECT`
   tunnels are either passed through blind or intercepted (TLS termination
@@ -37,9 +38,15 @@ This chapter gives the map. Later chapters follow each path in detail.
 | 4000
 | Web application (`ReactiveProxyWeb.Endpoint`)
 | The LiveView UI, the JSON:API under `/api` and `/api/json`, GraphQL under
-  `/gql`, the MCP server under `/mcp`, webhooks, the health endpoint
-  `GET /up`, and the tenant-scoped REST endpoints used by the system and
-  load tests.
+  `/gql`, the MCP server under `/mcp`, webhooks, the readiness probe
+  `GET /up` and the token-gated deep check `GET /health`
+  (<<observability>>), and the tenant-scoped REST endpoints used by the
+  system and load tests. In a production release the endpoint runs behind
+  `force_ssl` (`config/prod.exs`): everything except `/up` and localhost is
+  redirected to HTTPS and HSTS is set, honouring `X-Forwarded-Proto` from a
+  TLS-terminating load balancer. `/up` is excluded on purpose, since a 301
+  would read as healthy to any load balancer that accepts 3xx, and a
+  draining node would never leave the rotation.
 |===
 
 All three ports are served by the same node and share the same database, so
@@ -163,8 +170,10 @@ plane, `TrafficRepo` for high-volume traffic inserts with asynchronous
 commit, `ObanRepo` for background jobs, and `SearchRepo` for search queries.
 Traffic tables are range-partitioned and swept by retention workers. Large
 bodies live on disk under the configured body-storage path, referenced from
-the exchange row. Secrets such as variables, certificate keys and API keys
-are encrypted at rest through a Cloak vault.
+the exchange row. Secrets such as variables, authorization-profile tokens
+and certificate private keys are encrypted at rest through a Cloak vault.
+API keys are not: only a hash is stored, so a key is shown once at
+creation and never recoverable.
 
 === Feature gates
 
@@ -181,7 +190,10 @@ runs regardless.
 
 `ReactiveProxy.Features` is a set of plain operational toggles (probes,
 scenarios, Observatory) read from the same configuration key. They are not
-licensing. Schedulers check the license first and the toggle second.
+licensing. All three default to false, in `config/config.exs` and again in
+`config/prod.exs`, so those subsystems are dark until `PROBES_ENABLED`,
+`SCENARIOS_ENABLED` or `OBSERVATORY_ENABLED` is set. Schedulers check the
+license first and the toggle second.
 
 === The rest of the guide
 

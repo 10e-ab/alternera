@@ -3,7 +3,7 @@
 
 Interception is everything the proxy does to a request other than forward
 it and record it. There are two families. *Routing rules* rewrite requests
-and responses or answer them outright. *Tests* are mocks that answer
+and responses. *Tests* are mocks that answer
 without an upstream, spies that assert on real traffic, and probes that
 generate traffic on a schedule. Both families are evaluated inside the
 codecs, per request, and both can be compiled to BEAM modules for
@@ -51,7 +51,6 @@ ifndef::env-github[]
 ....
 flowchart TD
     REQ["parsed request"] --> RE["run_rule_engine<br/>(host fast path, then compiled or interpreted)"]
-    RE -->|"rule answered (mock)"| SERVE1["serve response, record"]
     RE -->|"transformed / unchanged"| AM{"auto-mock<br/>headers?"}
     AM -->|yes| AMF["forward normally, then<br/>create/update the mock<br/>from the real response"]
     AM -->|no| BI{"body inspection<br/>required and eligible?"}
@@ -70,10 +69,17 @@ flowchart TD
 ....
 endif::[]
 
-Rules run first because a rule may retarget the request, and everything
-after it, including mock matching and the SSRF check, must see the
-rewritten target. A mock that a rule itself produces is served
-immediately. Body inspection sits between rules and the mock lookup: when
+Rules run first because a rule may retarget the request, and the SSRF
+check at dial time must see the rewritten target. Mock and spy matching
+sees the opposite: both codecs capture the client-facing identity at parse
+time and `with_original_identity/2` puts scheme, host, port, path, query
+and the `Host` header back before `TestExecutor` runs. A `rewrite_host`
+rule would otherwise make the matcher evaluate `localhost:8112` while
+every test authored from a recorded exchange carries `mule.local:443`, and
+the two could never agree. Rule-added or modified headers other than
+`Host` do survive, so header conditions still see the post-rule request,
+and auto-mock creation keys on the same reverted identity as recording.
+Body inspection sits between rules and the mock lookup: when
 the tenant has body-matching mocks or body predicates, the request body is
 buffered through `InspectionBuffer` up to the tenant's cap, and a body that
 exceeds the cap skips inspection with a telemetry event while the request
@@ -99,12 +105,30 @@ Its fast path asks an ETS cache whether *any* rule's host pattern matches
 this host; most requests to most hosts end here without evaluating a
 single condition. Otherwise `RuleEvaluator` evaluates the tenant's rules
 through the compiled module when one is active for the version the request
-is pinned to, or through the interpreter, and returns one of three
-decisions: unchanged, transformed with the list of rules that fired, or a
-mock response. The request carries bookkeeping either way, the evaluation
-mode and time, and the compiled version, so the recorder can state which
-engine ran even when nothing matched. Which rules fired is written to the
-partitioned `rule_executions` table after the exchange is recorded.
+is pinned to, or through the interpreter, and returns one of two
+decisions: unchanged, or transformed with the list of rules that fired.
+The engine's `apply_with_decision/3` also declares a third, `{:mock, _}`,
+and both codecs carry a branch that serves it without consulting
+`TestExecutor`, but no transformation type produces a `mock_response`, so
+nothing reaches it today; answering without an upstream is what mocks are
+for. The request carries bookkeeping either way, the evaluation mode and
+time, and the compiled version, so the recorder can state which engine
+ran even when nothing matched. Which rules fired is written to the
+partitioned `rule_executions` table after the exchange is recorded, but
+only when the request's `record_execution` flag says so. Interpreted
+evaluation always sets it; a compiled version carries the compiler option
+baked in as `record_execution?/0`, so a tenant that compiled with
+execution recording off gets rule evaluation without the per-exchange
+rows.
+
+Compiled rule evaluation degrades rather than fails. A version whose
+bytecode the VM refuses to load resolves to interpreted, and that answer
+is cached; a version whose bytecode could not be *read* (a database blip)
+is not cached at all, so the next request retries rather than pinning the
+tenant to interpreted. An exception raised inside the compiled module is
+rescued and the request is re-evaluated by the interpreter. Compiled
+*tests* are the opposite: a compiled no-match is final, and interpretation
+runs only for a tenant with no compiled module at all.
 
 The GenServer behind the engine only owns the cache and statistics and
 reacts to change notifications; evaluation never queues behind it. Rules
@@ -129,8 +153,14 @@ single-value methods, and header or query equality. Everything else,
 wildcard and regex hosts, `contains` and `regex` operators, client IP,
 protocol and body conditions, stays in the clause body and is delegated to
 the same `RoutingRuleMatcher` the interpreter uses. Fallthrough and the
-`continue` cascade, which Elixir clause bodies cannot express directly, are
-handled at compile time. The gain was measured on a tenant with 33 real
+`continue` cascade, which a single Elixir clause head cannot express, are
+generated as code rather than folded away. A clause whose delegated body
+check fails drops into a `resume/N` linear walk over the remaining rules,
+entered at an index computed at compile time. A matched `continue` rule's
+request transformations are applied, the match slots are *re-derived*
+from the transformed request (a `rewrite_host` changes what later rules
+match on), and the scan resumes after that rule, which is exactly what
+the interpreted cascade does. The gain was measured on a tenant with 33 real
 rules, exact hosts and path prefixes: a request matching the last rule
 went from 47 µs interpreted to 1.7 µs compiled, and a request matching no
 rule from 44 µs to 0.36 µs. The interpreter is linear in the rule count,
@@ -141,7 +171,14 @@ type, and delegates every unproven condition to `ConditionEvaluator`, the
 single implementation of test conditions shared with `TestMatcher`. That
 module's public functions are an API frozen across releases, because
 compiled test modules are stored as bytecode and loaded by later versions
-of the proxy.
+of the proxy. Two differences from rules follow from the split. Enabling
+or disabling a test does not need a recompile: the generated module checks
+`TestsRuntime.test_enabled?/3` against an ETS overlay and reports a
+disabled match as a miss, where a disabled *rule* is filtered at compile
+time and a toggle costs a recompile. And because the two types are
+separate modules, `execute_match/3` consults mocks first and lets a
+matching spy win only when its rank beats the mock's, which is what one
+interpreted priority scan over both would have returned.
 
 The pipeline around both compilers is the same shape:
 
@@ -156,8 +193,14 @@ The pipeline around both compilers is the same shape:
   and purges superseded versions, so a new version is a hot code swap with
   no restart.
 . `CompiledVersionPruner`, run by the data cleanup worker, keeps
-  `compiled_versions_to_keep` versions per tenant. It had no caller for a
-  long time, and the accumulated versions eventually froze the rules page.
+  `compiled_versions_to_keep` versions per tenant *per kind*; `0`
+  disables pruning. The tenant's active version and any version pinned on
+  a proxy user are never deleted whatever the count says: deleting the
+  active one would wedge the compilation-status row, and deleting a pinned
+  one would silently reroute that user. Afterwards the status row's
+  available-version lists are re-derived so the pickers stop offering dead
+  versions. It had no caller for a long time, and the accumulated versions
+  eventually froze the rules page.
 
 A proxy user can be pinned to a rule, mock and spy version, and those
 versions travel in the authentication result of every request
@@ -188,12 +231,32 @@ environment and the global variables before comparing.
 A matched mock is executed by `TestExecutor`, which builds the response,
 and every execution is recorded through `TestExecutionBuffer`, a batched
 ETS-and-flush writer with the same never-drop contract as the exchange
-buffer. A matched spy rides the real exchange: `SpyInjection.evaluate/4`
-runs the assertions against the upstream response and its result is
-serialised into `reactive-proxy-test-*` header lines spliced into the
-response head before it is forwarded. The same evaluation is shared by the
-H1 codec, the H1-to-H2 translator and the H2 codec, so a spy means the
-same thing on every path.
+buffer. A mock's request assertions are diagnostic: they are evaluated,
+recorded and shown in the UI, but they never withhold the response, since
+the request matched the mock's conditions and so the mock answers. The
+whole evaluation is wrapped, because an exception there is turned into
+"no mock" by the codec and would silently send live traffic to the real
+upstream. The request body such an assertion needs is read off the socket
+only after the test has matched, so it costs nothing on requests the
+assertion does not apply to; a body that cannot be read answers 400 or
+413 and closes the connection.
+
+A matched spy rides the real exchange: `SpyInjection.evaluate/4` runs the
+assertions against the upstream response and its result is serialised
+into `reactive-proxy-test-*` header lines spliced into the response head
+before it is forwarded. The same evaluation is shared by the H1 codec, the
+H1-to-H2 translator and the H2 codec, so a spy means the same thing on
+every path. A spy that asserts only on the URL, headers or status costs
+nothing: the head is forwarded verbatim with the result lines spliced in.
+A spy whose assertions reference the response body cannot be:
+`recv_spy_buffered_body/6` holds the head back, buffers the decoded body
+to the tenant's cap, evaluates against the real bytes, and then emits the
+response re-framed as chunked so an over-cap tail still streams.
+Decompression goes through the same `InspectionBuffer` the request side
+uses (<<streaming-path>>), and a body that cannot be decoded (unknown
+coding, corrupt stream, over cap) evaluates against an empty body rather
+than against compressed bytes. A crashed evaluation reports `failure`
+with the crash reason, never a false `success`.
 
 ==== Creating mocks from traffic
 
@@ -205,9 +268,24 @@ under the full matching logic is skipped, so a recording session can be
 re-run to add endpoints. The side effect fires from `AutoMockDispatch`
 after the recorder returns the exchange view; centralising it there fixed a
 bug where the bridged H1-to-H2 emit site silently never created mocks.
-Every `REACTIVE-PROXY-*` header is stripped before the request is
-forwarded, and any such header that is not one of the control headers
-below becomes a label on the created test.
+Each of the three actions is a per-tenant toggle
+(`auto_mock_create_enabled` and its update and delete siblings, all on by
+default), checked in `AutoMockDispatch` before anything is scheduled: a
+tenant can accept the headers for matching and refuse to let traffic
+write tests. The work itself runs in a task under
+`ReactiveProxy.TaskSupervisor`, so the client's response never waits on
+it, and the codec threads the original request map along, since without
+it the idempotency check has nothing to match against and every CREATE
+inserts a new test.
+
+`REACTIVE-PROXY-*` headers ride through to the upstream unchanged (the
+streaming path strips only `proxy-authorization` and `proxy-connection`),
+so an instrumented client's headers are visible to the backend it is
+testing. They are dropped in two other places: `TestFromExchange` refuses
+to store them on a created test, because they instruct the proxy rather
+than describe the call, and replay strips them so a replayed exchange
+cannot re-trigger creation. Any `REACTIVE-PROXY-*` header that is not one
+of the control headers below becomes a label on the created test.
 
 [cols="2,3"]
 |===
@@ -252,8 +330,12 @@ below becomes a label on the created test.
 
 An instrumented client answers with a `Reactive-Proxy-Test-Report` header
 summarising its own outbound calls; the proxy folds the entry request's
-spy verdict into that report on the way back, and every exchange that
-matched a test carries the verdict in `Reactive-Proxy-Test-Result`.
+spy verdict into that report on the way back. A spy-matched exchange also
+carries the verdict in `Reactive-Proxy-Test-Result` alongside
+`-test-executed`, `-test-type`, `-test-id` and, on failure,
+`-test-failure-reason`. A mock-served response carries none of these: it
+is the recorded response, byte for byte, plus whatever headers the mock
+stores.
 
 ==== Probes, scenarios, variables and credentials
 
@@ -289,15 +371,30 @@ sufficiently different live response becomes a `TestUpdateCandidate` the
 editor offers to adopt. `CandidateSweeper` retires candidates that a later
 ignore rule covers.
 
-Three rules decide what is reported. A live response is *comparable* only
+Two gates run before anything is compared. A live exchange whose status
+*class* differs from the test's (2xx against 4xx against 5xx) is never an
+update source at all, and no ignore rule can override it: a 500 answering
+a request this mock records as a 200 is an incident or a mispaired
+request, not a newer response. Within a class, an unequal status (200
+against 201) suppresses body and header comparison until the test's or
+tenant's ignore rules declare the pair equivalent, and the disagreement is
+itself reported as a `status_only` finding naming the observed statuses
+and their counts. Bodies are also not diffed across content-type
+families, so an upstream login page or a WAF block does not read as a
+changed JSON payload.
+
+Three rules then decide what is reported. A live response is *comparable* only
 when it answered the same request: the test's own conditions must accept
 it, its query keys and values must match, and its body must match exactly,
 as equal JSON or structurally; a live exchange whose body was not recorded
 is never adoptable. Same-endpoint traffic that is *not* this test's request
 feeds a separate *body drift* finding built from JSON key-path presence
-only, never values: a path is *added* when at least three samples and at
-least 20% of the window carry it, *removed* when the test has it and every
-one of at least five samples lacks it, and an object that looks like data
+only, never values: a path is *added* when at least three samples carry
+it and they are at least 20% of the samples that witnessed its parent,
+*removed* when the test has it and every one of at least five witnessing
+samples lacks it. A sample only testifies about a path when it saw that
+path's parent; only `null` and an empty array count as absence of
+evidence, so a type change is a witness rather than a removal. An object that looks like data
 rather than schema (over 100 keys, over 50 optional across samples, or
 over 9 digit-leading keys) is reported as one guarded path. At most 50
 bodies are analysed per test per run, and a drift finding never offers

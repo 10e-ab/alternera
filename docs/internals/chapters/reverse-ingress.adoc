@@ -46,7 +46,11 @@ the table, indistinguishable from one that never existed:
   it off no reverse process starts and no port is opened.
 . The license, `:reverse_proxy`, checked by the loader and never on the
   connection path.
-. The tenant's `reverse_proxy_enabled` flag, bounded by `max_reverse_sites`.
+. The tenant: `reverse_proxy_enabled` true *and* the tenant not globally
+  disabled. Either one false makes every site of that tenant absent, and
+  the two are indistinguishable on the wire. `max_reverse_sites` is not
+  part of this gate: it is enforced when a site is created, by the
+  `EnforceSiteLimit` change, and never removes a site that already exists.
 . The site's own `enabled` flag.
 
 The first two are supervision concerns; the last two are runtime concerns
@@ -109,18 +113,56 @@ so forwarding stays byte-preserving. Then it applies the wire contract:
 
 * `CONNECT` is answered 405 and closed. The reverse listener is never a
   tunnel.
-* An absolute-form request line is routed by its own authority, and only
-  forwarded when that authority resolves to the *same* site as the one
-  pinned by SNI or `Host`. Otherwise 421. This is what keeps the reverse
-  door from being an open proxy.
-* An origin-form request is routed by `Host`. On TLS the `Host`-resolved
-  site must equal the SNI-pinned site, else 421.
+* Every request is routed by `Host`, origin-form and absolute-form alike.
+  A request with no `Host`, or one whose value is not `uri-host [":" port]`,
+  is 400.
+* An absolute-form request line is additionally cross-checked: the
+  authority in the request target must resolve to the *same* site as
+  `Host` did, else 421. Two hostnames of one site satisfy it; a foreign
+  authority does not. This is what keeps the reverse door from being an
+  open proxy.
+* On TLS the `Host`-resolved site must also equal the SNI-pinned site,
+  else 421.
 * No match at all is a generic 421. Disabled, unlicensed and unknown sites
   are indistinguishable, because the cache holds none of them.
 
-After routing, the tenant's connection quota is claimed
-(`ConnectionAdmission.claim_tenant_slot/1`, 503 when exhausted), one
-inbound connection row is recorded per client connection with the SNI
+Before any of that, the head has to be well formed, and the reverse door
+refuses what it cannot forward faithfully: it hands the client's header
+bytes to the upstream verbatim, so anything it accepts it also relays
+unchanged. A non-ASCII or control byte in the request target, a header
+name that is not a token, a field value carrying a C0 control (an obs-fold
+continuation arrives as one), and asterisk-form with any method but
+OPTIONS are 400. A malformed `HTTP-version` token is 400; a well-formed
+version whose major is not 1 is 505. An absent or invalid `Host` field is
+400 and deliberately not 421, because 421 invites the client to retry on a
+fresh connection, and a request with no `Host` fails identically forever.
+The forward door is deliberately more lenient here; see <<streaming-path>>.
+
+Two budgets bound the read itself: the head may not exceed 64 KiB (431
+when the header fields grew, 400 when the request line did) and it must
+complete within thirty seconds overall, else 408, since a per-recv timeout
+alone would let a client trickling a byte at a time hold a handler open.
+The ingress parses the head only far enough to route; the codec re-parses
+the same bytes it was handed and applies the tenant's header-count and
+header-size caps.
+
+Admission on this door happens in three places, not one. Before any
+handshake or head read, the handler takes a handshake token from
+`ConnectionAdmission.request_admission/1` (the global
+`max_pending_handshakes` cap) and then a per-IP slot from
+`request_admission_for_ip/2`; either refusal closes the raw socket with no
+bytes sent, because there is no protocol yet to answer in. The handler
+then registers in `ConnectionTracker` for the whole connection, which is
+what makes `max_total_connections` the binding cap, and releases the
+handshake token as soon as the transient phase ends: right after
+`handshake_continue` on the TLS listener, immediately on the plain one.
+Both early slots are monitored on the handler pid, so a crash releases
+them, and the tracker registration is what lets the shutdown drain reach
+these connections (<<boot-and-supervision>>).
+
+After routing, the third gate applies: the tenant's connection quota is
+claimed (`ConnectionAdmission.claim_tenant_slot/1`, 503 when exhausted),
+one inbound connection row is recorded per client connection with the SNI
 hostname, local address and ALPN, and the connection is dispatched through
 `Streaming.Forwarder.handle_connection/3` with a `reverse` context:
 
@@ -140,14 +182,75 @@ the `Host` policy and the forwarded-headers policy toward the upstream, and
 record exchanges with `direction: :reverse` and the site id. A codec that
 finds no `reverse` key behaves as a forward proxy, unchanged.
 
-For HTTP/2 there is no pre-read: the codec owns the preface, and the
-per-stream `:authority` check against the pinned site happens inside
-`H2HolderCodec`. A connection-level refusal that predates dispatch, such as
-the quota, cannot be an HTTP/1.1 response on an h2 connection; the ingress
-sends `SETTINGS` and `GOAWAY(ENHANCE_YOUR_CALM)` and closes.
+The fixed upstream is re-validated at dial time in all three codec paths
+(`H1PoolForwarder`, `H2HolderCodec`, `Streaming.WebSocketUpgrade`). A
+reverse context whose `fixed_upstream` is not a well-formed
+scheme/host/port fails closed with 502, never a fallback to the client's
+`Host`, which would turn the door into an open proxy for exactly the
+misconfigured site. Upstream connect failures reach the client as the
+codec's own 502 or 503 and are logged by the ingress with the tenant and
+site, so a broken site is visible without reproducing it live.
 
-Every refusal is logged with client and host context. TLS key material is
-never logged.
+The two policies are what a site operator actually configures.
+`host_header_policy: :rewrite` replaces the `Host` value under the existing
+key, original key bytes kept and the port appended only when it is not the
+scheme default, and injects a `Host` line when the request carried none;
+`:preserve`, and any unrecognised value, forwards it verbatim.
+`forward_headers: true` adds the standard trio: `X-Forwarded-For` is
+appended to the existing chain rather than replacing it,
+`X-Forwarded-Proto` is the listener's transport and not the upstream
+scheme, and `X-Forwarded-Host` is the client's original `Host` captured
+before any rewrite. Client-supplied values are chained or replaced but
+never trusted for attribution; the recording uses the connection's peer
+address. Every other byte of the header block keeps its exact casing,
+order and value.
+
+The reverse path always streams. The ingress hands `PathSelector` the full
+outbound protocol set, because the upstream is site configuration rather
+than the tenant's forward-proxy policy, and a `legacy` decision, which
+cannot occur, is refused 500 rather than misrouted. The upstream protocol
+is not the client's: an h2 client reaching a site whose upstream scheme is
+`http` always takes the H2-to-H1 bridge, since a cleartext dial has no ALPN
+and an origin behind a reverse proxy is overwhelmingly HTTP/1.1, and a
+prior-knowledge h2c preface would hang the SETTINGS exchange and surface
+as a 502. An `https` upstream stays on the holder path, where ALPN fallback
+already covers H1-only origins (<<streaming-path>>).
+
+For HTTP/2 there is no request head to read, but there is still a
+pre-read: `H2HolderCodec` expects its caller to have consumed the 24-byte
+client connection preface, so the ingress reads and verifies it itself
+under the same 30-second deadline, and any surplus bytes that arrived with
+it ride into the codec as `prefix_bytes`, the h2 analogue of
+`initial_data`. A connection that negotiated `h2` and then does not present
+a valid preface is logged and closed without a frame. The tenant quota is
+claimed before that read. A connection-level refusal that predates
+dispatch, such as the quota, cannot be an HTTP/1.1 response on an h2
+connection; the ingress sends `SETTINGS` and `GOAWAY(ENHANCE_YOUR_CALM)`
+and closes.
+
+The two protocols check the site at different granularities. On HTTP/1.1
+the ingress resolves the site once, from the first request head; the codec
+then runs the connection's keep-alive requests against that pinned site
+without re-matching them, which is safe because the dial target is the
+site's fixed upstream and never the client's `Host`. On HTTP/2
+`H2HolderCodec` checks every stream's `:authority` against the pinned site
+before doing any work for it: a foreign or unknown authority gets a 421 on
+that stream (plus `RST_STREAM(NO_ERROR)` if the client is still uploading)
+and the connection stays open for the rest; an absent `:authority` is
+admitted, since the connection is already routed. A refused stream never
+becomes an exchange row.
+
+Every refusal is logged with client and host context, and counted. The
+listener emits an accept event before admission, so accepts and refusals
+always add up, a handshake event whose duration spans SNI resolution,
+certificate materialisation and the crypto, and a handshake-refusal event
+carrying the reason. The ingress emits its refusal counter from the one
+place the wire response is written, so a new refusal path cannot be added
+without being measured. Attribution follows what was actually resolved: a
+refusal after a site match carries the tenant and site and lands in that
+tenant's front-door refusals, while one that predates resolution carries
+neither and lands in the installation-global snapshot (<<observability>>).
+TLS key material is never logged.
 
 === The site cache
 
@@ -158,8 +261,8 @@ never logged.
   carries the site id, tenant id, upstream, header policies and the
   certificate id;
 * `:reverse_proxy_cert_paths`, `cert_id` to `{certfile, keyfile}`, the PEM
-  files materialised on local disk with `0600` permissions from the
-  encrypted database row.
+  files materialised on local disk from the encrypted database row, in a
+  directory locked to `0700` with the key file at `0600`.
 
 Both tables are created by the application process at boot
 (`init_tables/0`), the same pattern as the settings cache, so a crash of
@@ -172,7 +275,18 @@ before a create or update returns. Other nodes pick the change up on their
 next periodic tick; see <<multi-instance>>. The swap is a delete-all
 followed by inserts, and the brief window in which a lookup can miss is
 accepted; connections already in flight keep the configuration they
-resolved.
+resolved. The cert-path table is not part of that swap: certificates are
+materialised on the first handshake that needs them and cached until the
+write hook invalidates that certificate, dropping the row and the files
+together.
+
+A lookup normalises first (charlists become binaries, the name is downcased
+and a trailing dot stripped, and an empty or absent name never matches),
+then tries the exact row. Only on a miss does it walk wildcards, dropping
+one leading label at a time, so the first hit is the longest suffix and the
+most specific pattern wins; the apex is never tried, so `*.example.com`
+does not serve `example.com` itself. `SiteCache.Matcher` holds the same
+algorithm free of ETS so it can be tested directly.
 
 === Self-loop protection
 
@@ -183,7 +297,11 @@ legitimate upstream uses it, but treats 8080 and 8443 as a self-loop only
 when the host is loopback, because those are common upstream ports and a
 port-only rule would block legitimate sites fronting an external service.
 This matters on the reverse door in particular, whose dials skip the
-client-SSRF guard that protects passthrough tunnels.
+client-SSRF guard that protects passthrough tunnels. The loopback test is a
+literal string match, not a resolution: a DNS name that merely resolves to
+loopback is not caught, which is accepted because `fixed_upstream` is
+operator-configured and per-dial resolution was not worth the hot-path
+cost.
 
 === Recording
 

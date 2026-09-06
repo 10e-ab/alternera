@@ -105,7 +105,7 @@ flowchart TD
     H1 -->|"bridge"| B12["Bridge.H1ToH2Translator"]
     H1 -->|"Upgrade: websocket"| WS["WebSocketUpgrade → WebSocketRelay<br/>dedicated upstream socket"]
     H1 -->|"Upgrade: h2c"| H2CU["H2cUpgrade"] --> H2
-    H2 -->|"same protocol"| HOLD["H2ConnectionHolder<br/>one shared upstream per key"]
+    H2 -->|"same protocol"| HOLD["H2ConnectionHolder<br/>shared upstream connections per key"]
     H2 -->|"bridge"| B21["Bridge.H2ToH1Translator"]
     B12 --> HOLD
     B21 --> POOL
@@ -151,6 +151,17 @@ flowchart TD
 ....
 endif::[]
 
+"Verbatim" is the default, not an absolute. Three things change between
+the inbound head and the upstream one. An absolute-form request target is
+rewritten to origin form, which is what an origin server expects.
+`proxy-authorization` and `proxy-connection` are dropped: the proxy is
+their sole consumer. And `Expect: 100-continue` is answered at the proxy
+boundary. The codec writes `HTTP/1.1 100 Continue` to the client itself
+and strips the header, so the upstream never has to participate in the
+continuation handshake; an HTTP/1.0 client gets no interim response but
+still has the header stripped. Everything else, including original header
+casing and order, reaches the upstream as the client wrote it.
+
 The request head is parsed by `H1PoolForwarder.parse_request_head/2`,
 which is the assembly point for the shared HTTP/1.1 grammar
 (`Streaming.H1Grammar`, `Streaming.Http1Head`). Both doors run all of it;
@@ -163,13 +174,19 @@ The conformance findings register records every case and its decision
 (<<testing-and-observatory>>).
 
 The outbound protocol is decided by two facts: the upstream scheme, and
-whether this exchange bridges. Bridging is on when the tenant forces it,
-or when it is required because the tenant's outbound set has no HTTP/1.1
-variant. Without bridging the target is `http1` or `https1`; with it, `h2c`
-or `h2`. `BridgePolicy.check_outbound_policy/3` then checks the result
-against `allowed_outbound_protocols`, `protocol_bridging` and
-`allowed_protocol_bridges`. It is a pure function and the single policy
-gate for both codecs, evaluated at connect time.
+whether this exchange bridges. Bridging is on when the tenant sets
+`streaming_bridge_h1_to_h2` to `:force_on`, when its
+`outbound_protocol_preference` names HTTP/2, or when it is required
+because the tenant's outbound set has no HTTP/1.1 variant. Without
+bridging the target is `http1` or `https1`; with it, `h2c` or `h2`. A
+tenant that set the control to `:disabled` is refused with 403 before any
+upstream is contacted, but only on the exchanges that would actually have
+bridged; plain HTTP/1.1 traffic for such a tenant is unaffected.
+Everything else reaches `BridgePolicy.check_outbound_policy/3`, which
+checks the result against `allowed_outbound_protocols`,
+`protocol_bridging` and `allowed_protocol_bridges`. It is a pure function
+and the single policy gate for both codecs, evaluated at connect time. A
+refusal from either gate is a 403 with a recorded exchange, not a 502.
 
 ==== The pool
 
@@ -194,26 +211,86 @@ and measured: the first version wrapped each connection in a GenServer and
 paid five to seven call round-trips per request, about 17% of throughput.
 Per response the connection derives its body framing from the headers:
 none for 1xx, 204, 304 and `Content-Length: 0`; exactly N bytes;
-chunked to the terminator; or close-delimited, which marks the connection
-for discard so `confirm_drain/1` tells the codec to drop it from the pool.
+chunked to the terminator; or close-delimited. Close-delimited marks the
+connection for discard, and so does anything else that makes reuse
+unsafe: the upstream announcing `Connection: close` (or answering
+HTTP/1.0 without `keep-alive`), bytes left unread in the receive buffer,
+a `HEAD` response whose headers describe a body that was never sent, or
+an upstream dripping more than eight interim 1xx heads. `confirm_drain/1`
+reports any of these to the codec, which drops the worker from the pool
+rather than race the upstream's `FIN` into a 502 on the next request.
 
-Connections are dialled by `H1Dialer`, a fixed set of long-lived dial
-executors. They exist because of a crash: when the pool's async
-worker-init task dialled, owned the socket briefly, transferred it and
-exited, that owner-dies-right-after-transfer pattern coincided with
+A pooled connection is not assumed live. On check-in the socket is armed
+`{:active, :once}` so a real `FIN` or `RST` while the worker sits idle
+removes it from the pool before anyone checks it out. A worker that has
+been idle longer than the tenant's `http1_idle_timeout_ms` is discarded at
+checkout instead of used, because a middlebox that silently reaps an idle
+keep-alive flow leaves the socket looking open and the next request would
+block for the full read timeout. Whatever survives both is caught by the
+first write: `send_request_head/3` is the liveness probe, and a transport
+error there (`:closed`, `:tls_closed`, `:epipe`, `:econnreset`, a TLS
+alert) returns `{:retry, _}` to the pool, which drops the worker and runs
+the exchange once more on a fresh one. The retry is safe precisely because
+nothing has been consumed from the inbound socket yet; when it too fails
+the codec answers 502 and records the exchange, and a pool that
+disappeared between the two attempts is reported as `:retry_exhausted`
+rather than as the "nothing was sent" `:noproc`.
+
+By default a pool dials lazily: the first caller to check out a
+never-connected worker performs the `:gen_tcp` or `:ssl` connect inline,
+behind the TLS connect gate in `H1Connection`. Eager dialling, connecting
+workers at pool-init time so checkout always hands out a warm socket, sits
+behind `:h1_eager_dial`, which ships off; with the flag off the dialer
+fleet is not even started (<<boot-and-supervision>>).
+
+When it is on, connections are dialled by `H1Dialer`, a fixed set of
+long-lived dial executors. They exist because of a crash: when the pool's
+async worker-init task dialled, owned the socket briefly, transferred it
+and exited, that owner-dies-right-after-transfer pattern coincided with
 reproducible VM segfaults under load. Long-lived dialers keep every socket
 owner stable along the chain dialer, pool, caller, pool. The dialer count
 also caps concurrent eager dials node-wide, and a dial request that has
 waited longer than its checkout would tolerate is answered `:dial_expired`
-instead of being performed. Eager dialling is behind `:h1_eager_dial`;
-without it, pools dial lazily on checkout behind the TLS connect gate in
-`H1Connection`.
+instead of being performed. The flag ships off because the eager path is
+itself the proven segfault trigger and lazy init measured full success at
+every load tier once the connect gate kept inline dials short.
 
-`H1PoolSweeper` terminates pools whose last checkout is older than
-`:close_ms`. Activity is written to a public ETS table on every checkout,
-because with a 30-second tick a burst of sub-millisecond transactions could
-complete entirely between ticks and a pool status read alone would
-mistake a hot pool for an idle one. A new pool gets one full grace period.
+`H1PoolSweeper` terminates pools whose last activity is older than
+`:close_ms`. Activity is written to a public ETS table at both ends of
+every transaction, because with a 30-second tick a burst of
+sub-millisecond transactions could complete entirely between ticks and a
+pool status read alone would mistake a hot pool for an idle one. A second
+table records in-flight checkouts as `{pool, caller}` rows, and a pool
+with a live caller is never terminated however stale its timestamp looks,
+since an exchange longer than `:close_ms` would otherwise lose its pool
+mid-flight. The row carries the caller pid rather than a count because
+`mark_idle/1` runs in an `after` block that a hard kill skips: a dead
+caller's row can be pruned, where a stuck counter wedged the pool as busy
+for ever. A new pool gets one full grace period.
+
+==== What the client gets when it fails
+
+Every refusal below records an exchange row before answering, so the
+monitor and the wire agree.
+
+* A head that will not parse: 431 when a header field blew a cap, 505 for
+  an unsupported version, 400 otherwise. An empty `Host` is 400.
+* A bridge or outbound-protocol refusal: 403, naming the policy in the
+  body so it is distinguishable from an auth 403.
+* Capacity: 503, with the specific gate named in the body, whether the
+  tenant stream budget, pool checkout, or the node's outbound
+  TLS-handshake concurrency limit, which also carries `Retry-After`.
+* An upstream TLS handshake failure: 502 with the verification error in
+  the body, plus a `certificate_errors` row carrying host, port and error
+  type (<<tls>>).
+* Anything else from the upstream: 502 naming the concrete failure.
+
+The one case that is *not* a 502 is a chunked-framing error in the
+client's own request body: invalid chunk size, missing CRLF, malformed
+trailer. Those are answered 400. Blaming a named backend for bytes the
+client sent makes a client-side defect read as an infrastructure
+incident, and the 502 body would quote the upstream's address on a
+failure it had no part in.
 
 === HTTP/2
 
@@ -232,6 +309,18 @@ owns which upstream stream, and the GOAWAY drain and idle-close timers.
 `H2Connector` opens a fresh upstream connection up to the point where the
 preface and the initial `SETTINGS` exchange are complete, then hands the
 socket to a new holder.
+
+A key holds a *set* of holders, not one. `acquire/5` asks every holder
+registered under the key for its capacity and returns the least loaded of
+those still usable; a holder is skipped when it is draining, and it counts
+as full at 80% of the upstream's advertised `MAX_CONCURRENT_STREAMS`. When
+nothing is usable a new holder is spawned for the same key, and if the
+reason was saturation rather than a cold start, that is genuine outbound
+pressure and is reported to the tenant's `StreamBudget`. A holder starts
+draining when the upstream sends `GOAWAY`: it keeps serving streams at or
+below the peer's `last_stream_id`, answers the rest with
+`RST_STREAM(REFUSED_STREAM)`, and drops out of selection so replacement
+traffic lands on a fresh connection.
 
 Acquiring a holder is serialised per key by `H2AcquireCoordinator`, a
 short-lived GenServer registered in `H2AcquireRegistry`. Before it existed,
@@ -258,8 +347,11 @@ once the consumer has written or bounded-queued them toward the inbound
 side. A stream that dies mid-flight folds its unacknowledged bytes back
 into the connection accounting so the shared window cannot leak.
 
-The idle timeout is 30 seconds. Each stream claims a slot from the
-tenant's `StreamBudget`; exhaustion is answered with
+The connection idle timeout is 30 seconds, or the tenant's
+`read_timeout_ms` when that is larger, since a tenant configured for
+long-poll or sparse-SSE upstreams must not have its connection reaped at
+30 seconds mid-exchange. Each stream claims a slot from the tenant's
+`StreamBudget`; exhaustion is answered with
 `RST_STREAM(REFUSED_STREAM)`, and the codec sweeps its claims at teardown.
 
 === Bridging
@@ -286,10 +378,23 @@ translators so a bridged exchange behaves exactly like a same-protocol one.
 
 A request with `Connection: upgrade` and `Upgrade: websocket` leaves the
 pool path. `WebSocketUpgrade` re-validates the four RFC 6455 preconditions
-(answering 400 before touching the upstream), checks the tenant allows
-`ws` or `wss`, opens a *dedicated* upstream socket, forwards the request
-bytes verbatim, reads the upstream's 101 and writes it verbatim to the
-inbound. The pool is not used because the pool contract requires a drained,
+(answering 400 before touching the upstream), then runs two protocol
+gates: the tenant must allow `ws` or `wss` inbound for this transport, and
+its `allowed_outbound_protocols` must contain an HTTP/1.1 variant. The
+second is not redundant. `PathSelector` runs once per connection, before
+any `Upgrade` has been read, so without it a WebSocket session would
+tunnel an HTTP/1.1 upstream past an HTTP/2-only outbound policy. Both fail
+closed if the settings lookup does.
+
+It then opens a *dedicated* upstream socket and forwards the request
+head: every header line byte-for-byte, including `Sec-WebSocket-Key`,
+`-Version`, `-Protocol` and `-Extensions`, with only the request line
+rewritten from absolute to origin form, which a strict origin server
+requires. If the upstream answers 101 the head is written verbatim to the
+inbound and the relay takes over; any other status (a `426` naming the
+versions the upstream accepts, an auth challenge) is forwarded to the
+client verbatim instead and the connection closed, so the client can
+retry. The pool is not used because the pool contract requires a drained,
 reusable socket at the end of a transaction, and a hijacked socket is
 neither. One outbound connection per WebSocket session is the inherent
 shape of the protocol.
@@ -306,26 +411,55 @@ recording happens alongside the relay; see <<recording>>.
 
 === What bounds a tenant
 
-`StreamBudget` is a per-tenant cap on concurrent in-flight upstream
+`StreamBudget` is a per-tenant governor on concurrent in-flight upstream
 requests spanning both protocols: an HTTP/2 stream claims one slot, and so
 does one in-flight HTTP/1.1 request, so a tenant cannot escape its stream
 cap by switching protocols. Claims and releases are lock-free ETS
-operations from the caller's process. The budget adapts by AIMD for HTTP/2
-only: every quiet tick probes upward by a tenth of the remaining deficit,
-gated on the absence of a timeout signal rather than on low utilisation so
-a saturated tenant can still recover; a timeout report halves the budget.
-When it changes, the budget pushes a `SETTINGS` frame with the new
-`max_concurrent_streams` to every H2 connection of that tenant through
-`Http2HandlerRegistry`. A *claimant janitor* monitors every claiming
+operations from the caller's process. The budget is a governor rather than
+a hard wall: a claim over the limit is still admitted while a
+post-decrease grace window is open, or while the tenant's live H2
+connections collectively hold fewer streams than the
+`max_concurrent_streams` the proxy has already advertised to them.
+Refusing a client that honoured every `SETTINGS` frame we sent it is a
+contract violation, so the budget governs by shrinking future
+advertisements instead.
+
+Adaptation is AIMD and HTTP/2 only. Every quiet tick probes upward by a
+tenth of the remaining deficit, gated on the absence of a decrease signal
+rather than on low utilisation so a saturated tenant can still recover;
+once a decrease has fired, recovery is ceilinged at 85% of the level that
+proved unsustainable rather than climbing back to the initial budget. Two
+signals decrease it: a timeout report halves it, and an outbound-pressure
+report, raised when every `H2ConnectionHolder` for an upstream key is at
+80% of its stream capacity, nudges it down a fifth.
+
+What is pushed to H2 connections is not the budget but a per-connection
+fair share: 70% of the budget divided by the recent peak connection count,
+floored at `min_per_connection`, sent as a `SETTINGS` frame through
+`Http2HandlerRegistry`. The peak, not the live count, is the divisor
+because a draining connection generation keeps its last advertisement
+until a new `SETTINGS` reaches it, and the 30% headroom absorbs the gap
+between a client seeing a stream finish and the codec releasing its slot.
+A *claimant janitor* monitors every claiming
 process and releases its outstanding claims when it dies, because a
 hard-killed handler never runs its `after` block; before it existed a
 long-running node leaked one slot per such kill.
 
 `MemoryPressure` polls available RAM every five seconds and publishes an
-inbound HTTP/2 window size in a `persistent_term`, from 4 MiB with more
+HTTP/2 receive-window size in a `persistent_term`, from 4 MiB with more
 than 6 GB available down to the protocol default of 65,535 bytes under
 256 MB. It writes only when the tier changes, since a `persistent_term`
 write triggers a global GC scan.
+
+The tier is read once per connection, at establishment, and fixed for
+that connection's life: HTTP/2 cannot retroactively shrink a window it has
+already advertised, so under RAM pressure only new connections come up
+smaller. Both directions use it. It is the `SETTINGS_INITIAL_WINDOW_SIZE`
+the inbound codec advertises to the client and the one `H2Connector`
+advertises to the upstream, and an `H2ConnectionHolder` grows its
+connection-level receive window to four times the per-stream value so one
+stalled consumer's unacknowledged bytes cannot pin every other stream
+multiplexed on it.
 
 `InspectionBuffer` is the bounded body buffer used for body-matching mocks
 and body predicates. Its cap applies to the *decoded*

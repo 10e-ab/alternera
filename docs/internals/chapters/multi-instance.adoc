@@ -18,19 +18,41 @@ the cluster-wide sweeper.
 
 Before this existed, instance A booting closed instance B's live
 WebSocket sessions and connections, because the boot-time sweeps filtered
-on status and time alone. Today each instance closes only its own rows at
-boot and on its periodic ticks, and `Workers.OrphanSweepWorker`, once a
-minute cluster-wide, reads the `instance_registry` heartbeat table for
-instances whose last heartbeat is older than the dead threshold (about 90
-seconds against a 15-second beat), closes their rows, fails their running
-test runs, and after a grace window also closes legacy rows with no
-instance id at all. The running instance is always excluded from its own
-sweep: it is demonstrably alive.
+on status and time alone. Today each instance closes only its own rows.
+`ConnectionCleanupWorker` closes connection rows inserted before this
+boot, once per boot; its periodic tick only retries a sweep the database
+refused and is a no-op after the first success, so a row orphaned mid-life
+waits for the next boot. `WebSocketSessionCleanupWorker` does sweep on its
+ticks, closing this instance's sessions idle past the stale threshold, on
+top of a boot pass over the whole retention horizon. Everything owned by
+an instance that never comes back is left to `Workers.OrphanSweepWorker`,
+which, once a minute cluster-wide, reads the `instance_registry` heartbeat
+table for instances whose last heartbeat is older than the dead threshold
+(about 90 seconds against a 15-second beat), closes their rows, fails
+their running test runs, and after a grace window also closes legacy rows
+with no instance id at all. The running instance is always excluded from
+its own sweep: it is demonstrably alive.
+
+The same sweep also garbage-collects the registry itself: rows whose
+heartbeat is older than an hour, far past the 90-second dead threshold,
+are deleted, so the table does not grow with every instance identity the
+installation has ever had, and an instance that returns re-inserts its row
+on its next beat. All of the sweeps are bulk `update_all` on the
+partitioned parent tables, which skips the per-row live broadcast, so a
+monitor left open shows the dead instance's connections as open until it
+is refreshed; the database-backed history is correct either way.
 
 `Monitoring.InstanceHeartbeat` sits in the top-level supervisor rather
 than in the recording island so that a recording failure on one node can
 never make another node declare it dead and close its live rows
-(<<boot-and-supervision>>).
+(<<boot-and-supervision>>). The writer degrades rather than crashes for the
+same reason. A heartbeat that errors, raises, or exits (the repo pool
+checkout exits rather than raises while the database is down) is logged
+and retried on the next tick, and the 90-second dead window is sized to
+absorb several consecutive misses, so a slow or briefly database-less node
+is never declared dead by a peer. The first beat is written in `init/1`,
+before the first tick, so the registry row exists from the moment the node
+is up.
 
 === What is safe
 

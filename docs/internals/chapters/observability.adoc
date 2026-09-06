@@ -47,17 +47,36 @@ was rebuilt from scratch: before the rework the aggregator subscribed to
 about 95 events of which six still had a live emitter, and carried about
 70 permanently-zero columns behind the rest.
 
+Collection is gated twice. `:metrics` must be licensed, or the aggregator
+is not started at all and every read answers empty
+(<<boot-and-supervision>>); and an operator can enable or disable it at
+runtime. That toggle lives in `:persistent_term`, not in the process state,
+so a crash-restart cannot silently re-enable what someone turned off.
+Disabling detaches the telemetry handlers and flushes whatever had
+accumulated; from then on the periodic flush writes nothing at all rather
+than a row per minute claiming the node saw no traffic. A gap in the system
+timeline is therefore honest: it means nobody was measuring, which is the
+same reason an unsampled gauge is stored as `nil`.
+
 Two accumulators feed two tables, and the split is the important design
 decision. Signals that can be tied to a tenant's request, such as requests,
 latency, pool checkouts, H2 streams and WebSocket sessions, accumulate per
 tenant and flush to `performance_metric_snapshots`, one row per tenant
-that had samples. Signals with no tenant, such as secure-ingress
+that had samples per node, stamped with the node name. Signals with no tenant, such as secure-ingress
 handshakes, connection admission, database queue time and recording-buffer
 depth, accumulate once and flush to `system_metric_snapshots`, one row per
 node per minute whether or not any traffic flowed, stamped with the node
 name. The previous design copied the global counters into every tenant's
 row, which over-reported them by the tenant count in any cross-tenant
-aggregate.
+aggregate. The split has a corollary: a tenant-attributable event whose
+metadata carries no tenant is dropped rather than folded anywhere, because
+inventing an attribution is the defect this replaced. Requests the proxy
+could not tie to a tenant therefore appear in neither table, and the
+system row is the untenanted front-door and recording signals, not an
+installation total. Retention differs between the two tables as well: the
+tenant table is partitioned and dropped per tenant, while the system table
+is not partitioned and is swept against the installation-wide default
+(<<background-jobs>>).
 
 Some signals are sampled, not counted. Every 500 ms a tick reads the
 queue depths (accept-worker mailboxes, H1 checkout queues, H2 active
@@ -65,10 +84,18 @@ streams, the database pool queue) and the runtime's CPU, load, memory and
 counts through `InstanceHealth`, folding each into a min, average and
 maximum gauge for the minute. Every five seconds a slower tick takes the
 O(ports) socket walk and the per-tenant pool gauges. Three rules govern
-these reads: a failed read is stored as `nil`, never zero, because "nobody
-measured" and "idle" are different statements; no reset-on-read counter is
-ever used, since `:cpu_sup.util/0` would leave the health check reading
-fragments; and everything on the fast tick is an O(1) BIF. CPU
+the runtime reads: a failed `InstanceHealth` or memory read is skipped,
+never folded as zero, because "nobody measured" and "idle" are different
+statements, and an unsampled gauge flushes as `nil`; no reset-on-read
+counter is ever used, since `:cpu_sup.util/0` would leave the health check
+reading fragments; and every runtime read is an O(1) BIF. The queue half of
+the same tick is the exception on both counts: reading the accept workers,
+the database pools and the HTTP/2 pools means calling into those processes
+(the H2 read is a `:sys.get_state/2` with a 100 ms cap), and each of those
+reads reports a failure as a zero sample rather than as nothing measured.
+The free-memory figures come from `MemoryPressure`'s five-second poll
+(<<streaming-path>>), not from a read at sample time, so consecutive
+samples repeat one reading. CPU
 utilisation is the difference of scheduler wall time between ticks, so the
 first tick after a start or reset only lays a baseline, and the CPU
 timeline plots the per-minute *average*, since a maximum would show
@@ -101,13 +128,62 @@ The worker's thresholds for raising a notification differ by severity.
 `DOWN` notifies immediately at error level. `DEGRADED` notifies at warning
 level only after two consecutive observations, because load and queue
 depth wobble under normal traffic and an alarm that fires during normal
-operation is one nobody reads. `UP` clears. Each dependency owns its
-reference, `system:health:<key>`, so a recovered database does not silence
-a still-dead listener. The consecutive-observation streak is per node and
-resets on restart.
+operation is one nobody reads. The debounce guards against raising a
+*new* notification for transient pressure, not against refreshing a
+standing one: a dependency that was `DOWN` and is now merely `DEGRADED`
+has improved, so its notification is rewritten on the first degraded
+observation rather than leaving the banner saying "down" for another
+tick, and the message reports the real observation count. `UP` clears.
+Each dependency owns its reference, `system:health:<key>`, so a recovered
+database does not silence a still-dead listener. The
+consecutive-observation streak is per node and resets on restart, and
+because Oban runs the tick on whichever node picks the job up, a
+`DEGRADED` condition that is true installation-wide may need more than two
+ticks before any single node has seen it twice in a row. `DOWN` is
+unaffected, and each notification records the observing node in its
+metadata (<<multi-instance>>).
 
-`GET /up` is different: a shallow liveness answer for a load balancer,
-which returns 503 while the node is draining (<<boot-and-supervision>>).
+The endpoint's status code is the verdict a monitor acts on: `DOWN`
+answers 503, and `DEGRADED` deliberately answers 200 with the finding in
+the body, because resource pressure is not a reason to page. The overall
+field reads `OK` rather than `UP` when everything is healthy, so the
+aggregate and the per-dependency vocabularies stay distinguishable. A node
+an operator marked draining still reports its listener `UP`, with
+`draining: true` and a note: the drain is an attribute of a healthy node
+that was taken out of rotation on purpose, and reporting it DOWN would page
+on every deploy. A listener that dies mid-drain still reads DOWN.
+
+`GET /up` is different: an unauthenticated readiness verdict for a load
+balancer, cheap enough to poll every couple of seconds because everything
+it reads is a `:persistent_term` lookup, a `Process.whereis/1`, a
+supervisor child count and an ETS counter. It answers 503 when the node is
+shutting down, when an operator marked it draining
+(<<boot-and-supervision>>), when the listener process is gone, or when no
+accept worker is running, and 200 otherwise, including while the database
+is unreachable. That exclusion is the point: failing readiness on a shared
+dependency would evict every node at once, and the proxy keeps forwarding
+without the database. `DEGRADED` is not a reason to stop serving either;
+that belongs in `/health`, which an operator reads.
+
+=== Logs
+
+`Application.start/2` installs three rotating OTP `:logger_std_h` handlers
+under `logs/`: `debug.log` (everything, 50 MB by 3), `reactive_proxy.log`
+(info and above, 50 MB by 5) and `error.log` (errors only, 10 MB by 10,
+kept longest because they are what an incident is reconstructed from).
+Rotation and compression are the handlers' own; the directory, the sizes
+and the file counts are environment-tunable, and
+`LOG_ROTATION_ENABLED=false` turns file logging off entirely.
+
+The formatter carries four metadata keys, `request_id`, `con_id`, `ten_id`
+and `exch_id`, and they are how a line becomes traceable: the accept
+worker stamps `con_id` when it takes a connection and the tenant is added
+once resolved, so every line a connection produces afterwards, in any
+module, carries the same identifiers. `error.log` is also the reporting
+path of last resort. When the main database is the thing that is down, the
+health worker cannot write a notification about it, so the failure is
+logged there and `GET /up` answers 503, which is why both are worth
+watching directly and not only through the UI.
 
 === System notifications
 
@@ -136,8 +212,26 @@ Producers today: the health worker; `SocketMonitor`, whose sustained
 `CRITICAL` (every sample in a trailing window above the port threshold,
 because a proxy's job is holding connections and a spike that drains is
 not a leak) raises `system:ports_not_draining` and clears on the way down,
-making zero database calls on healthy ticks; the certificate and API key
-expiry checkers; and the tenant CA reconciler.
+making no database calls on a healthy tick except the first one after a
+boot, which reconciles a row a previous run may have left behind; and the
+certificate and API key expiry checkers, which both pass a tenant and
+their own category.
+
+Both of the producers that tick on a schedule cache what they last wrote,
+`SocketMonitor` in its state and the health worker in `:persistent_term`,
+since the facade's own dedup still costs a read and a write per tick for
+as long as an incident lasts. The cache is keyed on the result the facade
+returned, never on the intent to write: `:error` means the operator was
+not told, so the next tick must try again, and remembering the attempt
+would let the guard retire the retry and silence a live incident for the
+life of the node. `:acknowledged` is the opposite and does count as
+written.
+
+`SSL.CaNotifications`, which raises the "no active CA" warning
+(<<tls>>), is the one self-monitoring producer that does *not* go through
+the facade: it writes the `Notification` resource directly and destroys
+the row on recovery instead of stamping `resolved_at`, so that condition
+keeps no history.
 
 === Live views and the stream buffer
 
@@ -150,11 +244,20 @@ tenant gets its own dynamically created buffer per stream type, so
 filtering per subscriber is unnecessary and tenant data never crosses a
 buffer boundary. Subscribers declare their active tab, and a paused or
 hidden view stops receiving batches rather than accumulating them; the
-`VisibilityHook` maps a hidden browser tab to a pause. When a buffer is
-full, messages are dropped with a count in the batch. This is the one
-place in the system where dropping is by design: the buffer feeds screens,
-not storage, and a screen that missed a batch is refreshed by the next
-one.
+`VisibilityHook` maps a hidden browser tab to a pause. Dropping is by
+design here, and it happens in four places, all of them protecting a
+screen rather than storage. A message for a stream nobody is subscribed to
+is dropped at the door and never buffered. A full buffer is flushed inline
+instead, at most once every 100 ms; when that rate limit says no, the
+*oldest* message is dropped and the new one kept, so the live tail never
+lags behind reality. Messages that survived long enough to go stale (five
+to thirty seconds, per stream) are discarded at flush time. All three are
+counted and arrive with the batch, under `dropped` and `expired`. The
+fourth is the buffer process's own mailbox: past two thousand pending
+casts, `add_message/3` returns without casting at all, which is the one
+silent drop and the one that keeps a producer storm from turning the
+buffer into the bottleneck. A screen that missed a batch is refreshed by
+the next one.
 
 `Telemetry.RecordingBufferDepth` samples every recording buffer's ETS
 depth and mailbox every second, emits a telemetry event per buffer, tracks

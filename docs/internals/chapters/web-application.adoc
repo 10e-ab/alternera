@@ -2,10 +2,14 @@
 == The web application
 
 The UI is Phoenix LiveView. Every page is a LiveView under
-`lib/reactive_proxy_web/live/`, most pages are split into tab
-LiveComponents, and the few JavaScript hooks that exist are for charts,
-clipboard and browser visibility. This chapter is about the patterns the
-pages share, not a tour of each page.
+`lib/reactive_proxy_web/live/`, and most pages are split into tab
+LiveComponents. The client side is thinner than the server side but is
+not three files: `app.js` registers around thirty-five hooks, of which the
+ones worth knowing are the chart hooks, `PageVisibility`, `CopyContent`,
+`Notification` (the toast channel components use in place of a flash) and
+`Modal` with `ModalFocus`, which own dialog focus because a LiveView
+patch can move it out from under a dialog that is opening. This chapter is
+about the patterns the pages share, not a tour of each page.
 
 [cols="1,2"]
 |===
@@ -22,6 +26,23 @@ pages share, not a tour of each page.
 | Import, setup, sign-in, password | `ImportLive`, `SetupLive`, `SignInLive`, `ChangePasswordLive`.
 |===
 
+=== Page authentication
+
+Live routes are not gated by a plug. They sit in
+`ash_authentication_live_session :authenticated_routes` under the plain
+`:browser` pipeline, which only loads the session; the gate is the
+`on_mount` each LiveView declares for itself. `LiveUserAuth` offers
+`:live_user_required` (redirect to `/sign-in` when absent, then to
+`/change-password` while `must_change_password` is set, then resolve the
+tenant), `:live_no_user` for sign-in and setup, and
+`:live_password_change` for the password page itself, which needs a user
+but must skip the gate it is the destination of. A page that forgets the
+declaration is not refused: it mounts with `current_user` nil and fails
+later, wherever it first dereferences it. What the hook does once it has a
+user, per-tab tenant selection and the notification banner, is in
+<<tenancy-and-auth>>, including how it kills the open pages of a user who
+was just disabled.
+
 === Live data
 
 Live pages never subscribe to PubSub topics directly for traffic. They
@@ -29,6 +50,16 @@ subscribe to `StreamBuffer` streams for the tenant, declare which tab is
 active, and receive batches (<<observability>>). Rows arrive in the
 LiveView as `{:stream_batch, type, batch}` and are folded into Phoenix
 streams, so the server keeps no copy of the rendered rows.
+
+Subscribing is half of the contract. `StreamBuffer` keeps its subscribers
+in its own state, so a restart drops every subscription and the page goes
+quiet rather than erroring; each subscriber therefore monitors the buffer
+and resubscribes on `:DOWN`. The reason is read off the exit: a
+`:shutdown` or `:normal` exit is the node stopping and must not be
+resubscribed to, while a crash is resubscribed, remonitored and announced
+to the user, with the first batch's dropped-message count ignored because
+it counts what was lost while nobody was listening. `terminate/2`
+unsubscribes.
 
 Pause is a URL parameter. `Shared.FrozenWindow` expresses "paused" as
 `paused_at`, the millisecond timestamp of the moment the user paused,

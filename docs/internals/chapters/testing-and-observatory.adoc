@@ -65,8 +65,11 @@ listening, by default on `127.0.0.1:8888` with the web application on
 `system_test/*_test.exs`, sets up loopback aliases where a test needs
 several source addresses (the load-test tenant binds to `127.0.0.4`, for
 instance), and writes a JSON report under `system_test/reports/`. Every
-file must end by running ExUnit and halting with its failure count; a file
-without that trailer is otherwise reported as passed with zero tests.
+file must end by running ExUnit and halting with its failure count. A
+file without that trailer loads, exits zero and prints no ExUnit summary;
+the runner treats that as a hard failure of the file, one synthetic test
+and one synthetic failure with a line naming the missing trailer, because
+reporting it green would report green for tests that never executed.
 The bootstrap resets the test tenants per file, so cross-file
 contamination is not possible, and all recorded traffic from a run is
 visible in the monitor afterwards.
@@ -86,8 +89,32 @@ file and an ASCII table; `Observatory.MetricsParser` reads either. The
 scenarios under `load_test/scenarios/` cover connection bursts, slow
 clients and slow upstreams (backpressure in both directions) and mixed
 mock and keep-alive traffic. One scenario at a time, `-s 1`, is the way
-to iterate; a run is reported as failed when its success rate is zero,
-after a period in which such runs passed silently.
+to iterate. A run passes only when the runner exited cleanly *and* the
+traffic succeeded: `TestWorker.determine_load_test_status/3` takes the
+lowest proxy-side success rate across the scenarios numbered below five
+and fails the run if it is anything under 100%, because `load_test.exs`
+prints its own verdict and still exits zero, and for a period such runs
+passed silently. Scenarios five and above are the overload tier (the four
+under `load_test/scenarios/` are all in it) and their pass rate is
+reported but never fails a run: pushing past the knee is the point of
+them. A run whose output says metrics could not be enabled is `:error`
+rather than `:failed`; nothing was measured.
+
+A load run is not one row. The run `PullWorker` creates is a wrapper
+parent with a `nil` protocol that the run list hides; `TestWorker` resolves
+the requested protocols against `Observatory.protocols/0`, crosses them
+with the payload sizes, and creates one child `TestRun` per combination,
+running them one after another and completing the parent from their
+aggregate. So a load batch has two rows `:running` at once, and a failure
+that happens before the first child exists (a pre-run health check, a
+missing load key, a protocol name that resolution dropped) is recorded as
+a synthetic failed child by `record_invisible_load_failure/5`, or the whole
+run would be invisible. An empty combination set is a failure, not a pass.
+The parent is started rather than left pending, because "abort the running
+load test" has to resolve to it: the process streaming a child subscribes
+to the parent's abort topic as well as its own, so an abort kills the tier
+running right now and `batch_aborted?/2` stops the loop from starting the
+next.
 
 === Conformance suites
 
@@ -114,6 +141,26 @@ with its status; `Conformance.Waivers` encodes the waivers so a waived case read
 in the matrix. Read the register before touching HTTP/1.1 request parsing
 or the HTTP/2 codec: as of late August 2026 all four HTTP/1.1 suites read
 zero failed, so any red there is new.
+
+Conformance is the one run type that is local-only. `TestWorker` refuses a
+conformance run whose target is not the local instance, before the runner
+is spawned: the suites stand up their upstreams inside this VM
+(`Conformance.OkUpstream`, `EchoWsUpstream`, `ProbeUpstream`,
+`LoopbackRelay`) and the proxy under test has to dial them back on
+`127.0.0.1`, which a remote proxy cannot do. The fixtures a suite needs,
+the reverse site and the certificate, are created in the system test
+tenant with the system API key, so a conformance run needs no credential
+of its own.
+
+A trigger may name several suites. `PullWorker` creates the run for the
+first one; `TestWorker` creates each later suite's run immediately before
+that suite starts, never up front, since a row left `:pending` while the
+earlier suites ran would be failed by `StuckRunCleanupWorker`'s
+five-minute pending timeout. The suites run one after another because
+they all dial the same listeners, and the rows share trigger, target,
+schedule and git attribution plus the batch's `config["suites"]`, so the
+batch reads as one thing in history. An abort stops the batch; a suite
+that merely fails does not, because the rest are independent evidence.
 
 === Download verification
 
@@ -180,7 +227,8 @@ ifndef::env-github[]
 ....
 flowchart TD
     SCH["Observatory.Schedule<br/>(cron, validated at save)"] -->|"minutely tick"| SW["ScheduleWorker<br/>queue :observatory_scheduler"]
-    UI["Tab trigger · MCP tool"] -->|"instance queue"| PW
+    UI["Tab trigger"] -->|"instance queue"| PW
+    MCP["MCP tool"] -->|"shared observatory queue"| PW
     SW -->|"execute job, unique per schedule"| PW["PullWorker<br/>creates the TestRun row"]
     PW -->|"new commits + self-update capable"| RW["RestartWorker<br/>enqueue TestWorker, halt the VM"]
     PW -->|"otherwise"| TW["TestWorker"]
@@ -202,11 +250,17 @@ endif::[]
   malformed one fails immediately instead of silently never firing. The
   minutely tick runs on its own queue so a long run cannot delay it past
   its minute.
-* `PullWorker` checks for new commits and, when the deployment can update
-  itself (a git checkout with Mix), pulls, compiles and hands off to
-  `RestartWorker`, which enqueues the test job *before* halting the VM;
-  the job is already in Postgres, so it runs when the container restarts.
-  A release without git or Mix skips all of that.
+* `PullWorker` creates the run row. On a *scheduled* trigger it first
+  checks for new commits and, when the deployment can update itself (a
+  git checkout with Mix and no runner manifest), pulls, runs deps and
+  compile, and hands off to `RestartWorker`, which enqueues the test job
+  *before* halting the VM; the job is already in Postgres, so it runs when
+  the container restarts. A *manual* trigger skips all of that and tests
+  the code as checked out. A pull that fails does not lose the run: it
+  executes against the current code with its branch relabelled
+  `STALE (pull failed)`, which is what makes a stuck repo visible instead
+  of silence. A release without git or Mix takes the same direct path,
+  with the SHA and branch read from the runner manifest.
 * `TestWorker` waits for the target to report healthy, distinguishing
   unreachable, authentication failed, and test mode disabled, then runs
   the suite from the runner bundle. In a checkout the source tree is the
@@ -223,18 +277,32 @@ endif::[]
   another run is actually executing; a queued run with nothing running is
   stuck after all.
 
-Each instance pins the runs it executes to a private queue started at
-boot, so a run scheduled on one node is not picked up by another. Missing
-rows in the Observatory after a run have, in the past, meant a second
-instance took the job; the `attempted_by` column on the job says which.
+Pinning starts once a run has an owner. A *scheduled* trigger is
+deliberately left on the shared `observatory` queue: it has no watcher,
+and stranding it on a node that has gone down would lose it. Whichever
+instance picks that `PullWorker` job up then pins the whole rest of the
+chain, `RestartWorker` and `TestWorker`, to its own private queue, started
+at boot, because the code under test was pulled and compiled on that
+instance's filesystem and it is that instance the restart reboots.
+Missing rows in the Observatory after a run have, in the past, meant a
+second instance took the job; the `attempted_by` column on the job says
+which.
 
 Whatever its type, one run executes at a time. Oban does not give this for
-free: manual runs are pinned to the instance queue while scheduled runs
-ride the shared `observatory` queue, so per-queue limits cannot keep the
-two apart. `TestWorker.queue_gate/1` does. A run that finds another one
-`:running` stays `:pending`, is marked as queued in its configuration and
-snoozes its job; a run that was finished or aborted while it waited is
-never resurrected. The instance queue's concurrency is five, not one, and
+free: manual runs from the tab are pinned to the instance queue while
+scheduled runs and MCP triggers ride the shared `observatory` queue, so
+per-queue limits cannot keep the two apart. `TestWorker.queue_gate/1`
+does. A run that finds another one `:running` stays `:pending`, is marked
+as queued in its configuration and snoozes its job; a run that was
+finished or aborted while it waited is never resurrected. There are two
+gates, not one. Same-type concurrency is refused where the run is created:
+`PullWorker` checks `TestRun.has_active_run?/2` and drops the trigger
+without a row, and the tab refuses the click with the same answer, so a
+second system run never queues behind the first. `queue_gate/1` handles
+the case that guard cannot see, a run of a *different* type arriving while
+one is executing. Those are the runs that sit `:pending` and marked
+queued, and the tab can clear them as a group (`RunAbort.abort_queued/3`)
+without touching the run in flight. The instance queue's concurrency is five, not one, and
 the reason is not throughput: the queue also carries the short
 `PullWorker` job that creates the run row, and at a limit of one a trigger
 pressed during a run produced no row at all, so the click looked like it

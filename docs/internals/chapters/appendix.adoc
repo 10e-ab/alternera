@@ -32,22 +32,26 @@
 | Port | Listener
 
 | 8888 | Forward proxy: HTTP/1.1, h2c, `CONNECT`, TLS (secure ingress). `REACTIVE_PROXY_PORT`.
-| 8443 | Reverse proxy, TLS. `REVERSE_PROXY_TLS_PORT`.
-| 8080 | Reverse proxy, plaintext. `REVERSE_PROXY_HTTP_PORT`.
+| 8443 | Reverse proxy, TLS. `REVERSE_PROXY_TLS_PORT`. Off unless `REVERSE_PROXY_ENABLED=true` and licensed (<<reverse-ingress>>).
+| 8080 | Reverse proxy, plaintext. `REVERSE_PROXY_HTTP_PORT`. Off under the same conditions.
 | 4000 | Web application and every API. `PORT`.
 |===
 
 === Environment variables
 
 Read in `config/runtime.exs`. The table lists the groups; the file is the
-reference for each variable's default.
+reference for each variable's default. Three are read elsewhere:
+`INSTANCE_ID` (`ReactiveProxy.InstanceIdentity`), `DISABLE_PROXY_SERVER`
+(`Proxy.Supervisor`, omits the forward listener entirely) and
+`ENABLE_SSL_DEBUG` (`ReactiveProxy.Application`, OTP `:ssl` debug
+logging).
 
 [cols="1,3"]
 |===
 | Group | Variables
 
 | Database
-| `DATABASE_URL` or `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`; `POOL_SIZE`, `TRAFFIC_POOL_SIZE`, `SEARCH_POOL_SIZE`, `OBAN_POOL_SIZE`; `ECTO_IPV6`.
+| `DATABASE_URL` (required in prod; the release refuses to boot without it). `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` are dev/test-only overrides. `POOL_SIZE`, `TRAFFIC_POOL_SIZE`, `SEARCH_POOL_SIZE`, `OBAN_POOL_SIZE`; `ECTO_IPV6`.
 
 | Secrets
 | `SECRET_KEY_BASE`, `LIVE_VIEW_SIGNING_SALT`, `TOKEN_SIGNING_SECRET`, `CLOAK_KEY`, `HEALTH_CHECK_TOKEN`.
@@ -56,13 +60,16 @@ reference for each variable's default.
 | `PHX_HOST`, `PHX_SERVER`, `PORT`, `LIVE_DASHBOARD_ENABLED`, `OBAN_DASHBOARD_ENABLED`, `TEST_MODE_ENABLED`, `MCP_EXPORT_DIR`.
 
 | Proxy listener
-| `REACTIVE_PROXY_PORT`, `REACTIVE_PROXY_ACCEPT_WORKERS`, `PROXY_PROTOCOL_ENABLED`, `REACTIVE_PROXY_MAX_PENDING_HANDSHAKES`, `REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS`, `REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP`, `REACTIVE_PROXY_MAX_HEADER_COUNT`, `REACTIVE_PROXY_MAX_HEADER_SIZE_BYTES`, the `REACTIVE_PROXY_INBOUND_*_TIMEOUT_MS` family, `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS`, `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS`.
+| `REACTIVE_PROXY_PORT`, `REACTIVE_PROXY_ACCEPT_WORKERS`, `PROXY_PROTOCOL_ENABLED`, `REACTIVE_PROXY_MAX_PENDING_HANDSHAKES`, `REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS`, `REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP`, `REACTIVE_PROXY_MAX_HEADER_COUNT`, `REACTIVE_PROXY_MAX_HEADER_SIZE_BYTES`, the `REACTIVE_PROXY_INBOUND_*_TIMEOUT_MS` family, `REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`, `REACTIVE_PROXY_INBOUND_HTTP2_INITIAL_MAX_CONCURRENT_STREAMS`, `REACTIVE_PROXY_CONNECTION_IDLE_TIMEOUT_S`, `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS`, `REACTIVE_PROXY_SHUTDOWN_DRAIN_HOLD_SECONDS`.
 
 | Authentication limits
 | `REACTIVE_PROXY_FAILED_AUTH_MAX_ATTEMPTS`, `REACTIVE_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`, `REACTIVE_PROXY_FAILED_AUTH_CLEANUP_INTERVAL_MS`, `REACTIVE_PROXY_AUTH_CACHE_TTL_MS`, `REACTIVE_PROXY_API_KEY_CACHE_TTL_MS`.
 
+| Caches and intervals
+| `REACTIVE_PROXY_SETTINGS_REFRESH_MS`, `REACTIVE_PROXY_STATS_FLUSH_INTERVAL_MS`.
+
 | Upstream
-| `REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE`, `REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS`, `REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS`, the `REACTIVE_PROXY_OUTBOUND_HTTP2_*` family, `REACTIVE_PROXY_OUTBOUND_READ_TIMEOUT_MS`, `REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS`, `SSRF_CONNECT_ALLOWLIST`, `REACTIVE_PROXY_INBOUND_HTTP2_MAX_CONCURRENT_STREAMS`.
+| `REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE`, `REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS`, `REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS`, the `REACTIVE_PROXY_OUTBOUND_HTTP2_*` family, `REACTIVE_PROXY_OUTBOUND_READ_TIMEOUT_MS`, `REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS`, `SSRF_CONNECT_ALLOWLIST`.
 
 | Secure ingress
 | `SECURE_INGRESS_CERTFILE`, `SECURE_INGRESS_KEYFILE`, `SECURE_INGRESS_HOSTNAMES`, `SECURE_INGRESS_PLAINTEXT`, `SECURE_INGRESS_SESSION_RESUMPTION`.
@@ -71,7 +78,7 @@ reference for each variable's default.
 | `REVERSE_PROXY_ENABLED`, `REVERSE_PROXY_TLS_PORT`, `REVERSE_PROXY_HTTP_PORT`, `REVERSE_PROXY_ACCEPT_WORKERS`.
 
 | Storage and bodies
-| `BODY_STORAGE_DIR`, `SSL_CERTS_DIR`, `SSL_CERT_PATH`, `SSL_KEY_PATH`, `CA_CERT_FILE`, `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`, `REACTIVE_PROXY_BODY_MAX_SIZE_BYTES`, `REACTIVE_PROXY_WEBSOCKET_MAX_BODY_SIZE_BYTES`, `EXCHANGE_BUFFER_ENABLED`.
+| `BODY_STORAGE_DIR`, `SSL_CERTS_DIR`, `CA_CERT_FILE`, `CA_SERIAL_FILE`, `CA_SERIAL_BACKUP_FILE`, `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`, `REACTIVE_PROXY_BODY_MAX_SIZE_BYTES`, `REACTIVE_PROXY_WEBSOCKET_MAX_BODY_SIZE_BYTES`, `REACTIVE_PROXY_WEBSOCKET_MAX_IN_MEMORY_SESSIONS`, `EXCHANGE_BUFFER_ENABLED`.
 
 | Retention
 | `RETENTION_{MIN,MAX,DEFAULT}_{DAYS,WEEKS,MONTHS}` and the per-table `*_RETENTION_DEFAULT_WEEKS` variables.
@@ -99,9 +106,9 @@ Where to look under `lib/reactive_proxy/`, by chapter.
 | `reverse_proxy/` | Listeners, ingress, site cache | <<reverse-ingress>>
 | `routing_rules/`, `testing/` | Rules, tests, compilers, runtimes, probes, scenarios, staleness | <<interception>>
 | `ssl/` | Every certificate resource, stores, minting, verification | <<tls>>
-| `accounts/`, `policies/`, `settings/`, `rate_limiting/` | Identities, roles, license checks, settings, rate limits | <<tenancy-and-auth>>
+| `accounts/`, `policies/`, `checks/`, `settings/`, `rate_limiting/` | Identities, roles, license checks, API-key role checks, settings, rate limits | <<tenancy-and-auth>>
 | `telemetry/`, `monitoring/` | Metrics aggregation, health, heartbeat, notifications | <<observability>>
-| `mcp/`, `export_import/` | MCP tools, export and import | <<programmatic-surfaces>>
+| `mcp/`, `export_import/`, `paper_trail/` | MCP tools, export and import, version-history routes | <<programmatic-surfaces>>
 | `workers/` | Oban workers | <<background-jobs>>
 | `observatory/`, `conformance/`, `download/` | Scheduled runs, conformance runners, download verification | <<testing-and-observatory>>
 | `partition/` | Partition naming, periods, maintenance, file cleanup | <<recording>>

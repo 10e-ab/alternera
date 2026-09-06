@@ -80,18 +80,32 @@ installed on clients before it starts signing. The invariant "an active
 tenant has an active CA" is what makes interception work by default, and
 its failure mode is visible: `SSL.CaNotifications` keeps a persistent
 warning on any tenant without an active CA, whose HTTPS traffic passes
-through untouched, and reconciles it on every run of the certificate expiry checker and on every
-activation change.
+through untouched. Reconciliation is not a resource hook: it is called
+from the certificates tab on activate, deactivate and delete, and from
+every run of the certificate expiry checker. An activation driven from
+somewhere else, such as the MCP certificate tools, leaves the warning
+stale until the next scheduled run.
 
 `CertificateManager.get_certificate_for_domain/2` is the hot path. It
 checks an ETS cache keyed by `{hostname, tenant_id}` without touching the
 GenServer, and only on a miss asks the GenServer to mint a leaf, so
-concurrent first requests for one host are generated once. Leaves are
-EC P-256 server certificates with the host as subject alternative name,
-generated through `openssl`, with validity capped at 398 days because
-Apple's TLS stack rejects longer server certificates. A certificate file
-that turns out unusable at handshake time is invalidated from the cache
-so the next request regenerates it. `SSL.CertificateBundleBuilder` produces
+concurrent first requests for one host are generated once. The hostname
+is first folded to a certificate name by `get_cert_name_for_host/1`: a
+single-level subdomain collapses to one shared `wildcard.<base>` leaf
+covering `*.base`, `base` and `www.base`, while apex domains, IP
+addresses, `localhost` and multi-level subdomains (which `*.` cannot
+match) get an exact-hostname leaf. The ETS key is per host, but the file
+on disk is often shared by every sibling subdomain. Leaves are EC P-256
+server certificates generated through `openssl`, with validity capped at
+the smaller of the CA's remaining lifetime and 365 days, well under the
+398 days above which Apple's TLS stack rejects a server certificate. A
+certificate file that turns out unusable at handshake time is invalidated
+from the cache so the next request regenerates it. Note what the cache key
+does not carry: leaves live on disk under the signing CA's id, but the key
+is only `{hostname, tenant_id}`. Deleting a CA is self-healing, since the
+files go, the handshake fails and the entry is invalidated, but activating
+a different CA leaves the old entries in place, pointing at leaves the
+previous CA signed, until the node restarts. `SSL.CertificateBundleBuilder` produces
 per-domain bundles for tenants in `record_selected` mode, so a client can
 trust only the domains being recorded rather than the whole CA.
 
@@ -120,18 +134,37 @@ handed to every client that opens a TLS connection to the port, and
 withholding them would only break the documented `curl --proxy-cacert`
 workflow.
 
+A self-provisioned endpoint certificate is minted for one year and renews
+itself: `Workers.CertificateExpiryChecker` calls
+`EndpointCertificateProvisioner.ensure_provisioned/0` once the active row
+is within 30 days of expiry, behind the same two gates as the boot task,
+namely that this installation provisions its own certificate and no
+`SECURE_INGRESS_CERTFILE`/`KEYFILE` pair is configured. Renewal rewrites
+the materialised files and the listener reads them per connection, so no
+restart is involved. An operator-supplied certificate is never renewed
+here, only warned about: rotation belongs to whoever supplied it.
+
 === Verifying upstreams
 
 `SSL.CertificateVerifier.get_ssl_options/3` builds the client-side TLS
 options for every outbound dial from the tenant's settings:
 
 * `ssl_verification_mode` is `:verify_peer` against the system trust
-  store, `:verify_peer_custom_ca` against the tenant's uploaded
-  `UpstreamCaCertificate` rows combined with the system store, or
-  `:verify_none`;
+  store, `:verify_peer_custom_ca` against *only* the tenant's uploaded
+  `UpstreamCaCertificate` rows (the system store is not added, so a tenant
+  in this mode must upload every anchor it needs), or `:verify_none`;
 * `ssl_skip_verification_hostnames` lists hosts, with `*.suffix`
   wildcards matched by `SSL.HostnameMatcher`, for which verification is
   skipped regardless of the mode.
+
+Custom-CA mode is deliberately laxer than a CA store. It installs a
+`partial_chain` callback and a `verify_fun` that accept any uploaded
+certificate found anywhere in the presented chain as the trust anchor,
+including a self-signed leaf, which is what makes "upload the server's own
+certificate" work the way a Java truststore does. It also has a sharp
+edge: a tenant in custom mode with no uploaded rows still asks for
+`:verify_peer` but supplies no `cacerts`, so every dial fails rather than
+quietly falling back to the system store.
 
 `get_ssl_options_with_identity/3` adds the upstream client identity when
 one matches the host, as `certs_keys`, and returns the identity's
@@ -152,13 +185,22 @@ symptom. Selection precedence is exact pattern, then wildcard, then newest.
 Two failures are classified precisely because they look alike on the
 wire. An identity-less dial to an upstream that demands a certificate is
 `{:client_cert_required, host}`; an identity the upstream rejects is
-`{:client_cert_rejected, host, fingerprint}`, which is not retried. Both
-depend on an OTP behaviour verified on OTP 29: the TLS process keeps a
-fatal alert's reason and hands it to the next `recv` even after `send`
-returned a bare `:closed`, so the H1 connection and the H2 connector
-harvest it with a zero-timeout receive after a failed send and after
-connect. Only the unambiguous `certificate_required` alert is classified;
-a bare close stays generic.
+`{:client_cert_rejected, host, fingerprint}`, which is not retried. How
+each is harvested depends on whether an identity was presented. Without
+one, a zero-timeout receive after connect and after a failed send picks up
+an alert OTP has already stored. This relies on a behaviour verified on
+OTP 29: the TLS process keeps a fatal alert's reason and hands it to the
+next `recv` even after `send` returned a bare `:closed`. Only the
+unambiguous `certificate_required` alert is classified; a bare close stays
+generic. With an identity, TLS 1.3 rejects *after* `:ssl.connect` has
+already returned `{:ok, _}`, so `H1Connection` blocks for a 100 ms drain
+window on each fresh identity dial (pooled reuse never re-runs it) and
+treats any error arriving in it as a rejection; `H2Connector` sees the
+same failure land in the SETTINGS exchange instead. At connect time nine
+certificate-related alert descriptions qualify, but only when OTP's alert
+text says the alert was received from the server. Without that direction
+test, our own rejection of the upstream's certificate would be
+misattributed to our client identity.
 
 === Inbound client certificates
 
@@ -169,10 +211,14 @@ table the secure ingress reads after every handshake that presented a
 certificate; it is a full reload in the calling process on every write,
 because the cardinality is small and the key is global. Validity and the
 active flag are evaluated at match time against the cached entry, so an
-expiring registration starts refusing without a reload. The store refuses
-to load certificates for users whose methods do not include
-`:client_cert`, and the caller refuses the connection on any error,
-including a missing table.
+expiring registration starts refusing without a reload, and so is the
+user's method list: a registration only matches while its user still has
+`:client_cert` selected, otherwise it is refused like an unrecognised
+certificate. What the load itself filters is the tenant: a disabled
+tenant's certificates are absent from the table altogether, and the
+disable write hook refreshes so the flip does not wait for the periodic
+reload. The caller refuses the connection on any error, including a
+missing table.
 
 The proxy can also *generate* an access certificate: an RSA self-signed
 leaf whose issuer is irrelevant because it is pinned by fingerprint. The
@@ -198,5 +244,12 @@ certificate, visible to super admins.
 after two of them grew byte-identical copies that received fixes
 separately. It answers "what does this certificate say" and leaves policy,
 which failures are fatal and what they are called, to each validator.
-`SSL.TLSConfig` holds the cipher suites and signature algorithms, chosen
-for compatibility along the lines of mitmproxy's configuration.
+`SSL.TLSConfig` supplies the cipher suites and signature schemes for the
+two front doors, the secure ingress and the reverse listener. Both are
+OTP's TLS 1.3 defaults with a subtraction: static-ECDH key exchanges, and
+the SHA-1 signature schemes. Pinning `signature_algs` at all is the part
+that matters, because left unset OTP falls back to a wider list that will
+sign a TLS 1.2 ServerKeyExchange with RSA and SHA-1. The MITM handshake in
+`Proxy.Connect` deliberately does not pin it: refusing a client that
+offers only SHA-1 would break the application the operator is debugging
+rather than tell them anything.

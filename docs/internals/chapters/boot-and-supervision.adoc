@@ -126,7 +126,7 @@ ifndef::env-github[]
 flowchart TB
     subgraph PS["Proxy.Supervisor · rest_for_one"]
         direction LR
-        RBT["RecordingBufferTables"] --> ISL["RecordingAndCleanup<br/>Supervisor"] --> INT["PoolManager<br/>RoutingRuleEngine<br/>rule and test runtimes<br/>RateLimitManager"] --> BUD["Http2HandlerRegistry<br/>MemoryPressure<br/>StreamBudget<br/>SettingsCache"] --> ADM["ConnectionAdmission<br/>AuthRateLimiter · InternalAuth<br/>AuthTokenCache<br/>ConnectionReaper<br/>AcceptWorkerSupervisor"] --> UPS["H2 and H1 registries,<br/>supervisors and sweeper<br/>H1Dialer pools"] --> LSN["HttpProxyServer<br/>:8888"]
+        RBT["RecordingBufferTables"] --> ISL["RecordingAndCleanup<br/>Supervisor"] --> INT["PoolManager<br/>RoutingRuleEngine<br/>rule and test runtimes<br/>RateLimitManager"] --> BUD["Http2HandlerRegistry<br/>MemoryPressure<br/>StreamBudget<br/>SettingsCache"] --> ADM["ConnectionAdmission<br/>AuthRateLimiter · InternalAuth<br/>AuthTokenCache<br/>ConnectionReaper<br/>AcceptWorkerSupervisor"] --> UPS["H2 and H1 registries,<br/>supervisors and sweeper<br/>(H1Dialer pools: off by default)"] --> LSN["HttpProxyServer<br/>:8888"]
     end
     subgraph ISLAND["RecordingAndCleanupSupervisor · one_for_one"]
         direction LR
@@ -166,17 +166,40 @@ Reading the children in start order:
   hand handler monitoring to it instead of blocking their own accept loops.
 . The upstream-side registries and supervisors precede the listener because
   the codecs acquire HTTP/2 holders and HTTP/1.1 pool connections through
-  them on the first request.
+  them on the first request. The `H1Dialer` fleet is spliced in at the same
+  point but is empty on a default install: `H1Dialer.pool_specs/0` returns
+  `[]` unless `:h1_eager_dial` is on, because sixteen always-on GenServers
+  inside the `:rest_for_one` chain earn nothing when their only caller is
+  the eager-dial path (<<streaming-path>>).
 . `HttpProxyServer` is last. Its port and accept-worker count come from
   `:proxy` (environment overrides) with `:proxy_defaults` (`config.exs`) as
-  fallback: 8888 and 10 workers by default.
+  fallback: 8888 and 10 workers by default. It is also the one member of
+  this list that can be absent: `DISABLE_PROXY_SERVER=true` drops it,
+  leaving a web-only node where everything above still starts but nothing
+  binds 8888. The test suite runs this way, and `GET /up` knows the shape,
+  answering 200 with a "proxy server disabled" note rather than the 503 it
+  returns when the listener should be there and is not.
+
+One table does not follow the application-ownership pattern from the
+previous section. `ConnectionTracker`'s table is created in
+`HttpProxyServer.init/1`, so the listener owns it and a listener restart
+wipes it. Handlers are spawned unlinked and survive that restart, but with
+no row describing them: registration is guarded by a table-exists check, so
+the writes are dropped rather than crashing the handler. Connections
+established before a listener restart are therefore invisible to the
+connection count, the monitor and the shutdown drain afterwards.
 
 The restart intensity, 10 restarts in 10 seconds, is chosen explicitly and
 the reasoning is in the module. Each cascade through the listener costs
 roughly ten seconds of graceful drain, so a slow cascade can never trip the
 limit. The ceiling only matters for fast failures such as a child crashing in
 `init/1` during a database outage, where it rides out a brief blip instead of
-giving up after three attempts.
+giving up after three attempts. If the budget is exhausted, `Proxy.Supervisor`
+dies and the application supervisor restarts it under OTP's default of three
+in five seconds; exhaust that and the application stops. That is the intended
+outcome: a proxy tree that cannot come up should end as a node the
+orchestrator replaces, not as a half-started VM that still answers health
+checks.
 
 === The recording island
 
@@ -269,9 +292,11 @@ configured. Tenant-level and site-level gating are runtime concerns of the
 It is a `:one_for_one` sibling of the forward proxy on purpose: a reverse
 listener restart never bounces the forward proxy and the reverse of that is
 also true. Its children are `SiteCache` and two `Listener` instances,
-`:plain` on 8080 and `:tls` on 8443, each with its own accept workers. Each
-listener binds its port in its own `init/1`, so both ports are listening by
-the time the supervisor's `start_link/2` returns.
+`:plain` and `:tls`, on 8080 and 8443 by default and overridable through
+`REVERSE_PROXY_HTTP_PORT` and `REVERSE_PROXY_TLS_PORT`. Both read the one
+`:accept_workers` value, four by default, and each runs its own pool of that
+size. Each listener binds its port in its own `init/1`, so both ports are
+listening by the time the supervisor's `start_link/2` returns.
 
 === After the tree is up
 
@@ -291,7 +316,9 @@ tasks that need the tree but must not delay it. Each is a fire-and-forget
 * Provision the secure-ingress endpoint certificate when nothing was
   provided through `SECURE_INGRESS_CERTFILE` and `SECURE_INGRESS_KEYFILE`
   and the feature is licensed. Idempotent, and it also re-materialises the
-  certificate files on a fresh node whose data directory was wiped.
+  certificate files on a fresh node whose data directory was wiped. The test
+  environment turns it off through `provision_endpoint_cert: false`, for
+  the same sandbox reason as the Observatory seed.
 * Attach telemetry handlers (`PassthroughMetrics`, `RoutingRulesHandler`).
   These run synchronously.
 * Start this instance's private Observatory run queue in Oban with
@@ -310,4 +337,37 @@ time the listener's `terminate/2` marks the node as shutting down, Phoenix
 has already stopped answering `GET /up`. A load balancer polling that route
 never saw a 503, only refused connections, and evicted the node abruptly.
 Marking the node as draining in `prep_stop/1` gives the balancer a window in
-which `GET /up` answers 503 while in-flight requests finish.
+which `GET /up` answers 503 while in-flight requests finish. The window is
+`shutdown_drain_hold_seconds`, zero by default and capped at 120: a hold
+longer than the orchestrator's grace period would be `SIGKILL`ed mid-sleep
+before any connection is drained, which is worse than no hold at all.
+
+The drain itself runs in the listener's `terminate/2`, once the tree starts
+coming down. It closes the listen socket, so the accept workers exit on
+their own, and sets the `:shutting_down` flag that the HTTP/1.1 keep-alive
+loops and the `CONNECT` path check before reading the next request. A
+handler in the middle of a response therefore finishes it and then exits; a
+fresh connection is answered 503. `ConnectionTracker.shutdown_all/1` then
+walks every registered connection in five phases, bounded by
+`shutdown_drain_seconds` (ten by default):
+
+* HTTP/2 connections receive `GOAWAY` and WebSocket relays a `Close(1001)`;
+  a connection that never established a protocol is killed at once.
+* A soft window of half the budget lets mid-request HTTP/1.1 handlers finish
+  naturally.
+* Survivors parked in a blocking `recv` between keep-alive requests never
+  saw the flag, so their sockets are `shutdown(:read_write)` to unblock
+  them into the normal cleanup path.
+* The rest of the budget waits for those, plus any HTTP/2 or WebSocket
+  handler still winding down.
+* Whatever is left is force-killed, and a second snapshot sweeps up
+  connections that registered during the drain.
+
+The tracker is shared, so reverse-ingress connections (<<reverse-ingress>>)
+are drained by the same walk even though their own supervisor stops first:
+their handlers are unlinked processes and outlive the reverse listener. The
+listener's child spec sets its shutdown timeout to the budget plus three
+seconds so the supervisor does not `:brutal_kill` it mid-drain, and
+`ExchangeBuffer` sits earlier in the `:rest_for_one` chain, so it is still
+alive to flush the last exchanges the drain recorded. An orchestrator's stop
+grace period must exceed hold plus drain plus five seconds.
