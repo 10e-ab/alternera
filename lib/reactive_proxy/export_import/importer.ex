@@ -306,6 +306,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {["response", "status_code"], :status_code},
       {["response", "delay_ms"], :response_delay_ms},
       {["response", "content_type"], :response_content_type},
+      {["response", "content_encoding"], :response_content_encoding},
       {["response", "headers"], :response_headers}
     ]
 
@@ -544,10 +545,31 @@ defmodule ReactiveProxy.ExportImport.Importer do
     case apply_settings_update(tenant, :update_recording, recording, actor) do
       {:ok, tenant} ->
         # Apply more settings categories
-        tenant = try_update_settings(tenant, :update_protocol, settings["protocol"], actor)
+        # The export splits the protocol action's fields into "protocol" and
+        # "ssl" blocks for readability; both are owned by :update_protocol.
+        tenant =
+          try_update_settings(
+            tenant,
+            :update_protocol,
+            merge_settings(settings["protocol"], settings["ssl"] || %{}),
+            actor
+          )
+
         tenant = try_update_settings(tenant, :update_rate_limits, settings["rate_limits"], actor)
         tenant = try_update_settings(tenant, :update_pool_settings, settings["pool"], actor)
-        tenant = try_update_settings(tenant, :update_masking, settings["masking"], actor)
+
+        # Same split for masking: the "redaction" block carries the permanent
+        # redaction rules, which the resource keeps in the masking group. An
+        # export written before the block existed has no "redaction" key and
+        # imports the mask lists alone, exactly as before.
+        tenant =
+          try_update_settings(
+            tenant,
+            :update_masking,
+            merge_settings(settings["masking"], settings["redaction"] || %{}),
+            actor
+          )
+
         # The export's "storage" section mixes the storage CAPS
         # (max_*_storage_mb, cleanup_interval_hours, compiled_versions_to_keep —
         # accepted only by :update_retention) with the body-buffer tuning that
@@ -566,13 +588,19 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
         tenant = try_update_settings(tenant, :update_storage_settings, storage_tuning, actor)
 
-        _tenant =
+        tenant =
           try_update_settings(
             tenant,
             :update_connection_quota,
             settings["connection_quota"],
             actor
           )
+
+        tenant = try_update_settings(tenant, :update_monitor, settings["monitor"], actor)
+        tenant = try_update_settings(tenant, :update_testing, settings["testing"], actor)
+
+        _tenant =
+          try_update_settings(tenant, :update_reverse_proxy, settings["reverse_proxy"], actor)
 
         update_in(results, [:settings, :updated], &(&1 + 1))
 
@@ -594,6 +622,21 @@ defmodule ReactiveProxy.ExportImport.Importer do
             acc
         end
       end)
+
+    # An export always carries the licensed knobs (staleness tuning, per-table
+    # retention, bridging, rate limits) at whatever the source had them. The
+    # resource policies refuse a WHOLE update when any of them moves to a
+    # non-default value unlicensed — which used to drop every free-tier field
+    # in the same block on import — and do not run at all without an actor,
+    # which used to write the licensed knobs onto a Free tenant. Strip them
+    # first, from the same table the policies use; the rest of the block lands.
+    {atom_params, stripped} = Tenant.strip_unlicensed_settings(atom_params)
+
+    Enum.each(stripped, fn {feature, fields} ->
+      Logger.warning(
+        "Import: skipping #{inspect(fields)} for #{action} — #{inspect(feature)} is not enabled"
+      )
+    end)
 
     opts = if actor, do: [actor: actor], else: [authorize?: false]
 
@@ -710,6 +753,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       status_code: get_in(data, ["response", "status_code"]) || 200,
       response_delay_ms: get_in(data, ["response", "delay_ms"]) || 0,
       response_content_type: get_in(data, ["response", "content_type"]),
+      response_content_encoding: get_in(data, ["response", "content_encoding"]),
       response_headers: get_in(data, ["response", "headers"]) || %{}
     }
     # The resource's create/update hooks derive response_storage_type from

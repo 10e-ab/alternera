@@ -179,6 +179,10 @@ defmodule ReactiveProxy.Mcp.TestingTools do
         default 0
       end
 
+      argument :response_content_encoding, :string do
+        description "Content-Encoding re-applied to the body at serve time when the request accepts it: gzip, deflate, br or zstd; negotiate picks the client's preferred coding (null = serve as stored)"
+      end
+
       run fn input, context ->
         try do
           actor = Map.get(context, :actor)
@@ -210,7 +214,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             status_code: input.arguments[:status_code],
             response_headers: input.arguments[:response_headers],
             response_text_body: input.arguments[:response_text_body],
-            response_delay_ms: input.arguments[:response_delay_ms]
+            response_delay_ms: input.arguments[:response_delay_ms],
+            response_content_encoding: input.arguments[:response_content_encoding]
           }
 
           # Remove nil values
@@ -290,6 +295,10 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       argument :response_delay_ms, :integer do
         description "Updated response delay"
+      end
+
+      argument :response_content_encoding, :string do
+        description "Content-Encoding re-applied at serve time (gzip, deflate, br, zstd, or negotiate for the client's preference); pass \"\" to clear"
       end
 
       run fn input, context ->
@@ -1417,6 +1426,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       "response_binary_body" => test.response_binary_body,
       "response_delay_ms" => test.response_delay_ms || 0,
       "response_content_type" => test.response_content_type,
+      "response_content_encoding" => test.response_content_encoding,
       # environment_id drives runtime {{VARIABLE}} loading; inserted_at
       # drives interpreted-order tie-breaking (see TestsCompiler).
       "environment_id" => test.environment_id,
@@ -1520,6 +1530,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       response_headers: test.response_headers,
       response_text_body: test.response_text_body,
       response_delay_ms: test.response_delay_ms,
+      response_content_encoding: test.response_content_encoding,
       inserted_at: test.inserted_at,
       updated_at: test.updated_at
     }

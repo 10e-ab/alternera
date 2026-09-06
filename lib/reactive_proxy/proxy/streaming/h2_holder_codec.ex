@@ -48,6 +48,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
 
   alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Proxy.Streaming.BodyRateFloor
   alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Settings.Defaults
@@ -314,6 +315,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       idle_timeout_ms:
         Keyword.get(opts, :idle_timeout_ms) ||
           resolve_idle_timeout_ms(Keyword.get(opts, :tenant_id)),
+      # Per-stream request-body floor for the streams this codec reads itself
+      # (see `arm_body_floor/4`): idle bound = the tenant's read timeout, as
+      # the bridge translator uses; rate floor = the tenant's setting.
+      # Explicit opts (tests) win.
+      body_floor_idle_ms:
+        Keyword.get(opts, :body_floor_idle_ms) || tenant_read_timeout_ms(tenant_id) ||
+          @idle_timeout_ms,
+      body_min_rate:
+        Keyword.get(opts, :body_min_rate_bytes_per_sec) || tenant_body_min_rate(tenant_id),
       # Override for upstream resolution: when set, all streams on this
       # connection use this value as the effective `:authority` for
       # picking the upstream host:port. Set by Http2Handler when the
@@ -570,30 +580,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # `read_timeout_ms` when that is larger — a tenant configured for long-poll /
   # sparse-SSE upstreams (e.g. 300s) must not have its H2 connection reaped at
   # 30s mid-exchange. An explicit `:idle_timeout_ms` opt (tests) wins outright.
-  defp resolve_idle_timeout_ms(nil), do: @idle_timeout_ms
+  defp resolve_idle_timeout_ms(tenant_id),
+    do: max(@idle_timeout_ms, tenant_read_timeout_ms(tenant_id) || 0)
 
-  defp resolve_idle_timeout_ms(tenant_id) when is_binary(tenant_id) do
-    tenant_read_timeout =
-      try do
-        case ReactiveProxy.Settings.get_pool_setting(tenant_id, :read_timeout_ms) do
-          ms when is_integer(ms) and ms > 0 -> ms
-          _ -> 0
-        end
-      rescue
-        # W8.11: falling back to the default idle timeout is right, but the
-        # settings-lookup failure itself must not be silent (error-logging
-        # rule) — it can mean the settings cache is broken for the tenant.
-        e ->
-          Logger.warning(
-            "[H2HolderCodec] read_timeout_ms lookup failed for tenant=#{tenant_id} " <>
-              "(using default idle timeout): #{Exception.message(e)}"
-          )
+  # The tenant's `read_timeout_ms`, or nil when there is no tenant or the
+  # lookup failed.
+  defp tenant_read_timeout_ms(nil), do: nil
 
-          0
-      end
+  defp tenant_read_timeout_ms(tenant_id) when is_binary(tenant_id) do
+    case ReactiveProxy.Settings.get_pool_setting(tenant_id, :read_timeout_ms) do
+      ms when is_integer(ms) and ms > 0 -> ms
+      _ -> nil
+    end
+  rescue
+    # W8.11: falling back to the default is right, but the settings-lookup
+    # failure itself must not be silent (error-logging rule) — it can mean
+    # the settings cache is broken for the tenant.
+    e ->
+      Logger.warning(
+        "[H2HolderCodec] read_timeout_ms lookup failed for tenant=#{tenant_id} " <>
+          "(using default idle timeout): #{Exception.message(e)}"
+      )
 
-    max(@idle_timeout_ms, tenant_read_timeout)
+      nil
   end
+
+  # The tenant's request-body rate floor (bytes/sec, 0 = off), resolved once
+  # per connection. `get_pool_setting/2` falls back to the global default.
+  defp tenant_body_min_rate(nil), do: Defaults.inbound_body_min_rate_bytes_per_sec()
+
+  defp tenant_body_min_rate(tenant_id),
+    do: ReactiveProxy.Settings.get_pool_setting(tenant_id, :inbound_body_min_rate_bytes_per_sec)
 
   ## ── main loop ──────────────────────────────────────────────────────────
 
@@ -699,6 +716,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:translator, ref, event} ->
         {:cont, handle_translator_event(state, ref, event)}
+
+      {:body_floor_check, sid, token} ->
+        {:cont, check_body_floor(state, sid, token)}
 
       {:stream_budget_update, per_connection} ->
         # StreamBudget AIMD governor re-advertised this tenant's per-connection
@@ -1252,19 +1272,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     %{rule_meta: rule_meta, spy_info: spy_info} = pending_meta_for(state, sid)
 
-    entry = %{
-      handle: nil,
-      ref: nil,
-      claimed?: false,
-      mock_served?: false,
-      deferred?: true,
-      deferred_headers: decoded,
-      deferred_data: [],
-      inspection_buffer: inspection_buffer,
-      rec: nil,
-      rule_meta: rule_meta,
-      spy_info: spy_info
-    }
+    # A stream is deferred precisely because its body is still to come, so
+    # the floor is always armed here.
+    entry =
+      arm_body_floor(
+        state,
+        sid,
+        %{
+          handle: nil,
+          ref: nil,
+          claimed?: false,
+          mock_served?: false,
+          deferred?: true,
+          deferred_headers: decoded,
+          deferred_data: [],
+          inspection_buffer: inspection_buffer,
+          rec: nil,
+          rule_meta: rule_meta,
+          spy_info: spy_info
+        },
+        false
+      )
 
     %{
       state
@@ -2292,17 +2320,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           |> Recording.capture_response_headers(h2_response_headers)
           |> Recording.capture_response_data(body_bin)
 
-        entry = %{
-          handle: nil,
-          ref: nil,
-          claimed?: false,
-          mock_served?: true,
-          rec: rec,
-          rule_meta: rule_meta,
-          spy_info: spy_info,
-          original_decoded: original_decoded,
-          mock_test_meta: mock_test_meta
-        }
+        entry =
+          arm_body_floor(
+            state,
+            sid,
+            %{
+              handle: nil,
+              ref: nil,
+              claimed?: false,
+              mock_served?: true,
+              rec: rec,
+              rule_meta: rule_meta,
+              spy_info: spy_info,
+              original_decoded: original_decoded,
+              mock_test_meta: mock_test_meta
+            },
+            inbound_end_stream?
+          )
 
         state = %{
           state
@@ -2357,12 +2391,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     %{state | flow: H2FlowControl.consume_connection_send(state.flow, bytes)}
   end
 
-  defp normalize_mock_headers(headers) when is_map(headers) do
-    Enum.map(headers, fn {k, v} -> {String.downcase(to_string(k)), to_string(v)} end)
-  end
+  # Framing and connection-specific fields never travel on an H2 stream: the
+  # DATA frames delimit the body, and RFC 9113 §8.2.2 forbids the rest. A
+  # mock authored over the API or imported can carry a `content-length` (the
+  # H1 door re-synthesizes its framing; this door forwarded the header as
+  # written), and once serve-time re-compression shrinks the body a stored
+  # length is simply wrong — a strict client treats the mismatch as a
+  # malformed response (PROTOCOL_ERROR).
+  @mock_framing_headers ~w(content-length transfer-encoding connection keep-alive proxy-connection upgrade)
 
-  defp normalize_mock_headers(headers) when is_list(headers) do
-    Enum.map(headers, fn {k, v} -> {String.downcase(to_string(k)), to_string(v)} end)
+  defp normalize_mock_headers(headers) when is_map(headers) or is_list(headers) do
+    headers
+    |> Enum.map(fn {k, v} -> {String.downcase(to_string(k)), to_string(v)} end)
+    |> Enum.reject(fn {k, _v} -> k in @mock_framing_headers end)
   end
 
   defp normalize_mock_headers(_), do: []
@@ -2817,11 +2858,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp dispatch_inbound_data(state, sid, end_stream?, payload) do
     case Map.fetch(state.streams, sid) do
-      {:ok, %{mock_served?: true}} ->
+      {:ok, %{mock_served?: true} = entry} ->
         # Mock already served on this stream — discard the request body
         # but keep acking flow control (above) so the client can finish.
         # Release on end_stream so the synthetic exchange is recorded.
-        if end_stream?, do: release_stream(state, sid), else: state
+        if end_stream? do
+          release_stream(state, sid)
+        else
+          entry = progress_body_floor(entry, byte_size(payload), false)
+          %{state | streams: Map.put(state.streams, sid, entry)}
+        end
 
       {:ok, %{bridge_translator: translator, rec: rec} = entry} ->
         # T026: H2→H1 bridge — forward DATA chunks to the translator,
@@ -2849,7 +2895,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # {:send_error, _} event (see the send-path note above).
         :ok = H2ConnectionHolder.send_data_async(handle, payload, end_stream?)
         new_rec = Recording.capture_request_data(entry.rec, payload)
-        %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
+        entry = progress_body_floor(%{entry | rec: new_rec}, byte_size(payload), end_stream?)
+        %{state | streams: Map.put(state.streams, sid, entry)}
 
       _ ->
         dispatch_data_without_stream(state, sid)
@@ -3259,11 +3306,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         _ -> entry.inspection_buffer
       end
 
-    new_entry = %{
-      entry
-      | deferred_data: [payload | entry.deferred_data],
-        inspection_buffer: new_buffer
-    }
+    new_entry =
+      %{
+        entry
+        | deferred_data: [payload | entry.deferred_data],
+          inspection_buffer: new_buffer
+      }
+      |> progress_body_floor(byte_size(payload), end_stream?)
 
     state = %{state | streams: Map.put(state.streams, sid, new_entry)}
 
@@ -4019,17 +4068,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # replaces this row under the same `record_id`.
       Recording.emit_pending(rec, pending_recording_ctx(state))
 
-      streams =
-        Map.put(state.streams, inbound_sid, %{
-          handle: handle,
-          ref: handle.ref,
-          claimed?: claimed?,
-          rec: rec,
-          rule_meta: rule_meta,
-          spy_info: spy_info,
-          original_decoded: original_decoded,
-          outbound_connection_id: Map.get(handle, :outbound_record_id)
-        })
+      entry =
+        arm_body_floor(
+          state,
+          inbound_sid,
+          %{
+            handle: handle,
+            ref: handle.ref,
+            claimed?: claimed?,
+            rec: rec,
+            rule_meta: rule_meta,
+            spy_info: spy_info,
+            original_decoded: original_decoded,
+            outbound_connection_id: Map.get(handle, :outbound_record_id)
+          },
+          end_stream?
+        )
+
+      streams = Map.put(state.streams, inbound_sid, entry)
 
       stream_by_ref = Map.put(state.stream_by_ref, handle.ref, inbound_sid)
 
@@ -4354,7 +4410,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
                # Honour the tenant's read timeout for the translator's per-event idle
                # guard (was silently using the translator's 30s default).
                recv_timeout_ms:
-                 ReactiveProxy.Settings.get_pool_setting(state.tenant_id, :read_timeout_ms)
+                 ReactiveProxy.Settings.get_pool_setting(state.tenant_id, :read_timeout_ms),
+               # Throughput floor on the inbound request body (bytes/sec, 0 = off);
+               # the translator reads the bridged body itself, so it owns the
+               # floor for this stream (see `arm_body_floor/4` for the rest).
+               min_body_rate_bytes_per_sec: state.body_min_rate
              ]
          ) do
       {:ok, translator_handle} ->
@@ -5038,11 +5098,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # `:flow_resumed` (holder drained the stream's pending queue) clears the pause
   # and flushes the credit that accumulated in `stream_drained` while paused.
   defp dispatch_to_inbound(state, sid, :flow_paused) do
-    %{state | holder_flow_paused: MapSet.put(state.holder_flow_paused, sid)}
+    state = %{state | holder_flow_paused: MapSet.put(state.holder_flow_paused, sid)}
+    update_stream_entry(state, sid, &pause_body_floor/1)
   end
 
   defp dispatch_to_inbound(state, sid, :flow_resumed) do
     state = %{state | holder_flow_paused: MapSet.delete(state.holder_flow_paused, sid)}
+    state = update_stream_entry(state, sid, &resume_body_floor/1)
     maybe_send_window_update(state, sid)
   end
 
@@ -5238,6 +5300,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     release_stream(state, sid, failure?: true)
   end
 
+  # The inbound request body never completed — the client went silent
+  # (`:inbound_body_timeout`) or dripped under the tenant's rate floor
+  # (`:inbound_body_too_slow`, see `BodyRateFloor`). Its fault, on this hop, so
+  # it gets the same 408 the H1 door sends: RFC 9113 §8.1 lets a server answer
+  # before the request is complete when the response does not depend on the
+  # unsent part, then ask the client to stop with RST_STREAM(NO_ERROR) — which
+  # the client MUST NOT treat as discarding the response. A bare RST with an
+  # error code (the generic clause below) would reach the client as a nameless
+  # stream error and land in the recording as a status-less failure; this way
+  # both see a 408, and the reason in the log says which kind.
+  defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason})
+       when reason in [:inbound_body_timeout, :inbound_body_too_slow] do
+    refuse_slow_request_body(state, sid, reason)
+  end
+
   defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason}) do
     Logger.warning("[H2HolderCodec] bridge exchange failed sid=#{sid}: #{inspect(reason)}")
     # Map refusal reasons WE cause (`:no_capacity`) or upstream drain
@@ -5247,6 +5324,147 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     state = count_refusal_if_refused(state, reason)
     state = send_inbound_rst(state, sid, h2_internal_error_for(reason))
     release_stream(state, sid, failure?: true)
+  end
+
+  ## ── inbound request-body floor (streams the codec reads itself) ────────
+  #
+  # The H2→H1 bridge hands its request body to the translator, which reads it
+  # under a `BodyRateFloor` of its own. The streams THIS codec reads — the
+  # same-protocol H2→H2 stream, the deferred (body-inspection) stream and the
+  # mock-served stream — had no per-stream bound at all: the only clock was
+  # the connection idle timeout, which any frame on any stream (or a PING)
+  # resets, so one DATA byte per idle window held an upstream stream and a
+  # StreamBudget slot for ever, and the tenant's floor did not apply. Frames
+  # arrive here as messages rather than blocking reads, so the floor is
+  # checked by a timer: armed at the deadline, re-armed for whatever the
+  # progress since bought, and answered with the same 408 the other doors
+  # send when it finds the deadline passed. The token ties a timer to the
+  # arming that scheduled it, so a stream re-armed (promoted out of deferral)
+  # or released in between is left alone.
+  defp arm_body_floor(_state, _sid, entry, true = _inbound_done?), do: entry
+
+  defp arm_body_floor(state, sid, entry, false = _inbound_done?) do
+    floor = BodyRateFloor.new(state.body_floor_idle_ms, state.body_min_rate)
+    token = make_ref()
+    schedule_body_floor_check(sid, token, BodyRateFloor.remaining(floor))
+    Map.merge(entry, %{body_floor: floor, body_floor_token: token})
+  end
+
+  defp schedule_body_floor_check(sid, token, delay_ms) do
+    Process.send_after(self(), {:body_floor_check, sid, token}, delay_ms)
+  end
+
+  # Client DATA is progress; END_STREAM retires the floor.
+  defp progress_body_floor(entry, _bytes, true = _end_stream?),
+    do: Map.drop(entry, [:body_floor, :body_floor_token, :body_floor_paused_at])
+
+  defp progress_body_floor(%{body_floor: %BodyRateFloor{} = floor} = entry, bytes, false),
+    do: %{entry | body_floor: BodyRateFloor.progress(floor, bytes)}
+
+  defp progress_body_floor(entry, _bytes, false), do: entry
+
+  # While the upstream holder is flow-paused the client is being throttled by
+  # US (its stream window is withheld), so its silence is not charged; the
+  # paused span is handed back with `exclude/2` on resume.
+  defp pause_body_floor(%{body_floor: %BodyRateFloor{}} = entry),
+    do: Map.put_new(entry, :body_floor_paused_at, BodyRateFloor.now())
+
+  defp pause_body_floor(entry), do: entry
+
+  defp resume_body_floor(
+         %{body_floor: %BodyRateFloor{} = floor, body_floor_paused_at: paused_at} = entry
+       ) do
+    paused_ms = max(BodyRateFloor.now() - paused_at, 0)
+
+    entry
+    |> Map.put(:body_floor, BodyRateFloor.exclude(floor, paused_ms))
+    |> Map.delete(:body_floor_paused_at)
+  end
+
+  defp resume_body_floor(entry), do: entry
+
+  defp check_body_floor(state, sid, token) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{body_floor: %BodyRateFloor{} = floor, body_floor_token: ^token} = entry} ->
+        if Map.has_key?(entry, :body_floor_paused_at) do
+          # Throttled by us; look again once a full idle window has passed.
+          schedule_body_floor_check(sid, token, floor.idle_ms)
+          state
+        else
+          case BodyRateFloor.remaining(floor) do
+            0 ->
+              refuse_slow_request_body(state, sid, BodyRateFloor.expired_reason(floor))
+
+            remaining ->
+              schedule_body_floor_check(sid, token, remaining)
+              state
+          end
+        end
+
+      _ ->
+        # Released, retired by END_STREAM, or re-armed since this was scheduled.
+        state
+    end
+  end
+
+  # The inbound request body never completed — the client went silent
+  # (`:inbound_body_timeout`) or dripped under the tenant's rate floor
+  # (`:inbound_body_too_slow`, see `BodyRateFloor`). Its fault, on this hop, so
+  # it gets the same 408 the H1 door sends: RFC 9113 §8.1 lets a server answer
+  # before the request is complete when the response does not depend on the
+  # unsent part, then ask the client to stop with RST_STREAM(NO_ERROR) — which
+  # the client MUST NOT treat as discarding the response. A bare RST with an
+  # error code would reach the client as a nameless stream error and land in
+  # the recording as a status-less failure; this way both see a 408, and the
+  # reason in the log says which kind. Shared by the bridge (whose translator
+  # reports the expiry) and the timer check above.
+  defp refuse_slow_request_body(state, sid, reason) do
+    entry = Map.get(state.streams, sid, %{})
+    Logger.warning("[H2HolderCodec] request body refused sid=#{sid}: #{inspect(reason)}")
+
+    # Cancel the upstream half of a same-protocol stream. A bridge translator
+    # has already given up by the time its `:exchange_failed` lands here.
+    case entry do
+      %{handle: handle} when not is_nil(handle) ->
+        H2ConnectionHolder.reset_stream(handle, h2_cancel())
+
+      _ ->
+        :ok
+    end
+
+    # Mid-upload by definition, but read the state rather than assume: the
+    # RST(NO_ERROR) is owed only while the client is still sending (§8.1).
+    inbound_done? = inbound_done?(state, sid) or Map.get(entry, :inbound_done?, false)
+
+    state =
+      if Map.get(entry, :mock_served?, false) do
+        # The response already went out; only the upload is left to stop.
+        state
+      else
+        status = BodyRateFloor.refusal_status()
+        body = BodyRateFloor.refusal_body(reason)
+
+        synthesized = [
+          {":status", Integer.to_string(status)},
+          {"content-type", "text/plain"},
+          {"content-length", Integer.to_string(byte_size(body))}
+        ]
+
+        state
+        |> capture_response_headers_in_rec(sid, synthesized)
+        |> capture_response_data_in_rec(sid, body)
+        |> send_bridge_refused(sid, status, body)
+      end
+
+    state = if inbound_done?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
+    release_stream(state, sid, failure?: true)
+  end
+
+  defp update_stream_entry(state, sid, fun) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, entry} -> %{state | streams: Map.put(state.streams, sid, fun.(entry))}
+      :error -> state
+    end
   end
 
   ## ── send-side flow control + DATA framing ────────────────────────────
@@ -5794,9 +6012,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   ## ── recording helpers ─────────────────────────────────────────────────
 
+  # A deferred stream carries no accumulator yet (`rec: nil`), so the guards
+  # match the trailers variant below.
   defp capture_response_headers_in_rec(state, sid, decoded) do
     case Map.fetch(state.streams, sid) do
-      {:ok, %{rec: rec} = entry} ->
+      {:ok, %{rec: rec} = entry} when not is_nil(rec) ->
         new_rec = Recording.capture_response_headers(rec, decoded)
         %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
 
@@ -5820,7 +6040,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp capture_response_data_in_rec(state, sid, bytes) do
     case Map.fetch(state.streams, sid) do
-      {:ok, %{rec: rec} = entry} ->
+      {:ok, %{rec: rec} = entry} when not is_nil(rec) ->
         new_rec = Recording.capture_response_data(rec, bytes)
         %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
 

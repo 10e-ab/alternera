@@ -2167,6 +2167,22 @@
                 </div>
                 <div>
                   <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Min Request Body Rate (bytes/sec)
+                  </label>
+                  <input
+                    type="number"
+                    name="form[inbound_body_min_rate_bytes_per_sec]"
+                    value={@form_data["inbound_body_min_rate_bytes_per_sec"]}
+                    placeholder={"#{@defaults.inbound_body_min_rate_bytes_per_sec} (default)"}
+                    min="0"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                    Slowest upload the proxy waits for, measured only while waiting on the client. 0 disables
+                  </p>
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                     Upstream Connect Timeout (ms)
                   </label>
                   <input
@@ -2326,6 +2342,18 @@
               <span class="text-gray-600 dark:text-gray-300 italic">
                 {@defaults.read_timeout_ms} ms (global default)
               </span>
+            <% end %>
+          </:item>
+          <:item label="Min Request Body Rate">
+            <%= cond do %>
+              <% @tenant.inbound_body_min_rate_bytes_per_sec == 0 -> %>
+                disabled
+              <% @tenant.inbound_body_min_rate_bytes_per_sec -> %>
+                {@tenant.inbound_body_min_rate_bytes_per_sec} bytes/sec
+              <% true -> %>
+                <span class="text-gray-600 dark:text-gray-300 italic">
+                  {@defaults.inbound_body_min_rate_bytes_per_sec} bytes/sec (global default)
+                </span>
             <% end %>
           </:item>
         </.reactive_detail_list>

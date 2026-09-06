@@ -58,6 +58,9 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestIdHeader
 
+  # The codings `TestExecutor` can re-apply at serve time (`Compression.compress/2`).
+  @serve_time_encodings ~w(gzip deflate br zstd)
+
   # Headers the proxy owns on the wire — serving a recorded copy of these would
   # contradict the response actually being sent.
   @proxy_managed_headers [
@@ -155,6 +158,7 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       response_is_truncated: exchange.response_is_truncated,
       response_time_us: exchange.response_time_us,
       response_delay_ms: 0,
+      response_content_encoding: response_content_encoding(exchange, type),
       client_ip: exchange.client_ip,
       user_agent: Test.cap_metadata(exchange.user_agent),
       created_from_request_id: exchange.id,
@@ -298,7 +302,16 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       }
     ]
 
-    test_id_conditions = if test_id, do: [TestIdHeader.condition(test_id)], else: []
+    # Generated iff the recorded request carried no usable id of its own — the
+    # gate reads that stamp (see `TestIdHeader.condition/2`).
+    test_id_conditions =
+      if test_id,
+        do: [
+          TestIdHeader.condition(test_id,
+            generated: not TestIdHeader.adopted?(exchange.request_headers)
+          )
+        ],
+        else: []
 
     (base ++ test_id_conditions ++ reactive_header_conditions(exchange))
     |> Enum.with_index()
@@ -338,7 +351,9 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       on the streaming path, commit-time in the recorder — the recorder keeps
       the header on the row on purpose) — serving the stored plaintext labeled
       `content-encoding: gzip` would make clients that honor the header fail to
-      decode the replay.
+      decode the replay. The coding is not lost: `response_content_encoding/2`
+      carries it into the mock's `response_content_encoding`, and the executor
+      re-applies it at serve time for clients that accept it.
 
   Every other type keeps the headers exactly as recorded. A spy's stored
   response headers are never emitted — they are the reference
@@ -397,6 +412,36 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       headers
     end
   end
+
+  @doc """
+  The `Content-Encoding` a mock built from `exchange` re-applies at serve time.
+
+  Set only for a mock, and only when the recorder decompressed the response
+  before storing it — that is the one case where the stored body and the
+  recorded `content-encoding` header disagree, and `response_headers/3` drops
+  the header. The coding is normalized to the token the executor compresses
+  with (`x-gzip` is `gzip`); a coding the executor cannot produce yields nil,
+  as does a body stored as recorded, which replays with its own header.
+  """
+  @spec response_content_encoding(struct() | map(), atom()) :: String.t() | nil
+  def response_content_encoding(exchange, :mock) do
+    if Map.get(exchange, :response_body_decompressed) == true do
+      case HeaderUtils.get_header_case_insensitive(
+             Map.get(exchange, :response_headers) || %{},
+             "content-encoding"
+           ) do
+        value when is_binary(value) ->
+          encoding = value |> String.trim() |> String.downcase()
+          encoding = if encoding == "x-gzip", do: "gzip", else: encoding
+          if encoding in @serve_time_encodings, do: encoding
+
+        _ ->
+          nil
+      end
+    end
+  end
+
+  def response_content_encoding(_exchange, _type), do: nil
 
   # Only mocks and spies reach this, and both always have an id, which carries its
   # own condition — so the test-id header is skipped here rather than restated.

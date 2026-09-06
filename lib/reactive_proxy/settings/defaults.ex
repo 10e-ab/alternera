@@ -418,6 +418,15 @@ defmodule ReactiveProxy.Settings.Defaults do
           :read_timeout_ms,
           Keyword.get(proxy_defaults, :outbound_read_timeout_ms, 30_000)
         ),
+      # Inbound setting — read from :inbound config (env var override), not :outbound.
+      # Bytes per second the client must sustain while the proxy waits on it
+      # (Apache mod_reqtimeout MinRate). 0 disables the floor.
+      inbound_body_min_rate_bytes_per_sec:
+        Keyword.get(
+          Application.get_env(:reactive_proxy, :inbound, []),
+          :body_min_rate_bytes_per_sec,
+          Keyword.get(proxy_defaults, :inbound_body_min_rate_bytes_per_sec, 500)
+        ),
       upstream_connect_timeout_ms:
         Keyword.get(
           outbound_config,
@@ -477,6 +486,10 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   @doc "Get default read timeout in ms"
   def read_timeout_ms, do: pool_defaults().read_timeout_ms
+
+  @doc "Get default inbound request-body rate floor in bytes per second (0 = disabled)"
+  def inbound_body_min_rate_bytes_per_sec,
+    do: pool_defaults().inbound_body_min_rate_bytes_per_sec
 
   @doc "Get default HTTP/2 idle timeout in ms"
   def http2_idle_timeout_ms, do: pool_defaults().http2_idle_timeout_ms

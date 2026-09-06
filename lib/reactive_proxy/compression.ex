@@ -33,6 +33,138 @@ defmodule ReactiveProxy.Compression do
   @zstd_decompress_buf_size 131_072
 
   @doc """
+  Whether an `Accept-Encoding` request header value accepts `encoding`
+  (RFC 9110 §12.5.3).
+
+  A missing or empty header accepts nothing here: the RFC lets a server pick
+  any coding then, but a client that did not ask (curl without
+  `--compressed`, a raw socket) expects identity, and the callers of this
+  function use it to decide whether to *add* compression to a response that
+  is stored uncompressed — identity is the safe reading. `*` stands for every
+  coding not named explicitly; a `q=0` refuses; `x-gzip` and `gzip` are the
+  same coding.
+
+  ## Examples
+
+      iex> ReactiveProxy.Compression.accepted?("gzip, deflate, br", "gzip")
+      true
+      iex> ReactiveProxy.Compression.accepted?("br;q=1.0, gzip;q=0", "gzip")
+      false
+      iex> ReactiveProxy.Compression.accepted?("*", "zstd")
+      true
+      iex> ReactiveProxy.Compression.accepted?(nil, "gzip")
+      false
+  """
+  @spec accepted?(String.t() | nil, encoding()) :: boolean()
+  def accepted?(accept_encoding, encoding) when is_binary(accept_encoding) do
+    quality(parse_accept_encoding(accept_encoding), canonical_coding(encoding)) > 0
+  end
+
+  def accepted?(_accept_encoding, _encoding), do: false
+
+  @doc """
+  Picks the coding a client prefers among `candidates`, from its
+  `Accept-Encoding` header value, or `nil` when it accepts none of them.
+
+  The client's `q` decides; among equally weighted codings the FIRST candidate
+  wins, so callers pass candidates in their own order of preference (gzip is
+  by far the cheapest to produce). Codings covered only by `*` inherit its
+  weight. A missing or empty header picks nothing, for the same reason
+  `accepted?/2` refuses it.
+
+  ## Examples
+
+      iex> ReactiveProxy.Compression.negotiate("gzip, deflate, br", ["gzip", "br", "zstd", "deflate"])
+      "gzip"
+      iex> ReactiveProxy.Compression.negotiate("gzip;q=0.5, br", ["gzip", "br", "zstd", "deflate"])
+      "br"
+      iex> ReactiveProxy.Compression.negotiate("*, gzip;q=0", ["gzip", "br"])
+      "br"
+      iex> ReactiveProxy.Compression.negotiate("identity", ["gzip", "br"])
+      nil
+  """
+  @spec negotiate(String.t() | nil, [encoding()]) :: encoding() | nil
+  def negotiate(accept_encoding, candidates)
+      when is_binary(accept_encoding) and is_list(candidates) do
+    entries = parse_accept_encoding(accept_encoding)
+
+    candidates
+    |> Enum.map(&{&1, quality(entries, canonical_coding(&1))})
+    |> Enum.filter(fn {_coding, q} -> q > 0 end)
+    |> Enum.max_by(fn {_coding, q} -> q end, fn -> nil end)
+    |> case do
+      {coding, _q} -> coding
+      nil -> nil
+    end
+  end
+
+  def negotiate(_accept_encoding, _candidates), do: nil
+
+  defp parse_accept_encoding(accept_encoding) do
+    accept_encoding
+    |> String.split(",", trim: true)
+    |> Enum.map(&parse_accept_entry/1)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  # The client's weight for a coding: its own entry, else the wildcard's,
+  # else nothing.
+  defp quality(entries, coding) do
+    case List.keyfind(entries, coding, 0) do
+      {_coding, q} ->
+        q
+
+      nil ->
+        case List.keyfind(entries, "*", 0) do
+          {"*", q} -> q
+          nil -> 0.0
+        end
+    end
+  end
+
+  defp canonical_coding(encoding),
+    do: encoding |> normalize_encoding() |> normalize_accept_coding()
+
+  defp parse_accept_entry(entry) do
+    case entry |> String.trim() |> String.split(";", trim: true) |> Enum.map(&String.trim/1) do
+      [] ->
+        nil
+
+      ["" | _] ->
+        nil
+
+      [coding | params] ->
+        q =
+          Enum.find_value(params, 1.0, fn param ->
+            case String.split(param, "=", parts: 2) do
+              [key, value] -> if String.downcase(String.trim(key)) == "q", do: parse_q(value)
+              _ -> nil
+            end
+          end)
+
+        {normalize_accept_coding(coding), q}
+    end
+  end
+
+  # Only gzip has an alias; `*` and identity stay as written so `*` keeps its
+  # wildcard meaning and identity never matches a real coding.
+  defp normalize_accept_coding("*"), do: "*"
+
+  defp normalize_accept_coding(coding) do
+    case String.downcase(coding) do
+      "x-gzip" -> "gzip"
+      other -> other
+    end
+  end
+
+  defp parse_q(value) do
+    case Float.parse(String.trim(value)) do
+      {q, _rest} -> q
+      :error -> 0.0
+    end
+  end
+
+  @doc """
   Returns list of supported compression encodings.
   """
   @spec supported_encodings() :: [String.t()]
@@ -63,23 +195,31 @@ defmodule ReactiveProxy.Compression do
 
       iex> ReactiveProxy.Compression.compress("hello", "unknown")
       {:error, :unsupported_encoding}
+
+  ## Options
+
+    * `:brotli_quality` — 0..11, default 11 (the library's maximum; slow on
+      large bodies). A serve-time caller passes a CDN-style 4–6.
+    * `:zstd_level` — zstd compression level, default 1.
   """
-  @spec compress(iodata(), encoding()) :: compress_result()
-  def compress(data, encoding) when is_binary(data) do
-    do_compress(data, normalize_encoding(encoding))
+  @spec compress(iodata(), encoding(), keyword()) :: compress_result()
+  def compress(data, encoding, opts \\ [])
+
+  def compress(data, encoding, opts) when is_binary(data) do
+    do_compress(data, normalize_encoding(encoding), opts)
   end
 
-  def compress(data, encoding) when is_list(data) do
-    compress(IO.iodata_to_binary(data), encoding)
+  def compress(data, encoding, opts) when is_list(data) do
+    compress(IO.iodata_to_binary(data), encoding, opts)
   end
 
-  defp do_compress(data, "gzip"), do: {:ok, :zlib.gzip(data)}
-  defp do_compress(data, "x-gzip"), do: {:ok, :zlib.gzip(data)}
-  defp do_compress(data, "deflate"), do: compress_deflate(data)
-  defp do_compress(data, "br"), do: compress_brotli(data)
-  defp do_compress(data, "zstd"), do: compress_zstd(data)
-  defp do_compress(_data, "identity"), do: {:error, :identity_no_compression}
-  defp do_compress(_data, _encoding), do: {:error, :unsupported_encoding}
+  defp do_compress(data, "gzip", _opts), do: {:ok, :zlib.gzip(data)}
+  defp do_compress(data, "x-gzip", _opts), do: {:ok, :zlib.gzip(data)}
+  defp do_compress(data, "deflate", _opts), do: compress_deflate(data)
+  defp do_compress(data, "br", opts), do: compress_brotli(data, opts)
+  defp do_compress(data, "zstd", opts), do: compress_zstd(data, opts)
+  defp do_compress(_data, "identity", _opts), do: {:error, :identity_no_compression}
+  defp do_compress(_data, _encoding, _opts), do: {:error, :unsupported_encoding}
 
   defp compress_deflate(data) do
     z = :zlib.open()
@@ -96,19 +236,31 @@ defmodule ReactiveProxy.Compression do
     end
   end
 
-  defp compress_brotli(data) do
-    case :brotli.encode(data) do
+  defp compress_brotli(data, opts) do
+    encoder_opts =
+      case Keyword.get(opts, :brotli_quality) do
+        quality when is_integer(quality) and quality in 0..11 -> %{quality: quality}
+        _ -> %{}
+      end
+
+    case :brotli.encode(data, encoder_opts) do
       {:ok, compressed} -> {:ok, IO.iodata_to_binary(compressed)}
       :error -> {:error, :brotli_compression_failed}
       {:error, reason} -> {:error, {:brotli_error, reason}}
     end
   end
 
-  defp compress_zstd(data) do
-    # ezstd.compress/1 returns binary on success or {:error, reason} on failure
+  defp compress_zstd(data, opts) do
+    # ezstd.compress/2 returns binary on success or {:error, reason} on failure
     # (e.g. {:error, :badarg} for non-binary input). It does NOT raise — rescue
     # is a belt-and-suspenders guard for unexpected NIF behaviour only.
-    case :ezstd.compress(data) do
+    level =
+      case Keyword.get(opts, :zstd_level) do
+        level when is_integer(level) -> level
+        _ -> 1
+      end
+
+    case :ezstd.compress(data, level) do
       compressed when is_binary(compressed) ->
         {:ok, compressed}
 

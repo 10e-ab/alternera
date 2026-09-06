@@ -480,6 +480,7 @@ defmodule ReactiveProxy.Settings do
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
     :read_timeout_ms,
+    :inbound_body_min_rate_bytes_per_sec,
     :inbound_http2_max_concurrent_streams,
     :upstream_connect_timeout_ms
   ]

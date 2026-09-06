@@ -9,7 +9,15 @@ defmodule ReactiveProxy.Testing.RequestIdentity do
     1. **Conditions gate** — every enabled condition of the mock must match
        the exchange's reconstructed request, evaluated by the same
        `ConditionEvaluator` used at serving time (including the 031 request
-       body assertions).
+       body assertions). One exception, for the test-id header: a mock whose
+       id was *generated* at creation carries a `REACTIVE-PROXY-TEST-ID
+       equals <uuid>` condition that the traffic it was built from never sent,
+       so that condition is satisfied by a request carrying no test id at all
+       (a request addressed to a *different* test id still fails). Generated
+       versus adopted is read off `source_exchange_snapshot`: the recorded
+       request headers there are verbatim, so the header is absent exactly
+       when the id was minted. Without a snapshot the condition is enforced
+       as written.
     2. **Query identity** — the stored `query_params` maps must be equal by
        key AND value (both empty passes).
     3. **Body identity** (body-carrying methods only) — exact bytes, else
@@ -23,7 +31,7 @@ defmodule ReactiveProxy.Testing.RequestIdentity do
   `nil` — this module never swallows loader crashes.
   """
 
-  alias ReactiveProxy.Testing.{BodyPaths, ConditionEvaluator}
+  alias ReactiveProxy.Testing.{BodyPaths, ConditionEvaluator, TestIdHeader}
 
   @body_methods ~w(POST PUT PATCH)
   @body_condition_types ~w(request_body request_body_json request_body_xml)
@@ -82,8 +90,10 @@ defmodule ReactiveProxy.Testing.RequestIdentity do
     conditions = ConditionEvaluator.enabled_conditions(test.conditions)
     var_scope = Keyword.get(opts, :var_scope, default_var_scope(test, conditions))
     request = if needs_body_for_conditions?(conditions), do: ensure_body(request), else: request
+    {conditions, test_id_conditions} = split_generated_test_id_conditions(test, conditions)
 
-    if ConditionEvaluator.conditions_match?(conditions, request, var_scope) do
+    if ConditionEvaluator.conditions_match?(conditions, request, var_scope) and
+         generated_test_id_matches?(test_id_conditions, request, var_scope) do
       with {:ok, query_identity} <- query_identity(test, request),
            {:ok, body_identity} <- body_identity(test, request, opts) do
         {:adoptable,
@@ -99,6 +109,58 @@ defmodule ReactiveProxy.Testing.RequestIdentity do
   end
 
   # -- Conditions --------------------------------------------------------------
+
+  # A mock or spy created from an exchange is addressed by a `REACTIVE-PROXY-
+  # TEST-ID equals <id>` header condition. When the recorded request already
+  # carried the header the id was adopted and the client keeps sending it, so
+  # the condition is real identity. When the request carried none the id was
+  # generated as a suggestion nobody sends yet — enforcing it as written made
+  # such tests permanently unadoptable, since the live traffic they were built
+  # from fails the gate on that one condition before query or body identity
+  # is ever considered.
+  #
+  # Which case applies is stamped on the condition itself at creation
+  # (`TestIdHeader.condition/2`, `"generated" => true`), so it survives
+  # export/import, where neither the source exchange nor its snapshot travel.
+  # Tests created before the stamp existed fall back to the source snapshot,
+  # whose request headers are the exchange's own, verbatim (the test's
+  # `request_headers` are not evidence: creation writes the minted id into
+  # them). Neither stamp nor snapshot means no evidence, and the condition
+  # stays.
+  defp split_generated_test_id_conditions(test, conditions) do
+    snapshot_generated? = snapshot_says_generated?(test)
+
+    Enum.split_with(conditions, fn condition ->
+      not (test_id_equality_condition?(condition) and
+             (TestIdHeader.generated_condition?(condition) or snapshot_generated?))
+    end)
+  end
+
+  defp snapshot_says_generated?(test) do
+    case Map.get(test, :source_exchange_snapshot) do
+      %{"request_headers" => headers} when is_map(headers) -> not TestIdHeader.adopted?(headers)
+      _ -> false
+    end
+  end
+
+  defp test_id_equality_condition?(%{"type" => "header"} = condition) do
+    name = Map.get(condition, "field") || Map.get(condition, "name") || ""
+
+    TestIdHeader.test_id_header?(name) and Map.get(condition, "operator", "equals") == "equals" and
+      is_binary(Map.get(condition, "value"))
+  end
+
+  defp test_id_equality_condition?(_condition), do: false
+
+  # A request that sends no test id is the traffic the test was built from; a
+  # request that does send one is addressed to some test and must still be
+  # addressed to THIS one — evaluated by the serving-time rules, unchanged.
+  defp generated_test_id_matches?([], _request, _var_scope), do: true
+
+  defp generated_test_id_matches?(test_id_conditions, request, var_scope) do
+    not TestIdHeader.adopted?(request[:headers] || %{}) or
+      ConditionEvaluator.conditions_match?(test_id_conditions, request, var_scope)
+  end
 
   defp condition_types(conditions) do
     conditions

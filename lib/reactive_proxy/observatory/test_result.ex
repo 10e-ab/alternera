@@ -88,7 +88,7 @@ defmodule ReactiveProxy.Observatory.TestResult do
   end
 
   attributes do
-    uuid_primary_key :id
+    uuid_v7_primary_key :id
 
     attribute :test_file, :string do
       allow_nil? false

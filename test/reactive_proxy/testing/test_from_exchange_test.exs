@@ -276,6 +276,59 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
     end
   end
 
+  describe "response_content_encoding — the coding a mock re-applies at serve time" do
+    defp encoding_for(type, overrides) do
+      TestFromExchange.params(full_exchange(overrides), type, "tenant-1").response_content_encoding
+    end
+
+    test "a mock built from a decompressed body remembers the origin's coding" do
+      assert encoding_for(:mock, %{
+               response_headers: %{"Content-Encoding" => "gzip"},
+               response_body_decompressed: true
+             }) == "gzip"
+    end
+
+    test "the coding is normalized to what the executor compresses with" do
+      assert encoding_for(:mock, %{
+               response_headers: %{"content-encoding" => " X-Gzip "},
+               response_body_decompressed: true
+             }) == "gzip"
+
+      assert encoding_for(:mock, %{
+               response_headers: %{"content-encoding" => "BR"},
+               response_body_decompressed: true
+             }) == "br"
+    end
+
+    test "a coding the executor cannot produce yields nil" do
+      assert encoding_for(:mock, %{
+               response_headers: %{"content-encoding" => "compress"},
+               response_body_decompressed: true
+             }) == nil
+    end
+
+    test "a body stored as recorded replays with its own header, so nil" do
+      assert encoding_for(:mock, %{
+               response_headers: %{"content-encoding" => "gzip"},
+               response_body_decompressed: false
+             }) == nil
+    end
+
+    test "an uncompressed origin response yields nil" do
+      assert encoding_for(:mock, %{response_body_decompressed: true}) == nil
+    end
+
+    test "spies and probes never carry one" do
+      overrides = %{
+        response_headers: %{"content-encoding" => "gzip"},
+        response_body_decompressed: true
+      }
+
+      assert encoding_for(:spy, overrides) == nil
+      assert encoding_for(:probe, overrides) == nil
+    end
+  end
+
   describe "redacted response headers" do
     test "are not stored on a test built from a redacted exchange" do
       params =
@@ -441,6 +494,25 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
     end
   end
 
+  describe "params/4 test-id condition" do
+    test "a minted id is stamped `generated` on its condition" do
+      params = TestFromExchange.params(full_exchange(), :mock, "tenant-1")
+
+      assert %{"2" => %{"type" => "header", "generated" => true}} = params.conditions
+    end
+
+    test "an adopted id is not" do
+      params =
+        full_exchange(%{
+          request_headers: %{"host" => "api.example.com", "reactive-proxy-test-id" => "cart-42"}
+        })
+        |> TestFromExchange.params(:mock, "tenant-1")
+
+      assert %{"2" => %{"type" => "header", "value" => "cart-42"} = condition} = params.conditions
+      refute Map.has_key?(condition, "generated")
+    end
+  end
+
   describe "params/4 with a pinned :test_id" do
     test "binds the mock to the id the caller passed" do
       # The create-from-exchange modal shows the id before creating, and
@@ -448,11 +520,14 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
       # mock would be bound to an id other than the one displayed and copied.
       params = TestFromExchange.params(full_exchange(), :mock, "tenant-1", test_id: "shown-id")
 
+      # Pinned or not, the request sent no id of its own, so the id shown and
+      # bound here was minted — the condition says so.
       assert params.conditions["2"] == %{
                "type" => "header",
                "field" => "REACTIVE-PROXY-TEST-ID",
                "operator" => "equals",
-               "value" => "shown-id"
+               "value" => "shown-id",
+               "generated" => true
              }
 
       assert params.request_headers["REACTIVE-PROXY-TEST-ID"] == "shown-id"

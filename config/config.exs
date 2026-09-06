@@ -253,6 +253,13 @@ config :reactive_proxy,
     # 60s aligns with NGINX proxy_read_timeout / Apache ProxyTimeout defaults
     outbound_read_timeout_ms: 60_000,
 
+    # Inbound request-body rate floor (bytes/sec), Apache mod_reqtimeout MinRate-style:
+    # while the proxy is waiting on the client, body progress extends the read deadline
+    # by bytes/rate seconds (capped at one read_timeout_ms window) instead of resetting
+    # it, so a one-byte drip inside every idle window cannot hold an upstream pool worker
+    # forever (R.U.D.Y.). 500 B/s is a 4 kbit/s link. 0 disables the floor.
+    inbound_body_min_rate_bytes_per_sec: 500,
+
     # Per-tenant HTTP/2 stream budget (AIMD adaptive limiting)
     # Total concurrent streams allowed across all connections for one tenant.
     # stream_budget_initial: starting budget on first burst for a tenant. AIMD recovers up to

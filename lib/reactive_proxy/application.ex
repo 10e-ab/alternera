@@ -148,6 +148,9 @@ defmodule ReactiveProxy.Application do
       # fingerprint table the secure-ingress accept path reads after every
       # client-cert TLS handshake; must be up before Proxy.Supervisor.
       ReactiveProxy.SSL.ProxyClientCertStore,
+      # Compressed mock bodies, keyed by test version and coding, so a mock
+      # with a remembered content-encoding is compressed once, not per serve.
+      ReactiveProxy.Testing.MockCompressionCache,
 
       # Proxy infrastructure supervisor (manages all proxy-related processes)
       # Uses :rest_for_one strategy internally to handle dependencies

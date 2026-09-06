@@ -1749,6 +1749,76 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     end
   end
 
+  describe "H1→H2 drain — inbound request-body rate floor (BodyRateFloor)" do
+    # One real byte every `every_ms`, `count` times, on the client socket.
+    defp drip_client(client, every_ms, count) do
+      spawn(fn ->
+        Enum.each(1..count, fn _ ->
+          :gen_tcp.send(client, "a")
+          Process.sleep(every_ms)
+        end)
+      end)
+    end
+
+    defp floor_state(sock, min_rate) do
+      drain_state(<<>>, sock)
+      |> Map.put(:read_timeout_ms, 400)
+      |> Map.put(:body_min_rate, min_rate)
+    end
+
+    @tag timeout: 10_000
+    test "a byte inside every idle window is refused as :inbound_body_too_slow" do
+      {server, client} = tcp_pair()
+      handle = %{pid: self(), ref: make_ref()}
+      drip = drip_client(client, 250, 40)
+
+      assert {:error, :inbound_body_too_slow, _state, _acc} =
+               H1PoolForwarder.drain_inbound_body_to_translator(
+                 floor_state(server, 1_000_000),
+                 handle,
+                 drain_acc(),
+                 {:content_length, 100},
+                 %{paused?: false}
+               )
+
+      Process.exit(drip, :kill)
+    end
+
+    @tag timeout: 10_000
+    test "a silent client is :inbound_body_timeout (a 408), told apart from a drip" do
+      {server, _client} = tcp_pair()
+      handle = %{pid: self(), ref: make_ref()}
+
+      assert {:error, :inbound_body_timeout, _state, _acc} =
+               H1PoolForwarder.drain_inbound_body_to_translator(
+                 floor_state(server, 1_000_000),
+                 handle,
+                 drain_acc(),
+                 {:content_length, 100},
+                 %{paused?: false}
+               )
+    end
+
+    @tag timeout: 10_000
+    test "0 disables the floor — the drip completes under the idle bound alone" do
+      {server, client} = tcp_pair()
+      handle = %{pid: self(), ref: make_ref()}
+      _drip = drip_client(client, 250, 3)
+
+      assert {:ok, _state, _acc} =
+               H1PoolForwarder.drain_inbound_body_to_translator(
+                 floor_state(server, 0),
+                 handle,
+                 drain_acc(),
+                 {:content_length, 3},
+                 %{paused?: false}
+               )
+
+      assert_received {:feed_body, "a", false}
+      assert_received {:feed_body, "a", true}
+    end
+  end
+
   describe "bridged chunked request trailers (H1→H2 drain dispatch)" do
     test "trailers are forwarded via feed_trailers — no duplicate end-stream feed_body" do
       handle = %{pid: self(), ref: make_ref()}

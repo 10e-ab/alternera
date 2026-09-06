@@ -79,6 +79,25 @@ defmodule ReactiveProxy.Testing.CompiledMockServingTest do
     assert Map.has_key?(data, :response_body_size)
   end
 
+  test "the baked map carries the serve-time coding and serves it when accepted", %{
+    tenant: tenant
+  } do
+    data = compiled_mock_data(tenant, %{"response_content_encoding" => "gzip"})
+
+    assert data.response_content_encoding == "gzip"
+
+    request = %{headers: %{"accept-encoding" => "gzip"}}
+    assert {:ok, response} = TestExecutor.execute_mock(data, request, tenant)
+    assert response.headers["content-encoding"] == "gzip"
+    assert :zlib.gunzip(response.body) == ~s({"data":{"languages":[]}})
+
+    # A module compiled without the field serves as stored.
+    plain = compiled_mock_data(tenant)
+    assert plain.response_content_encoding == nil
+    assert {:ok, response} = TestExecutor.execute_mock(plain, request, tenant)
+    assert response.body == ~s({"data":{"languages":[]}})
+  end
+
   test "a compiled mock serves its inline body without raising", %{tenant: tenant} do
     data = compiled_mock_data(tenant)
 

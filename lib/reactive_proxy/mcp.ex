@@ -411,6 +411,19 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
+    tool :update_tenant_testing, ReactiveProxy.Mcp.SettingsTools, :update_tenant_testing do
+      description """
+      Update auto-mock toggles, test-list organisation, ignore patterns and
+      the licensed staleness knobs.
+      """
+    end
+
+    tool :update_tenant_monitor, ReactiveProxy.Mcp.SettingsTools, :update_tenant_monitor do
+      description """
+      Update the monitor row-scan cap.
+      """
+    end
+
     # Rule compilation tools
     tool :compile_rules, ReactiveProxy.Mcp.RulesTools, :compile_rules do
       description """
