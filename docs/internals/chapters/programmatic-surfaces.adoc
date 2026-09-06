@@ -137,11 +137,11 @@ UI. Adding a tool means two edits, not one.
 Authorization on this surface is its own layer, not the resources'. Each
 `Mcp.*Tools` module is an Ash resource with a `policies` block of its own,
 and the check that runs is `Checks.ApiKeyRole`, the role on the API key,
-where a `super_admin` key satisfies every clause. `VersionTools` is the
-exception, and only because it is unrouted: its policy is a bare
-`authorize_if always()` with no role check and no system bypass, so
-allowlisting it as written would hand export and import to every key.
-Several groups (`AdminTools`, `SettingsTools`, `CertificateTools`,
+where a `super_admin` key satisfies every clause. `VersionTools`, though
+unrouted, carries the same shape (a system bypass, reads for every tenant
+role, `import_apply` for `tenant_admin` only), so allowlisting one of its
+tools is the two-edit change it is for every other group and not a policy
+decision made by omission. Several groups (`AdminTools`, `SettingsTools`, `CertificateTools`,
 `ObservabilityTools`, `ReverseProxyTools`, `VersionTools`) then perform
 the underlying read or write with `authorize?: false`, so the resource's
 policies do not run at all on this path; that is why licence gates are
@@ -195,10 +195,20 @@ behind a load balancer an MCP session must stick to one node.
   `/api/webhooks/scenarios/:token`. Despite the name, the token is not the
   credential: the route runs through the JSON:API pipeline, so the request
   must still carry an API key or a bearer token, and a caller with the
-  token alone gets 401, not a run. The token then selects the scenario by
-  a global lookup, read as the system actor with no tenant scoping and no
-  check that the key's tenant owns the scenario, and two flags decide the
-  answer: `webhook_enabled` false is 403, `enabled` false is 409.
+  token alone gets 401, not a run. The token then selects the scenario
+  only inside the tenants the caller may act in: a tenant-bound key's own
+  tenant, a personal key's or session user's enabled memberships, every
+  tenant for a super admin under the licensed bypass. `Scenario` is
+  attribute-multitenant, so this is also what makes the lookup possible;
+  the earlier tenant-less read failed on every call. A token that resolves
+  nowhere is 404 whether it is unknown or another tenant's, and each such
+  miss counts as a failed authentication for the client address in
+  `AuthRateLimiter`, whose block is answered 429 before any lookup. Two
+  flags then decide the answer, `webhook_enabled` false is 403 and
+  `enabled` false is 409, and the 202 carries the id of every
+  `ScenarioExecution` row the run creates (one per environment), minted
+  by the controller and handed to `ScenarioExecutor`, so a caller can poll
+  them.
 * `ExportController` and `ImportController` move tests, rules and tenant
   settings as YAML, or as a ZIP archive for bulk operations, through
   `ExportImport.Exporter` and `Importer`; `ExportImport.Format` versions

@@ -88,15 +88,19 @@ in bounded, parallel batches against the `TrafficRepo` pool, drains again
 immediately while a backlog remains, and idles once caught up. It never
 copies the whole table. Each buffer also has a `terminate/2` that drains
 one last time, `ExchangeBuffer` and `WebSocketMessageBuffer` until a pass
-makes no progress and the other two a single pass, but none of the four
-traps exits, so a supervisor shutdown kills them before that callback
-runs. What actually saves the tail of a shutdown is placement: the buffers
-sit early in the recording island's chain and the island sits before the
-listener, so they are still ticking while the connection drain is
-producing its last exchanges (<<boot-and-supervision>>). Rows a tick
-cannot land are still only in ETS, so a `SIGKILL` or a VM crash loses
-them; never-drop is a policy about what the pipeline does, not durability
-across a hard kill.
+makes no progress and the other two a single pass. All four trap exits,
+which is what lets a supervisor `:shutdown` reach that callback at all,
+and each declares a child spec whose `shutdown:` is the shared
+`RecordingBufferTables.shutdown_budget_ms/0` (30 seconds by default,
+`:recording_buffer_shutdown_ms`) rather than the five-second `use
+GenServer` default, so the supervisor does not `:brutal_kill` a flush
+mid-drain. Placement helps too: the buffers sit early in the recording
+island's chain and the island sits before the listener, so they are still
+ticking while the connection drain is producing its last exchanges, and
+the final flush then lands whatever those ticks left behind
+(<<boot-and-supervision>>). Rows are still only in ETS until a flush
+lands them, so a `SIGKILL` or a VM crash loses them; never-drop is a
+policy about what the pipeline does, not durability across a hard kill.
 
 [cols="2,1,1,1,1"]
 |===

@@ -381,12 +381,16 @@ registered connection in five phases, bounded by `shutdown_drain_seconds`
 
 The tracker is shared, so reverse-ingress connections (<<reverse-ingress>>)
 are walked by the same drain even though their own supervisor stops first:
-their handlers are unlinked processes and outlive the reverse listener. They
-are not drained gently, though. The reverse listener only calls
-`ConnectionTracker.register/2`, never `set_type/2` or
-`set_shutdown_target/2`, so every reverse connection is still `:pending`
-with no target when the walk reaches it, which is the branch killed outright
-in phase 1. The
+their handlers are unlinked processes and outlive the reverse listener, and
+they drain like forward ones. The reverse listener registers the row as
+`:pending`, and the ingress promotes it at dispatch, once the head is routed
+and the codec is about to take over: `:http` or `:https` with a socket
+target for HTTP/1.1, `:http2` with a message target for h2. Both reverse
+codecs run in the handler process, so the h2 target is that process and it
+answers the phase-1 `:graceful_shutdown` with a GOAWAY like the forward
+door's. Only a reverse connection that has not finished routing when the
+walk reaches it is still `:pending`, and that is the one branch killed
+outright. The
 listener's child spec sets its shutdown timeout to the budget plus three
 seconds so the supervisor does not `:brutal_kill` it mid-drain, and
 `ExchangeBuffer` sits earlier in the `:rest_for_one` chain, so it is still
