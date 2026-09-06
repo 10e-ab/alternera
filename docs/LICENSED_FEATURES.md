@@ -289,6 +289,11 @@ enqueues the **empty-args** fan-out (gated). See the worker moduledoc.
   `feature_enabled?(:advanced_staleness)` check (scheduled scan)
 - `Accounts.Tenant` policy — `ChangingAnyAttribute` over all five
   `staleness_*` fields + `forbid_unless :advanced_staleness`
+- `Mcp.SettingsTools.update_tenant_testing` — runs with `authorize?: false`,
+  so it strips the five `staleness_*` fields itself when they are set to a
+  non-default value and the feature is off (same pattern as
+  `update_tenant_retention`); the free-tier testing fields in the same call
+  still apply
 - `TestUpdateCandidate` policy — data-layer `forbid_unless :test_staleness`
   (defense in depth for MCP/JSON:API/controller paths)
 

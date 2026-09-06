@@ -12,6 +12,12 @@ defmodule ReactiveProxy.Observatory.RunSerializationTest do
   state the operator sees as queued, and the janitor must leave it alone.
   """
   use ReactiveProxy.DataCase, async: false
+
+  # Aborts and the stuck-run janitor cancel Oban jobs through the Oban repo,
+  # sandboxed only under this tag. The janitor runs via `perform_job`, which
+  # may execute outside the test process, so the sandbox stays shared
+  # (async: false).
+  @moduletag :use_oban_repo
   use Oban.Testing, repo: ReactiveProxy.ObanRepo
 
   @moduletag :use_oban_repo

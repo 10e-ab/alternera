@@ -355,8 +355,4 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
       destination_attribute :outbound_connection_id
     end
   end
-
-  aggregates do
-    count :request_count, :http_exchanges
-  end
 end

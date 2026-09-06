@@ -532,4 +532,100 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
       Process.exit(drip, :kill)
     end
   end
+
+  describe "request-body rate floor (BodyRateFloor) — one-byte drip guard" do
+    defp drip_headers(port) do
+      [
+        {":method", "POST"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{port}"},
+        {":path", "/bridge-rate-floor"},
+        {"content-type", "text/plain"}
+      ]
+    end
+
+    # One real byte every `every_ms`, `count` times, then END_STREAM.
+    defp drip_bytes(handle, every_ms, count) do
+      spawn(fn ->
+        Enum.each(1..count, fn _ ->
+          H2ToH1Translator.feed_body(handle, "a", false)
+          Process.sleep(every_ms)
+        end)
+
+        H2ToH1Translator.feed_body(handle, <<>>, true)
+      end)
+    end
+
+    test "a real byte inside every idle window no longer buys a fresh window" do
+      {_bandit, port} = start_bandit()
+
+      # Idle 400ms; a floor high enough that one byte is worth ~0ms. The drip
+      # lands a byte every 250ms — always inside the idle window — so the old
+      # idle-only guard would have kept the H1 pool worker forever. Now the
+      # floor refuses it at the first idle window, labelled as a drip.
+      {:ok, handle} =
+        H2ToH1Translator.start(
+          self(),
+          drip_headers(port),
+          {"127.0.0.1", port, :http},
+          tenant_id: Ecto.UUID.generate(),
+          request_end_stream?: false,
+          recv_timeout_ms: 400,
+          min_body_rate_bytes_per_sec: 1_000_000
+        )
+
+      ref = handle.ref
+      drip = drip_bytes(handle, 250, 40)
+
+      assert_receive {:translator, ^ref, {:exchange_failed, :inbound_body_too_slow}}, 2_000
+      refute_received {:translator, ^ref, {:exchange_done, _, _}}
+
+      Process.exit(drip, :kill)
+    end
+
+    test "0 disables the floor — the same drip completes under the idle bound alone" do
+      {_bandit, port} = start_bandit()
+
+      {:ok, handle} =
+        H2ToH1Translator.start(
+          self(),
+          drip_headers(port),
+          {"127.0.0.1", port, :http},
+          tenant_id: Ecto.UUID.generate(),
+          request_end_stream?: false,
+          recv_timeout_ms: 400,
+          min_body_rate_bytes_per_sec: 0
+        )
+
+      ref = handle.ref
+      _drip = drip_bytes(handle, 250, 4)
+
+      events = wait_for_done(ref, 4_000)
+      assert {:exchange_done, 200, _} = List.last(events)
+      refute Enum.any?(events, &match?({:exchange_failed, _}, &1))
+    end
+
+    test "a slow upload ABOVE the floor is untouched" do
+      {_bandit, port} = start_bandit()
+
+      # 1 byte / 250ms = 4 B/s against a 2 B/s floor: each byte is worth 500ms
+      # of deadline, more than the 250ms it took to arrive.
+      {:ok, handle} =
+        H2ToH1Translator.start(
+          self(),
+          drip_headers(port),
+          {"127.0.0.1", port, :http},
+          tenant_id: Ecto.UUID.generate(),
+          request_end_stream?: false,
+          recv_timeout_ms: 400,
+          min_body_rate_bytes_per_sec: 2
+        )
+
+      ref = handle.ref
+      _drip = drip_bytes(handle, 250, 4)
+
+      events = wait_for_done(ref, 4_000)
+      assert {:exchange_done, 200, _} = List.last(events)
+    end
+  end
 end

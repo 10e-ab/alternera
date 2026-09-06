@@ -90,7 +90,7 @@ defmodule ReactiveProxy.Observatory.PerformanceMetric do
   end
 
   attributes do
-    uuid_primary_key :id
+    uuid_v7_primary_key :id
 
     attribute :scenario_name, :string do
       allow_nil? false

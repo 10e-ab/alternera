@@ -49,8 +49,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   require Logger
 
   alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Proxy.Streaming.{BodyRateFloor, H1Connection, H1ConnectionPool}
   alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
-  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool}
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.ClientIdentityStore
 
   ## ── public API ─────────────────────────────────────────────────────────
@@ -73,7 +74,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         * `:request_end_stream?` (default false) — whether the inbound
           HEADERS frame carried END_STREAM (i.e. zero-body request)
         * `:recv_timeout_ms` (default 30_000) — H1 response head/body
-          timeout
+          timeout, and the idle bound on the inbound request body
+        * `:min_body_rate_bytes_per_sec` (default
+          `Defaults.inbound_body_min_rate_bytes_per_sec/0`) — throughput
+          floor on the inbound request body, see `BodyRateFloor`; 0 disables
   """
   @spec start(
           pid(),
@@ -278,6 +282,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     end_stream? = Keyword.get(opts, :request_end_stream?, false)
     recv_timeout = Keyword.get(opts, :recv_timeout_ms, 30_000)
 
+    min_body_rate =
+      Keyword.get(
+        opts,
+        :min_body_rate_bytes_per_sec,
+        Defaults.inbound_body_min_rate_bytes_per_sec()
+      )
+
     # `{ref, :ready}` was sent to the caller before we got here, so the owner
     # already holds the handle. If the transaction/exchange crashes we MUST
     # still notify the owner — otherwise it would send feed_body/abort to a
@@ -315,7 +326,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
                     decoded_request_headers,
                     scheme,
                     end_stream?,
-                    recv_timeout
+                    recv_timeout,
+                    min_body_rate
                   )
               end
             )
@@ -359,7 +371,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   #   {:close, summary}            → worker dropped from pool (drain failed
   #                                   or close-delimited response)
   #   {:error, reason}             → worker dropped, error surfaced
-  defp exchange(owner_pid, ref, conn, decoded_request_headers, _scheme, end_stream?, recv_timeout) do
+  defp exchange(
+         owner_pid,
+         ref,
+         conn,
+         decoded_request_headers,
+         _scheme,
+         end_stream?,
+         recv_timeout,
+         min_body_rate
+       ) do
     {{method, path, _ver}, h1_headers} =
       HeaderTranslator.h2_to_h1(decoded_request_headers, authority_fallback(conn))
 
@@ -387,7 +408,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
              end_stream?,
              framing,
              declared_cl,
-             recv_timeout
+             recv_timeout,
+             min_body_rate
            ),
          {:ok, status, h1_response_headers, conn} <-
            step_recv_response_head(owner_pid, ref, conn, recv_timeout),
@@ -480,7 +502,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # messages. Each chunk is sent to the H1 worker via `send_body_chunk/2`
   # (or eof when end_stream? is set). Returns when the request body is
   # done (or aborted).
-  defp step_send_request_body(_owner_pid, _ref, conn, true, _framing, _declared_cl, _recv_timeout) do
+  defp step_send_request_body(_owner_pid, _ref, conn, true, _framing, _declared_cl, _idle, _rate) do
     # Inbound HEADERS already carried END_STREAM → zero-body request.
     case H1Connection.send_body_eof(conn, nil) do
       {:ok, conn} -> {:ok, conn}
@@ -488,36 +510,39 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     end
   end
 
-  defp step_send_request_body(owner_pid, ref, conn, false, framing, declared_cl, recv_timeout) do
-    idle_deadline = System.monotonic_time(:millisecond) + recv_timeout
-    loop_request_body(owner_pid, ref, conn, framing, declared_cl, 0, recv_timeout, idle_deadline)
+  defp step_send_request_body(owner_pid, ref, conn, false, framing, declared_cl, idle_ms, rate) do
+    loop_request_body(
+      owner_pid,
+      ref,
+      conn,
+      framing,
+      declared_cl,
+      0,
+      BodyRateFloor.new(idle_ms, rate)
+    )
   end
 
-  # `idle_deadline` is the monotonic-ms cutoff for the NEXT progress. It advances
-  # only when real body bytes are forwarded — NOT on zero-length DATA no-ops — so
-  # an inbound client cannot hold the H1 pool worker open indefinitely by
-  # dripping empty DATA frames (each would otherwise reset the `after` idle
-  # timer; RFC-valid frames that make zero progress). The explicit
-  # `remaining <= 0` check at the top fires even under a *fast* empty-frame flood
-  # that keeps the mailbox non-empty — a case `receive … after` alone never
-  # catches, because `after` only triggers on an empty mailbox. This bounds the
-  # IDLE gap between progress, NOT total upload time: a slow-but-steady large
-  # upload still succeeds. Bounding the 1-byte-per-window drip needs a throughput
-  # floor (Apache mod_reqtimeout MinRate-style) — deferred, see TODO.md.
-  defp loop_request_body(
-         owner_pid,
-         ref,
-         conn,
-         framing,
-         declared_cl,
-         sent,
-         recv_timeout,
-         idle_deadline
-       ) do
-    remaining = idle_deadline - System.monotonic_time(:millisecond)
+  # `floor` (a `BodyRateFloor`) owns the deadline for the NEXT progress. It
+  # advances only when real body bytes are forwarded — NOT on zero-length DATA
+  # no-ops — so an inbound client cannot hold the H1 pool worker open
+  # indefinitely by dripping empty DATA frames (each would otherwise reset the
+  # `after` idle timer; RFC-valid frames that make zero progress). The explicit
+  # `remaining == 0` check at the top fires even under a *fast* empty-frame
+  # flood that keeps the mailbox non-empty — a case `receive … after` alone
+  # never catches, because `after` only triggers on an empty mailbox.
+  #
+  # Two bounds ride in the one value: the IDLE gap between progress
+  # (`recv_timeout_ms`) and the throughput floor (`min_body_rate_bytes_per_sec`),
+  # under which a real byte per idle window no longer buys a fresh window. Time
+  # spent blocked in the upstream write is handed back via `exclude/2` so a slow
+  # upstream cannot make a healthy client look slow — the codec credits the
+  # client's WINDOW_UPDATE only after that write, so the client's rate is
+  # chained to the upstream's drain by design.
+  defp loop_request_body(owner_pid, ref, conn, framing, declared_cl, sent, floor) do
+    remaining = BodyRateFloor.remaining(floor)
 
-    if remaining <= 0 do
-      {:error, :inbound_body_timeout, conn}
+    if remaining == 0 do
+      {:error, BodyRateFloor.expired_reason(floor), conn}
     else
       receive do
         {:feed_body, <<>>, true} ->
@@ -529,17 +554,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
           # arm would emit `encode_request_chunk(<<>>, :chunked)` =
           # "0\r\n\r\n", the chunked terminator, mid-request, truncating the
           # body and corrupting the H1 connection for the upstream. It makes NO
-          # progress, so `idle_deadline` is intentionally NOT advanced.
-          loop_request_body(
-            owner_pid,
-            ref,
-            conn,
-            framing,
-            declared_cl,
-            sent,
-            recv_timeout,
-            idle_deadline
-          )
+          # progress, so the floor is intentionally NOT advanced.
+          loop_request_body(owner_pid, ref, conn, framing, declared_cl, sent, floor)
 
         {:feed_body, bytes, _end_stream?}
         when framing == :content_length and is_integer(declared_cl) and
@@ -553,6 +569,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
         {:feed_body, bytes, end_stream?} ->
           chunk = encode_request_chunk(bytes, framing)
+          send_started = BodyRateFloor.now()
 
           case H1Connection.send_body_chunk(conn, chunk) do
             {:ok, conn} ->
@@ -568,17 +585,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
               if end_stream? do
                 finish_request_body_checked(conn, framing, nil, declared_cl, sent)
               else
-                # Real progress → reset the idle window from now.
-                loop_request_body(
-                  owner_pid,
-                  ref,
-                  conn,
-                  framing,
-                  declared_cl,
-                  sent,
-                  recv_timeout,
-                  System.monotonic_time(:millisecond) + recv_timeout
-                )
+                # Real progress. The upstream write we just did is not the
+                # client's time; the bytes are.
+                now = BodyRateFloor.now()
+
+                floor =
+                  floor
+                  |> BodyRateFloor.exclude(now - send_started)
+                  |> BodyRateFloor.progress(byte_size(bytes), now)
+
+                loop_request_body(owner_pid, ref, conn, framing, declared_cl, sent, floor)
               end
 
             {:error, reason, conn} ->
@@ -600,11 +616,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
           Logger.debug("[H2ToH1Translator] inbound abort received (RST_STREAM mid-upload)")
           :aborted
       after
-        # Idle guard: no progress within `recv_timeout` of the last real chunk
-        # (tenant-configurable `recv_timeout_ms`). `remaining` shrinks across
+        # Idle guard / rate floor: `remaining` is whatever the floor still
+        # grants (tenant-configurable `recv_timeout_ms` and
+        # `inbound_body_min_rate_bytes_per_sec`). It shrinks across
         # zero-progress no-op frames so the drip case still expires.
         remaining ->
-          {:error, :inbound_body_timeout, conn}
+          {:error, BodyRateFloor.expired_reason(floor), conn}
       end
     end
   end

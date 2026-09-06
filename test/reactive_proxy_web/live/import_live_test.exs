@@ -20,6 +20,11 @@ defmodule ReactiveProxyWeb.ImportLiveTest do
   end
 
   describe "mount" do
+    test "anonymous visit redirects to sign-in", %{conn: conn} do
+      assert {:error, {:redirect, %{to: path}}} = live(conn, "/import")
+      assert path =~ "/sign-in"
+    end
+
     test "import page mounts at /import", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, _view, html} = live(conn, "/import")

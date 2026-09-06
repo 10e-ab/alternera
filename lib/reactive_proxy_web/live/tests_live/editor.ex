@@ -605,6 +605,22 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp filter_illegal_headers(_), do: %{}
 
+  # A body the recorder decompressed is stored as plaintext, so the recorded
+  # `content-encoding` header would mislabel it (same rule as
+  # `TestFromExchange.response_headers/3`). The coding survives in
+  # `response_content_encoding` instead. `== true` also guards `%Ash.NotLoaded{}`.
+  defp drop_stale_content_encoding_header(headers, exchange) when is_map(headers) do
+    if Map.get(exchange, :response_body_decompressed) == true do
+      headers
+      |> Enum.reject(fn {_key, header} ->
+        header |> Map.get("name", "") |> to_string() |> String.downcase() == "content-encoding"
+      end)
+      |> Map.new()
+    else
+      headers
+    end
+  end
+
   # One sensitivity check per row rather than one per attribute that needs it —
   # the row templates read the answer in three places (input type, class, reveal
   # toggle) and `DataMasker.sensitive_key?/2` reads the settings cache per call.
@@ -1099,6 +1115,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> maybe_update_uuid_field(:environment_id, test_params["environment_id"])
       |> maybe_update_int_field(:status_code, test_params["status_code"])
       |> maybe_update_int_field(:response_delay_ms, test_params["response_delay_ms"])
+      |> maybe_update_field(:response_content_encoding, test_params["response_content_encoding"])
       |> maybe_update_int_field(:timeout_ms, test_params["timeout_ms"])
       |> maybe_update_int_field(:priority, test_params["priority"])
       |> maybe_update_bool_field(:enabled, test_params["enabled"])
@@ -1799,11 +1816,20 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             exchange.response_headers
             |> normalize_headers_for_ui()
             |> filter_illegal_headers()
+            |> drop_stale_content_encoding_header(exchange)
+
+          # Mirrors `TestFromExchange.params/4`: a decompressed body loses its
+          # recorded content-encoding header and remembers the coding here so
+          # the mock is re-compressed at serve time. Non-mock types keep nil.
+          content_encoding =
+            if to_string(Map.get(test, :type)) == "mock",
+              do: TestFromExchange.response_content_encoding(exchange, :mock)
 
           updated_test =
             test
             |> Map.put(:status_code, exchange.status_code)
             |> Map.put(:response_headers, normalized_headers)
+            |> Map.put(:response_content_encoding, content_encoding)
             |> Map.put(:response_text_body, exchange.response_text_body)
             |> Map.put(:response_binary_body, exchange.response_binary_body)
             |> Map.put(:response_body_file_path, exchange.response_body_file_path)
@@ -2950,6 +2976,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       "conditions",
       "assertions",
       "response_delay_ms",
+      "response_content_encoding",
       "request_headers",
       "query_params",
       "request_text_body",
@@ -3472,7 +3499,25 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     |> Map.update("priority", 100, &to_integer(&1, 100))
     |> Map.update("status_code", 200, &to_integer(&1, 200))
     |> Map.update("response_delay_ms", 0, &to_integer(&1, 0))
+    |> normalize_content_encoding()
     |> decode_json_fields()
+  end
+
+  # "Not compressed" posts an empty string, which the resource's regex
+  # constraint refuses; only nil clears the field. Rewritten only when the
+  # picker was rendered, for the same reason as `normalize_environment_id/1`.
+  defp normalize_content_encoding(params) do
+    case Map.fetch(params, "response_content_encoding") do
+      {:ok, value} ->
+        Map.put(
+          params,
+          "response_content_encoding",
+          if(String.trim(to_string(value)) == "", do: nil, else: value)
+        )
+
+      :error ->
+        params
+    end
   end
 
   # "No environment" posts an empty string, which is not a null foreign key.
@@ -3603,6 +3648,18 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     """
   end
 
+  # Value/label pairs for the "Serve compressed as" picker. The values are the
+  # codings `Test.response_content_encoding` accepts; "" posts "Not compressed"
+  # and is mapped to nil before the params reach Ash.
+  @serve_compressed_options [
+    {"", "Not compressed"},
+    {"gzip", "gzip"},
+    {"deflate", "deflate"},
+    {"br", "br"},
+    {"zstd", "zstd"},
+    {"negotiate", "Negotiate with client"}
+  ]
+
   @doc """
   Renders the Mock Response section - status code, headers, and body.
   """
@@ -3613,12 +3670,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :tenant_id, :any, required: true
 
   def mock_response_section(assigns) do
+    assigns = assign(assigns, :content_encoding_options, @serve_compressed_options)
+
     ~H"""
     <div
       :if={to_string(Map.get(@test, :type)) == "mock"}
       class="space-y-4"
     >
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div>
           <label
             for="test_status_code"
@@ -3653,6 +3712,33 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             max="60000"
             class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           />
+        </div>
+
+        <div>
+          <label
+            for="test_response_content_encoding"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >
+            Serve compressed as
+          </label>
+          <select
+            id="test_response_content_encoding"
+            name="test[response_content_encoding]"
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          >
+            <option
+              :for={{value, label} <- @content_encoding_options}
+              value={value}
+              selected={to_string(Map.get(@test, :response_content_encoding)) == value}
+            >
+              {label}
+            </option>
+          </select>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            A named coding is re-compressed at serve time when the client's Accept-Encoding
+            accepts it; Negotiate picks the client's preferred coding. Prefilled with what
+            the origin used.
+          </p>
         </div>
       </div>
 

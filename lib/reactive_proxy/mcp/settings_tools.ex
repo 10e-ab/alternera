@@ -8,91 +8,11 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
   alias ReactiveProxy.Accounts.Tenant
   require Logger
 
-  # Field groups matching the Tenant resource's @*_fields module attributes
-  @basic_fields [:name, :disabled]
-  @masking_fields [
-    :mask_headers,
-    :mask_query_params,
-    :mask_body_patterns,
-    :allow_filter_on_masked_data,
-    :redaction_enabled,
-    :redact_headers,
-    :redact_query_params,
-    :redact_body_patterns
-  ]
-  @recording_fields [
-    :recording_mode,
-    :recorded_hosts,
-    :ignored_hosts,
-    :save_large_payload_to_file_domains
-  ]
-  @protocol_fields [
-    :outbound_protocol_preference,
-    :inbound_protocol_preference,
-    :websocket_enabled,
-    :allowed_inbound_protocols,
-    :allowed_outbound_protocols,
-    :protocol_bridging,
-    :allowed_protocol_bridges,
-    :retry_policy,
-    :enable_response_decompression,
-    :ssl_verification_mode,
-    :ssl_skip_verification_hostnames
-  ]
-  @retention_fields [
-    :http_exchanges_retention,
-    :websocket_sessions_retention,
-    :rule_executions_retention,
-    :test_executions_retention,
-    :passthrough_stats_retention,
-    :certificate_errors_retention,
-    :performance_metrics_retention,
-    :inbound_connections_retention,
-    :outbound_connections_retention,
-    :max_http_exchanges_storage_mb,
-    :max_websocket_messages_storage_mb,
-    :cleanup_interval_hours,
-    :compiled_versions_to_keep
-  ]
-  @rate_limit_fields [
-    :rate_limit_enabled,
-    :rate_limit_http_per_second,
-    :rate_limit_http_per_minute,
-    :rate_limit_http_per_hour,
-    :rate_limit_http_per_day,
-    :rate_limit_http_per_week,
-    :rate_limit_http_per_month,
-    :rate_limit_websocket_per_second,
-    :rate_limit_websocket_per_minute,
-    :rate_limit_websocket_per_hour,
-    :rate_limit_websocket_per_day,
-    :rate_limit_websocket_per_week,
-    :rate_limit_websocket_per_month,
-    :rate_limit_persist_second,
-    :rate_limit_persist_minute,
-    :rate_limit_persist_hour,
-    :rate_limit_persist_day,
-    :rate_limit_persist_week,
-    :rate_limit_persist_month
-  ]
-  @pool_tuning_fields [
-    :http1_pool_size,
-    :http1_pool_timeout_ms,
-    :http1_idle_timeout_ms,
-    :http2_max_connections_per_host,
-    :http2_busy_threshold,
-    :http2_call_timeout_ms,
-    :http2_queue_timeout_ms,
-    :http2_retry_max_attempts,
-    :http2_retry_wait_increment_ms,
-    :http2_fallback_to_http1,
-    :http2_idle_timeout_ms,
-    :read_timeout_ms,
-    :inbound_http2_max_concurrent_streams
-  ]
-  @storage_fields [:body_max_size_bytes, :websocket_max_body_size_bytes]
-  @connection_quota_fields [:max_concurrent_connections]
-  @reverse_proxy_fields [:reverse_proxy_enabled, :max_reverse_sites]
+  # Field groups are NOT hand-copied here. They are derived from
+  # `Tenant.settings_field_groups/0` — the single source of truth every
+  # settings surface (export/import, these MCP tools, guard tests) reads
+  # from, so this module can never drift from the Tenant resource's actual
+  # field groups the way the old hand-copied lists did.
 
   actions do
     action :get_tenant_settings, :map do
@@ -100,28 +20,24 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       Read all settings for the current tenant, grouped by category.
 
       Returns settings organized into: basic, masking, recording, protocol,
-      retention, rate_limits, pool, storage, connection_quota, reverse_proxy.
+      retention, rate_limits, pool, storage, monitor, connection_quota,
+      testing, reverse_proxy.
       """
 
       run fn _input, context ->
         try do
           {tenant, _opts} = load_tenant(context)
 
+          groups =
+            Map.new(Tenant.settings_field_groups(), fn {group, _action, fields} ->
+              {group, format_fields(tenant, fields)}
+            end)
+
           {:ok,
-           %{
+           Map.merge(groups, %{
              id: tenant.id,
-             basic: format_fields(tenant, @basic_fields),
-             masking: format_fields(tenant, @masking_fields),
-             recording: format_fields(tenant, @recording_fields),
-             protocol: format_fields(tenant, @protocol_fields),
-             retention: format_fields(tenant, @retention_fields),
-             rate_limits: format_fields(tenant, @rate_limit_fields),
-             pool: format_fields(tenant, @pool_tuning_fields),
-             storage: format_fields(tenant, @storage_fields),
-             connection_quota: format_fields(tenant, @connection_quota_fields),
-             reverse_proxy: format_fields(tenant, @reverse_proxy_fields),
              updated_at: tenant.updated_at
-           }}
+           })}
         rescue
           error ->
             Logger.error("Error in get_tenant_settings: #{Exception.message(error)}")
@@ -231,7 +147,8 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       Fields: outbound_protocol_preference, inbound_protocol_preference, websocket_enabled,
       allowed_inbound_protocols, allowed_outbound_protocols, protocol_bridging,
       allowed_protocol_bridges, retry_policy, enable_response_decompression,
-      ssl_verification_mode, ssl_skip_verification_hostnames.
+      ssl_verification_mode, ssl_skip_verification_hostnames, body_inspect_max_bytes,
+      streaming_bridge_h2_to_h1, streaming_bridge_h1_to_h2, bridge_refusal_action.
       """
 
       argument :outbound_protocol_preference, :atom do
@@ -281,6 +198,25 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       argument :ssl_skip_verification_hostnames, {:array, :string} do
         description "Hostnames to skip SSL verification (supports wildcards like *.example.com)"
+      end
+
+      argument :body_inspect_max_bytes, :integer do
+        description "Max request/response body bytes buffered for rule/mock inspection on the streaming path; 0 disables inspection buffering"
+      end
+
+      argument :streaming_bridge_h2_to_h1, :atom do
+        description "H2-to-H1 bridge control: auto, force_on, or disabled"
+        constraints one_of: [:auto, :force_on, :disabled]
+      end
+
+      argument :streaming_bridge_h1_to_h2, :atom do
+        description "H1-to-H2 bridge control: auto, force_on, or disabled"
+        constraints one_of: [:auto, :force_on, :disabled]
+      end
+
+      argument :bridge_refusal_action, :atom do
+        description "Action on bridge refusal: error (502) or retry_on_h1 (RST_STREAM HTTP_1_1_REQUIRED for HTTP/2 inbound)"
+        constraints one_of: [:error, :retry_on_h1]
       end
 
       run fn input, context ->
@@ -403,7 +339,8 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       http2_max_connections_per_host, http2_busy_threshold, http2_call_timeout_ms,
       http2_queue_timeout_ms, http2_retry_max_attempts, http2_retry_wait_increment_ms,
       http2_fallback_to_http1, http2_idle_timeout_ms, read_timeout_ms,
-      inbound_http2_max_concurrent_streams.
+      inbound_body_min_rate_bytes_per_sec, inbound_http2_max_concurrent_streams,
+      streaming_h1_pool_size, upstream_connect_timeout_ms.
       Set to null to revert to global defaults.
       """
 
@@ -426,8 +363,19 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       argument :http2_idle_timeout_ms, :integer, description: "HTTP/2 idle timeout (ms)"
       argument :read_timeout_ms, :integer, description: "Read timeout between data chunks (ms)"
 
+      argument :inbound_body_min_rate_bytes_per_sec, :integer,
+        description:
+          "Minimum inbound request-body rate (bytes/sec) while waiting on the client; 0 disables"
+
       argument :inbound_http2_max_concurrent_streams, :integer,
         description: "Max inbound HTTP/2 concurrent streams"
+
+      argument :streaming_h1_pool_size, :integer,
+        description:
+          "Streaming HTTP/1.1 upstream pool size per host (1-32; null = global default)"
+
+      argument :upstream_connect_timeout_ms, :integer,
+        description: "Upstream TCP/TLS connect timeout (ms)"
 
       run fn input, context ->
         do_update(context, input.arguments, :update_pool_settings)
@@ -469,6 +417,90 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       run fn input, context ->
         do_update(context, input.arguments, :update_connection_quota)
+      end
+    end
+
+    action :update_tenant_monitor, :map do
+      description """
+      Update monitor scan-cap settings.
+
+      Set monitor_max_scan_rows to cap how many rows the monitor scans per
+      query before narrowing the date range. Set to null for the global
+      default.
+      """
+
+      argument :monitor_max_scan_rows, :integer do
+        description "Max rows the monitor scans per query before capping the date range (1,000-10,000,000; null = global default)"
+      end
+
+      run fn input, context ->
+        do_update(context, input.arguments, :update_monitor)
+      end
+    end
+
+    action :update_tenant_testing, :map do
+      description """
+      Update testing and auto-mock settings: test-list organization, auto-mock
+      create/update/delete toggles, mock header stripping, diff/assertion
+      ignore patterns, and staleness-check tuning.
+
+      The five staleness_* fields (staleness_sample_size,
+      staleness_similarity_threshold, staleness_window_hours,
+      staleness_check_interval_hours, staleness_max_pending_candidates) are
+      the licensed advanced_staleness feature — setting any of them to a
+      non-default value is stripped when that feature is not enabled.
+      """
+
+      argument :strip_mock_response_headers, {:array, :string} do
+        description "Response header names never copied into a mock created from an exchange"
+      end
+
+      argument :default_test_organize_by, {:array, :string} do
+        description "Default label keys for organizing the test list tree view"
+      end
+
+      argument :auto_mock_create_enabled, :boolean do
+        description "Whether auto-mock CREATE via REACTIVE-PROXY-TEST-CREATE header is enabled"
+      end
+
+      argument :auto_mock_update_enabled, :boolean do
+        description "Whether auto-mock UPDATE via REACTIVE-PROXY-TEST-UPDATE header is enabled"
+      end
+
+      argument :auto_mock_delete_enabled, :boolean do
+        description "Whether auto-mock DELETE via REACTIVE-PROXY-TEST-DELETE header is enabled"
+      end
+
+      argument :ignored_diff_patterns, :map do
+        description "Tenant-wide ignore rules for staleness diff checking. Same structure as test-level ignored_diff_patterns."
+      end
+
+      argument :assertion_ignored_field_patterns, {:array, :map} do
+        description "Tenant-wide JSON paths dropped from BOTH sides of every request/response body equals assertion before comparing. Each entry is a map with a path key (e.g. $.created_date) and an optional reason."
+      end
+
+      argument :staleness_sample_size, :integer do
+        description "Max update candidates created per test per staleness check (random sample size). Licensed: advanced_staleness."
+      end
+
+      argument :staleness_similarity_threshold, :float do
+        description "Minimum similarity score (0.0-1.0) for an exchange to count as a staleness match. Licensed: advanced_staleness."
+      end
+
+      argument :staleness_window_hours, :integer do
+        description "How far back (hours) the staleness check looks for similar exchanges. Licensed: advanced_staleness."
+      end
+
+      argument :staleness_check_interval_hours, :integer do
+        description "Minimum hours between automated staleness checks of the same test. Licensed: advanced_staleness."
+      end
+
+      argument :staleness_max_pending_candidates, :integer do
+        description "Pending update-candidate cap per test; checks are skipped above it. Licensed: advanced_staleness."
+      end
+
+      run fn input, context ->
+        do_update(context, input.arguments, :update_testing)
       end
     end
 
@@ -516,7 +548,9 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
              :update_tenant_rate_limits,
              :update_tenant_pool,
              :update_tenant_storage,
+             :update_tenant_monitor,
              :update_tenant_connection_quota,
+             :update_tenant_testing,
              :update_tenant_reverse_proxy
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
@@ -579,68 +613,33 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
   # Several tenant-setting groups are licensed. do_update runs with
   # authorize?: false (see load_tenant), so the Tenant resource's data-layer
-  # policies do NOT apply on this path — gate the licensed fields explicitly.
-  # Rate limiting has a dedicated action, so reject the whole call; protocol
-  # bridging shares its action with free-tier fields, so strip only the gated
-  # fields and let the rest through. In both cases only fields set to a
-  # NON-default value are gated — reverting to the free-tier default (e.g.
-  # rate_limit_enabled: false, protocol_bridging: :any) must stay possible
-  # after a license lapse. See Licensing.sets_non_default?/3.
-  defp gate_licensed_fields(attrs, :update_rate_limits) do
-    if non_default_fields(attrs, @rate_limit_fields) != [] and
-         not ReactiveProxy.Licensing.feature_enabled?(:rate_limiting) do
-      Logger.warning("MCP update_tenant_rate_limits blocked: :rate_limiting not enabled")
-      {:error, "Rate limiting requires a license"}
-    else
-      {:ok, attrs}
+  # policies do NOT apply on this path — gate the licensed fields explicitly,
+  # from the same table the policies read (`Tenant.strip_unlicensed_settings/1`
+  # over `Tenant.licensed_settings_gates/0`). Rate limiting has a dedicated
+  # action, so reject the whole call; the other licensed knobs (protocol
+  # bridging, advanced retention, the staleness tuning) share their action
+  # with free-tier fields, so strip only the gated fields and let the rest
+  # through. Either way only fields set to a NON-default value are gated —
+  # reverting to the free-tier default (e.g. rate_limit_enabled: false,
+  # protocol_bridging: :any) must stay possible after a license lapse.
+  defp gate_licensed_fields(attrs, action_name) do
+    case Tenant.strip_unlicensed_settings(attrs) do
+      {_kept, []} ->
+        {:ok, attrs}
+
+      {_kept, _stripped} when action_name == :update_rate_limits ->
+        Logger.warning("MCP update_tenant_rate_limits blocked: :rate_limiting not enabled")
+        {:error, "Rate limiting requires a license"}
+
+      {kept, stripped} ->
+        Enum.each(stripped, fn {feature, fields} ->
+          Logger.warning(
+            "MCP #{action_name}: stripping #{inspect(fields)}, #{inspect(feature)} not enabled"
+          )
+        end)
+
+        {:ok, kept}
     end
-  end
-
-  defp gate_licensed_fields(attrs, :update_protocol) do
-    bridging_fields = [:protocol_bridging, :allowed_protocol_bridges]
-    gated = non_default_fields(attrs, bridging_fields)
-
-    if gated != [] and not ReactiveProxy.Licensing.feature_enabled?(:protocol_bridging) do
-      Logger.warning(
-        "MCP update_tenant_protocol: stripping #{inspect(gated)}, :protocol_bridging not enabled"
-      )
-
-      {:ok, Map.drop(attrs, gated)}
-    else
-      {:ok, attrs}
-    end
-  end
-
-  # Advanced retention (per-table values + cleanup cadence) is licensed and
-  # shares its MCP action with the free `http_exchanges_retention` + storage-MB
-  # caps, so strip only the gated fields (mirrors :update_protocol). Derived
-  # from `Tenant.advanced_retention_fields/0` (the single source of truth) minus
-  # `:partition_interval`, which this tool doesn't accept.
-  defp gate_licensed_fields(attrs, :update_retention) do
-    gated_fields = Tenant.advanced_retention_fields() -- [:partition_interval]
-
-    gated = non_default_fields(attrs, gated_fields)
-
-    if gated != [] and not ReactiveProxy.Licensing.feature_enabled?(:advanced_retention) do
-      Logger.warning(
-        "MCP update_tenant_retention: stripping #{inspect(gated)}, :advanced_retention not enabled"
-      )
-
-      {:ok, Map.drop(attrs, gated)}
-    else
-      {:ok, attrs}
-    end
-  end
-
-  defp gate_licensed_fields(attrs, _action_name), do: {:ok, attrs}
-
-  # Fields present in attrs whose value differs from the Tenant attribute
-  # default (= the free-tier default).
-  defp non_default_fields(attrs, fields) do
-    Enum.filter(fields, fn field ->
-      Map.has_key?(attrs, field) and
-        ReactiveProxy.Licensing.sets_non_default?(Tenant, field, Map.get(attrs, field))
-    end)
   end
 
   defp format_tenant_settings(tenant) do

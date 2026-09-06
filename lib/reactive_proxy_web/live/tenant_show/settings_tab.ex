@@ -49,6 +49,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
     :read_timeout_ms,
+    :inbound_body_min_rate_bytes_per_sec,
     :upstream_connect_timeout_ms,
     :inbound_http2_max_concurrent_streams
   ]
@@ -537,6 +538,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       http2_fallback_to_http1: parse_boolean_field(params["http2_fallback_to_http1"]),
       http2_idle_timeout_ms: parse_integer_field(params["http2_idle_timeout_ms"]),
       read_timeout_ms: parse_integer_field(params["read_timeout_ms"]),
+      inbound_body_min_rate_bytes_per_sec:
+        parse_integer_field(params["inbound_body_min_rate_bytes_per_sec"]),
       upstream_connect_timeout_ms: parse_integer_field(params["upstream_connect_timeout_ms"]),
       inbound_http2_max_concurrent_streams:
         parse_integer_field(params["inbound_http2_max_concurrent_streams"])

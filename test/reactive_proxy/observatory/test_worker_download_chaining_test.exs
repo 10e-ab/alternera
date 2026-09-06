@@ -9,6 +9,8 @@ defmodule ReactiveProxy.Observatory.TestWorkerDownloadChainingTest do
   """
   use ReactiveProxy.DataCase, async: true
 
+  # `RunAbort.abort/3` cancels the run's Oban jobs, which reads `oban_jobs`
+  # through the Oban repo — sandboxed only under this tag.
   @moduletag :use_oban_repo
 
   alias ReactiveProxy.Observatory.RunAbort

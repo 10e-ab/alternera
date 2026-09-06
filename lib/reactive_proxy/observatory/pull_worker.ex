@@ -68,15 +68,10 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  # ⚠️ `protocol` (singular) is the DOWNLOAD run's leg; `protocols` (plural) is
-  # the load run's protocol list. They are different keys and dropping the
-  # singular one would silently run the first leg every time.
-  @load_config_keys ~w(protocols payloads warmup scenarios multiplier test_files suite suites sections cases exclude_cases protocol)
-
   defp do_perform(args, attempt) do
     test_type = Map.get(args, "test_type", "system")
     trigger = if Map.get(args, "trigger") == "manual", do: :manual, else: :scheduled
-    load_config = Map.take(args, @load_config_keys)
+    load_config = Map.take(args, ReactiveProxy.Observatory.run_config_keys())
     type_atom = parse_test_type(test_type)
 
     cond do

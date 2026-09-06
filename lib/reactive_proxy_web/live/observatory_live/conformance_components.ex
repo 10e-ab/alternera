@@ -156,21 +156,24 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ConformanceComponents do
     ~H"""
     <div
       id={@id}
+      tabindex="0"
+      role="region"
+      aria-label="Conformance cases"
       class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-x-auto"
     >
       <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-sm">
         <thead class="bg-gray-50 dark:bg-gray-900">
           <tr>
-            <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 uppercase">
+            <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
               Case
             </th>
-            <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 uppercase">
+            <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
               Title
             </th>
-            <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 uppercase">
+            <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
               Status
             </th>
-            <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 uppercase">
+            <th class="px-3 py-1.5 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">
               Detail
             </th>
           </tr>

@@ -741,6 +741,8 @@ defmodule ReactiveProxy.SettingsCache do
       http2_fallback_to_http1: tenant.http2_fallback_to_http1,
       http2_idle_timeout_ms: tenant.http2_idle_timeout_ms,
       read_timeout_ms: tenant.read_timeout_ms,
+      # Inbound request-body rate floor (bytes/sec) - nil means global default, 0 disables
+      inbound_body_min_rate_bytes_per_sec: tenant.inbound_body_min_rate_bytes_per_sec,
       # Connection quota - nil or 0 means unlimited
       max_concurrent_connections: tenant.max_concurrent_connections,
       # Inbound HTTP/2 max concurrent streams per connection - nil means use global default

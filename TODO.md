@@ -1,103 +1,4 @@
 # TODO List
-- [x] Add pagination to Tables in Admin, i.e Proxy Users, Tenant Members, API Keys
-  - Also unify the UI in admin
-  - DONE 2026-09-05. Tenant Members and API Keys already paginated; the real gaps
-    were Proxy Users, the four cert/site tabs, Authorization Profiles and both
-    notification feeds. Now: one helper
-    (`ReactiveProxyWeb.Live.Shared.Pagination` — `assign_page/5` slices and writes
-    the four assigns `reactive_pagination` reads, `parse_page/1` re-exports
-    `SafeParams.to_page/1`, `offset/2` + `total_pages/2` for the two tables that
-    page in the DB), replacing seven copy-pasted `paginate_*` helpers. One page
-    size (10) for tenant tables; Admin Users/Tenants keep 20 and keep DB paging —
-    they are the only unbounded ones. One event shape (`page_event=` +
-    `phx-value-page`); the three-event `prev/next/goto` pattern is gone from admin.
-    Every `:if={@x_total_count > 10}` guard deleted — the component already hides
-    itself at one page, and the guard hardcoded the page size.
-  - Table markup unified: Proxy Users (a card list) and the four cert/site tabs
-    (hand-rolled flex tables duplicating `reactive_simple_table`'s header CSS)
-    all render through `reactive_simple_table` now; their streams became plain
-    lists, since none used `stream_insert`/`stream_delete` and pagination needs a
-    list. `reactive_badge` gained `attr :rest, :global` (it could not carry an
-    `id` or `title`, which is *why* tabs hand-rolled badge spans) plus indigo /
-    amber / orange / cyan; `reactive_pagination` gained an optional `id` for pages
-    that render more than one control.
-  - Also fixed en route: `goto_page` never clamped, so a stale page number after a
-    delete rendered an empty admin table — the clamp now lives in `load_users/1` /
-    `load_tenants/1`, the only place that knows the row count, so it covers every
-    path. Authorization Profiles' `find_profile/2` and token-status map now read
-    the full list, not the visible page, or every row on page 2+ would have been
-    "not found" by its own action buttons.
-  - NOT done (deliberate scope): `tests_live`, `observatory_live`,
-    `scenarios_tab`, `executions_tab`, `tests_list_tab`, `metrics_tab` and
-    `routing_rules_live/index` still hand-roll `ceil(total_count / per_page)` —
-    they are other pages, not admin tables, and several page in the database
-    against traffic tables. They are the obvious next users of the helper.
-  - Untested surfaces found: `certificates_tab` (tenant CA + domain certs) and
-    `ssl_verification_tab` (upstream CAs) have no test file at all — their
-    pagination refactor is covered only by the helper's unit tests.
-  - Width fixes found by looking at the running app (none of these are covered by
-    tests — they are layout, and the suite cannot see them):
-    - ⚠️ The conversion to `reactive_simple_table` DROPPED the `min-w-[Nrem]`
-      wrappers the four hand-rolled tables had, and the shared component had no
-      floor of its own (`w-full min-w-0`). Below ~1024px the `flex-1 min-w-0`
-      column shrank toward zero and its `break-all` content stacked ONE CHARACTER
-      PER LINE. `reactive_simple_table` now takes a `min_width` attr (default nil)
-      and the four tabs pass back their original floors (64/64/56/52rem).
-      Any new table with a flexible column holding unbreakable content — a cert
-      subject, a fingerprint, a URL — needs one.
-    - Proxy Users was hiding its Authentication and Usage columns below `lg`/`xl`
-      while the Access Certificates table on the SAME page scrolled instead. Two
-      responsive strategies on one page is the drift this task existed to remove,
-      and hiding Authentication is worst on the tab that is about authentication.
-      Both now scroll.
-    - The Variables tab's environment selector was a tab strip
-      (`nav[aria-label="Environments"]`) with `whitespace-nowrap` tabs,
-      `space-x-8` and NO overflow container, so with SIX environments it was
-      1182px inside an 889px box and pushed the WHOLE PAGE sideways. It is now a
-      dropdown (operator's call) — one control regardless of how
-      many environments exist, and it shares the row with Add Variable. It uses
-      the app's TOOLBAR select style (compact `text-xs px-2 py-1 rounded` inside a
-      `phx-change` form with an `aria-label`, as on the Metrics tab), NOT
-      `reactive_select`/`reactive_filter_select` — those are the form-field and
-      filter-panel styles (`h-[38px] px-3 py-2 text-sm` with a block label above),
-      which is a different control for a different job. The
-      `select_env_tab` handler is unchanged: the select is wrapped in a
-      `phx-change` form whose field is named `id`, so it still arrives as
-      `%{"id" => env_id}`.
-    - The Environments card list was the last unpaginated stream on the tenant
-      page. Paginated — but `environments_list` stays the FULL list, because the
-      selector strip below must offer every environment, not just the visible
-      page. There is a test pinning exactly that.
-- [x] We should improve the notification system to include critical events such as: 
-   - Our error logging for "CRITICAL: 3192 ports open (threshold: 1000)
-   - Have the system call its own health check and report errors
-- [x] Zooming in the Metrics graphs does not work
-- [x] The create mock/spies from Exchanges now open the test editor instead of
-  creating on the click
-  - The row menu navigates to `/tests/new?type=...&from_exchange=...&return_to=...`.
-    `TestsLive` seeds the editor with `TestFromExchange.params/4` — the same
-    builder the JSON:API action and the MCP tool use — so the operator lands on
-    exactly the test those would have written, sees every field, and nothing
-    exists until they press Save.
-  - A small confirmation modal was built first and rejected: half a form is
-    worse than either end of the choice. The full editor already existed, so
-    routing to it duplicates no UI.
-  - **Four pre-existing bugs had to be fixed to make that route work**, all of
-    them on the editor and none previously covered by a test:
-    1. Saving a brand-new test crashed the LiveView with a `KeyError` before it
-       reached the database, for every type. `build_new_test/1` omitted
-       `request_headers`, `query_params` and `labels`, which the save handler
-       reads straight off the map. `/tests/new` had simply never worked.
-    2. The save filtered params through an allow-list that named none of
-       `target_url`, `target_method`, `timeout_ms` or `environment_id`, so a
-       probe could not be created at all (the resource refuses one with no
-       target) and an environment could never be set.
-    3. Unchecking "Enabled" did nothing: the checkbox had no hidden companion,
-       so an unchecked box posted nothing and the save defaulted it back to true.
-    4. A spy's response headers were filtered as if it were a mock. A spy's
-       stored headers are the reference `ResponseDiffer` compares live traffic
-       against, so dropping `content-length` from the reference and not from the
-       samples reported permanent phantom drift.
 - [ ] Investigate whether the recording queues should be per tenant
   - Today the recording pipeline batches ALL tenants' rows through four shared
     per-node buffers (exchange / ws_message / ws_session / test_execution), so
@@ -111,24 +12,22 @@
     never drops — so today the whole node blocks together)? What would depth
     metrics/graphs look like per tenant, and what's the cost (buffer + writer +
     gauge per tenant per buffer type)?
-- [ ] Four aggregates still read traffic tables unbounded (spun out of the traffic-table
-  time-range rule, 2026-09-02)
-  - `RequireTimeRange` cannot protect aggregates: `count`/`max` over a relationship never
-    run a read action, so no preparation sees them. `ProxyUser.total_requests`/`last_used_at`
-    were converted to bounded calculations (24h, id-pruned) for exactly this reason, matching
-    `ProxyIpAddress`. Still unbounded: `Tenant.http_exchange_count`, `Tenant.certificate_error_count`
-    (full counts over a tenant's whole partition set; unused in lib/ but `public? true`, so
-    JSON:API/GraphQL can ask for them) and `Inbound/OutboundConnection.request_count`
-    (join column is indexed, so an index probe per partition rather than a scan — much cheaper,
-    but still every partition).
-  - Options per aggregate: delete it (nothing in lib/ loads the tenant pair), or convert to a
-    bounded calculation like the two proxy-identity ones. A `filter expr(created_at > ago(...))`
-    on the aggregate is NOT enough — the partition key is the UUIDv7 id, so a timestamp filter
-    bounds the answer without pruning the scan.
-
 - [ ] Should we "copy" claude codes command-k: Press "Tab" for actions?
-- [ ] Generated test ids defeat the staleness relevance gate (split out of the
+- [x] Generated test ids defeat the staleness relevance gate (split out of the
   completed "Unify the four create-from-exchange surfaces" item, 2026-08-29)
+  - DONE 2026-09-06 (uncommitted), bounded to `RequestIdentity.evaluate/3`.
+    Generated vs adopted is read off `source_exchange_snapshot["request_headers"]`
+    (the exchange's own headers, verbatim — the test's `request_headers` are
+    not evidence, creation writes the minted id into them). For a generated id
+    the `REACTIVE-PROXY-TEST-ID equals <id>` condition is split out of the
+    conditions gate and satisfied by a request carrying NO test id; a request
+    carrying a different id is still evaluated against it by the serving-time
+    rules and fails. Adopted ids, non-equality operators and tests without a
+    snapshot are enforced as written. The pairing explanation lists only the
+    conditions actually paired on (`["method", "url"]`), so the UI needed no
+    change. Tests: `request_identity_test.exs` ("generated test ids") and an
+    end-to-end block in `similarity_matcher_relevance_test.exs`. Doc:
+    `docs/TEST_STALENESS.md` relevance-gate section.
   - `RequestIdentity.evaluate/3` runs `ConditionEvaluator.conditions_match?` first,
     so a mock or spy whose id was GENERATED (the request sent none) can never be
     `:adoptable` — always `{:drift, :conditions}`. The `source_exchange_snapshot`
@@ -136,16 +35,6 @@
     Long-standing for mocks, now true for spies too. Adopted-id tests are fine (the
     client keeps sending the header), which is why auto-mock staleness works.
 - [ ] Validate switching a certificate on a live system — swap the active cert (tenant MITM CA, reverse-proxy server certificate, secure-ingress endpoint cert, upstream client identity) on a running server and confirm new connections pick it up without a restart: cache/ETS refresh actually fires, on-disk cert/key files are rewritten, in-flight connections keep the old cert cleanly, and no handshake failures appear during the swap window.
-- [ ] UUIDv7 codegen cycle: Observatory tables. (`performance_metric_snapshots.id` and the `protocol_version` → `upstream_protocol` rename are both DONE 2026-08-22 and no longer part of this.)
-  - Investigated 2026-08-22: the old "Now" was stale. `performance_metric_snapshots.id` has had `DEFAULT uuidv7()` (native PG18) in dev AND test since `20260321170634_switch_traffic_tables_to_native_uuidv7` — it's a partitioned traffic table and was swept up with the rest. The resource is already `uuid_v7_primary_key`. DONE 2026-08-22 (uncommitted): redundant `writable?: true` + `:id` accept + explicit `Uniq.UUID.uuid7()` removed from PerformanceMetricSnapshot AND PassthroughStats (`uuid_v7_primary_key` defaults app-side to `Ash.UUIDv7.generate/0`); comments corrected.
-  - ⚠️ Codegen trap: `Repo.min_pg_version` is 16, so `use_builtin_uuidv7_function?` is false and codegen emits `fragment("uuid_generate_v7()")` — a function `20260321170634` DROPPED. The July snapshot (`performance_metric_snapshots/20260711182909.json`) already records that dead default (no migration ever applied it; live DB differs). Any `uuid_v7_primary_key` migration generated as-is would FAIL on apply. DONE 2026-08-22 (uncommitted): `min_pg_version` bumped to 18 in Repo (SearchRepo delegates); codegen now emits `uuidv7()`; snapshots reconciled via no-op migration `20260822073127` (a real `SET DEFAULT` would ACCESS-EXCLUSIVE-lock ~1,100 partitions for nothing). ⚠️ Side effect accepted: AshPostgres gates `merge_upsert?` on `>= 17`, so `Notification :create` / `InstanceRegistry :heartbeat` upserts now render `MERGE` (no ON CONFLICT speculative-insert retry under a true insert race; `upsert_with_merge?: false` restores the old path).
-  - Observatory (5 tables, all `gen_random_uuid()`): stated motivation is weak — `LimitDefaultDateRange` is used by traffic resources only; Observatory reads sort/filter on `inserted_at`/`started_at` (`observatory_test_runs` has an `inserted_at DESC` index), and the tables have NO retention, so the existing v4 rows (dev: 1.8k runs / 13.7k results / 134k metrics) stay v4 forever — any future id-range filter must tolerate pre-cutover rows. Still worth doing for insert locality, but don't expect time-pruning wins.
-- [ ] H2→H1 bridge request-body throughput floor (slow-drip / R.U.D.Y. hardening)
-  - Context: `H2ToH1Translator.loop_request_body` now uses an idle-since-last-progress deadline (top-of-loop `remaining <= 0` check; empty-DATA no-op frames no longer advance it), closing the zero-effort empty-frame drip. This bounds the IDLE gap between progress, NOT total upload time.
-  - Remaining gap: a client dripping 1 real byte just under each idle window can still hold an H1 holder stream open indefinitely. This matches nginx's baseline (`client_body_timeout` is idle-only); the recognized defense is a minimum data rate — Apache `mod_reqtimeout` `body=…,MinRate=N` (typ. ~500 B/s).
-  - Decision needed (deferred): throughput floor (min bytes/sec over a window) vs. a generous absolute duration cap. Prefer the floor — Envoy leaves its total `request_timeout` OFF by default precisely because a hard cap breaks legitimate streaming/large uploads. Needs a tunable (e.g. per-tenant min-rate) + a chosen value.
-  - Also mirror the fix into the H1→H1 path (`H1PoolForwarder.prebuffer_request_body`), which has a milder version of the same exposure (bounded there by Content-Length / the inspection-buffer cap).
-## UI/Frontend
 - [ ] Manually test body transformers
 - [ ] Add Role/Flag: Allow user to see masked data. Should also control what API/MCP users can see
   - Surveyed 2026-08-29. Masking today is **display-only and web-only**, and the
@@ -201,7 +90,7 @@
 ## Proxy/Backend
 
 ### Features
-- [ ] Support compressed mock responses. Today a mock built from an exchange
+- [x] Support compressed mock responses. Today a mock built from an exchange
   whose body the recorder decompressed serves plaintext, and creation drops the
   recorded `content-encoding` (`TestFromExchange.response_headers/3`) so
   clients don't try to gunzip it — correct, but the replay is no longer
@@ -215,9 +104,26 @@
   the stored body is the raw compressed bytes and the header survives
   creation, so the mock replays compressed today — this item is about tenants
   that keep decompression ON (the default) and still want faithful replays.
+  - DONE 2026-09-06 (uncommitted): option (a), re-compress at serve time. New
+    nullable `tests.response_content_encoding` (migration
+    `20260906063344`, applied to the TEST db only — the USER migrates dev),
+    prefilled by `TestFromExchange.response_content_encoding/2` on every
+    create-from-exchange surface and in auto-mock create/update, editable in
+    the editor ("Serve compressed as"), carried by JSON:API, MCP
+    create/update/get_test, YAML export (`response.content_encoding`) and the
+    compiled-mock bake. `TestExecutor.maybe_recompress/3` compresses only
+    when the request's Accept-Encoding accepts the coding
+    (`Compression.accepted?/2`, RFC 9110 §12.5.3); a different-coding-only
+    client, a missing header or a compress failure serve identity. Option (b)
+    rejected: every consumer of a mock body (editor, diff, staleness,
+    export, assertions) works on plaintext, so a second compressed copy goes
+    stale on the first edit. Plus opt-in `negotiate` (never prefilled):
+    `Compression.negotiate/2` picks the client's highest-q coding among
+    gzip/br/zstd/deflate, ties to gzip for CPU. Doc:
+    `docs/MOCK_COMPRESSED_RESPONSES.md`.
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
 - [ ] Record exchange disposition for client-abandoned/aborted exchanges. `status_code` stays whatever upstream actually said (nullable — null if the head never arrived), plus new fields: `disposition` (`:delivered` | `:client_aborted` | `:upstream_aborted` | `:proxy_error`), `abort_phase` (`:request_body` | `:awaiting_response_head` | `:response_body`, nil when delivered), and delivered-bytes vs advertised (content-length). It's the only shape that would have let us read `019e9cf4-f069` (page-11 attempt 1, 2026-06-06) at a glance: "200, 7.9 MB advertised, 0 delivered, client aborted while awaiting head." Today that row records as a plain 200 with 0 bytes — indistinguishable from a real empty 200. Bonus: lets latency percentiles/UI exclude aborted exchanges (its 41 s "response time" was time-until-a-head-nobody-waited-for). Prior art: HAProxy termination flags / Envoy response flags (not nginx-style fake 499 in `status_code`, which destroys the real upstream status).
-- [ ] Export/import does not cover all tenant settings — four whole groups are silently dropped
+- [x] Export/import does not cover all tenant settings — four whole groups are silently dropped
   - Surveyed 2026-08-29. `ExportImport.Exporter` writes nine settings sections
     (`recording`, `protocol`, `ssl`, `rate_limits`, `pool`, `masking`,
     `retention`, `storage`, `connection_quota`). Missing against the Tenant
@@ -242,7 +148,27 @@
   - Cheap guard worth adding with the fix: a test that walks the Tenant
     resource's field-group attributes and fails on any field no export section
     carries, so the next added setting cannot be forgotten.
-- [ ] MCP settings tools do not cover all tenant settings groups
+  - DONE 2026-09-05 (uncommitted). `Tenant.settings_field_groups/0` is now the
+    single source of truth (`{group, action, fields}` triples) and
+    `Tenant.settings_fields/0` the union. The export carries EVERY settings
+    field except the identity pair `name`/`disabled`: new blocks `redaction`
+    (own block, fed to `:update_masking` merged with `masking`), `testing`,
+    `monitor` (new dedicated `:update_monitor` action + JSON:API
+    `PATCH /tenants/:id/monitor`) and `reverse_proxy`, plus the fields the
+    existing blocks had quietly skipped (protocol allow-lists, retry policy,
+    body_inspect cap, bridge tri-states, `rate_limit_persist_*`, H2 retry
+    knobs, `inbound_http2_max_concurrent_streams`, `streaming_h1_pool_size`,
+    and BOTH storage-tuning fields — `body_max_size_bytes` /
+    `websocket_max_body_size_bytes` had never been exported). Found en route:
+    the `ssl` block was exported but never imported (now merged into the
+    protocol update). Format version stays 1 — blocks are additive and a
+    missing block is "no statement", so old exports import unchanged (pinned
+    by a test). Guards: `test/reactive_proxy/export_import/
+    settings_coverage_test.exs` (every field in exactly one section, no
+    unknown keys, no duplicates) and `settings_round_trip_test.exs` (every
+    field non-default on a source tenant → export → import → equal on the
+    destination; the fixture itself is checked against the field list).
+- [x] MCP settings tools do not cover all tenant settings groups
   - Surveyed 2026-08-29. `Mcp.SettingsTools` exposes ten update actions
     (`basic`, `masking`, `recording`, `protocol`, `retention`, `rate_limits`,
     `pool`, `storage`, `connection_quota`, `reverse_proxy`). Missing:
@@ -255,11 +181,23 @@
     list plus an action, not new logic.
   - Same guard idea as the export item: assert every field group has an MCP
     action, so the two cannot drift.
+  - DONE 2026-09-05 (uncommitted). `Mcp.SettingsTools` no longer hand-copies
+    field lists — `get_tenant_settings` and the rate-limit gate read
+    `Tenant.settings_field_groups/0`. New `update_tenant_testing` (staleness
+    knobs stripped when `advanced_staleness` is off, mirroring the retention
+    gate) and `update_tenant_monitor`; `update_tenant_protocol` gained the four
+    streaming/bridge fields and `update_tenant_pool` the two it lacked. Found
+    en route: `update_tenant_reverse_proxy` was registered in the MCP domain
+    but missing from the router's `tools:` allowlist, so no client ever saw it
+    — added. Guard: `settings_coverage_test.exs` asserts every group has an
+    `update_tenant_<group>` action whose arguments equal the group's fields,
+    and that every settings tool is both registered in `ReactiveProxy.Mcp`
+    and allowed through the router. Tool tests in
+    `test/reactive_proxy/mcp/settings_tools_test.exs`.
 ### Database
-- [ ] Migrate Observatory tables (test_runs, test_results, performance_metrics) to UUIDv7 — currently use random UUIDs so `LimitDefaultDateRange` can't apply time-based filtering. Need UUIDv7 IDs to enable partition pruning and time-range queries like the traffic tables. (The `performance_metric_snapshots.id` default and the `upstream_protocol` rename, once batched here, are DONE 2026-08-22.)
 
 ## Code Quality & Refactoring
-- [ ] Can we start fresh with one migration? (If yes, natural umbrella for the UUIDv7/rename migration batch above)
+- [ ] Can we start fresh with one migration? (The UUIDv7/rename batch it was going to umbrella is all DONE as of 2026-09-05, so this stands on its own now.)
 
 ## Maybe/Future Ideas
 Ideas and features that might be worth exploring but aren't committed yet:
@@ -334,6 +272,102 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [x] Change the order of Response Assertions and Request Assertion in Spies UI
 
 ## UI/Frontend
+- [x] Add pagination to Tables in Admin, i.e Proxy Users, Tenant Members, API Keys
+  - Also unify the UI in admin
+  - DONE 2026-09-05. Tenant Members and API Keys already paginated; the real gaps
+    were Proxy Users, the four cert/site tabs, Authorization Profiles and both
+    notification feeds. Now: one helper
+    (`ReactiveProxyWeb.Live.Shared.Pagination` — `assign_page/5` slices and writes
+    the four assigns `reactive_pagination` reads, `parse_page/1` re-exports
+    `SafeParams.to_page/1`, `offset/2` + `total_pages/2` for the two tables that
+    page in the DB), replacing seven copy-pasted `paginate_*` helpers. One page
+    size (10) for tenant tables; Admin Users/Tenants keep 20 and keep DB paging —
+    they are the only unbounded ones. One event shape (`page_event=` +
+    `phx-value-page`); the three-event `prev/next/goto` pattern is gone from admin.
+    Every `:if={@x_total_count > 10}` guard deleted — the component already hides
+    itself at one page, and the guard hardcoded the page size.
+  - Table markup unified: Proxy Users (a card list) and the four cert/site tabs
+    (hand-rolled flex tables duplicating `reactive_simple_table`'s header CSS)
+    all render through `reactive_simple_table` now; their streams became plain
+    lists, since none used `stream_insert`/`stream_delete` and pagination needs a
+    list. `reactive_badge` gained `attr :rest, :global` (it could not carry an
+    `id` or `title`, which is *why* tabs hand-rolled badge spans) plus indigo /
+    amber / orange / cyan; `reactive_pagination` gained an optional `id` for pages
+    that render more than one control.
+  - Also fixed en route: `goto_page` never clamped, so a stale page number after a
+    delete rendered an empty admin table — the clamp now lives in `load_users/1` /
+    `load_tenants/1`, the only place that knows the row count, so it covers every
+    path. Authorization Profiles' `find_profile/2` and token-status map now read
+    the full list, not the visible page, or every row on page 2+ would have been
+    "not found" by its own action buttons.
+  - NOT done (deliberate scope): `tests_live`, `observatory_live`,
+    `scenarios_tab`, `executions_tab`, `tests_list_tab`, `metrics_tab` and
+    `routing_rules_live/index` still hand-roll `ceil(total_count / per_page)` —
+    they are other pages, not admin tables, and several page in the database
+    against traffic tables. They are the obvious next users of the helper.
+  - Untested surfaces found: `certificates_tab` (tenant CA + domain certs) and
+    `ssl_verification_tab` (upstream CAs) have no test file at all — their
+    pagination refactor is covered only by the helper's unit tests.
+  - Width fixes found by looking at the running app (none of these are covered by
+    tests — they are layout, and the suite cannot see them):
+    - ⚠️ The conversion to `reactive_simple_table` DROPPED the `min-w-[Nrem]`
+      wrappers the four hand-rolled tables had, and the shared component had no
+      floor of its own (`w-full min-w-0`). Below ~1024px the `flex-1 min-w-0`
+      column shrank toward zero and its `break-all` content stacked ONE CHARACTER
+      PER LINE. `reactive_simple_table` now takes a `min_width` attr (default nil)
+      and the four tabs pass back their original floors (64/64/56/52rem).
+      Any new table with a flexible column holding unbreakable content — a cert
+      subject, a fingerprint, a URL — needs one.
+    - Proxy Users was hiding its Authentication and Usage columns below `lg`/`xl`
+      while the Access Certificates table on the SAME page scrolled instead. Two
+      responsive strategies on one page is the drift this task existed to remove,
+      and hiding Authentication is worst on the tab that is about authentication.
+      Both now scroll.
+    - The Variables tab's environment selector was a tab strip
+      (`nav[aria-label="Environments"]`) with `whitespace-nowrap` tabs,
+      `space-x-8` and NO overflow container, so with SIX environments it was
+      1182px inside an 889px box and pushed the WHOLE PAGE sideways. It is now a
+      dropdown (operator's call) — one control regardless of how
+      many environments exist, and it shares the row with Add Variable. It uses
+      the app's TOOLBAR select style (compact `text-xs px-2 py-1 rounded` inside a
+      `phx-change` form with an `aria-label`, as on the Metrics tab), NOT
+      `reactive_select`/`reactive_filter_select` — those are the form-field and
+      filter-panel styles (`h-[38px] px-3 py-2 text-sm` with a block label above),
+      which is a different control for a different job. The
+      `select_env_tab` handler is unchanged: the select is wrapped in a
+      `phx-change` form whose field is named `id`, so it still arrives as
+      `%{"id" => env_id}`.
+    - The Environments card list was the last unpaginated stream on the tenant
+      page. Paginated — but `environments_list` stays the FULL list, because the
+      selector strip below must offer every environment, not just the visible
+      page. There is a test pinning exactly that.
+- [x] Zooming in the Metrics graphs does not work
+- [x] The create mock/spies from Exchanges now open the test editor instead of
+  creating on the click
+  - The row menu navigates to `/tests/new?type=...&from_exchange=...&return_to=...`.
+    `TestsLive` seeds the editor with `TestFromExchange.params/4` — the same
+    builder the JSON:API action and the MCP tool use — so the operator lands on
+    exactly the test those would have written, sees every field, and nothing
+    exists until they press Save.
+  - A small confirmation modal was built first and rejected: half a form is
+    worse than either end of the choice. The full editor already existed, so
+    routing to it duplicates no UI.
+  - **Four pre-existing bugs had to be fixed to make that route work**, all of
+    them on the editor and none previously covered by a test:
+    1. Saving a brand-new test crashed the LiveView with a `KeyError` before it
+       reached the database, for every type. `build_new_test/1` omitted
+       `request_headers`, `query_params` and `labels`, which the save handler
+       reads straight off the map. `/tests/new` had simply never worked.
+    2. The save filtered params through an allow-list that named none of
+       `target_url`, `target_method`, `timeout_ms` or `environment_id`, so a
+       probe could not be created at all (the resource refuses one with no
+       target) and an environment could never be set.
+    3. Unchecking "Enabled" did nothing: the checkbox had no hidden companion,
+       so an unchecked box posted nothing and the save defaulted it back to true.
+    4. A spy's response headers were filtered as if it were a mock. A spy's
+       stored headers are the reference `ResponseDiffer` compares live traffic
+       against, so dropping `content-length` from the reference and not from the
+       samples reported permanent phantom drift.
 - [x] In Tests add "Staless check button" to the rows. And add support for stalness enable/disable and delete on the node level
   - Verified 2026-08-22: all three exist in `tests_list_tab`. Row-level check is the `check_staleness` button (`tests_list_tab.html.heex:589`, handler `:1600`); node level has `node_check_staleness` (`:1650`) plus `node_enable_tests` / `node_disable_tests` / `node_delete_tests` (`:1757`–`:1765`). The staleness buttons are gated on `Licensing.feature_enabled?(:test_staleness)`.
 - [x] Improve the diff and UI for test staleness. And make this an optional feature
@@ -346,6 +380,27 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [x] Collapsing a expanded view does not work all the time, and we should a progress indicator
 
 ## Features
+- [x] H2→H1 bridge request-body throughput floor (slow-drip / R.U.D.Y. hardening)
+  - DONE 2026-09-05: Apache MinRate-style floor via one pure module
+    (`Streaming.BodyRateFloor` — progress EXTENDS the deadline by bytes/rate,
+    clamped to one idle window; time blocked on the upstream is excluded) used by
+    ALL inbound body loops: the translator, both H1→H1 pumps, the H1→H2 drain and
+    the prebuffer. Per-tenant `inbound_body_min_rate_bytes_per_sec` (pool
+    settings; default 500 B/s; 0 disables). Refusal = 408 at every door (H2:
+    synthesized 408 + RST(NO_ERROR), RFC 9113 §8.1); reasons
+    `:inbound_body_too_slow` vs `:inbound_body_timeout` — the idle body timeout is
+    a 408 too now (it fell through to 502 on the H1 door before). Found en
+    route: the content-length reads used `recv(n)` and so waited for a whole
+    64 KiB block per read_timeout — a large upload slower than ~2 KiB/s already
+    502'd; now `recv(0)` + the existing buffer-split clauses.
+  - Context: `H2ToH1Translator.loop_request_body` now uses an idle-since-last-progress deadline (top-of-loop `remaining <= 0` check; empty-DATA no-op frames no longer advance it), closing the zero-effort empty-frame drip. This bounds the IDLE gap between progress, NOT total upload time.
+  - Remaining gap: a client dripping 1 real byte just under each idle window can still hold an H1 holder stream open indefinitely. This matches nginx's baseline (`client_body_timeout` is idle-only); the recognized defense is a minimum data rate — Apache `mod_reqtimeout` `body=…,MinRate=N` (typ. ~500 B/s).
+  - Decision needed (deferred): throughput floor (min bytes/sec over a window) vs. a generous absolute duration cap. Prefer the floor — Envoy leaves its total `request_timeout` OFF by default precisely because a hard cap breaks legitimate streaming/large uploads. Needs a tunable (e.g. per-tenant min-rate) + a chosen value.
+  - Also mirror the fix into the H1→H1 path (`H1PoolForwarder.prebuffer_request_body`), which has a milder version of the same exposure (bounded there by Content-Length / the inspection-buffer cap).
+## UI/Frontend
+- [x] We should improve the notification system to include critical events such as: 
+   - Our error logging for "CRITICAL: 3192 ports open (threshold: 1000)
+   - Have the system call its own health check and report errors
 - [x] `CertificateExpiryChecker` does not cover reverse-proxy server certificates — DONE 2026-08-22 (uncommitted): `find_expiring_server_certs/3` (filters `not_after`, no active flag — every stored cert is reported, same stance as upstream CA certs; skipped when `:reverse_proxy` is unlicensed), `format_cert_type(:server_cert)` = "Server certificate", `cert_link/2` → `?tenants_tab=reverse_sites`; moduledoc type list corrected. Tests: "reverse-proxy server certificates (feature 026)" describe in `test/unit/workers/certificate_expiry_checker_test.exs`; doc paragraph in `docs/REVERSE_PROXY.md` §3a.
 - [x] (Follow-up audit to the `a76117b1` dead-flow-control cleanup) legacy-pool-monitor machinery in `http_proxy_server.ex`
   - Verified 2026-08-22: gone. `pool_pid`, `:http2_pool_pid`, `:http2_pool_monitor_ref` and the `{:DOWN, ...}` pool-monitor handling no longer appear anywhere in `lib/` — they went with the legacy forwarding removal (`http_proxy_server.ex` is now ~2,950 LOC; `streaming_http_adapter.ex` and `websocket_handler.ex` are deleted, and `Mint.WebSocket` is gone with them).
@@ -493,6 +548,42 @@ Ideas and features that might be worth exploring but aren't committed yet:
     `{:noproc, :exchange_state_unknown}` failure) is gone.
 
 ## Database
+- [x] UUIDv7 codegen cycle: Observatory tables
+  - (Also closes the older "Migrate Observatory tables … to UUIDv7" entry that sat
+    under Proxy/Backend → Database. Its premise was wrong: these tables are not
+    partitioned and `LimitDefaultDateRange` never applied to them, so there is no
+    pruning to enable — see the note below.)
+  - DONE 2026-09-05: the five Observatory resources (`test_runs`, `test_results`,
+    `performance_metrics`, `schedules`, `targets`) are `uuid_v7_primary_key`;
+    migration `20260905154611` switches each table's id default from
+    `gen_random_uuid()` to native `uuidv7()` (non-partitioned, so a plain
+    `modify :id` per table — no snapshot trickery). Applied to the TEST db; dev
+    is the user's. Existing v4 rows stay v4 forever (no retention on these
+    tables) and load fine — the `uuid_v7` type is non-strict — so any future
+    id-range filter must tolerate pre-cutover rows. Gain is insert locality on
+    the PK index, mostly `observatory_performance_metrics`; not time pruning.
+  - Earlier parts landed in 83b9e0ca (2026-08-22): `performance_metric_snapshots`
+    /`passthrough_stats` cleanup, `Repo.min_pg_version` 18 so codegen emits
+    `uuidv7()` (was the DROPPED `uuid_generate_v7()`), snapshots reconciled via
+    no-op `20260822073127`. Side effect kept: `merge_upsert?` gates on PG ≥ 17,
+    so `Notification :create` / `InstanceRegistry :heartbeat` upserts render
+    `MERGE` (`upsert_with_merge?: false` restores ON CONFLICT).
+- [x] Four aggregates still read traffic tables unbounded (spun out of the traffic-table
+  time-range rule, 2026-09-02) — DONE 2026-09-05: all four deleted (nothing loaded them;
+  the connection pair was not even public, every consumer reads the stored
+  `total_request_count` counter)
+  - `RequireTimeRange` cannot protect aggregates: `count`/`max` over a relationship never
+    run a read action, so no preparation sees them. `ProxyUser.total_requests`/`last_used_at`
+    were converted to bounded calculations (24h, id-pruned) for exactly this reason, matching
+    `ProxyIpAddress`. Still unbounded: `Tenant.http_exchange_count`, `Tenant.certificate_error_count`
+    (full counts over a tenant's whole partition set; unused in lib/ but `public? true`, so
+    JSON:API/GraphQL can ask for them) and `Inbound/OutboundConnection.request_count`
+    (join column is indexed, so an index probe per partition rather than a scan — much cheaper,
+    but still every partition).
+  - Options per aggregate: delete it (nothing in lib/ loads the tenant pair), or convert to a
+    bounded calculation like the two proxy-identity ones. A `filter expr(created_at > ago(...))`
+    on the aggregate is NOT enough — the partition key is the UUIDv7 id, so a timestamp filter
+    bounds the answer without pruning the scan.
 - [x] Fix misleading `http_exchanges` protocol column naming (DONE 2026-08-22, uncommitted: column + attribute + all readers/writers/tests renamed to `upstream_protocol`; legacy recorder never set it — constant "HTTP/1.1", correct since legacy forwarding is H1-only). `protocol_version` was NOT a generic "request/response version" (as its description in `http_exchange.ex:712` claims) — on the streaming path it's assigned the **upstream** protocol (`streaming/recording.ex:430,451` → `protocol_version: upstream_protocol`), paired with `client_protocol` (the inbound side, `recording.ex:394`). The Observatory "Protocol Flow" line reads them as exactly that Client→Upstream pair. Rename the column to `upstream_protocol` to mirror `client_protocol`, and fix the schema description. Before relying on it, verify the legacy `http_proxy_server.ex` recording path stamps it with the same "upstream" meaning (not the request's HTTP version) — possible cross-path inconsistency.
   - ~~Related: remove the redundant/incoherent `forwarding_mode` field~~ **DONE (2026-05-29)** — attribute + Postgres column dropped (`20260529093008_drop_forwarding_mode`), all writers removed, Observatory now derives topology in `protocol_flow/1`, ~13 system tests + 1 unit test updated. Mock is NOT derivable from protocols (records `protocol_version "HTTP/1.1"` like a real forward) — the reliable mock signal is `test_executed`/`executed_test_id`. See `docs/FORWARDING_MODE_CLEANUP_PLAN.md`. The `protocol_version → upstream_protocol` rename above is DONE 2026-08-22.
 - [x] Wire up compiled-module pruning — nothing ever deletes old compiled rule/test versions

@@ -54,6 +54,7 @@ defmodule ReactiveProxy.Testing.Test do
     :response_binary_body,
     :response_body_file_path,
     :response_content_type,
+    :response_content_encoding,
     :response_body_size,
     :response_storage_type,
     :response_is_truncated,
@@ -1043,6 +1044,22 @@ defmodule ReactiveProxy.Testing.Test do
     attribute :response_content_type, :string do
       public? true
       description "Content-Type of the response body"
+    end
+
+    # A mock built from a response the recorder decompressed stores plaintext
+    # and drops the recorded `content-encoding` header (see
+    # `TestFromExchange.response_headers/3`). This field remembers the encoding
+    # the origin used so the mock can be re-compressed at serve time and the
+    # replay keeps the origin's framing. Honoured only when the request's
+    # Accept-Encoding accepts it; nil serves the body exactly as stored.
+    # `negotiate` picks from the client's Accept-Encoding instead of insisting
+    # on the origin's coding (opt-in; creation never prefills it).
+    attribute :response_content_encoding, :string do
+      public? true
+      allow_nil? true
+      constraints match: ~r/\A(gzip|deflate|br|zstd|negotiate)\z/
+
+      description "Content-Encoding re-applied to the mock body at serve time (gzip, deflate, br or zstd), or negotiate to pick the client's preferred coding; nil serves the body as stored"
     end
 
     attribute :response_body_size, :integer do

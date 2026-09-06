@@ -55,6 +55,77 @@ defmodule ReactiveProxy.Observatory.InstanceQueuePinningTest do
         assert job.queue == Observatory.instance_queue()
       end)
     end
+
+    # The VM restart is the one hop with no in-memory state: whatever is not
+    # written into the TestWorker job is lost. RestartWorker used to forward
+    # only the load-test keys, so a scheduled conformance run that took the
+    # self-update path restarted into the DEFAULT suite (its TestRun row
+    # still naming the requested one) and a file-subset system run ran
+    # every file.
+    test "forwards the whole run configuration into the TestWorker job" do
+      run_id = Ash.UUID.generate()
+
+      args = %{
+        "run_id" => run_id,
+        "test_type" => "conformance",
+        "suite" => "autobahn-server",
+        "suites" => ["autobahn-server", "h2spec-reverse"],
+        "sections" => ["http2/5.1"],
+        "cases" => ["http2/5.1/2"],
+        "exclude_cases" => ["http2/6.9/1"],
+        "test_files" => ["system_test/proxy_flow_test.exs"],
+        "protocol" => "https",
+        "protocols" => ["http"],
+        "payloads" => ["small"],
+        "scenarios" => ["s1"],
+        "warmup" => 1,
+        "multiplier" => 2,
+        # Not run configuration — must not travel.
+        "trigger" => "scheduled",
+        "schedule_id" => Ash.UUID.generate()
+      }
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, job} = args |> RestartWorker.test_worker_job() |> Oban.insert()
+
+        assert job.worker == "ReactiveProxy.Observatory.TestWorker"
+        assert job.queue == Observatory.instance_queue()
+
+        expected =
+          args
+          |> Map.take(Observatory.run_config_keys())
+          |> Map.merge(%{"run_id" => run_id, "test_type" => "conformance"})
+
+        assert job.args == expected
+        refute Map.has_key?(job.args, "trigger")
+        refute Map.has_key?(job.args, "schedule_id")
+      end)
+    end
+
+    test "every key PullWorker hands over survives the restart" do
+      # PullWorker builds RestartWorker's args from Observatory.run_config_keys/0
+      # and RestartWorker forwards the same list, so nothing can be dropped
+      # between the two. Pin the list's contents: a key TestWorker reads but
+      # this list lacks would vanish at the restart hop.
+      keys = Observatory.run_config_keys()
+
+      for key <-
+            ~w(protocols payloads warmup scenarios multiplier test_files suite suites sections cases exclude_cases protocol) do
+        assert key in keys, "#{key} missing from Observatory.run_config_keys/0"
+      end
+
+      args =
+        keys
+        |> Map.new(&{&1, "value-for-#{&1}"})
+        |> Map.merge(%{"run_id" => Ash.UUID.generate(), "test_type" => "system"})
+
+      changeset = RestartWorker.test_worker_job(args)
+      forwarded = Ecto.Changeset.get_field(changeset, :args)
+
+      for key <- keys do
+        assert forwarded[key] == args[key], "#{key} was dropped across the restart"
+      end
+    end
   end
 
   describe "queue overrides" do

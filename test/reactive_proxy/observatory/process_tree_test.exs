@@ -11,6 +11,13 @@ defmodule ReactiveProxy.Observatory.ProcessTreeTest do
   """
   use ExUnit.Case, async: true
 
+  # The module reads `/proc` and the runner is spawned through `setsid`,
+  # neither of which macOS has. Production runs in a Linux container; on a
+  # developer Mac these tests are skipped rather than failing.
+  if not File.exists?("/proc/self/stat") do
+    @moduletag skip: "requires /proc (Linux)"
+  end
+
   alias ReactiveProxy.Observatory.ProcessTree
   alias ReactiveProxy.Observatory.TestWorker
 

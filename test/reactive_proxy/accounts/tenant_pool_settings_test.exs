@@ -112,6 +112,34 @@ defmodule ReactiveProxy.Accounts.TenantPoolSettingsTest do
       assert updated.read_timeout_ms == 60_000
     end
 
+    test "updates inbound_body_min_rate_bytes_per_sec, and 0 (disabled) is a valid value",
+         %{tenant: tenant} do
+      {:ok, updated} =
+        tenant
+        |> Ash.Changeset.for_update(:update_pool_settings, %{
+          inbound_body_min_rate_bytes_per_sec: 2_000
+        })
+        |> Ash.update(authorize?: false)
+
+      assert updated.inbound_body_min_rate_bytes_per_sec == 2_000
+
+      {:ok, disabled} =
+        updated
+        |> Ash.Changeset.for_update(:update_pool_settings, %{
+          inbound_body_min_rate_bytes_per_sec: 0
+        })
+        |> Ash.update(authorize?: false)
+
+      assert disabled.inbound_body_min_rate_bytes_per_sec == 0
+
+      assert {:error, _} =
+               tenant
+               |> Ash.Changeset.for_update(:update_pool_settings, %{
+                 inbound_body_min_rate_bytes_per_sec: -1
+               })
+               |> Ash.update(authorize?: false)
+    end
+
     test "updates multiple settings at once", %{tenant: tenant} do
       {:ok, updated} =
         tenant

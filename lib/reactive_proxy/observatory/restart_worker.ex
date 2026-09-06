@@ -17,29 +17,14 @@ defmodule ReactiveProxy.Observatory.RestartWorker do
 
   alias ReactiveProxy.Observatory.TestWorker
 
-  @load_config_keys ~w(protocols payloads warmup scenarios multiplier)
-
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
     run_id = Map.fetch!(args, "run_id")
-    test_type = Map.fetch!(args, "test_type")
 
     # Step 1: Enqueue TestWorker scheduled 60 seconds in the future BEFORE halt
-    # Forward all load config keys so they aren't lost across the restart
     Logger.info("Observatory RestartWorker: enqueuing TestWorker for run #{run_id}")
 
-    worker_args =
-      args
-      |> Map.take(@load_config_keys)
-      |> Map.merge(%{"run_id" => run_id, "test_type" => test_type})
-
-    # Pinned to this instance's queue: the code under test was pulled and
-    # compiled on THIS filesystem, and it is this instance the halt below
-    # reboots. `InstanceIdentity.id/0` is stable across restarts, so the
-    # rebooted instance polls the same queue and picks the job up.
-    case worker_args
-         |> TestWorker.new(schedule_in: 60, queue: ReactiveProxy.Observatory.instance_queue())
-         |> Oban.insert() do
+    case args |> test_worker_job() |> Oban.insert() do
       {:ok, _job} ->
         # Step 2: Notify connected clients, then halt BEAM with exit code 120.
         # The start script and Docker restart policy detect this code and restart.
@@ -62,5 +47,33 @@ defmodule ReactiveProxy.Observatory.RestartWorker do
 
         {:error, error}
     end
+  end
+
+  @doc """
+  The `TestWorker` job this restart hands the run to, built from this
+  worker's own args.
+
+  Forwards EVERY run-configuration key (`Observatory.run_config_keys/0`),
+  not just the load-test ones: the VM restart is the only hop in the chain
+  with no in-memory state, so anything not written into this job — the
+  conformance suite, a system-test file subset, case filters — is gone, and
+  `TestWorker` silently runs its defaults in place of what was scheduled.
+
+  Pinned to this instance's queue: the code under test was pulled and
+  compiled on THIS filesystem, and it is this instance the halt reboots.
+  `InstanceIdentity.id/0` is stable across restarts, so the rebooted
+  instance polls the same queue and picks the job up.
+
+  Public (rather than folded into `perform/1`) because `perform/1` halts
+  the BEAM: this is the seam tests inspect.
+  """
+  def test_worker_job(args) do
+    run_id = Map.fetch!(args, "run_id")
+    test_type = Map.fetch!(args, "test_type")
+
+    args
+    |> Map.take(ReactiveProxy.Observatory.run_config_keys())
+    |> Map.merge(%{"run_id" => run_id, "test_type" => test_type})
+    |> TestWorker.new(schedule_in: 60, queue: ReactiveProxy.Observatory.instance_queue())
   end
 end

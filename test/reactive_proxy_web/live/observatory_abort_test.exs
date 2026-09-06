@@ -8,6 +8,8 @@ defmodule ReactiveProxyWeb.ObservatoryAbortTest do
   """
   use ReactiveProxyWeb.ConnCase, async: false
 
+  # The abort button ends in `RunAbort.abort/3`, which cancels the run's
+  # Oban jobs through the Oban repo — sandboxed only under this tag.
   @moduletag :use_oban_repo
 
   import Phoenix.LiveViewTest

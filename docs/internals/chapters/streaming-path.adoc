@@ -294,6 +294,12 @@ monitor and the wire agree.
   that times out on an idempotent, bodyless request is retried once on a
   fresh one first, since a keep-alive flow reaped inside the idle window
   looks identical to a slow origin.
+* A request body the client stops sending, or drips below the tenant's
+  rate floor: 408, with the reason (`inbound_body_timeout` or
+  `inbound_body_too_slow`) in the log and the exchange row. On HTTP/2 the
+  408 is synthesized on the stream and followed by `RST_STREAM(NO_ERROR)`,
+  the RFC 9113 §8.1 way to stop an upload while the client keeps the
+  response.
 * Anything else from the upstream: 502 naming the concrete failure.
 
 The one case that is *not* a 502 is a chunked-framing error in the
@@ -302,6 +308,27 @@ trailer. Those are answered 400. Blaming a named backend for bytes the
 client sent makes a client-side defect read as an infrastructure
 incident, and the 502 body would quote the upstream's address on a
 failure it had no part in.
+
+The request-body deadline is one value that bounds two things. The idle
+bound is the tenant's `read_timeout_ms`, the gap allowed between two
+chunks; on its own it does not stop a slow drip, since one real byte
+inside every idle window holds an upstream pool worker forever at a cost
+of a few bytes a minute. `Streaming.BodyRateFloor` adds a throughput
+floor, `inbound_body_min_rate_bytes_per_sec` (500 by default, `0` to
+disable), with the rule Apache's `mod_reqtimeout` uses: progress
+*extends* the deadline by `bytes / rate` seconds instead of resetting it,
+clamped to one idle window from now. A client above the floor sees
+exactly the idle bound it always had, one at the floor keeps pace, and a
+one-byte drip earns two milliseconds per frame and is refused on its
+second. The first byte still gets a full idle window of grace, and time
+the proxy spent blocked on the upstream write or a flow-control pause is
+handed back, so a slow upstream cannot get a healthy client refused.
+Every path that reads an inbound body shares the arithmetic: the H1 pumps
+and prebuffer, the bridge translators, and the H2 codec's own streams,
+which check the same deadline from a per-stream timer because their
+frames arrive as messages rather than blocking reads. The floor is pure
+deadline arithmetic taking `now` as an argument, so it is unit-tested
+without sockets.
 
 === HTTP/2
 

@@ -9,6 +9,10 @@ defmodule ReactiveProxy.Observatory.RunAbortTest do
   not start behind it.
   """
   use ReactiveProxy.DataCase, async: false
+
+  # Aborting cancels the run's Oban jobs, which reads and writes `oban_jobs`
+  # through the Oban repo — sandboxed only under this tag.
+  @moduletag :use_oban_repo
   use Oban.Testing, repo: ReactiveProxy.ObanRepo
 
   @moduletag :use_oban_repo
