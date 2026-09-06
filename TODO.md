@@ -819,3 +819,15 @@ Ideas and features that might be worth exploring but aren't committed yet:
     `TEST_STALENESS.md`, `CONFORMANCE_FINDINGS.md`, `LIVEVIEW_PERFORMANCE.md`
     and `load_test/TUNING.md`. The guide covers their mechanism; they cover
     setup and day-to-day use.
+- [ ] Body redaction gaps (found while documenting recording, 2026-09-05)
+  - A spilled HTTP body larger than `max_decompressed_body_bytes` (32 MiB) is
+    stored verbatim, unredacted: `Streaming.Recording.realize_body_if_needed/4`
+    skips the recorder pipeline past the ceiling because nothing may read a
+    whole large body back into memory, and there is no streaming redactor.
+    Fix shape: a chunked redactor over the staged file with an overlap window
+    at least as long as the longest pattern, run in the async commit task.
+  - WebSocket message payloads never pass through `DataRedactor` at all
+    (`WebSocketRecorder.store_payload/4`, inline and file). Routing the captured
+    prefix through `redact_body/2` before storage closes the inline case.
+  - Both are documented in `docs/internals/chapters/recording.adoc`
+    ("Redaction and masking").

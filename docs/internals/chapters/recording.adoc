@@ -197,6 +197,37 @@ Tests created from exchanges store credentials as recorded, because
 probes replay those request headers; the policy for that is redaction, not
 stripping.
 
+Body redaction has a boundary that follows from the byte-sink design.
+`BodyTee` writes a spilled body to disk *as the bytes pass*, before any
+redaction can run, and the redactor works on bytes in memory. So when a
+tenant has `redact_body_patterns`, the codec's `Streaming.Recording` step
+decides per body what happens to the tee's result:
+
+* an inline body, including a truncated prefix, is handed to the
+  recorder's pipeline and redacted. A pattern that straddles the
+  truncation point is not matched, since only the prefix exists;
+* a spilled file no larger than `max_decompressed_body_bytes` (32 MiB by
+  default) is tagged `realize_before_store`. The recorder's asynchronous
+  commit task reads it back, decompresses and redacts it, writes a fresh
+  file and deletes the staged one. The read happens there rather than in
+  the codec because a blocking read inside an HTTP/2 codec process stalls
+  every multiplexed stream;
+* a spilled file *larger* than that ceiling is stored verbatim,
+  unredacted. The recording path never materialises a whole large body in
+  memory and there is no streaming redactor, so the file holds exactly the
+  bytes the upstream sent. A truncated *compressed* prefix is kept as-is
+  for a related reason: it cannot be inflated, so it cannot be searched.
+
+WebSocket message payloads are not redacted at all. `WebSocketRecorder`
+stores each captured payload, inline or to a file, without consulting
+`DataRedactor`, and `DataMasker` is not applied to them on display either
+(the message rows' `is_masked` flag is the RFC 6455 frame mask bit, not a
+privacy mask). Body redaction is therefore complete for HTTP bodies up to
+the ceiling, absent above it, and absent for WebSocket traffic. A tenant
+that must keep a secret off disk should keep it out of the recorded bodies
+by scope, through `ignored_hosts` or `record_selected`, rather than rely
+on body patterns.
+
 Whether an exchange is recorded at all is decided per tenant and host:
 `recording_mode` is `record_all` or `record_selected` (with
 `recorded_hosts`), `ignored_hosts` are tunnelled rather than intercepted,
