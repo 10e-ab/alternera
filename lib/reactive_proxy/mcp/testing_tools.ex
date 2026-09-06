@@ -5,6 +5,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias ReactiveProxy.Compression
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Testing.Scenario
   alias ReactiveProxy.Testing.ScenarioExecution
@@ -17,6 +18,11 @@ defmodule ReactiveProxy.Mcp.TestingTools do
   alias ReactiveProxy.Testing.TestsStorage
   require Ash.Query
   require Logger
+
+  # The serve-time codings named in the two `response_content_encoding`
+  # argument descriptions, from the one list `Test`'s constraint is built
+  # from — so a coding added there is offered here without a second edit.
+  @serve_time_codings Enum.join(Compression.serve_time_encodings(), ", ")
 
   alias ReactiveProxy.Mcp.ErrorLog
 
@@ -180,7 +186,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       end
 
       argument :response_content_encoding, :string do
-        description "Content-Encoding re-applied to the body at serve time when the request accepts it: gzip, deflate, br or zstd; negotiate picks the client's preferred coding (null = serve as stored)"
+        description "Content-Encoding re-applied to the body at serve time when the request accepts it: #{@serve_time_codings}; negotiate picks the client's preferred coding (null = serve as stored)"
       end
 
       run fn input, context ->
@@ -298,7 +304,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       end
 
       argument :response_content_encoding, :string do
-        description "Content-Encoding re-applied at serve time (gzip, deflate, br, zstd, or negotiate for the client's preference); pass \"\" to clear"
+        description "Content-Encoding re-applied at serve time (#{@serve_time_codings}, or negotiate for the client's preference); pass \"\" to clear"
       end
 
       run fn input, context ->

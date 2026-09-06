@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Testing.Test do
   require Logger
   require Ash.Query
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Compression
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.TestFromExchange
@@ -19,6 +20,14 @@ defmodule ReactiveProxy.Testing.Test do
   # Threshold for storing bodies on disk vs inline (64KB)
   # Bodies larger than this are stored on disk to enable streaming
   @inline_threshold 64 * 1024
+
+  # The vocabulary `:response_content_encoding` accepts, derived from the one
+  # serve-time coding list in `Compression` plus `negotiate`, which is not a
+  # coding but an instruction to pick one from the client's Accept-Encoding.
+  # A STRING pattern, not a `~r//` literal: Spark's `:regex_as_mfa` takes a
+  # binary, and OTP 28 forbids compiling a regex at compile time.
+  @serve_time_encoding_list Enum.join(Compression.serve_time_encodings(), ", ")
+  @serve_time_encoding_pattern "\\A(#{Enum.join(Compression.serve_time_encodings() ++ ["negotiate"], "|")})\\z"
 
   use Ash.Resource,
     otp_app: :reactive_proxy,
@@ -1057,9 +1066,9 @@ defmodule ReactiveProxy.Testing.Test do
     attribute :response_content_encoding, :string do
       public? true
       allow_nil? true
-      constraints match: ~r/\A(gzip|deflate|br|zstd|negotiate)\z/
+      constraints match: @serve_time_encoding_pattern
 
-      description "Content-Encoding re-applied to the mock body at serve time (gzip, deflate, br or zstd), or negotiate to pick the client's preferred coding; nil serves the body as stored"
+      description "Content-Encoding re-applied to the mock body at serve time (#{@serve_time_encoding_list}), or negotiate to pick the client's preferred coding; nil serves the body as stored"
     end
 
     attribute :response_body_size, :integer do
