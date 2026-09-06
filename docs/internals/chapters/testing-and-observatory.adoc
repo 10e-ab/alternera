@@ -248,10 +248,13 @@ complete it as failed or passed); the queued jobs for that run; and the
 running worker, signalled over PubSub on `observatory:abort:<run_id>`,
 where it is blocked draining the runner's output and kills the process
 group. Killing needs `Observatory.ProcessTree`. The runner is spawned
-through `setsid --wait`, which forks, so the port's pid is the waiter and
-the runner lives in a session and process group of its own, read from
-`/proc`; the tree never returns the BEAM's own group, and a zombie counts
-as dead. Aborting one run of a batch (several conformance suites, both
+through `setsid --wait` where that binary exists, which forks, so the
+port's pid is the waiter and the runner lives in a session and process
+group of its own; the tree is read from `/proc` on Linux and from `ps`
+and `pgrep` where there is none. The tree never signals the BEAM's own
+group: a child found in it is named explicitly with every descendant
+instead (ERTS gives a port's process a group of its own, so this is a
+guard rather than the common case), and a zombie counts as dead. Aborting one run of a batch (several conformance suites, both
 download legs, a load sweep) stops the whole batch; a failed leg does not,
 because the remaining legs are independent evidence. `:cancelled` is not
 `:failed`: nothing errored, and the reason names the operator.
