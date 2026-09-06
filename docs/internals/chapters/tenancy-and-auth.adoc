@@ -104,7 +104,10 @@ of both `has_tenant_access?/2` paths (the preloaded membership list and
 the query behind it), the tenant switcher and its fallback query never
 list it, `TenantSwitchController` refuses to switch into it, the import
 page's membership check ignores it, and the re-homing that picks a user a
-default tenant skips it. The two exceptions are the Ash policies on
+default tenant skips it. Re-homing also fires for the tenant a user is
+already parked on: `current_tenant_id` persists on the user row, so that
+is the branch every returning mount takes, and it re-checks the
+membership rather than only the tenant's own disabled flag. The two exceptions are the Ash policies on
 `UserTenantMembership` and `SharesTenantWithActor`, which match on
 `user_id` and `role` alone. Disabling a membership therefore revokes the
 tenant on every surface a user reaches it through; only a policy that

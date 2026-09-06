@@ -227,6 +227,64 @@ defmodule ReactiveProxyWeb.DisabledTenantAccessTest do
       assert socket.assigns.current_tenant_id == enabled.id
     end
 
+    test "mount re-homes a user already parked in the revoked tenant" do
+      revoked = create_tenant()
+      enabled = create_tenant()
+      user = create_user(%{})
+      create_membership(user, revoked)
+      create_membership(user, enabled)
+
+      user =
+        Ash.update!(reload_user(user), %{current_tenant_id: revoked.id},
+          action: :set_current_tenant,
+          authorize?: false
+        )
+
+      disable_membership!(user, revoked)
+
+      socket = mount_socket(Ash.load!(reload_user(user), [:current_tenant], authorize?: false))
+
+      assert socket.assigns.current_tenant_id == enabled.id
+    end
+
+    test "mount leaves a user parked in a tenant whose membership is still enabled" do
+      home = create_tenant()
+      other = create_tenant()
+      user = create_user(%{})
+      create_membership(user, home)
+      create_membership(user, other)
+
+      user =
+        Ash.update!(reload_user(user), %{current_tenant_id: home.id},
+          action: :set_current_tenant,
+          authorize?: false
+        )
+
+      disable_membership!(user, other)
+
+      socket = mount_socket(Ash.load!(reload_user(user), [:current_tenant], authorize?: false))
+
+      assert socket.assigns.current_tenant_id == home.id
+    end
+
+    test "a user whose only membership is revoked gets no tenant context" do
+      revoked = create_tenant()
+      user = create_user(%{})
+      create_membership(user, revoked)
+
+      user =
+        Ash.update!(reload_user(user), %{current_tenant_id: revoked.id},
+          action: :set_current_tenant,
+          authorize?: false
+        )
+
+      disable_membership!(user, revoked)
+
+      socket = mount_socket(Ash.load!(reload_user(user), [:current_tenant], authorize?: false))
+
+      refute Map.has_key?(socket.assigns, :current_tenant_id)
+    end
+
     test "the rendered tenant switcher omits it", %{conn: conn} do
       enable_multi_tenant!()
       home = create_tenant()
