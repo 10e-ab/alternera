@@ -7,6 +7,8 @@ defmodule ReactiveProxyWeb.ImportLive do
   alias ReactiveProxy.ExportImport.Importer
   alias ReactiveProxyWeb.Components.VersionDiff
 
+  on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
+
   @impl true
   def mount(_params, _session, socket) do
     current_user = socket.assigns[:current_user]
