@@ -716,6 +716,11 @@ defmodule ReactiveProxy.Mcp do
       description "Run a protocol-conformance suite (default h2spec) against the local target; results are per-case with a diff vs the previous run."
     end
 
+    # Observatory tools - Download verification (037)
+    tool :run_download_test, ReactiveProxy.Mcp.ObservatoryTools, :run_download_test do
+      description "Run Maven large-file download verification (http1|http2|both): resolves a large dependency tree direct and through the proxy, then SHA-256 compares every artifact."
+    end
+
     # Observatory tools - Load Tests
     tool :list_load_test_options,
          ReactiveProxy.Mcp.ObservatoryTools,

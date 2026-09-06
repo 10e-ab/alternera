@@ -8,8 +8,8 @@ pre-027 setup.
 ## Runner bundle
 
 A release image built normally (`docker build .`) includes a pre-built
-**runner bundle** at `/app/runner`: the `system_test/`, `load_test/` and
-`conformance/` suites, a `MIX_ENV=dev` build of the app with all
+**runner bundle** at `/app/runner`: the `system_test/`, `load_test/`,
+`conformance/` and `download_test/` suites, a `MIX_ENV=dev` build of the app with all
 dependencies (the suites require dev/test-only packages), a pre-warmed
 `Mix.install` cache for the load-test script, the Elixir/OTP toolchain, and
 the conformance-suite binaries (`h2spec`, built from source in the
@@ -31,6 +31,111 @@ The runner's system tests connect to the instance's own Postgres. The
 runner evaluates dev config at spawn time, so the standard `DB_HOST`,
 `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` container env vars apply to
 it as well — point them at the same database the release uses.
+
+## Run types
+
+Four, each with its own tab, its own concurrency guard and its own storage
+shape:
+
+| Type | What it runs | Credentials / tenant |
+|------|--------------|----------------------|
+| `system` | the `system_test/` suite | system key + system tenant |
+| `load` | the `load_test/` scenarios | load key + load tenant |
+| `conformance` | external protocol suites (h2spec, Autobahn, testssl.sh, HTTP Garden, Http11Probe) | system key + system tenant; **local target only** |
+| `download` | Maven large-file verification (037) | load key + **load tenant** |
+
+### Download runs (037)
+
+A download run resolves a large Maven dependency tree twice — direct and
+through the proxy — and SHA-256 compares every artifact. One protocol per run
+(`http1` = HTTP/1.1 over TLS, `http2`); asking for both chains a second run
+when the first finishes, and the second runs even if the first failed.
+
+- **Needs `docker` on the machine running the Observatory.** Maven executes in
+  a `maven:3-eclipse-temurin-21` sidecar (`MAVEN_IMAGE` overrides) — the proxy
+  image ships no JDK, and baking one in would cost ~300 MB for a suite that
+  runs occasionally. Under Docker-outside-of-Docker the bind-mount sources are
+  rewritten through `HOST_PROJECT_DIR`, exactly as the docker-based conformance
+  suites do.
+- **Remote targets are supported**, unlike conformance: nothing in the suite
+  dials back to `127.0.0.1`. A loopback proxy host is rewritten to
+  `host.docker.internal` for the sidecar; a routable one is dialled directly.
+- **Identity is minted basic auth**, never source IP — Maven cannot bind a
+  source address and a container's source address is a bridge address. ⚠️
+  Minting *rotates* the tenant's minted identities, so a download run is
+  refused while a **load** run is active: it would pull the credential out from
+  under it. There is deliberately no reciprocal guard on the load side.
+- **Results**: counts and the direct-vs-proxy overhead land on the run;
+  only *failing* artifacts become result rows (a passing run compares ~1200).
+  A run that could not compare at all is an `error`, distinct from a `failed`
+  run whose artifacts differed.
+- Operator guide: [../download_test/DOWNLOAD_TEST.md](../download_test/DOWNLOAD_TEST.md).
+
+## One run at a time
+
+Only one Observatory run executes at a time, whatever its type. Oban's
+per-queue concurrency does not give this on its own: manual triggers are pinned
+to the instance's own queue while scheduled runs ride the shared one, so a
+manual download run could otherwise start on top of a running scheduled
+system-test sweep — and the two then fight over the same proxy, the same test
+API and the same tenant settings.
+
+The queue that carries runs is deliberately NOT limited to one job: it also
+carries the short `PullWorker` job that CREATES the run row, and at a limit of
+1 a trigger pressed during a run left that job waiting — so no row existed and
+the operator's click showed nothing at all. Serialization is the gate's job,
+not the queue's.
+
+A run that has to wait stays **pending** with its job snoozed, re-checking
+every 15 seconds, and is stamped `config["queued"]`. The operator sees it in
+the run list as a queued run and can abort it there.
+
+⚠️ That marker is what lets `StuckRunCleanupWorker` tell a queued run from a
+stuck one — both sit `:pending`, and the five-minute pending timeout would
+otherwise kill exactly the runs the queue is working through. The exemption is
+narrow: it applies only while another run is actually executing.
+
+## Aborting a run
+
+Every run type can be stopped from the Observatory. Each tab's action row shows
+two buttons, and only when there is something for them to act on:
+
+* **Abort current** — kills the run executing right now (there is at most one
+  per type; every trigger refuses to start a second).
+* **Abort queued (n)** — cancels the runs that have not started. Clearing a
+  queue that built up behind a long run is a different decision from killing
+  the run in flight, so it is a different button; neither does the other's job.
+
+A single run can also be aborted from its detail page.
+
+A run is three things at once, so the abort reaches all three:
+
+1. the **row** becomes `cancelled` — a status of its own, not `failed`: nothing
+   errored, somebody stopped it, and the history records who;
+2. the run's **queued jobs** are cancelled, so the rest of a batch (the second
+   protocol of a download run, the next conformance suite) does not start
+   behind it;
+3. the **running worker** is signalled over PubSub — it is blocked draining the
+   runner's output, so the message lands in that loop and it kills the runner's
+   whole process group.
+
+Aborting a run of a BATCH — several conformance suites, or a download run
+asked for both protocols — stops the whole batch: the legs that have not
+started are never created. An abort means "stop this", not "skip to the next
+one". A leg that merely FAILS does not stop the batch, since the rest are
+independent evidence the operator asked for.
+
+⚠️ Signals go through `/bin/sh` (the `kill` builtin), not a `kill` binary —
+slim images ship none — and they target the process group `setsid` gave the
+runner, not the port's own pid, which is only setsid's waiter. Both were wrong
+before, so a runner survived every abort, sentinel and timeout while its
+traffic carried on. See `Observatory.ProcessTree`.
+
+Step 3 is best-effort (the worker may be on another node, or the run may be
+pending with no process yet). Steps 1 and 2 are what make the abort stick: a
+cancelled run **cannot be relabelled** afterwards, so a worker that unwinds a
+moment later and completes normally cannot turn an aborted run back into a
+passed or failed one.
 
 ## Targets
 

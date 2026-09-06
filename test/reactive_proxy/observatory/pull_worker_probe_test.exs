@@ -127,6 +127,145 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
     end
   end
 
+  describe "recording what a run was asked to execute" do
+    test "a load run records its protocols and payloads on the ROW", %{target: target} do
+      # The UI cannot see the Oban job's args, so a queued run could not say
+      # what it was going to run — and an earlier run list guessed.
+      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok =
+                 perform_job(PullWorker, %{
+                   "test_type" => "load",
+                   "trigger" => "manual",
+                   "target_id" => target.id,
+                   "protocols" => ["http", "https"],
+                   "payloads" => ["small"]
+                 })
+
+        {:ok, [run]} = TestRun.by_type(:load, actor: @actor)
+        assert run.config["protocols"] == ["http", "https"]
+        assert run.config["payloads"] == ["small"]
+      end)
+    end
+
+    test "a system run records the files it was told to run", %{target: target} do
+      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok =
+                 perform_job(PullWorker, %{
+                   "test_type" => "system",
+                   "trigger" => "manual",
+                   "target_id" => target.id,
+                   "test_files" => ["system_test/proxy_flow_test.exs"]
+                 })
+
+        {:ok, [run]} = TestRun.by_type(:system, actor: @actor)
+        assert run.config["test_files"] == ["system_test/proxy_flow_test.exs"]
+      end)
+    end
+
+    test "a whole-suite system run records no file list", %{target: target} do
+      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok =
+                 perform_job(PullWorker, %{
+                   "test_type" => "system",
+                   "trigger" => "manual",
+                   "target_id" => target.id
+                 })
+
+        {:ok, [run]} = TestRun.by_type(:system, actor: @actor)
+        refute Map.has_key?(run.config, "test_files")
+      end)
+    end
+  end
+
+  describe "download runs (037)" do
+    # Regression: PullWorker refused "download" outright, so clicking Run
+    # Download in the Observatory enqueued a job that errored before any run
+    # row existed — the UI showed nothing at all.
+    test "a download trigger creates a run of the right type and leg", %{target: target} do
+      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok =
+                 perform_job(PullWorker, %{
+                   "test_type" => "download",
+                   "trigger" => "manual",
+                   "target_id" => target.id,
+                   "protocol" => "http2"
+                 })
+
+        {:ok, [run]} = TestRun.by_type(:download, actor: @actor)
+        assert run.type == :download
+        assert run.protocol == "http2"
+        assert run.config["protocol"] == "http2"
+
+        # `protocol` (singular) must survive into the worker's args, or the
+        # run executes a different leg than the one it was created for.
+        assert_enqueued(
+          worker: TestWorker,
+          args: %{"run_id" => run.id, "test_type" => "download", "protocol" => "http2"}
+        )
+      end)
+    end
+
+    test "a both trigger creates the FIRST leg's run and records the request", %{target: target} do
+      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok =
+                 perform_job(PullWorker, %{
+                   "test_type" => "download",
+                   "trigger" => "manual",
+                   "target_id" => target.id,
+                   "protocol" => "both"
+                 })
+
+        {:ok, [run]} = TestRun.by_type(:download, actor: @actor)
+        # The row never says "both": that is a request, not a result. The
+        # second leg is TestWorker's follow-on run.
+        assert run.protocol == "http1"
+        assert run.config["protocol"] == "both"
+      end)
+    end
+
+    test "an unknown leg is refused before a run row exists", %{target: target} do
+      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:error, {:unknown_download_protocol, "gopher"}} =
+                 perform_job(PullWorker, %{
+                   "test_type" => "download",
+                   "trigger" => "manual",
+                   "target_id" => target.id,
+                   "protocol" => "gopher"
+                 })
+
+        assert {:ok, []} = TestRun.by_type(:download, actor: @actor)
+      end)
+    end
+
+    test "no protocol at all falls back to a leg rather than failing", %{target: target} do
+      Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok =
+                 perform_job(PullWorker, %{
+                   "test_type" => "download",
+                   "trigger" => "manual",
+                   "target_id" => target.id
+                 })
+
+        {:ok, [run]} = TestRun.by_type(:download, actor: @actor)
+        assert run.protocol == "http1"
+      end)
+    end
+  end
+
   describe "conformance suites" do
     test "a multi-suite trigger creates the FIRST suite's run and keeps the list in config",
          %{target: target} do

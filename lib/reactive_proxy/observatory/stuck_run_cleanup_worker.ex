@@ -3,8 +3,18 @@ defmodule ReactiveProxy.Observatory.StuckRunCleanupWorker do
   Periodic Oban worker that finds and fails test runs stuck in :pending or :running.
 
   Runs every 5 minutes via cron. Marks as failed:
-  - Runs in :pending for more than 5 minutes
+  - Runs in :pending for more than 5 minutes, unless they are QUEUED
   - Runs in :running for more than 60 minutes
+
+  ⚠️ The queued exemption is load-bearing. Only one Observatory run executes at
+  a time, so a run triggered behind a long one legitimately sits `:pending` for
+  as long as that run takes — its `TestWorker` job snoozes, re-checks, and
+  stamps `config["queued"]`. Failing those after five minutes would kill
+  exactly the runs the queue is working through.
+
+  The exemption is deliberately narrow: it applies only while another run is
+  actually executing. A run marked queued with nothing running is not waiting
+  for anything — it is stuck, and gets failed like any other.
 
   Additionally cancels stale Oban jobs executing for more than 65 minutes
   (intentionally staggered beyond the running timeout to allow normal cleanup first).
@@ -46,9 +56,13 @@ defmodule ReactiveProxy.Observatory.StuckRunCleanupWorker do
       {:ok, []} ->
         :ok
 
-      {:ok, stuck_runs} ->
+      {:ok, candidates} ->
+        waiting_for_a_slot? = run_executing?(actor)
+        stuck_runs = Enum.reject(candidates, &queued?(&1, waiting_for_a_slot?))
+
         Logger.warning(
-          "Observatory StuckRunCleanupWorker: found #{length(stuck_runs)} stuck run(s)"
+          "Observatory StuckRunCleanupWorker: found #{length(stuck_runs)} stuck run(s)" <>
+            queued_note(length(candidates) - length(stuck_runs))
         )
 
         Enum.each(stuck_runs, fn run ->
@@ -95,6 +109,38 @@ defmodule ReactiveProxy.Observatory.StuckRunCleanupWorker do
   # is what keeps this precise: jobs legitimately waiting behind a long run on
   # a live instance's queue belong to runs that are NOT stuck, so they are
   # never touched.
+  # A pending run that said it is waiting its turn, while something really is
+  # executing, is QUEUED — not stuck. Running runs are judged on their own
+  # timeout and are never excused this way.
+  defp queued?(%TestRun{status: :pending, config: config}, true) when is_map(config),
+    do: Map.get(config, "queued") == true
+
+  defp queued?(%TestRun{}, _executing?), do: false
+
+  defp run_executing?(actor) do
+    case TestRun
+         |> Ash.Query.filter(status == :running)
+         |> Ash.Query.limit(1)
+         |> Ash.read(actor: actor) do
+      {:ok, [_ | _]} ->
+        true
+
+      {:ok, []} ->
+        false
+
+      {:error, error} ->
+        # Fail SAFE: if we cannot tell, do not fail runs that may be queued.
+        Logger.error(
+          "Observatory StuckRunCleanupWorker: could not check for running runs: #{inspect(error)}"
+        )
+
+        true
+    end
+  end
+
+  defp queued_note(0), do: ""
+  defp queued_note(n), do: " (#{n} more still queued behind another run)"
+
   defp cancel_pending_jobs_for_run(run_id) do
     import Ecto.Query
 

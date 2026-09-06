@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "protocol": "http1",
+  "status": "completed",
+  "error": null,
+  "result": "pass",
+  "runner": "maven:3-eclipse-temurin-21",
+  "artifact_set": "org.jruby:jruby-complete:9.4.5.0",
+  "target": {"proxy_host": "127.0.0.1", "proxy_port": 8888, "tenant_id": "9714d103-d876-4328-ba7c-749d6cfb7d35", "auth": "basic"},
+  "started_at": "2026-09-05T20:14:03.221Z",
+  "finished_at": "2026-09-05T20:19:48.905Z",
+  "summary": {
+    "total_files": 1187,
+    "matching_files": 1187,
+    "missing_files": 0,
+    "unexpected_files": 0,
+    "mismatched_files": 0,
+    "total_bytes": 41903221
+  },
+  "performance": {"direct_duration_ms": 41220, "proxy_duration_ms": 48930, "overhead_pct": 18.7},
+  "excluded_patterns": ["_remote.repositories", "*.lastUpdated", "resolver-status.properties"],
+  "failures": []
+}

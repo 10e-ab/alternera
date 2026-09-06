@@ -2,130 +2,145 @@
 
 ## Overview
 
-The ReactiveProxy download test suite verifies proxy correctness by downloading JRuby Maven dependencies both directly and through the proxy, then SHA-256 comparing all downloaded files. A perfect match confirms the proxy faithfully forwards all bytes without corruption or omission.
+The download test suite verifies that the proxy does not corrupt or truncate large
+file transfers. It resolves a large, real Maven dependency tree (JRuby 9.4.5.0) twice —
+once straight from Maven Central, once through the proxy — and SHA-256 compares every
+downloaded file. A perfect match is evidence the proxy forwarded every byte faithfully;
+a mismatch names the artifact.
+
+Since 037 it is also the Observatory's fourth run type (`download`, beside `system`,
+`load` and `conformance`): triggerable from the Downloads tab, from MCP
+(`run_download_test`), and on a cron schedule. The shell entry point below stays fully
+supported for hand runs.
 
 ## What It Tests
 
-- Full Maven dependency resolution (JRuby 9.4.5.0 — a large, realistic artifact set)
+- Full Maven dependency resolution — a large, realistic artifact set (~1200 files, ~40 MB)
 - SHA-256 integrity of every downloaded file (JAR, POM, SHA-1, MD5)
-- HTTP/1.1 and HTTP/2 outbound protocol handling
-- Tenant configuration via the test API (setup and restore)
+- HTTP/1.1-over-TLS and HTTP/2 outbound protocol handling
 - Timing comparison: direct vs proxy overhead percentage
 
 ## Prerequisites
 
-- **`mvn` on PATH** — install Maven 3.x (`brew install maven` on macOS)
-- **Proxy running** on port 8888 (default): `iex -S mix phx.server`
-- **Phoenix server running** on port 4000 (started with the proxy above)
-- **Load Test tenant** configured — see `load_test/setup_load_test.sh`
-- **API key** — create one in the Phoenix UI and save to `.download_test_api_key` in the project root (falls back to `.load_test_api_key`)
+- **docker** — Maven runs in a sidecar container (`maven:3-eclipse-temurin-21`,
+  override with `MAVEN_IMAGE`). No JDK or `mvn` is needed on the host, and none is
+  bundled in the proxy's image.
+- **Outbound access to `repo.maven.apache.org`** — both halves of the comparison
+  download from Maven Central.
+- **Proxy running** on port 8888 (default) and **Phoenix** on port 4000.
+- **The Load Test tenant** and a **load API key** — the run mints its own proxy
+  credential on that tenant and attributes its traffic there.
+- ~1.5 GB free under `download_test/tmp/`.
+
+## Identity: minted basic auth, not source IP
+
+The run authenticates to the proxy with a basic-auth credential it mints for itself
+(`POST /api/test/tenants/:id/test-identities`, the same endpoint the load suite's
+`:basic` identity mode uses) and renders into Maven's `<proxy>` element.
+
+This is not a preference. Maven cannot bind a source address, and Maven runs in a
+container whose source address is a bridge address — so source-IP identity is
+unreachable for this suite by construction. (The pre-037 version of this suite required
+a tenant mapped to `127.0.0.1`; no such mapping existed, so it could not run.)
+
+⚠️ **Minting rotates.** The endpoint removes the tenant's previous minted identities, so
+a download run invalidates the credential an in-flight *load* run is using. The
+Observatory refuses to start a download run while a load run is active for exactly this
+reason.
+
+## Trusting the interception CA
+
+The proxy MITMs TLS, so every certificate Maven sees inside the tunnel is minted by the
+tenant's CA — which no JVM trusts out of the box. Before the proxied leg runs, the runner
+fetches the tenant's active CA (`GET /api/test/tenants/:id/ca`), copies the JDK's own
+trust store inside the container and adds the CA to the copy. The JDK store is extended,
+never replaced, so a host the proxy passes through (real certificate, no interception)
+still verifies normally. The direct leg gets no extra trust — it talks to Maven Central
+itself, and handing it the CA would hide a broken chain.
+
+⚠️ Without this, the handshake fails with `certificate_unknown`, every transfer fails, and
+**Maven reports it as `No plugin found for prefix 'dependency'`** — a message that points
+nowhere near the actual problem. If you see that error, check the proxy log for
+`[CONNECT] SSL handshake failed`.
+
+A tenant with **no active CA** is not intercepted at all: the runner says so and continues,
+but the run then measures a passthrough tunnel rather than the interception path.
 
 ## How to Run
 
+### From the Observatory
+
+Downloads tab → **Run Download** → pick HTTP/1.1, HTTP/2, or both. "Both" runs as two
+runs, one after the other, each with its own verdict. Or schedule it (Configuration tab
+→ new schedule → type Download).
+
+### By hand
+
 ```bash
-# Run both HTTP/1.1 and HTTP/2 protocols
+# Both protocols
 ./download_test/run_download_test.sh
 
-# HTTP/1.1 only
-./download_test/run_download_test.sh --protocol http1
-
-# HTTP/2 only
+# One leg
+./download_test/run_download_test.sh --protocol http1   # HTTP/1.1 over TLS
 ./download_test/run_download_test.sh --protocol http2
 
-# Custom proxy port
-./download_test/run_download_test.sh --proxy-port 9999
+# Explicit tenant and key
+./download_test/run_download_test.sh --tenant-id <uuid> --api-key <key>
 
-# Pass tenant and API key explicitly (instead of env vars / file)
-./download_test/run_download_test.sh \
-  --tenant-id <uuid> \
-  --api-key <key>
-
-# Show help
 ./download_test/run_download_test.sh --help
 ```
+
+`http1` configures the tenant for **https**, not cleartext: Maven Central is HTTPS-only,
+so that leg is HTTP/1.1 *over TLS*. A cleartext-only tenant refuses the TLS inbound and
+records zero exchanges.
 
 ### Environment Variables
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `DOWNLOAD_TEST_TENANT_ID` | Tenant UUID that 127.0.0.1 maps to in proxy_ip_addresses | required |
-| `TEST_API_KEY` | API key for tenant configuration | reads `.download_test_api_key`, falls back to `.load_test_api_key` |
-| `PROXY_HOST` | Proxy host | 127.0.0.1 |
-| `PROXY_PORT` | Proxy port | 8888 |
-| `PHOENIX_HOST` | Phoenix host | 127.0.0.1 |
-| `PHOENIX_PORT` | Phoenix port | 4000 |
+| `LOAD_TEST_TENANT_ID` | Tenant the run is attributed to (the Load Test tenant) | required |
+| `TEST_API_KEY` | Load API key | reads `.download_test_api_key`, falls back to `.load_test_api_key` |
+| `PROXY_HOST` / `PROXY_PORT` | Proxy to test through | 127.0.0.1 / 8888 |
+| `PHOENIX_HOST` / `PHOENIX_PORT` | Dashboard, for the test API | 127.0.0.1 / 4000 |
+| `MAVEN_IMAGE` | Maven sidecar image | `maven:3-eclipse-temurin-21` |
 
-## Directory Structure
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | Every compared artifact matched |
+| 1 | The comparison ran and artifacts differed |
+| 2 | A prerequisite is missing (docker, API key, tenant) |
+| 3 | The comparison could not be performed (Maven failed, no baseline, no report) |
+
+The 1-vs-3 distinction is load-bearing: an unreachable Maven Central produces no
+baseline, and reporting that as corruption would be a lie. The Observatory renders 3 as
+an **error** run and 1 as a **failed** run.
+
+## Layout
 
 ```
 download_test/
-├── maven/
-│   ├── pom.xml              # Maven project declaring JRuby 9.4.5.0
-│   ├── settings-direct.xml  # Template: direct download settings
-│   └── settings-proxy.xml   # Template: proxy download settings
+├── maven/pom.xml            # The dependency set under test (JRuby 9.4.5.0)
 ├── tmp/                     # Generated at runtime (gitignored)
-│   ├── direct-http1/        # Maven local repo: direct HTTP/1.1 run
-│   ├── proxy-http1/         # Maven local repo: proxy HTTP/1.1 run
-│   ├── direct-http2/        # Maven local repo: direct HTTP/2 run
-│   ├── proxy-http2/         # Maven local repo: proxy HTTP/2 run
-│   ├── settings-direct-http1.xml   # Generated settings (paths substituted)
-│   ├── settings-proxy-http1.xml    # Generated settings (paths substituted)
-│   └── timing-http1.json    # Millisecond timestamps for each run
-├── reports/                 # Committed JSON verification reports
-│   └── verify-YYYY-MM-DD-HHmmss-<protocol>.json
-├── run_download_test.sh     # Main runner script
-├── verify_downloads.exs     # Elixir SHA-256 comparison script
+│   ├── direct-<proto>/      # Maven local repo: direct resolution
+│   ├── proxy-<proto>/       # Maven local repo: proxied resolution
+│   ├── settings-*.xml       # Generated per run; the proxied one holds the credential (0600)
+│   └── home/                # Writable Maven home for the --user sidecar
+├── reports/                 # download_<protocol>_<ts>.json (gitignored)
+├── run_download_test.sh     # Entry point (also what the Observatory spawns)
+├── run_download.exs         # mix run shim
 └── DOWNLOAD_TEST.md         # This file
 ```
 
-`tmp/` is gitignored (large Maven repositories). `reports/` is committed.
+The logic lives in compiled, unit-tested modules — `ReactiveProxy.Download`,
+`Download.MavenRunner`, `Download.Settings`, `Download.Verifier` — not in the shell
+script. Report contract:
+`specs/037-observatory-download-runs/contracts/download_report.md`.
 
-## Protocol Options
+## Files that are deliberately not compared
 
-| Protocol flag | Tenant `outbound_protocol` | Description |
-|---------------|---------------------------|-------------|
-| `http1`       | `http`                    | Force HTTP/1.1 outbound |
-| `http2`       | `http2`                   | Force HTTP/2 outbound |
-| `both`        | runs both sequentially    | Default |
-
-The test API endpoint `POST /api/test/tenants/:id/configure` with `{"protocol": "http"}` or `{"protocol": "http2"}` sets the tenant's outbound protocol preference.
-
-## Tenant Setup and Restore
-
-Before each protocol run, the script:
-1. `POST /api/test/tenants/:id/reset` — resets tenant to defaults
-2. `POST /api/test/tenants/:id/configure` — sets the outbound protocol
-
-After all runs (even on error via `trap EXIT`):
-- `POST /api/test/tenants/:id/reset` — restores tenant to defaults
-
-This ensures the Load Test tenant always ends in a clean state, regardless of test outcome.
-
-## JSON Report Schema
-
-Reports are written to `download_test/reports/verify-YYYY-MM-DD-HHmmss-<protocol>.json`:
-
-```json
-{
-  "timestamp": "2026-03-02T10:00:00Z",
-  "protocol": "http1",
-  "proxy_host": "127.0.0.1",
-  "proxy_port": 8888,
-  "result": "pass",
-  "summary": {
-    "total_files": 42,
-    "matching_files": 42,
-    "missing_files": 0,
-    "mismatched_files": 0,
-    "total_bytes": 12345678
-  },
-  "performance": {
-    "direct_duration_ms": 4500,
-    "proxy_duration_ms": 5100,
-    "overhead_pct": 13.3
-  },
-  "failures": []
-}
-```
-
-`result` is `"pass"` when all files match, `"fail"` otherwise. `failures` contains entries for missing files, unexpected files, and hash mismatches.
+Maven writes `_remote.repositories`, `*.lastUpdated` and `resolver-status.properties` to
+record *where* an artifact came from, so they differ between a direct and a proxied
+resolution by design. They are excluded from the comparison, and the exclusion list is
+recorded in every report.

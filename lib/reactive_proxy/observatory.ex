@@ -86,6 +86,24 @@ defmodule ReactiveProxy.Observatory do
   end
 
   @doc """
+  Concurrency for the per-instance run queue.
+
+  ⚠️ Must be greater than 1, and the reason is not throughput. The queue
+  carries two very different jobs: `TestWorker`, which occupies it for the
+  whole length of a run (minutes to an hour), and `PullWorker`, which is
+  short and — crucially — is what CREATES the run row. At a limit of 1 a
+  trigger pressed while a run executes left its `PullWorker` sitting
+  `available` behind it, so no row existed and the operator's click showed
+  nothing at all: no queued run, no feedback, seemingly nothing happened.
+
+  Runs are still executed one at a time; that is enforced by
+  `TestWorker.queue_gate/1`, which keeps a waiting run `:pending` and snoozes
+  its job. The queue's job is only to let a row be created promptly.
+  """
+  @spec instance_queue_limit() :: pos_integer()
+  def instance_queue_limit, do: 5
+
+  @doc """
   Prefix shared by every instance queue, as a SQL LIKE pattern
   (`observatory_instance_%` with the literal underscores escaped).
 

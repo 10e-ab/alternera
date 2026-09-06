@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Observatory.TestRun do
   @moduledoc """
-  Stores metadata for each test run (system tests, load tests, or
-  protocol-conformance suites).
+  Stores metadata for each test run (system tests, load tests,
+  protocol-conformance suites, or Maven download verification).
 
   For `type: :conformance` the `protocol` attribute carries the SUITE id
   (`"h2spec-reverse"`, see `ReactiveProxy.Conformance`), per-case outcomes are
@@ -9,6 +9,13 @@ defmodule ReactiveProxy.Observatory.TestRun do
   `test_name` = case title), and `config["diff"]` records how the failing
   set moved against the previous completed run of the same suite/target
   (`%{"previous_run_id", "new_failures" => [ids], "fixed" => [ids]}`).
+
+  For `type: :download` (037) the `protocol` attribute carries the leg the run
+  exercised (`"http1"` = HTTP/1.1 over TLS, or `"http2"`), only FAILING
+  artifacts become `TestResult` rows (`test_file` = the artifact's path in the
+  Maven repository, `test_name` = `missing` / `unexpected` / `hash_mismatch`),
+  and `config["download"]` carries the summary, the direct-vs-proxy timing and
+  the excluded bookkeeping patterns. See `ReactiveProxy.Download`.
   """
 
   require Ash.Query
@@ -152,6 +159,9 @@ defmodule ReactiveProxy.Observatory.TestRun do
     define :start
     define :complete
     define :fail_stuck
+    define :cancel
+    define :mark_queued
+    define :link_follow_on
     define :by_type, args: [:type]
     define :recent
   end
@@ -184,7 +194,7 @@ defmodule ReactiveProxy.Observatory.TestRun do
     read :by_type do
       argument :type, :atom,
         allow_nil?: false,
-        constraints: [one_of: [:system, :load, :conformance]]
+        constraints: [one_of: [:system, :load, :conformance, :download]]
 
       filter expr(type == ^arg(:type))
 
@@ -257,6 +267,44 @@ defmodule ReactiveProxy.Observatory.TestRun do
       end
     end
 
+    # A multi-protocol download batch (037) creates its second run only after
+    # the first has completed, so the link back is written afterwards rather
+    # than at completion time.
+    update :link_follow_on do
+      accept [:config]
+      require_atomic? false
+    end
+
+    # Recorded when a run has to wait for the instance to be free. The janitor
+    # reads it to tell a run that is QUEUED from one that is stuck: both sit
+    # `:pending`, and only this says the difference out loud.
+    update :mark_queued do
+      change fn changeset, _ ->
+        config = Ash.Changeset.get_data(changeset, :config) || %{}
+        Ash.Changeset.force_change_attribute(changeset, :config, Map.put(config, "queued", true))
+      end
+
+      require_atomic? false
+    end
+
+    # Operator-requested abort. Separate from :fail_stuck (which is the
+    # janitor's verdict on a run nobody is watching) because a cancelled run
+    # did not fail: somebody stopped it on purpose, and the history should say
+    # so rather than accusing the run of an error it never hit.
+    update :cancel do
+      argument :reason, :string, allow_nil?: true
+
+      change set_attribute(:status, :cancelled)
+      change set_attribute(:finished_at, &DateTime.utc_now/0)
+
+      change fn changeset, _ ->
+        reason = Ash.Changeset.get_argument(changeset, :reason) || "Aborted by operator"
+        Ash.Changeset.force_change_attribute(changeset, :failure_summary, reason)
+      end
+
+      require_atomic? false
+    end
+
     update :complete do
       accept [
         :status,
@@ -272,6 +320,26 @@ defmodule ReactiveProxy.Observatory.TestRun do
         # completion (see moduledoc); callers MUST pass the full map.
         :config
       ]
+
+      # A cancelled run STAYS cancelled. The worker that was executing it may
+      # still complete normally — it unwinds, reads whatever the runner left
+      # behind and calls this action — and without this guard that late write
+      # would quietly relabel an aborted run "failed" (or even "passed"), so
+      # the operator who stopped it would find no record of having done so.
+      change fn changeset, _ ->
+        case Ash.Changeset.get_data(changeset, :status) do
+          :cancelled ->
+            changeset
+            |> Ash.Changeset.force_change_attribute(:status, :cancelled)
+            |> Ash.Changeset.force_change_attribute(
+              :failure_summary,
+              Ash.Changeset.get_data(changeset, :failure_summary)
+            )
+
+          _other ->
+            changeset
+        end
+      end
 
       require_atomic? false
     end
@@ -292,13 +360,13 @@ defmodule ReactiveProxy.Observatory.TestRun do
 
     attribute :type, :atom do
       allow_nil? false
-      constraints one_of: [:system, :load, :conformance]
+      constraints one_of: [:system, :load, :conformance, :download]
     end
 
     attribute :status, :atom do
       allow_nil? false
       default :pending
-      constraints one_of: [:pending, :running, :passed, :failed, :error]
+      constraints one_of: [:pending, :running, :passed, :failed, :error, :cancelled]
     end
 
     attribute :trigger, :atom do
