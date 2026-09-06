@@ -135,7 +135,8 @@ In order, on the forward door:
   memory pressure bound what a single tenant can consume.
 . *Recording*. The exchange, its bodies, timing, the inbound and outbound
   connections, TLS details and any certificate errors are written through
-  buffered recorders. The policy is backpressure, never dropping.
+  buffered recorders. The policy is never dropping: buffers absorb,
+  flushers retry, nothing is shed.
 
 Every step names a chapter: <<inbound-lifecycle>>, <<interception>>,
 <<streaming-path>>, <<recording>>.

@@ -214,9 +214,10 @@ decide whether to allocate an inspection buffer with one flag read.
 windows from a second to a month, for HTTP exchanges and WebSocket
 messages separately. The limits bound *recording*, not traffic: when a
 window's limit is reached the tenant switches to passthrough for that
-window and traffic keeps flowing unrecorded, each transition is written as
-a `RateLimitEvent`, and counters can be persisted across restarts per
-window. Each tenant and traffic type is in one of two modes, `:recording`
+window and traffic keeps flowing unrecorded, and counters are saved on
+shutdown and reloaded at start. The `rate_limit_events` table and
+`RateLimitEventLogger` exist for a transition log, but nothing writes to
+them: the manager's event hooks are debug-log stubs. Each tenant and traffic type is in one of two modes, `:recording`
 or `:passthrough`. Every request increments the counters of every
 configured window; the first window to reach its limit flips the mode to
 passthrough, the window's reset flips it back, and the passthrough

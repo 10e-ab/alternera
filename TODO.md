@@ -818,7 +818,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
     `TEST_STALENESS.md`, `CONFORMANCE_FINDINGS.md`, `LIVEVIEW_PERFORMANCE.md`
     and `load_test/TUNING.md`. The guide covers their mechanism; they cover
     setup and day-to-day use.
-- [ ] Internals guide: four statements contradict the code (found in the 2026-09-06 docs audit)
+- [x] Internals guide: four statements contradict the code (found in the 2026-09-06 docs audit) — DONE 2026-09-06, all five corrected in the chapters; the recording-pipeline diagram regenerated
   - `recording.adoc` "Backpressure" (and the glossary's "Never drop") describe
     producers blocking at a high watermark until the drain crosses low-water.
     Nothing blocks: `ExchangeBuffer.buffer_insert/3` and the WS message buffer

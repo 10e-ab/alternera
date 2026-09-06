@@ -179,8 +179,9 @@ test created from a recorded exchange is addressed by an id, the
 identifying condition is a header equality, and the same header is stored
 on the test's request so the editor shows what triggers it. If the recorded
 request already carried the header, under any casing, its value is
-adopted. `TestMatcher` first tries the compiled module when compiled tests
-are enabled for the tenant and falls back to interpretation, keeps a
+adopted. `TestMatcher` uses the compiled module when the tenant has one,
+and its verdict is final: a compiled no-match is a no-match. Interpretation
+runs only for a tenant with no compiled module. The matcher keeps a
 no-match cache, and substitutes `{{VARIABLE}}` references from the test's
 environment and the global variables before comparing.
 

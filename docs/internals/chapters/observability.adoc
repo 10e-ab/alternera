@@ -159,6 +159,6 @@ one.
 `Telemetry.RecordingBufferDepth` samples every recording buffer's ETS
 depth and mailbox every second, emits a telemetry event per buffer, tracks
 high-water marks and logs a throttled warning past a threshold. It is
-deliberately not a control mechanism; it was the measure-first step
-before the watermarks in <<recording>> were built, and it remains the
-signal that shows them engaging.
+deliberately not a control mechanism: it is the measure-first step whose
+numbers left the watermark design in <<recording>> parked, and its
+warning is the tripwire for revisiting that.

@@ -56,7 +56,7 @@ flowchart TD
     ETS -->|"bounded parallel insert_all"| FL["ExchangeBuffer flusher"]
     FL --> DB[("TrafficRepo<br/>http_exchanges partition")]
     FL -->|"after durable insert"| SB
-    ETS -.->|"over high-water: producer blocks"| CODEC
+    ETS -.->|"depth sampled every second<br/>(warning only, nothing blocks)"| DEPTH["RecordingBufferDepth"]
 ....
 endif::[]
 
@@ -140,27 +140,35 @@ serially, in the buffer process.
 
 === Backpressure
 
-Every buffer has a high and a low watermark in *rows*. Rows are
-size-bounded before they are queued (bodies are truncated to the inline
-threshold or already spilled to a file), so queue depth is a hard memory
-bound and bytes need not be counted. A producer inserts its row, checks
-the table size, and above high-water makes a blocking call to the buffer,
-which replies when the drain crosses low-water. This is ordinary OTP
-overload handling; the previous approach, polling the mailbox length and
-shedding, is the documented anti-pattern and was removed.
+There is none, by measurement rather than by omission. A producer's cost
+is one `:ets.insert` into a public table; nothing on the ingest path
+checks the table's size, and no codec ever waits for a flusher. The
+flusher drains in bounded parallel batches, drains again immediately while
+a backlog remains, and backs off for a second when a pass makes no
+progress. Rows are size-bounded before they are queued (bodies are
+truncated to the inline threshold or already spilled to a file), so queue
+depth is the memory bound and bytes need not be counted.
 
-Blocking the producer propagates through each protocol's own flow
-control. A WebSocket relay that blocks stops reading its sockets and the
-TCP windows fill. The HTTP/1.1 codec defers reading the next request, or
-the next body chunk while streaming through a tee. The HTTP/2 codec stops
-reading and withholds `WINDOW_UPDATE`. An idle tenant's traffic is
-untouched, because the stall is per connection. Low-volume writers
-(connection rows, certificate errors) have no traffic to slow and simply
-retry until durable. A database outage is the same mechanism with a longer
-wait: inserts fail transiently, buffers retain, producers block, traffic
-stalls, the database returns, everything drains. There is no outage mode
-and no notification machinery beyond the telemetry and monitor banner that
-say producers are blocked.
+A high-water and low-water design, where a producer above the mark would
+make a blocking call that the flusher answers once the drain crosses the
+low mark, was specified and then parked. Load tests at the overload tier
+landed every row: the buffer absorbed the whole burst in memory, about
+1 GB at a 400,000-row peak, and repaid it within minutes, and unbounded
+growth needed sustained input above the bulk drain rate, tens of thousands
+of rows per second indefinitely. The tripwire is
+`Telemetry.RecordingBufferDepth`, which samples every buffer's ETS depth
+and mailbox each second and logs a throttled warning past 5,000 rows. It
+observes only. A deployment that logs that warning repeatedly under
+sustained load, not bursts, is the trigger for building the watermark.
+
+The consequence is that a database outage costs memory, not traffic:
+inserts fail transiently, the flusher keeps the rows and retries, the
+tables grow at the ingest rate, and everything drains when the database
+returns. Traffic is never stalled for recording's sake and nothing is
+dropped; the only removal path is quarantine of a row the database itself
+rejects. Low-volume writers (connection rows, certificate errors) retry
+the same way. There is no outage mode and no notification machinery
+beyond the depth telemetry.
 
 === Bodies
 

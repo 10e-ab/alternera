@@ -64,8 +64,11 @@ returns a decision of the shape:
 ----
 
 The inspection buffer is allocated only when the tenant needs to look
-inside bodies: it has body-matching mocks, body predicates in rules, or
-inline assertions. The flag is `body_inspection_required`, derived and
+inside bodies before a match decision: it has body-matching mocks or body
+predicates in rules. Body assertions are deliberately not a source. An
+assertion runs after its test has matched, and the codec captures that one
+exchange's body on demand, so it costs nothing on requests it does not
+apply to. The flag is `body_inspection_required`, derived and
 cached by `Settings.TenantFlags` when tests or rules change, and the cap is
 the tenant's `body_inspect_max_bytes` (default 1 MiB). Neither influences
 *which* codec runs; they only decide whether memory is set aside for
@@ -324,8 +327,8 @@ than 6 GB available down to the protocol default of 65,535 bytes under
 256 MB. It writes only when the tier changes, since a `persistent_term`
 write triggers a global GC scan.
 
-`InspectionBuffer` is the bounded body buffer used for body-matching mocks,
-body predicates and inline assertions. Its cap applies to the *decoded*
+`InspectionBuffer` is the bounded body buffer used for body-matching mocks
+and body predicates. Its cap applies to the *decoded*
 size, so a compressed body that inflates past the cap exceeds it even when
 its wire bytes fit; the decompressor runs incrementally and stops the
 moment the cap is crossed. `gzip`, `deflate`, `br` and `zstd` are
