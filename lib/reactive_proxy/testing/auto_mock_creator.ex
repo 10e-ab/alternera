@@ -127,7 +127,22 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     result
   end
 
+  # Feature 038: both the DB path and the in-memory view path funnel through
+  # here, so one gate covers them — an aborted exchange never becomes a mock.
   defp do_create_test(exchange, exchange_id, test_id, tenant_id, actor, opts) do
+    if TestFromExchange.deliverable?(exchange) do
+      do_create_deliverable_test(exchange, exchange_id, test_id, tenant_id, actor, opts)
+    else
+      Logger.info(
+        "[AutoMockCreator] not creating a test from exchange #{exchange_id}: " <>
+          TestFromExchange.not_delivered_message(exchange)
+      )
+
+      {:error, :not_delivered}
+    end
+  end
+
+  defp do_create_deliverable_test(exchange, exchange_id, test_id, tenant_id, actor, opts) do
     include_url = Keyword.get(opts, :include_url)
     exclude_url = Keyword.get(opts, :exclude_url)
     request_data = Keyword.get(opts, :request_data)

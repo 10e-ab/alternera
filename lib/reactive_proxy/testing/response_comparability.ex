@@ -48,6 +48,8 @@ defmodule ReactiveProxy.Testing.ResponseComparability do
   still shows in the headers section.
   """
 
+  alias ReactiveProxy.Proxy.Streaming.Disposition
+
   alias ReactiveProxy.Testing.IgnoreRuleMatcher
 
   @doc """
@@ -57,6 +59,16 @@ defmodule ReactiveProxy.Testing.ResponseComparability do
   def status_class(nil), do: nil
   def status_class(code) when is_integer(code), do: div(code, 100)
   def status_class(_), do: nil
+
+  @doc """
+  Whether an exchange was actually delivered to its client (feature 038).
+
+  A non-delivered exchange — the client gave up, the upstream cut off, the
+  proxy refused — is never a reference response, whatever its status. `nil`
+  is a row recorded before dispositions existed and passes.
+  """
+  @spec deliverable?(atom() | nil) :: boolean()
+  def deliverable?(disposition), do: Disposition.delivered?(disposition)
 
   @doc """
   Whether an exchange may serve as an update source for a test at all.

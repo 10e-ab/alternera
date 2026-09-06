@@ -357,21 +357,30 @@ defmodule ReactiveProxy.Testing.Test do
             Ash.Changeset.add_error(changeset, field: :exchange_id, message: "Exchange not found")
 
           {:ok, exchange} ->
-            if exchange.status_code do
-              exchange
-              |> TestFromExchange.params(type, tenant_id,
-                name: custom_name,
-                enabled: enabled,
-                priority: priority
-              )
-              |> Enum.reduce(changeset, fn {attribute, value}, changeset ->
-                Ash.Changeset.change_attribute(changeset, attribute, value)
-              end)
-            else
-              Ash.Changeset.add_error(changeset,
-                field: :exchange_id,
-                message: "Exchange has no response yet"
-              )
+            cond do
+              # Feature 038: an aborted exchange is not what the endpoint serves.
+              not TestFromExchange.deliverable?(exchange) ->
+                Ash.Changeset.add_error(changeset,
+                  field: :exchange_id,
+                  message: TestFromExchange.not_delivered_message(exchange)
+                )
+
+              exchange.status_code ->
+                exchange
+                |> TestFromExchange.params(type, tenant_id,
+                  name: custom_name,
+                  enabled: enabled,
+                  priority: priority
+                )
+                |> Enum.reduce(changeset, fn {attribute, value}, changeset ->
+                  Ash.Changeset.change_attribute(changeset, attribute, value)
+                end)
+
+              true ->
+                Ash.Changeset.add_error(changeset,
+                  field: :exchange_id,
+                  message: "Exchange has no response yet"
+                )
             end
 
           {:error, _} ->

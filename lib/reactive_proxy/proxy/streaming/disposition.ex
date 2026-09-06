@@ -1,0 +1,232 @@
+defmodule ReactiveProxy.Proxy.Streaming.Disposition do
+  @moduledoc """
+  THE vocabulary for how an exchange ended (feature 038): who ended it
+  (`disposition`), where (`abort_phase`) and why (`abort_reason`).
+
+  Every recording path hands `Streaming.Recording` a *termination*,
+  `{disposition, reason}`, built here from the term the codec already holds —
+  a socket error, an H2 RST_STREAM code, a bridge translator's summary reason,
+  a refusal kind. An absent termination means `delivered`. The resource's
+  `one_of` constraints, the monitor filter, the MCP argument and the operator
+  doc all read these lists, and `disposition_test.exs` pins them: a new reason
+  is added HERE first, deliberately, never at an emit site.
+
+  The status code is deliberately NOT part of this vocabulary. It stays
+  whatever status line the client actually received (the upstream's, or one
+  the proxy synthesized) and is nil when nothing was ever sent — no nginx-
+  style 499 that would destroy the real upstream status.
+
+  `classify/1` never raises: a term it does not know becomes
+  `{:proxy_error, :unclassified}` and is logged, so a new emit site that
+  forgets to add its term shows up in the row AND the log instead of being
+  silently mislabelled.
+  """
+
+  require Logger
+
+  @type disposition :: :delivered | :client_aborted | :upstream_aborted | :proxy_error
+  @type phase :: :request_body | :awaiting_response_head | :response_body
+  @type reason :: atom()
+  @type termination :: {disposition(), reason() | nil}
+
+  @dispositions [:delivered, :client_aborted, :upstream_aborted, :proxy_error]
+  @phases [:request_body, :awaiting_response_head, :response_body]
+
+  # RFC 9113 §7 error codes, in code order. Index = code.
+  @rst_code_names ~w(
+    no_error protocol_error internal_error flow_control_error settings_timeout
+    stream_closed frame_size_error refused_stream cancel compression_error
+    connect_error enhance_your_calm inadequate_security http_1_1_required
+  )a
+
+  @rst_reasons Enum.map(@rst_code_names, &:"rst_stream_#{&1}") ++ [:rst_stream_unknown]
+
+  @client_reasons [
+                    :inbound_closed,
+                    :inbound_send_failed,
+                    :inbound_recv_failed,
+                    :inbound_body_timeout,
+                    :inbound_body_too_slow
+                  ] ++ @rst_reasons
+
+  @upstream_reasons [
+    :upstream_closed,
+    :upstream_reset,
+    :upstream_timeout,
+    :upstream_unreachable,
+    :upstream_tls_error,
+    :upstream_goaway,
+    :upstream_protocol_error,
+    :upstream_send_failed
+  ]
+
+  @proxy_reasons [
+    :request_framing,
+    :request_too_large,
+    :refused_policy,
+    :refused_capacity,
+    :protocol_error,
+    :idle_timeout,
+    :internal_error,
+    :unclassified
+  ]
+
+  @reasons @client_reasons ++ @upstream_reasons ++ @proxy_reasons
+
+  @spec dispositions() :: [disposition()]
+  def dispositions, do: @dispositions
+
+  @spec phases() :: [phase()]
+  def phases, do: @phases
+
+  @doc "The full bounded reason vocabulary, client reasons first, then upstream, then proxy."
+  @spec reasons() :: [reason()]
+  def reasons, do: @reasons
+
+  @doc "The termination of an exchange that completed normally."
+  @spec delivered() :: termination()
+  def delivered, do: {:delivered, nil}
+
+  @doc """
+  Whether a stored disposition counts as delivered. `nil` is a row recorded
+  before this feature existed and is treated as delivered forever — there is
+  no backfill (retention drops whole partitions).
+  """
+  @spec delivered?(disposition() | nil) :: boolean()
+  def delivered?(nil), do: true
+  def delivered?(:delivered), do: true
+  def delivered?(_), do: false
+
+  @doc "The disposition a reason belongs to."
+  @spec disposition_for(reason()) :: disposition()
+  def disposition_for(reason) when reason in @client_reasons, do: :client_aborted
+  def disposition_for(reason) when reason in @upstream_reasons, do: :upstream_aborted
+  def disposition_for(reason) when reason in @proxy_reasons, do: :proxy_error
+
+  @doc """
+  Which phase a non-delivered exchange was in, from whether a response head
+  had been captured from upstream. Codecs that know better (an H1 request pump
+  that was still reading the upload) pass `abort_phase: :request_body` in the
+  recording ctx instead, which wins over this derivation.
+  """
+  @spec phase(head_captured? :: boolean()) :: phase()
+  def phase(false), do: :awaiting_response_head
+  def phase(true), do: :response_body
+
+  @doc "The reason for an H2 RST_STREAM the CLIENT sent, from its error code."
+  @spec rst_reason(non_neg_integer()) :: reason()
+  def rst_reason(code) when is_integer(code) and code >= 0 and code < length(@rst_code_names) do
+    :"rst_stream_#{Enum.at(@rst_code_names, code)}"
+  end
+
+  def rst_reason(_code), do: :rst_stream_unknown
+
+  @doc """
+  Classify the term a codec holds at an emit site into a termination.
+
+  Accepts an already-built termination (passes through), a bare vocabulary
+  reason, or any of the error terms the codecs produce (see the table in
+  `disposition_test.exs`). Anything else is `{:proxy_error, :unclassified}`
+  plus a warning naming the term.
+  """
+  @spec classify(term()) :: termination()
+  # Already a termination.
+  def classify({disposition, reason} = termination)
+      when disposition in @dispositions and (is_nil(reason) or reason in @reasons),
+      do: termination
+
+  # A bare vocabulary reason.
+  def classify(reason) when reason in @reasons and reason != :unclassified,
+    do: {disposition_for(reason), reason}
+
+  # ── client side ────────────────────────────────────────────────────────
+  def classify({:inbound_closed, _}), do: {:client_aborted, :inbound_closed}
+  def classify({:inbound_send_failed, _}), do: {:client_aborted, :inbound_send_failed}
+  def classify({:inbound_recv_failed, _}), do: {:client_aborted, :inbound_recv_failed}
+  def classify(:inbound_goaway), do: {:client_aborted, :inbound_closed}
+  def classify({:rst_stream, code}) when is_integer(code), do: {:client_aborted, rst_reason(code)}
+
+  # ── upstream side ──────────────────────────────────────────────────────
+  # Bare socket reasons at the emit sites are always the UPSTREAM socket: the
+  # codecs wrap inbound-side failures (`{:inbound_*, _}`) before they get here.
+  def classify(:closed), do: {:upstream_aborted, :upstream_closed}
+  def classify(:tls_closed), do: {:upstream_aborted, :upstream_closed}
+  def classify(:enotconn), do: {:upstream_aborted, :upstream_closed}
+  def classify({:upstream_closed, _}), do: {:upstream_aborted, :upstream_closed}
+  def classify({:holder_down, _}), do: {:upstream_aborted, :upstream_closed}
+  def classify(:econnreset), do: {:upstream_aborted, :upstream_reset}
+  def classify(:epipe), do: {:upstream_aborted, :upstream_reset}
+  def classify({:aborted, _}), do: {:upstream_aborted, :upstream_reset}
+  def classify(:timeout), do: {:upstream_aborted, :upstream_timeout}
+  def classify(:etimedout), do: {:upstream_aborted, :upstream_timeout}
+  def classify(:connect_timeout), do: {:upstream_aborted, :upstream_timeout}
+  def classify(:settings_timeout), do: {:upstream_aborted, :upstream_timeout}
+  def classify(:backpressure_timeout), do: {:upstream_aborted, :upstream_timeout}
+  def classify(:econnrefused), do: {:upstream_aborted, :upstream_unreachable}
+  def classify(:nxdomain), do: {:upstream_aborted, :upstream_unreachable}
+  def classify(:ehostunreach), do: {:upstream_aborted, :upstream_unreachable}
+  def classify(:enetunreach), do: {:upstream_aborted, :upstream_unreachable}
+  def classify({:alpn_no_h2_cached, _}), do: {:upstream_aborted, :upstream_unreachable}
+  def classify({:tls_alert, _}), do: {:upstream_aborted, :upstream_tls_error}
+  def classify({:tls_verification_failed, _}), do: {:upstream_aborted, :upstream_tls_error}
+  def classify({:tls_opts_unavailable, _}), do: {:upstream_aborted, :upstream_tls_error}
+  def classify({:client_cert_rejected, _, _}), do: {:upstream_aborted, :upstream_tls_error}
+  def classify({:client_cert_required, _}), do: {:upstream_aborted, :upstream_tls_error}
+  def classify({:client_identity_changed, _, _, _}), do: {:upstream_aborted, :upstream_tls_error}
+  def classify(:goaway), do: {:upstream_aborted, :upstream_goaway}
+  def classify({:goaway_refused, _}), do: {:upstream_aborted, :upstream_goaway}
+  def classify({:upstream_framing, _}), do: {:upstream_aborted, :upstream_protocol_error}
+  def classify(:invalid_chunk_size), do: {:upstream_aborted, :upstream_protocol_error}
+  def classify({:send_error, _}), do: {:upstream_aborted, :upstream_send_failed}
+  def classify({:upstream_send_failed, _}), do: {:upstream_aborted, :upstream_send_failed}
+
+  # Wrappers `UpstreamFailure.describe/1` also unwraps: the inner term decides,
+  # except a TLS wrapper around a non-TLS reason stays a dial failure.
+  def classify({:tls_connect_failed, inner}) do
+    case classify(inner) do
+      {:upstream_aborted, :upstream_tls_error} = t -> t
+      _ -> {:upstream_aborted, :upstream_tls_error}
+    end
+  end
+
+  def classify({:connect_failed, inner}), do: unwrap_dial(inner)
+  def classify({:pool_acquire, inner}), do: unwrap_dial(inner)
+
+  # ── proxy side ─────────────────────────────────────────────────────────
+  def classify({:client_framing, _}), do: {:proxy_error, :request_framing}
+  def classify({:malformed_request, _}), do: {:proxy_error, :request_framing}
+  def classify({:content_length_overflow, _, _}), do: {:proxy_error, :request_framing}
+  def classify({:content_length_underflow, _, _}), do: {:proxy_error, :request_framing}
+  def classify({:ssrf_blocked, _}), do: {:proxy_error, :refused_policy}
+  def classify(:no_capacity), do: {:proxy_error, :refused_capacity}
+  def classify(:pool_full), do: {:proxy_error, :refused_capacity}
+  def classify(:stale_timeout), do: {:proxy_error, :idle_timeout}
+  def classify(:graceful_shutdown), do: {:proxy_error, :internal_error}
+  def classify({:crash, _}), do: {:proxy_error, :internal_error}
+  def classify({:translator_down, _}), do: {:proxy_error, :internal_error}
+  def classify(:body_too_large), do: {:proxy_error, :request_too_large}
+
+  def classify(term) do
+    Logger.warning("[Disposition] unclassified termination: #{inspect(term)}")
+    {:proxy_error, :unclassified}
+  end
+
+  # A dial-phase wrapper: whatever the inner reason, the upstream was never
+  # reached — unless the inner term says TLS, which is more specific.
+  defp unwrap_dial(inner) do
+    case classify_quietly(inner) do
+      {:upstream_aborted, :upstream_tls_error} = t -> t
+      _ -> {:upstream_aborted, :upstream_unreachable}
+    end
+  end
+
+  # `classify/1` without the fallback warning, for wrappers whose inner term
+  # is allowed to be anything (the wrapper itself decides the disposition).
+  defp classify_quietly({:tls_alert, _}), do: {:upstream_aborted, :upstream_tls_error}
+
+  defp classify_quietly({:tls_verification_failed, _}),
+    do: {:upstream_aborted, :upstream_tls_error}
+
+  defp classify_quietly({:tls_connect_failed, _}), do: {:upstream_aborted, :upstream_tls_error}
+  defp classify_quietly(_), do: :other
+end

@@ -457,6 +457,23 @@
           ]}
           id="direction-filter"
         />
+        <%!-- Disposition Filter (feature 038: exchange disposition). Always
+              shown — every installation records aborted exchanges. A nil
+              disposition (recorded before the feature) reads as delivered. --%>
+        <.reactive_filter_select
+          label="Outcome"
+          name="filters[disposition]"
+          value={@filters["disposition"] || ""}
+          options={[
+            {"All", ""},
+            {"Delivered", "delivered"},
+            {"Client aborted", "client_aborted"},
+            {"Upstream aborted", "upstream_aborted"},
+            {"Proxy error", "proxy_error"},
+            {"Not delivered", "not_delivered"}
+          ]}
+          id="disposition-filter"
+        />
         <%!-- Response Time Min --%>
         <.reactive_filter_text_input
           label="Min Time (ms)"

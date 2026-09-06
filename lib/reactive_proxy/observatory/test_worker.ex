@@ -1871,6 +1871,13 @@ defmodule ReactiveProxy.Observatory.TestWorker do
        "payloads: #{Enum.join(payloads, ", ")}", nil}
   end
 
+  defp parent_attribution(run_id, actor) do
+    case Ash.get(TestRun, run_id, actor: actor, error?: false) do
+      {:ok, %TestRun{} = run} -> run
+      _ -> %{trigger: :manual, schedule_id: nil, self_update_ran: nil}
+    end
+  end
+
   defp do_run_load_tests(run_id, tenant_id, target, project_root, actor, args) do
     protocols = protocols_from_args(args)
     payloads = payloads_from_args(args)
@@ -1885,11 +1892,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
     # Inherit trigger + 027 attribution from the parent run so sub-runs
     # reflect the actual trigger source, target, and schedule
-    parent =
-      case Ash.get(TestRun, run_id, actor: actor, error?: false) do
-        {:ok, %TestRun{} = run} -> run
-        _ -> %{trigger: :manual, schedule_id: nil, self_update_ran: nil}
-      end
+    parent = parent_attribution(run_id, actor)
 
     scenarios = Map.get(args, "scenarios") || configured_scenarios()
     warmup = Map.get(args, "warmup") || configured_warmup_rounds()

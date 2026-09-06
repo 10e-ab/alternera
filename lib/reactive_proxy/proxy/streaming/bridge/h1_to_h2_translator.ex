@@ -1880,9 +1880,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     summary = %{
       # `response_status` is nil until upstream HEADERS are processed. If the
-      # exchange aborts first (timeout, upstream reset, inbound close), default
-      # to 502 so the owner's recording/formatting never sees a nil status.
-      status: state.response_status || 502,
+      # exchange aborts first and we wrote the best-effort 502 above, that IS
+      # the status the client received; if the client was already gone,
+      # nothing was sent and the status stays nil (feature 038, FR-004).
+      status: state.response_status || if(wrote_fallback_502?, do: 502),
       response_h2_headers: state.response_h2_headers,
       response_h2_trailers: state.response_h2_trailers,
       response_body_size: state.response_body_size,

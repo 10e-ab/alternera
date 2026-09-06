@@ -1,0 +1,288 @@
+defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeDispositionTest do
+  @moduledoc """
+  Feature 038 on the H1-in / H2-out bridge (`H1PoolForwarder` +
+  `H1ToH2Translator`): the translator's summary reason becomes the recorded
+  disposition, and a client that leaves before any head existed records NO
+  status — not the translator's old best-effort 502 default.
+
+  Harness: `bridging_h1_to_h2_e2e_test.exs` (raw H1 client socket → forwarder
+  → real Bandit HTTP/2 upstream whose plug reports back and waits).
+  """
+  use ExUnit.Case, async: false
+
+  alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
+  alias ReactiveProxy.Proxy.Streaming.H2HolderRegistry
+  alias ReactiveProxy.TrafficRepo
+
+  @gate :h1_to_h2_bridge_disposition_gate
+
+  setup do
+    ReactiveProxy.TestHelpers.checkout_proxy_repos!()
+
+    H2HolderRegistry
+    |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
+    |> Enum.each(fn pid ->
+      if Process.alive?(pid) do
+        try do
+          GenServer.stop(pid, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    Application.put_env(:reactive_proxy, :streaming_bridge_h1_to_h2, true)
+    on_exit(fn -> Application.delete_env(:reactive_proxy, :streaming_bridge_h1_to_h2) end)
+
+    Process.register(self(), @gate)
+    # H2-only outbound makes `h1_outbound_disallowed?/1` true, so the forwarder
+    # auto-engages the H1→H2 translator instead of the H1 pool.
+    tenant = ReactiveProxy.TestHelpers.create_tenant(%{allowed_outbound_protocols: [:h2c, :h2]})
+    %{tenant: tenant}
+  end
+
+  defmodule HeldPlug do
+    @behaviour Plug
+    @gate :h1_to_h2_bridge_disposition_gate
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      send(@gate, {:upstream_has_request, self()})
+
+      receive do
+        :respond -> :ok
+      after
+        5_000 -> :ok
+      end
+
+      conn
+      |> Plug.Conn.put_resp_content_type("text/plain")
+      |> Plug.Conn.send_resp(200, "released")
+    end
+  end
+
+  defmodule StreamingPlug do
+    @behaviour Plug
+    @gate :h1_to_h2_bridge_disposition_gate
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      conn =
+        conn
+        |> Plug.Conn.put_resp_content_type("application/octet-stream")
+        |> Plug.Conn.send_chunked(200)
+
+      {:ok, conn} = Plug.Conn.chunk(conn, :binary.copy("a", 4_096))
+      send(@gate, {:upstream_sent_head, self()})
+
+      receive do
+        :respond -> :ok
+      after
+        5_000 -> :ok
+      end
+
+      case Plug.Conn.chunk(conn, "tail") do
+        {:ok, conn} -> conn
+        {:error, _} -> conn
+      end
+    end
+  end
+
+  defmodule OkPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      conn
+      |> Plug.Conn.put_resp_content_type("text/plain")
+      |> Plug.Conn.send_resp(200, "h2-ok")
+    end
+  end
+
+  defp start_bandit(plug) do
+    {:ok, sup} =
+      Bandit.start_link(
+        plug: plug,
+        scheme: :http,
+        port: 0,
+        ip: {127, 0, 0, 1},
+        thousand_island_options: [num_acceptors: 1]
+      )
+
+    on_exit(fn ->
+      if Process.alive?(sup) do
+        try do
+          Supervisor.stop(sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    listener =
+      sup
+      |> Supervisor.which_children()
+      |> Enum.find_value(fn
+        {:listener, p, _, _} -> p
+        _ -> nil
+      end) || raise "listener not found"
+
+    {_ip, port} = ThousandIsland.Listener.listener_info(listener)
+    {sup, port}
+  end
+
+  defp start_forwarder(opts) do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+
+    parent = self()
+    ref = make_ref()
+
+    spawn_link(fn ->
+      {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+      :gen_tcp.close(listener)
+      :ok = :gen_tcp.controlling_process(sock, parent)
+      send(parent, {ref, sock})
+    end)
+
+    {:ok, client_sock} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+
+    inbound_sock =
+      receive do
+        {^ref, s} -> s
+      after
+        2_000 -> raise "inbound accept timeout"
+      end
+
+    task = Task.async(fn -> H1PoolForwarder.handle_connection(inbound_sock, opts) end)
+    {client_sock, task}
+  end
+
+  defp abort_client(sock) do
+    :inet.setopts(sock, linger: {true, 0})
+    :gen_tcp.close(sock)
+  end
+
+  defp drain(sock, acc \\ <<>>) do
+    case :gen_tcp.recv(sock, 0, 3_000) do
+      {:ok, bytes} -> drain(sock, acc <> bytes)
+      _ -> acc
+    end
+  end
+
+  defp get_request(port, path) do
+    "GET #{path} HTTP/1.1\r\nHost: 127.0.0.1:#{port}\r\nConnection: close\r\n\r\n"
+  end
+
+  defp fetch_row(tenant_id, attempts \\ 100) do
+    case TrafficRepo.query(
+           "SELECT status_code, disposition, abort_phase, abort_reason, upstream_protocol " <>
+             "FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: [[status, disp, phase, reason, proto]]}} ->
+        %{
+          status_code: status,
+          disposition: disp,
+          abort_phase: phase,
+          abort_reason: reason,
+          upstream_protocol: proto
+        }
+
+      _ when attempts > 0 ->
+        Process.sleep(30)
+        fetch_row(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no exchange row recorded: #{inspect(other)}")
+    end
+  end
+
+  test "a complete bridged exchange ⇒ delivered", %{tenant: tenant} do
+    {_sup, port} = start_bandit(OkPlug)
+    {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+    :ok = :gen_tcp.send(client, get_request(port, "/ok"))
+    assert drain(client) =~ "h2-ok"
+    Task.shutdown(task, :brutal_kill)
+
+    row = fetch_row(tenant.id)
+    # Pins the path: the request went out over HTTP/2.
+    assert row.upstream_protocol == "HTTP/2"
+    assert row.status_code == 200
+    assert row.disposition == "delivered"
+    assert row.abort_phase == nil
+  end
+
+  test "client gone mid-body ⇒ real status, client_aborted, response_body", %{tenant: tenant} do
+    {_sup, port} = start_bandit(StreamingPlug)
+    {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+    :ok = :gen_tcp.send(client, get_request(port, "/stream"))
+
+    assert_receive {:upstream_sent_head, plug}, 5_000
+    assert {:ok, first} = :gen_tcp.recv(client, 0, 3_000)
+    assert first =~ "HTTP/1.1 200"
+    abort_client(client)
+    # Release the upstream so the translator's next inbound write fails.
+    send(plug, :respond)
+
+    row = fetch_row(tenant.id)
+    Task.shutdown(task, :brutal_kill)
+
+    assert row.upstream_protocol == "HTTP/2"
+    assert row.status_code == 200
+    assert row.disposition == "client_aborted"
+    assert row.abort_phase == "response_body"
+  end
+
+  test "client gone before any head ⇒ NO status (not the translator's 502 default)", %{
+    tenant: tenant
+  } do
+    {_sup, port} = start_bandit(HeldPlug)
+    {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+    :ok = :gen_tcp.send(client, get_request(port, "/held"))
+
+    assert_receive {:upstream_has_request, plug}, 5_000
+    abort_client(client)
+    send(plug, :respond)
+
+    row = fetch_row(tenant.id)
+    Task.shutdown(task, :brutal_kill)
+
+    assert row.upstream_protocol == "HTTP/2"
+    assert row.status_code == nil
+    assert row.disposition == "client_aborted"
+    assert row.abort_phase == "awaiting_response_head"
+  end
+
+  test "upstream dies mid-stream ⇒ real status, upstream_aborted, response_body", %{
+    tenant: tenant
+  } do
+    {sup, port} = start_bandit(StreamingPlug)
+    {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+    :ok = :gen_tcp.send(client, get_request(port, "/dies"))
+
+    assert_receive {:upstream_sent_head, _plug}, 5_000
+    assert {:ok, first} = :gen_tcp.recv(client, 0, 3_000)
+    assert first =~ "HTTP/1.1 200"
+    # A graceful stop waits for the held plug; kill the upstream outright.
+    Process.unlink(sup)
+    Process.exit(sup, :kill)
+
+    row = fetch_row(tenant.id)
+    Task.shutdown(task, :brutal_kill)
+
+    assert row.upstream_protocol == "HTTP/2"
+    assert row.status_code == 200
+    assert row.disposition == "upstream_aborted"
+    assert row.abort_phase == "response_body"
+  end
+end

@@ -54,6 +54,7 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   alias ReactiveProxy.Compression
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.HeaderUtils
+  alias ReactiveProxy.Proxy.Streaming.Disposition
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.Test
@@ -473,5 +474,21 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       value when is_boolean(value) -> value
       _ -> default
     end
+  end
+
+  @doc """
+  Whether a test may be built from this exchange at all (feature 038): only a
+  DELIVERED exchange is a reference response. `disposition` nil is a row
+  recorded before the feature and passes; a map without the key passes too.
+  """
+  @spec deliverable?(map()) :: boolean()
+  def deliverable?(exchange) do
+    Disposition.delivered?(Map.get(exchange, :disposition))
+  end
+
+  @doc "The refusal every create-from-exchange surface shows for a non-delivered exchange."
+  @spec not_delivered_message(map()) :: String.t()
+  def not_delivered_message(exchange) do
+    "Exchange was not delivered (#{Map.get(exchange, :disposition)}, #{Map.get(exchange, :abort_phase)})"
   end
 end

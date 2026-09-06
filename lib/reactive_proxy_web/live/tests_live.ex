@@ -450,6 +450,15 @@ defmodule ReactiveProxyWeb.TestsLive do
            actor: socket.assigns[:current_user],
            tenant: socket.assigns[:tenant_id]
          ) do
+      # Feature 038: an aborted exchange is not what the endpoint serves.
+      {:ok, %{disposition: disposition} = exchange} when disposition not in [nil, :delivered] ->
+        {put_flash(
+           socket,
+           :error,
+           TestFromExchange.not_delivered_message(exchange) <>
+             ", so there is nothing to build a test from."
+         ), build_new_test(test_type)}
+
       {:ok, %{status_code: nil}} ->
         {put_flash(
            socket,

@@ -37,6 +37,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   inbound_connection_id, etc.) that the accumulator deliberately
   doesn't store — they're per-codec, not per-stream.
 
+  How the exchange ENDED rides `ctx` too (feature 038):
+
+    * `termination: {disposition, reason}` — built with
+      `Streaming.Disposition` from the term the codec holds at the emit
+      site. ABSENT means delivered. Every non-delivered termination bypasses
+      the recording rate-limit / manual-pause gate (the old `failure?` flag
+      is gone; a ctx that still carries it gets no bypass).
+    * `abort_phase:` — optional hint (`:request_body` when the codec knows
+      the upload was still in flight); otherwise derived from whether a
+      response head was captured.
+    * `undelivered_bytes:` — optional; response bytes captured but never
+      written to the client (the H2 codec's window queue at reset).
+
+  `status_code` is `acc.response_status` verbatim — nil when no head was ever
+  captured. The proxy never substitutes a status (no nginx-style 499).
+
   Returns `{:ok, exchange_view}` on success (an in-memory map shaped
   like `Ash.get(HttpExchange, _, ...)` would return after the recorder
   finished its work — see `HttpExchangeRecorder.build_and_record_async/4`).
@@ -60,6 +76,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
+  alias ReactiveProxy.Proxy.Streaming.Disposition
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.StreamBuffer
@@ -747,14 +764,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     # per-window counters; on manual pause or threshold breach it
     # returns `{:error, :rate_limited, _}` and we skip the row.
     #
-    # FAILURE recordings (`ctx.failure?: true` set by
-    # `H1PoolForwarder.failure_ctx/2` and the bridge equivalents)
-    # bypass the gate: operators need to see upstream-connection
-    # failures in the monitor regardless of recording-pause / rate-
-    # limit state, and counting failures against the rate-limit
-    # budget would deduct quota for traffic the proxy didn't actually
-    # serve. Mirrors the legacy `should_record_based_on_rate_limit/1`
-    # call sites in `HttpProxyServer`, which only gated success rows.
+    # NON-DELIVERED recordings (`ctx.termination` other than delivered —
+    # feature 038; set by `H1PoolForwarder.failure_ctx/3`, the H2 codec's
+    # `release_stream/3` and the bridge equivalents) bypass the gate:
+    # operators need to see aborted and failed exchanges in the monitor
+    # regardless of recording-pause / rate-limit state, and counting them
+    # against the rate-limit budget would deduct quota for traffic the
+    # proxy didn't actually serve. Mirrors the legacy
+    # `should_record_based_on_rate_limit/1` call sites in
+    # `HttpProxyServer`, which only gated success rows.
     # The rate-limit gate runs INSIDE the protective block: the moduledoc
     # promises a recorder failure can never affect forwarding, and the gate
     # (a checker call into RateLimitManager) is part of the recorder, not
@@ -801,7 +819,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       %{
         tenant_id: ctx.tenant_id,
         protocol: protocol_tag(ctx),
-        status_class: status_class(acc.response_status)
+        status_class: status_class(acc.response_status),
+        # Feature 038: an aborted exchange is still a request, but its
+        # response time is not a latency sample — `PerformanceMetrics`
+        # keeps the count and drops the duration when this is false.
+        delivered?: delivered?(ctx)
       }
     )
 
@@ -833,14 +855,52 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   def status_class(status) when is_integer(status) and status >= 500 and status < 600, do: :s5xx
   def status_class(_), do: :none
 
+  # The length the response head declared, if any. Nil for chunked or
+  # length-less responses and for exchanges with no head — the pair is only
+  # read on non-delivered rows (a HEAD or 304 legitimately advertises more
+  # than it delivers).
+  defp advertised_length(response_headers_map) do
+    case header_value_ci(response_headers_map, "content-length") do
+      nil ->
+        nil
+
+      value ->
+        case Integer.parse(String.trim(value)) do
+          {n, ""} when n >= 0 -> n
+          _ -> nil
+        end
+    end
+  end
+
+  # Feature 038: the codec's termination, classified; absent ⇒ delivered.
+  defp termination(ctx) do
+    case Map.fetch(ctx, :termination) do
+      {:ok, term} -> Disposition.classify(term)
+      :error -> Disposition.delivered()
+    end
+  end
+
+  defp delivered?(ctx), do: match?({:delivered, _}, termination(ctx))
+
+  # Where a non-delivered exchange ended: the codec's hint wins (it knows
+  # when the upload was still in flight); otherwise a captured response head
+  # means the body phase, no head means we were still waiting for it.
+  defp abort_phase(_acc, _ctx, {:delivered, _}), do: nil
+
+  defp abort_phase(acc, ctx, _termination) do
+    Map.get(ctx, :abort_phase) || Disposition.phase(acc.first_byte_mono != nil)
+  end
+
   defp protocol_tag(%{client_protocol: "HTTP/2" <> _}), do: :http2
   defp protocol_tag(%{client_protocol: "HTTP/1" <> _}), do: :http1
   # Holder default is "HTTP/2"; anything unrecognized falls back to it.
   defp protocol_tag(_), do: :http2
 
-  defp rate_limit_admits?(%{failure?: true}), do: true
+  defp rate_limit_admits?(%{tenant_id: tenant_id} = ctx) do
+    if delivered?(ctx), do: gate_admits?(tenant_id), else: true
+  end
 
-  defp rate_limit_admits?(%{tenant_id: tenant_id}) do
+  defp gate_admits?(tenant_id) do
     if RateLimitChecker.manually_paused?(tenant_id, :http) do
       # Debug level: pauses can span thousands of requests, but without any
       # trail "recording silently stopped" is undiagnosable from logs alone.
@@ -1075,7 +1135,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
          response_original_size,
          response_body_truncated?
        ) do
-    response_status = acc.response_status || 0
+    # Verbatim: nil when no response head was ever captured (feature 038
+    # retired the 0 sentinel — nothing was sent to the client, so nothing is
+    # recorded as sent).
+    response_status = acc.response_status
+
+    {disposition, abort_reason} = termination = termination(ctx)
+    abort_phase = abort_phase(acc, ctx, termination)
+
+    # Feature 038, step 2. `response_original_size` is the wire size the row
+    # records as `response_body_size` — bytes RECEIVED from upstream. On H1
+    # and the H1→H2 bridge a byte is captured only after it was written to
+    # the client, so received == delivered; the H2 codec captures before its
+    # flow-control queue and reports what that queue still held at release.
+    undelivered = Map.get(ctx, :undelivered_bytes, 0)
+    response_delivered_bytes = max((response_original_size || 0) - undelivered, 0)
+    response_advertised_bytes = advertised_length(response_headers_map)
 
     # An ABSENT `:upstream_protocol` means H2HolderCodec's non-bridged base
     # ctx (the only caller that relies on the default) — a genuine H2 fetch.
@@ -1125,7 +1200,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         # the inline threshold) and the pre-baked storage map carrying
         # `is_truncated` had to be dropped so the recorder could redact. See
         # `realize_body_if_needed/4`.
-        body_truncated: response_body_truncated?
+        body_truncated: response_body_truncated?,
+        # Feature 038: who ended the exchange, where and why. The byte pair
+        # is filled in by the second step of the feature.
+        disposition: disposition,
+        abort_phase: abort_phase,
+        abort_reason: abort_reason,
+        response_delivered_bytes: response_delivered_bytes,
+        response_advertised_bytes: response_advertised_bytes
       }
     }
     |> maybe_put_response_storage(response_body_storage)

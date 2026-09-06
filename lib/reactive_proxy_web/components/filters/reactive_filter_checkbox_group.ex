@@ -55,7 +55,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup do
       <label class={[
         "block text-sm font-medium mb-2",
         if(@active?,
-          do: "text-amber-500 dark:text-amber-400",
+          do: "text-amber-700 dark:text-amber-400",
           else: "text-gray-700 dark:text-gray-300"
         )
       ]}>

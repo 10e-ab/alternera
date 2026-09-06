@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.SSL.ClientIdentityStore
 
   alias ReactiveProxy.Proxy.Streaming.{
+    Disposition,
     H2ConnectionHolder,
     H2FlowControl,
     H2FrameRouter,
@@ -788,7 +789,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     }
   end
 
-  defp cleanup_streams(state, _reason) do
+  defp cleanup_streams(state, reason) do
+    termination = cleanup_termination(state.close_reason || reason)
+
     Enum.each(state.streams, fn {sid, stream} ->
       # Emit a recording for any stream still open at teardown so
       # abnormal terminations (inbound socket closed mid-stream, holder
@@ -797,9 +800,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # behavior (which emits via `mark_completed_as` on fallback /
       # crash paths) — without this hook the holder path silently
       # dropped any in-flight stream's recording on abnormal close.
-      # `failure?: true` bypasses Recording's rate-limit gate (these are
-      # abnormal terminations operators need to see, never sampled away).
-      emit_recording(state, sid, stream, true)
+      # The termination (feature 038) labels the row AND bypasses
+      # Recording's rate-limit gate — abnormal terminations are what
+      # operators need to see, never sampled away.
+      request_done? =
+        MapSet.member?(state.inbound_done_sids, sid) or Map.get(stream, :inbound_done?, false)
+
+      emit_recording(state, sid, stream, termination: termination, request_done?: request_done?)
 
       # Free any still-deferred InspectionBuffer decompressor on abnormal
       # teardown (RST / GOAWAY / idle timeout / codec catch) — otherwise the
@@ -2527,6 +2534,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # The CLIENT reset this stream. Record that before releasing, so a later
     # frame on it is answered with a STREAM error rather than ignored (the
     # ignore rule in §5.1 covers streams WE reset) — h2spec `5.1/8`, `5.1/9`.
+    #
+    # Read the request-half mark BEFORE `remember_closed_sid/3` retires it:
+    # whether the client had finished uploading decides the recorded abort
+    # phase (feature 038).
+    request_done? = MapSet.member?(state.inbound_done_sids, sid)
+
     state =
       if Map.has_key?(state.streams, sid),
         do: remember_closed_sid(state, sid, :peer_reset),
@@ -2552,15 +2565,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           | dying_translators: MapSet.put(state.dying_translators, translator.pid)
         }
 
-        release_stream(state, sid)
+        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
 
       {:ok, %{handle: nil}} ->
         # Mock-served stream — no upstream to reset.
-        release_stream(state, sid)
+        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
 
       {:ok, %{handle: handle}} ->
         H2ConnectionHolder.reset_stream(handle, code)
-        release_stream(state, sid)
+        # The CLIENT cancelled (feature 038): its reset code is the reason,
+        # and the termination is what keeps this row out of rate-limit
+        # sampling (FR-007).
+        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
 
       :error ->
         if idle_stream?(state, sid) do
@@ -2685,7 +2701,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     if Map.has_key?(state.streams, sid) do
       state = abort_upstream_side(state, sid, h2_cancel())
-      release_stream(state, sid, failure?: true)
+      release_stream(state, sid, termination: {:proxy_error, :protocol_error})
     else
       state
     end
@@ -2727,7 +2743,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # holder stream (slot + unacked-recv credit) or kill the bridge
         # translator (H1 worker checkout) before dropping the entry.
         state = abort_upstream_side(state, sid, h2_cancel())
-        release_stream(state, sid, failure?: true)
+        release_stream(state, sid, termination: {:proxy_error, :protocol_error})
     end
   end
 
@@ -2978,7 +2994,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
             state = send_inbound_rst(state, sid, @h2_protocol_error)
             state = abort_upstream_side(state, sid, h2_cancel())
-            release_stream(state, sid, failure?: true)
+            release_stream(state, sid, termination: {:proxy_error, :protocol_error})
 
           # RFC 9113 §8.3: pseudo-header fields are defined only for the
           # leading header block (`http2/8.1.2.1/3`).
@@ -2989,7 +3005,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
             state = send_inbound_rst(state, sid, @h2_protocol_error)
             state = abort_upstream_side(state, sid, h2_cancel())
-            release_stream(state, sid, failure?: true)
+            release_stream(state, sid, termination: {:proxy_error, :protocol_error})
 
           Map.get(entry, :deferred?, false) ->
             dispatch_deferred_end_stream(state, sid, decoded)
@@ -3189,7 +3205,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp abort_and_release_if_tracked(state, sid) do
     if Map.has_key?(state.streams, sid) do
       state = abort_upstream_side(state, sid, h2_cancel())
-      release_stream(state, sid, failure?: true)
+      release_stream(state, sid, termination: {:proxy_error, :protocol_error})
     else
       state
     end
@@ -3206,7 +3222,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     if Map.has_key?(state.streams, sid) do
       state = abort_upstream_side(state, sid, h2_cancel())
-      release_stream(state, sid, failure?: true)
+      release_stream(state, sid, termination: {:proxy_error, :protocol_error})
     else
       state
     end
@@ -4200,6 +4216,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
                 decoded_headers: decoded_headers,
                 error_status: 502,
                 error_body: failure_body,
+                termination: reason,
                 # The failed connect was the holder path — it would have
                 # spoken H2 to the upstream.
                 upstream_protocol: "HTTP/2"
@@ -4639,7 +4656,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           client_protocol: "HTTP/2",
           upstream_protocol: refusal.upstream_protocol,
           record_exchange: record_exchange?(state),
-          failure?: true
+          # Feature 038: the refusal's own reason when the caller had one,
+          # else what the synthesized status says. The head is synthesized,
+          # so the phase must be explicit.
+          termination:
+            Disposition.classify(Map.get(refusal, :termination) || termination_for_status(status)),
+          abort_phase: :awaiting_response_head
         },
         state
       )
@@ -5088,7 +5110,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp dispatch_to_inbound(state, sid, {:rst_stream, code}) do
     state = send_inbound_rst(state, sid, code)
-    release_stream(state, sid)
+    release_stream(state, sid, termination: {:upstream_aborted, :upstream_reset})
   end
 
   # Async upstream send failed (holder pending-send overflow — the holder has
@@ -5101,7 +5123,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     )
 
     state = send_inbound_rst(state, sid, h2_cancel())
-    release_stream(state, sid, failure?: true)
+    release_stream(state, sid, termination: {:send_error, reason})
   end
 
   # W2.3: same-protocol (H2→H2) request-upload backpressure. The holder raises
@@ -5162,7 +5184,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       Enum.reduce(affected, state, fn sid, acc ->
         acc = send_inbound_rst(acc, sid, @h2_internal_error)
-        release_stream(acc, sid)
+        release_stream(acc, sid, termination: {:upstream_closed, reason})
       end)
     end
   end
@@ -5311,7 +5333,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     state = if inbound_done?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
 
-    release_stream(state, sid, failure?: true)
+    # Synthesized head: no upstream head ever existed, so say so explicitly
+    # (the captured 503 would otherwise read as a real head).
+    release_stream(state, sid,
+      termination: {:proxy_error, :refused_capacity},
+      abort_phase: :awaiting_response_head
+    )
   end
 
   # The inbound request body never completed — the client went silent
@@ -5337,7 +5364,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # permanently. See `h2_internal_error_for/1`.
     state = count_refusal_if_refused(state, reason)
     state = send_inbound_rst(state, sid, h2_internal_error_for(reason))
-    release_stream(state, sid, failure?: true)
+    release_stream(state, sid, termination: reason)
   end
 
   ## ── inbound request-body floor (streams the codec reads itself) ────────
@@ -5471,7 +5498,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       end
 
     state = if inbound_done?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
-    release_stream(state, sid, failure?: true)
+    release_stream(state, sid, termination: reason, abort_phase: :request_body)
   end
 
   defp update_stream_entry(state, sid, fun) do
@@ -5706,7 +5733,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # reset it so the holder slot / unacked recv bytes don't leak, or
       # kill the bridge translator so its H1 worker is returned.
       state = abort_upstream_side(state, sid, h2_cancel())
-      release_stream(state, sid, failure?: true)
+      release_stream(state, sid, termination: {:proxy_error, :refused_capacity})
     else
       queue = Map.get(state.pending_send, sid, :queue.new())
       queue = :queue.in({bytes, end_stream?}, queue)
@@ -5916,12 +5943,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # `opts`:
-  #   * `failure?: true` — the release is due to an exchange failure
-  #     (bridge exchange_failed, upstream send error, flow-control abort,
-  #     pending-send overflow). Threaded into the recording ctx so
-  #     `Recording.emit/2` bypasses the rate-limit gate (failure rows must
-  #     always land — see the failure-bypass invariant in Recording).
+  # `opts` (feature 038):
+  #   * `termination: term` — how the exchange ended, when not delivered: a
+  #     client `{:rst_stream, code}`, an upstream/holder failure term, a
+  #     `{disposition, reason}` pair. Absent ⇒ delivered. Threaded into the
+  #     recording ctx, which both labels the row and makes `Recording.emit/2`
+  #     bypass the rate-limit gate (non-delivered rows must always land).
+  #   * `abort_phase:` — optional hint; otherwise derived from whether a head
+  #     was captured and whether the client had finished its request half.
   defp release_stream(state, sid, opts \\ []) do
     case Map.pop(state.streams, sid) do
       {nil, _} ->
@@ -5938,7 +5967,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # half. If we release while it is still uploading (an early mock or
         # rule response), the client is not at fault for the bytes still in
         # flight, so those are ignored rather than answered.
-        how = if MapSet.member?(state.inbound_done_sids, sid), do: :completed, else: :we_reset
+        # A caller that already consumed the `inbound_done_sids` mark (the
+        # client-RST handler, via `remember_closed_sid/3`) passes what it saw.
+        request_done? =
+          Keyword.get_lazy(opts, :request_done?, fn ->
+            MapSet.member?(state.inbound_done_sids, sid) or
+              Map.get(stream, :inbound_done?, false)
+          end)
+
+        how = if request_done?, do: :completed, else: :we_reset
         state = remember_closed_sid(state, sid, how)
         state = %{state | inbound_done_sids: MapSet.delete(state.inbound_done_sids, sid)}
 
@@ -5953,7 +5990,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # Emit recorded exchange before dropping the stream entry.
         # No-op when no rec was attached (e.g. a release path that
         # never reached do_open_upstream_stream).
-        emit_recording(state, sid, stream, Keyword.get(opts, :failure?, false))
+        # Feature 038, step 2: response bytes captured into the recording but
+        # still queued behind the client's window were never delivered. Read
+        # BEFORE the queue is dropped below.
+        undelivered = Map.get(state.pending_send_bytes, sid, 0)
+
+        emit_recording(
+          state,
+          sid,
+          stream,
+          opts
+          |> Keyword.put(:request_done?, request_done?)
+          |> Keyword.put(:undelivered_bytes, undelivered)
+        )
 
         # Free the InspectionBuffer's decompressor (a zlib port resource) if
         # this stream was still deferred — a completed buffer has already been
@@ -6074,13 +6123,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp emit_recording(state, sid, stream, failure?)
+  defp emit_recording(state, sid, stream, opts)
 
-  defp emit_recording(_state, _sid, %{rec: nil}, _failure?), do: :ok
-  defp emit_recording(_state, _sid, stream, _failure?) when not is_map_key(stream, :rec), do: :ok
+  defp emit_recording(_state, _sid, %{rec: nil}, _opts), do: :ok
+  defp emit_recording(_state, _sid, stream, _opts) when not is_map_key(stream, :rec), do: :ok
 
-  defp emit_recording(state, sid, %{rec: rec} = stream, failure?) do
-    ctx = build_h2_recording_ctx(state, sid, stream, failure?)
+  defp emit_recording(state, sid, %{rec: rec} = stream, opts) do
+    ctx = build_h2_recording_ctx(state, sid, stream, opts)
 
     case Recording.emit(rec, ctx) do
       {:ok, view} = result ->
@@ -6105,7 +6154,45 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp build_h2_recording_ctx(state, sid, stream, failure?) do
+  defp put_termination(base, _stream, nil, _phase, _request_done?), do: base
+
+  defp put_termination(base, stream, termination, phase, request_done?) do
+    base
+    |> Map.put(:termination, Disposition.classify(termination))
+    |> Map.put(:abort_phase, phase || h2_phase_hint(stream, request_done?))
+  end
+
+  # No upstream head captured AND the client had not finished its request
+  # half ⇒ the exchange died while the client was still uploading. Anything
+  # else is left for Recording to derive from the captured head.
+  defp h2_phase_hint(%{rec: %{first_byte_mono: nil}}, false), do: :request_body
+  defp h2_phase_hint(_stream, _request_done?), do: nil
+
+  # Who ended every stream still open when the CONNECTION closed.
+  defp cleanup_termination(:inbound_closed), do: {:client_aborted, :inbound_closed}
+  defp cleanup_termination(:inbound_goaway), do: {:client_aborted, :inbound_closed}
+  defp cleanup_termination({:inbound_error, _}), do: {:client_aborted, :inbound_closed}
+
+  defp cleanup_termination({kind, _})
+       when kind in [
+              :protocol_error,
+              :inbound_parse_error,
+              :hpack_error,
+              :settings_error,
+              :flow_control_error
+            ],
+       do: {:proxy_error, :protocol_error}
+
+  defp cleanup_termination(reason), do: Disposition.classify(reason)
+
+  # What a synthesized refusal status says about who ended the exchange, for
+  # refusal sites that hold no more specific reason term.
+  defp termination_for_status(403), do: {:proxy_error, :refused_policy}
+  defp termination_for_status(503), do: {:proxy_error, :refused_capacity}
+  defp termination_for_status(502), do: {:upstream_aborted, :upstream_unreachable}
+  defp termination_for_status(_), do: {:proxy_error, :internal_error}
+
+  defp build_h2_recording_ctx(state, sid, stream, opts) do
     base = %{
       tenant_id: state.tenant_id,
       client_ip: state.client_ip,
@@ -6129,11 +6216,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # marker + routing-site attribution (FR-024). No-op on the forward path.
     base = put_reverse_recording_ctx(base, state)
 
-    # Failure releases must bypass Recording's rate-limit gate (project
-    # invariant: failure-emit call sites set the flag — parity with
-    # `emit_bridge_refusal_recording/3`). Non-failure releases keep the
-    # gate, so don't stamp `failure?: false` into the ctx.
-    base = if failure?, do: Map.put(base, :failure?, true), else: base
+    # Feature 038: a non-delivered release carries its termination (which is
+    # also what makes Recording bypass the rate-limit gate). A delivered
+    # release stamps nothing — absent means delivered.
+    base =
+      put_termination(
+        base,
+        stream,
+        Keyword.get(opts, :termination),
+        Keyword.get(opts, :abort_phase),
+        Keyword.get(opts, :request_done?, true)
+      )
+
+    base = Map.put(base, :undelivered_bytes, Keyword.get(opts, :undelivered_bytes, 0))
 
     # When the H2 stream was bridged to an H1 upstream (H2ToH1Translator,
     # auto-engaged in `dispatch_to_bridge_or_holder/9` when the tenant has

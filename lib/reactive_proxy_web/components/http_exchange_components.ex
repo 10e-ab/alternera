@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.Proxy.Streaming.Disposition
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.RecordCache
   alias ReactiveProxy.ReverseProxy.SiteCache
@@ -382,14 +383,36 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       <:col :let={exchange} label="Method" class="hidden md:block w-28" field={:method} sortable>
         <.method_badge method={exchange.method} />
       </:col>
-      <:col :let={exchange} label="Status" class="w-[6.5rem]" field={:status_code} sortable>
-        <.status_badge :if={exchange.status_code} status_code={exchange.status_code} />
-        <span
-          :if={!exchange.status_code}
-          class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 animate-pulse"
-        >
-          Pending
-        </span>
+      <:col :let={exchange} label="Status" class="w-[8rem]" field={:status_code} sortable>
+        <%!-- Feature 038: the pulsing Pending badge is ONLY for an in-flight
+              row (no status AND no disposition yet). An aborted row that never
+              got a status line is finished — it gets a still amber "No
+              response" chip; an aborted row WITH a status keeps its real
+              status but the badge turns amber, with the outcome in its title.
+              The words live in the expanded row's Outcome block. --%>
+        <div class="flex flex-wrap items-center gap-1">
+          <.status_badge
+            :if={exchange.status_code}
+            status_code={exchange.status_code}
+            outcome={Map.get(exchange, :disposition)}
+            id={if !delivered?(exchange), do: "status-aborted-#{exchange.id}"}
+          />
+          <span
+            :if={!exchange.status_code && is_nil(Map.get(exchange, :disposition))}
+            id={"status-pending-#{exchange.id}"}
+            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 animate-pulse"
+          >
+            Pending
+          </span>
+          <span
+            :if={!exchange.status_code && !delivered?(exchange)}
+            id={"status-no-response-#{exchange.id}"}
+            title={disposition_label(Map.get(exchange, :disposition))}
+            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+          >
+            No response
+          </span>
+        </div>
       </:col>
       <%!-- Only meaningful once the reverse-proxy ingress can run: with the
             installation flag off, every exchange is outbound and this column
@@ -424,7 +447,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         field={:response_time_us}
         sortable
       >
-        <span :if={Map.has_key?(exchange, :response_time_us) && exchange.response_time_us}>
+        <%!-- Feature 038: an aborted exchange's elapsed time is when it was
+              torn down, not how long the upstream took — muted, and titled
+              so nobody reads it as a latency sample. --%>
+        <span
+          :if={Map.has_key?(exchange, :response_time_us) && exchange.response_time_us}
+          class={!delivered?(exchange) && "text-gray-500 dark:text-gray-400"}
+          title={
+            !delivered?(exchange) &&
+              "Not a latency sample — #{disposition_label(Map.get(exchange, :disposition))}"
+          }
+        >
           {format_duration(exchange.response_time_us)}
         </span>
         <span
@@ -693,6 +726,33 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </div>
             </div>
 
+            <%!-- Feature 038: how the exchange ended. Delivered rows say so
+                  too — a NULL disposition is a row recorded before outcomes
+                  were tracked and reads as delivered. --%>
+            <div id={"exchange-disposition-#{@full_exchange.id}"}>
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                Outcome:
+              </span>
+              <div class="mt-1 flex flex-wrap items-center gap-2">
+                <.disposition_chip
+                  disposition={Map.get(@full_exchange, :disposition)}
+                  show_delivered
+                />
+                <span class="text-xs text-gray-500 dark:text-gray-300">
+                  {disposition_detail_text(@full_exchange)}
+                </span>
+              </div>
+              <p
+                :if={Map.get(@full_exchange, :response_delivered_bytes)}
+                class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+              >
+                Response delivered / advertised: {delivered_of_advertised(
+                  Map.get(@full_exchange, :response_delivered_bytes),
+                  Map.get(@full_exchange, :response_advertised_bytes)
+                )}
+              </p>
+            </div>
+
             <.details_field
               :if={Map.get(@full_exchange, :reverse_site_id)}
               label="Reverse Site ID"
@@ -880,6 +940,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               }
               id={"request-headers-#{@request.id}"}
               label="Headers"
+              region_label="Request headers"
               filter_field={if @show_filter_buttons, do: "headers"}
               show_filter_buttons={@show_filter_buttons}
               format_for_copy={&format_headers_for_copy/1}
@@ -903,6 +964,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               }
               id={"request-trailing-headers-#{@request.id}"}
               label="Trailing Headers"
+              region_label="Request trailing headers"
               show_filter_buttons={false}
               format_for_copy={&format_headers_for_copy/1}
               value_class_fn={&masked_value_class/1}
@@ -970,7 +1032,22 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 filter_field={if @show_filter_buttons, do: "status_code"}
                 show_filter_buttons={@show_filter_buttons}
               >
-                <.status_badge status_code={@response.status_code} />
+                <div class="flex flex-wrap items-center gap-2">
+                  <.status_badge
+                    status_code={@response.status_code}
+                    outcome={Map.get(@full_exchange, :disposition)}
+                  />
+                  <%!-- Feature 038: a status the client did not (fully) get
+                        says so right here, not only in the Outcome block. --%>
+                  <span
+                    :if={!delivered?(@full_exchange)}
+                    class="text-xs text-amber-800 dark:text-amber-200"
+                  >
+                    {disposition_label(Map.get(@full_exchange, :disposition))} — {disposition_detail_text(
+                      @full_exchange
+                    )}
+                  </span>
+                </div>
               </.details_field>
 
               <.details_field
@@ -1058,6 +1135,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 }
                 id={"response-headers-#{@response.id || @request.id}"}
                 label="Headers"
+                region_label="Response headers"
                 show_filter_buttons={false}
                 format_for_copy={&format_headers_for_copy/1}
                 value_class_fn={&masked_value_class/1}
@@ -1080,6 +1158,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 }
                 id={"response-trailing-headers-#{@response.id || @request.id}"}
                 label="Trailing Headers"
+                region_label="Response trailing headers"
                 show_filter_buttons={false}
                 format_for_copy={&format_headers_for_copy/1}
                 value_class_fn={&masked_value_class/1}
@@ -1096,7 +1175,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             </.details_subsection>
           </div>
 
-          <.details_loading :if={!@response} message="Waiting for response..." />
+          <%!-- Feature 038: an aborted exchange with no status line is
+                finished, not in flight — no spinner, a plain note. --%>
+          <.details_loading
+            :if={!@response && delivered?(@full_exchange)}
+            message="Waiting for response..."
+          />
+          <p
+            :if={!@response && !delivered?(@full_exchange)}
+            class="py-8 text-center text-sm text-gray-500 dark:text-gray-300"
+          >
+            No response was sent to the client ({disposition_label(
+              Map.get(@full_exchange, :disposition)
+            )}).
+          </p>
         </.details_section>
       </.details_grid>
     <% end %>
@@ -1182,6 +1274,123 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp normalize_direction(_), do: :forward
 
   @doc """
+  Renders the small disposition chip (feature 038) shown after the status
+  badge on an aborted row and inside the detail Disposition block:
+  `client aborted` (amber), `upstream aborted` (red), `proxy error` (gray).
+  Renders nothing for `delivered` / nil.
+  """
+  attr :disposition, :any, required: true
+  attr :id, :string, default: nil
+  # Render a green "delivered" chip too (the expanded row's Outcome block);
+  # elsewhere a delivered exchange wears no chip at all.
+  attr :show_delivered, :boolean, default: false
+
+  def disposition_chip(assigns) do
+    disposition = normalize_disposition(assigns.disposition)
+
+    disposition =
+      if assigns.show_delivered and Disposition.delivered?(disposition),
+        do: :delivered,
+        else: disposition
+
+    assigns = assign(assigns, :disposition, disposition)
+
+    ~H"""
+    <span
+      :if={@show_delivered or !Disposition.delivered?(@disposition)}
+      id={@id}
+      class={[
+        "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap",
+        disposition_chip_classes(@disposition)
+      ]}
+    >
+      {disposition_label(@disposition)}
+    </span>
+    """
+  end
+
+  defp disposition_chip_classes(:delivered),
+    do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+
+  defp disposition_chip_classes(:client_aborted),
+    do: "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+
+  defp disposition_chip_classes(:upstream_aborted),
+    do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+
+  defp disposition_chip_classes(_),
+    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+
+  # nil disposition = recorded before feature 038 = delivered.
+  defp delivered?(exchange) when is_map(exchange) do
+    exchange |> Map.get(:disposition) |> normalize_disposition() |> Disposition.delivered?()
+  end
+
+  # Ash reads and broadcasts carry atoms; the JSON side of a flat map may
+  # carry strings. Unknown strings fall through as-is so they are never
+  # mistaken for `delivered`.
+  # A caller with an explicit `select` that predates the field: not loaded is
+  # the same as not set.
+  defp normalize_disposition(%Ash.NotLoaded{}), do: nil
+  defp normalize_disposition(nil), do: nil
+  defp normalize_disposition(atom) when is_atom(atom), do: atom
+
+  defp normalize_disposition(binary) when is_binary(binary) do
+    Enum.find(Disposition.dispositions(), binary, &(Atom.to_string(&1) == binary))
+  end
+
+  @doc "Human label for a disposition atom: `:client_aborted` → \"client aborted\"."
+  def disposition_label(nil), do: "delivered"
+  def disposition_label(disposition), do: humanize_atom(disposition)
+
+  @doc "Human label for an abort phase: `:awaiting_response_head` → \"awaiting response head\"."
+  def abort_phase_label(nil), do: nil
+  def abort_phase_label(phase), do: humanize_atom(phase)
+
+  @doc """
+  Human label for an abort reason. Underscores become spaces except in the
+  `rst_stream` prefix, which names the H2 frame:
+  `:rst_stream_cancel` → \"rst_stream cancel\", `:inbound_send_failed` →
+  \"inbound send failed\".
+  """
+  def abort_reason_label(nil), do: nil
+
+  def abort_reason_label(reason) do
+    reason
+    |> humanize_atom()
+    |> String.replace_prefix("rst stream ", "rst_stream ")
+  end
+
+  defp humanize_atom(atom) when is_atom(atom), do: atom |> Atom.to_string() |> humanize_atom()
+  defp humanize_atom(binary) when is_binary(binary), do: String.replace(binary, "_", " ")
+
+  # "response body · inbound closed" — whichever of phase / reason is set.
+  defp disposition_detail_text(exchange) do
+    case normalize_disposition(Map.get(exchange, :disposition)) do
+      nil ->
+        "recorded before outcomes were tracked"
+
+      :delivered ->
+        "response delivered in full"
+
+      _ ->
+        [
+          abort_phase_label(Map.get(exchange, :abort_phase)),
+          abort_reason_label(Map.get(exchange, :abort_reason))
+        ]
+        |> Enum.reject(&is_nil/1)
+        |> Enum.join(" · ")
+    end
+  end
+
+  # "1.0 KB / 7.63 MB", or "1.0 KB / —" when the response head advertised
+  # no length (chunked, length-less, or no head at all).
+  defp delivered_of_advertised(delivered, nil), do: "#{format_file_size(delivered)} / —"
+
+  defp delivered_of_advertised(delivered, advertised),
+    do: "#{format_file_size(delivered)} / #{format_file_size(advertised)}"
+
+  @doc """
   Renders the protocol flow for an exchange — `Client → Upstream` — derived
   entirely from `client_protocol` (the inbound side) and `upstream_protocol`
   (which holds the upstream protocol). This replaces the old standalone
@@ -1250,15 +1459,38 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   """
   attr :status_code, :integer, required: true
 
+  # `outcome` (feature 038): a non-delivered exchange keeps its real status
+  # but wears it amber — the client never got (all of) it — with the outcome
+  # named in the title.
+  attr :outcome, :any, default: nil
+  attr :id, :string, default: nil
+
   def status_badge(assigns) do
+    aborted? = not Disposition.delivered?(normalize_disposition(assigns.outcome))
+
+    assigns =
+      assigns
+      |> assign(:aborted?, aborted?)
+      |> assign(
+        :title,
+        if(aborted?, do: disposition_label(assigns.outcome) <> " — not delivered")
+      )
+      |> assign(:aborted_variant, disposition_chip_classes(:client_aborted))
+
     ~H"""
-    <.badge
-      color={status_color(@status_code)}
-      variant="solid"
-      class="text-xs"
-    >
-      {format_status_code(@status_code)}
-    </.badge>
+    <span id={@id} title={@title} class="inline-flex">
+      <%!-- Aborted: the same square badge in the "client aborted" chip's pale
+            amber. `Badge` passes an unknown variant string through as classes,
+            which is the only way to give it a colour outside its palette. --%>
+      <.badge
+        color={status_color(@status_code)}
+        variant={if @aborted?, do: @aborted_variant, else: "default"}
+        border={if @aborted?, do: "none", else: "extra_small"}
+        class="text-xs"
+      >
+        {format_status_code(@status_code)}
+      </.badge>
+    </span>
     """
   end
 
@@ -1306,12 +1538,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp format_protocol(nil), do: "HTTP/1.1"
   defp format_protocol(protocol), do: protocol
 
-  defp status_color(0), do: "red"
-  defp status_color(code) when code in 200..299, do: "green"
-  defp status_color(code) when code in 300..399, do: "yellow"
-  defp status_color(code) when code in 400..499, do: "orange"
-  defp status_color(code) when code >= 500, do: "red"
-  defp status_color(_), do: "gray"
+  # `Badge`'s own colour vocabulary ("solid"/"green" were never variants it
+  # knew, so status badges rendered uncoloured for a long time).
+  defp status_color(0), do: "danger"
+  defp status_color(code) when code in 200..299, do: "success"
+  defp status_color(code) when code in 300..399, do: "info"
+  defp status_color(code) when code in 400..499, do: "warning"
+  defp status_color(code) when code >= 500, do: "danger"
+  defp status_color(_), do: "natural"
 
   defp format_status_code(0), do: "Failed"
   defp format_status_code(code), do: to_string(code)
@@ -1397,6 +1631,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     resp_size = Map.get(assigns.exchange, :response_body_size, 0)
     status_code = Map.get(assigns.exchange, :status_code)
 
+    # Feature 038: on an aborted row the response size is "what the client
+    # got of what was promised" — delivered / advertised — whenever the
+    # recorder counted delivered bytes. Delivered rows are unchanged.
+    partial_response =
+      if delivered?(assigns.exchange),
+        do: nil,
+        else: Map.get(assigns.exchange, :response_delivered_bytes)
+
     assigns =
       assigns
       |> assign(:req_size, req_size)
@@ -1408,7 +1650,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         :resp_decompressed,
         Map.get(assigns.exchange, :response_body_decompressed, false)
       )
-      |> assign(:has_response, status_code != nil && resp_size > 0)
+      |> assign(:partial_response, partial_response)
+      |> assign(:advertised, Map.get(assigns.exchange, :response_advertised_bytes))
+      |> assign(
+        :has_response,
+        partial_response != nil || (status_code != nil && resp_size > 0)
+      )
 
     ~H"""
     <div :if={@req_size == 0 && !@has_response}>-</div>
@@ -1423,12 +1670,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           ✂️
         </span>
       </span>
-      <span :if={@has_response}>
+      <span :if={@has_response && is_nil(@partial_response)}>
         <span class="text-gray-400">↓</span>
         {format_file_size(@resp_size)}<span :if={@resp_decompressed == true}> 🗜️</span>
         <span :if={@resp_truncated}>
           ✂️
         </span>
+      </span>
+      <span
+        :if={@partial_response}
+        class="text-gray-500 dark:text-gray-400"
+        title="Response bytes delivered to the client / bytes advertised by the response head"
+      >
+        <span class="text-gray-400">↓</span>
+        {delivered_of_advertised(@partial_response, @advertised)}
       </span>
     </div>
     """

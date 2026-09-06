@@ -423,6 +423,59 @@ columns, `download_components.ex` on the run page), MCP `run_download_test`,
 `docs/OBSERVATORY_COMPILED_MODE.md`. Spec/plan/contracts:
 `specs/037-observatory-download-runs/`.
 
+**038-exchange-disposition** (T001–T038 DONE test-first on branch
+038-exchange-disposition, based on 53d08b70; T039 system test written, T040
+precommit and T041 quickstart walk user-gated. UNCOMMITTED) — every
+`http_exchanges` row says WHO ended it (`disposition`: delivered |
+client_aborted | upstream_aborted | proxy_error), WHERE (`abort_phase`:
+request_body | awaiting_response_head | response_body) and WHY
+(`abort_reason`, bounded vocabulary), plus `response_delivered_bytes` vs
+`response_advertised_bytes`. ONE additive nullable migration
+(`20260906112521`, TEST db only — the USER migrates dev); NULL on every
+pre-feature row and **NULL means delivered forever** (partition-drop
+retention, no backfill). `status_code` is the status line the client
+RECEIVED and is nil when nothing was sent — never a fabricated 499.
+⚠️ **Traps (all load-bearing):** (1) THE vocabulary and every classification
+live in the pure `Streaming.Disposition` (`classify/1` never raises;
+unknown term ⇒ `{:proxy_error, :unclassified}` + warning) and are pinned by
+`disposition_test.exs` — add a reason THERE, never at an emit site.
+(2) `ctx.failure?` is GONE from every codec: codecs pass
+`termination: term` (+ optional `abort_phase:`, `undelivered_bytes:`) and
+`Recording` derives the rest; absent termination = delivered, and every
+non-delivered termination bypasses the rate-limit/manual-pause gate (FR-007,
+user decision). A ctx that still says `failure?: true` gets NO bypass.
+(3) `emit_failure_recording` synthesizes a head, which stamps
+`first_byte_mono` — so those sites pass an explicit `abort_phase`
+(`:awaiting_response_head` default, `:request_body` on the upload sites) or
+Recording would read the synthesized head as a real one. (4) FR-006 root
+cause: `recv_body/2` returned the bare inbound socket reason, identical to
+an upstream `send_body_chunk` error ⇒ the client's drop was answered `502`;
+it is now wrapped `{:inbound_recv_failed, r}`, `request_failure_status`
+returns `:none` and `run_transaction` sends nothing. (5) H2 client
+RST_STREAM: `remember_closed_sid/3` DELETES the `inbound_done_sids` mark,
+so the RST handler reads `request_done?` BEFORE it and hands it to
+`release_stream/3`, else every cancelled GET records `request_body`.
+(6) H2 bytes: the codec captures response DATA before its flow-control
+queue, so `response_body_size` is RECEIVED there; `release_stream` passes
+`pending_send_bytes[sid]` as `undelivered_bytes` and Recording subtracts it
+— on H1 and the H1→H2 bridge received == delivered. (7) The translator's
+`response_status || 502` default now applies ONLY when it really wrote the
+fallback 502 (`wrote_fallback_502?`); a client gone before the head records
+nil, and `emit_bridge_recording` must not synthesize a head for a nil
+status. (8) Consumers gate with `Disposition.delivered?/1` / `is_nil or ==
+:delivered`: PerformanceMetrics drops the latency sample (keeps the count)
+when meta `delivered?: false`; the timeline's three FILTER clauses; the
+similarity pool query; `Comparability.deliverable?/1` in the sweeper +
+checker; `TestFromExchange.deliverable?/1` at all four creation surfaces
+incl. `AutoMockCreator`'s in-memory view path. (9) The monitor's pulsing
+"Pending" badge is ONLY `status_code nil AND disposition nil`; nil status +
+an abort ⇒ "No response" chip; the expanded-row spinner likewise.
+(10) Test seeding: `HttpExchange`'s `:create` `accept` list carries the five
+fields; reads need `TrafficQuery.all_history/2`; `for_create` needs
+`tenant:` or the change's `context.tenant` is nil. Operator doc:
+`docs/EXCHANGE_DISPOSITION.md`. Spec/plan/contracts/tasks:
+`specs/038-exchange-disposition/`.
+
 **036-instance-health** (T001–T022 DONE test-first, 186 tests green across the
 four affected suites; T023 quickstart walk OPEN and user-gated — needs the
 USER to migrate dev and start the server. UNCOMMITTED on branch

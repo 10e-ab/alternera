@@ -20,6 +20,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.Streaming.Disposition
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.RecordCache
@@ -1229,6 +1230,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       "protocol" => "",
       "client_protocol" => "",
       "direction" => "",
+      "disposition" => "",
       "url" => "",
       "query_params" => "",
       "headers" => "",
@@ -1507,6 +1509,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       exchange_protocol_matches?(exchange, filters_lc.protocol) and
       exchange_client_protocol_matches?(exchange, filters_lc.client_protocol) and
       exchange_direction_matches?(exchange, filters["direction"]) and
+      exchange_disposition_matches?(exchange, filters["disposition"]) and
       exchange_response_time_matches?(exchange, filters)
   end
 
@@ -1600,6 +1603,37 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       end
 
     exchange_direction == direction_filter
+  end
+
+  # Exchange disposition filter (feature 038) — the live-stream twin of
+  # `QueryBuilder.apply_disposition_filter/2`. A broadcast map without a
+  # `disposition` key (or with nil — a row recorded before the feature) reads
+  # as delivered, the same rule the DB predicate applies to a NULL column.
+  # Unknown filter values match everything, mirroring the query side, which
+  # logs and ignores them.
+  defp exchange_disposition_matches?(_exchange, filter) when filter in [nil, ""], do: true
+
+  defp exchange_disposition_matches?(exchange, filter) do
+    disposition = normalize_disposition(Map.get(exchange, :disposition))
+
+    case filter do
+      "delivered" -> Disposition.delivered?(disposition)
+      "not_delivered" -> not Disposition.delivered?(disposition)
+      "client_aborted" -> disposition == :client_aborted
+      "upstream_aborted" -> disposition == :upstream_aborted
+      "proxy_error" -> disposition == :proxy_error
+      _ -> true
+    end
+  end
+
+  # Ash reads and broadcasts carry the atom; tolerate the string form the
+  # way `exchange_direction_matches?/2` does. An unknown string falls through
+  # as-is so it can never be mistaken for `delivered`.
+  defp normalize_disposition(nil), do: nil
+  defp normalize_disposition(atom) when is_atom(atom), do: atom
+
+  defp normalize_disposition(binary) when is_binary(binary) do
+    Enum.find(Disposition.dispositions(), binary, &(Atom.to_string(&1) == binary))
   end
 
   defp exchange_response_time_matches?(exchange, filters) do
@@ -2144,7 +2178,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       :http2_multiplexed,
       :inbound_connection_id,
       :outbound_connection_id,
-      :direction
+      :direction,
+      # Feature 038
+      :disposition,
+      :abort_phase,
+      :abort_reason,
+      :response_delivered_bytes,
+      :response_advertised_bytes
     ]
   end
 
@@ -2177,6 +2217,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> QueryBuilder.apply_protocol_filter(filters["protocol"])
     |> QueryBuilder.apply_client_protocol_filter(filters["client_protocol"])
     |> QueryBuilder.apply_direction_filter(filters["direction"])
+    |> QueryBuilder.apply_disposition_filter(filters["disposition"])
     |> QueryBuilder.apply_response_time_filter(
       filters["response_time_min"],
       filters["response_time_max"]

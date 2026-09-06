@@ -34,6 +34,9 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       - Response time ranges (integers in milliseconds)
       - Body size filters (strings like ">100KB", "<1MB")
       - Client protocol (string like "HTTP/1.1" or "HTTP/2")
+      - Disposition (string: "delivered" | "client_aborted" | "upstream_aborted" |
+        "proxy_error" | "not_delivered"; rows recorded before dispositions
+        existed count as delivered)
       - All fields search (string, supports | for OR - uses full-text search)
       """
 
@@ -96,6 +99,12 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
       argument :client_protocol, :string do
         description "Filter by client protocol (e.g., 'HTTP/1.1', 'HTTP/2')"
+      end
+
+      argument :disposition, :string do
+        description "Filter by how the exchange ended: 'delivered' (includes rows recorded " <>
+                      "before dispositions existed), 'client_aborted', 'upstream_aborted', " <>
+                      "'proxy_error', or 'not_delivered' (any abort)"
       end
 
       argument :hours, :integer do
@@ -279,6 +288,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         :request_body_size,
         :response_body_size,
         :client_protocol,
+        :disposition,
         :all
       ]
       |> Enum.count(fn field ->
@@ -307,6 +317,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     |> QueryBuilder.apply_body_size_filter(:response_body_size, arguments[:response_body_size])
     |> QueryBuilder.apply_status_filter(arguments[:status])
     |> QueryBuilder.apply_client_protocol_filter(arguments[:client_protocol])
+    |> QueryBuilder.apply_disposition_filter(arguments[:disposition])
     |> QueryBuilder.apply_all_filter(arguments[:all])
   end
 
@@ -352,6 +363,11 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         user_agent: exchange.user_agent
       }
 
+      # Feature 038: who ended the exchange, where, why, and the delivered /
+      # advertised byte pair — omitted when NULL (rows recorded before the
+      # feature), atoms rendered as strings.
+      result = put_disposition_fields(result, exchange)
+
       # Add request body info if present
       result =
         if exchange.request_body_size && exchange.request_body_size > 0 do
@@ -392,6 +408,24 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         Map.put(result, :response, response_data)
       else
         result
+      end
+    end)
+  end
+
+  @disposition_fields [
+    :disposition,
+    :abort_phase,
+    :abort_reason,
+    :response_delivered_bytes,
+    :response_advertised_bytes
+  ]
+
+  defp put_disposition_fields(result, exchange) do
+    Enum.reduce(@disposition_fields, result, fn key, acc ->
+      case Map.get(exchange, key) do
+        nil -> acc
+        value when is_atom(value) -> Map.put(acc, key, Atom.to_string(value))
+        value -> Map.put(acc, key, value)
       end
     end)
   end
