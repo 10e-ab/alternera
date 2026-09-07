@@ -150,6 +150,14 @@ Ideas and features that might be worth exploring but aren't committed yet:
     `within_storage_root?/1` and the shared `date_dir/3`, a new "Timing"
     section for the three stamps, and the connection-row helpers under
     "Other recorders". Twelve chapters and roughly 36 entries remain.
+  - PROGRESS 2026-09-07: streaming-path done. Of its eleven entries only four
+    facts were genuinely absent; the chapter already carried StreamBudget,
+    NimblePool, the sweeper, bridge controls, credit-on-ack and the refusal
+    mapping. Added: a "TLS connect gate" section (the `tls_connection_sup`
+    singleton it exists for, the 48 pid-keyed ETS slots and why not
+    `:atomics`, and why the deadline is 20s not 4s), plus "Remembering closed
+    streams" (the three RFC 9113 §5.1 verdicts and the eviction watermark)
+    and "HPACK table sizes" (peer settings bound the encoder only).
   - streaming-path: StreamBudget admission — recovery targets 75% and is capped
     at 85% of the last level a decrease fired at; `claim_stream/1` refuses only
     above `max(budget, Σ advertised max_concurrent_streams)` read from the
