@@ -135,9 +135,6 @@ deploy/caddy.d/*
 # Livebook notebooks (local exploration)
 /notebooks/
 
-# Ralph per-run state under scripts/
-/scripts/ralph/
-
 # Spec-kit scaffolding and the Ralph agent runner: development workflows
 # whose output (specs/, prd.json) is not published. Kept on disk.
 /.specify/
