@@ -27,7 +27,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterLabelActiveHighlightTest do
   end
 
   defp label_active?(view, text) do
-    has_element?(view, "label.text-amber-500", text)
+    has_element?(view, "label.text-amber-700", text)
   end
 
   describe "websocket sessions tab" do

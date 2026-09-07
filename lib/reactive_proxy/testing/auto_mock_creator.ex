@@ -127,7 +127,22 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     result
   end
 
+  # Feature 038: both the DB path and the in-memory view path funnel through
+  # here, so one gate covers them — an aborted exchange never becomes a mock.
   defp do_create_test(exchange, exchange_id, test_id, tenant_id, actor, opts) do
+    if TestFromExchange.completed?(exchange) do
+      do_create_deliverable_test(exchange, exchange_id, test_id, tenant_id, actor, opts)
+    else
+      Logger.info(
+        "[AutoMockCreator] not creating a test from exchange #{exchange_id}: " <>
+          TestFromExchange.not_completed_message(exchange)
+      )
+
+      {:error, :not_completed}
+    end
+  end
+
+  defp do_create_deliverable_test(exchange, exchange_id, test_id, tenant_id, actor, opts) do
     include_url = Keyword.get(opts, :include_url)
     exclude_url = Keyword.get(opts, :exclude_url)
     request_data = Keyword.get(opts, :request_data)
@@ -460,7 +475,27 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     do_update_mock_from_exchange(exchange_view, exchange_id, test_id, tenant_id, actor, opts)
   end
 
+  # Feature 038: same gate as the create path (`do_create_test/6`) — both the
+  # DB path and the in-memory view path funnel through here. An aborted
+  # exchange's body is a prefix of the endpoint's real response, and the
+  # `truncated_response?/1` guard below does NOT catch it (that flag is about
+  # the CAPTURE limit, not about who ended the exchange). Refusing keeps the
+  # previous good mock body in place — overwriting it would be strictly worse
+  # than the create path's refusal, which at least leaves nothing behind.
   defp do_update_mock_from_exchange(exchange, exchange_id, test_id, tenant_id, actor, opts) do
+    if TestFromExchange.completed?(exchange) do
+      do_update_deliverable_mock(exchange, exchange_id, test_id, tenant_id, actor, opts)
+    else
+      Logger.info(
+        "[AutoMockCreator] not updating test #{test_id} from exchange #{exchange_id}: " <>
+          TestFromExchange.not_completed_message(exchange) <> ". Keeping the existing mock body."
+      )
+
+      {:error, :not_completed}
+    end
+  end
+
+  defp do_update_deliverable_mock(exchange, exchange_id, test_id, tenant_id, actor, opts) do
     labels = Keyword.get(opts, :labels, %{})
     types = Keyword.get(opts, :types)
     delay = Keyword.get(opts, :delay)

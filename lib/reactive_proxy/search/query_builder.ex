@@ -1556,6 +1556,43 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   @doc """
+  Filter exchanges by termination (feature 038).
+
+      apply_termination_filter(query, "completed")    # NULL — the exchange completed
+      apply_termination_filter(query, "terminated")   # any of the four kinds
+      apply_termination_filter(query, "client_aborted")  # exact
+      apply_termination_filter(query, "")                # all traffic
+
+  A NULL termination is a row recorded before the feature and reads as
+  delivered everywhere — including here.
+  """
+  def apply_termination_filter(query, nil), do: query
+  def apply_termination_filter(query, ""), do: query
+
+  def apply_termination_filter(query, "completed"),
+    do: filter(query, is_nil(termination))
+
+  def apply_termination_filter(query, "terminated"),
+    do: filter(query, not is_nil(termination))
+
+  def apply_termination_filter(query, "client_aborted"),
+    do: filter(query, termination == :client_aborted)
+
+  def apply_termination_filter(query, "upstream_aborted"),
+    do: filter(query, termination == :upstream_aborted)
+
+  def apply_termination_filter(query, "proxy_refused"),
+    do: filter(query, termination == :proxy_refused)
+
+  def apply_termination_filter(query, "proxy_error"),
+    do: filter(query, termination == :proxy_error)
+
+  def apply_termination_filter(query, other) do
+    Logger.warning("[QueryBuilder] Ignoring unknown termination filter value: #{inspect(other)}")
+    query
+  end
+
+  @doc """
   Filter by request ID (supports partial matching with OR).
 
   ## Examples

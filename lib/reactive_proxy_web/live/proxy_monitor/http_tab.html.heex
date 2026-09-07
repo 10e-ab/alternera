@@ -457,6 +457,24 @@
           ]}
           id="direction-filter"
         />
+        <%!-- Termination Filter (feature 038). Always shown — every
+              installation records terminated exchanges. A NULL termination
+              means the exchange completed. --%>
+        <.reactive_filter_select
+          label="Termination"
+          name="filters[termination]"
+          value={@filters["termination"] || ""}
+          options={[
+            {"All", ""},
+            {"Completed", "completed"},
+            {"Client aborted", "client_aborted"},
+            {"Upstream aborted", "upstream_aborted"},
+            {"Proxy refused", "proxy_refused"},
+            {"Proxy error", "proxy_error"},
+            {"Terminated (any)", "terminated"}
+          ]}
+          id="termination-filter"
+        />
         <%!-- Response Time Min --%>
         <.reactive_filter_text_input
           label="Min Time (ms)"

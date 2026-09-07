@@ -60,6 +60,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.Recording
   alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
+  alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.Streaming.WebSocketRelay
   alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.Proxy.WebSocketFrameRecorder
@@ -141,7 +142,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
           %{},
           requested_at,
           started_us,
-          failure_body
+          failure_body,
+          termination: {:proxy_error, :internal_error}
         )
 
         emit_ws_upgrade_failed(state, :invalid_reverse_config, 502, started_us)
@@ -244,7 +246,11 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
           # fine.
           close_upstream(upstream, transport)
           Logger.warning("[WebSocketUpgrade] post-101 send failed: #{inspect(reason)}")
-          safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+
+          safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us, <<>>,
+            termination: {:inbound_send_failed, reason}
+          )
+
           emit_ws_upgrade_failed(state, :post_101_send_failed, 502, started_us)
           err
       end
@@ -299,7 +305,11 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
        ) do
     # Malformed handshake — RFC 6455 §4.2.2 says respond with 400.
     send_error(state, 400)
-    safe_record_upgrade_exchange(state, parsed, 400, %{}, requested_at, started_us)
+
+    safe_record_upgrade_exchange(state, parsed, 400, %{}, requested_at, started_us, <<>>,
+      termination: {:proxy_refused, :request_framing}
+    )
+
     {:error, :invalid_ws_request}
   end
 
@@ -308,7 +318,11 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     # BFF's `forwarder.ex:267` 403 — policy-level refusal at the
     # proxy boundary, not an upstream 502.
     send_error(state, 403)
-    safe_record_upgrade_exchange(state, parsed, 403, %{}, requested_at, started_us)
+
+    safe_record_upgrade_exchange(state, parsed, 403, %{}, requested_at, started_us, <<>>,
+      termination: {:proxy_refused, :refused_policy}
+    )
+
     {:error, :ws_not_allowed}
   end
 
@@ -332,7 +346,11 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     maybe_record_ws_tls_error(state, parsed, reason)
     failure_body = UpstreamFailure.dial_failure_body(parsed.host, parsed.port, reason)
     send_error(state, 502, failure_body)
-    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us, failure_body)
+
+    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us, failure_body,
+      termination: reason
+    )
+
     {:error, {:upstream_connect, reason}}
   end
 
@@ -350,7 +368,11 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         "could not send the upgrade request (#{UpstreamFailure.describe(reason)})"
 
     send_error(state, 502, failure_body)
-    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us, failure_body)
+
+    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us, failure_body,
+      termination: {:upstream_send_failed, reason}
+    )
+
     {:error, {:upstream_send, reason}}
   end
 
@@ -376,7 +398,11 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         "(#{UpstreamFailure.describe(reason)})"
 
     send_error(state, 500, failure_body)
-    safe_record_upgrade_exchange(state, parsed, 500, %{}, requested_at, started_us, failure_body)
+
+    safe_record_upgrade_exchange(state, parsed, 500, %{}, requested_at, started_us, failure_body,
+      termination: reason
+    )
+
     {:error, {:upstream_recv, reason}}
   end
 
@@ -421,7 +447,11 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         UpstreamFailure.describe(reason)
 
     send_error(state, 502, failure_body)
-    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us, failure_body)
+
+    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us, failure_body,
+      termination: reason
+    )
+
     err
   end
 
@@ -1514,6 +1544,27 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # session). Failure terminal arms emit 4xx/5xx rows so operators see
   # rejected upgrade attempts in the monitor.
 
+  # Feature 038: the five termination keys the recorder reads off
+  # `Response.private`. An upgrade never streams a body to the client before
+  # its head, so a non-delivered one always ended awaiting the head.
+  defp termination_private(nil) do
+    %{termination: nil, termination_phase: nil, termination_reason: nil}
+  end
+
+  defp termination_private(termination) do
+    {termination, reason} = Termination.classify(termination)
+
+    %{
+      termination: termination,
+      termination_phase: :awaiting_response_head,
+      termination_reason: reason
+    }
+  end
+
+  # `opts` (feature 038): `termination:` — how a NON-delivered upgrade
+  # exchange ended. Absent ⇒ delivered: the 101, and any upstream response
+  # forwarded verbatim (a 4xx/5xx the upstream really sent is a delivered
+  # exchange, not an aborted one).
   defp safe_record_upgrade_exchange(
          state,
          parsed,
@@ -1521,7 +1572,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
          resp_headers,
          req_at,
          start_us,
-         body \\ <<>>
+         body \\ <<>>,
+         opts \\ []
        )
 
   defp safe_record_upgrade_exchange(
@@ -1531,7 +1583,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
          _resp_headers,
          _req_at,
          _start_us,
-         _body
+         _body,
+         _opts
        ),
        do: :ok
 
@@ -1542,7 +1595,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
          response_headers_list,
          requested_at,
          started_us,
-         body
+         body,
+         opts
        ) do
     response_time_us = System.monotonic_time(:microsecond) - started_us
     request_headers_map = headers_list_to_map(parsed.headers)
@@ -1579,7 +1633,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       # is indistinguishable from a successful empty response.
       body: body,
       trailers: [],
-      private: %{}
+      private: termination_private(Keyword.get(opts, :termination))
     }
 
     HttpExchangeRecorder.record_exchange_async(

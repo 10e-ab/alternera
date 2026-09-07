@@ -189,7 +189,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     :http2_multiplexed,
     :client_ip,
     :proxy_user_id,
-    :direction
+    :direction,
+    # Feature 038
+    :termination,
+    :termination_phase,
+    :termination_reason,
+    :response_delivered_bytes,
+    :response_advertised_bytes
   ]
 
   @impl true

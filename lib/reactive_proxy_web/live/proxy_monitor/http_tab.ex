@@ -20,6 +20,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.RecordCache
@@ -1229,6 +1230,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       "protocol" => "",
       "client_protocol" => "",
       "direction" => "",
+      "termination" => "",
       "url" => "",
       "query_params" => "",
       "headers" => "",
@@ -1507,6 +1509,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       exchange_protocol_matches?(exchange, filters_lc.protocol) and
       exchange_client_protocol_matches?(exchange, filters_lc.client_protocol) and
       exchange_direction_matches?(exchange, filters["direction"]) and
+      exchange_termination_matches?(exchange, filters["termination"]) and
       exchange_response_time_matches?(exchange, filters)
   end
 
@@ -1600,6 +1603,38 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       end
 
     exchange_direction == direction_filter
+  end
+
+  # Exchange termination filter (feature 038) — the live-stream twin of
+  # `QueryBuilder.apply_termination_filter/2`. A broadcast map without a
+  # `termination` key (or with nil — a row recorded before the feature) reads
+  # as delivered, the same rule the DB predicate applies to a NULL column.
+  # Unknown filter values match everything, mirroring the query side, which
+  # logs and ignores them.
+  defp exchange_termination_matches?(_exchange, filter) when filter in [nil, ""], do: true
+
+  defp exchange_termination_matches?(exchange, filter) do
+    termination = normalize_termination(Map.get(exchange, :termination))
+
+    case filter do
+      "completed" -> Termination.completed?(termination)
+      "terminated" -> not Termination.completed?(termination)
+      "client_aborted" -> termination == :client_aborted
+      "upstream_aborted" -> termination == :upstream_aborted
+      "proxy_refused" -> termination == :proxy_refused
+      "proxy_error" -> termination == :proxy_error
+      _ -> true
+    end
+  end
+
+  # Ash reads and broadcasts carry the atom; tolerate the string form the
+  # way `exchange_direction_matches?/2` does. An unknown string falls through
+  # as-is so it can never be mistaken for `delivered`.
+  defp normalize_termination(nil), do: nil
+  defp normalize_termination(atom) when is_atom(atom), do: atom
+
+  defp normalize_termination(binary) when is_binary(binary) do
+    Enum.find(Termination.terminations(), binary, &(Atom.to_string(&1) == binary))
   end
 
   defp exchange_response_time_matches?(exchange, filters) do
@@ -2144,7 +2179,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       :http2_multiplexed,
       :inbound_connection_id,
       :outbound_connection_id,
-      :direction
+      :direction,
+      # Feature 038
+      :termination,
+      :termination_phase,
+      :termination_reason,
+      :response_delivered_bytes,
+      :response_advertised_bytes
     ]
   end
 
@@ -2177,6 +2218,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> QueryBuilder.apply_protocol_filter(filters["protocol"])
     |> QueryBuilder.apply_client_protocol_filter(filters["client_protocol"])
     |> QueryBuilder.apply_direction_filter(filters["direction"])
+    |> QueryBuilder.apply_termination_filter(filters["termination"])
     |> QueryBuilder.apply_response_time_filter(
       filters["response_time_min"],
       filters["response_time_max"]

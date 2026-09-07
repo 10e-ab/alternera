@@ -418,6 +418,9 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :items, :map, required: true
   attr :id, :string, required: true
   attr :label, :string, default: nil
+  # Accessible name for the scroll region when several lists share a visible
+  # label on one page ("Headers" under both Request and Response).
+  attr :region_label, :string, default: nil
   attr :max_height, :string, default: "max-h-48"
   attr :filter_field, :string, default: nil
   attr :show_filter_buttons, :boolean, default: true
@@ -463,7 +466,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       <div
         tabindex="0"
         role="region"
-        aria-label={@label || "Details"}
+        aria-label={@region_label || @label || "Details"}
         class={[
           "mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-y-auto",
           @max_height

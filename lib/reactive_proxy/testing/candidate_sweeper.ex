@@ -50,12 +50,16 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
 
   @dismissed_reason "Covered by ignore rules"
   @cross_class_reason "Response status class differs - not an update to this mock"
+  @not_completed_reason "Source exchange did not complete - not an update to this mock"
 
   @doc "Reason stamped on candidates the rules already cover."
   def dismissed_reason, do: @dismissed_reason
 
   @doc "Reason stamped on candidates whose exchange is not a valid source."
   def cross_class_reason, do: @cross_class_reason
+
+  @doc "Retirement reason for a finding whose source exchange did not complete (feature 038)."
+  def not_completed_reason, do: @not_completed_reason
 
   @doc """
   Sweeps every pending candidate of one test.
@@ -170,12 +174,19 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
            actor: SystemActor.new()
          ) do
       {:ok, exchange} ->
-        if Comparability.sourceable?(test.status_code, exchange.status_code) do
-          covered_reason(test, tenant, ResponseDiffer.generate_diff(test, exchange, rules))
-        else
-          # Predates the status-class gate, or the mock's own status has since
-          # moved. Either way this exchange is a different interaction.
-          @cross_class_reason
+        cond do
+          # Predates the termination gate (feature 038): the client or the
+          # upstream ended this exchange, so its body is not the endpoint's.
+          not Comparability.completed?(exchange.termination) ->
+            @not_completed_reason
+
+          Comparability.sourceable?(test.status_code, exchange.status_code) ->
+            covered_reason(test, tenant, ResponseDiffer.generate_diff(test, exchange, rules))
+
+          true ->
+            # Predates the status-class gate, or the mock's own status has since
+            # moved. Either way this exchange is a different interaction.
+            @cross_class_reason
         end
 
       {:error, reason} ->

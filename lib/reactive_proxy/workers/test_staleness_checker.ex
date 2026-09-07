@@ -758,7 +758,8 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   # `ResponseComparability`).
   defp drift_evidence(test, rules, drift_pool) do
     Enum.filter(drift_pool, fn %{exchange: exchange} ->
-      Comparability.sourceable?(test.status_code, exchange.status_code) and
+      Comparability.completed?(exchange.termination) and
+        Comparability.sourceable?(test.status_code, exchange.status_code) and
         Comparability.statuses_comparable?(test.status_code, exchange.status_code, rules) and
         json_content_type?(exchange.response_content_type)
     end)

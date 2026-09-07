@@ -320,8 +320,14 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     query = apply_time_filter(query, newer_than)
     query = apply_method_filter(query, test_method)
 
-    # Exclude exchanges that were responded to by a test/mock
-    Ash.Query.filter(query, test_executed == false or is_nil(test_executed))
+    # Exclude exchanges that were responded to by a test/mock, and exchanges
+    # that were never delivered (feature 038) — an aborted 200 with 0 bytes is
+    # not what the endpoint serves. NULL termination = pre-feature row.
+    Ash.Query.filter(
+      query,
+      (test_executed == false or is_nil(test_executed)) and
+        is_nil(termination)
+    )
   end
 
   # Narrows the candidate pool in the database with a LIKE prefix on the URL.

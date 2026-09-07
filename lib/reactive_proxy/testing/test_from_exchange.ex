@@ -54,6 +54,7 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   alias ReactiveProxy.Compression
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.HeaderUtils
+  alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.Test
@@ -473,5 +474,22 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       value when is_boolean(value) -> value
       _ -> default
     end
+  end
+
+  @doc """
+  Whether a test may be built from this exchange at all (feature 038): only a
+  COMPLETED exchange is a reference response. A nil `termination` means it
+  completed (also every pre-038 row) and passes; a map without the key passes
+  too.
+  """
+  @spec completed?(map()) :: boolean()
+  def completed?(exchange) do
+    Termination.completed?(Map.get(exchange, :termination))
+  end
+
+  @doc "The refusal every create-from-exchange surface shows for a non-delivered exchange."
+  @spec not_completed_message(map()) :: String.t()
+  def not_completed_message(exchange) do
+    "Exchange did not complete (#{Map.get(exchange, :termination)}, #{Map.get(exchange, :termination_phase)})"
   end
 end
