@@ -138,7 +138,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
     and `load_test/TUNING.md`. The guide covers their mechanism; they cover
     setup and day-to-day use.
 
-- [ ] Internals guide: verified mechanism the chapters lack (mined from the 60
+- [x] Internals guide: verified mechanism the chapters lack (mined from the 60
   docs deleted 2026-09-06; every item was checked against `lib/` at that time)
   - PROGRESS 2026-09-07: the five `recording:` entries are folded in and the
     entries below them are struck as they land. Re-verify each against `lib/`
@@ -203,12 +203,18 @@ Ideas and features that might be worth exploring but aren't committed yet:
     `messages_recording_skipped` "is rendered but no producer feeds it".
     `websocket_recorder.ex:1029` writes it with a COALESCE update. Verify
     before writing — these notes are evidence, not fact.
-  - STILL OPEN: observability (StreamBuffer internals), boot-and-supervision
-    (the `:draining` versus `:shutting_down` split — the flags are described
-    but not why there are two), testing-and-observatory (job pinning; the
-    conformance-harness entry is large and mostly duplicates
-    `docs/CONFORMANCE_TESTING.md`), reverse-ingress (one line), and
-    web-application (tree collapse, which `docs/TREE_COLLAPSE_UX.md` covers).
+  - DONE 2026-09-07. Last pass: observability gained `fresh?/2` (a capture-time
+    gate the producers apply, which the buffer's own staleness check cannot do
+    because it measures from insert time — without it a backlog drain
+    broadcasts minutes-old traffic as live) and per-tenant buffer reaping;
+    boot-and-supervision gained why `:draining` and `:shutting_down` are two
+    flags. testing-and-observatory, reverse-ingress and web-application needed
+    nothing: pinning, the reverse key path and tree collapse are all already
+    written.
+  - OUTCOME: of 42 notes, roughly half described something the chapters
+    already said in prose, one was wrong, and one carried a measurement that
+    is nowhere in the code. The rest are folded in. Read a note as a lead to
+    verify, never as text to transcribe.
   - streaming-path: StreamBudget admission — recovery targets 75% and is capped
     at 85% of the last level a decrease fired at; `claim_stream/1` refuses only
     above `max(budget, Σ advertised max_concurrent_streams)` read from the

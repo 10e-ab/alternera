@@ -352,8 +352,14 @@ before any connection is drained, which is worse than no hold at all.
 
 The drain itself runs in the listener's `terminate/2`, once the tree starts
 coming down. It closes the listen socket, so the accept workers exit on
-their own, and sets the `:shutting_down` flag. Two kinds of connection read
-that flag: a fresh HTTP/1.1 or TLS-leg connection, which is answered 503
+their own, and sets the `:shutting_down` flag. That is a second flag, not
+the drain flag set earlier, and the split is deliberate: the keep-alive
+loops read `:shutting_down` to bail before serving another request on an
+existing connection. That is the right behaviour for a listener that is
+closing, and the wrong behaviour during a drain, where the point is to keep
+serving what is already connected while the balancer stops sending more.
+One flag doing both jobs would cut live connections the moment draining
+began. Two kinds of connection read the shutdown flag: a fresh HTTP/1.1 or TLS-leg connection, which is answered 503
 and closed instead of being registered, and the MITM'd HTTPS request loop
 inside the `CONNECT` path, which bails before reading the next request so a
 handler in the middle of a response finishes it and then exits. The plain
