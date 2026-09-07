@@ -31,8 +31,11 @@ config :ash,
   # so max_length bounds what is actually stored. The alternative, :mixed,
   # counts graphemes in Elixir and defers to the data layer for atomic updates;
   # a grapheme holds unboundedly many combining characters, so under :mixed a
-  # max_length constraint does not bound a value's size at all
-  # (CVE-2026-82752). Individual attributes can override with :length_count.
+  # max_length constraint does not bound a value's size at all. That is the
+  # advisory ash 3.33.0 fixes: EEF-CVE-2026-82752, also CVE-2026-82752 and
+  # GHSA-cwjv-574p-59f6, https://osv.dev/vulnerability/EEF-CVE-2026-82752 —
+  # affects ash through 3.32.3. Individual attributes can override the default
+  # with the :length_count constraint.
   default_string_length_count: :codepoints
 
 config :spark,
