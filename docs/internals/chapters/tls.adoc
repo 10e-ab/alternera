@@ -291,6 +291,35 @@ want one, shelling out to `openssl` because OTP can parse but not create
 PKCS#12; the key and passphrase reach `openssl` through the environment
 and anonymous pipes, never argv or a temporary file.
 
+=== Session resumption
+
+Three TLS surfaces make three different choices, and the reason is an OTP
+detail rather than a policy.
+
+Outbound dials use `session_tickets: :auto` and resume normally. The
+interception path sets `:disabled`, and the secure ingress runs its own
+per-listener ticket machinery instead of the stock one. Both of the latter
+follow from the same fact: these listeners upgrade an already-accepted
+`:gen_tcp` socket, because the port decides what it is looking at from the
+first bytes. OTP's TCP-to-TLS upgrade creates only a session id tracker,
+never the ticket tracker that holds the stateless-ticket seed, and ticket
+calls against the missing tracker quietly degrade to "no ticket". Enabling a
+ticket mode through `:ssl.handshake/3` therefore looks configured and does
+nothing, so interception says `:disabled` rather than pretend.
+
+The secure ingress needs resumption more than the others, since it
+terminates one TLS connection per relayed client connection and every dial
+otherwise pays a full key exchange plus an RSA client-certificate signature.
+It runs `:stateless_with_cert`, which encodes the client's leaf into the
+self-encrypted ticket and restores it on resumption, so `:ssl.peercert/1`
+returns the certificate exactly as it would after a full handshake. That
+matters for more than convenience: the fingerprint lookup re-runs on every
+connection, resumed or not, so a registration deactivated while a client
+still holds a valid ticket is still refused. Revocation is ticket-proof by
+construction rather than by a check someone has to remember.
+
+0-RTT early data is never enabled anywhere.
+
 === Recording failures and expiry
 
 `Proxy.CertificateError` records verification failures in both

@@ -158,6 +158,18 @@ Ideas and features that might be worth exploring but aren't committed yet:
     `:atomics`, and why the deadline is 20s not 4s), plus "Remembering closed
     streams" (the three RFC 9113 §5.1 verdicts and the eviction watermark)
     and "HPACK table sizes" (peer settings bound the encoder only).
+  - PROGRESS 2026-09-07: inbound-lifecycle and tls done. Added a "PROXY
+    protocol header" section (it is a trust boundary that cannot be defended
+    in code — anyone reaching the port can forge a source address and so
+    impersonate an IP-authorised proxy user; v1 only, off by default), the
+    single-process passthrough loop and its ConnectionTracker refresh, a
+    "Where a timeout comes from" section for the two-step precedence, and a
+    "Session resumption" section in tls covering why interception disables
+    tickets while the ingress runs `:stateless_with_cert` (the TCP-to-TLS
+    upgrade never creates the ticket tracker) and why revocation stays
+    ticket-proof. NOT written: the "43% overhead at 2000 tunnels" figure,
+    which is in the note but not in the code — describe the mechanism, not
+    an unverifiable measurement.
   - streaming-path: StreamBudget admission — recovery targets 75% and is capped
     at 85% of the last level a decrease fired at; `claim_stream/1` refuses only
     above `max(budget, Σ advertised max_concurrent_streams)` read from the
