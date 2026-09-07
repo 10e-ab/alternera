@@ -101,54 +101,46 @@ defmodule ReactiveProxy.SSL.Changes.ActivateTenantCertificateExclusively do
   end
 
   defp materialize_to_disk(tenant_id, cert) do
-    case CertificateManager.activate_tenant_certificate(tenant_id, cert.id) do
-      :ok ->
-        :ok
+    best_effort("disk materialization for tenant #{tenant_id} cert #{cert.id}", fn ->
+      case CertificateManager.activate_tenant_certificate(tenant_id, cert.id) do
+        :ok ->
+          :ok
 
-      {:error, reason} ->
-        Logger.error(
-          "[ActivateTenantCertificateExclusively] CA row active but disk materialization " <>
-            "failed for tenant #{tenant_id} cert #{cert.id} (will materialize on demand): " <>
-            "#{inspect(reason)}"
-        )
+        {:error, reason} ->
+          Logger.error(
+            "[ActivateTenantCertificateExclusively] CA row active but disk materialization " <>
+              "failed for tenant #{tenant_id} cert #{cert.id} (will materialize on demand): " <>
+              "#{inspect(reason)}"
+          )
 
-        :ok
-    end
-  rescue
-    e ->
-      Logger.error(
-        "[ActivateTenantCertificateExclusively] disk materialization raised for tenant " <>
-          "#{tenant_id} cert #{cert.id}: #{inspect(e)}"
-      )
-
-      :ok
-  catch
-    :exit, reason ->
-      Logger.error(
-        "[ActivateTenantCertificateExclusively] disk materialization exited for tenant " <>
-          "#{tenant_id} cert #{cert.id}: #{inspect(reason)}"
-      )
-
-      :ok
+          :ok
+      end
+    end)
   end
 
   defp reconcile_notifications(tenant_id) do
-    CaNotifications.reconcile(tenant_id)
-    :ok
+    best_effort("CaNotifications.reconcile for tenant #{tenant_id}", fn ->
+      CaNotifications.reconcile(tenant_id)
+      :ok
+    end)
+  end
+
+  # The after-action's policy in one place: the DB row is the source of truth
+  # and both steps re-run on demand, so nothing either of them does may fail
+  # the activation the operator asked for — including by raising or exiting,
+  # which `CertificateManager` and `CaNotifications` can both do (a GenServer
+  # call to a manager that is down, a File.write! on an unwritable data
+  # directory). Everything is logged, `label` saying which step it was.
+  defp best_effort(label, fun) do
+    fun.()
   rescue
     e ->
-      Logger.error(
-        "[ActivateTenantCertificateExclusively] CaNotifications.reconcile raised for tenant " <>
-          "#{tenant_id}: #{inspect(e)}"
-      )
+      Logger.error("[ActivateTenantCertificateExclusively] #{label} raised: #{inspect(e)}")
 
       :ok
   catch
     :exit, reason ->
-      Logger.error(
-        "[ActivateTenantCertificateExclusively] CaNotifications.reconcile exited for tenant " <>
-          "#{tenant_id}: #{inspect(reason)}"
-      )
+      Logger.error("[ActivateTenantCertificateExclusively] #{label} exited: #{inspect(reason)}")
 
       :ok
   end
