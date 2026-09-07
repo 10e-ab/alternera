@@ -58,9 +58,9 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.SsrfProtection
-  alias ReactiveProxy.Proxy.Streaming.Disposition
   alias ReactiveProxy.Proxy.Streaming.Recording
   alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
+  alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.Streaming.WebSocketRelay
   alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.Proxy.WebSocketFrameRecorder
@@ -307,7 +307,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     send_error(state, 400)
 
     safe_record_upgrade_exchange(state, parsed, 400, %{}, requested_at, started_us, <<>>,
-      termination: {:proxy_error, :request_framing}
+      termination: {:proxy_refused, :request_framing}
     )
 
     {:error, :invalid_ws_request}
@@ -320,7 +320,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     send_error(state, 403)
 
     safe_record_upgrade_exchange(state, parsed, 403, %{}, requested_at, started_us, <<>>,
-      termination: {:proxy_error, :refused_policy}
+      termination: {:proxy_refused, :refused_policy}
     )
 
     {:error, :ws_not_allowed}
@@ -1544,16 +1544,21 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # session). Failure terminal arms emit 4xx/5xx rows so operators see
   # rejected upgrade attempts in the monitor.
 
-  # Feature 038: the five disposition keys the recorder reads off
+  # Feature 038: the five termination keys the recorder reads off
   # `Response.private`. An upgrade never streams a body to the client before
   # its head, so a non-delivered one always ended awaiting the head.
-  defp disposition_private(nil) do
-    %{disposition: :delivered, abort_phase: nil, abort_reason: nil}
+  defp termination_private(nil) do
+    %{termination: nil, termination_phase: nil, termination_reason: nil}
   end
 
-  defp disposition_private(termination) do
-    {disposition, reason} = Disposition.classify(termination)
-    %{disposition: disposition, abort_phase: :awaiting_response_head, abort_reason: reason}
+  defp termination_private(termination) do
+    {termination, reason} = Termination.classify(termination)
+
+    %{
+      termination: termination,
+      termination_phase: :awaiting_response_head,
+      termination_reason: reason
+    }
   end
 
   # `opts` (feature 038): `termination:` — how a NON-delivered upgrade
@@ -1628,7 +1633,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       # is indistinguishable from a successful empty response.
       body: body,
       trailers: [],
-      private: disposition_private(Keyword.get(opts, :termination))
+      private: termination_private(Keyword.get(opts, :termination))
     }
 
     HttpExchangeRecorder.record_exchange_async(

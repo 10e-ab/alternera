@@ -1,10 +1,10 @@
-defmodule ReactiveProxy.Testing.CreateFromExchangeDispositionTest do
+defmodule ReactiveProxy.Testing.CreateFromExchangeTerminationTest do
   @moduledoc """
   Feature 038 (FR-010): no surface builds a test from an exchange that was
   never delivered — an aborted 200 with 0 bytes must not become "the endpoint
   now returns nothing". Covers the Ash action (behind the UI and the JSON:API),
   the MCP tool, and both `AutoMockCreator` paths (DB row and in-memory view).
-  A NULL disposition is a pre-feature row and stays adoptable.
+  A NULL termination is a pre-feature row and stays adoptable.
   """
   use ReactiveProxy.DataCase, async: false
 
@@ -44,33 +44,33 @@ defmodule ReactiveProxy.Testing.CreateFromExchangeDispositionTest do
   end
 
   @aborted %{
-    disposition: :client_aborted,
-    abort_phase: :awaiting_response_head,
-    abort_reason: :inbound_closed,
+    termination: :client_aborted,
+    termination_phase: :awaiting_response_head,
+    termination_reason: :inbound_closed,
     response_text_body: nil,
     response_body_size: 0
   }
 
-  describe "TestFromExchange.deliverable?/1" do
-    test "nil and :delivered are adoptable, the abort kinds are not" do
-      assert TestFromExchange.deliverable?(%{disposition: nil})
-      assert TestFromExchange.deliverable?(%{disposition: :delivered})
-      assert TestFromExchange.deliverable?(%{})
-      refute TestFromExchange.deliverable?(%{disposition: :client_aborted})
-      refute TestFromExchange.deliverable?(%{disposition: :upstream_aborted})
-      refute TestFromExchange.deliverable?(%{disposition: :proxy_error})
+  describe "TestFromExchange.completed?/1" do
+    test "nil and nil are adoptable, the abort kinds are not" do
+      assert TestFromExchange.completed?(%{termination: nil})
+      assert TestFromExchange.completed?(%{termination: nil})
+      assert TestFromExchange.completed?(%{})
+      refute TestFromExchange.completed?(%{termination: :client_aborted})
+      refute TestFromExchange.completed?(%{termination: :upstream_aborted})
+      refute TestFromExchange.completed?(%{termination: :proxy_error})
     end
 
-    test "the refusal names the disposition and the phase" do
-      assert TestFromExchange.not_delivered_message(%{
-               disposition: :client_aborted,
-               abort_phase: :awaiting_response_head
-             }) == "Exchange was not delivered (client_aborted, awaiting_response_head)"
+    test "the refusal names the termination and the phase" do
+      assert TestFromExchange.not_completed_message(%{
+               termination: :client_aborted,
+               termination_phase: :awaiting_response_head
+             }) == "Exchange did not complete (client_aborted, awaiting_response_head)"
     end
   end
 
   describe "Test.create_from_exchange (UI + JSON:API)" do
-    test "refuses a non-delivered exchange", %{tenant: tenant} do
+    test "refuses a terminated exchange", %{tenant: tenant} do
       exchange = create_exchange(tenant, @aborted)
 
       assert {:error, error} =
@@ -83,10 +83,11 @@ defmodule ReactiveProxy.Testing.CreateFromExchangeDispositionTest do
                )
                |> Ash.create(authorize?: false, tenant: tenant.id)
 
-      assert Exception.message(error) =~ "not delivered (client_aborted, awaiting_response_head)"
+      assert Exception.message(error) =~
+               "did not complete (client_aborted, awaiting_response_head)"
     end
 
-    test "still accepts a pre-feature (NULL disposition) exchange", %{tenant: tenant} do
+    test "still accepts a pre-feature (NULL termination) exchange", %{tenant: tenant} do
       exchange = create_exchange(tenant, %{})
 
       assert {:ok, %Test{}} =
@@ -111,7 +112,7 @@ defmodule ReactiveProxy.Testing.CreateFromExchangeDispositionTest do
       |> Ash.run_action()
     end
 
-    test "refuses a non-delivered exchange", %{tenant: tenant} do
+    test "refuses a terminated exchange", %{tenant: tenant} do
       exchange = create_exchange(tenant, @aborted)
 
       assert {:error, error} =
@@ -121,11 +122,11 @@ defmodule ReactiveProxy.Testing.CreateFromExchangeDispositionTest do
                  tenant.id
                )
 
-      assert inspect(error) =~ "not delivered"
+      assert inspect(error) =~ "did not complete"
     end
 
     test "accepts a delivered exchange", %{tenant: tenant} do
-      exchange = create_exchange(tenant, %{disposition: :delivered})
+      exchange = create_exchange(tenant, %{termination: nil})
 
       assert {:ok, _} =
                run_tool(
@@ -137,18 +138,18 @@ defmodule ReactiveProxy.Testing.CreateFromExchangeDispositionTest do
   end
 
   describe "AutoMockCreator" do
-    test "create_test/4 refuses a non-delivered row", %{tenant: tenant} do
+    test "create_test/4 refuses a terminated row", %{tenant: tenant} do
       exchange = create_exchange(tenant, @aborted)
 
-      assert {:error, :not_delivered} =
+      assert {:error, :not_completed} =
                AutoMockCreator.create_test(exchange.id, "session-1", tenant.id)
     end
 
-    test "create_test_from_view/4 refuses a non-delivered in-memory view", %{tenant: tenant} do
+    test "create_test_from_view/4 refuses a terminated in-memory view", %{tenant: tenant} do
       exchange = create_exchange(tenant, %{})
-      view = exchange |> Map.from_struct() |> Map.put(:disposition, :upstream_aborted)
+      view = exchange |> Map.from_struct() |> Map.put(:termination, :upstream_aborted)
 
-      assert {:error, :not_delivered} =
+      assert {:error, :not_completed} =
                AutoMockCreator.create_test_from_view(view, "session-1", tenant.id)
     end
 
@@ -156,7 +157,7 @@ defmodule ReactiveProxy.Testing.CreateFromExchangeDispositionTest do
       exchange = create_exchange(tenant, %{})
       assert {:ok, %Test{}} = AutoMockCreator.create_test(exchange.id, "session-a", tenant.id)
 
-      view = exchange |> Map.from_struct() |> Map.put(:disposition, :delivered)
+      view = exchange |> Map.from_struct() |> Map.put(:termination, nil)
       assert {:ok, %Test{}} = AutoMockCreator.create_test_from_view(view, "session-b", tenant.id)
     end
   end
@@ -174,19 +175,19 @@ defmodule ReactiveProxy.Testing.CreateFromExchangeDispositionTest do
       %{good_body: test.response_text_body}
     end
 
-    test "update_mock/4 refuses a non-delivered row and keeps the mock body", %{
+    test "update_mock/4 refuses a terminated row and keeps the mock body", %{
       tenant: tenant,
       good_body: good_body
     } do
       aborted = create_exchange(tenant, Map.merge(@aborted, %{response_text_body: "trunc"}))
 
-      assert {:error, :not_delivered} =
+      assert {:error, :not_completed} =
                AutoMockCreator.update_mock(aborted.id, "session-upd", tenant.id)
 
       assert [%Test{response_text_body: ^good_body}] = tests_for(tenant, "session-upd")
     end
 
-    test "update_mock_from_view/4 refuses a non-delivered in-memory view", %{
+    test "update_mock_from_view/4 refuses a terminated in-memory view", %{
       tenant: tenant,
       good_body: good_body
     } do
@@ -195,11 +196,11 @@ defmodule ReactiveProxy.Testing.CreateFromExchangeDispositionTest do
       view =
         exchange
         |> Map.from_struct()
-        |> Map.put(:disposition, :upstream_aborted)
-        |> Map.put(:abort_phase, :response_body)
-        |> Map.put(:abort_reason, :upstream_closed)
+        |> Map.put(:termination, :upstream_aborted)
+        |> Map.put(:termination_phase, :response_body)
+        |> Map.put(:termination_reason, :upstream_closed)
 
-      assert {:error, :not_delivered} =
+      assert {:error, :not_completed} =
                AutoMockCreator.update_mock_from_view(view, "session-upd", tenant.id)
 
       assert [%Test{response_text_body: ^good_body}] = tests_for(tenant, "session-upd")
@@ -208,7 +209,7 @@ defmodule ReactiveProxy.Testing.CreateFromExchangeDispositionTest do
     test "a delivered exchange still updates the mock", %{tenant: tenant, good_body: good_body} do
       fresh =
         create_exchange(tenant, %{
-          disposition: :delivered,
+          termination: nil,
           response_text_body: ~s({"name":"Bob"})
         })
 

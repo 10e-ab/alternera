@@ -1,9 +1,9 @@
-defmodule ReactiveProxy.Search.TimelineResponseTimeDispositionTest do
+defmodule ReactiveProxy.Search.TimelineResponseTimeTerminationTest do
   @moduledoc """
   Feature 038 (FR-009): the response-time timeline counts every exchange but
   takes latency samples only from delivered ones. A client that gave up after
   40 s did not measure the upstream — its response time is time nobody waited
-  for. A NULL disposition is a pre-feature row and counts as delivered.
+  for. A NULL termination is a pre-feature row and counts as completed.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -51,16 +51,16 @@ defmodule ReactiveProxy.Search.TimelineResponseTimeDispositionTest do
     minute_start = %{now | second: 0, microsecond: {0, 0}}
     at = DateTime.add(minute_start, 5, :second)
 
-    exchange(tenant, at, %{disposition: :delivered, response_time_us: 100_000})
+    exchange(tenant, at, %{termination: nil, response_time_us: 100_000})
     # 40 s until a head nobody waited for.
     exchange(tenant, DateTime.add(at, 1, :second), %{
-      disposition: :client_aborted,
-      abort_phase: :awaiting_response_head,
-      abort_reason: :inbound_closed,
+      termination: :client_aborted,
+      termination_phase: :awaiting_response_head,
+      termination_reason: :inbound_closed,
       response_time_us: 40_000_000
     })
 
-    # Recorded before the feature: NULL disposition, counts as delivered.
+    # Recorded before the feature: NULL termination, counts as completed.
     exchange(tenant, DateTime.add(at, 2, :second), %{response_time_us: 200_000})
 
     request = %{

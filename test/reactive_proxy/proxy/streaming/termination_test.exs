@@ -1,19 +1,19 @@
-defmodule ReactiveProxy.Proxy.Streaming.DispositionTest do
+defmodule ReactiveProxy.Proxy.Streaming.TerminationTest do
   @moduledoc """
-  Pins the exchange-disposition vocabulary (feature 038,
-  `specs/038-exchange-disposition/contracts/disposition_classification.md`).
+  Pins the exchange-termination vocabulary (feature 038,
+  `specs/038-exchange-termination/contracts/termination_classification.md`).
 
   The lists here ARE the contract: the resource's `one_of` constraints, the
   monitor filter, the MCP argument and the operator doc all read from
-  `Disposition`, so a new reason must be added here first and deliberately.
+  `Termination`, so a new reason must be added here first and deliberately.
   """
   use ExUnit.Case, async: true
 
   import ExUnit.CaptureLog
 
-  alias ReactiveProxy.Proxy.Streaming.Disposition
+  alias ReactiveProxy.Proxy.Streaming.Termination
 
-  @dispositions [:delivered, :client_aborted, :upstream_aborted, :proxy_error]
+  @terminations [:client_aborted, :upstream_aborted, :proxy_refused, :proxy_error]
   @phases [:request_body, :awaiting_response_head, :response_body]
 
   @rst_reasons [
@@ -53,81 +53,95 @@ defmodule ReactiveProxy.Proxy.Streaming.DispositionTest do
     :upstream_send_failed
   ]
 
-  @proxy_reasons [
+  @proxy_refused_reasons [
     :request_framing,
     :request_too_large,
     :refused_policy,
     :refused_capacity,
-    :protocol_error,
+    :protocol_error
+  ]
+
+  @proxy_error_reasons [
     :idle_timeout,
     :internal_error,
     :unclassified
   ]
 
   describe "vocabulary" do
-    test "dispositions and phases are exactly the contract lists" do
-      assert Disposition.dispositions() == @dispositions
-      assert Disposition.phases() == @phases
+    test "terminations and phases are exactly the contract lists" do
+      assert Termination.terminations() == @terminations
+      assert Termination.phases() == @phases
     end
 
-    test "reasons are exactly the contract vocabulary, grouped by disposition" do
-      assert Disposition.reasons() == @client_reasons ++ @upstream_reasons ++ @proxy_reasons
-      assert Enum.uniq(Disposition.reasons()) == Disposition.reasons()
+    test "reasons are exactly the contract vocabulary, grouped by termination" do
+      assert Termination.reasons() ==
+               @client_reasons ++
+                 @upstream_reasons ++
+                 @proxy_refused_reasons ++
+                 @proxy_error_reasons
+
+      assert Enum.uniq(Termination.reasons()) == Termination.reasons()
     end
 
-    test "every reason classifies to exactly one disposition" do
+    test "every reason classifies to exactly one termination" do
       for reason <- @client_reasons,
-          do: assert(Disposition.disposition_for(reason) == :client_aborted)
+          do: assert(Termination.termination_for(reason) == :client_aborted)
 
       for reason <- @upstream_reasons,
-          do: assert(Disposition.disposition_for(reason) == :upstream_aborted)
+          do: assert(Termination.termination_for(reason) == :upstream_aborted)
 
-      for reason <- @proxy_reasons,
-          do: assert(Disposition.disposition_for(reason) == :proxy_error)
+      for reason <- @proxy_refused_reasons,
+          do: assert(Termination.termination_for(reason) == :proxy_refused)
+
+      for reason <- @proxy_error_reasons,
+          do: assert(Termination.termination_for(reason) == :proxy_error)
     end
 
-    test "delivered/0 and delivered?/1" do
-      assert Disposition.delivered() == {:delivered, nil}
-      assert Disposition.delivered?(nil)
-      assert Disposition.delivered?(:delivered)
-      refute Disposition.delivered?(:client_aborted)
-      refute Disposition.delivered?(:upstream_aborted)
-      refute Disposition.delivered?(:proxy_error)
+    test "completed?/1 — completion is the ABSENCE of a termination" do
+      # There is no `:completed` value: a completed exchange stores nothing,
+      # the way HAProxy spells a normal session `--`. Pre-038 rows are NULL
+      # too, which is the same statement.
+      assert Termination.completed?(nil)
+      refute :completed in Termination.terminations()
+      refute Termination.completed?(:client_aborted)
+      refute Termination.completed?(:upstream_aborted)
+      refute Termination.completed?(:proxy_refused)
+      refute Termination.completed?(:proxy_error)
     end
   end
 
   describe "phase/1" do
     test "no response head captured ⇒ awaiting the head" do
-      assert Disposition.phase(false) == :awaiting_response_head
+      assert Termination.phase(false) == :awaiting_response_head
     end
 
     test "head captured ⇒ in the response body" do
-      assert Disposition.phase(true) == :response_body
+      assert Termination.phase(true) == :response_body
     end
   end
 
   describe "rst_reason/1 (RFC 9113 §7)" do
     test "maps every defined error code to its own reason" do
-      assert Disposition.rst_reason(0x0) == :rst_stream_no_error
-      assert Disposition.rst_reason(0x1) == :rst_stream_protocol_error
-      assert Disposition.rst_reason(0x2) == :rst_stream_internal_error
-      assert Disposition.rst_reason(0x3) == :rst_stream_flow_control_error
-      assert Disposition.rst_reason(0x4) == :rst_stream_settings_timeout
-      assert Disposition.rst_reason(0x5) == :rst_stream_stream_closed
-      assert Disposition.rst_reason(0x6) == :rst_stream_frame_size_error
-      assert Disposition.rst_reason(0x7) == :rst_stream_refused_stream
-      assert Disposition.rst_reason(0x8) == :rst_stream_cancel
-      assert Disposition.rst_reason(0x9) == :rst_stream_compression_error
-      assert Disposition.rst_reason(0xA) == :rst_stream_connect_error
-      assert Disposition.rst_reason(0xB) == :rst_stream_enhance_your_calm
-      assert Disposition.rst_reason(0xC) == :rst_stream_inadequate_security
-      assert Disposition.rst_reason(0xD) == :rst_stream_http_1_1_required
+      assert Termination.rst_reason(0x0) == :rst_stream_no_error
+      assert Termination.rst_reason(0x1) == :rst_stream_protocol_error
+      assert Termination.rst_reason(0x2) == :rst_stream_internal_error
+      assert Termination.rst_reason(0x3) == :rst_stream_flow_control_error
+      assert Termination.rst_reason(0x4) == :rst_stream_settings_timeout
+      assert Termination.rst_reason(0x5) == :rst_stream_stream_closed
+      assert Termination.rst_reason(0x6) == :rst_stream_frame_size_error
+      assert Termination.rst_reason(0x7) == :rst_stream_refused_stream
+      assert Termination.rst_reason(0x8) == :rst_stream_cancel
+      assert Termination.rst_reason(0x9) == :rst_stream_compression_error
+      assert Termination.rst_reason(0xA) == :rst_stream_connect_error
+      assert Termination.rst_reason(0xB) == :rst_stream_enhance_your_calm
+      assert Termination.rst_reason(0xC) == :rst_stream_inadequate_security
+      assert Termination.rst_reason(0xD) == :rst_stream_http_1_1_required
     end
 
     test "unknown codes fold into one bounded reason" do
-      assert Disposition.rst_reason(0xE) == :rst_stream_unknown
-      assert Disposition.rst_reason(0xFF) == :rst_stream_unknown
-      assert Disposition.rst_reason(0xDEADBEEF) == :rst_stream_unknown
+      assert Termination.rst_reason(0xE) == :rst_stream_unknown
+      assert Termination.rst_reason(0xFF) == :rst_stream_unknown
+      assert Termination.rst_reason(0xDEADBEEF) == :rst_stream_unknown
     end
   end
 
@@ -201,55 +215,56 @@ defmodule ReactiveProxy.Proxy.Streaming.DispositionTest do
       {{:send_error, :send_queue_overflow}, {:upstream_aborted, :upstream_send_failed}},
       {{:upstream_send_failed, :closed}, {:upstream_aborted, :upstream_send_failed}},
       # ── proxy side ─────────────────────────────────────────────────
-      {{:client_framing, :bad_chunk_size}, {:proxy_error, :request_framing}},
-      {{:malformed_request, :missing_path}, {:proxy_error, :request_framing}},
-      {{:content_length_overflow, 10, 11}, {:proxy_error, :request_framing}},
-      {{:content_length_underflow, 10, 9}, {:proxy_error, :request_framing}},
-      {:request_too_large, {:proxy_error, :request_too_large}},
-      {{:ssrf_blocked, :private_ip}, {:proxy_error, :refused_policy}},
-      {:refused_policy, {:proxy_error, :refused_policy}},
-      {:no_capacity, {:proxy_error, :refused_capacity}},
-      {:pool_full, {:proxy_error, :refused_capacity}},
-      {:refused_capacity, {:proxy_error, :refused_capacity}},
-      {:protocol_error, {:proxy_error, :protocol_error}},
+      {{:client_framing, :bad_chunk_size}, {:proxy_refused, :request_framing}},
+      {{:malformed_request, :missing_path}, {:proxy_refused, :request_framing}},
+      {{:content_length_overflow, 10, 11}, {:proxy_refused, :request_framing}},
+      {{:content_length_underflow, 10, 9}, {:proxy_refused, :request_framing}},
+      {:request_too_large, {:proxy_refused, :request_too_large}},
+      {{:ssrf_blocked, :private_ip}, {:proxy_refused, :refused_policy}},
+      {:refused_policy, {:proxy_refused, :refused_policy}},
+      {:no_capacity, {:proxy_refused, :refused_capacity}},
+      {:pool_full, {:proxy_refused, :refused_capacity}},
+      {:refused_capacity, {:proxy_refused, :refused_capacity}},
+      {:protocol_error, {:proxy_refused, :protocol_error}},
       {:idle_timeout, {:proxy_error, :idle_timeout}},
       {:stale_timeout, {:proxy_error, :idle_timeout}},
       {:graceful_shutdown, {:proxy_error, :internal_error}},
       {{:crash, :boom}, {:proxy_error, :internal_error}},
       {{:translator_down, :killed}, {:proxy_error, :internal_error}},
-      {:body_too_large, {:proxy_error, :request_too_large}},
+      {:body_too_large, {:proxy_refused, :request_too_large}},
       {:internal_error, {:proxy_error, :internal_error}}
     ]
 
     for {term, expected} <- @table do
       test "#{inspect(term)} ⇒ #{inspect(expected)}" do
-        assert Disposition.classify(unquote(Macro.escape(term))) == unquote(expected)
+        assert Termination.classify(unquote(Macro.escape(term))) == unquote(expected)
       end
     end
 
     test "a termination that is already classified passes through unchanged" do
-      assert Disposition.classify({:client_aborted, :inbound_closed}) ==
+      assert Termination.classify({:client_aborted, :inbound_closed}) ==
                {:client_aborted, :inbound_closed}
 
-      assert Disposition.classify({:delivered, nil}) == {:delivered, nil}
+      assert Termination.classify({:proxy_refused, :refused_policy}) ==
+               {:proxy_refused, :refused_policy}
     end
 
-    test "a bare reason atom from the vocabulary classifies to its disposition" do
-      for reason <- Disposition.reasons() -- [:unclassified] do
-        assert {disposition, ^reason} = Disposition.classify(reason)
-        assert disposition == Disposition.disposition_for(reason)
+    test "a bare reason atom from the vocabulary classifies to its termination" do
+      for reason <- Termination.reasons() -- [:unclassified] do
+        assert {termination, ^reason} = Termination.classify(reason)
+        assert termination == Termination.termination_for(reason)
       end
     end
 
     test "an unknown term falls back to :unclassified AND logs the term" do
       # The test env runs `config :logger, level: :none`; raise it for this
       # module only so the warning reaches the capture handler.
-      Logger.put_module_level(Disposition, :warning)
-      on_exit(fn -> Logger.delete_module_level(Disposition) end)
+      Logger.put_module_level(Termination, :warning)
+      on_exit(fn -> Logger.delete_module_level(Termination) end)
 
       log =
         capture_log(fn ->
-          assert Disposition.classify({:something_new, 42}) == {:proxy_error, :unclassified}
+          assert Termination.classify({:something_new, 42}) == {:proxy_error, :unclassified}
         end)
 
       assert log =~ "unclassified termination"
@@ -259,13 +274,13 @@ defmodule ReactiveProxy.Proxy.Streaming.DispositionTest do
     test "a TLS-connect wrapper never warns, whatever it wraps" do
       # The wrapper is already as specific as the vocabulary gets, so the
       # inner term must not be run through the warning-emitting fallback.
-      Logger.put_module_level(Disposition, :warning)
-      on_exit(fn -> Logger.delete_module_level(Disposition) end)
+      Logger.put_module_level(Termination, :warning)
+      on_exit(fn -> Logger.delete_module_level(Termination) end)
 
       log =
         capture_log(fn ->
           for inner <- [{:options, :bad_cacertfile}, :ssl_not_started, {:totally_new, 1}] do
-            assert Disposition.classify({:tls_connect_failed, inner}) ==
+            assert Termination.classify({:tls_connect_failed, inner}) ==
                      {:upstream_aborted, :upstream_tls_error}
           end
         end)
@@ -275,14 +290,14 @@ defmodule ReactiveProxy.Proxy.Streaming.DispositionTest do
 
     test "an upstream RST_STREAM is never blamed on the client" do
       for code <- 0..0xF do
-        assert {:upstream_aborted, _} = Disposition.classify({:upstream_rst_stream, code})
+        assert {:upstream_aborted, _} = Termination.classify({:upstream_rst_stream, code})
       end
     end
 
     test "every expected termination in the table is inside the vocabulary" do
-      for {_term, {disposition, reason}} <- @table do
-        assert disposition in @dispositions
-        assert reason in Disposition.reasons()
+      for {_term, {termination, reason}} <- @table do
+        assert termination in @terminations
+        assert reason in Termination.reasons()
         refute reason == :unclassified
       end
     end

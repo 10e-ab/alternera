@@ -50,7 +50,7 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
 
   @dismissed_reason "Covered by ignore rules"
   @cross_class_reason "Response status class differs - not an update to this mock"
-  @not_delivered_reason "Source exchange was not delivered - not an update to this mock"
+  @not_completed_reason "Source exchange did not complete - not an update to this mock"
 
   @doc "Reason stamped on candidates the rules already cover."
   def dismissed_reason, do: @dismissed_reason
@@ -58,8 +58,8 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
   @doc "Reason stamped on candidates whose exchange is not a valid source."
   def cross_class_reason, do: @cross_class_reason
 
-  @doc "Retirement reason for a finding whose source exchange was never delivered (feature 038)."
-  def not_delivered_reason, do: @not_delivered_reason
+  @doc "Retirement reason for a finding whose source exchange did not complete (feature 038)."
+  def not_completed_reason, do: @not_completed_reason
 
   @doc """
   Sweeps every pending candidate of one test.
@@ -175,10 +175,10 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
          ) do
       {:ok, exchange} ->
         cond do
-          # Predates the disposition gate (feature 038): the client or the
+          # Predates the termination gate (feature 038): the client or the
           # upstream ended this exchange, so its body is not the endpoint's.
-          not Comparability.deliverable?(exchange.disposition) ->
-            @not_delivered_reason
+          not Comparability.completed?(exchange.termination) ->
+            @not_completed_reason
 
           Comparability.sourceable?(test.status_code, exchange.status_code) ->
             covered_reason(test, tenant, ResponseDiffer.generate_diff(test, exchange, rules))

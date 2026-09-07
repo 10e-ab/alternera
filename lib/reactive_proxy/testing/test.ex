@@ -359,10 +359,10 @@ defmodule ReactiveProxy.Testing.Test do
           {:ok, exchange} ->
             cond do
               # Feature 038: an aborted exchange is not what the endpoint serves.
-              not TestFromExchange.deliverable?(exchange) ->
+              not TestFromExchange.completed?(exchange) ->
                 Ash.Changeset.add_error(changeset,
                   field: :exchange_id,
-                  message: TestFromExchange.not_delivered_message(exchange)
+                  message: TestFromExchange.not_completed_message(exchange)
                 )
 
               exchange.status_code ->

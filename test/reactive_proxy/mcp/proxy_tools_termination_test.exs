@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.Mcp.ProxyToolsDispositionTest do
+defmodule ReactiveProxy.Mcp.ProxyToolsTerminationTest do
   @moduledoc """
-  Feature 038 on the MCP `search_http_proxy_logs` tool: a `disposition`
+  Feature 038 on the MCP `search_http_proxy_logs` tool: a `termination`
   argument (delivered / client_aborted / upstream_aborted / proxy_error /
-  not_delivered — "delivered" includes pre-feature rows) and the five fields
+  terminated — "completed" includes pre-feature rows) and the five fields
   on every result, omitted when NULL.
   """
   use ReactiveProxy.DataCase, async: false
@@ -34,14 +34,14 @@ defmodule ReactiveProxy.Mcp.ProxyToolsDispositionTest do
     end
 
     seed.(%{url: "https://api.example.com/legacy"})
-    seed.(%{url: "https://api.example.com/ok", disposition: :delivered})
+    seed.(%{url: "https://api.example.com/ok", termination: nil})
 
     seed.(%{
       url: "https://api.example.com/gone",
       status_code: nil,
-      disposition: :client_aborted,
-      abort_phase: :awaiting_response_head,
-      abort_reason: :inbound_closed,
+      termination: :client_aborted,
+      termination_phase: :awaiting_response_head,
+      termination_reason: :inbound_closed,
       response_delivered_bytes: 0,
       response_advertised_bytes: 7_900_000
     })
@@ -67,38 +67,38 @@ defmodule ReactiveProxy.Mcp.ProxyToolsDispositionTest do
 
   defp urls(logs), do: logs |> Enum.map(& &1.url) |> Enum.sort()
 
-  test "no disposition argument returns everything", %{tenant: tenant} do
+  test "no termination argument returns everything", %{tenant: tenant} do
     assert {:ok, %{logs: logs}} = run(%{}, tenant)
     assert length(logs) == 3
   end
 
-  test "disposition: client_aborted returns the aborted row with its fields", %{tenant: tenant} do
-    assert {:ok, %{logs: [log]}} = run(%{disposition: "client_aborted"}, tenant)
+  test "termination: client_aborted returns the aborted row with its fields", %{tenant: tenant} do
+    assert {:ok, %{logs: [log]}} = run(%{termination: "client_aborted"}, tenant)
 
     assert log.url == "https://api.example.com/gone"
-    assert log.disposition == "client_aborted"
-    assert log.abort_phase == "awaiting_response_head"
-    assert log.abort_reason == "inbound_closed"
+    assert log.termination == "client_aborted"
+    assert log.termination_phase == "awaiting_response_head"
+    assert log.termination_reason == "inbound_closed"
     assert log.response_delivered_bytes == 0
     assert log.response_advertised_bytes == 7_900_000
     # Nothing was ever sent: no response block, no fabricated status.
     refute Map.has_key?(log, :response)
   end
 
-  test "disposition: delivered includes the pre-feature row", %{tenant: tenant} do
-    assert {:ok, %{logs: logs}} = run(%{disposition: "delivered"}, tenant)
+  test "termination: delivered includes the pre-feature row", %{tenant: tenant} do
+    assert {:ok, %{logs: logs}} = run(%{termination: "completed"}, tenant)
     assert urls(logs) == ["https://api.example.com/legacy", "https://api.example.com/ok"]
 
     legacy = Enum.find(logs, &(&1.url == "https://api.example.com/legacy"))
-    refute Map.has_key?(legacy, :disposition)
+    refute Map.has_key?(legacy, :termination)
 
     ok = Enum.find(logs, &(&1.url == "https://api.example.com/ok"))
-    assert ok.disposition == "delivered"
-    refute Map.has_key?(ok, :abort_phase)
+    refute Map.has_key?(ok, :termination)
+    refute Map.has_key?(ok, :termination_phase)
   end
 
-  test "disposition: not_delivered", %{tenant: tenant} do
-    assert {:ok, %{logs: logs}} = run(%{disposition: "not_delivered"}, tenant)
+  test "termination: terminated", %{tenant: tenant} do
+    assert {:ok, %{logs: logs}} = run(%{termination: "terminated"}, tenant)
     assert urls(logs) == ["https://api.example.com/gone"]
   end
 end

@@ -1,14 +1,16 @@
-defmodule ReactiveProxy.Proxy.Streaming.Disposition do
+defmodule ReactiveProxy.Proxy.Streaming.Termination do
   @moduledoc """
   THE vocabulary for how an exchange ended (feature 038): who ended it
-  (`disposition`), where (`abort_phase`) and why (`abort_reason`).
+  (`termination`), where (`termination_phase`) and why (`termination_reason`).
 
   Every recording path hands `Streaming.Recording` a *termination*,
-  `{disposition, reason}`, built here from the term the codec already holds —
+  `{termination, reason}`, built here from the term the codec already holds —
   a socket error, an H2 RST_STREAM code, a bridge translator's summary reason,
-  a refusal kind. An absent termination means `delivered`. The resource's
+  a refusal kind. There is NO value for the normal case: an exchange that
+  completed has no termination at all, and the column is NULL — the way
+  HAProxy spells a normal session `--`. The resource's
   `one_of` constraints, the monitor filter, the MCP argument and the operator
-  doc all read these lists, and `disposition_test.exs` pins them: a new reason
+  doc all read these lists, and `termination_test.exs` pins them: a new reason
   is added HERE first, deliberately, never at an emit site.
 
   The status code is deliberately NOT part of this vocabulary. It stays
@@ -24,12 +26,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Disposition do
 
   require Logger
 
-  @type disposition :: :delivered | :client_aborted | :upstream_aborted | :proxy_error
+  @type termination :: :client_aborted | :upstream_aborted | :proxy_refused | :proxy_error
   @type phase :: :request_body | :awaiting_response_head | :response_body
   @type reason :: atom()
-  @type termination :: {disposition(), reason() | nil}
 
-  @dispositions [:delivered, :client_aborted, :upstream_aborted, :proxy_error]
+  @typedoc "What a codec hands `Recording`; `nil` when the exchange completed."
+  @type t :: {termination(), reason() | nil}
+
+  @terminations [:client_aborted, :upstream_aborted, :proxy_refused, :proxy_error]
   @phases [:request_body, :awaiting_response_head, :response_body]
 
   # RFC 9113 §7 error codes, in code order. Index = code.
@@ -60,21 +64,32 @@ defmodule ReactiveProxy.Proxy.Streaming.Disposition do
     :upstream_send_failed
   ]
 
-  @proxy_reasons [
+  # The proxy said no, and said it properly: a complete 400/403/413/503 the
+  # client received in full, or a reset the protocol mandates. Correct
+  # behaviour, deliberately NOT filed with the malfunctions below — a rate
+  # limit doing its job must not read as a proxy bug in the monitor.
+  @proxy_refused_reasons [
     :request_framing,
     :request_too_large,
     :refused_policy,
     :refused_capacity,
-    :protocol_error,
+    :protocol_error
+  ]
+
+  # The proxy failed or gave up. Nothing was decided: `idle_timeout` is us
+  # abandoning a stalled connection, and `unclassified` is a term this module
+  # does not know yet.
+  @proxy_error_reasons [
     :idle_timeout,
     :internal_error,
     :unclassified
   ]
 
-  @reasons @client_reasons ++ @upstream_reasons ++ @proxy_reasons
+  @reasons @client_reasons ++
+             @upstream_reasons ++ @proxy_refused_reasons ++ @proxy_error_reasons
 
-  @spec dispositions() :: [disposition()]
-  def dispositions, do: @dispositions
+  @spec terminations() :: [termination()]
+  def terminations, do: @terminations
 
   @spec phases() :: [phase()]
   def phases, do: @phases
@@ -83,30 +98,27 @@ defmodule ReactiveProxy.Proxy.Streaming.Disposition do
   @spec reasons() :: [reason()]
   def reasons, do: @reasons
 
-  @doc "The termination of an exchange that completed normally."
-  @spec delivered() :: termination()
-  def delivered, do: {:delivered, nil}
-
   @doc """
-  Whether a stored disposition counts as delivered. `nil` is a row recorded
-  before this feature existed and is treated as delivered forever — there is
-  no backfill (retention drops whole partitions).
+  Whether a stored termination says the exchange completed. There is no
+  `:completed` value — completion is the absence of a termination, which is
+  also what every row recorded before this feature carries. No backfill was
+  ever needed (retention drops whole partitions).
   """
-  @spec delivered?(disposition() | nil) :: boolean()
-  def delivered?(nil), do: true
-  def delivered?(:delivered), do: true
-  def delivered?(_), do: false
+  @spec completed?(termination() | nil) :: boolean()
+  def completed?(nil), do: true
+  def completed?(_), do: false
 
-  @doc "The disposition a reason belongs to."
-  @spec disposition_for(reason()) :: disposition()
-  def disposition_for(reason) when reason in @client_reasons, do: :client_aborted
-  def disposition_for(reason) when reason in @upstream_reasons, do: :upstream_aborted
-  def disposition_for(reason) when reason in @proxy_reasons, do: :proxy_error
+  @doc "The termination a reason belongs to."
+  @spec termination_for(reason()) :: termination()
+  def termination_for(reason) when reason in @client_reasons, do: :client_aborted
+  def termination_for(reason) when reason in @upstream_reasons, do: :upstream_aborted
+  def termination_for(reason) when reason in @proxy_refused_reasons, do: :proxy_refused
+  def termination_for(reason) when reason in @proxy_error_reasons, do: :proxy_error
 
   @doc """
-  Which phase a non-delivered exchange was in, from whether a response head
+  Which phase a terminated exchange was in, from whether a response head
   had been captured from upstream. Codecs that know better (an H1 request pump
-  that was still reading the upload) pass `abort_phase: :request_body` in the
+  that was still reading the upload) pass `termination_phase: :request_body` in the
   recording ctx instead, which wins over this derivation.
   """
   @spec phase(head_captured? :: boolean()) :: phase()
@@ -126,18 +138,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Disposition do
 
   Accepts an already-built termination (passes through), a bare vocabulary
   reason, or any of the error terms the codecs produce (see the table in
-  `disposition_test.exs`). Anything else is `{:proxy_error, :unclassified}`
+  `termination_test.exs`). Anything else is `{:proxy_error, :unclassified}`
   plus a warning naming the term.
   """
-  @spec classify(term()) :: termination()
+  @spec classify(term() | nil) :: t() | nil
+  # No term at all: the exchange completed. Must precede the fallback, or a
+  # completed exchange would be logged and stored as `:unclassified`.
+  def classify(nil), do: nil
+
   # Already a termination.
-  def classify({disposition, reason} = termination)
-      when disposition in @dispositions and (is_nil(reason) or reason in @reasons),
+  def classify({kind, reason} = termination)
+      when kind in @terminations and (is_nil(reason) or reason in @reasons),
       do: termination
 
   # A bare vocabulary reason.
   def classify(reason) when reason in @reasons and reason != :unclassified,
-    do: {disposition_for(reason), reason}
+    do: {termination_for(reason), reason}
 
   # ── client side ────────────────────────────────────────────────────────
   def classify({:inbound_closed, _}), do: {:client_aborted, :inbound_closed}
@@ -201,22 +217,24 @@ defmodule ReactiveProxy.Proxy.Streaming.Disposition do
   def classify({:connect_failed, inner}), do: unwrap_dial(inner)
   def classify({:pool_acquire, inner}), do: unwrap_dial(inner)
 
-  # ── proxy side ─────────────────────────────────────────────────────────
-  def classify({:client_framing, _}), do: {:proxy_error, :request_framing}
-  def classify({:malformed_request, _}), do: {:proxy_error, :request_framing}
-  def classify({:content_length_overflow, _, _}), do: {:proxy_error, :request_framing}
-  def classify({:content_length_underflow, _, _}), do: {:proxy_error, :request_framing}
-  def classify({:ssrf_blocked, _}), do: {:proxy_error, :refused_policy}
-  def classify(:no_capacity), do: {:proxy_error, :refused_capacity}
-  def classify(:pool_full), do: {:proxy_error, :refused_capacity}
+  # ── proxy refused ──────────────────────────────────────────────────────
+  def classify({:client_framing, _}), do: {:proxy_refused, :request_framing}
+  def classify({:malformed_request, _}), do: {:proxy_refused, :request_framing}
+  def classify({:content_length_overflow, _, _}), do: {:proxy_refused, :request_framing}
+  def classify({:content_length_underflow, _, _}), do: {:proxy_refused, :request_framing}
+  def classify({:ssrf_blocked, _}), do: {:proxy_refused, :refused_policy}
+  def classify(:no_capacity), do: {:proxy_refused, :refused_capacity}
+  def classify(:pool_full), do: {:proxy_refused, :refused_capacity}
+  def classify(:body_too_large), do: {:proxy_refused, :request_too_large}
+
+  # ── proxy failed ───────────────────────────────────────────────────────
   def classify(:stale_timeout), do: {:proxy_error, :idle_timeout}
   def classify(:graceful_shutdown), do: {:proxy_error, :internal_error}
   def classify({:crash, _}), do: {:proxy_error, :internal_error}
   def classify({:translator_down, _}), do: {:proxy_error, :internal_error}
-  def classify(:body_too_large), do: {:proxy_error, :request_too_large}
 
   def classify(term) do
-    Logger.warning("[Disposition] unclassified termination: #{inspect(term)}")
+    Logger.warning("[Termination] unclassified termination: #{inspect(term)}")
     {:proxy_error, :unclassified}
   end
 
@@ -237,7 +255,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Disposition do
   defp upstream_rst_reason(_code), do: :upstream_reset
 
   # `classify/1` without the fallback warning, for wrappers whose inner term
-  # is allowed to be anything (the wrapper itself decides the disposition).
+  # is allowed to be anything (the wrapper itself decides the termination).
   defp classify_quietly({:tls_alert, _}), do: {:upstream_aborted, :upstream_tls_error}
 
   defp classify_quietly({:tls_verification_failed, _}),

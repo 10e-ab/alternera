@@ -1,56 +1,56 @@
-defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
+defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
   @moduledoc """
-  Monitor HTTP tab surface for exchange disposition (feature 038).
+  Monitor HTTP tab surface for exchange termination (feature 038).
 
   A row now says how the exchange ENDED: `delivered` (or nil, recorded before
   the feature), `client_aborted`, `upstream_aborted` or `proxy_error`. The
   tab must:
 
     * keep the pulsing "Pending" badge for in-flight rows only — nil
-      `status_code` AND nil `disposition`; an aborted row with no status line
+      `status_code` AND nil `termination`; an aborted row with no status line
       gets a neutral "No response" chip instead;
-    * follow the status badge with a small disposition chip on aborted rows;
+    * follow the status badge with a small termination chip on aborted rows;
     * mute the response time on aborted rows (it is not a latency sample);
     * show `delivered / advertised` bytes in the Size column on aborted rows;
-    * offer a `disposition` filter that narrows loaded rows, live rows and
+    * offer a `termination` filter that narrows loaded rows, live rows and
       survives in the URL, exactly like `direction`;
-    * show a Disposition block in the expanded row, on aborted rows only.
+    * show a Termination block in the expanded row, on aborted rows only.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
-  @delivered_nil_url "https://disposition.example.test/delivered-nil"
-  @delivered_explicit_url "https://disposition.example.test/delivered-explicit"
-  @client_aborted_url "https://disposition.example.test/client-aborted"
-  @no_response_url "https://disposition.example.test/upstream-no-response"
-  @pending_url "https://disposition.example.test/in-flight"
+  @delivered_nil_url "https://termination.example.test/delivered-nil"
+  @delivered_explicit_url "https://termination.example.test/delivered-explicit"
+  @client_aborted_url "https://termination.example.test/client-aborted"
+  @no_response_url "https://termination.example.test/upstream-no-response"
+  @pending_url "https://termination.example.test/in-flight"
 
   setup %{conn: conn} do
     tenant = create_tenant()
 
     user =
       create_user(%{
-        name: "Disposition User",
+        name: "Termination User",
         current_tenant_id: tenant.id,
         timezone: "UTC",
         auto_pause_on_expand: false
       })
 
-    # Recorded before the feature: every disposition field nil.
+    # Recorded before the feature: every termination field nil.
     delivered_nil = create_http_exchange(tenant, %{url: @delivered_nil_url})
 
     delivered_explicit =
-      create_http_exchange(tenant, %{url: @delivered_explicit_url, disposition: :delivered})
+      create_http_exchange(tenant, %{url: @delivered_explicit_url, termination: nil})
 
     client_aborted =
       create_http_exchange(tenant, %{
         url: @client_aborted_url,
         status_code: 200,
-        disposition: :client_aborted,
-        abort_phase: :response_body,
-        abort_reason: :inbound_closed,
+        termination: :client_aborted,
+        termination_phase: :response_body,
+        termination_reason: :inbound_closed,
         response_body_size: 1024,
         response_delivered_bytes: 1024,
         response_advertised_bytes: 8_000_000
@@ -61,15 +61,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
       create_http_exchange(tenant, %{
         url: @no_response_url,
         status_code: nil,
-        disposition: :upstream_aborted,
-        abort_phase: :awaiting_response_head,
-        abort_reason: :upstream_closed,
+        termination: :upstream_aborted,
+        termination_phase: :awaiting_response_head,
+        termination_reason: :upstream_closed,
         response_body_size: 0,
         response_delivered_bytes: 0,
         response_advertised_bytes: nil
       })
 
-    # In flight: no status yet AND no disposition yet.
+    # In flight: no status yet AND no termination yet.
     pending = create_http_exchange(tenant, %{url: @pending_url, status_code: nil})
 
     {:ok,
@@ -131,13 +131,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
   end
 
   describe "status column" do
-    test "an in-flight row (nil status, nil disposition) keeps the pulsing Pending badge",
+    test "an in-flight row (nil status, nil termination) keeps the pulsing Pending badge",
          %{conn: conn, pending: pending} do
       {:ok, view, _html} = live(conn, "/monitor")
 
       assert has_element?(view, "#{row(pending.id)} #status-pending-#{pending.id}.animate-pulse")
       refute has_element?(view, "#{row(pending.id)} #status-no-response-#{pending.id}")
-      refute has_element?(view, "#{row(pending.id)} #disposition-chip-#{pending.id}")
+      refute has_element?(view, "#{row(pending.id)} #termination-chip-#{pending.id}")
     end
 
     test "an aborted row with no status line shows a neutral No response chip, never Pending",
@@ -160,15 +160,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
 
       badge = "#{row(client_aborted.id)} #status-aborted-#{client_aborted.id}"
       assert has_element?(view, badge, "200")
-      assert has_element?(view, ~s(#{badge}[title="client aborted — not delivered"]))
+      assert has_element?(view, ~s(#{badge}[title="client aborted — did not complete"]))
 
       refute has_element?(
                view,
-               "#{row(client_aborted.id)} #disposition-chip-#{client_aborted.id}"
+               "#{row(client_aborted.id)} #termination-chip-#{client_aborted.id}"
              )
     end
 
-    test "delivered rows (explicit or nil) render no disposition chip",
+    test "completed rows (explicit or nil) render no termination chip",
          %{conn: conn, delivered_nil: delivered_nil, delivered_explicit: delivered_explicit} do
       {:ok, view, _html} = live(conn, "/monitor")
 
@@ -190,7 +190,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
              )
     end
 
-    test "a delivered row carries no such title", %{conn: conn, delivered_nil: delivered_nil} do
+    test "a completed row carries no such title", %{conn: conn, delivered_nil: delivered_nil} do
       {:ok, view, _html} = live(conn, "/monitor")
 
       refute has_element?(view, "#{row(delivered_nil.id)} span[title^='Not a latency sample']")
@@ -212,22 +212,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
     end
   end
 
-  describe "disposition filter" do
+  describe "termination filter" do
     test "select is rendered inside the filter form with every option", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
 
-      assert has_element?(view, "#filter-form #disposition-filter")
+      assert has_element?(view, "#filter-form #termination-filter")
 
-      for value <- ~w(delivered client_aborted upstream_aborted proxy_error not_delivered) do
-        assert has_element?(view, "#disposition-filter option[value='#{value}']")
+      for value <-
+            ~w(completed client_aborted upstream_aborted proxy_refused proxy_error terminated) do
+        assert has_element?(view, "#termination-filter option[value='#{value}']")
       end
     end
 
-    test "client_aborted narrows to that disposition", %{conn: conn} do
+    test "client_aborted narrows to that termination", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
 
       view
-      |> form("#filter-form", %{"filters" => %{"disposition" => "client_aborted"}})
+      |> form("#filter-form", %{"filters" => %{"termination" => "client_aborted"}})
       |> render_change()
 
       html = render(view)
@@ -237,11 +238,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
       refute html =~ "delivered-explicit"
     end
 
-    test "delivered includes rows recorded before the feature (nil disposition)", %{conn: conn} do
+    test "delivered includes rows recorded before the feature (nil termination)", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
 
       view
-      |> form("#filter-form", %{"filters" => %{"disposition" => "delivered"}})
+      |> form("#filter-form", %{"filters" => %{"termination" => "completed"}})
       |> render_change()
 
       html = render(view)
@@ -251,11 +252,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
       refute html =~ "upstream-no-response"
     end
 
-    test "not_delivered matches every abort kind and nothing delivered", %{conn: conn} do
+    test "terminated matches every abort kind and nothing completed", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
 
       view
-      |> form("#filter-form", %{"filters" => %{"disposition" => "not_delivered"}})
+      |> form("#filter-form", %{"filters" => %{"termination" => "terminated"}})
       |> render_change()
 
       html = render(view)
@@ -266,9 +267,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
     end
 
     test "round-trips through URL params", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/monitor?disposition=client_aborted")
+      {:ok, view, _html} = live(conn, "/monitor?termination=client_aborted")
 
-      assert has_element?(view, "#disposition-filter option[value='client_aborted'][selected]")
+      assert has_element?(view, "#termination-filter option[value='client_aborted'][selected]")
 
       html = render(view)
       assert html =~ "client-aborted"
@@ -279,30 +280,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
       {:ok, view, _html} = live(conn, "/monitor")
 
       view
-      |> form("#filter-form", %{"filters" => %{"disposition" => "not_delivered"}})
+      |> form("#filter-form", %{"filters" => %{"termination" => "terminated"}})
       |> render_change()
 
       assert_patch(view)
-      |> then(fn path -> assert path =~ "disposition=not_delivered" end)
+      |> then(fn path -> assert path =~ "termination=terminated" end)
     end
   end
 
-  describe "disposition filter on live exchanges" do
-    test "a broadcast map without a disposition key passes a delivered filter", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/monitor?disposition=delivered")
+  describe "termination filter on live exchanges" do
+    test "a broadcast map without a termination key passes a completed filter", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor?termination=completed")
 
       broadcast_exchange(view, "https://live.example.test/no-key")
 
       assert render(view) =~ "live.example.test/no-key"
     end
 
-    test "a client-aborted broadcast is hidden by a delivered filter", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/monitor?disposition=delivered")
+    test "a client-aborted broadcast is hidden by a completed filter", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor?termination=completed")
 
       broadcast_exchange(view, "https://live.example.test/aborted", %{
-        disposition: :client_aborted,
-        abort_phase: :response_body,
-        abort_reason: :inbound_closed
+        termination: :client_aborted,
+        termination_phase: :response_body,
+        termination_reason: :inbound_closed
       })
 
       refute render(view) =~ "live.example.test/aborted"
@@ -310,14 +311,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
 
     test "a client_aborted filter admits the aborted broadcast and hides the keyless one",
          %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/monitor?disposition=client_aborted")
+      {:ok, view, _html} = live(conn, "/monitor?termination=client_aborted")
 
       broadcast_exchange(view, "https://live.example.test/no-key")
 
       broadcast_exchange(view, "https://live.example.test/aborted", %{
-        disposition: :client_aborted,
-        abort_phase: :response_body,
-        abort_reason: :inbound_closed
+        termination: :client_aborted,
+        termination_phase: :response_body,
+        termination_reason: :inbound_closed
       })
 
       html = render(view)
@@ -325,20 +326,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
       refute html =~ "live.example.test/no-key"
     end
 
-    test "a not_delivered filter set through the form applies to live rows", %{conn: conn} do
+    test "a terminated filter set through the form applies to live rows", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")
 
       view
-      |> form("#filter-form", %{"filters" => %{"disposition" => "not_delivered"}})
+      |> form("#filter-form", %{"filters" => %{"termination" => "terminated"}})
       |> render_change()
 
       broadcast_exchange(view, "https://live.example.test/no-key")
 
       broadcast_exchange(view, "https://live.example.test/proxy-error", %{
         status_code: 502,
-        disposition: :proxy_error,
-        abort_phase: :awaiting_response_head,
-        abort_reason: :upstream_unreachable
+        termination: :proxy_error,
+        termination_phase: :awaiting_response_head,
+        termination_reason: :upstream_unreachable
       })
 
       html = render(view)
@@ -348,13 +349,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
   end
 
   describe "expanded row detail" do
-    test "an aborted row shows a Disposition block with phase, reason and bytes",
+    test "an aborted row shows a Termination block with phase, reason and bytes",
          %{conn: conn, client_aborted: client_aborted} do
       {:ok, view, _html} = live(conn, "/monitor")
 
       toggle_row(view, client_aborted.id)
 
-      block = "#exchange-disposition-#{client_aborted.id}"
+      block = "#exchange-termination-#{client_aborted.id}"
       assert has_element?(view, block)
 
       html = view |> element(block) |> render()
@@ -370,26 +371,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
 
       toggle_row(view, no_response.id)
 
-      html = view |> element("#exchange-disposition-#{no_response.id}") |> render()
+      html = view |> element("#exchange-termination-#{no_response.id}") |> render()
       assert html =~ "upstream aborted"
       assert html =~ "awaiting response head"
       assert html =~ "upstream closed"
     end
 
-    test "a delivered row shows the Outcome block too, as delivered",
+    test "a completed row shows the Termination block too, as completed",
          %{conn: conn, delivered_nil: delivered_nil, delivered_explicit: delivered_explicit} do
       {:ok, view, _html} = live(conn, "/monitor")
 
       toggle_row(view, delivered_explicit.id)
-      html = view |> element("#exchange-disposition-#{delivered_explicit.id}") |> render()
-      assert html =~ "delivered"
-      assert html =~ "response delivered in full"
+      html = view |> element("#exchange-termination-#{delivered_explicit.id}") |> render()
+      assert html =~ "completed"
+      assert html =~ "completed"
 
-      # Recorded before the feature: NULL disposition reads as delivered.
+      # Recorded before the feature: NULL termination reads as completed.
       toggle_row(view, delivered_nil.id)
-      html = view |> element("#exchange-disposition-#{delivered_nil.id}") |> render()
-      assert html =~ "delivered"
-      assert html =~ "recorded before outcomes were tracked"
+      html = view |> element("#exchange-termination-#{delivered_nil.id}") |> render()
+      assert html =~ "completed"
+      # NULL and "it completed" are the same statement now.
+      assert html =~ "completed"
     end
   end
 
@@ -407,7 +409,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDispositionTest do
       responded_at: DateTime.utc_now()
     }
 
-    # Seeded past the `:create` action: the disposition fields are written by
+    # Seeded past the `:create` action: the termination fields are written by
     # the recorder's `insert_all`, not accepted by any action, so a plain
     # create cannot lay down an aborted row.
     Ash.Seed.seed!(ReactiveProxy.Proxy.HttpExchange, Map.merge(default_attrs, attrs),

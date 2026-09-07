@@ -523,8 +523,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
             {:ok, exchange} ->
               # Feature 038: an aborted exchange is not what the endpoint serves.
-              unless TestFromExchange.deliverable?(exchange) do
-                throw({:error, TestFromExchange.not_delivered_message(exchange)})
+              unless TestFromExchange.completed?(exchange) do
+                throw({:error, TestFromExchange.not_completed_message(exchange)})
               end
 
               # Check if exchange has a response

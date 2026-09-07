@@ -423,57 +423,70 @@ columns, `download_components.ex` on the run page), MCP `run_download_test`,
 `docs/OBSERVATORY_COMPILED_MODE.md`. Spec/plan/contracts:
 `specs/037-observatory-download-runs/`.
 
-**038-exchange-disposition** (T001–T038 DONE test-first on branch
+**038-exchange-termination** (T001–T038 DONE test-first on branch
 038-exchange-disposition, based on 53d08b70; T039 system test written, T040
 precommit and T041 quickstart walk user-gated. UNCOMMITTED) — every
-`http_exchanges` row says WHO ended it (`disposition`: delivered |
-client_aborted | upstream_aborted | proxy_error), WHERE (`abort_phase`:
+`http_exchanges` row says WHO ended it early (`termination`: client_aborted |
+upstream_aborted | proxy_refused | proxy_error), WHERE (`termination_phase`:
 request_body | awaiting_response_head | response_body) and WHY
-(`abort_reason`, bounded vocabulary), plus `response_delivered_bytes` vs
+(`termination_reason`, bounded vocabulary), plus `response_delivered_bytes` vs
 `response_advertised_bytes`. ONE additive nullable migration
-(`20260906112521`, TEST db only — the USER migrates dev); NULL on every
-pre-feature row and **NULL means delivered forever** (partition-drop
-retention, no backfill). `status_code` is the status line the client
-RECEIVED and is nil when nothing was sent — never a fabricated 499.
+(`20260907061642`, TEST db only — the USER migrates dev).
+⚠️ **THERE IS NO VALUE FOR "IT COMPLETED".** A completed exchange stores NULL,
+the way HAProxy spells a normal session `--`. The earlier `:delivered` value
+was dropped: nothing read it (every consumer already treated it and NULL
+identically), and the proxy cannot observe delivery anyway — it knows it wrote
+every byte and saw no error. `Termination.completed?/1` is `is_nil/1`.
+`status_code` is the status line the client RECEIVED and is nil when nothing
+was sent — never a fabricated 499.
 ⚠️ **Traps (all load-bearing):** (1) THE vocabulary and every classification
-live in the pure `Streaming.Disposition` (`classify/1` never raises;
-unknown term ⇒ `{:proxy_error, :unclassified}` + warning) and are pinned by
-`disposition_test.exs` — add a reason THERE, never at an emit site.
-(2) `ctx.failure?` is GONE from every codec: codecs pass
-`termination: term` (+ optional `abort_phase:`, `undelivered_bytes:`) and
-`Recording` derives the rest; absent termination = delivered, and every
-non-delivered termination bypasses the rate-limit/manual-pause gate (FR-007,
-user decision). A ctx that still says `failure?: true` gets NO bypass.
-(3) `emit_failure_recording` synthesizes a head, which stamps
-`first_byte_mono` — so those sites pass an explicit `abort_phase`
+live in the pure `Streaming.Termination` (`classify/1` never raises; nil ⇒ nil
+— that clause MUST precede the fallback or a completed exchange is stored
+`:unclassified`; unknown term ⇒ `{:proxy_error, :unclassified}` + warning) and
+are pinned by `termination_test.exs` — add a reason THERE, never at an emit
+site. (2) `proxy_refused` (a deliberate, complete 400/403/413/503 or a
+spec-mandated reset) is SEPARATE from `proxy_error` (a crash, an idle-timeout
+give-up, `unclassified`) — a rate limit doing its job must not read as a proxy
+bug; HAProxy draws the same line (`P` vs `I`). The chip colours follow:
+refused is gray, error is red beside upstream_aborted.
+(3) `ctx.failure?` is GONE from every codec: codecs pass
+`termination: term` (+ optional `termination_phase:`, `undelivered_bytes:`) and
+`Recording` derives the rest; absent OR explicitly-nil termination = completed,
+and every present termination bypasses the rate-limit/manual-pause gate
+(FR-007, user decision) — the gate is `if completed?(ctx), do: gate_admits?...`
+and its polarity is load-bearing.
+(4) `emit_failure_recording` synthesizes a head, which stamps
+`first_byte_mono` — so those sites pass an explicit `termination_phase`
 (`:awaiting_response_head` default, `:request_body` on the upload sites) or
-Recording would read the synthesized head as a real one. (4) FR-006 root
+Recording would read the synthesized head as a real one. (5) FR-006 root
 cause: `recv_body/2` returned the bare inbound socket reason, identical to
 an upstream `send_body_chunk` error ⇒ the client's drop was answered `502`;
 it is now wrapped `{:inbound_recv_failed, r}`, `request_failure_status`
-returns `:none` and `run_transaction` sends nothing. (5) H2 client
+returns `:none` and `run_transaction` sends nothing. (6) H2 client
 RST_STREAM: `remember_closed_sid/3` DELETES the `inbound_done_sids` mark,
 so the RST handler reads `request_done?` BEFORE it and hands it to
 `release_stream/3`, else every cancelled GET records `request_body`.
-(6) H2 bytes: the codec captures response DATA before its flow-control
+(7) H2 bytes: the codec captures response DATA before its flow-control
 queue, so `response_body_size` is RECEIVED there; `release_stream` passes
 `pending_send_bytes[sid]` as `undelivered_bytes` and Recording subtracts it
-— on H1 and the H1→H2 bridge received == delivered. (7) The translator's
+— on H1 and the H1→H2 bridge received == delivered. (8) The translator's
 `response_status || 502` default now applies ONLY when it really wrote the
 fallback 502 (`wrote_fallback_502?`); a client gone before the head records
 nil, and `emit_bridge_recording` must not synthesize a head for a nil
-status. (8) Consumers gate with `Disposition.delivered?/1` / `is_nil or ==
-:delivered`: PerformanceMetrics drops the latency sample (keeps the count)
-when meta `delivered?: false`; the timeline's three FILTER clauses; the
-similarity pool query; `Comparability.deliverable?/1` in the sweeper +
-checker; `TestFromExchange.deliverable?/1` at all four creation surfaces
-incl. `AutoMockCreator`'s in-memory view path. (9) The monitor's pulsing
-"Pending" badge is ONLY `status_code nil AND disposition nil`; nil status +
-an abort ⇒ "No response" chip; the expanded-row spinner likewise.
-(10) Test seeding: `HttpExchange`'s `:create` `accept` list carries the five
+status. (9) Consumers gate with `Termination.completed?/1` / `is_nil`:
+PerformanceMetrics drops the latency sample (keeps the count) when meta
+`completed?: false`; the timeline's three FILTER clauses are `? IS NULL`;
+the similarity pool query; `Comparability.completed?/1` in the sweeper +
+checker; `TestFromExchange.completed?/1` at all four creation surfaces incl.
+`AutoMockCreator`'s in-memory view path. (10) The monitor's pulsing
+"Pending" badge is ONLY `status_code nil AND termination nil`; nil status +
+a termination ⇒ "No response" chip; the expanded-row spinner likewise.
+(11) Test seeding: `HttpExchange`'s `:create` `accept` list carries the five
 fields; reads need `TrafficQuery.all_history/2`; `for_create` needs
-`tenant:` or the change's `context.tenant` is nil. Operator doc:
-`docs/EXCHANGE_DISPOSITION.md`. Spec/plan/contracts/tasks:
+`tenant:` or the change's `context.tenant` is nil. UI: the filter is
+**Termination** (All / Completed / Client aborted / Upstream aborted / Proxy
+refused / Proxy error / Terminated (any)); URL param `termination`.
+Operator doc: `docs/EXCHANGE_TERMINATION.md`. Spec/plan/contracts:
 `specs/038-exchange-disposition/`.
 
 **036-instance-health** (T001–T022 DONE test-first, 186 tests green across the

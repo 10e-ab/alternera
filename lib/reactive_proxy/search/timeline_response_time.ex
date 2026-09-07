@@ -47,33 +47,31 @@ defmodule ReactiveProxy.Search.TimelineResponseTime do
           e.id < type(^UUIDv7.from_datetime(bucket_end), :binary_id)
       )
       # `count` takes every exchange; the three latency aggregates take only
-      # DELIVERED ones (feature 038, FR-009) — an aborted exchange's response
-      # time is time nobody waited for. NULL disposition = pre-feature row.
+      # COMPLETED ones (feature 038, FR-009) — a terminated exchange's
+      # response time is time nobody waited for. A NULL termination is a
+      # completed exchange (and every pre-038 row).
       |> select([e], %{
         count: count(e.id),
         avg_response_time:
           fragment(
-            "AVG(?) FILTER (WHERE ? IS NOT NULL AND (? IS NULL OR ? = 'delivered'))",
+            "AVG(?) FILTER (WHERE ? IS NOT NULL AND ? IS NULL)",
             e.response_time_us,
             e.response_time_us,
-            e.disposition,
-            e.disposition
+            e.termination
           ),
         p95_response_time:
           fragment(
-            "PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY ?) FILTER (WHERE ? IS NOT NULL AND (? IS NULL OR ? = 'delivered'))",
+            "PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY ?) FILTER (WHERE ? IS NOT NULL AND ? IS NULL)",
             e.response_time_us,
             e.response_time_us,
-            e.disposition,
-            e.disposition
+            e.termination
           ),
         max_response_time:
           fragment(
-            "MAX(?) FILTER (WHERE ? IS NOT NULL AND (? IS NULL OR ? = 'delivered'))",
+            "MAX(?) FILTER (WHERE ? IS NOT NULL AND ? IS NULL)",
             e.response_time_us,
             e.response_time_us,
-            e.disposition,
-            e.disposition
+            e.termination
           )
       })
 

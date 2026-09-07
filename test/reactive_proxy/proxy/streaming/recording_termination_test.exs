@@ -1,17 +1,17 @@
-defmodule ReactiveProxy.Proxy.Streaming.RecordingDispositionTest do
+defmodule ReactiveProxy.Proxy.Streaming.RecordingTerminationTest do
   @moduledoc """
   The recording-ctx contract for feature 038
-  (`specs/038-exchange-disposition/contracts/disposition_classification.md` §4):
+  (`specs/038-exchange-termination/contracts/termination_classification.md` §4):
 
-    * `ctx.termination` — `{disposition, reason}` — is what a codec hands over;
-      an ABSENT key means the exchange was delivered.
+    * `ctx.termination` — `{termination, reason}` — is what a codec hands over;
+      an ABSENT key means the exchange was completed.
     * `status_code` is `acc.response_status` verbatim: nil when no head was
       ever captured (the old `|| 0` sentinel is retired).
-    * `abort_phase` is derived from whether a head was captured, unless the
-      codec passed an `abort_phase` hint.
+    * `termination_phase` is derived from whether a head was captured, unless the
+      codec passed an `termination_phase` hint.
     * The recording rate-limit / manual-pause gate admits every NON-delivered
       exchange; the legacy `failure?` flag is dead.
-    * The hot-path telemetry carries `delivered?` so the aggregator can keep
+    * The hot-path telemetry carries `completed?` so the aggregator can keep
       the request count but drop the latency sample.
   """
   use ReactiveProxy.DataCase, async: false
@@ -61,7 +61,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDispositionTest do
 
   defp fetch_row(record_id, attempts \\ 50) do
     case TrafficRepo.query(
-           "SELECT status_code, disposition, abort_phase, abort_reason, " <>
+           "SELECT status_code, termination, termination_phase, termination_reason, " <>
              "response_delivered_bytes, response_advertised_bytes " <>
              "FROM http_exchanges WHERE id = $1",
            [Ecto.UUID.dump!(record_id)]
@@ -70,9 +70,9 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDispositionTest do
         {:ok,
          %{
            status_code: status,
-           disposition: disp,
-           abort_phase: phase,
-           abort_reason: reason,
+           termination: disp,
+           termination_phase: phase,
+           termination_reason: reason,
            response_delivered_bytes: delivered,
            response_advertised_bytes: advertised
          }}
@@ -96,14 +96,14 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDispositionTest do
     test "no termination in the ctx ⇒ delivered, no abort fields", %{tenant: tenant} do
       {view, row} = emit_and_fetch(acc_with_head(200), ctx(tenant))
 
-      assert view.disposition == :delivered
-      assert view.abort_phase == nil
-      assert view.abort_reason == nil
+      assert view.termination == nil
+      assert view.termination_phase == nil
+      assert view.termination_reason == nil
 
       assert row.status_code == 200
-      assert row.disposition == "delivered"
-      assert row.abort_phase == nil
-      assert row.abort_reason == nil
+      assert is_nil(row.termination)
+      assert row.termination_phase == nil
+      assert row.termination_reason == nil
     end
 
     test "client aborted before any head ⇒ nil status, awaiting_response_head", %{
@@ -115,9 +115,9 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDispositionTest do
       # The 0 sentinel is gone: nothing was ever sent to the client.
       assert view.status_code == nil
       assert row.status_code == nil
-      assert row.disposition == "client_aborted"
-      assert row.abort_phase == "awaiting_response_head"
-      assert row.abort_reason == "inbound_closed"
+      assert row.termination == "client_aborted"
+      assert row.termination_phase == "awaiting_response_head"
+      assert row.termination_reason == "inbound_closed"
     end
 
     test "client aborted after the head ⇒ real status, response_body", %{tenant: tenant} do
@@ -128,9 +128,9 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDispositionTest do
         )
 
       assert row.status_code == 200
-      assert row.disposition == "client_aborted"
-      assert row.abort_phase == "response_body"
-      assert row.abort_reason == "inbound_send_failed"
+      assert row.termination == "client_aborted"
+      assert row.termination_phase == "response_body"
+      assert row.termination_reason == "inbound_send_failed"
     end
 
     test "upstream aborted with a synthesized status keeps that status", %{tenant: tenant} do
@@ -140,36 +140,36 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDispositionTest do
           acc_with_head(502),
           ctx(tenant, %{
             termination: {:upstream_aborted, :upstream_unreachable},
-            abort_phase: :awaiting_response_head
+            termination_phase: :awaiting_response_head
           })
         )
 
       assert row.status_code == 502
-      assert row.disposition == "upstream_aborted"
-      assert row.abort_phase == "awaiting_response_head"
-      assert row.abort_reason == "upstream_unreachable"
+      assert row.termination == "upstream_aborted"
+      assert row.termination_phase == "awaiting_response_head"
+      assert row.termination_reason == "upstream_unreachable"
     end
 
-    test "an abort_phase hint wins over the derivation", %{tenant: tenant} do
+    test "an termination_phase hint wins over the derivation", %{tenant: tenant} do
       {_view, row} =
         emit_and_fetch(
           acc(),
           ctx(tenant, %{
             termination: {:client_aborted, :inbound_recv_failed},
-            abort_phase: :request_body
+            termination_phase: :request_body
           })
         )
 
       assert row.status_code == nil
-      assert row.abort_phase == "request_body"
+      assert row.termination_phase == "request_body"
     end
 
     test "a raw codec term is classified on the way in", %{tenant: tenant} do
       {_view, row} =
         emit_and_fetch(acc_with_head(200), ctx(tenant, %{termination: {:rst_stream, 0x8}}))
 
-      assert row.disposition == "client_aborted"
-      assert row.abort_reason == "rst_stream_cancel"
+      assert row.termination == "client_aborted"
+      assert row.termination_reason == "rst_stream_cancel"
     end
   end
 
@@ -237,7 +237,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDispositionTest do
     } do
       {_view, row} = emit_and_fetch(acc_with_head(200, [{"content-length", "500"}]), ctx(tenant))
 
-      assert row.disposition == "delivered"
+      assert is_nil(row.termination)
       assert row.response_advertised_bytes == 500
       assert row.response_delivered_bytes == 0
     end
@@ -254,16 +254,16 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDispositionTest do
       assert :noop = Recording.emit(acc_with_head(200), ctx(tenant))
     end
 
-    test "every non-delivered exchange lands regardless of the pause", %{tenant: tenant} do
+    test "every terminated exchange lands regardless of the pause", %{tenant: tenant} do
       for termination <- [
             {:client_aborted, :inbound_closed},
             {:upstream_aborted, :upstream_timeout},
-            {:proxy_error, :request_framing}
+            {:proxy_refused, :request_framing}
           ] do
         {_view, row} =
           emit_and_fetch(acc_with_head(200), ctx(tenant, %{termination: termination}))
 
-        assert row.disposition == Atom.to_string(elem(termination, 0))
+        assert row.termination == Atom.to_string(elem(termination, 0))
       end
     end
 
@@ -277,18 +277,18 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDispositionTest do
       %{ref: attach(@event)}
     end
 
-    test "carries delivered?: true for a delivered exchange", %{tenant: tenant, ref: ref} do
+    test "carries completed?: true for a completed exchange", %{tenant: tenant, ref: ref} do
       Recording.emit(acc_with_head(200), ctx(tenant))
 
       assert {_measurements, meta} = assert_event(ref, @event)
-      assert meta.delivered? == true
+      assert meta.completed? == true
     end
 
-    test "carries delivered?: false for a non-delivered exchange", %{tenant: tenant, ref: ref} do
+    test "carries completed?: false for a terminated exchange", %{tenant: tenant, ref: ref} do
       Recording.emit(acc(), ctx(tenant, %{termination: {:client_aborted, :inbound_closed}}))
 
       assert {_measurements, meta} = assert_event(ref, @event)
-      assert meta.delivered? == false
+      assert meta.completed? == false
       assert meta.status_class == :none
     end
   end

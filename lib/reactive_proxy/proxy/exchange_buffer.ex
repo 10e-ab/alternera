@@ -432,11 +432,11 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       # without a DB round-trip. Builders that predate the field omit it —
       # default matches the NOT NULL DB column default ('forward').
       direction: Map.get(exchange, :direction, :forward),
-      # Feature 038: lets the live-stream handler apply the disposition
+      # Feature 038: lets the live-stream handler apply the termination
       # filter and render the abort chip without a refetch.
-      disposition: Map.get(exchange, :disposition),
-      abort_phase: Map.get(exchange, :abort_phase),
-      abort_reason: Map.get(exchange, :abort_reason),
+      termination: Map.get(exchange, :termination),
+      termination_phase: Map.get(exchange, :termination_phase),
+      termination_reason: Map.get(exchange, :termination_reason),
       response_delivered_bytes: Map.get(exchange, :response_delivered_bytes),
       response_advertised_bytes: Map.get(exchange, :response_advertised_bytes)
     }

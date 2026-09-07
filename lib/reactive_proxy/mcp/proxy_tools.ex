@@ -34,8 +34,8 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       - Response time ranges (integers in milliseconds)
       - Body size filters (strings like ">100KB", "<1MB")
       - Client protocol (string like "HTTP/1.1" or "HTTP/2")
-      - Disposition (string: "delivered" | "client_aborted" | "upstream_aborted" |
-        "proxy_error" | "not_delivered"; rows recorded before dispositions
+      - Termination (string: "completed" | "client_aborted" | "upstream_aborted" |
+        "proxy_refused" | "proxy_error" | "terminated" (any of the four); rows recorded before terminations
         existed count as delivered)
       - All fields search (string, supports | for OR - uses full-text search)
       """
@@ -101,10 +101,10 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         description "Filter by client protocol (e.g., 'HTTP/1.1', 'HTTP/2')"
       end
 
-      argument :disposition, :string do
+      argument :termination, :string do
         description "Filter by how the exchange ended: 'delivered' (includes rows recorded " <>
-                      "before dispositions existed), 'client_aborted', 'upstream_aborted', " <>
-                      "'proxy_error', or 'not_delivered' (any abort)"
+                      "before terminations existed), 'client_aborted', 'upstream_aborted', " <>
+                      "'proxy_refused', 'proxy_error', or 'terminated' (any of the four)"
       end
 
       argument :hours, :integer do
@@ -288,7 +288,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         :request_body_size,
         :response_body_size,
         :client_protocol,
-        :disposition,
+        :termination,
         :all
       ]
       |> Enum.count(fn field ->
@@ -317,7 +317,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     |> QueryBuilder.apply_body_size_filter(:response_body_size, arguments[:response_body_size])
     |> QueryBuilder.apply_status_filter(arguments[:status])
     |> QueryBuilder.apply_client_protocol_filter(arguments[:client_protocol])
-    |> QueryBuilder.apply_disposition_filter(arguments[:disposition])
+    |> QueryBuilder.apply_termination_filter(arguments[:termination])
     |> QueryBuilder.apply_all_filter(arguments[:all])
   end
 
@@ -366,7 +366,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       # Feature 038: who ended the exchange, where, why, and the delivered /
       # advertised byte pair — omitted when NULL (rows recorded before the
       # feature), atoms rendered as strings.
-      result = put_disposition_fields(result, exchange)
+      result = put_termination_fields(result, exchange)
 
       # Add request body info if present
       result =
@@ -412,16 +412,16 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     end)
   end
 
-  @disposition_fields [
-    :disposition,
-    :abort_phase,
-    :abort_reason,
+  @termination_fields [
+    :termination,
+    :termination_phase,
+    :termination_reason,
     :response_delivered_bytes,
     :response_advertised_bytes
   ]
 
-  defp put_disposition_fields(result, exchange) do
-    Enum.reduce(@disposition_fields, result, fn key, acc ->
+  defp put_termination_fields(result, exchange) do
+    Enum.reduce(@termination_fields, result, fn key, acc ->
       case Map.get(exchange, key) do
         nil -> acc
         value when is_atom(value) -> Map.put(acc, key, Atom.to_string(value))

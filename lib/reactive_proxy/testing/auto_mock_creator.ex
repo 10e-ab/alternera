@@ -130,15 +130,15 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   # Feature 038: both the DB path and the in-memory view path funnel through
   # here, so one gate covers them — an aborted exchange never becomes a mock.
   defp do_create_test(exchange, exchange_id, test_id, tenant_id, actor, opts) do
-    if TestFromExchange.deliverable?(exchange) do
+    if TestFromExchange.completed?(exchange) do
       do_create_deliverable_test(exchange, exchange_id, test_id, tenant_id, actor, opts)
     else
       Logger.info(
         "[AutoMockCreator] not creating a test from exchange #{exchange_id}: " <>
-          TestFromExchange.not_delivered_message(exchange)
+          TestFromExchange.not_completed_message(exchange)
       )
 
-      {:error, :not_delivered}
+      {:error, :not_completed}
     end
   end
 
@@ -483,15 +483,15 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   # previous good mock body in place — overwriting it would be strictly worse
   # than the create path's refusal, which at least leaves nothing behind.
   defp do_update_mock_from_exchange(exchange, exchange_id, test_id, tenant_id, actor, opts) do
-    if TestFromExchange.deliverable?(exchange) do
+    if TestFromExchange.completed?(exchange) do
       do_update_deliverable_mock(exchange, exchange_id, test_id, tenant_id, actor, opts)
     else
       Logger.info(
         "[AutoMockCreator] not updating test #{test_id} from exchange #{exchange_id}: " <>
-          TestFromExchange.not_delivered_message(exchange) <> ". Keeping the existing mock body."
+          TestFromExchange.not_completed_message(exchange) <> ". Keeping the existing mock body."
       )
 
-      {:error, :not_delivered}
+      {:error, :not_completed}
     end
   end
 

@@ -191,9 +191,9 @@ defmodule ReactiveProxyWeb.SearchLive do
     :proxy_user_id,
     :direction,
     # Feature 038
-    :disposition,
-    :abort_phase,
-    :abort_reason,
+    :termination,
+    :termination_phase,
+    :termination_reason,
     :response_delivered_bytes,
     :response_advertised_bytes
   ]

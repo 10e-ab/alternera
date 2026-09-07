@@ -12,7 +12,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
-  alias ReactiveProxy.Proxy.Streaming.Disposition
+  alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.RecordCache
   alias ReactiveProxy.ReverseProxy.SiteCache
@@ -385,29 +385,29 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       </:col>
       <:col :let={exchange} label="Status" class="w-[8rem]" field={:status_code} sortable>
         <%!-- Feature 038: the pulsing Pending badge is ONLY for an in-flight
-              row (no status AND no disposition yet). An aborted row that never
+              row (no status AND no termination yet). An aborted row that never
               got a status line is finished — it gets a still amber "No
               response" chip; an aborted row WITH a status keeps its real
               status but the badge turns amber, with the outcome in its title.
-              The words live in the expanded row's Outcome block. --%>
+              The words live in the expanded row's Termination block. --%>
         <div class="flex flex-wrap items-center gap-1">
           <.status_badge
             :if={exchange.status_code}
             status_code={exchange.status_code}
-            outcome={Map.get(exchange, :disposition)}
-            id={if !delivered?(exchange), do: "status-aborted-#{exchange.id}"}
+            outcome={Map.get(exchange, :termination)}
+            id={if !completed?(exchange), do: "status-aborted-#{exchange.id}"}
           />
           <span
-            :if={!exchange.status_code && is_nil(Map.get(exchange, :disposition))}
+            :if={!exchange.status_code && is_nil(Map.get(exchange, :termination))}
             id={"status-pending-#{exchange.id}"}
             class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 animate-pulse"
           >
             Pending
           </span>
           <span
-            :if={!exchange.status_code && !delivered?(exchange)}
+            :if={!exchange.status_code && !completed?(exchange)}
             id={"status-no-response-#{exchange.id}"}
-            title={disposition_label(Map.get(exchange, :disposition))}
+            title={termination_label(Map.get(exchange, :termination))}
             class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
           >
             No response
@@ -452,10 +452,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               so nobody reads it as a latency sample. --%>
         <span
           :if={Map.has_key?(exchange, :response_time_us) && exchange.response_time_us}
-          class={!delivered?(exchange) && "text-gray-500 dark:text-gray-400"}
+          class={!completed?(exchange) && "text-gray-500 dark:text-gray-400"}
           title={
-            !delivered?(exchange) &&
-              "Not a latency sample — #{disposition_label(Map.get(exchange, :disposition))}"
+            !completed?(exchange) &&
+              "Not a latency sample — #{termination_label(Map.get(exchange, :termination))}"
           }
         >
           {format_duration(exchange.response_time_us)}
@@ -727,19 +727,22 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             </div>
 
             <%!-- Feature 038: how the exchange ended. Delivered rows say so
-                  too — a NULL disposition is a row recorded before outcomes
-                  were tracked and reads as delivered. --%>
-            <div id={"exchange-disposition-#{@full_exchange.id}"}>
+                  too — a NULL termination is a row recorded before outcomes
+                  were tracked, which is the same statement. --%>
+            <div id={"exchange-termination-#{@full_exchange.id}"}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                Outcome:
+                Termination:
               </span>
               <div class="mt-1 flex flex-wrap items-center gap-2">
-                <.disposition_chip
-                  disposition={Map.get(@full_exchange, :disposition)}
-                  show_delivered
+                <.termination_chip
+                  termination={Map.get(@full_exchange, :termination)}
+                  show_completed
                 />
-                <span class="text-xs text-gray-500 dark:text-gray-300">
-                  {disposition_detail_text(@full_exchange)}
+                <span
+                  :if={termination_detail_text(@full_exchange)}
+                  class="text-xs text-gray-500 dark:text-gray-300"
+                >
+                  {termination_detail_text(@full_exchange)}
                 </span>
               </div>
               <p
@@ -1035,15 +1038,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 <div class="flex flex-wrap items-center gap-2">
                   <.status_badge
                     status_code={@response.status_code}
-                    outcome={Map.get(@full_exchange, :disposition)}
+                    outcome={Map.get(@full_exchange, :termination)}
                   />
                   <%!-- Feature 038: a status the client did not (fully) get
-                        says so right here, not only in the Outcome block. --%>
+                        says so right here, not only in the Termination block. --%>
                   <span
-                    :if={!delivered?(@full_exchange)}
+                    :if={!completed?(@full_exchange)}
                     class="text-xs text-amber-800 dark:text-amber-200"
                   >
-                    {disposition_label(Map.get(@full_exchange, :disposition))} — {disposition_detail_text(
+                    {termination_label(Map.get(@full_exchange, :termination))} — {termination_detail_text(
                       @full_exchange
                     )}
                   </span>
@@ -1178,15 +1181,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <%!-- Feature 038: an aborted exchange with no status line is
                 finished, not in flight — no spinner, a plain note. --%>
           <.details_loading
-            :if={!@response && delivered?(@full_exchange)}
+            :if={!@response && completed?(@full_exchange)}
             message="Waiting for response..."
           />
           <p
-            :if={!@response && !delivered?(@full_exchange)}
+            :if={!@response && !completed?(@full_exchange)}
             class="py-8 text-center text-sm text-gray-500 dark:text-gray-300"
           >
-            No response was sent to the client ({disposition_label(
-              Map.get(@full_exchange, :disposition)
+            No response was sent to the client ({termination_label(
+              Map.get(@full_exchange, :termination)
             )}).
           </p>
         </.details_section>
@@ -1274,88 +1277,90 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp normalize_direction(_), do: :forward
 
   @doc """
-  Renders the small disposition chip (feature 038) shown after the status
-  badge on an aborted row and inside the detail Disposition block:
+  Renders the small termination chip (feature 038) shown after the status
+  badge on an aborted row and inside the detail Termination block:
   `client aborted` (amber), `upstream aborted` (red), `proxy error` (gray).
-  Renders nothing for `delivered` / nil.
+  Renders nothing for a completed exchange (`nil`).
   """
-  attr :disposition, :any, required: true
+  attr :termination, :any, required: true
   attr :id, :string, default: nil
-  # Render a green "delivered" chip too (the expanded row's Outcome block);
-  # elsewhere a delivered exchange wears no chip at all.
-  attr :show_delivered, :boolean, default: false
+  # Render a green "completed" chip too (the expanded row's Termination
+  # block); elsewhere a completed exchange wears no chip at all.
+  attr :show_completed, :boolean, default: false
 
-  def disposition_chip(assigns) do
-    disposition = normalize_disposition(assigns.disposition)
-
-    disposition =
-      if assigns.show_delivered and Disposition.delivered?(disposition),
-        do: :delivered,
-        else: disposition
-
-    assigns = assign(assigns, :disposition, disposition)
+  def termination_chip(assigns) do
+    assigns = assign(assigns, :termination, normalize_termination(assigns.termination))
 
     ~H"""
     <span
-      :if={@show_delivered or !Disposition.delivered?(@disposition)}
+      :if={@show_completed or !Termination.completed?(@termination)}
       id={@id}
       class={[
         "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap",
-        disposition_chip_classes(@disposition)
+        termination_chip_classes(@termination)
       ]}
     >
-      {disposition_label(@disposition)}
+      {termination_label(@termination)}
     </span>
     """
   end
 
-  defp disposition_chip_classes(:delivered),
+  # No termination = the exchange completed.
+  defp termination_chip_classes(nil),
     do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
 
-  defp disposition_chip_classes(:client_aborted),
+  defp termination_chip_classes(:client_aborted),
     do: "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
 
-  defp disposition_chip_classes(:upstream_aborted),
+  defp termination_chip_classes(:upstream_aborted),
     do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
 
-  defp disposition_chip_classes(_),
+  # A refusal is the proxy working correctly — neutral, not alarming. A proxy
+  # error is a fault worth chasing, so it shares the red of an upstream abort.
+  defp termination_chip_classes(:proxy_refused),
     do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
 
-  # nil disposition = recorded before feature 038 = delivered.
-  defp delivered?(exchange) when is_map(exchange) do
-    exchange |> Map.get(:disposition) |> normalize_disposition() |> Disposition.delivered?()
+  defp termination_chip_classes(:proxy_error),
+    do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+
+  defp termination_chip_classes(_),
+    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+
+  # nil termination = the exchange completed (also every pre-038 row).
+  defp completed?(exchange) when is_map(exchange) do
+    exchange |> Map.get(:termination) |> normalize_termination() |> Termination.completed?()
   end
 
   # Ash reads and broadcasts carry atoms; the JSON side of a flat map may
   # carry strings. Unknown strings fall through as-is so they are never
-  # mistaken for `delivered`.
+  # mistaken for a completed exchange.
   # A caller with an explicit `select` that predates the field: not loaded is
   # the same as not set.
-  defp normalize_disposition(%Ash.NotLoaded{}), do: nil
-  defp normalize_disposition(nil), do: nil
-  defp normalize_disposition(atom) when is_atom(atom), do: atom
+  defp normalize_termination(%Ash.NotLoaded{}), do: nil
+  defp normalize_termination(nil), do: nil
+  defp normalize_termination(atom) when is_atom(atom), do: atom
 
-  defp normalize_disposition(binary) when is_binary(binary) do
-    Enum.find(Disposition.dispositions(), binary, &(Atom.to_string(&1) == binary))
+  defp normalize_termination(binary) when is_binary(binary) do
+    Enum.find(Termination.terminations(), binary, &(Atom.to_string(&1) == binary))
   end
 
-  @doc "Human label for a disposition atom: `:client_aborted` → \"client aborted\"."
-  def disposition_label(nil), do: "delivered"
-  def disposition_label(disposition), do: humanize_atom(disposition)
+  @doc ~S(Human label for a termination atom: `:client_aborted` → "client aborted"; nil → "completed".)
+  def termination_label(nil), do: "completed"
+  def termination_label(termination), do: humanize_atom(termination)
 
-  @doc "Human label for an abort phase: `:awaiting_response_head` → \"awaiting response head\"."
-  def abort_phase_label(nil), do: nil
-  def abort_phase_label(phase), do: humanize_atom(phase)
+  @doc "Human label for a termination phase: `:awaiting_response_head` → \"awaiting response head\"."
+  def termination_phase_label(nil), do: nil
+  def termination_phase_label(phase), do: humanize_atom(phase)
 
   @doc """
-  Human label for an abort reason. Underscores become spaces except in the
+  Human label for a termination reason. Underscores become spaces except in the
   `rst_stream` prefix, which names the H2 frame:
   `:rst_stream_cancel` → \"rst_stream cancel\", `:inbound_send_failed` →
   \"inbound send failed\".
   """
-  def abort_reason_label(nil), do: nil
+  def termination_reason_label(nil), do: nil
 
-  def abort_reason_label(reason) do
+  def termination_reason_label(reason) do
     reason
     |> humanize_atom()
     |> String.replace_prefix("rst stream ", "rst_stream ")
@@ -1365,18 +1370,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp humanize_atom(binary) when is_binary(binary), do: String.replace(binary, "_", " ")
 
   # "response body · inbound closed" — whichever of phase / reason is set.
-  defp disposition_detail_text(exchange) do
-    case normalize_disposition(Map.get(exchange, :disposition)) do
+  defp termination_detail_text(exchange) do
+    case normalize_termination(Map.get(exchange, :termination)) do
+      # The chip already reads "completed"; there is nothing to add.
       nil ->
-        "recorded before outcomes were tracked"
-
-      :delivered ->
-        "response delivered in full"
+        nil
 
       _ ->
         [
-          abort_phase_label(Map.get(exchange, :abort_phase)),
-          abort_reason_label(Map.get(exchange, :abort_reason))
+          termination_phase_label(Map.get(exchange, :termination_phase)),
+          termination_reason_label(Map.get(exchange, :termination_reason))
         ]
         |> Enum.reject(&is_nil/1)
         |> Enum.join(" · ")
@@ -1459,23 +1462,23 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   """
   attr :status_code, :integer, required: true
 
-  # `outcome` (feature 038): a non-delivered exchange keeps its real status
+  # `outcome` (feature 038): a terminated exchange keeps its real status
   # but wears it amber — the client never got (all of) it — with the outcome
   # named in the title.
   attr :outcome, :any, default: nil
   attr :id, :string, default: nil
 
   def status_badge(assigns) do
-    aborted? = not Disposition.delivered?(normalize_disposition(assigns.outcome))
+    aborted? = not Termination.completed?(normalize_termination(assigns.outcome))
 
     assigns =
       assigns
       |> assign(:aborted?, aborted?)
       |> assign(
         :title,
-        if(aborted?, do: disposition_label(assigns.outcome) <> " — not delivered")
+        if(aborted?, do: termination_label(assigns.outcome) <> " — did not complete")
       )
-      |> assign(:aborted_variant, disposition_chip_classes(:client_aborted))
+      |> assign(:aborted_variant, termination_chip_classes(:client_aborted))
 
     ~H"""
     <span id={@id} title={@title} class="inline-flex">
@@ -1633,9 +1636,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
     # Feature 038: on an aborted row the response size is "what the client
     # got of what was promised" — delivered / advertised — whenever the
-    # recorder counted delivered bytes. Delivered rows are unchanged.
+    # recorder counted delivered bytes. Completed rows are unchanged.
     partial_response =
-      if delivered?(assigns.exchange),
+      if completed?(assigns.exchange),
         do: nil,
         else: Map.get(assigns.exchange, :response_delivered_bytes)
 

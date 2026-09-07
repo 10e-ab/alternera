@@ -1226,7 +1226,7 @@ defmodule ReactiveProxy.Proxy.Connect do
             "text/plain",
             # Feature 038: WE could not mint the interception cert.
             termination: {:proxy_error, :internal_error},
-            abort_phase: :awaiting_response_head
+            termination_phase: :awaiting_response_head
           )
         end
 
@@ -1981,7 +1981,7 @@ defmodule ReactiveProxy.Proxy.Connect do
         "text/plain",
         # Feature 038: the upstream never answered the dial.
         termination: reason,
-        abort_phase: :awaiting_response_head
+        termination_phase: :awaiting_response_head
       )
     end
 

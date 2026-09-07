@@ -1,9 +1,9 @@
-defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeDispositionTest do
+defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTerminationTest do
   @moduledoc """
   Feature 038 on `Streaming.WebSocketUpgrade`: the upgrade exchange it records
-  carries an explicit disposition — `delivered` for the 101 (and for any
+  carries an explicit termination — `delivered` for the 101 (and for any
   upstream response forwarded verbatim), and who/why for the synthesized
-  refusals — so that a NULL disposition always means "pre-feature row".
+  refusals — so that a NULL termination always means "pre-feature row".
 
   Harness mirrors `websocket_upgrade_test.exs` (loopback socket pair as the
   inbound side, a loopback listener as the upstream) with a REAL tenant so
@@ -59,9 +59,9 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeDispositionTest do
 
     row = fetch_row(ctx.tenant.id)
     assert row.status_code == 101
-    assert row.disposition == "delivered"
-    assert row.abort_phase == nil
-    assert row.abort_reason == nil
+    assert is_nil(row.termination)
+    assert row.termination_phase == nil
+    assert row.termination_reason == nil
 
     :ok = :gen_tcp.close(ctx.client)
     assert :ok = await_owner_task(relay, 5_000)
@@ -84,10 +84,10 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeDispositionTest do
 
     row = fetch_row(ctx.tenant.id)
     assert row.status_code == 426
-    assert row.disposition == "delivered"
+    assert is_nil(row.termination)
   end
 
-  test "a malformed handshake records proxy_error / request_framing", ctx do
+  test "a malformed handshake records proxy_refused / request_framing", ctx do
     parsed = %{
       raw:
         "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:#{ctx.upstream_port}\r\n" <>
@@ -108,9 +108,9 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeDispositionTest do
 
     row = fetch_row(ctx.tenant.id)
     assert row.status_code == 400
-    assert row.disposition == "proxy_error"
-    assert row.abort_phase == "awaiting_response_head"
-    assert row.abort_reason == "request_framing"
+    assert row.termination == "proxy_refused"
+    assert row.termination_phase == "awaiting_response_head"
+    assert row.termination_reason == "request_framing"
   end
 
   test "an unreachable upstream records upstream_aborted / upstream_unreachable", ctx do
@@ -126,21 +126,26 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeDispositionTest do
 
     row = fetch_row(ctx.tenant.id)
     assert row.status_code == 502
-    assert row.disposition == "upstream_aborted"
-    assert row.abort_phase == "awaiting_response_head"
-    assert row.abort_reason == "upstream_unreachable"
+    assert row.termination == "upstream_aborted"
+    assert row.termination_phase == "awaiting_response_head"
+    assert row.termination_reason == "upstream_unreachable"
   end
 
   # ── helpers (mirroring websocket_upgrade_test.exs) ──────────────────
 
   defp fetch_row(tenant_id, attempts \\ 100) do
     case TrafficRepo.query(
-           "SELECT status_code, disposition, abort_phase, abort_reason " <>
+           "SELECT status_code, termination, termination_phase, termination_reason " <>
              "FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
       {:ok, %{rows: [[status, disp, phase, reason]]}} ->
-        %{status_code: status, disposition: disp, abort_phase: phase, abort_reason: reason}
+        %{
+          status_code: status,
+          termination: disp,
+          termination_phase: phase,
+          termination_reason: reason
+        }
 
       _ when attempts > 0 ->
         Process.sleep(30)

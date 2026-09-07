@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
+defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTerminationTest do
   @moduledoc """
   Feature 038 on the HTTP/1.1 codec: every way an exchange can end through
   `H1PoolForwarder` records WHO ended it, WHERE, and WHY — and `status_code`
@@ -130,16 +130,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
 
   defp fetch_row(tenant_id, attempts \\ 100) do
     case TrafficRepo.query(
-           "SELECT status_code, disposition, abort_phase, abort_reason, response_body_size " <>
+           "SELECT status_code, termination, termination_phase, termination_reason, response_body_size " <>
              "FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
       {:ok, %{rows: [[status, disp, phase, reason, size]]}} ->
         %{
           status_code: status,
-          disposition: disp,
-          abort_phase: phase,
-          abort_reason: reason,
+          termination: disp,
+          termination_phase: phase,
+          termination_reason: reason,
           response_body_size: size
         }
 
@@ -229,9 +229,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
     finish(task)
 
     assert row.status_code == 200
-    assert row.disposition == "client_aborted"
-    assert row.abort_phase == "awaiting_response_head"
-    assert row.abort_reason == "inbound_send_failed"
+    assert row.termination == "client_aborted"
+    assert row.termination_phase == "awaiting_response_head"
+    assert row.termination_reason == "inbound_send_failed"
   end
 
   test "(b) client gone mid-body ⇒ real status, client_aborted, response_body", %{
@@ -266,9 +266,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
     finish(task)
 
     assert row.status_code == 200
-    assert row.disposition == "client_aborted"
-    assert row.abort_phase == "response_body"
-    assert row.abort_reason == "inbound_send_failed"
+    assert row.termination == "client_aborted"
+    assert row.termination_phase == "response_body"
+    assert row.termination_reason == "inbound_send_failed"
   end
 
   test "(c) upstream closes mid-body ⇒ real status, upstream_aborted, response_body", %{
@@ -297,9 +297,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
     finish(task)
 
     assert row.status_code == 200
-    assert row.disposition == "upstream_aborted"
-    assert row.abort_phase == "response_body"
-    assert row.abort_reason == "upstream_closed"
+    assert row.termination == "upstream_aborted"
+    assert row.termination_phase == "response_body"
+    assert row.termination_reason == "upstream_closed"
   end
 
   test "(d) upstream unreachable ⇒ synthesized 502, upstream_aborted, awaiting_response_head",
@@ -315,9 +315,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
     finish(task)
 
     assert row.status_code == 502
-    assert row.disposition == "upstream_aborted"
-    assert row.abort_phase == "awaiting_response_head"
-    assert row.abort_reason == "upstream_unreachable"
+    assert row.termination == "upstream_aborted"
+    assert row.termination_phase == "awaiting_response_head"
+    assert row.termination_reason == "upstream_unreachable"
   end
 
   test "(e) upstream never answers ⇒ synthesized 504, upstream_timeout", %{tenant: tenant} do
@@ -339,9 +339,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
     finish(task)
 
     assert row.status_code == 504
-    assert row.disposition == "upstream_aborted"
-    assert row.abort_phase == "awaiting_response_head"
-    assert row.abort_reason == "upstream_timeout"
+    assert row.termination == "upstream_aborted"
+    assert row.termination_phase == "awaiting_response_head"
+    assert row.termination_reason == "upstream_timeout"
   end
 
   test "(f) FR-006: client drops mid-upload ⇒ nil status, client_aborted, request_body — never a 502",
@@ -371,9 +371,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
     finish(task)
 
     assert row.status_code == nil
-    assert row.disposition == "client_aborted"
-    assert row.abort_phase == "request_body"
-    assert row.abort_reason == "inbound_recv_failed"
+    assert row.termination == "client_aborted"
+    assert row.termination_phase == "request_body"
+    assert row.termination_reason == "inbound_recv_failed"
   end
 
   test "(g) upload under the rate floor ⇒ 408, client_aborted, inbound_body_timeout, request_body",
@@ -408,12 +408,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
     finish(task)
 
     assert row.status_code == 408
-    assert row.disposition == "client_aborted"
-    assert row.abort_phase == "request_body"
-    assert row.abort_reason == "inbound_body_timeout"
+    assert row.termination == "client_aborted"
+    assert row.termination_phase == "request_body"
+    assert row.termination_reason == "inbound_body_timeout"
   end
 
-  test "(h) bad request framing ⇒ 400, proxy_error, request_framing, request_body", %{
+  test "(h) bad request framing ⇒ 400, proxy_refused, request_framing, request_body", %{
     tenant: tenant
   } do
     port =
@@ -439,9 +439,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
     finish(task)
 
     assert row.status_code == 400
-    assert row.disposition == "proxy_error"
-    assert row.abort_phase == "request_body"
-    assert row.abort_reason == "request_framing"
+    assert row.termination == "proxy_refused"
+    assert row.termination_phase == "request_body"
+    assert row.termination_reason == "request_framing"
   end
 
   test "(j) spy overflow leg: the head-already-sent guard fires", %{tenant: tenant} do
@@ -501,8 +501,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
 
     assert log =~ "spy response body failed after head sent"
     # And the row still names the client, not an unclassified proxy error.
-    assert row.disposition == "client_aborted"
-    assert row.abort_reason == "inbound_send_failed"
+    assert row.termination == "client_aborted"
+    assert row.termination_reason == "inbound_send_failed"
     _ = tenant
   end
 
@@ -523,9 +523,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderDispositionTest do
     finish(task)
 
     assert row.status_code == 200
-    assert row.disposition == "delivered"
-    assert row.abort_phase == nil
-    assert row.abort_reason == nil
+    assert is_nil(row.termination)
+    assert row.termination_phase == nil
+    assert row.termination_reason == nil
     assert row.response_body_size == 2
   end
 end

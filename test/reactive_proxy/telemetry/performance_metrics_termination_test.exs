@@ -1,7 +1,7 @@
-defmodule ReactiveProxy.Telemetry.PerformanceMetricsDispositionTest do
+defmodule ReactiveProxy.Telemetry.PerformanceMetricsTerminationTest do
   @moduledoc """
   Feature 038 (FR-009) on the live Metrics tab aggregator: the hot-path
-  `total_request` event now carries `delivered?`. A non-delivered exchange is
+  `total_request` event now carries `completed?`. A terminated exchange is
   still a request (count, protocol split, status counters, rps) but its
   duration is NOT a latency sample — a burst of client cancels must not read
   as an upstream slowdown. Events without the key (legacy emitters) count as
@@ -54,9 +54,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsDispositionTest do
   end
 
   test "aborted exchanges are counted but not sampled", %{tenant: tenant} do
-    request(tenant.id, 100_000, %{delivered?: true})
+    request(tenant.id, 100_000, %{completed?: true})
     # 40 s until a head nobody waited for.
-    request(tenant.id, 40_000_000, %{delivered?: false, status_class: :none})
+    request(tenant.id, 40_000_000, %{completed?: false, status_class: :none})
     # A legacy emitter without the key.
     request(tenant.id, 300_000, %{})
 

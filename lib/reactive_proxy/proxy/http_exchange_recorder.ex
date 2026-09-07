@@ -28,7 +28,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
-  alias ReactiveProxy.Proxy.Streaming.Disposition
+  alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.TestExecutionRecorder
@@ -349,9 +349,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       http2_multiplexed: Map.get(private, :http2_multiplexed, false),
       outbound_connection_id: Map.get(private, :outbound_connection_id),
       # Feature 038 (same keys the full builder reads from `private`).
-      disposition: Map.get(private, :disposition),
-      abort_phase: Map.get(private, :abort_phase),
-      abort_reason: Map.get(private, :abort_reason),
+      termination: Map.get(private, :termination),
+      termination_phase: Map.get(private, :termination_phase),
+      termination_reason: Map.get(private, :termination_reason),
       response_delivered_bytes: Map.get(private, :response_delivered_bytes),
       response_advertised_bytes: Map.get(private, :response_advertised_bytes),
       inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
@@ -765,9 +765,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     Application.get_env(:reactive_proxy, :exchange_buffer_enabled, true)
   end
 
-  # `opts` (feature 038): `termination: {disposition, reason}` and
-  # `abort_phase:` — the legacy failure callers (`connect.ex`) say how the
-  # exchange ended so a NULL disposition always means "pre-feature row".
+  # `opts` (feature 038): `termination: {termination, reason}` and
+  # `termination_phase:` — the legacy failure callers (`connect.ex`) say how the
+  # exchange ended so a NULL termination always means "pre-feature row".
   defp record_failed_exchange(
          prepared_request,
          error_reason,
@@ -1311,7 +1311,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
     # Extract protocol information from response
     protocol_info = extract_protocol_info(response)
-    disposition_info = extract_disposition_info(response)
+    termination_info = extract_termination_info(response)
 
     %{
       # Request fields
@@ -1369,7 +1369,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         )
     }
     |> Map.merge(protocol_info)
-    |> Map.merge(disposition_info)
+    |> Map.merge(termination_info)
     |> Map.merge(convert_request_storage(request_storage))
     |> Map.merge(convert_response_storage(response_storage))
   end
@@ -1426,31 +1426,31 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       direction: Map.get(prepared_request, :direction, :forward),
       reverse_site_id: Map.get(prepared_request, :reverse_site_id)
     }
-    |> Map.merge(disposition_info_from_opts(opts))
+    |> Map.merge(termination_info_from_opts(opts))
     |> Map.merge(convert_request_storage(request_storage))
     |> Map.merge(convert_response_storage(error_storage))
   end
 
   # Feature 038 on the legacy failure path: the caller's termination (or
-  # NULLs when it gave none — never a guessed disposition).
-  defp disposition_info_from_opts(opts) do
+  # NULLs when it gave none — never a guessed termination).
+  defp termination_info_from_opts(opts) do
     case Keyword.fetch(opts, :termination) do
       {:ok, term} ->
-        {disposition, reason} = Disposition.classify(term)
+        {termination, reason} = Termination.classify(term)
 
         %{
-          disposition: disposition,
-          abort_phase: Keyword.get(opts, :abort_phase, :awaiting_response_head),
-          abort_reason: reason,
+          termination: termination,
+          termination_phase: Keyword.get(opts, :termination_phase, :awaiting_response_head),
+          termination_reason: reason,
           response_delivered_bytes: nil,
           response_advertised_bytes: nil
         }
 
       :error ->
         %{
-          disposition: nil,
-          abort_phase: nil,
-          abort_reason: nil,
+          termination: nil,
+          termination_phase: nil,
+          termination_reason: nil,
           response_delivered_bytes: nil,
           response_advertised_bytes: nil
         }
@@ -1460,13 +1460,13 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   # Feature 038 on the streaming path: `Streaming.Recording` puts the five
   # fields on `response.private`. Absent keys (a builder that predates the
   # feature) record NULL, which every consumer reads as delivered.
-  defp extract_disposition_info(%Response{} = response) do
+  defp extract_termination_info(%Response{} = response) do
     private = Map.get(response, :private) || %{}
 
     %{
-      disposition: Map.get(private, :disposition),
-      abort_phase: Map.get(private, :abort_phase),
-      abort_reason: Map.get(private, :abort_reason),
+      termination: Map.get(private, :termination),
+      termination_phase: Map.get(private, :termination_phase),
+      termination_reason: Map.get(private, :termination_reason),
       response_delivered_bytes: Map.get(private, :response_delivered_bytes),
       response_advertised_bytes: Map.get(private, :response_advertised_bytes)
     }
@@ -1946,9 +1946,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # Feature 038: nullable text columns; atoms from the streaming ctx,
     # nil from builders that never set them. Normalized here for the same
     # key-homogeneity reason as `direction`.
-    |> Map.update(:disposition, nil, &atom_to_string/1)
-    |> Map.update(:abort_phase, nil, &atom_to_string/1)
-    |> Map.update(:abort_reason, nil, &atom_to_string/1)
+    |> Map.update(:termination, nil, &atom_to_string/1)
+    |> Map.update(:termination_phase, nil, &atom_to_string/1)
+    |> Map.update(:termination_reason, nil, &atom_to_string/1)
     |> Map.put_new(:response_delivered_bytes, nil)
     |> Map.put_new(:response_advertised_bytes, nil)
   end
@@ -1991,9 +1991,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     |> Map.put_new(:outbound_connection_id, nil)
     |> Map.put_new(:direction, :forward)
     |> Map.put_new(:reverse_site_id, nil)
-    |> Map.put_new(:disposition, nil)
-    |> Map.put_new(:abort_phase, nil)
-    |> Map.put_new(:abort_reason, nil)
+    |> Map.put_new(:termination, nil)
+    |> Map.put_new(:termination_phase, nil)
+    |> Map.put_new(:termination_reason, nil)
     |> Map.put_new(:response_delivered_bytes, nil)
     |> Map.put_new(:response_advertised_bytes, nil)
   end

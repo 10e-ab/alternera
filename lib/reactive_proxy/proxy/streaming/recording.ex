@@ -39,12 +39,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
   How the exchange ENDED rides `ctx` too (feature 038):
 
-    * `termination: {disposition, reason}` — built with
-      `Streaming.Disposition` from the term the codec holds at the emit
+    * `termination: {termination, reason}` — built with
+      `Streaming.Termination` from the term the codec holds at the emit
       site. ABSENT means delivered. Every non-delivered termination bypasses
       the recording rate-limit / manual-pause gate (the old `failure?` flag
       is gone; a ctx that still carries it gets no bypass).
-    * `abort_phase:` — optional hint (`:request_body` when the codec knows
+    * `termination_phase:` — optional hint (`:request_body` when the codec knows
       the upload was still in flight); otherwise derived from whether a
       response head was captured.
     * `undelivered_bytes:` — optional; response bytes captured but never
@@ -76,7 +76,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
-  alias ReactiveProxy.Proxy.Streaming.Disposition
+  alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.StreamBuffer
@@ -764,7 +764,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     # per-window counters; on manual pause or threshold breach it
     # returns `{:error, :rate_limited, _}` and we skip the row.
     #
-    # NON-DELIVERED recordings (`ctx.termination` other than delivered —
+    # TERMINATED recordings (`ctx.termination` present —
     # feature 038; set by `H1PoolForwarder.failure_ctx/3`, the H2 codec's
     # `release_stream/3` and the bridge equivalents) bypass the gate:
     # operators need to see aborted and failed exchanges in the monitor
@@ -823,7 +823,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         # Feature 038: an aborted exchange is still a request, but its
         # response time is not a latency sample — `PerformanceMetrics`
         # keeps the count and drops the duration when this is false.
-        delivered?: delivered?(ctx)
+        completed?: completed?(ctx)
       }
     )
 
@@ -872,23 +872,28 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     end
   end
 
-  # Feature 038: the codec's termination, classified; absent ⇒ delivered.
+  # Feature 038: the codec's termination, classified. ABSENT means the
+  # exchange completed, and completion has no value — `nil`, which is what
+  # the column stores.
   defp termination(ctx) do
     case Map.fetch(ctx, :termination) do
-      {:ok, term} -> Disposition.classify(term)
-      :error -> Disposition.delivered()
+      # An explicit nil is a codec saying "this one completed" — the same
+      # statement as omitting the key, and NOT a term to classify.
+      {:ok, nil} -> nil
+      {:ok, term} -> Termination.classify(term)
+      :error -> nil
     end
   end
 
-  defp delivered?(ctx), do: match?({:delivered, _}, termination(ctx))
+  defp completed?(ctx), do: is_nil(termination(ctx))
 
-  # Where a non-delivered exchange ended: the codec's hint wins (it knows
+  # Where a terminated exchange ended: the codec's hint wins (it knows
   # when the upload was still in flight); otherwise a captured response head
   # means the body phase, no head means we were still waiting for it.
-  defp abort_phase(_acc, _ctx, {:delivered, _}), do: nil
+  defp termination_phase(_acc, _ctx, nil), do: nil
 
-  defp abort_phase(acc, ctx, _termination) do
-    Map.get(ctx, :abort_phase) || Disposition.phase(acc.first_byte_mono != nil)
+  defp termination_phase(acc, ctx, _termination) do
+    Map.get(ctx, :termination_phase) || Termination.phase(acc.first_byte_mono != nil)
   end
 
   defp protocol_tag(%{client_protocol: "HTTP/2" <> _}), do: :http2
@@ -897,7 +902,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   defp protocol_tag(_), do: :http2
 
   defp rate_limit_admits?(%{tenant_id: tenant_id} = ctx) do
-    if delivered?(ctx), do: gate_admits?(tenant_id), else: true
+    if completed?(ctx), do: gate_admits?(tenant_id), else: true
   end
 
   defp gate_admits?(tenant_id) do
@@ -1140,8 +1145,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     # recorded as sent).
     response_status = acc.response_status
 
-    {disposition, abort_reason} = termination = termination(ctx)
-    abort_phase = abort_phase(acc, ctx, termination)
+    term = termination(ctx)
+    {termination, termination_reason} = term || {nil, nil}
+    termination_phase = termination_phase(acc, ctx, term)
 
     # Feature 038, step 2. `response_original_size` is the wire size the row
     # records as `response_body_size` — bytes RECEIVED from upstream. On H1
@@ -1203,9 +1209,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         body_truncated: response_body_truncated?,
         # Feature 038: who ended the exchange, where and why. The byte pair
         # is filled in by the second step of the feature.
-        disposition: disposition,
-        abort_phase: abort_phase,
-        abort_reason: abort_reason,
+        termination: termination,
+        termination_phase: termination_phase,
+        termination_reason: termination_reason,
         response_delivered_bytes: response_delivered_bytes,
         response_advertised_bytes: response_advertised_bytes
       }

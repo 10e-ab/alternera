@@ -1,10 +1,10 @@
-defmodule ReactiveProxyWeb.JsonApi.HttpExchangesDispositionTest do
+defmodule ReactiveProxyWeb.JsonApi.HttpExchangesTerminationTest do
   @moduledoc """
   JSON:API contract for feature 038 on
-  `/api/json/tenants/:tenant_id/http-exchanges`: the five disposition
-  attributes are returned, `status_code` may be null, and the `disposition`
-  / `abort_phase` arguments filter the index — "delivered" including rows
-  recorded before the feature (NULL disposition).
+  `/api/json/tenants/:tenant_id/http-exchanges`: the five termination
+  attributes are returned, `status_code` may be null, and the `termination`
+  / `termination_phase` arguments filter the index — "completed" including rows
+  recorded before the feature (NULL termination).
   """
   use ReactiveProxyWeb.ConnCase, async: true
 
@@ -40,21 +40,21 @@ defmodule ReactiveProxyWeb.JsonApi.HttpExchangesDispositionTest do
     end
 
     legacy = seed.(%{url: "https://api.example.com/legacy"})
-    delivered = seed.(%{url: "https://api.example.com/ok", disposition: :delivered})
+    completed = seed.(%{url: "https://api.example.com/ok", termination: nil})
 
     aborted =
       seed.(%{
         url: "https://api.example.com/gone",
         status_code: nil,
-        disposition: :client_aborted,
-        abort_phase: :awaiting_response_head,
-        abort_reason: :inbound_closed,
+        termination: :client_aborted,
+        termination_phase: :awaiting_response_head,
+        termination_reason: :inbound_closed,
         response_delivered_bytes: 0,
         response_advertised_bytes: 7_900_000
       })
 
     {:ok,
-     conn: conn, tenant_id: tenant.id, legacy: legacy, delivered: delivered, aborted: aborted}
+     conn: conn, tenant_id: tenant.id, legacy: legacy, completed: completed, aborted: aborted}
   end
 
   defp exchanges_path(tenant_id, query \\ ""),
@@ -68,55 +68,55 @@ defmodule ReactiveProxyWeb.JsonApi.HttpExchangesDispositionTest do
 
     aborted = Enum.find(json["data"], &(&1["id"] == ctx.aborted.id))["attributes"]
     assert aborted["status_code"] == nil
-    assert aborted["disposition"] == "client_aborted"
-    assert aborted["abort_phase"] == "awaiting_response_head"
-    assert aborted["abort_reason"] == "inbound_closed"
+    assert aborted["termination"] == "client_aborted"
+    assert aborted["termination_phase"] == "awaiting_response_head"
+    assert aborted["termination_reason"] == "inbound_closed"
     assert aborted["response_delivered_bytes"] == 0
     assert aborted["response_advertised_bytes"] == 7_900_000
 
     legacy = Enum.find(json["data"], &(&1["id"] == ctx.legacy.id))["attributes"]
-    assert legacy["disposition"] == nil
-    assert legacy["abort_phase"] == nil
+    assert legacy["termination"] == nil
+    assert legacy["termination_phase"] == nil
   end
 
-  test "disposition=delivered includes pre-feature rows", ctx do
+  test "termination=completed includes pre-feature rows", ctx do
     json =
       ctx.conn
-      |> get(exchanges_path(ctx.tenant_id, "?disposition=delivered"))
+      |> get(exchanges_path(ctx.tenant_id, "?termination=completed"))
       |> json_response(200)
 
-    assert ids(json) == Enum.sort([ctx.legacy.id, ctx.delivered.id])
+    assert ids(json) == Enum.sort([ctx.legacy.id, ctx.completed.id])
   end
 
-  test "disposition=not_delivered", ctx do
+  test "termination=terminated", ctx do
     json =
       ctx.conn
-      |> get(exchanges_path(ctx.tenant_id, "?disposition=not_delivered"))
-      |> json_response(200)
-
-    assert ids(json) == [ctx.aborted.id]
-  end
-
-  test "disposition accepts a comma list", ctx do
-    json =
-      ctx.conn
-      |> get(exchanges_path(ctx.tenant_id, "?disposition=client_aborted,upstream_aborted"))
+      |> get(exchanges_path(ctx.tenant_id, "?termination=terminated"))
       |> json_response(200)
 
     assert ids(json) == [ctx.aborted.id]
   end
 
-  test "abort_phase filters", ctx do
+  test "termination accepts a comma list", ctx do
     json =
       ctx.conn
-      |> get(exchanges_path(ctx.tenant_id, "?abort_phase=awaiting_response_head"))
+      |> get(exchanges_path(ctx.tenant_id, "?termination=client_aborted,upstream_aborted"))
+      |> json_response(200)
+
+    assert ids(json) == [ctx.aborted.id]
+  end
+
+  test "termination_phase filters", ctx do
+    json =
+      ctx.conn
+      |> get(exchanges_path(ctx.tenant_id, "?termination_phase=awaiting_response_head"))
       |> json_response(200)
 
     assert ids(json) == [ctx.aborted.id]
 
     json =
       ctx.conn
-      |> get(exchanges_path(ctx.tenant_id, "?abort_phase=request_body"))
+      |> get(exchanges_path(ctx.tenant_id, "?termination_phase=request_body"))
       |> json_response(200)
 
     assert ids(json) == []

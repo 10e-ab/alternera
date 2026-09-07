@@ -1,10 +1,10 @@
-defmodule ReactiveProxy.Testing.StalenessDispositionTest do
+defmodule ReactiveProxy.Testing.StalenessTerminationTest do
   @moduledoc """
-  Feature 038 (FR-010) on the staleness machinery: a non-delivered exchange is
+  Feature 038 (FR-010) on the staleness machinery: a terminated exchange is
   never a reference response. The similarity pool excludes it at the query,
-  `ResponseComparability.deliverable?/1` is the shared gate, and the candidate
+  `ResponseComparability.completed?/1` is the shared gate, and the candidate
   sweeper retires a finding whose source exchange turns out to be one. A NULL
-  disposition is a pre-feature row and stays adoptable.
+  termination is a pre-feature row and stays adoptable.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -130,26 +130,26 @@ defmodule ReactiveProxy.Testing.StalenessDispositionTest do
     |> Enum.sort()
   end
 
-  describe "ResponseComparability.deliverable?/1" do
-    test "nil and :delivered pass, the abort kinds do not" do
-      assert Comparability.deliverable?(nil)
-      assert Comparability.deliverable?(:delivered)
-      refute Comparability.deliverable?(:client_aborted)
-      refute Comparability.deliverable?(:upstream_aborted)
-      refute Comparability.deliverable?(:proxy_error)
+  describe "ResponseComparability.completed?/1" do
+    test "nil and nil pass, the abort kinds do not" do
+      assert Comparability.completed?(nil)
+      assert Comparability.completed?(nil)
+      refute Comparability.completed?(:client_aborted)
+      refute Comparability.completed?(:upstream_aborted)
+      refute Comparability.completed?(:proxy_error)
     end
   end
 
   describe "SimilarityMatcher pool" do
-    test "excludes non-delivered exchanges and keeps pre-feature ones", %{tenant: tenant} do
+    test "excludes terminated exchanges and keeps pre-feature ones", %{tenant: tenant} do
       legacy = create_exchange(tenant, %{})
-      delivered = create_exchange(tenant, %{disposition: :delivered})
+      delivered = create_exchange(tenant, %{termination: nil})
 
       _aborted =
         create_exchange(tenant, %{
-          disposition: :client_aborted,
-          abort_phase: :response_body,
-          abort_reason: :inbound_send_failed,
+          termination: :client_aborted,
+          termination_phase: :response_body,
+          termination_reason: :inbound_send_failed,
           response_text_body: ~s({"name":"Al)
         })
 
@@ -163,9 +163,9 @@ defmodule ReactiveProxy.Testing.StalenessDispositionTest do
 
       exchange =
         create_exchange(tenant, %{
-          disposition: :upstream_aborted,
-          abort_phase: :response_body,
-          abort_reason: :upstream_closed,
+          termination: :upstream_aborted,
+          termination_phase: :response_body,
+          termination_reason: :upstream_closed,
           response_text_body: ~s({"name":"Alice","ver)
         })
 
@@ -174,7 +174,7 @@ defmodule ReactiveProxy.Testing.StalenessDispositionTest do
       assert {:ok, 1} = CandidateSweeper.sweep_test(mock, tenant.id)
 
       swept = Ash.get!(TestUpdateCandidate, candidate.id, authorize?: false, tenant: tenant.id)
-      assert swept.dismissed_reason == CandidateSweeper.not_delivered_reason()
+      assert swept.dismissed_reason == CandidateSweeper.not_completed_reason()
       refute Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id).update_available
     end
   end

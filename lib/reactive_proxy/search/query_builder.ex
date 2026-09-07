@@ -1556,36 +1556,39 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   @doc """
-  Filter exchanges by disposition (feature 038).
+  Filter exchanges by termination (feature 038).
 
-      apply_disposition_filter(query, "delivered")       # NULL (pre-feature) or :delivered
-      apply_disposition_filter(query, "not_delivered")   # any of the three abort kinds
-      apply_disposition_filter(query, "client_aborted")  # exact
-      apply_disposition_filter(query, "")                # all traffic
+      apply_termination_filter(query, "completed")    # NULL — the exchange completed
+      apply_termination_filter(query, "terminated")   # any of the four kinds
+      apply_termination_filter(query, "client_aborted")  # exact
+      apply_termination_filter(query, "")                # all traffic
 
-  A NULL disposition is a row recorded before the feature and reads as
+  A NULL termination is a row recorded before the feature and reads as
   delivered everywhere — including here.
   """
-  def apply_disposition_filter(query, nil), do: query
-  def apply_disposition_filter(query, ""), do: query
+  def apply_termination_filter(query, nil), do: query
+  def apply_termination_filter(query, ""), do: query
 
-  def apply_disposition_filter(query, "delivered"),
-    do: filter(query, is_nil(disposition) or disposition == :delivered)
+  def apply_termination_filter(query, "completed"),
+    do: filter(query, is_nil(termination))
 
-  def apply_disposition_filter(query, "not_delivered"),
-    do: filter(query, not is_nil(disposition) and disposition != :delivered)
+  def apply_termination_filter(query, "terminated"),
+    do: filter(query, not is_nil(termination))
 
-  def apply_disposition_filter(query, "client_aborted"),
-    do: filter(query, disposition == :client_aborted)
+  def apply_termination_filter(query, "client_aborted"),
+    do: filter(query, termination == :client_aborted)
 
-  def apply_disposition_filter(query, "upstream_aborted"),
-    do: filter(query, disposition == :upstream_aborted)
+  def apply_termination_filter(query, "upstream_aborted"),
+    do: filter(query, termination == :upstream_aborted)
 
-  def apply_disposition_filter(query, "proxy_error"),
-    do: filter(query, disposition == :proxy_error)
+  def apply_termination_filter(query, "proxy_refused"),
+    do: filter(query, termination == :proxy_refused)
 
-  def apply_disposition_filter(query, other) do
-    Logger.warning("[QueryBuilder] Ignoring unknown disposition filter value: #{inspect(other)}")
+  def apply_termination_filter(query, "proxy_error"),
+    do: filter(query, termination == :proxy_error)
+
+  def apply_termination_filter(query, other) do
+    Logger.warning("[QueryBuilder] Ignoring unknown termination filter value: #{inspect(other)}")
     query
   end
 

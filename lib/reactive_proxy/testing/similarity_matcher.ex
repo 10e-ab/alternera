@@ -322,11 +322,11 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
 
     # Exclude exchanges that were responded to by a test/mock, and exchanges
     # that were never delivered (feature 038) — an aborted 200 with 0 bytes is
-    # not what the endpoint serves. NULL disposition = pre-feature row.
+    # not what the endpoint serves. NULL termination = pre-feature row.
     Ash.Query.filter(
       query,
       (test_executed == false or is_nil(test_executed)) and
-        (is_nil(disposition) or disposition == :delivered)
+        is_nil(termination)
     )
   end
 

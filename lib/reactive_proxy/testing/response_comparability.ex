@@ -48,7 +48,7 @@ defmodule ReactiveProxy.Testing.ResponseComparability do
   still shows in the headers section.
   """
 
-  alias ReactiveProxy.Proxy.Streaming.Disposition
+  alias ReactiveProxy.Proxy.Streaming.Termination
 
   alias ReactiveProxy.Testing.IgnoreRuleMatcher
 
@@ -65,10 +65,10 @@ defmodule ReactiveProxy.Testing.ResponseComparability do
 
   A non-delivered exchange — the client gave up, the upstream cut off, the
   proxy refused — is never a reference response, whatever its status. `nil`
-  is a row recorded before dispositions existed and passes.
+  is a row recorded before terminations existed and passes.
   """
-  @spec deliverable?(atom() | nil) :: boolean()
-  def deliverable?(disposition), do: Disposition.delivered?(disposition)
+  @spec completed?(atom() | nil) :: boolean()
+  def completed?(termination), do: Termination.completed?(termination)
 
   @doc """
   Whether an exchange may serve as an update source for a test at all.

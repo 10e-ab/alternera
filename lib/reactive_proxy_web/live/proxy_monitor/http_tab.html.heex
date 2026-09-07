@@ -457,22 +457,23 @@
           ]}
           id="direction-filter"
         />
-        <%!-- Disposition Filter (feature 038: exchange disposition). Always
-              shown — every installation records aborted exchanges. A nil
-              disposition (recorded before the feature) reads as delivered. --%>
+        <%!-- Termination Filter (feature 038). Always shown — every
+              installation records terminated exchanges. A NULL termination
+              means the exchange completed. --%>
         <.reactive_filter_select
-          label="Outcome"
-          name="filters[disposition]"
-          value={@filters["disposition"] || ""}
+          label="Termination"
+          name="filters[termination]"
+          value={@filters["termination"] || ""}
           options={[
             {"All", ""},
-            {"Delivered", "delivered"},
+            {"Completed", "completed"},
             {"Client aborted", "client_aborted"},
             {"Upstream aborted", "upstream_aborted"},
+            {"Proxy refused", "proxy_refused"},
             {"Proxy error", "proxy_error"},
-            {"Not delivered", "not_delivered"}
+            {"Terminated (any)", "terminated"}
           ]}
-          id="disposition-filter"
+          id="termination-filter"
         />
         <%!-- Response Time Min --%>
         <.reactive_filter_text_input

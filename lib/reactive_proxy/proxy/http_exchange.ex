@@ -55,9 +55,9 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :response_time_us,
       :first_byte_response_time_us,
       :request_body_received_us,
-      :disposition,
-      :abort_phase,
-      :abort_reason,
+      :termination,
+      :termination_phase,
+      :termination_reason,
       :response_delivered_bytes,
       :response_advertised_bytes,
       :requested_at,
@@ -131,9 +131,9 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :response_time_us,
         :first_byte_response_time_us,
         :request_body_received_us,
-        :disposition,
-        :abort_phase,
-        :abort_reason,
+        :termination,
+        :termination_phase,
+        :termination_reason,
         :response_delivered_bytes,
         :response_advertised_bytes,
         :retry_count,
@@ -224,13 +224,13 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         description "Filter by client protocol (e.g., 'HTTP/1.1', 'HTTP/2')"
       end
 
-      argument :disposition, :string do
-        description "Filter by how the exchange ended (feature 038): 'delivered' (includes rows " <>
-                      "recorded before dispositions existed), 'client_aborted', 'upstream_aborted', " <>
-                      "'proxy_error', 'not_delivered' (any abort), or a comma-separated list"
+      argument :termination, :string do
+        description "Filter by how the exchange ended (feature 038): 'completed' (no termination), " <>
+                      "'client_aborted', 'upstream_aborted', 'proxy_refused', 'proxy_error', " <>
+                      "'terminated' (any of the four), or a comma-separated list"
       end
 
-      argument :abort_phase, :string do
+      argument :termination_phase, :string do
         description "Filter non-delivered exchanges by the phase they ended in: " <>
                       "'request_body', 'awaiting_response_head' or 'response_body'"
       end
@@ -312,13 +312,13 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         description "Filter by client protocol (e.g., 'HTTP/1.1', 'HTTP/2')"
       end
 
-      argument :disposition, :string do
-        description "Filter by how the exchange ended (feature 038): 'delivered' (includes rows " <>
-                      "recorded before dispositions existed), 'client_aborted', 'upstream_aborted', " <>
-                      "'proxy_error', 'not_delivered' (any abort), or a comma-separated list"
+      argument :termination, :string do
+        description "Filter by how the exchange ended (feature 038): 'completed' (no termination), " <>
+                      "'client_aborted', 'upstream_aborted', 'proxy_refused', 'proxy_error', " <>
+                      "'terminated' (any of the four), or a comma-separated list"
       end
 
-      argument :abort_phase, :string do
+      argument :termination_phase, :string do
         description "Filter non-delivered exchanges by the phase they ended in: " <>
                       "'request_body', 'awaiting_response_head' or 'response_body'"
       end
@@ -382,8 +382,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       |> apply_headers_filter(get_argument(query, :headers_contain))
       |> apply_body_filter(get_argument(query, :body_contains))
       |> apply_client_protocol_filter(get_argument(query, :client_protocol))
-      |> apply_disposition_filter(get_argument(query, :disposition))
-      |> apply_abort_phase_filter(get_argument(query, :abort_phase))
+      |> apply_termination_filter(get_argument(query, :termination))
+      |> apply_termination_phase_filter(get_argument(query, :termination_phase))
       |> apply_date_range_filter(get_argument(query, :date_from), get_argument(query, :date_to))
       |> apply_response_time_filter(
         get_argument(query, :response_time_min),
@@ -485,47 +485,51 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       filter(query, client_protocol == ^protocol)
     end
 
-    # Feature 038. A NULL disposition is a row recorded before the feature and
-    # reads as delivered; "not_delivered" is any of the three abort kinds.
-    @dispositions ~w(delivered client_aborted upstream_aborted proxy_error)
+    # Feature 038. A NULL termination means the exchange completed — there is
+    # no stored value for the normal case. "completed" selects those rows;
+    # "terminated" is any of the four kinds.
+    @terminations ~w(client_aborted upstream_aborted proxy_refused proxy_error)
     @phases ~w(request_body awaiting_response_head response_body)
 
-    defp apply_disposition_filter(query, nil), do: query
-    defp apply_disposition_filter(query, ""), do: query
+    defp apply_termination_filter(query, nil), do: query
+    defp apply_termination_filter(query, ""), do: query
 
-    defp apply_disposition_filter(query, value) when is_binary(value) do
+    defp apply_termination_filter(query, value) when is_binary(value) do
       import Ash.Query
 
       values = value |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
 
       cond do
-        values == ["not_delivered"] ->
-          filter(query, not is_nil(disposition) and disposition != :delivered)
+        values == ["completed"] ->
+          filter(query, is_nil(termination))
 
-        Enum.all?(values, &(&1 in @dispositions)) ->
+        values == ["terminated"] ->
+          filter(query, not is_nil(termination))
+
+        Enum.all?(values, &(&1 in @terminations)) ->
           atoms = Enum.map(values, &String.to_existing_atom/1)
-
-          if :delivered in atoms,
-            do: filter(query, is_nil(disposition) or disposition in ^atoms),
-            else: filter(query, disposition in ^atoms)
+          filter(query, termination in ^atoms)
 
         true ->
-          Logger.warning("[HttpExchange] Ignoring unknown disposition filter: #{inspect(value)}")
+          Logger.warning("[HttpExchange] Ignoring unknown termination filter: #{inspect(value)}")
           query
       end
     end
 
-    defp apply_abort_phase_filter(query, nil), do: query
-    defp apply_abort_phase_filter(query, ""), do: query
+    defp apply_termination_phase_filter(query, nil), do: query
+    defp apply_termination_phase_filter(query, ""), do: query
 
-    defp apply_abort_phase_filter(query, value) when value in @phases do
+    defp apply_termination_phase_filter(query, value) when value in @phases do
       import Ash.Query
       phase = String.to_existing_atom(value)
-      filter(query, abort_phase == ^phase)
+      filter(query, termination_phase == ^phase)
     end
 
-    defp apply_abort_phase_filter(query, value) do
-      Logger.warning("[HttpExchange] Ignoring unknown abort_phase filter: #{inspect(value)}")
+    defp apply_termination_phase_filter(query, value) do
+      Logger.warning(
+        "[HttpExchange] Ignoring unknown termination_phase filter: #{inspect(value)}"
+      )
+
       query
     end
 
@@ -722,7 +726,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     attribute :tenant_id
   end
 
-  alias ReactiveProxy.Proxy.Streaming.Disposition
+  alias ReactiveProxy.Proxy.Streaming.Termination
 
   attributes do
     uuid_v7_primary_key :id
@@ -904,28 +908,36 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       description "Time from request arrival to the last request-body byte in microseconds (nil for bodyless requests)"
     end
 
-    # Feature 038: who ended the exchange and where. NULL on every row
-    # recorded before the feature — consumers treat NULL as :delivered.
-    attribute :disposition, :atom do
+    # Feature 038: who ended the exchange, where and why. NULL means the
+    # exchange completed — there is no value for the normal case, the way
+    # HAProxy spells a normal session `--`. Also NULL on every row recorded
+    # before the feature, which is the same statement.
+    attribute :termination, :atom do
       allow_nil? true
-      constraints one_of: [:delivered, :client_aborted, :upstream_aborted, :proxy_error]
 
-      description "Who ended the exchange: :delivered, :client_aborted, :upstream_aborted or :proxy_error. NULL = recorded before feature 038 (treated as delivered)"
+      constraints one_of: [
+                    :client_aborted,
+                    :upstream_aborted,
+                    :proxy_refused,
+                    :proxy_error
+                  ]
+
+      description "Who ended the exchange early: :client_aborted, :upstream_aborted, :proxy_refused (the proxy deliberately said no) or :proxy_error (the proxy failed). NULL = the exchange completed"
     end
 
-    attribute :abort_phase, :atom do
+    attribute :termination_phase, :atom do
       allow_nil? true
       constraints one_of: [:request_body, :awaiting_response_head, :response_body]
 
-      description "Phase at which a non-delivered exchange ended; NULL when delivered"
+      description "Phase at which a terminated exchange ended; NULL when it completed"
     end
 
-    attribute :abort_reason, :atom do
+    attribute :termination_reason, :atom do
       allow_nil? true
 
-      constraints one_of: Disposition.reasons()
+      constraints one_of: Termination.reasons()
 
-      description "Bounded abort reason (vocabulary owned by ReactiveProxy.Proxy.Streaming.Disposition); NULL when delivered"
+      description "Bounded termination reason (vocabulary owned by ReactiveProxy.Proxy.Streaming.Termination); NULL when the exchange completed"
     end
 
     attribute :response_delivered_bytes, :integer do

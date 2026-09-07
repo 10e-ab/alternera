@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeDispositionTest do
+defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeTerminationTest do
   @moduledoc """
   Feature 038 on the H1-in / H2-out bridge (`H1PoolForwarder` +
   `H1ToH2Translator`): the translator's summary reason becomes the recorded
-  disposition, and a client that leaves before any head existed records NO
+  termination, and a client that leaves before any head existed records NO
   status — not the translator's old best-effort 502 default.
 
   Harness: `bridging_h1_to_h2_e2e_test.exs` (raw H1 client socket → forwarder
@@ -16,7 +16,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeDispositionTest do
   alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
   alias ReactiveProxy.TrafficRepo
 
-  @gate :h1_to_h2_bridge_disposition_gate
+  @gate :h1_to_h2_bridge_termination_gate
 
   setup do
     ReactiveProxy.TestHelpers.checkout_proxy_repos!()
@@ -45,7 +45,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeDispositionTest do
 
   defmodule HeldPlug do
     @behaviour Plug
-    @gate :h1_to_h2_bridge_disposition_gate
+    @gate :h1_to_h2_bridge_termination_gate
 
     @impl Plug
     def init(opts), do: opts
@@ -68,7 +68,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeDispositionTest do
 
   defmodule StreamingPlug do
     @behaviour Plug
-    @gate :h1_to_h2_bridge_disposition_gate
+    @gate :h1_to_h2_bridge_termination_gate
 
     @impl Plug
     def init(opts), do: opts
@@ -187,16 +187,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeDispositionTest do
 
   defp fetch_row(tenant_id, attempts \\ 100) do
     case TrafficRepo.query(
-           "SELECT status_code, disposition, abort_phase, abort_reason, upstream_protocol " <>
+           "SELECT status_code, termination, termination_phase, termination_reason, upstream_protocol " <>
              "FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
       {:ok, %{rows: [[status, disp, phase, reason, proto]]}} ->
         %{
           status_code: status,
-          disposition: disp,
-          abort_phase: phase,
-          abort_reason: reason,
+          termination: disp,
+          termination_phase: phase,
+          termination_reason: reason,
           upstream_protocol: proto
         }
 
@@ -209,7 +209,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeDispositionTest do
     end
   end
 
-  test "a complete bridged exchange ⇒ delivered", %{tenant: tenant} do
+  test "a complete bridged exchange records NO termination", %{tenant: tenant} do
     {_sup, port} = start_bandit(OkPlug)
     {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
     :ok = :gen_tcp.send(client, get_request(port, "/ok"))
@@ -220,8 +220,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeDispositionTest do
     # Pins the path: the request went out over HTTP/2.
     assert row.upstream_protocol == "HTTP/2"
     assert row.status_code == 200
-    assert row.disposition == "delivered"
-    assert row.abort_phase == nil
+    assert is_nil(row.termination)
+    assert row.termination_phase == nil
   end
 
   test "client gone mid-body ⇒ real status, client_aborted, response_body", %{tenant: tenant} do
@@ -241,8 +241,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeDispositionTest do
 
     assert row.upstream_protocol == "HTTP/2"
     assert row.status_code == 200
-    assert row.disposition == "client_aborted"
-    assert row.abort_phase == "response_body"
+    assert row.termination == "client_aborted"
+    assert row.termination_phase == "response_body"
   end
 
   test "client gone before any head ⇒ NO status (not the translator's 502 default)", %{
@@ -261,8 +261,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeDispositionTest do
 
     assert row.upstream_protocol == "HTTP/2"
     assert row.status_code == nil
-    assert row.disposition == "client_aborted"
-    assert row.abort_phase == "awaiting_response_head"
+    assert row.termination == "client_aborted"
+    assert row.termination_phase == "awaiting_response_head"
   end
 
   test "upstream dies mid-stream ⇒ real status, upstream_aborted, response_body", %{
@@ -284,14 +284,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeDispositionTest do
 
     assert row.upstream_protocol == "HTTP/2"
     assert row.status_code == 200
-    assert row.disposition == "upstream_aborted"
-    assert row.abort_phase == "response_body"
+    assert row.termination == "upstream_aborted"
+    assert row.termination_phase == "response_body"
   end
 
   test "upstream RST_STREAM ⇒ upstream_aborted, NOT client_aborted", %{tenant: tenant} do
     # The inbound client here speaks HTTP/1.1 and has no way to reset a
     # stream, so a `{:rst_stream, _}` finalize reason on this path is ALWAYS
-    # the upstream's. Routing it through `Disposition`'s client-side RST
+    # the upstream's. Routing it through `Termination`'s client-side RST
     # clause blamed the wrong side and stamped an `rst_stream_*` CLIENT
     # reason on an upstream abort.
     #
@@ -316,8 +316,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeDispositionTest do
     Task.shutdown(task, :brutal_kill)
 
     assert row.status_code == 200
-    assert row.disposition == "upstream_aborted"
-    assert row.abort_reason == "upstream_reset"
+    assert row.termination == "upstream_aborted"
+    assert row.termination_reason == "upstream_reset"
   end
 
   # ── scripted resetting upstream (fake h2c server) ────────────────────────

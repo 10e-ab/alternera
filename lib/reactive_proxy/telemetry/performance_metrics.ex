@@ -1466,7 +1466,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Feature 038 (FR-009): an aborted exchange is a request, not a latency
     # sample — its duration is time nobody waited for (the `:h2_acquire`
     # rule, for the same reason). Emitters that predate the key are delivered.
-    delivered? = Map.get(meta, :delivered?, true)
+    completed? = Map.get(meta, :completed?, true)
 
     {:tenant,
      fn w ->
@@ -1474,7 +1474,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
        |> Map.update!(:total_requests, &(&1 + 1))
        |> Map.update!(protocol_key, &(&1 + 1))
        |> bump_status(status_key)
-       |> then(fn w -> if delivered?, do: Map.update!(w, :latency, &[d | &1]), else: w end)
+       |> then(fn w -> if completed?, do: Map.update!(w, :latency, &[d | &1]), else: w end)
        |> Map.update!(:rps_buckets, fn b -> Map.update(b, second, 1, &(&1 + 1)) end)
      end}
   end

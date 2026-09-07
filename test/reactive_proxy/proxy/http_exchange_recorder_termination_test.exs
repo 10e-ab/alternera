@@ -1,6 +1,6 @@
-defmodule ReactiveProxy.Proxy.HttpExchangeRecorderDispositionTest do
+defmodule ReactiveProxy.Proxy.HttpExchangeRecorderTerminationTest do
   @moduledoc """
-  Feature 038 plumbing through `HttpExchangeRecorder`: the five disposition
+  Feature 038 plumbing through `HttpExchangeRecorder`: the five termination
   fields ride `Response.private` (streaming path) into the `http_exchanges`
   row, the in-memory exchange view handed to synchronous callers, and the
   `{:new_exchange, map}` StreamBuffer broadcast the live monitor reads.
@@ -57,16 +57,16 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderDispositionTest do
 
   @private %{
     upstream_protocol: "HTTP/1.1",
-    disposition: :client_aborted,
-    abort_phase: :response_body,
-    abort_reason: :inbound_send_failed,
+    termination: :client_aborted,
+    termination_phase: :response_body,
+    termination_reason: :inbound_send_failed,
     response_delivered_bytes: 4096,
     response_advertised_bytes: 7_900_000
   }
 
   defp fetch_row(record_id, attempts \\ 50) do
     case TrafficRepo.query(
-           "SELECT status_code, disposition, abort_phase, abort_reason, " <>
+           "SELECT status_code, termination, termination_phase, termination_reason, " <>
              "response_delivered_bytes, response_advertised_bytes " <>
              "FROM http_exchanges WHERE id = $1",
            [Ecto.UUID.dump!(record_id)]
@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderDispositionTest do
     end
   end
 
-  test "Response.private disposition keys land as text columns", %{tenant: tenant} do
+  test "Response.private termination keys land as text columns", %{tenant: tenant} do
     prepared = prepared(tenant.id)
 
     response = %Response{
@@ -122,9 +122,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderDispositionTest do
       trailers: [],
       private: %{
         upstream_protocol: "HTTP/1.1",
-        disposition: :client_aborted,
-        abort_phase: :request_body,
-        abort_reason: :inbound_recv_failed
+        termination: :client_aborted,
+        termination_phase: :request_body,
+        termination_reason: :inbound_recv_failed
       }
     }
 
@@ -167,9 +167,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderDispositionTest do
 
     exchange = await_new_exchange(stream, prepared.record_id)
 
-    assert exchange.disposition == :client_aborted
-    assert exchange.abort_phase == :response_body
-    assert exchange.abort_reason == :inbound_send_failed
+    assert exchange.termination == :client_aborted
+    assert exchange.termination_phase == :response_body
+    assert exchange.termination_reason == :inbound_send_failed
     assert exchange.response_delivered_bytes == 4096
     assert exchange.response_advertised_bytes == 7_900_000
   end
@@ -185,7 +185,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderDispositionTest do
       "Failed to connect to upstream",
       "text/plain",
       termination: {:upstream_aborted, :upstream_unreachable},
-      abort_phase: :awaiting_response_head
+      termination_phase: :awaiting_response_head
     )
 
     assert {:ok,

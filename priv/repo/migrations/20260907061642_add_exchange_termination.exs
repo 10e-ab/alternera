@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Repo.Migrations.AddExchangeDisposition do
+defmodule ReactiveProxy.Repo.Migrations.AddExchangeTermination do
   @moduledoc """
   Updates resources based on their most recent snapshots.
 
@@ -9,9 +9,9 @@ defmodule ReactiveProxy.Repo.Migrations.AddExchangeDisposition do
 
   def up do
     alter table(:http_exchanges) do
-      add :disposition, :text
-      add :abort_phase, :text
-      add :abort_reason, :text
+      add :termination, :text
+      add :termination_phase, :text
+      add :termination_reason, :text
       add :response_delivered_bytes, :bigint
       add :response_advertised_bytes, :bigint
     end
@@ -21,9 +21,9 @@ defmodule ReactiveProxy.Repo.Migrations.AddExchangeDisposition do
     alter table(:http_exchanges) do
       remove :response_advertised_bytes
       remove :response_delivered_bytes
-      remove :abort_reason
-      remove :abort_phase
-      remove :disposition
+      remove :termination_reason
+      remove :termination_phase
+      remove :termination
     end
   end
 end

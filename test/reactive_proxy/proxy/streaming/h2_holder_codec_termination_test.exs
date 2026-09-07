@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
+defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTerminationTest do
   @moduledoc """
   Feature 038 on the HTTP/2 codec: a client RST_STREAM, an inbound connection
   teardown, an upstream that dies, and a proxy-sent protocol-error reset each
@@ -18,7 +18,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.TrafficRepo
 
-  @gate :h2_disposition_gate
+  @gate :h2_termination_gate
 
   # RFC 9113 §7
   @cancel 0x8
@@ -46,7 +46,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
   # Holds the request until released, then answers 200.
   defmodule HeldPlug do
     @behaviour Plug
-    @gate :h2_disposition_gate
+    @gate :h2_termination_gate
 
     @impl Plug
     def init(opts), do: opts
@@ -70,7 +70,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
   # Sends the head and a first chunk at once, then holds the rest.
   defmodule StreamingPlug do
     @behaviour Plug
-    @gate :h2_disposition_gate
+    @gate :h2_termination_gate
 
     @impl Plug
     def init(opts), do: opts
@@ -123,7 +123,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
 
   defp fetch_row(tenant_id, attempts \\ 100) do
     case TrafficRepo.query(
-           "SELECT status_code, disposition, abort_phase, abort_reason, " <>
+           "SELECT status_code, termination, termination_phase, termination_reason, " <>
              "response_body_size, response_delivered_bytes, response_advertised_bytes " <>
              "FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
            [Ecto.UUID.dump!(tenant_id)]
@@ -131,9 +131,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
       {:ok, %{rows: [[status, disp, phase, reason, size, delivered, advertised]]}} ->
         %{
           status_code: status,
-          disposition: disp,
-          abort_phase: phase,
-          abort_reason: reason,
+          termination: disp,
+          termination_phase: phase,
+          termination_reason: reason,
           response_body_size: size,
           response_delivered_bytes: delivered,
           response_advertised_bytes: advertised
@@ -170,9 +170,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
 
     row = fetch_row(tenant.id)
     assert row.status_code == 200
-    assert row.disposition == "client_aborted"
-    assert row.abort_phase == "response_body"
-    assert row.abort_reason == "rst_stream_cancel"
+    assert row.termination == "client_aborted"
+    assert row.termination_phase == "response_body"
+    assert row.termination_reason == "rst_stream_cancel"
   end
 
   test "(b) FR-007: the RST row lands even under a manual recording pause", %{tenant: tenant} do
@@ -189,8 +189,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
     :ok = :gen_tcp.send(conn.sock, rst_frame(1, @cancel))
 
     row = fetch_row(tenant.id)
-    assert row.disposition == "client_aborted"
-    assert row.abort_reason == "rst_stream_cancel"
+    assert row.termination == "client_aborted"
+    assert row.termination_reason == "rst_stream_cancel"
   end
 
   test "(c) client RST_STREAM before any head ⇒ nil status, awaiting_response_head", %{
@@ -207,9 +207,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
     send(plug, :respond)
 
     assert row.status_code == nil
-    assert row.disposition == "client_aborted"
-    assert row.abort_phase == "awaiting_response_head"
-    assert row.abort_reason == "rst_stream_cancel"
+    assert row.termination == "client_aborted"
+    assert row.termination_phase == "awaiting_response_head"
+    assert row.termination_reason == "rst_stream_cancel"
   end
 
   test "(d) client RST_STREAM while still uploading ⇒ request_body", %{tenant: tenant} do
@@ -229,9 +229,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
 
     row = fetch_row(tenant.id)
     assert row.status_code == nil
-    assert row.disposition == "client_aborted"
-    assert row.abort_phase == "request_body"
-    assert row.abort_reason == "rst_stream_cancel"
+    assert row.termination == "client_aborted"
+    assert row.termination_phase == "request_body"
+    assert row.termination_reason == "rst_stream_cancel"
   end
 
   test "(e) inbound connection closed with a stream open ⇒ client_aborted, inbound_closed", %{
@@ -248,9 +248,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
     send(plug, :respond)
 
     assert row.status_code == nil
-    assert row.disposition == "client_aborted"
-    assert row.abort_phase == "awaiting_response_head"
-    assert row.abort_reason == "inbound_closed"
+    assert row.termination == "client_aborted"
+    assert row.termination_phase == "awaiting_response_head"
+    assert row.termination_reason == "inbound_closed"
   end
 
   test "(f) upstream connection dies mid-stream ⇒ upstream_aborted, upstream_closed", %{
@@ -269,12 +269,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
 
     row = fetch_row(tenant.id)
     assert row.status_code == 200
-    assert row.disposition == "upstream_aborted"
-    assert row.abort_phase == "response_body"
-    assert row.abort_reason == "upstream_closed"
+    assert row.termination == "upstream_aborted"
+    assert row.termination_phase == "response_body"
+    assert row.termination_reason == "upstream_closed"
   end
 
-  test "(g) a proxy-sent protocol-error reset ⇒ proxy_error, protocol_error", %{tenant: tenant} do
+  test "(g) a proxy-sent protocol-error reset ⇒ proxy_refused, protocol_error", %{tenant: tenant} do
     port = start_bandit(HeldPlug)
     conn = connect_recording(tenant)
     _conn = send_request(conn, 1, get_headers("127.0.0.1:#{port}", "/held"))
@@ -288,8 +288,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
     send(plug, :respond)
 
     assert row.status_code == nil
-    assert row.disposition == "proxy_error"
-    assert row.abort_reason == "protocol_error"
+    assert row.termination == "proxy_refused"
+    assert row.termination_reason == "protocol_error"
   end
 
   # 256 KiB against the client's default 65,535-byte window, which this test
@@ -323,7 +323,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
     :ok = :gen_tcp.send(conn.sock, rst_frame(1, @cancel))
 
     row = fetch_row(tenant.id)
-    assert row.disposition == "client_aborted"
+    assert row.termination == "client_aborted"
     assert row.response_advertised_bytes == 262_144
     assert row.response_delivered_bytes <= 65_535
     assert row.response_delivered_bytes < row.response_body_size
@@ -333,7 +333,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
     # Same accounting as (i), but reached through `cleanup_streams/2` instead
     # of `release_stream/3`: the client vanishes with the stream still open,
     # so the codec tears the whole connection down. That path omitted
-    # `undelivered_bytes:` and recorded every window-queued byte as delivered
+    # `undelivered_bytes:` and recorded every window-queued byte as completed
     # — in exactly the abnormal case an operator is looking at.
     port = start_bandit(BigPlug)
     conn = connect_recording(tenant)
@@ -345,8 +345,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
     :gen_tcp.close(conn.sock)
 
     row = fetch_row(tenant.id)
-    assert row.disposition == "client_aborted"
-    assert row.abort_reason == "inbound_closed"
+    assert row.termination == "client_aborted"
+    assert row.termination_reason == "inbound_closed"
     assert row.response_advertised_bytes == 262_144
     assert row.response_delivered_bytes < row.response_body_size
   end
@@ -359,9 +359,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispositionTest do
 
     row = fetch_row(tenant.id)
     assert row.status_code == 200
-    assert row.disposition == "delivered"
-    assert row.abort_phase == nil
-    assert row.abort_reason == nil
+    assert is_nil(row.termination)
+    assert row.termination_phase == nil
+    assert row.termination_reason == nil
     # Delivered in full: the pair agrees with the wire size.
     assert row.response_delivered_bytes == row.response_body_size
     assert row.response_advertised_bytes == row.response_body_size

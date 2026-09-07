@@ -453,7 +453,7 @@
       "references": null,
       "scale": null,
       "size": null,
-      "source": "disposition",
+      "source": "termination",
       "type": "text"
     },
     {
@@ -465,7 +465,7 @@
       "references": null,
       "scale": null,
       "size": null,
-      "source": "abort_phase",
+      "source": "termination_phase",
       "type": "text"
     },
     {
@@ -477,7 +477,7 @@
       "references": null,
       "scale": null,
       "size": null,
-      "source": "abort_reason",
+      "source": "termination_reason",
       "type": "text"
     },
     {
@@ -846,7 +846,7 @@
   ],
   "custom_statements": [],
   "has_create_action": true,
-  "hash": "1C90ED6C47FCE4D8AC28963C02B9D294B402765B648E6707A034E77F8F69D313",
+  "hash": "90AF1FE9226DCAB6F8B5EED000E892143C4554F42929B6D74C341CB404627143",
   "identities": [],
   "multitenancy": {
     "attribute": "tenant_id",
