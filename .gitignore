@@ -120,3 +120,31 @@ deploy/caddy.d/*
 
 # Rendered internals guide (scripts/build_internals_docs.sh)
 /docs/internals/build/
+
+# Spec-kit feature specifications (development process artifacts, kept on
+# disk but not published). Code and docs still cite paths under here; most
+# of those citations already point at spec dirs removed in earlier passes.
+/specs/
+
+# Local Claude Code session state (memory, project scratch)
+/.claude/projects/
+
+# Stray Java resource tree (empty, from an unrelated project)
+/src/
+
+# Dated security-scan output (see docs/SOBELOW_TRIAGE.md for the live triage)
+/security_reports/
+
+# Livebook notebooks (local exploration)
+/notebooks/
+
+# Ralph per-run state under scripts/
+/scripts/ralph/
+
+# Spec-kit scaffolding and the Ralph agent runner: development workflows
+# whose output (specs/, prd.json) is not published. Kept on disk.
+/.specify/
+/ralph/
+/.claude/commands/plan.md
+/.claude/commands/specify.md
+/.claude/commands/tasks.md
