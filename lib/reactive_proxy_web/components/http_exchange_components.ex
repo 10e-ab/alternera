@@ -1487,7 +1487,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             which is the only way to give it a colour outside its palette. --%>
       <.badge
         color={status_color(@status_code)}
-        variant={if @aborted?, do: @aborted_variant, else: "default"}
+        variant={status_variant(@aborted?, @aborted_variant, @status_code)}
         border={if @aborted?, do: "none", else: "extra_small"}
         class="text-xs"
       >
@@ -1543,8 +1543,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   # `Badge`'s own colour vocabulary ("solid"/"green" were never variants it
   # knew, so status badges rendered uncoloured for a long time).
+  # An aborted row keeps the chip's pale amber. A 2xx is the overwhelming
+  # majority and the uninteresting case, so it gets NO colour — an outlined
+  # badge that reads like the method column, leaving the eye to land on the
+  # codes that need attention. Everything else keeps its filled badge.
+  defp status_variant(true, aborted_variant, _status_code), do: aborted_variant
+  defp status_variant(false, _aborted_variant, code) when code in 200..299, do: "outline"
+  defp status_variant(false, _aborted_variant, _code), do: "default"
+
   defp status_color(0), do: "danger"
-  defp status_color(code) when code in 200..299, do: "success"
+  # Under the transparent variant this is the TEXT colour, not a fill.
+  defp status_color(code) when code in 200..299, do: "natural"
   defp status_color(code) when code in 300..399, do: "info"
   defp status_color(code) when code in 400..499, do: "warning"
   defp status_color(code) when code >= 500, do: "danger"

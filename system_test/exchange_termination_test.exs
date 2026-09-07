@@ -7,15 +7,15 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.ExchangeDispositionTest do
   @moduledoc """
-  Feature 038 — exchange disposition — against the LIVE proxy on :8888.
+  Feature 038 — exchange termination — against the LIVE proxy on :8888.
 
   Drives raw HTTP/1.1 through the forward proxy to local scripted upstreams
   and asserts the recorded row says WHO ended the exchange, WHERE, WHY, and
   how many of the advertised bytes reached the client (quickstart scenarios
   1–4 and 6; the HTTP/2 RST_STREAM scenario is covered at the codec level in
-  `test/reactive_proxy/proxy/streaming/h2_holder_codec_disposition_test.exs`).
+  `test/reactive_proxy/proxy/streaming/h2_holder_codec_termination_test.exs`).
 
-  Run with: ./system_test/run_system_test.sh system_test/exchange_disposition_test.exs
+  Run with: ./system_test/run_system_test.sh system_test/exchange_termination_test.exs
   Requires: proxy server running on port 8888
   """
 
@@ -115,7 +115,7 @@ defmodule ReactiveProxy.SystemTest.ExchangeDispositionTest do
     :gen_tcp.close(sock)
   end
 
-  defp unique_path(label), do: "/disposition/#{label}/#{System.unique_integer([:positive])}"
+  defp unique_path(label), do: "/termination/#{label}/#{System.unique_integer([:positive])}"
 
   defp await_row(tenant, path) do
     row =
@@ -157,9 +157,9 @@ defmodule ReactiveProxy.SystemTest.ExchangeDispositionTest do
 
       row = await_row(tenant, path)
       assert row.status_code == 200
-      assert row.disposition == :client_aborted
-      assert row.abort_phase == :awaiting_response_head
-      assert row.abort_reason == :inbound_send_failed
+      assert row.termination == :client_aborted
+      assert row.termination_phase == :awaiting_response_head
+      assert row.termination_reason == :inbound_send_failed
       assert row.response_advertised_bytes == @big
       assert row.response_delivered_bytes == 0
     end
@@ -193,8 +193,8 @@ defmodule ReactiveProxy.SystemTest.ExchangeDispositionTest do
 
       row = await_row(tenant, path)
       assert row.status_code == 200
-      assert row.disposition == :client_aborted
-      assert row.abort_phase == :response_body
+      assert row.termination == :client_aborted
+      assert row.termination_phase == :response_body
       assert row.response_advertised_bytes == @big
       assert row.response_delivered_bytes < @big
     end
@@ -223,9 +223,9 @@ defmodule ReactiveProxy.SystemTest.ExchangeDispositionTest do
 
       row = await_row(tenant, path)
       assert row.status_code == 200
-      assert row.disposition == :upstream_aborted
-      assert row.abort_phase == :response_body
-      assert row.abort_reason == :upstream_closed
+      assert row.termination == :upstream_aborted
+      assert row.termination_phase == :response_body
+      assert row.termination_reason == :upstream_closed
     end
 
     test "4. client drops mid-upload ⇒ NO status, client aborted, request body — not a 502", %{
@@ -255,12 +255,12 @@ defmodule ReactiveProxy.SystemTest.ExchangeDispositionTest do
 
       row = await_row(tenant, path)
       assert row.status_code == nil
-      assert row.disposition == :client_aborted
-      assert row.abort_phase == :request_body
-      assert row.abort_reason == :inbound_recv_failed
+      assert row.termination == :client_aborted
+      assert row.termination_phase == :request_body
+      assert row.termination_reason == :inbound_recv_failed
     end
 
-    test "6. a complete exchange ⇒ delivered, pair agrees with the body size", %{
+    test "6. a complete exchange ⇒ NO termination, pair agrees with the body size", %{
       tenant: tenant
     } do
       path = unique_path("ok")
@@ -279,9 +279,9 @@ defmodule ReactiveProxy.SystemTest.ExchangeDispositionTest do
 
       row = await_row(tenant, path)
       assert row.status_code == 200
-      assert row.disposition == :delivered
-      assert row.abort_phase == nil
-      assert row.abort_reason == nil
+      assert row.termination == nil
+      assert row.termination_phase == nil
+      assert row.termination_reason == nil
       assert row.response_delivered_bytes == 2
       assert row.response_advertised_bytes == 2
     end

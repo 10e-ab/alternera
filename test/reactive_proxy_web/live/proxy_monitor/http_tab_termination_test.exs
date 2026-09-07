@@ -177,6 +177,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
       refute has_element?(view, "#status-no-response-#{delivered_nil.id}")
       refute has_element?(view, "#status-pending-#{delivered_nil.id}")
     end
+
+    # A 2xx is the majority and the uninteresting case, so it carries no
+    # fill — the eye should land on the codes that need attention. 4xx/5xx
+    # keep theirs.
+    test "a 2xx status badge has no colour", %{conn: conn, delivered_nil: ok} do
+      {:ok, view, html} = live(conn, "/monitor")
+
+      assert has_element?(view, row(ok.id))
+
+      classes =
+        html
+        |> Floki.parse_document!()
+        |> Floki.find(~s(#{row(ok.id)} [data-col-id="status"] [role="status"]))
+        |> Floki.attribute("class")
+        |> Enum.join(" ")
+
+      assert classes =~ "bg-transparent"
+      refute classes =~ "bg-green"
+      refute classes =~ "bg-[#"
+    end
   end
 
   describe "time column" do
