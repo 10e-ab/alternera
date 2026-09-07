@@ -90,6 +90,40 @@ changes no password; with several enabled ones the zero-arity form refuses
 as ambiguous and the operator passes the email to
 `reset_admin_password/1`.
 
+=== Disabling a tenant
+
+A disabled tenant is refused at identity establishment, and every surface
+refuses it the same way: as an unknown subject rather than a recognised one
+that is turned away. The forward door answers 407, an inbound client
+certificate resolves to an unknown fingerprint, a reverse site answers 421,
+and the programmatic surfaces report a missing tenant. Nothing leaks the
+fact that the tenant exists. Tenant-management routes are deliberately
+exempt on the JSON:API, or a disabled tenant could never be re-enabled;
+MCP has no such exemption and cannot re-enable one.
+
+How quickly this takes effect differs by credential type, and the difference
+is worth knowing before an incident. The basic-auth cache stores only the
+result of the expensive Bcrypt verification, never the user's continued
+right to authenticate: every cache hit re-checks the proxy user's status
+against the database first, so revocation is immediate even on a node the
+write-hook invalidation never reached. IP authentication is the other shape.
+It is served from a periodically refreshed table, so disabling is bound by
+that refresh rather than immediate.
+
+The status re-check has three outcomes, not two. Active serves the cached
+entry, inactive drops it and refuses, and a database that cannot answer is
+treated as no evidence either way and serves the cached entry. A transient
+database failure must not lock out every authenticated client at once.
+
+For the same reason, re-enabling a tenant *reloads* its IP rows rather than
+deleting them. The miss path declines to reload while the last refresh is
+still fresh, so deleting the rows would leave a re-enabled tenant locked out
+until the TTL expired — and failing that whole window would trip the
+authentication rate limiter as well.
+
+In-flight connections are not torn down. Disabling stops new identities from
+being established; it does not interrupt traffic already flowing.
+
 === Roles and policies
 
 `Accounts.TenantRole` answers "is this user a tenant admin of that
@@ -301,6 +335,24 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
 set of plain on-off toggles for probes, scenarios and the Observatory,
 read from the same configuration key, and is not licensing.
 
+==== Where a licence gate has to live
+
+A gate implemented as an Ash policy protects only callers that run through
+authorization. Several paths deliberately do not: the system controller and
+parts of the MCP surface act with authorization disabled, and a resource
+policy is simply never consulted there. A gate written once, in the policy,
+would therefore be enforced on the UI and silently absent everywhere else.
+
+The pattern that holds is to gate at the point the data is accepted rather
+than at the point it is authorized. `Tenant.strip_unlicensed_settings/1`
+removes non-default licensed fields from an incoming attribute map, and the
+surfaces that bypass policies call it explicitly. The reverse-proxy gate is
+written as an Ash *validation* rather than a policy for the same reason:
+validations run before authorization, so the check holds even for a system
+actor. Retention uniformity is enforced in the worker, which reads the one
+retention value for every table when the installation is unlicensed, rather
+than trusting the stored per-table values.
+
 === Settings
 
 Tenant settings live as attributes on `Accounts.Tenant`, edited one
@@ -369,8 +421,12 @@ refuses unless the tenant is disabled, has no other members, and holds
 none of the user-authored content or credentials it lists (tests, rules,
 variables, API keys, every certificate kind, reverse sites and more), and
 the error names each blocker with a count. What goes with the tenant is
-its proxy users, memberships, all recorded traffic (partitions dropped,
-rows in the default partitions deleted), notifications, compiled modules,
+its proxy users, memberships, all recorded traffic (partitions dropped
+after the transaction commits, never inside it, because a `DROP` there
+would hold `ACCESS EXCLUSIVE` on all ten global traffic parents until
+commit and could exhaust `max_locks_per_transaction` — every other tenant's
+traffic would stall behind one deletion; rows in the default partitions
+deleted), notifications, compiled modules,
 body files and pending jobs. Users, the Observatory tables and the Oban
 history are never touched. The admin UI, the MCP tool and the JSON:API
 route all run the same code.

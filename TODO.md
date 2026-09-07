@@ -180,6 +180,18 @@ Ideas and features that might be worth exploring but aren't committed yet:
     tenant that has not configured `mask_body_patterns`, which defaults to
     empty — plus the token cache's key, skew, single-flight and negative
     caching, and why the licence check sits in `AuthHostMatcher.match/2`.
+  - PROGRESS 2026-09-07: tenancy-and-auth done. Added a "Disabling a tenant"
+    section (refused as an UNKNOWN subject on every surface; immediate for
+    basic auth because the cache holds only the Bcrypt result and re-checks
+    status on every hit, but TTL-bound for IP auth; the third outcome where a
+    DB that cannot answer serves the cached entry; why re-enable RELOADS the
+    IP rows rather than deleting them; in-flight connections keep running), a
+    "Where a licence gate has to live" section (a policy protects nothing on
+    an `authorize?: false` path, hence `strip_unlicensed_settings/1`, the
+    reverse-proxy gate as a validation, retention enforced in the worker),
+    and why partition drops run after the transaction. Not written: the rate
+    limiter's persisted-counter detail, which the entry itself flags as the
+    open H7 defect rather than settled behaviour.
   - streaming-path: StreamBudget admission — recovery targets 75% and is capped
     at 85% of the last level a decrease fired at; `claim_stream/1` refuses only
     above `max(budget, Σ advertised max_concurrent_streams)` read from the
