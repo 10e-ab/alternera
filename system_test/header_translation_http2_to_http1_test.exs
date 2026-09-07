@@ -145,7 +145,6 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
       # Note: Bandit HTTP/2 (v1.10.2) has a limitation where calling
       # put_resp_header/3 multiple times with the same header name only
       # sends the LAST value. This is a Bandit HTTP/2 bug, not a proxy bug.
-      # See: docs/HEADER_TRANSLATION_ISSUES_ROOT_CAUSE.md
       # The proxy correctly handles multi-value headers when it receives them.
       assert set_cookies != []
       # At minimum, we should get the last Set-Cookie header

@@ -184,7 +184,6 @@ A one-page reference for all HTTP/1.1 ↔ HTTP/2 protocol boundary tests.
 ## 📖 Documentation Links
 
 - **[Protocol Testing Guide](../docs/PROTOCOL_TESTING_GUIDE.md)** - Full documentation
-- **[Completion Summary](../docs/PROTOCOL_TEST_COMPLETION_SUMMARY.md)** - Implementation details
 - **[System Test README](README.md)** - Directory overview
 
 ## 🎯 Key Metrics

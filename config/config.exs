@@ -241,8 +241,6 @@ config :reactive_proxy,
     #
     # RFC 7540: If MAX_CONCURRENT_STREAMS is not advertised, there is no limit.
     # The proxy correctly interprets nil as :infinity per the spec.
-    #
-    # See: docs/INFINITY_FIX_PROPOSAL.md for implementation details
     outbound_http2_max_concurrent_streams_fallback: 100,
     outbound_http2_max_connections_per_host: 20,
     outbound_http2_busy_threshold: 0.8,

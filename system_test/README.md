@@ -299,8 +299,6 @@ This checks:
 For detailed information on protocol testing:
 
 - **[Protocol Testing Guide](../docs/PROTOCOL_TESTING_GUIDE.md)** - Comprehensive guide
-- **[Protocol Test Completion Summary](../docs/PROTOCOL_TEST_COMPLETION_SUMMARY.md)** - Implementation summary
-- **[System Testing Overview](../docs/SYSTEM_TESTING.md)** - General system testing info
 
 ## 🤖 CI/CD
 

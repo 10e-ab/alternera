@@ -421,4 +421,4 @@ To see load test traffic in the monitor UI:
 ## Related Documentation
 
 - [TUNING.md](TUNING.md) - Performance tuning, configuration parameters, and monitoring
-- `docs/GENERIC_STREAM_BUFFER_DESIGN.md` - High-frequency message handling
+- `docs/internals/chapters/observability.adoc` - High-frequency message handling

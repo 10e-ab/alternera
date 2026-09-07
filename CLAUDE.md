@@ -236,10 +236,11 @@ end
 - Tab-aware: Use `update_active_streams/2` when switching tabs
 - Pause-aware: Use `update_pause_state/3` for pause/resume
 - Graceful degradation: Messages dropped when buffer full (better than crash)
-- See `docs/GENERIC_STREAM_BUFFER_DESIGN.md` for complete architecture
+- See the "Live views and the stream buffer" section of
+  `docs/internals/chapters/observability.adoc` for the architecture
 
 * All test scripts should be placed in the `scripts` directory, such as `scripts/test.sh`
-* All docs should be placed in the `docs` directory, such as `docs/PERFORMANCE_GUIDLINES.md`
+* All docs should be placed in the `docs` directory, such as `docs/METRICS.md`
 
 ## Internals guide (`docs/internals/`)
 

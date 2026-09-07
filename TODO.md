@@ -109,15 +109,28 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Documentation
 
-- [ ] Remove the docs superseded by the internals guide (`docs/internals/`)
-  - The guide is self-contained and no longer points at these. Each is a
-    design or implementation write-up whose mechanism the guide now describes;
-    check nothing still open in them is lost, then delete them and update the
-    CLAUDE.md pointers: `docs/WS_RECORDER_DROP_RETHINK.md` (recording chapter),
-    `docs/GENERIC_STREAM_BUFFER_DESIGN.md` (observability),
-    `docs/COMPILED_RULE_MATCHING.md` (interception),
-    `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md` (multi-instance),
-    `docs/BODY_MUTATION_DEPRECATION.md` (interception).
+- [x] Remove the docs superseded by the internals guide (`docs/internals/`)
+  - Done 2026-09-07 for two of the five: `COMPILED_RULE_MATCHING.md` (the
+    guide's "Compiling rules and tests" section covers it; nothing but this
+    list referenced it) and `GENERIC_STREAM_BUFFER_DESIGN.md` (the guide's
+    "Live views and the stream buffer" section covers it; the CLAUDE.md and
+    `load_test/LOAD_TEST.md` pointers now name the chapter).
+  - The other three stay, because the premise above — that the guide describes
+    their mechanism and nothing points at them — does not hold:
+    - `BODY_MUTATION_DEPRECATION.md` is named in **user-facing error messages**
+      (`rules_compiler.ex:88,93`, `transformation.ex:147`) as the migration
+      guidance for a refused rule, and the interception chapter does not cover
+      body mutation at all. Deleting it breaks a message shown to operators.
+    - `WS_RECORDER_DROP_RETHINK.md` is cited from **27 `lib/` and `test/`
+      files** as the rationale for specific mechanisms. It is also not simply
+      superseded: the guide's recording chapter says backpressure does not
+      exist ("by measurement rather than by omission"), while this document is
+      the decision record for the never-drop policy. Reconcile the two before
+      deleting either.
+    - `MULTI_INSTANCE_DEPLOYMENT_PLAN.md` carries the HAProxy/LB rollout recipe
+      that `deploy/ha-example/` derives from (20 mentions here, 2 in the guide
+      chapter, which covers identity and convergence rather than deployment).
+      It already labels itself a dated decision record pointing at the guide.
   - Operator and reference docs stay: `METRICS.md`, `SYSTEM_NOTIFICATIONS.md`,
     `REVERSE_PROXY.md`, `MCP_README.md`, `STORAGE_CONFIGURATION.md`,
     `FREE_MODE.md`, `LICENSED_FEATURES.md`, `AUTO_MOCK_HEADERS.md`,
