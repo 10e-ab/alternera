@@ -1,0 +1,14 @@
+{
+  "name": "docs-screenshots",
+  "private": true,
+  "description": "Maintainer-run screenshot capture for the in-app user guide (never part of the app or CI).",
+  "type": "module",
+  "scripts": {
+    "capture": "node capture.mjs"
+  },
+  "dependencies": {
+    "pixelmatch": "^7.1.0",
+    "playwright": "^1.55.0",
+    "pngjs": "^7.0.0"
+  }
+}

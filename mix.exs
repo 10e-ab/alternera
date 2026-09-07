@@ -180,10 +180,12 @@ defmodule ReactiveProxy.MixProject do
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ecto.create --quiet", "ecto.migrate --quiet", "ash.setup --quiet", "test"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
-      "assets.build": ["tailwind reactive_proxy", "esbuild reactive_proxy"],
+      "assets.build": ["tailwind reactive_proxy", "esbuild reactive_proxy", "esbuild docs"],
       "assets.deploy": [
         "tailwind reactive_proxy --minify",
         "esbuild reactive_proxy --minify",
+        "esbuild docs --minify",
+        "cmd scripts/check_docs_bundle_size.sh",
         "phx.digest"
       ],
       # `credo --strict` runs BEFORE `test`: CI gates on it, it takes ~11s

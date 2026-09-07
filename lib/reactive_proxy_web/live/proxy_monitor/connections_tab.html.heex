@@ -95,6 +95,7 @@
           {@conn_active_filter_count}
         </span>
       </button>
+      <.help_link topic={:monitor_connections} />
       <%= if @filters_collapsed do %>
         <form id="conn-time-range-form" phx-change="change_conn_time_range" phx-target={@myself}>
           <select

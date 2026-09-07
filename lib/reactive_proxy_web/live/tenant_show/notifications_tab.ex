@@ -152,7 +152,9 @@ defmodule ReactiveProxyWeb.TenantShow.NotificationsTab do
         <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
           <div class="flex items-center justify-between">
             <div>
-              <h2 class="text-lg font-semibold text-gray-900 dark:text-white">Notifications</h2>
+              <h2 class="text-lg font-semibold text-gray-900 dark:text-white flex items-center gap-2">
+                Notifications <.help_link topic={:tenant_notifications} />
+              </h2>
               <p class="text-sm text-gray-500 dark:text-gray-300">
                 All notifications for this tenant, including dismissed ones.
               </p>

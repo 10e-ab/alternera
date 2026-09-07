@@ -371,6 +371,7 @@ defmodule ReactiveProxyWeb.Layouts do
     </div>
 
     <.command_palette />
+    <.docs_palette_entries />
 
     <main class="px-4 py-6 sm:px-6 lg:px-8">
       <div class="mx-auto max-w-none space-y-4">
@@ -380,6 +381,30 @@ defmodule ReactiveProxyWeb.Layouts do
 
     <.flash_group flash={@flash} />
     <div id="notification-container" phx-hook="Notification"></div>
+    """
+  end
+
+  # One palette entry per page of the user guide. The palette scans the
+  # page's visible links (offsetParent != null) and skips its own element,
+  # so the list lives in the layout, laid out but clipped away (sr-only), and
+  # is hidden from assistive tech and the tab order — it exists only for the
+  # scanner. Static per build: UserDocs is compiled.
+  defp docs_palette_entries(assigns) do
+    assigns = assign(assigns, :pages, ReactiveProxyWeb.UserDocs.all())
+
+    ~H"""
+    <ul
+      id="docs-palette-entries"
+      data-palette-section="Docs"
+      class="sr-only"
+      aria-hidden="true"
+    >
+      <li :for={page <- @pages}>
+        <.link navigate={~p"/docs/#{page.slug}"} tabindex="-1" data-palette-order="900">
+          Docs: {page.title}
+        </.link>
+      </li>
+    </ul>
     """
   end
 
@@ -409,7 +434,10 @@ defmodule ReactiveProxyWeb.Layouts do
   """
   def theme_toggle(assigns) do
     ~H"""
-    <div class="card relative flex flex-row items-center border-2 border-base-300 bg-base-300 rounded-full">
+    <div
+      id="theme-toggle"
+      class="card relative flex flex-row items-center border-2 border-base-300 bg-base-300 rounded-full"
+    >
       <div class="absolute w-1/3 h-full rounded-full border-1 border-base-200 bg-base-100 brightness-200 left-2/3 [[data-theme-mode=manual][data-theme=light]_&]:left-0 [[data-theme-mode=manual][data-theme=dark]_&]:left-1/3 [[data-theme-mode=system]_&]:left-2/3 transition-[left]" />
 
       <button

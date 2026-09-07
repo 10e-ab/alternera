@@ -2108,7 +2108,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       active_section={:observatory}
     >
       <div>
-        <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">Test Observatory</h1>
+        <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">
+          Test Observatory <.help_link topic={:observatory} />
+        </h1>
 
         <div
           data-palette-section="Navigation"
@@ -2129,6 +2131,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         </div>
 
         <%!-- Configuration tab (targets, schedules, runner status) --%>
+        <div :if={@active_tab == "config"} class="flex justify-end -mb-4">
+          <.help_link topic={:observatory_config} />
+        </div>
         <.config_tab
           :if={@active_tab == "config"}
           runner_available?={@runner_available?}
@@ -2552,6 +2557,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> Compare
               </.link>
             <% end %>
+            <.help_link :if={@active_tab == "system"} topic={:observatory_system} />
             <div :if={@active_tab == "system"} class="relative" data-palette-section="Actions">
               <button
                 type="button"
@@ -2671,6 +2677,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 </div>
               <% end %>
             </div>
+            <.help_link :if={@active_tab == "conformance"} topic={:observatory_conformance} />
             <div
               :if={@active_tab == "conformance"}
               class="relative"
@@ -2816,6 +2823,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 </div>
               <% end %>
             </div>
+            <.help_link :if={@active_tab == "download"} topic={:observatory_download} />
             <div :if={@active_tab == "download"} class="relative" data-palette-section="Actions">
               <button
                 type="button"
@@ -2906,6 +2914,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 </div>
               <% end %>
             </div>
+            <.help_link :if={@active_tab == "load"} topic={:observatory_load} />
             <div :if={@active_tab == "load"} class="relative" data-palette-section="Actions">
               <button
                 type="button"

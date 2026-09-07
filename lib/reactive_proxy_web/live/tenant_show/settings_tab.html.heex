@@ -30,8 +30,8 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Basic Information
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Basic Information <.help_link topic={:settings_basic} />
           </h2>
         </div>
         <%= if @editing_section != "basic" do %>
@@ -593,8 +593,9 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Proxy Settings
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Proxy Settings <.help_link topic={:settings_protocol} />
+            <.help_link topic={:settings_recording} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Configure proxy behavior for this tenant
@@ -1524,8 +1525,8 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Rate Limiting
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Rate Limiting <.help_link topic={:settings_rate_limits} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Configure rate limits for HTTP and WebSocket traffic. When limits are exceeded, recording automatically switches to passthrough mode.
@@ -1838,8 +1839,9 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Connection Pool Tuning
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Connection Pool Tuning <.help_link topic={:settings_pool} />
+            <.help_link topic={:settings_connection_quota} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Configure connection pool settings for this tenant. Leave empty to use global defaults.
@@ -2269,8 +2271,8 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Storage & Buffer Tuning
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Storage & Buffer Tuning <.help_link topic={:settings_storage} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Configure body storage thresholds and exchange buffer settings. Leave empty to use global defaults.
@@ -2418,8 +2420,8 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Monitor
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Monitor <.help_link topic={:settings_monitor} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Configure live monitor behavior. Leave empty to use global defaults.
@@ -2520,8 +2522,8 @@
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
-          <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Testing & Auto-Mock
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Testing & Auto-Mock <.help_link topic={:settings_testing} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             Configure test list defaults and auto-mock header behavior

@@ -270,6 +270,23 @@ what the spec says; verify against `lib/` and `config/`, never against
 - Never run `.specify/scripts/bash/update-agent-context.sh`; it empties
   this file.
 
+## User guide (`docs/user/`)
+
+`docs/user/*.md` is the in-app user guide, compiled into
+`ReactiveProxyWeb.UserDocs` at build time and served at `/docs`
+(authoring conventions: `docs/user/README.md`). When a change alters a
+documented behaviour, a UI surface, a settings field or a tool, update the
+page in the same change and bump its `verified:` marker to the current
+`version:` in `mix.exs`. A new LiveView page, `<:tab>` or settings group
+needs a topic in `UserDocs.Help`, a `<.help_link topic={:…} />` in its
+heading and an entry in `UserDocs.Coverage` — the coverage test fails
+otherwise. The four `reference-*` pages are generated from the code: never
+edit their output, fix the attribute description, tool description or
+feature description at the source. Prose says "gate" or "licensing"; only
+the badge says "Pro" (a ` [pro]` heading suffix or `licensed:` front
+matter). Screenshots are a maintainer job (`scripts/docs_screenshots/`),
+never CI. Never run `.specify/scripts/bash/update-agent-context.sh`.
+
 ## Connecting to Running Instance
 When the Phoenix server is started with `iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server`, you can connect to it remotely and run commands:
 

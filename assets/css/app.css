@@ -589,6 +589,11 @@
 .docs-prose li { @apply my-1; }
 .docs-prose a { @apply link link-primary; }
 .docs-prose strong { @apply font-semibold; }
+/* The one place "Pro" appears: a gated page or section (UserDocs `licensed:` / `[pro]`). */
+.docs-pro-badge {
+  @apply inline-flex items-center align-middle rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider;
+  @apply bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200;
+}
 .docs-prose blockquote {
   @apply border-l-4 border-base-300 pl-4 italic opacity-80;
 }

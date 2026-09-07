@@ -6,7 +6,10 @@ defmodule ReactiveProxyWeb.UserDocs do
   and Makeup highlights its fenced code blocks while `mix compile` runs, so
   the release carries the rendered HTML as literals in this module and needs
   neither the Markdown files nor the renderers at runtime. Editing a page
-  recompiles the module.
+  recompiles the module. Four more pages are not files at all: the
+  generators under `ReactiveProxyWeb.UserDocs.Generated` emit Markdown from
+  the code (tenant settings, MCP tools, JSON:API routes, licensed features)
+  and it goes through the same builder, so those pages cannot drift.
 
   Each file starts with a YAML front matter block:
 
@@ -15,32 +18,48 @@ defmodule ReactiveProxyWeb.UserDocs do
       section: Basics
       order: 1
       summary: Point a client at the proxy and see the first exchange.
+      verified: "0.1.0"
+      licensed: reverse_proxy      # optional: the page describes a gated feature
       ---
 
-  The slug is the file name without `.md`. Rendering conventions:
+  `section` is one of `section_names/0`; `verified` is the release the page
+  was last checked against (`mix docs.verify_report` lists the pages that
+  fall behind); `licensed` must name a `ReactiveProxy.Licensing` feature and
+  renders the badge. The slug is the file name without `.md`. Rendering
+  conventions (all enforced by `ReactiveProxyWeb.UserDocs.Builder`):
 
     * Fenced code blocks tagged `elixir`, `iex` or `json` are
       highlighted by Makeup into `<pre class="highlight">`; the two theme
       stylesheets come from `stylesheet/0`. Other languages render as plain
       `<pre><code>`.
     * A block tagged `mermaid` becomes a `<pre phx-hook="MermaidDiagram">`
-      that the browser renders in the current theme.
-    * `h2`/`h3` headings get slug ids and are collected into `page.toc`.
-    * A link to `other-page.md` is rewritten to `/docs/other-page`.
+      that the browser renders in the current theme. Only the diagram types
+      in `Builder.mermaid_keywords/0` are allowed — the docs bundle is
+      budgeted for those.
+    * `h2`/`h3` headings get GitHub-style ids and are collected into
+      `page.toc`. A heading ending in ` [pro]` describes a gated section: it
+      renders a badge, and the marker is dropped from the id and the toc.
+    * A link to `other-page.md#heading` is rewritten to `/docs/other-page#heading`.
     * Images live in `docs/user/images/` and are referenced relatively
       (`images/foo.png`) so GitHub shows them; at compile time they are
       copied to `priv/static/images/docs/` and the `src` is rewritten to
       that path. An image named `foo-light.<ext>` is emitted together with
-      its `foo-dark.<ext>` sibling inside `<span class="docs-shot">`, and
-      CSS shows the one matching the active theme. For GitHub, write both
-      with its `#gh-light-mode-only` / `#gh-dark-mode-only` suffixes; the
-      builder strips them and drops the dark-only entry.
+      its `foo-dark.<ext>` sibling (which must exist) inside
+      `<span class="docs-shot">`, and CSS shows the one matching the active
+      theme. For GitHub, write both with its `#gh-light-mode-only` /
+      `#gh-dark-mode-only` suffixes; the builder strips them and drops the
+      dark-only entry.
+    * Every page and every heading becomes a search entry
+      (`search_index/0`), queried by `ReactiveProxyWeb.UserDocs.Search`.
   """
 
-  alias ReactiveProxyWeb.UserDocs.{Builder, Page}
+  alias ReactiveProxyWeb.UserDocs.{Builder, Generated, Page}
 
   @docs_dir Path.expand("../../docs/user", __DIR__)
-  @paths Path.wildcard(Path.join(@docs_dir, "*.md")) |> Enum.sort()
+  # README.md is the authoring guide for this directory, not a page.
+  @paths Path.wildcard(Path.join(@docs_dir, "*.md"))
+         |> Enum.reject(&(Path.basename(&1) == "README.md"))
+         |> Enum.sort()
 
   for path <- @paths, do: @external_resource(path)
 
@@ -64,15 +83,30 @@ defmodule ReactiveProxyWeb.UserDocs do
   @light_style :tango_style
   @dark_style :one_dark_style
 
-  @pages @paths
-         |> Enum.map(&Builder.build_page/1)
-         |> Enum.sort_by(&{&1.section, &1.order, &1.title})
+  # The generators are called here, in the module body, so a change to a
+  # settings attribute, a tool, a JSON:API route or a feature description
+  # recompiles the generator, then this module, then Help.
+  @generators [
+    {"reference-settings", Generated.Settings},
+    {"reference-mcp-tools", Generated.McpTools},
+    {"reference-json-api", Generated.JsonApi},
+    {"reference-licensing", Generated.Licensing}
+  ]
+
+  @section_order Builder.section_names() |> Enum.with_index() |> Map.new()
+
+  @pages (Enum.map(@paths, &Builder.build_page/1) ++
+            Enum.map(@generators, fn {slug, mod} ->
+              Builder.build_page_from_string(slug, mod.markdown())
+            end))
+         |> Enum.sort_by(&{Map.fetch!(@section_order, &1.section), &1.order, &1.title})
   @slugs Enum.map(@pages, & &1.slug)
 
   duplicates = @slugs -- Enum.uniq(@slugs)
   if duplicates != [], do: raise(ArgumentError, "duplicate doc slugs: #{inspect(duplicates)}")
 
   @stylesheet Builder.stylesheet(@light_style, @dark_style)
+  @search_index Enum.flat_map(@pages, & &1.sections)
 
   # ── read (runtime) ───────────────────────────────────────────────────
 
@@ -80,12 +114,16 @@ defmodule ReactiveProxyWeb.UserDocs do
   @spec all() :: [Page.t()]
   def all, do: @pages
 
-  @doc "Pages grouped by section, in reading order."
+  @doc "The sections of the guide in reading order; see `sections/0`."
+  @spec section_names() :: [String.t()]
+  def section_names, do: Builder.section_names()
+
+  @doc "Pages grouped by section, in reading order (empty sections omitted)."
   @spec sections() :: [{String.t(), [Page.t()]}]
   def sections do
     @pages
     |> Enum.group_by(& &1.section)
-    |> Enum.sort_by(fn {section, [first | _]} -> {first.order, section} end)
+    |> Enum.sort_by(fn {section, _pages} -> Map.fetch!(@section_order, section) end)
   end
 
   @doc "Looks a page up by slug."
@@ -104,6 +142,26 @@ defmodule ReactiveProxyWeb.UserDocs do
       [{_section, [page | _]} | _] -> page
       [] -> nil
     end
+  end
+
+  @doc "One entry per page and per heading, for `ReactiveProxyWeb.UserDocs.Search`."
+  @spec search_index() :: [Page.search_entry()]
+  def search_index, do: @search_index
+
+  @doc "The release this build is: `version:` in `mix.exs`."
+  @spec app_version() :: String.t()
+  def app_version, do: to_string(Application.spec(:reactive_proxy, :vsn))
+
+  @doc """
+  Written pages whose `verified` marker is older than `version` (default:
+  `app_version/0`). Generated pages are never stale. `mix docs.verify_report`
+  prints them before a release is tagged.
+  """
+  @spec stale_pages(String.t()) :: [Page.t()]
+  def stale_pages(version \\ app_version()) do
+    Enum.filter(@pages, fn page ->
+      not page.generated and Version.compare(page.verified, version) == :lt
+    end)
   end
 
   @doc """

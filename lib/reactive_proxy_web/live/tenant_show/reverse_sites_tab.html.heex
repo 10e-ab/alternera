@@ -12,6 +12,12 @@
     title="Reverse Proxy"
     description="Tenant-level master switch for serving reverse-proxy sites. Individual sites below are only served while this is enabled."
   >
+    <:action>
+      <%!-- Two surfaces share this header: the Reverse Sites tab and the
+           reverse_proxy settings group whose master switch lives here. --%>
+      <.help_link topic={:reverse_sites} />
+      <.help_link topic={:settings_reverse_proxy} />
+    </:action>
     <.reactive_alert_box
       :if={@master_switch_error}
       variant="error"

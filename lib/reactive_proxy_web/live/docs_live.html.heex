@@ -11,12 +11,64 @@
   </style>
 
   <div id="docs" class="w-full flex flex-col gap-8 lg:flex-row lg:items-start">
-    <%!-- Section navigation --%>
+    <%!-- Search and section navigation --%>
     <nav
       id="docs-nav"
       aria-label="Documentation pages"
       class="w-full shrink-0 lg:w-56 lg:sticky lg:top-20"
     >
+      <form
+        id="docs-search-form"
+        phx-change="search"
+        phx-submit="open_first"
+        class="mb-4"
+        data-palette-exclude
+      >
+        <label for="docs-search" class="sr-only">Search the docs</label>
+        <input
+          id="docs-search"
+          type="search"
+          name="q"
+          value={@query}
+          placeholder="Search the docs…"
+          autocomplete="off"
+          phx-debounce="150"
+          class="w-full px-2 py-1.5 rounded-md text-sm border border-gray-300 bg-white text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+        />
+      </form>
+
+      <%= if @results do %>
+        <div id="docs-search-results" class="mb-5">
+          <h2 class="px-2 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+            Results
+          </h2>
+          <p
+            :if={@results == []}
+            id="docs-search-empty"
+            class="px-2 py-1 text-sm text-gray-500 dark:text-gray-400"
+          >
+            Nothing matches “{@query}”.
+          </p>
+          <ul class="space-y-0.5">
+            <li :for={result <- @results}>
+              <.link
+                navigate={ReactiveProxyWeb.DocsLive.result_path(result)}
+                class="block px-2 py-1.5 rounded-md text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+              >
+                <span class="font-medium text-gray-900 dark:text-white">{result.title}</span>
+                <span :if={result.heading} class="text-gray-500 dark:text-gray-400">
+                  › {result.heading}
+                </span>
+                <span :if={result.pro?} class="docs-pro-badge">Pro</span>
+                <span class="block text-xs text-gray-500 dark:text-gray-400 truncate">
+                  {result.snippet}
+                </span>
+              </.link>
+            </li>
+          </ul>
+        </div>
+      <% end %>
+
       <%= for {section, pages} <- @sections do %>
         <div class="mb-5">
           <h2 class="px-2 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
@@ -47,8 +99,35 @@
     <%!-- Page --%>
     <article id="docs-page" class="min-w-0 flex-1">
       <%= if @page do %>
-        <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{@page.title}</h1>
+        <h1 class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
+          {@page.title}
+          <span
+            :if={@page.licensed}
+            id="docs-pro-badge"
+            class="docs-pro-badge"
+            title={"Part of the #{@page.licensed} feature; see the licensed features reference"}
+          >
+            Pro
+          </span>
+        </h1>
         <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">{@page.summary}</p>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          <span :if={@page.generated} id="docs-generated">Generated from the code of this build.</span>
+          <span :if={!@page.generated} id="docs-verified">
+            Verified against release {@page.verified}<span :if={@page.verified != @app_version}> (this build is {@app_version})</span>.
+          </span>
+        </p>
+        <p
+          :if={!@feature_enabled}
+          id="docs-not-enabled"
+          class="mt-3 px-3 py-2 rounded-md text-sm bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-900/30 dark:text-amber-200 dark:border-amber-800"
+        >
+          Not enabled on this installation. The feature this page describes is
+          gated by licensing; see <.link
+            navigate={~p"/docs/reference-licensing"}
+            class="underline"
+          >licensed features</.link>.
+        </p>
         <%!-- Pre-rendered, trusted HTML from UserDocs. No phx-no-curly-interpolation:
              that attribute makes `{` literal, and the formatter rewrites <%= %>
              to `{...}` here, which would then print the expression as text. --%>
@@ -56,7 +135,7 @@
           id="docs-content"
           class="docs-prose mt-6"
           phx-hook="DocsHash"
-          data-docs-js={~p"/assets/js/docs.js"}
+          data-docs-js={~p"/assets/js/docs/docs.js"}
         >
           {Phoenix.HTML.raw(@page.html)}
         </div>
@@ -79,7 +158,7 @@
         On this page
       </h2>
       <ul class="space-y-0.5 text-sm">
-        <li :for={{level, id, text} <- @page.toc}>
+        <li :for={{level, id, text, _pro} <- @page.toc}>
           <a
             href={"##{id}"}
             class={[

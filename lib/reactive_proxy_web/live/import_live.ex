@@ -91,7 +91,9 @@ defmodule ReactiveProxyWeb.ImportLive do
     >
       <div class="w-full">
         <div class="mb-6">
-          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Import</h1>
+          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+            Import <.help_link topic={:import_export} />
+          </h1>
           <p :if={@import_tenant_name} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
             Importing to
             <span class="font-medium text-gray-900 dark:text-white">{@import_tenant_name}</span>

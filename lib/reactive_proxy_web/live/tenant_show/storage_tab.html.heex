@@ -108,7 +108,7 @@
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
             <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
-              Retention Policies <.help_link topic={:retention} />
+              Retention Policies <.help_link topic={:settings_retention} />
             </h2>
             <%= if @editing_section == "retention_policies" do %>
               <button
@@ -390,8 +390,8 @@
     <%!-- Storage Section --%>
     <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
       <div class="px-4 py-5 sm:p-6">
-        <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
-          Storage Cleanup
+        <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4 flex items-center gap-2">
+          Storage Cleanup <.help_link topic={:storage} />
         </h2>
 
         <%!-- Storage Statistics --%>

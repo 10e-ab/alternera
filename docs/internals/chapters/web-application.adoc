@@ -168,3 +168,33 @@ considers the value malformed, so server-side validation of junk text
 never runs; nothing in the app currently works around it, so a numeric
 field's server-side validation only sees values the browser already
 accepted.
+
+=== The user guide
+
+`/docs` and `/docs/:slug` are `DocsLive`, and the pages it shows are
+literals in `ReactiveProxyWeb.UserDocs`: every `docs/user/*.md` file is an
+`@external_resource`, parsed by Earmark and highlighted by Makeup while
+`mix compile` runs (`UserDocs.Builder`, a separate module because a module
+cannot call its own functions while it is being defined). A release carries
+the rendered HTML and needs neither the Markdown nor the renderers. The
+builder enforces the page format: the eight section names, a `verified:`
+release marker on every written page, `licensed:` naming a
+`ReactiveProxy.Licensing` feature, a ` [pro]` heading suffix that renders
+the badge and is dropped from the heading id, a mermaid block limited to
+the diagram types the docs bundle is budgeted for
+(`scripts/check_docs_bundle_size.sh`), and a `-light` image whose `-dark`
+twin must exist. Four pages are not files: the generators under
+`UserDocs.Generated` emit Markdown from `Tenant.settings_field_groups/0`,
+`AshAi.Info.tools/1` on the MCP domain, the JSON:API routes of the mounted
+domains and `Licensing.features/0`, and it goes through the same builder,
+so the reference cannot drift from the code. Contextual help is
+`<.help_link topic={:atom} />`: `UserDocs.Help` maps every topic to a page
+and heading and fails compilation when either is missing, and
+`UserDocs.Coverage` lists every page, tab and settings group with its topic
+so a test can compare it against the router, the `<:tab>` literals and the
+settings groups. Search scores the compile-time index in
+`UserDocs.Search`; the command palette gets one entry per page from a
+visually hidden list in `Layouts.app`, because the palette's scanner skips
+its own element. Mermaid renders in the browser from a second esbuild
+entry (`assets/js/docs.js`, ESM with code splitting) that the
+`MermaidDiagram` hook loads as a module only on pages with a diagram.

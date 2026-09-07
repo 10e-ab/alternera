@@ -3,8 +3,10 @@
     title="Authorization Profiles"
     description="Bind a hostname pattern to OAuth2 or static-token credentials so probe/replay requests to that host are automatically authorized."
   >
-    <:action :if={@is_admin}>
+    <:action>
+      <.help_link topic={:auth_profiles} />
       <.reactive_button
+        :if={@is_admin}
         type="button"
         variant="primary"
         phx-click="show_create_profile_modal"

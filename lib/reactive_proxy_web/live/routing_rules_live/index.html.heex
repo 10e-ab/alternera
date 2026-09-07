@@ -21,7 +21,9 @@
     <div :if={@tenant_id != nil}>
       <div class="mb-4 flex justify-between items-start">
         <div>
-          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Routing Rules</h1>
+          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+            Routing Rules <.help_link topic={:rules} />
+          </h1>
           <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
             Configure request routing and transformation rules
           </p>
@@ -59,6 +61,9 @@
       </div>
 
       <div :if={@active_tab == "rules"}>
+        <div class="flex justify-end mb-2">
+          <.help_link topic={:rules_list} />
+        </div>
         <.compilation_status_bar
           :if={has_compile_permission?(@current_user, @tenant_id)}
           tenant_id={@tenant_id}

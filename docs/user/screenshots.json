@@ -1,0 +1,582 @@
+{
+  "defaults": {
+    "viewport": {
+      "width": 1280,
+      "height": 800,
+      "scale": 2
+    }
+  },
+  "entries": [
+    {
+      "id": "theme-toggle",
+      "route": "/monitor",
+      "actions": [],
+      "clip": "#theme-toggle",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "getting-started"
+      ]
+    },
+    {
+      "id": "monitor-http",
+      "route": "/monitor",
+      "actions": [],
+      "clip": "#monitor-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "recording"
+      ]
+    },
+    {
+      "id": "monitor-http-filters",
+      "route": "/monitor",
+      "actions": [
+        {
+          "click": "[data-palette-expand-filters]"
+        },
+        {
+          "wait": "#filter-form"
+        }
+      ],
+      "clip": "#filter-form",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "recording"
+      ]
+    },
+    {
+      "id": "monitor-exchange-detail",
+      "route": "/monitor",
+      "actions": [
+        {
+          "click": ".main-row-content"
+        },
+        {
+          "wait": "[data-expanded='true']"
+        }
+      ],
+      "clip": "#monitor-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "recording"
+      ]
+    },
+    {
+      "id": "monitor-websocket",
+      "route": "/monitor?tab=websocket",
+      "actions": [],
+      "clip": "#monitor-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "monitor-tabs"
+      ]
+    },
+    {
+      "id": "monitor-websocket-messages",
+      "route": "/monitor?tab=websocket_messages",
+      "actions": [],
+      "clip": "#monitor-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "monitor-tabs"
+      ]
+    },
+    {
+      "id": "monitor-connections",
+      "route": "/monitor?tab=connections",
+      "actions": [],
+      "clip": "#monitor-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "monitor-tabs"
+      ]
+    },
+    {
+      "id": "monitor-passthrough",
+      "route": "/monitor?tab=passthrough",
+      "actions": [],
+      "clip": "#monitor-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "monitor-tabs"
+      ]
+    },
+    {
+      "id": "monitor-ssl-errors",
+      "route": "/monitor?tab=ssl_errors",
+      "actions": [],
+      "clip": "#monitor-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "monitor-tabs"
+      ]
+    },
+    {
+      "id": "monitor-metrics",
+      "route": "/monitor?tab=metrics",
+      "actions": [],
+      "clip": "#monitor-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "monitor-tabs"
+      ]
+    },
+    {
+      "id": "search-simple",
+      "route": "/search",
+      "actions": [],
+      "clip": "page",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "search"
+      ]
+    },
+    {
+      "id": "search-advanced",
+      "route": "/search?mode=advanced",
+      "actions": [],
+      "clip": "page",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "search"
+      ]
+    },
+    {
+      "id": "connecting-clients-ca",
+      "route": "/settings?settings_tab=certificates",
+      "actions": [],
+      "clip": "#settings-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "connecting-clients"
+      ]
+    },
+    {
+      "id": "your-account",
+      "route": "/settings",
+      "actions": [],
+      "clip": "#settings-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "your-account"
+      ]
+    },
+    {
+      "id": "rules-list",
+      "route": "/routing-rules",
+      "actions": [],
+      "clip": "page",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "writing-rules"
+      ]
+    },
+    {
+      "id": "rule-editor",
+      "route": "/routing-rules/new",
+      "actions": [
+        {
+          "wait": "#rule-editor-modal"
+        }
+      ],
+      "clip": "page",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "writing-rules"
+      ]
+    },
+    {
+      "id": "rules-executions",
+      "route": "/routing-rules?tab=executions",
+      "actions": [],
+      "clip": "page",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "writing-rules"
+      ]
+    },
+    {
+      "id": "mocks-spies",
+      "route": "/tests?tab=mocks_spies",
+      "actions": [],
+      "clip": "page",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "mocks"
+      ]
+    },
+    {
+      "id": "variables",
+      "route": "/tenants/:tenant_id?tenants_tab=variables",
+      "actions": [],
+      "clip": "#tenant-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "variables-and-auth-profiles"
+      ]
+    },
+    {
+      "id": "auth-profiles",
+      "route": "/tenants/:tenant_id?tenants_tab=authorization",
+      "actions": [],
+      "clip": "#tenant-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "variables-and-auth-profiles"
+      ]
+    },
+    {
+      "id": "replay",
+      "route": "/monitor",
+      "actions": [
+        {
+          "click": ".main-row-content"
+        },
+        {
+          "wait": "[data-expanded='true']"
+        }
+      ],
+      "clip": "#monitor-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "replay"
+      ]
+    },
+    {
+      "id": "tests-list",
+      "route": "/tests",
+      "actions": [],
+      "clip": "page",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "tests"
+      ]
+    },
+    {
+      "id": "test-editor",
+      "route": "/tests/new",
+      "actions": [],
+      "clip": "page",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "tests"
+      ]
+    },
+    {
+      "id": "test-executions",
+      "route": "/tests?tab=executions",
+      "actions": [],
+      "clip": "page",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "tests"
+      ]
+    },
+    {
+      "id": "scenarios",
+      "route": "/tests?tab=scenarios",
+      "actions": [],
+      "clip": "page",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "scenarios"
+      ]
+    },
+    {
+      "id": "staleness-findings",
+      "route": "/tests",
+      "actions": [],
+      "clip": "page",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "staleness"
+      ]
+    },
+    {
+      "id": "tenant-settings",
+      "route": "/tenants/:tenant_id?tenants_tab=settings",
+      "actions": [],
+      "clip": "#tenant-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "tenant-settings"
+      ]
+    },
+    {
+      "id": "tenant-settings-group",
+      "route": "/tenants/:tenant_id?tenants_tab=settings",
+      "actions": [],
+      "clip": "[data-palette-section='Rate Limiting']",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "tenant-settings"
+      ]
+    },
+    {
+      "id": "tenant-members",
+      "route": "/tenants/:tenant_id?tenants_tab=members",
+      "actions": [],
+      "clip": "#tenant-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "members-and-proxy-users"
+      ]
+    },
+    {
+      "id": "proxy-users",
+      "route": "/tenants/:tenant_id?tenants_tab=proxy",
+      "actions": [],
+      "clip": "#tenant-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "members-and-proxy-users"
+      ]
+    },
+    {
+      "id": "tenant-certificates",
+      "route": "/tenants/:tenant_id?tenants_tab=certificates",
+      "actions": [],
+      "clip": "#tenant-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "certificates"
+      ]
+    },
+    {
+      "id": "upstream-client-certificates",
+      "route": "/tenants/:tenant_id?tenants_tab=client_certificates",
+      "actions": [],
+      "clip": "#tenant-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "certificates"
+      ]
+    },
+    {
+      "id": "storage-tab",
+      "route": "/tenants/:tenant_id?tenants_tab=storage",
+      "actions": [],
+      "clip": "#tenant-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "storage-and-retention"
+      ]
+    },
+    {
+      "id": "tenant-notifications",
+      "route": "/tenants/:tenant_id?tenants_tab=notifications",
+      "actions": [],
+      "clip": "#tenant-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "notifications"
+      ]
+    },
+    {
+      "id": "reverse-sites",
+      "route": "/tenants/:tenant_id?tenants_tab=reverse_sites",
+      "actions": [],
+      "clip": "#tenant-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "reverse-proxy"
+      ]
+    },
+    {
+      "id": "admin-users",
+      "route": "/admin",
+      "actions": [],
+      "clip": "#admin-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "admin-users-and-tenants"
+      ]
+    },
+    {
+      "id": "admin-tenants",
+      "route": "/admin?tab=tenants",
+      "actions": [],
+      "clip": "#admin-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "admin-users-and-tenants"
+      ]
+    },
+    {
+      "id": "system-notifications",
+      "route": "/admin?tab=notifications",
+      "actions": [],
+      "clip": "#admin-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "system-notifications"
+      ]
+    },
+    {
+      "id": "observatory",
+      "route": "/observatory",
+      "actions": [],
+      "clip": "page",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "observatory"
+      ]
+    },
+    {
+      "id": "observatory-run",
+      "route": "/observatory/runs/:run_id",
+      "actions": [],
+      "clip": "page",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "observatory"
+      ]
+    },
+    {
+      "id": "import-export",
+      "route": "/import",
+      "actions": [],
+      "clip": "page",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "import-export"
+      ]
+    },
+    {
+      "id": "api-keys",
+      "route": "/tenants/:tenant_id?tenants_tab=api",
+      "actions": [],
+      "clip": "#tenant-tabs",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "api"
+      ]
+    }
+  ]
+}

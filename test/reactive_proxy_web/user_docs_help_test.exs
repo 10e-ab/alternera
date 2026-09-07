@@ -18,7 +18,7 @@ defmodule ReactiveProxyWeb.UserDocs.HelpTest do
         end
 
       assert {:ok, page} = UserDocs.fetch(slug)
-      if anchor, do: assert(Enum.any?(page.toc, fn {_, id, _} -> id == anchor end))
+      if anchor, do: assert(Enum.any?(page.toc, fn {_, id, _, _} -> id == anchor end))
     end
   end
 

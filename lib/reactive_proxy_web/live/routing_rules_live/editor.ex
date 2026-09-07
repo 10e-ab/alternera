@@ -850,6 +850,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       <div class="flex items-center gap-3 mb-4">
         <h3 class="text-lg font-bold text-gray-900 dark:text-white">
           {if @rule.id, do: "Edit Routing Rule", else: "Create New Routing Rule"}
+          <.help_link topic={:rule_editor} />
         </h3>
         <%= if @rule.id && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
           <button

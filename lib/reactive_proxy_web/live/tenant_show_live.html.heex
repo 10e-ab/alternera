@@ -31,7 +31,7 @@
       <div class="min-w-0">
         <div class="flex flex-wrap items-center gap-2 sm:gap-3">
           <h1 class="text-2xl font-bold text-gray-900 dark:text-white truncate">
-            {@tenant.name}
+            {@tenant.name} <.help_link topic={:tenant} />
           </h1>
           <span class={[
             "px-3 py-1 text-sm font-semibold rounded-full whitespace-nowrap",
@@ -184,12 +184,19 @@
           check={@license_check}
           can_manage={@can_manage_license}
         />
-        <.live_component
-          module={SettingsTab}
-          id="settings-tab"
-          tenant={@tenant}
-          current_user={@current_user}
-        />
+        <div>
+          <%!-- The help link documents the settings below it, not the licence
+                card above, so it sits inside this block rather than the tab. --%>
+          <div class="flex justify-end mb-2">
+            <.help_link topic={:tenant_settings} />
+          </div>
+          <.live_component
+            module={SettingsTab}
+            id="settings-tab"
+            tenant={@tenant}
+            current_user={@current_user}
+          />
+        </div>
       </div>
     <% "api" -> %>
       <%= if ReactiveProxy.Licensing.feature_enabled?(:multi_user) do %>
@@ -319,8 +326,8 @@
     <% "history" -> %>
       <%= if ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
         <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg p-6">
-          <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
-            Settings History
+          <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
+            Settings History <.help_link topic={:version_history} />
           </h2>
           <.live_component
             module={ReactiveProxyWeb.Components.VersionHistory}

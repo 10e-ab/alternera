@@ -3,6 +3,7 @@ title: Getting started
 section: Basics
 order: 1
 summary: Point a client at the proxy and watch the first exchange arrive in the monitor.
+verified: "0.1.0"
 ---
 
 Reactive Proxy sits between your client and the services it talks to. It
@@ -75,5 +76,5 @@ Images in this guide are captured in both themes and the one matching
 your current theme is shown. Flip the toggle in the navigation bar and the
 picture below changes with it.
 
-![The theme toggle in the navigation bar](images/theme-toggle-light.svg#gh-light-mode-only)
-![The theme toggle in the navigation bar](images/theme-toggle-dark.svg#gh-dark-mode-only)
+![The theme toggle in the navigation bar](images/theme-toggle-light.png#gh-light-mode-only)
+![The theme toggle in the navigation bar](images/theme-toggle-dark.png#gh-dark-mode-only)

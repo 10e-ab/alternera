@@ -1,0 +1,64 @@
+defmodule Mix.Tasks.Docs.VerifyReport do
+  @shortdoc "Lists user-guide pages whose verified marker is behind the release"
+
+  @moduledoc """
+  Reports the pages of the in-app user guide (`docs/user/*.md`) whose
+  `verified:` front matter is older than the release, so they can be
+  re-read before a release is tagged.
+
+      mix docs.verify_report
+      mix docs.verify_report --against 0.2.0
+
+  Compares every written page's `verified` marker with the application
+  version (`version:` in `mix.exs`), or with `--against VERSION`. Generated
+  pages are always current and are not listed. Exits 1 when any page is
+  stale. Deliberately not part of `mix precommit` or CI: bumping the
+  version would fail every build until each page has been re-read.
+  """
+
+  use Mix.Task
+
+  alias ReactiveProxyWeb.UserDocs
+
+  @impl Mix.Task
+  def run(args) do
+    case OptionParser.parse(args, strict: [against: :string, help: :boolean]) do
+      {opts, [], []} ->
+        if opts[:help], do: Mix.shell().info(@moduledoc), else: report(opts[:against])
+
+      {_opts, _positional, invalid} ->
+        Mix.raise("unknown arguments #{inspect(invalid)}\n\n" <> @moduledoc)
+    end
+  end
+
+  defp report(against) do
+    version = against || UserDocs.app_version()
+
+    case Version.parse(version) do
+      {:ok, _} -> :ok
+      :error -> Mix.raise("#{inspect(version)} is not a version (expected e.g. 0.1.0)")
+    end
+
+    written = Enum.reject(UserDocs.all(), & &1.generated)
+    stale = UserDocs.stale_pages(version)
+
+    Mix.shell().info(
+      "#{length(written)} written pages, checked against release #{version} " <>
+        "(#{length(UserDocs.all()) - length(written)} generated pages are always current)"
+    )
+
+    case stale do
+      [] ->
+        Mix.shell().info("no stale pages")
+
+      stale ->
+        for page <- stale do
+          Mix.shell().info("  #{String.pad_trailing(page.slug, 32)} verified #{page.verified}")
+        end
+
+        Mix.raise(
+          "#{length(stale)} stale page(s): re-read each against release #{version} and bump its verified marker"
+        )
+    end
+  end
+end

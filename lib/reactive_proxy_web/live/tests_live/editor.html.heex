@@ -26,6 +26,7 @@
                 _ -> "Create New Mock"
               end}
             <% end %>
+            <.help_link topic={:test_editor} />
           </h2>
           <%= if Map.get(@test, :id) && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
             <button

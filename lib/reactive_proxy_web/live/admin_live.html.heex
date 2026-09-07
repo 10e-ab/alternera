@@ -10,7 +10,9 @@
 >
   <div phx-hook="PageVisibility" id="page-visibility"></div>
   <div class="mb-4">
-    <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Admin Panel</h1>
+    <h1 class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
+      Admin Panel <.help_link topic={:admin} />
+    </h1>
     <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
       Manage users and tenants across the system, and review installation-wide notifications
     </p>

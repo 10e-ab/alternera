@@ -2,10 +2,13 @@
 // browser, in the active theme.
 //
 // The element is <pre phx-hook="MermaidDiagram" phx-update="ignore"> whose
-// text is the diagram source. mermaid itself lives in the separate docs.js
-// bundle (its URL is on the nearest [data-docs-js] ancestor) and is loaded
-// once per page load. The diagram is re-rendered whenever data-theme on
-// <html> changes, so the light/dark toggle applies to diagrams too.
+// text is the diagram source. mermaid itself lives in the separate docs
+// bundle (assets/js/docs.js, built as an ES module with code splitting; its
+// URL is on the nearest [data-docs-js] ancestor) and is loaded once per
+// page load as <script type="module">, so mermaid fetches only the chunk of
+// the diagram type on the page. The diagram is re-rendered whenever
+// data-theme on <html> changes, so the light/dark toggle applies to
+// diagrams too.
 
 let mermaidLoader = null;
 
@@ -15,6 +18,7 @@ function loadMermaid(src) {
 
   mermaidLoader = new Promise((resolve, reject) => {
     const script = document.createElement("script");
+    script.type = "module";
     script.src = src;
     script.onload = () => resolve(window.mermaid);
     script.onerror = () => {
@@ -37,7 +41,7 @@ export default {
     this.renderedTheme = null;
 
     const host = this.el.closest("[data-docs-js]");
-    const src = host ? host.dataset.docsJs : "/assets/js/docs.js";
+    const src = host ? host.dataset.docsJs : "/assets/js/docs/docs.js";
 
     this.observer = new MutationObserver(() => this.render());
     this.observer.observe(document.documentElement, {
