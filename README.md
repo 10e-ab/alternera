@@ -1,240 +1,228 @@
 # ReactiveProxy
 
-A powerful HTTP/HTTPS proxy with real-time traffic monitoring, mocking capabilities, and comprehensive request/response inspection.
+An HTTP proxy that records everything passing through it — then lets you act on
+what it caught: search it, rewrite it with rules, answer it with mocks, turn it
+into tests, replay it.
 
-## 🚀 Quick Start
+You get queryable history, not a scrolling log. Every exchange, body, timing and
+TLS detail is a row you can still query weeks later.
 
-### Option 1: Automated Setup (Recommended)
-```bash
-# Clone the repository
-git clone https://github.com/yourusername/reactive_proxy.git
-cd reactive_proxy
+Built for traffic you don't fully control: debugging a third-party API, capturing
+a real request as a regression test, or standing in for an upstream that isn't
+ready yet.
 
-# Run the automated setup script
-./scripts/setup.sh
+HTTP/1.1, HTTP/2 and WebSocket all ride one streaming path — bytes go upstream as
+they arrive, so interception never buffers whole messages.
 
-# Start the application
-make server
-```
+## What it does
 
-### Option 2: Docker + Local Mix (Recommended for Development)
-```bash
-# Clone the repository
-git clone https://github.com/yourusername/reactive_proxy.git
-cd reactive_proxy
+**Records** every exchange — request and response headers and bodies, timing,
+the inbound and outbound connections, TLS details, certificate errors and
+WebSocket messages. Large bodies go to disk and are referenced from the row. The
+recording policy is never to drop: buffers absorb bursts, flushers retry, and
+back-pressure slows traffic instead of shedding it.
 
-# Start PostgreSQL in Docker
-docker-compose -f docker-compose.simple.yml up -d
+**Intercepts HTTPS** by terminating `CONNECT` tunnels with a per-host
+certificate minted from its own CA, so encrypted traffic is recorded in the
+clear. Tunnels can also be passed through blind per configuration.
 
-# Setup and run the app locally
-mix setup
-mix phx.server
-```
+**Rewrites and answers** traffic with routing rules: transform a request or
+response, short-circuit it with a **mock** so the upstream is never touched, or
+attach a **spy** that observes without changing anything.
 
-### Option 3: Full Docker Setup
-For a complete Docker deployment (takes longer to build):
-```bash
-# For development with hot reload
-docker-compose -f docker-compose.dev.yml up
+**Turns traffic into tests.** A recorded exchange becomes a test with matching
+conditions and assertions. Tests can be organised into scenarios, run on demand,
+and checked for staleness when the upstream they were captured from drifts.
 
-# For production-like setup
-docker-compose up -d --build
-```
+**Exposes everything programmatically** through a JSON:API and an MCP server, so
+an AI agent or a script can search exchanges, fetch bodies, create tests and run
+suites.
 
-The compose files carry their own setup notes in their header comments; the dev container's entrypoint migrates and seeds on every start.
+## How it works
 
-### Option 4: Manual Setup
-```bash
-# Install dependencies and setup database
-make setup
+One node opens three kinds of front door, all sharing one database:
 
-# Or do it step by step:
-mix deps.get
-mix ecto.setup
-mix assets.setup
+| Port | Surface | Accepts |
+|---|---|---|
+| `8888` | Forward proxy | Plain HTTP/1.1 proxy requests, HTTP/2 cleartext (prior knowledge or `Upgrade: h2c`), `CONNECT` tunnels, and TLS. TLS here is the *secure ingress*: terminated with the proxy's own certificate, optionally authenticating the client by certificate. |
+| `8443` / `8080` | Reverse proxy | HTTPS and HTTP for hostnames registered as reverse sites. Off by default, and licensed. |
+| `4000` | Web application | LiveView UI, JSON:API under `/api`, MCP under `/mcp`, health probes. |
 
-# Start the server
-mix phx.server
-```
+A request on the forward door passes through admission control, protocol
+classification, authentication (password, source IP, or client certificate),
+interception (rules, mocks, spies, tests), forwarding, and recording. Each of
+those steps has a chapter in the [internals guide](docs/internals/).
 
-## 📋 Prerequisites
+## Quick start
 
-- **Elixir** 1.15+ and **Erlang/OTP** 25+
-- **PostgreSQL** 18+ (required for native `uuidv7()` and `uuid_extract_timestamp()`)
-- **Docker** and **Docker Compose** (optional)
+You need **Docker** (for PostgreSQL 18) and, for the local path, **Elixir**. See
+[Prerequisites](#prerequisites).
 
-### Installing Prerequisites
+Both paths need an environment file first:
 
-**macOS:**
-```bash
-brew install elixir postgresql@18
-brew services start postgresql@18
-```
-
-**Ubuntu/Debian:**
-```bash
-# Add Erlang Solutions repository
-wget https://packages.erlang-solutions.com/ubuntu/erlang_solutions.asc
-sudo apt-key add erlang_solutions.asc
-sudo apt-get update
-
-# Install dependencies
-sudo apt-get install elixir postgresql postgresql-contrib
-sudo systemctl start postgresql
-```
-
-## 🔧 Configuration
-
-1. **Environment Variables**: Copy `.env.example` to `.env` and update:
 ```bash
 cp .env.example .env
-# Edit .env with your settings
 ```
 
-2. **Database**: Default configuration uses:
-   - Username: `postgres`
-   - Password: `postgres`
-   - Database: `reactive_proxy_dev`
+> **Change `SECRET_KEY_BASE` and `TOKEN_SIGNING_SECRET` in `.env` before running
+> anything you expose to a network.** The values in `.env.example` are shared by
+> every copy of this repository. Generate your own with `mix phx.gen.secret`.
 
-3. **Ports**:
-   - Web Interface: `http://localhost:4000`
-   - HTTP Proxy: `http://localhost:8888`
+### Option 1 — Elixir locally, PostgreSQL in Docker
 
-## 🎯 Getting Started
-
-After setup, you can:
-
-1. **Access the Web Interface**:
-   - Navigate to [http://localhost:4000](http://localhost:4000)
-   - On your first visit the app asks you to set the administrator password
-     (first-run setup). Afterwards sign in with:
-     - Login: `admin@example.com` (PRO) / `admin` (Free mode)
-   - **⚠️ Important**: Complete first-run setup before exposing the instance
-     to a network. Lost the password? Reset it with
-     `mix reactive_proxy.reset_admin_password` on the server
-
-2. **Configure Your HTTP Client**:
-   - Set HTTP proxy to: `http://localhost:8888`
-   - For HTTPS, the proxy will auto-generate certificates
-
-3. **Monitor Traffic**:
-   - Real-time traffic view at `/monitor`
-   - Search historical data at `/search`
-   - Configure settings at `/settings`
-
-## 🧪 Testing
-
-The project includes both unit tests and integration tests:
-
-### Unit Tests
-Run unit tests (default):
-```bash
-mix test                    # Run all unit tests
-mix test test/path/to/file # Run specific test file
-mix test --failed          # Re-run failed tests
-```
-
-### Integration Tests
-Integration tests verify the proxy's behavior with real HTTP traffic. They require the proxy server to be running.
-
-**Prerequisites:**
-1. Start the proxy server: `mix phx.server` (must be running on port 8888)
-2. The mock server will be started automatically if needed
-
-**Running integration tests:**
-```bash
-# Run the integration test suite
-elixir scripts/run_integration_tests.exs
-
-# The script will:
-# - Check that the proxy is running on port 8888
-# - Start a mock server on port 9999 if needed
-# - Run comprehensive HTTP proxy tests
-# - Display results with pass/fail status
-```
-
-**ExUnit Integration Tests (Advanced):**
-The project also includes ExUnit-based integration tests in `test/integration/`. These are excluded by default to prevent conflicts with the running server.
+The usual development setup: fastest to iterate on, and the app runs on your
+host so it sees real client addresses.
 
 ```bash
-# Run ExUnit integration tests (requires special setup)
-mix test --no-start --only integration
+docker compose up -d postgres
 ```
-
-### System Tests
-End-to-end tests that run against a live, externally running proxy server. These test real-world scenarios including protocol handling, body storage, and tenant-specific behavior.
 
 ```bash
-# Run all system tests
-./system_test/run_system_test.sh
-
-# Run a specific test file
-./system_test/run_system_test.sh system_test/body_storage_threshold_test.exs
-
-# Run with network setup (for tests requiring loopback aliases)
-./system_test/run_system_test.sh --setup-network
+mix setup
 ```
-
-**Prerequisites:** Proxy server running on port 8888, Phoenix on port 4000, and system test tenants set up (`mix run system_test/setup_tenants.exs`). See [System Test Documentation](system_test/SYSTEM_TEST.md) for details.
-
-> **⚠️ Never run system tests while another suite is already running.** All
-> system tests share the same two test tenants and continuously PATCH their
-> settings (protocol preferences, rate limits, auth state). Two concurrent
-> suites — e.g. a manual run overlapping an Observatory **scheduled run**
-> (every 2 hours at :30) — silently corrupt each other's results with
-> false 407/429/502 failures that look like real proxy bugs. Before starting
-> a manual run, check nothing is active:
->
-> ```bash
-> pgrep -fa run_system_test.sh   # must print nothing
-> ```
->
-> The same applies to diagnosing flakes: a failure observed while two suites
-> overlapped proves nothing. Re-run in isolation before filing or fixing.
-
-### Load Tests
-Performance tests that measure proxy throughput under various traffic conditions.
 
 ```bash
-# Start the server with high file descriptor limits
-./scripts/start_server.sh
-
-# Run load tests by protocol
-./load_test/run_load_test.sh http       # HTTP/1.1
-./load_test/run_load_test.sh https      # HTTPS
-./load_test/run_load_test.sh http2      # HTTP/2
-./load_test/run_load_test.sh websocket  # WebSocket
-
-# Run a specific scenario (1=light, 2=medium, 3=heavy, 4=peak, 5=overload)
-./load_test/run_load_test.sh http -s 3
+mix phx.server
 ```
 
-See [Load Test Documentation](load_test/LOAD_TEST.md) and [Tuning Guide](load_test/TUNING.md) for details.
+### Option 2 — Everything in Docker
 
-## 🔒 Security Notes
+```bash
+docker compose up -d --build
+```
 
-- User registration is disabled by default
-- Additional users must be created through the admin interface
-- SSL certificates are auto-generated for HTTPS interception
-- Sensitive data can be masked using the Data Masking feature
+This builds the app from `Dockerfile.dev` and runs it with host networking, so
+the ports below are reachable directly on your machine. The entrypoint migrates
+and seeds on every start.
+
+## First run
+
+1. **Open the web interface** at <http://localhost:4000>.
+
+   On the first visit the app asks you to set the administrator password —
+   the seeds deliberately create no usable password. Complete this before
+   exposing the instance to a network. Afterwards, sign in with `admin`
+   (or `admin@example.com` on a licensed installation).
+
+   Lost it? Run `mix reactive_proxy.reset_admin_password` on the server.
+
+2. **Point an HTTP client at the proxy**, `http://localhost:8888`. For HTTPS
+   interception, install the proxy's CA certificate — it mints per-host
+   certificates from it. Without that, clients will reject the intercepted
+   connection.
+
+3. **Watch it arrive.** Live traffic is at `/monitor`, recorded history at
+   `/search`, and configuration at `/settings`.
+
+## Prerequisites
+
+- **PostgreSQL 18+** — required, not a preference: the traffic tables are
+  partitioned on native `uuidv7()` and use `uuid_extract_timestamp()`.
+- **Elixir 1.15+** with Erlang/OTP. Development is pinned to Elixir 1.20.4 /
+  OTP 29 in `.tool-versions`.
+- **Docker** and Docker Compose — for PostgreSQL, and for the conformance
+  suites.
+
+**macOS:**
+
+```bash
+brew install elixir postgresql@18
+```
+
+**Ubuntu/Debian:** install Elixir and Erlang/OTP from
+[Erlang Solutions](https://www.erlang-solutions.com/downloads/), and PostgreSQL 18
+from [PGDG](https://www.postgresql.org/download/linux/ubuntu/).
+
+Using the Dockerised PostgreSQL from the quick start avoids the database install
+entirely.
 
 ## Configuration
 
-### Proxy Timeouts
+Settings come from `.env` (see `.env.example` for the full annotated list) and
+`config/`. The most common:
 
-ReactiveProxy supports configurable timeouts for different phases of request processing. By default, the proxy allows up to 10 minutes for upstream responses while using shorter timeouts for client connections.
+| | Default | |
+|---|---|---|
+| Web interface | `4000` | `PORT` |
+| HTTP proxy | `8888` | `PROXY_PORT` |
+| Reverse proxy | `8443` / `8080`, disabled | `REVERSE_PROXY_ENABLED`, `REVERSE_PROXY_TLS_PORT`, `REVERSE_PROXY_HTTP_PORT` |
+| Database | `postgres:postgres@localhost:5432/reactive_proxy_dev` | `DB_*` or `DATABASE_URL` |
 
-Key timeout defaults (`config/config.exs`, overridable with the `REACTIVE_PROXY_INBOUND_*` and `REACTIVE_PROXY_OUTBOUND_*` environment variables):
-- **Inbound**: 30s for the initial request, 10s for headers, 60s for a body, 10 minutes idle, 10 minutes idle for CONNECT tunnels
-- **Outbound**: 60s read timeout, 30s HTTP/1.1 pool checkout, 30s HTTP/2 call timeout
+Timeouts are tunable through `REACTIVE_PROXY_INBOUND_*` and
+`REACTIVE_PROXY_OUTBOUND_*`. Defaults allow 10 minutes for an upstream response
+while keeping client-side timeouts short: inbound 30s for the initial request,
+10s for headers, 60s for a body, 10 minutes idle; outbound 60s read, 30s
+HTTP/1.1 pool checkout, 30s HTTP/2 call.
 
-### Forwarding
+Several subsystems are dark until switched on: `PROBES_ENABLED`,
+`SCENARIOS_ENABLED` and `OBSERVATORY_ENABLED` all default to false.
 
-HTTP/1.1, HTTP/2 and WebSocket traffic all ride one streaming forwarding path: the client's bytes are copied to the upstream as they arrive, with the parsing needed for recording, rules and mocks done alongside. See the streaming-path chapter of the internals guide under `docs/internals/`.
+## Free mode and licensed features
 
-## 📝 Development
+An installation without a PRO license runs in **Free mode**: a single user and
+no license key needed. The proxy engine itself is not gated — recording, rules,
+mocks, spies, tests, search, the monitor, HTTPS interception and the streaming
+forwarding path all work.
 
-For the project todo list and upcoming features, see [TODO.md](TODO.md).
+Some surfaces are licensed. Notably, metrics collection, variables and
+environments, the reverse proxy, host-bound authorization profiles and
+multi-user operation are unavailable in Free mode; rules and tests run
+interpreted rather than compiled. The full table of what each gate blocks —
+and what Free mode still gives you in each case — is in
+[docs/LICENSED_FEATURES.md](docs/LICENSED_FEATURES.md), and Free mode itself is
+described in [docs/FREE_MODE.md](docs/FREE_MODE.md).
+
+## Testing
+
+```bash
+mix test
+```
+
+**System tests** run end-to-end against a live proxy, so start the server first
+(`mix phx.server`), then:
+
+```bash
+./system_test/run_system_test.sh system_test/proxy_flow_test.exs
+```
+
+Omit the filename to run the whole suite. Some tests need loopback aliases;
+`--setup-network` creates them.
+
+**Load tests** measure throughput by protocol and scenario:
+
+```bash
+./load_test/run_load_test.sh http -s 3
+```
+
+Protocols are `http`, `https`, `http2` and `websocket`; scenarios run 1 (light)
+to 5 (overload). See [load_test/LOAD_TEST.md](load_test/LOAD_TEST.md) and
+[load_test/TUNING.md](load_test/TUNING.md).
+
+**Conformance suites** check protocol correctness against external tools —
+h2spec, Autobahn, testssl.sh, HTTP Garden and a normative HTTP/1.1 probe:
+
+```bash
+./conformance/run_conformance.sh h2spec-reverse
+```
+
+Most require Docker. See
+[docs/CONFORMANCE_TESTING.md](docs/CONFORMANCE_TESTING.md).
+
+Before committing, `mix precommit` runs compilation with warnings as errors,
+formatting, Credo and the test suite.
+
+## Documentation
+
+The [internals guide](docs/internals/) is the developer-facing description of
+how the system works, one chapter per subsystem. Alongside it in [docs/](docs/):
+
+- [SECURE_INGRESS.md](docs/SECURE_INGRESS.md) — TLS and client-certificate auth on the proxy port
+- [REVERSE_PROXY.md](docs/REVERSE_PROXY.md) — inbound traffic recording
+- [UPSTREAM_MTLS.md](docs/UPSTREAM_MTLS.md) — client certificates presented to upstreams
+- [MCP_README.md](docs/MCP_README.md) — the MCP server and its tools
+- [TEST_STALENESS.md](docs/TEST_STALENESS.md) — detecting when recorded tests drift
+- [METRICS.md](docs/METRICS.md) — what the Metrics tab shows
+- [STORAGE_CONFIGURATION.md](docs/STORAGE_CONFIGURATION.md) — body storage and retention
 
 ## About
 
