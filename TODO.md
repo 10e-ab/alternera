@@ -192,6 +192,23 @@ Ideas and features that might be worth exploring but aren't committed yet:
     and why partition drops run after the transaction. Not written: the rate
     limiter's persisted-counter detail, which the entry itself flags as the
     open H7 defect rather than settled behaviour.
+  - PROGRESS 2026-09-07: multi-instance and appendix done. Added the
+    health-notification flip-flop to "What is still per node" — node-local
+    findings (listener, BEAM, buffers) are filed under an installation-wide
+    `system:health:<key>` reference by a cluster-deduplicated job, so node B's
+    healthy tick resolves node A's live problem and A's next tick raises it
+    again; `HealthCheckWorker` acknowledges this in a comment and points at a
+    doc for it. Added the `somaxconn` clamp to the appendix's Ports section.
+  - ⚠️ ONE NOTE IS WRONG. The observability entry claims
+    `messages_recording_skipped` "is rendered but no producer feeds it".
+    `websocket_recorder.ex:1029` writes it with a COALESCE update. Verify
+    before writing — these notes are evidence, not fact.
+  - STILL OPEN: observability (StreamBuffer internals), boot-and-supervision
+    (the `:draining` versus `:shutting_down` split — the flags are described
+    but not why there are two), testing-and-observatory (job pinning; the
+    conformance-harness entry is large and mostly duplicates
+    `docs/CONFORMANCE_TESTING.md`), reverse-ingress (one line), and
+    web-application (tree collapse, which `docs/TREE_COLLAPSE_UX.md` covers).
   - streaming-path: StreamBudget admission — recovery targets 75% and is capped
     at 85% of the last level a decrease fired at; `claim_stream/1` refuses only
     above `max(budget, Σ advertised max_concurrent_streams)` read from the

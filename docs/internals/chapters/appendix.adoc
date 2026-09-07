@@ -37,6 +37,13 @@
 | 4000 | Web application and every API. `PORT`.
 |===
 
+The configured listen backlog, 1024 by default, is an upper bound the
+kernel is free to ignore. Linux and macOS both clamp it to `somaxconn`,
+which is 128 on macOS and on older Linux, so on those hosts the setting is
+a no-op and a burst of simultaneous connects is dropped at the SYN stage
+rather than queued. Connection failures under a synchronised load test are
+worth checking against that limit before looking at the application.
+
 === Environment variables
 
 Read in `config/runtime.exs`. The table lists the groups; the file is the

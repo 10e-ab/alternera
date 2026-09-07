@@ -128,6 +128,17 @@ under Fly. The license snapshot needs each node restarted.
 * Test-matcher caches have no TTL or cluster listener; a mock toggled on
   one node is served in its old state elsewhere until a write, a compiled
   version activation or a restart reaches that node.
+* Health notifications flip-flop. Several of the dependencies
+  `Workers.HealthCheckWorker` checks are facts about one node — the listener
+  process, this BEAM's memory, this node's ETS buffers — but each is filed
+  under an installation-wide reference, `system:health:<key>`, and the job
+  is deduplicated across the cluster. So a healthy tick on node B resolves a
+  notification that node A raised about a problem node A still has, and the
+  next tick on A raises it again. Only `metadata.node` records who observed
+  it, which is the difference between "the listener is down" and "the
+  listener was down on the node that ran the check". Per-node references
+  would not fix this on their own; the honest fix is scheduling the check
+  per node.
 
 The example topology accounts for the sticky cases: PROXY protocol v1 on
 the proxy port with least-connections balancing, and cookie-based
