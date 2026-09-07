@@ -26,7 +26,14 @@ config :ash,
   keep_read_action_loads_when_loading?: false,
   default_actions_require_atomic?: true,
   read_action_after_action_hooks_in_order?: true,
-  bulk_actions_default_to_errors?: true
+  bulk_actions_default_to_errors?: true,
+  # Count string length in codepoints, matching how the SQL data layer counts,
+  # so max_length bounds what is actually stored. The alternative, :mixed,
+  # counts graphemes in Elixir and defers to the data layer for atomic updates;
+  # a grapheme holds unboundedly many combining characters, so under :mixed a
+  # max_length constraint does not bound a value's size at all
+  # (CVE-2026-82752). Individual attributes can override with :length_count.
+  default_string_length_count: :codepoints
 
 config :spark,
   formatter: [
