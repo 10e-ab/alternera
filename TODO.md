@@ -140,6 +140,16 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 - [ ] Internals guide: verified mechanism the chapters lack (mined from the 60
   docs deleted 2026-09-06; every item was checked against `lib/` at that time)
+  - PROGRESS 2026-09-07: the five `recording:` entries are folded in and the
+    entries below them are struck as they land. Re-verify each against `lib/`
+    before writing it — the notes are a year of drift away from the code, and
+    a good half of what they claim is missing is already in the chapter in
+    prose, without the identifier the note names. What went in: the
+    `:persistent_term` threshold cache and the decoded-vs-wire size split
+    (Bodies), a new "Reading a stored body back" section for
+    `within_storage_root?/1` and the shared `date_dir/3`, a new "Timing"
+    section for the three stamps, and the connection-row helpers under
+    "Other recorders". Twelve chapters and roughly 36 entries remain.
   - streaming-path: StreamBudget admission — recovery targets 75% and is capped
     at 85% of the last level a decrease fired at; `claim_stream/1` refuses only
     above `max(budget, Σ advertised max_concurrent_streams)` read from the

@@ -251,6 +251,16 @@ row references the path. An older period tree written by
 installations reclaim it. The storage root is `BODY_STORAGE_DIR`, or the
 application's `priv` directory when unset.
 
+The threshold itself is read from `:persistent_term`, cached there by
+`HttpProxyServer.init/1` so the hot path pays nothing for it, falling back
+to the compiled default when the proxy has not started, as in tests. Two
+sizes are in play and they are not the same number: the inline-or-file
+decision uses the DECODED size, while the `size` recorded on the row is the
+size on the wire. A body that arrives at exactly the threshold has usually
+been truncated by the tee already, so its `already_truncated` flag has to be
+carried through rather than recomputed from the length, or the row claims a
+completeness it does not have.
+
 Two outcomes are neither inline nor a file. A body larger than the
 tenant's `body_max_size_bytes` is refused by `BodyStorage` outright: the
 exchange row is still recorded, with a logged error and no body content.
@@ -261,6 +271,51 @@ marks the capture failed, because the in-memory prefix was flushed when
 file mode opened and reporting the remainder as a truncated inline body
 would fabricate a capture that never happened. Forwarding to the peer is
 unaffected in every one of these cases.
+
+=== Reading a stored body back
+
+A body's file path lives in a column the API can write —
+`Testing.Test.response_body_file_path` and its siblings — so a path read
+back from the database is untrusted input. Without a check, a tenant could
+point a mock at any file the node can read and have the proxy stream it
+back. `BodyStorage.within_storage_root?/1` is that check, and every caller
+that reads or deletes a stored body gates on it. It compares expanded
+strings rather than resolving symlinks, so a symlink planted inside the root
+is not caught; the root itself is trusted. Two consequences follow. Changing
+`BODY_STORAGE_DIR` makes every previously stored body unreadable, by design
+rather than by accident. And the MCP export path does not use this function
+at all: `save_to_file` resolves its destination with `Path.safe_relative/2`
+under the configured export directory, because it is writing out rather than
+reading back.
+
+One function decides where a body lives: `BodyStorage.date_dir/3`. Every
+writer uses it, HTTP and WebSocket alike, and so does
+`Partition.FileCleanup` when it sweeps. That is deliberate. The leak this
+guide describes elsewhere happened when a writer and the sweeper disagreed
+about the layout, and files nothing would ever delete accumulated under a
+path the sweeper did not walk.
+
+=== Timing
+
+Three stamps on the exchange row answer different questions, and each has a
+write rule that matters.
+
+`response_time_us` is the whole exchange: monotonic now minus the start,
+measured at emit. `start_stream/1` accepts a `:started_mono` so that a
+mock's configured delay falls inside the measurement rather than beside it —
+a mocked response that sleeps reports the time the client actually waited.
+
+`first_byte_mono` is stamped in `capture_response_headers/2` on the first
+call and never moved after, on every path. Trailers and re-entry into the
+same function leave it alone, because the question it answers is when the
+client first heard anything.
+
+`request_last_byte_mono` is the opposite: last write wins, because the
+request body ends when the last chunk arrives. The trap is that a one-shot
+capture site, one that hands over a whole body at once rather than streaming
+it, must pass its own `at`. If it lets the function stamp the current time
+instead, the value drifts to whenever the capture happened and the measured
+request duration inflates.
 
 === Redaction and masking
 
@@ -387,6 +442,18 @@ close path, which snapshots the same counters and then deletes them.
   exactly like success; with it, zero rows means the insert was rejected
   or the partition was dropped under a long-lived connection, and it is
   logged as such.
++
+A connection's own counters ride in the connection process's state and are
+written at close; only the values an operator needs to see live are flushed
+mid-connection. Two helpers assemble those updates and they differ on
+purpose: `maybe_add_field` drops a `nil`, while `maybe_add_stat` drops a
+`nil` and a zero as well. A zero counter is not news, but a `nil` field
+means the thing never happened and is worth distinguishing from a zero.
+`proxy_user_id` deliberately carries no foreign key, so that an insert
+landing after the proxy user was deleted still records who the traffic
+belonged to instead of failing. `tls_session_resumed` is stamped on both
+the inbound and the outbound row, because resumption is a property of each
+leg separately.
 * `CertificateErrorRecorder` inserts directly with `insert_all`.
 * Rule executions are written after the exchange row, into their own
   partitioned table.
