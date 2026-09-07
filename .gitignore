@@ -129,9 +129,6 @@ deploy/caddy.d/*
 # Local Claude Code session state (memory, project scratch)
 /.claude/projects/
 
-# Stray Java resource tree (empty, from an unrelated project)
-/src/
-
 # Dated security-scan output (see docs/SOBELOW_TRIAGE.md for the live triage)
 /security_reports/
 
