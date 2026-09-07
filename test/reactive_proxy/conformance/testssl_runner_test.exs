@@ -167,12 +167,12 @@ defmodule ReactiveProxy.Conformance.TestsslRunnerTest do
 
     # F31: both 2026-08-25 scheduled runs died in eight seconds because the
     # fixture site carried `localhost` and `host.docker.internal` while the
-    # scan sent `devbox.10e.se` in SNI — the listener matched nothing and
+    # scan sent `proxy.example.com` in SNI — the listener matched nothing and
     # cancelled the handshake, which testssl reports as "not a TLS server".
     test "the fixture site carries the name the scan will send" do
-      names = TestsslRunner.fixture_hostnames(opts(scan_hostname: "devbox.10e.se"))
+      names = TestsslRunner.fixture_hostnames(opts(scan_hostname: "proxy.example.com"))
 
-      assert hd(names) == "devbox.10e.se", "the scanned name must be the leaf's CN"
+      assert hd(names) == "proxy.example.com", "the scanned name must be the leaf's CN"
       assert "localhost" in names
       assert "host.docker.internal" in names
     end

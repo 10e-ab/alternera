@@ -2,7 +2,14 @@
 
 **Date:** 2025-12-31
 **Scope:** Full codebase scan for bugs and security vulnerabilities
-**Last Updated:** 2026-01-03
+**Last Updated:** 2026-09-07
+
+> **Status of this document:** a dated record of one audit and the work that
+> followed it, not a live view of the codebase. Every finding below has been
+> resolved except **Error Messages Leaking Implementation Details**, which is
+> still open (9 `inspect/1` calls reach a user-facing flash). `file:line`
+> references are as of writing and have drifted; treat them as pointers to the
+> module, not the line.
 
 ---
 
@@ -24,6 +31,7 @@
 | Atom Table Exhaustion | **FALSE POSITIVE** | Tenant creation is admin-only; atoms bounded by tenant count |
 | authorize?: false overuse | **COMPLETE** | Phase 1-4 complete. SystemActor pattern, redundant removals, current_user in LiveViews, and Tenant actor policies for MCP tools |
 | Certificate Download Auth | **FIXED** | Added RequireAuthenticatedUser plug, moved tenant cert routes to authenticated pipeline |
+| Shared secrets in `.env.example` | **FIXED** | `SECRET_KEY_BASE` and `TOKEN_SIGNING_SECRET` replaced with named placeholders and generation instructions; `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `JWT_SECRET` removed, as nothing read them |
 
 ---
 
@@ -61,7 +69,7 @@
 | **authorize?: false overuse** | ~100 LiveView locations | Bypasses Ash policy enforcement | **COMPLETE** |
 | **Missing Error Logging** | 30+ file operations | Silent failures in `File.rm()` calls | **FIXED** |
 | **ETS Race Conditions** | `protocol_upgrader.ex:244-265` | Check-then-create pattern for ETS tables | **FIXED** |
-| **Hardcoded Dev Secrets** | `dev.exs`, `test.exs`, `.env.example` | Secrets in version control | OPEN |
+| **Hardcoded Dev Secrets** | `dev.exs`, `test.exs`, `.env.example` | Secrets in version control | **RESOLVED** (`.env.example`); by design in dev/test |
 | **Error Leakage** | Multiple LiveViews | `inspect(error)` shown to users in flash messages | OPEN |
 | **GenServer State Bloat** | `routing_rule_engine.ex:88-91` | `request_rules` map grows without cleanup | **ALREADY FIXED** |
 
@@ -173,18 +181,25 @@
 
 ### 4. Sensitive Data Exposure
 
-**Hardcoded Secrets in Config**
-- **Files:** `config/dev.exs:40,81`, `config/test.exs:2,26`, `.env.example:27,31,84,88`
-- **Values Found:**
-  - SECRET_KEY_BASE (development)
-  - TOKEN_SIGNING_SECRET (development)
-  - ADMIN_PASSWORD in .env.example
-- **Fix:** Use environment variable placeholders with generation instructions
+**Hardcoded Secrets in Config** - RESOLVED for `.env.example`, BY DESIGN elsewhere
+- **Files:** `config/dev.exs`, `config/test.exs`, `.env.example`
+- **`.env.example`:** carried a real generated `SECRET_KEY_BASE`, so every clone
+  following the README's `cp .env.example .env` shared one signing secret. Both
+  secrets are now named placeholders with the generation command beside them,
+  and `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `JWT_SECRET` were removed outright —
+  nothing under `config/` or `lib/` ever read them.
+- **`dev.exs` / `test.exs`:** the defaults stay. This is the stock Phoenix
+  arrangement, and it is not a production exposure: `config/runtime.exs` raises
+  when `SECRET_KEY_BASE` or `TOKEN_SIGNING_SECRET` is missing rather than
+  falling back to them.
 
-**Private Keys in Repository**
+**Private Keys in Repository** - NOT APPLICABLE
 - **Location:** `priv/ssl/` directory
-- **Issue:** CA and domain private keys should never be in version control
-- **Fix:** Add to `.gitignore`, purge from git history, regenerate keys
+- **Finding as written:** CA and domain private keys should never be in version
+  control.
+- **Reality:** they never were. `priv/ssl` is matched by `.gitignore`, nothing
+  under it is tracked, and `git log --diff-filter=A` finds no commit that ever
+  added a file there. No purge or key rotation is or was required.
 
 ### 5. Input Validation
 
@@ -276,10 +291,12 @@
 - **Issue:** `inspect(error)` in user-facing flash messages
 - **Fix:** Log full errors, show generic messages to users
 
-**Silent Error Swallowing**
+**Silent Error Swallowing** - FIXED
 - **Files:** 30+ locations
 - **Issue:** Errors caught without logging
-- **Fix:** Add `Logger.error()` before all error handling
+- **Fix:** Add `Logger.error()` before all error handling. Listed as "Missing
+  Error Logging" in the medium-severity table above. Logging every error is now
+  a standing project rule rather than a one-off remediation.
 
 ---
 
@@ -301,10 +318,14 @@
 
 ### Immediate (Critical)
 
-1. **`search_live.ex:2702`** - Add `escape_like_pattern()` to URL filter
-2. **`app.js:1161-1173`** - HTML escape message/linkText before innerHTML
-3. **`ash_json_api_router.ex`** - Validate user has membership in requested tenant
-4. **`webhook_controller.ex`** - Add rate limiting and HMAC-based token validation — **still open (2026-09-06)**
+1. ~~**`search_live.ex`** - Add `escape_like_pattern()` to URL filter~~ - FIXED
+2. ~~**`app.js`** - HTML escape message/linkText before innerHTML~~ - FIXED
+3. ~~**`ash_json_api_router.ex`** - Validate user has membership in requested tenant~~ - FIXED
+4. ~~**`webhook_controller.ex`** - Add rate limiting~~ - FIXED. The route sits behind
+   the `:api` pipeline, so it takes an API key; the scenario token is resolved only
+   within the caller's tenants, and unknown tokens are rate limited per client IP by
+   `AuthRateLimiter`. HMAC token validation was also suggested and is **not
+   implemented** — hardening beyond the reported finding, not an open exposure.
 5. ~~**`certificate_manager.ex`** - Add file-based lock for serial number~~ — moot, serials are random
 
 ### Short-term (High)
@@ -313,7 +334,9 @@
 2. ~~**All LiveView `String.to_integer()`**~~ - FIXED via SafeParams module
 3. ~~**`certificate_helper.ex`**~~ - FIXED (uses UUID for temp directories)
 4. ~~**`tenant_switch_controller.ex`**~~ - FIXED (same-origin validation)
-5. **Remove hardcoded secrets** from dev/test configs and .env.example
+5. ~~**Remove hardcoded secrets** from .env.example~~ - FIXED (placeholders +
+   three unread variables dropped). The dev/test config defaults stay by design;
+   `runtime.exs` raises in production rather than falling back to them.
 
 ### Medium-term
 
