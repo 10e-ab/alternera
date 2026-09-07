@@ -170,6 +170,16 @@ Ideas and features that might be worth exploring but aren't committed yet:
     ticket-proof. NOT written: the "43% overhead at 2000 tunnels" figure,
     which is in the note but not in the code — describe the mechanism, not
     an unverifiable measurement.
+  - PROGRESS 2026-09-07: interception done. Only ONE of its five entries had
+    new material. The rule-versus-test toggle asymmetry, the body-condition
+    buffering through InspectionBuffer, and the staleness parent-witness rule
+    with its sample thresholds are all already in the chapter, in prose. What
+    went in: that an auth-profile token fetch is itself recorded
+    (`AuthTokenFetcher` issues with `record_exchange: true`), so an OAuth2
+    client secret or password sits in `http_exchanges` in cleartext on any
+    tenant that has not configured `mask_body_patterns`, which defaults to
+    empty — plus the token cache's key, skew, single-flight and negative
+    caching, and why the licence check sits in `AuthHostMatcher.match/2`.
   - streaming-path: StreamBudget admission — recovery targets 75% and is capped
     at 85% of the last level a decrease fired at; `claim_stream/1` refuses only
     above `max(budget, Σ advertised max_concurrent_streams)` read from the

@@ -448,6 +448,28 @@ why internal connections are always intercepted rather than tunnelled: the
 executors trust the proxy's own certificate for the inner TLS, and that
 trust must never be extended to a real upstream.
 
+That has a consequence worth stating plainly. The token fetch itself goes
+through the proxy, and `AuthTokenFetcher` issues its internal token with
+`record_exchange: true`, so the fetch is recorded like any other exchange.
+For an OAuth2 client-credentials or password grant the request body is
+form-encoded and contains the `client_secret` or the `password`, and
+`mask_body_patterns` is empty by default. On a tenant that has not
+configured it, those credentials sit in `http_exchanges` in cleartext,
+readable by anyone who can read that tenant's traffic. The profile's own
+copy is encrypted in the vault; the recording of it using them is not.
+Configuring `mask_body_patterns` is what closes that, and it is opt-in.
+
+`AuthTokenCache` keys tokens by tenant, profile and environment. A cached
+token is used while the current time is more than thirty seconds before its
+expiry, a response without `expires_in` is treated as five minutes, and
+concurrent callers for one key park on a single in-flight fetch rather than
+stampeding the authorization server. A failed fetch is cached negatively for
+thirty seconds, so a broken profile fails fast instead of retrying on every
+request. The `auth_profiles` licence check lives inside
+`AuthHostMatcher.match/2` rather than in a policy, because the runtime path
+runs with authorization disabled and a resource policy would never be
+consulted there.
+
 === Staleness
 
 A mock built from a recorded response drifts as the upstream changes.
