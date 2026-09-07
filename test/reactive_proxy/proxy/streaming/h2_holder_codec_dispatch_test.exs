@@ -236,6 +236,48 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
       refute_receive {:upstream_hit, _}, 300
     end
 
+    test "an auto-mock UPDATE request bypasses a matching mock and reaches upstream" do
+      port = start_upstream()
+      tenant = create_tenant()
+      authority = "127.0.0.1:#{port}"
+
+      create_mock(
+        tenant,
+        "GET /mocked",
+        %{
+          "1" => %{"type" => "method", "value" => "GET", "enabled" => true},
+          "2" => %{
+            "type" => "path",
+            "pattern" => "/mocked",
+            "operator" => "equals",
+            "enabled" => true
+          }
+        },
+        "served-by-mock"
+      )
+
+      # Control: without the mutation headers the mock answers.
+      conn = connect(tenant.id)
+      conn = send_request(conn, 1, get_headers(authority, "/mocked"))
+      {_conn, "200", "served-by-mock", _} = read_response(conn, 1)
+      refute_receive {:upstream_hit, _}, 300
+
+      # An UPDATE must hit the upstream so the auto-mock hook records the
+      # REAL response. Before the guard, H2 answered this from the mock and
+      # re-recorded the mock's own stale body as the upstream's.
+      update_headers =
+        get_headers(authority, "/mocked") ++
+          [{"reactive-proxy-test-id", "update-me"}, {"reactive-proxy-test-update", "mock"}]
+
+      conn = connect(tenant.id)
+      conn = send_request(conn, 1, update_headers)
+      {_conn, status, body, _} = read_response(conn, 1)
+
+      assert status == "200"
+      assert body == "upstream:MISSING", "expected the upstream's answer, got #{inspect(body)}"
+      assert_receive {:upstream_hit, %{path: "/mocked"}}, 2_000
+    end
+
     test "header-mutation rule applied before forwarding (upstream sees the mutated header)" do
       port = start_upstream()
       tenant = create_tenant()

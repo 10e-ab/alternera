@@ -13,7 +13,7 @@
 | LIKE Pattern Injection | **FIXED** | Added `escape_like_pattern()` to URL filter in `search_live.ex:2702` |
 | XSS via innerHTML | **FIXED** | Added `escapeHtml()` function and URL sanitization in `app.js` |
 | Missing Tenant Isolation | **FIXED** | Added `validate_tenant_access/2` with membership check in `ash_json_api_router.ex` |
-| Unauthenticated Webhooks | **OPEN** | Recorded here as fixed, but `webhook_controller.ex` has no rate limiting and no token-format validation (re-checked 2026-09-06) |
+| Unauthenticated Webhooks | **FIXED** | Route requires an API key (`:api` pipeline); the token is resolved only inside the caller's tenants; unknown tokens are rate limited per client IP via `AuthRateLimiter` (`webhook_controller.ex`) |
 | Unprotected Integer Parse | **FIXED** | Created `SafeParams` module and updated critical LiveViews to use safe parsing |
 | Open Redirect | **FIXED** | Added same-origin validation in `tenant_switch_controller.ex` |
 | Path Traversal | **FIXED** | Added UUID format validation for tenant_id in `body_storage.ex` |
@@ -34,7 +34,7 @@
 | **LIKE Pattern Injection** | `search_live.ex:2702` | URL filter not escaped with `escape_like_pattern()` | **FIXED** |
 | **XSS via innerHTML** | `app.js:1161-1173` | Notification message/linkText directly interpolated | **FIXED** |
 | **Missing Tenant Isolation** | `ash_json_api_router.ex:28-43` | API extracts tenant_id from URL without ownership check | **FIXED** |
-| **Unauthenticated Webhooks** | `webhook_controller.ex:73-94` | No rate limiting, weak token validation | **OPEN** |
+| **Unauthenticated Webhooks** | `webhook_controller.ex` | No rate limiting, no tenant scoping of the token lookup | **FIXED** |
 | **Atom Table Exhaustion** | Multiple files (50+ locations) | `String.to_atom()` with dynamic tenant/user data | **FALSE POSITIVE** |
 | **Certificate Serial Race** | `certificate_manager.ex:839-851` | No atomic lock on serial file during signing | **FIXED** |
 
@@ -112,11 +112,11 @@
 - **Issue:** Tenant ID extracted from URL path without verifying user membership
 - **Risk:** Authenticated user could access any tenant's resources by changing tenant_id in URL
 
-**Unauthenticated Webhook Endpoint**
-- **File:** `lib/reactive_proxy_web/controllers/webhook_controller.ex:73-94`
-- **Issue:** Token-only authentication without rate limiting or expiration
-- **Risk:** Token enumeration, brute force, DoS via scenario triggering
-- **Status (2026-09-06):** still open — the controller looks the token up and checks the enabled flags only
+**Unauthenticated Webhook Endpoint** - FIXED
+- **File:** `lib/reactive_proxy_web/controllers/webhook_controller.ex`
+- **Issue:** Token lookup without rate limiting and without tenant scoping (any tenant's API key plus a known token ran the scenario). The lookup was also tenant-less against an attribute-multitenant resource, so it failed on every call.
+- **Risk:** Token enumeration, brute force, cross-tenant scenario triggering
+- **Fix:** The route stays in the `:api` pipeline (API key required). The token is looked up only inside the tenants the caller may act in; unknown or foreign tokens count as failed authentication attempts against the client IP through `AuthRateLimiter` and a blocked IP is answered `429`. The response carries the real `ScenarioExecution` id(s).
 
 **Certificate Downloads Without Proper Auth** - FIXED
 - **File:** `lib/reactive_proxy_web/router.ex:45-59`

@@ -285,8 +285,33 @@ defmodule ReactiveProxy.Mcp.VersionTools do
   end
 
   policies do
-    policy always() do
+    # Same shape as every sibling `Mcp.*Tools` resource. None of these tools is
+    # in the router's MCP allowlist today; this is what keeps allowlisting one
+    # from handing export/import and version history to every authenticated
+    # key regardless of role. `ApiKeyRole` lets super_admin through everything.
+    bypass actor_attribute_equals(:system, true) do
       authorize_if always()
+    end
+
+    # Reads (history, diffs, exports, archive validation): any tenant role.
+    policy action([
+             :list_test_versions,
+             :list_rule_versions,
+             :list_settings_versions,
+             :compare_versions,
+             :export_test,
+             :export_rule,
+             :export_settings,
+             :export_all,
+             :import_validate
+           ]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    # The only write: applying an import.
+    policy action([:import_apply]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
   end
 

@@ -77,6 +77,41 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(user_id == ^arg(:user_id) and tenant_id == ^arg(:tenant_id))
     end
+
+    # `disabled` revokes a user's access to one tenant without deleting the
+    # row, so every surface that asks "may this user work in that tenant"
+    # must exclude disabled memberships — the JSON:API router, the MCP
+    # session plug and tools, the LiveView mount, the tenant switcher, the
+    # switch route, the import page and the webhook controller. Hand-written
+    # `disabled == false` clauses spread across all of them once let the
+    # browser keep admitting a membership the API had already revoked, so the
+    # three questions live here as read actions instead: a caller picks the
+    # one it means and cannot forget the flag. `by_user_and_tenant` above
+    # deliberately still sees disabled rows — `User.set_current_tenant`
+    # validates that a membership row EXISTS, and membership administration
+    # has to be able to see what it is re-enabling.
+    read :enabled_for_user do
+      argument :user_id, :uuid, allow_nil?: false
+      filter expr(user_id == ^arg(:user_id) and disabled == false)
+    end
+
+    read :enabled_for_user_and_tenant do
+      argument :user_id, :uuid, allow_nil?: false
+      argument :tenant_id, :uuid, allow_nil?: false
+
+      filter expr(
+               user_id == ^arg(:user_id) and tenant_id == ^arg(:tenant_id) and disabled == false
+             )
+    end
+
+    # For picking a tenant to work in rather than checking one: a membership
+    # of a disabled tenant is no more usable than a disabled membership, and
+    # returning one hides an enabled tenant further down the list.
+    read :enabled_in_enabled_tenants do
+      argument :user_id, :uuid, allow_nil?: false
+
+      filter expr(user_id == ^arg(:user_id) and disabled == false and tenant.disabled == false)
+    end
   end
 
   policies do

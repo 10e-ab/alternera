@@ -43,6 +43,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ConnectionRecorder
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.Streaming.Forwarder
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
@@ -136,6 +137,13 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
           {:refuse, status, reason, log_msg} ->
             refuse(socket, status, log_msg, reason: reason, entry: pinned_entry)
+
+          {:refuse, status, reason, log_msg, matched_site} ->
+            # A refusal issued AFTER the Host matched a site: attributed to
+            # that site so the owning tenant sees it (on the plaintext
+            # listener `pinned_entry` is always nil, and these used to land
+            # in the installation-global unattributed bucket).
+            refuse(socket, status, log_msg, reason: reason, entry: matched_site)
         end
 
       {:error, :head_too_large} ->
@@ -393,7 +401,8 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
       _ ->
         {:refuse, 421, :foreign_authority,
          "absolute-form request naming foreign authority #{inspect(authority_host)} " <>
-           "(client=#{client_ip} matched_site=#{host_site.hostname}) — not an open proxy"}
+           "(client=#{client_ip} matched_site=#{host_site.hostname}) — not an open proxy",
+         host_site}
     end
   end
 
@@ -440,6 +449,8 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
     case PathSelector.decide(args) do
       {:streaming, decision} ->
+        classify_tracked_connection(socket, meta.transport, codec)
+
         ctx = %{
           decision: {:streaming, decision},
           tenant_id: entry.tenant_id,
@@ -501,6 +512,38 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
           reason: :path_selector_legacy,
           entry: entry
         )
+    end
+  end
+
+  # Promote this handler's ConnectionTracker row from `:pending` to its real
+  # protocol and register how to drain it at shutdown, mirroring the forward
+  # door (`HttpProxyServer` for H1/HTTPS, `Http2Handler` for H2). The Listener
+  # registers the row before the handshake; without this step every reverse
+  # connection stayed `:pending` with a nil target, so `shutdown_all/1`
+  # force-killed it in phase 1 — an in-flight reverse response was dropped
+  # and an h2 connection never saw GOAWAY despite the full drain budget being
+  # available — and `/up`, the monitor and `cleanup_stale/0` all saw a
+  # protocol-less connection. Both codecs run in THIS process, so the H2
+  # target is `self()` (it answers `:graceful_shutdown` with GOAWAY) and the
+  # H1 target is the socket the codec blocks on. The con_id lives in Logger
+  # metadata, stamped by the Listener's handler spawn.
+  defp classify_tracked_connection(socket, transport, codec) do
+    case Logger.metadata()[:con_id] do
+      nil ->
+        :ok
+
+      conn_id ->
+        {conn_type, target} =
+          case {codec, transport} do
+            {:h2, _} -> {:http2, {:http2, self()}}
+            {:h1, :tls} -> {:https, {:sync_socket, socket, :ssl}}
+            {:h1, _} -> {:http, {:sync_socket, socket, :gen_tcp}}
+          end
+
+        # One write: a shutdown snapshot taken between two would see a
+        # negotiated protocol with no target and force-kill the connection.
+        ConnectionTracker.set_type_and_target(conn_id, conn_type, target)
+        :ok
     end
   end
 
@@ -687,11 +730,14 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
   # added without also being measured.
   #
   # Tenant attribution follows what was actually resolved: refusals AFTER a
-  # site match (405 on a pinned TLS connection, 503 quota, 500) carry
-  # tenant_id + site_id and land in that tenant's `front_door_refusals`;
-  # pre-resolution ones (421 unknown Host, a malformed head) carry neither
-  # and land in the installation-global snapshot. Claiming a tenant for a
-  # request that never resolved to one would be a fabricated attribution.
+  # site match (405 on a pinned TLS connection, 503 quota, 500, and the 421
+  # `foreign_authority` a Host-matched site refuses — `resolve_route/3`
+  # returns the matched site alongside that one so the plaintext listener,
+  # which has no SNI-pinned entry, can attribute it) carry tenant_id +
+  # site_id and land in that tenant's `front_door_refusals`; pre-resolution
+  # ones (421 unknown Host, a malformed head) carry neither and land in the
+  # installation-global snapshot. Claiming a tenant for a request that never
+  # resolved to one would be a fabricated attribution.
   defp emit_refused(status, opts) do
     metadata =
       %{status: status, reason: Keyword.get(opts, :reason, :unspecified)}

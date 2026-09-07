@@ -62,6 +62,13 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
 
+  @doc false
+  # `terminate/2` drains the buffer table to the DB, so this needs the shared
+  # recording-buffer shutdown budget rather than the 5000ms `use GenServer`
+  # default — see `RecordingBufferTables.draining_child_spec/2`, which also
+  # names the other half of the contract (trapping exits in `init/1`).
+  def child_spec(opts), do: RecordingBufferTables.draining_child_spec(__MODULE__, opts)
+
   @doc """
   Records a WebSocket session, either directly or via buffer depending on load.
 
@@ -121,6 +128,12 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
 
   @impl true
   def init(opts) do
+    # Without this the supervisor's `:shutdown` exit signal kills the process
+    # outright and `terminate/2` never runs — rows still in the ETS table at
+    # a clean SIGTERM were lost, and the flush-on-shutdown below was dead
+    # code. Trapping turns the signal into the parent-EXIT message that
+    # GenServer routes to `terminate/2`.
+    Process.flag(:trap_exit, true)
     RecordingBufferTables.ensure_tables!(__MODULE__)
 
     # Configuration

@@ -184,6 +184,13 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       tenant_membership_includes?(user, tenant_id)
   end
 
+  # A DISABLED membership grants nothing: the JSON:API router, the MCP
+  # session plug and `Checks.ActorTenantMembership` all honour the flag, and
+  # the browser must agree — before this, disabling a membership revoked API
+  # and MCP access while the user could still list, switch into and use the
+  # tenant here. The preloaded `user.tenant_memberships` carries every row,
+  # so the flag is checked per membership; `load_user_tenants/1` filters it
+  # out at the query.
   defp tenant_membership_includes?(user, tenant_id) do
     memberships =
       case user.tenant_memberships do
@@ -191,14 +198,20 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
         _ -> load_user_tenants(user)
       end
 
-    Enum.any?(memberships, &(to_string(&1.tenant_id) == to_string(tenant_id)))
+    Enum.any?(memberships, fn membership ->
+      not membership_disabled?(membership) and
+        to_string(membership.tenant_id) == to_string(tenant_id)
+    end)
   end
+
+  defp membership_disabled?(%{disabled: true}), do: true
+  defp membership_disabled?(_), do: false
 
   defp load_user_tenants(current_user) do
     query =
       ReactiveProxy.Accounts.UserTenantMembership
-      |> Ash.Query.select([:id, :tenant_id, :role])
-      |> Ash.Query.filter(user_id == ^current_user.id)
+      |> Ash.Query.for_read(:enabled_for_user, %{user_id: current_user.id})
+      |> Ash.Query.select([:id, :tenant_id, :role, :disabled])
       |> Ash.Query.load(
         tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name, :disabled])
       )
@@ -504,23 +517,79 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   end
 
   defp ensure_user_has_tenant(socket, user) when not is_nil(user.current_tenant_id) do
-    # A user parked on a tenant that has since been disabled is re-homed to an
-    # enabled membership rather than left inside the disabled tenant.
-    if tenant_disabled?(user.current_tenant) do
-      Logger.info(
-        "User #{user.id} default tenant #{user.current_tenant_id} is disabled — re-homing"
-      )
+    # A user parked on a tenant that has since been disabled — or whose own
+    # membership to it has been disabled or removed — is re-homed to an enabled
+    # membership rather than left inside a tenant they no longer belong to.
+    # This is the branch every RETURNING user takes: `current_tenant_id` is
+    # persisted, so without the membership check a revoked membership kept full
+    # session access to the tenant on every subsequent mount.
+    cond do
+      tenant_disabled?(user.current_tenant) ->
+        Logger.info(
+          "User #{user.id} default tenant #{user.current_tenant_id} is disabled — re-homing"
+        )
 
-      claim_enabled_tenant(socket, user)
-    else
-      socket
-      |> assign(:current_user, user)
-      |> assign(:current_tenant, user.current_tenant)
-      |> assign(:current_tenant_id, user.current_tenant_id)
+        claim_enabled_tenant(socket, user)
+
+      default_tenant_revoked?(user) ->
+        Logger.info(
+          "User #{user.id} membership to default tenant #{user.current_tenant_id} is revoked — re-homing"
+        )
+
+        claim_enabled_tenant(socket, user)
+
+      true ->
+        socket
+        |> assign(:current_user, user)
+        |> assign(:current_tenant, user.current_tenant)
+        |> assign(:current_tenant_id, user.current_tenant_id)
     end
   end
 
   defp ensure_user_has_tenant(socket, user), do: claim_enabled_tenant(socket, user)
+
+  # Asks the one question this branch needs — "is there still an enabled
+  # membership for the parked tenant?" — rather than going through
+  # `has_tenant_access?/2`, whose membership list is capped to one row on the
+  # Free tier and would re-home a user off a perfectly good second membership.
+  # A super admin with the bypass keeps the tenant regardless; `set_current_tenant`
+  # refuses a tenant the user has no membership row in, so this is never the
+  # only thing standing between an admin and a tenant context.
+  defp default_tenant_revoked?(user) do
+    if user.is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
+      false
+    else
+      not enabled_membership?(user.id, user.current_tenant_id)
+    end
+  end
+
+  defp enabled_membership?(user_id, tenant_id) do
+    query =
+      UserTenantMembership
+      |> Ash.Query.for_read(:enabled_for_user_and_tenant, %{
+        user_id: user_id,
+        tenant_id: tenant_id
+      })
+      |> Ash.Query.select([:id])
+      |> Ash.Query.limit(1)
+
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, [_membership | _]} ->
+        true
+
+      {:ok, []} ->
+        false
+
+      {:error, error} ->
+        # A read failure denies, the same way `load_user_tenants/1` returns no
+        # memberships on error: an unreadable membership is not an enabled one.
+        Logger.error(
+          "Failed to check membership of #{user_id} in tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        false
+    end
+  end
 
   # Picks the first membership whose tenant is enabled. When the user has none,
   # the socket is returned without tenant assigns — the same state a user with
@@ -528,7 +597,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   defp claim_enabled_tenant(socket, user) do
     query =
       UserTenantMembership
-      |> Ash.Query.filter(user_id == ^user.id and tenant.disabled == false)
+      |> Ash.Query.for_read(:enabled_in_enabled_tenants, %{user_id: user.id})
       |> Ash.Query.select([:id, :tenant_id])
       |> Ash.Query.limit(1)
 

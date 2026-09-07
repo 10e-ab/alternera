@@ -117,6 +117,36 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   end
 
   @doc """
+  Sets the connection's type and its shutdown target in ONE write.
+
+  `set_type/2` followed by `set_shutdown_target/2` leaves the row readable, for
+  the moment between them, as a negotiated protocol with a `nil` target — and
+  `shutdown_all/1` takes its `:ets.tab2list/1` snapshot from another process at
+  any moment. Such a row matches no target-shaped `dispatch_signal/4` clause
+  and no longer matches the `:pending` one, so it lands in the force-kill
+  catch-all: the connection is killed outright in phase 1 instead of being
+  drained, which is the failure this pairing exists to prevent. Handlers that
+  know both values at once must use this rather than the two setters.
+
+  Also refreshes the last activity timestamp, like `set_type/2`.
+  """
+  @spec set_type_and_target(term(), conn_type(), shutdown_target()) :: true
+  def set_type_and_target(conn_id, conn_type, target) do
+    if table_exists?() do
+      case :ets.lookup(@table, conn_id) do
+        [{^conn_id, pid, _last_activity, _old_type, _old_target}] ->
+          :ets.insert(@table, {conn_id, pid, :os.system_time(:second), conn_type, target})
+
+        [] ->
+          # Connection already cleaned up, ignore
+          true
+      end
+    else
+      true
+    end
+  end
+
+  @doc """
   Updates the last activity timestamp for a connection.
   Call this on any request/response/frame activity — cheap enough for
   per-frame call sites: timestamps have second granularity, so the write is

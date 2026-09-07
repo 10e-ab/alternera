@@ -2,7 +2,6 @@ defmodule ReactiveProxyWeb.ImportLive do
   use ReactiveProxyWeb, :live_view
 
   require Logger
-  require Ash.Query
 
   alias ReactiveProxy.ExportImport.Importer
   alias ReactiveProxyWeb.Components.VersionDiff
@@ -46,10 +45,13 @@ defmodule ReactiveProxyWeb.ImportLive do
     tenant_id = params["tenant_id"] || socket.assigns.current_user.current_tenant_id
     user = socket.assigns.current_user
 
-    # Verify the user has a membership to the target tenant
+    # Verify the user has an ENABLED membership to the target tenant
     membership_query =
       ReactiveProxy.Accounts.UserTenantMembership
-      |> Ash.Query.filter(user_id == ^user.id and tenant_id == ^tenant_id)
+      |> Ash.Query.for_read(:enabled_for_user_and_tenant, %{
+        user_id: user.id,
+        tenant_id: tenant_id
+      })
 
     has_membership =
       case Ash.read(membership_query, actor: user) do

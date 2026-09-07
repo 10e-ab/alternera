@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Application do
   use Application
   require Logger
 
+  alias ReactiveProxy.Logging.FileLogFormat
   alias ReactiveProxy.Mcp.SessionStore
   alias ReactiveProxy.Observatory.LiveOutput
   alias ReactiveProxy.Observatory.LocalTargetSeeder
@@ -28,6 +29,7 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Testing.TestsStorage
   alias ReactiveProxy.Testing.VariableSubstitutor
+  alias ReactiveProxyWeb.Plugs.ClientIp
 
   @impl true
   def start(_type, _args) do
@@ -37,6 +39,13 @@ defmodule ReactiveProxy.Application do
       :application.set_env(:ssl, :log_level, :debug)
       IO.puts("SSL low-level debugging enabled")
     end
+
+    # Addresses of the HTTP-terminating proxies allowed to report a client
+    # address for the web endpoint. Parsed here rather than in runtime.exs (a
+    # release's config provider runs before this app's modules are loadable),
+    # and before the endpoint starts, so a malformed WEB_TRUSTED_PROXIES stops
+    # the boot instead of being discovered by the first request that needed it.
+    ClientIp.configure!(Application.get_env(:reactive_proxy, :web_trusted_proxies))
 
     # Resolve and cache this instance's stable identity (INSTANCE_ID env var,
     # falling back to node()). Must run before anything that stamps rows with
@@ -428,13 +437,9 @@ defmodule ReactiveProxy.Application do
         compress_on_rotate: Keyword.get(config, :compress_on_rotate, true)
       },
       level: level,
-      formatter: {
-        :logger_formatter,
-        %{
-          template: [:time, ~c" ", :level, ~c" ", :msg, ~c"\n"],
-          single_line: true
-        }
-      }
+      # Template built from the console's metadata list so request_id /
+      # con_id / ten_id / exch_id land in the files as well as on stdout.
+      formatter: {FileLogFormat, FileLogFormat.formatter_config()}
     }
 
     case :logger.add_handler(handler_id, :logger_std_h, handler_config) do

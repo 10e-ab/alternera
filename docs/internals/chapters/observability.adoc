@@ -200,11 +200,17 @@ Four metadata keys make a line traceable: `request_id`, `con_id`, `ten_id`
 and `exch_id`. The accept worker stamps `con_id` when it takes a
 connection and the tenant is added once resolved, so every line a
 connection produces afterwards, in any module, carries the same
-identifiers. They are rendered by the console formatter
-(`:default_formatter`); the three rotating file handlers install their own
-`:logger_formatter` template of time, level and message, so a line read
-out of `logs/` carries the text but not the identifiers. `error.log` is
-also the reporting path of last resort. When the main database is the
+identifiers. The console formatter (`:default_formatter`) renders them
+from its metadata list, and the three rotating file handlers render the
+same keys through `Logging.FileLogFormat`, a formatter module whose
+template is built from that very list, so the two cannot drift: a key
+added to the console configuration appears in `logs/` as well. It fronts
+OTP's `:logger_formatter` for one reason, that the stock formatter prints a
+binary metadata value with `~tp` (`ten_id=<<"...">>`), so the module
+converts the rendered keys to charlists before delegating. Each key is
+emitted as `key=value` only when the event carries it, so a boot line stays
+`time level message`. `error.log` is also the reporting path of last
+resort. When the main database is the
 thing that is down, the health worker cannot write a notification about
 it, so the failure is logged there and `GET /health` answers 503, while
 `GET /up` deliberately keeps answering 200 through a database outage; the

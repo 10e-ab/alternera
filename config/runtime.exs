@@ -128,6 +128,18 @@ config :reactive_proxy, storage_paths: storage_paths
 config :reactive_proxy,
   proxy_protocol_enabled: System.get_env("PROXY_PROTOCOL_ENABLED") == "true"
 
+# The web port's equivalent: addresses or CIDR blocks (comma-separated) of the
+# HTTP-terminating proxies in front of the Phoenix endpoint, e.g.
+# WEB_TRUSTED_PROXIES=10.0.0.0/8,192.168.1.5. Only a request whose socket peer
+# matches has its client address read from X-Forwarded-For
+# (ReactiveProxyWeb.Plugs.ClientIp); unset — the default — leaves
+# conn.remote_ip as the peer address for everyone, which is what an endpoint
+# with nothing in front of it wants. The raw string is parsed (and a malformed
+# entry raised on) by ReactiveProxy.Application at boot: a release's config
+# provider runs before the application's own modules are loadable, so it
+# cannot happen here.
+config :reactive_proxy, web_trusted_proxies: System.get_env("WEB_TRUSTED_PROXIES")
+
 # Licensing tier at runtime. dev.exs defaults this to true (compile time);
 # releases default to the config.exs value (false) unless the env var is set.
 # Set to true only with a valid ReactiveProxy PRO license.

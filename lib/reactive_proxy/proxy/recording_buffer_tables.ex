@@ -73,6 +73,44 @@ defmodule ReactiveProxy.Proxy.RecordingBufferTables do
   end
 
   @doc """
+  Supervisor `shutdown:` budget (ms) shared by the four recording buffers.
+
+  Each buffer's `terminate/2` flushes what is still in its ETS table, and
+  that flush is DB round trips with retry — well past the 5000ms default a
+  `use GenServer` child spec gets, after which the supervisor `:brutal_kill`s
+  the buffer mid-drain. Configurable via `:recording_buffer_shutdown_ms`.
+  """
+  @spec shutdown_budget_ms() :: pos_integer()
+  def shutdown_budget_ms do
+    Application.get_env(:reactive_proxy, :recording_buffer_shutdown_ms, 30_000)
+  end
+
+  @doc """
+  Child spec for a recording buffer that drains its table in `terminate/2`.
+
+  Two things have to be true for that drain to actually run, and neither is
+  the default: the buffer must trap exits (`Process.flag(:trap_exit, true)` in
+  its `init/1`), or its supervisor's shutdown signal kills it without calling
+  `terminate/2` at all; and its shutdown budget must be `shutdown_budget_ms/0`
+  rather than the 5000ms a `use GenServer` child spec gets, or the supervisor
+  `:brutal_kill`s it mid-flush. This helper is the second half, so a buffer
+  writes `def child_spec(opts), do:
+  RecordingBufferTables.draining_child_spec(__MODULE__, opts)` instead of
+  hand-copying the map — and a new member of this family that forgets either
+  half silently drops everything still buffered on each clean shutdown.
+  """
+  @spec draining_child_spec(module(), term()) :: Supervisor.child_spec()
+  def draining_child_spec(module, opts) do
+    %{
+      id: module,
+      start: {module, :start_link, [opts]},
+      type: :worker,
+      restart: :permanent,
+      shutdown: shutdown_budget_ms()
+    }
+  end
+
+  @doc """
   Asserts that `module`'s recording-buffer ETS tables exist (created and
   owned by this process). Buffer children call this from `init/1` instead
   of creating tables themselves: a missing table means the child started

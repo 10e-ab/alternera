@@ -48,6 +48,39 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
     end
   end
 
+  describe "set_type_and_target/3" do
+    test "stores both in one write, so no snapshot can see a typed row with no target" do
+      conn_id = unique_id()
+      pid = spawn_idle()
+      ConnectionTracker.register(conn_id, pid)
+
+      ConnectionTracker.set_type_and_target(conn_id, :https, {:sync_socket, pid, :ssl})
+
+      assert {:ok, info} = ConnectionTracker.get_info(conn_id)
+      assert info.conn_type == :https
+      assert info.shutdown_target == {:sync_socket, pid, :ssl}
+    end
+
+    test "refreshes last activity, like set_type/2" do
+      conn_id = unique_id()
+      pid = spawn_idle()
+      ConnectionTracker.register(conn_id, pid)
+      :ets.insert(:proxy_connections, {conn_id, pid, 0, :pending, nil})
+
+      ConnectionTracker.set_type_and_target(conn_id, :http, {:sync_socket, pid, :gen_tcp})
+
+      assert [{^conn_id, ^pid, last_activity, :http, _}] =
+               :ets.lookup(:proxy_connections, conn_id)
+
+      assert last_activity > 0
+    end
+
+    test "is a no-op if the connection has already been cleaned up" do
+      assert ConnectionTracker.set_type_and_target(:gone, :http, {:sync_socket, self(), :gen_tcp}) ==
+               true
+    end
+  end
+
   describe "counts_by_type/0" do
     test "returns a breakdown of tracked connections grouped by conn_type" do
       for {type, _} <- [{:http, 1}, {:http, 2}, {:http2, 3}, {:websocket, 4}, {:pending, 5}] do

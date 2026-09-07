@@ -16,7 +16,7 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
   require Logger
 
   alias ReactiveProxy.Accounts.TenantCache
-  alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxyWeb.TenantAccess
 
   # This callback is called by AshJsonApi to get the tenant for the current request
   # It should extract the tenant from the conn and return it
@@ -178,7 +178,11 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
     end
   end
 
-  # Validates that the current user has membership in the requested tenant
+  # Validates that the current user may act in the requested tenant. The rule
+  # itself (API-key pinning, the licensed super-admin bypass, enabled
+  # membership) lives in `ReactiveProxyWeb.TenantAccess`, shared with the
+  # webhook controller so the two surfaces cannot drift apart on tenant
+  # isolation.
   defp validate_tenant_access(conn, nil), do: {:ok, conn}
 
   defp validate_tenant_access(conn, tenant_id) do
@@ -188,60 +192,10 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
         {:ok, conn}
 
       actor ->
-        # Check if actor was authenticated via API key
-        # When using API key auth, restrict access to the API key's tenant
-        # regardless of the user's other permissions (including super admin)
-        case Map.get(actor.__metadata__ || %{}, :api_key) do
-          %{tenant_id: api_key_tenant_id}
-          when is_binary(api_key_tenant_id) and api_key_tenant_id == tenant_id ->
-            {:ok, conn}
-
-          %{tenant_id: api_key_tenant_id} when is_binary(api_key_tenant_id) ->
-            Logger.warning(
-              "[AshJsonApiRouter] API key for tenant #{api_key_tenant_id} attempted to access tenant #{tenant_id}"
-            )
-
-            {:error, :forbidden}
-
-          _ ->
-            # Personal user keys (nil tenant_id) or no API key - use normal user authorization
-            validate_user_tenant_access(actor, tenant_id)
+        case TenantAccess.allows?(actor, tenant_id) do
+          :ok -> {:ok, :authorized}
+          {:error, :forbidden} -> {:error, :forbidden}
         end
-    end
-  end
-
-  defp validate_user_tenant_access(%{is_super_admin: true} = actor, tenant_id) do
-    if ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
-      {:ok, :authorized}
-    else
-      # On Free tier, super admin cross-tenant bypass is disabled.
-      # Fall through to normal membership check.
-      validate_user_tenant_membership(actor, tenant_id)
-    end
-  end
-
-  defp validate_user_tenant_access(actor, tenant_id) do
-    validate_user_tenant_membership(actor, tenant_id)
-  end
-
-  defp validate_user_tenant_membership(actor, tenant_id) do
-    # Check for active membership in the tenant
-    # User can read their own memberships per UserTenantMembership policies
-    case UserTenantMembership.by_user_and_tenant(actor.id, tenant_id, actor: actor) do
-      {:ok, [membership | _]} when not membership.disabled ->
-        {:ok, :authorized}
-
-      {:ok, _} ->
-        Logger.warning(
-          "[AshJsonApiRouter] User #{actor.id} attempted to access tenant #{tenant_id} without membership"
-        )
-
-        {:error, :forbidden}
-
-      {:error, error} ->
-        Logger.error("[AshJsonApiRouter] Error checking tenant membership: #{inspect(error)}")
-
-        {:error, :forbidden}
     end
   end
 end

@@ -98,14 +98,28 @@ determined*, when the membership read failed. Callers that gate access
 must not present the third as the second, since "you don't have
 permission" is false when the question was never answered. A disabled
 membership is treated as absent here, in the JSON:API router's
-session-actor check, in `Checks.ActorTenantMembership`, and in the MCP
-session plug and tools, but not in the Ash policies on
-`UserTenantMembership` nor in `SharesTenantWithActor`, which match on
-`user_id` and `role` alone. Nor in the web tenant switcher: it filters on
-the *tenant's* `disabled` flag, so a disabled membership still lists the
-tenant and `TenantSwitchController` still switches into it. Disabling a
-membership therefore narrows the programmatic surfaces and the
-tenant-admin answer, and leaves the browser ones alone.
+session-actor check, in `Checks.ActorTenantMembership`, in the MCP
+session plug and tools, and in the browser: the tenant switcher and its
+fallback query never list it, `TenantSwitchController` refuses to switch
+into it, the import page's membership check ignores it, and the re-homing
+that picks a user a default tenant skips it. Those queries do not each
+spell the flag out any more — `UserTenantMembership` carries three read
+actions (`enabled_for_user`, `enabled_for_user_and_tenant`,
+`enabled_in_enabled_tenants`, the last also excluding disabled tenants)
+and every surface picks the one it means, so a new caller cannot forget
+the clause. `by_user_and_tenant` deliberately still sees disabled rows:
+`User.set_current_tenant` validates that a membership row exists, and
+membership administration has to be able to see what it is re-enabling.
+`LiveUserAuth.has_tenant_access?/2` still checks the flag itself on the
+preloaded membership list, which is the one path that answers without a
+query. Re-homing also fires for the tenant a user is
+already parked on: `current_tenant_id` persists on the user row, so that
+is the branch every returning mount takes, and it re-checks the
+membership rather than only the tenant's own disabled flag. The two exceptions are the Ash policies on
+`UserTenantMembership` and `SharesTenantWithActor`, which match on
+`user_id` and `role` alone. Disabling a membership therefore revokes the
+tenant on every surface a user reaches it through; only a policy that
+reasons about membership rows directly still sees the row.
 
 Four policy checks under `lib/reactive_proxy/policies/` recur across the
 resources:

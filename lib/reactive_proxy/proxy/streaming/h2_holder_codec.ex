@@ -54,6 +54,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.AutoMockDispatch
   alias ReactiveProxy.Testing.TestExecutor
+  alias ReactiveProxy.Testing.TestMatcher
 
   @h2_refused_stream 0x7
   # NO_ERROR on RST_STREAM: "stop sending the rest of the request, the early
@@ -926,12 +927,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # drives upstream forwarding.
     original_decoded = pending_meta_for(state, sid).original_decoded
 
-    # Match first. A matched test that asserts on the REQUEST body needs the
-    # DATA frames that haven't arrived yet, so hold the stream until
-    # END_STREAM instead of answering it here — the deferred path re-runs the
-    # executor with the buffered body. Only the matched test's own assertions
-    # decide this; no tenant-wide inspection involved.
-    case match_before_dispatch(state, decoded, original_decoded) do
+    # Auto-mock CREATE/UPDATE/DELETE requests must reach upstream so the
+    # post-emit `AutoMockDispatch` hook (in `emit_recording/4`) captures the
+    # REAL response — never short-circuit them on an existing mock. Same
+    # guard as `H1PoolForwarder.dispatch_after_rules/2`; before it, an H2
+    # UPDATE that matched its own mock was answered from the mock and the
+    # hook re-recorded the mock's stale answer as the upstream's. Checked on
+    # the client's ORIGINAL headers, the identity the hook itself keys on.
+    #
+    # Otherwise match first. A matched test that asserts on the REQUEST body
+    # needs the DATA frames that haven't arrived yet, so hold the stream
+    # until END_STREAM instead of answering it here — the deferred path
+    # re-runs the executor with the buffered body. Only the matched test's
+    # own assertions decide this; no tenant-wide inspection involved.
+    match =
+      if TestMatcher.auto_mock_mutation?(original_decoded || decoded),
+        do: :no_match,
+        else: match_before_dispatch(state, decoded, original_decoded)
+
+    case match do
       {:matched, test, matched} ->
         if SpyInjection.assertions_touch_request_body?(Map.get(test, :assertions)) and
              body_deferrable?(state, decoded, end_stream?) do

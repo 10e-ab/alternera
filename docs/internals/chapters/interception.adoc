@@ -41,14 +41,16 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
 
 The HTTP/1.1 codec fixes the order below and the HTTP/2 codec runs the
 same three stages per stream, rules, then mock and spy matching, then the
-response side, with two differences. H1 sends an auto-mock
-CREATE/UPDATE/DELETE request to the upstream before matching anything, so
-the hook sees the real response; H2 has no such branch. And where H1
-buffers an inspectable body first and runs a single matching pass over
-it, H2 matches against the headers first and only holds the stream (Phase
-B) when the matched test asserts on the request body, or when the tenant
-has body matchers and the stream is eligible, so on H2 a URL-only mock
-can answer before the body arrives. Nothing below applies to a WebSocket:
+response side. Both send an auto-mock CREATE/UPDATE/DELETE request to the
+upstream before matching anything, so the hook sees the real response
+rather than re-recording an existing mock's own answer; the predicate is
+shared, `TestMatcher.auto_mock_mutation?/1`, and H2 evaluates it on the
+client's original headers, the same identity the hook keys on. The one
+difference is body handling: where H1 buffers an inspectable body first
+and runs a single matching pass over it, H2 matches against the headers
+first and only holds the stream (Phase B) when the matched test asserts on
+the request body, or when the tenant has body matchers and the stream is
+eligible, so on H2 a URL-only mock can answer before the body arrives. Nothing below applies to a WebSocket:
 the upgrade branch is taken before the rule engine runs, so a rule cannot
 retarget or rewrite a WebSocket handshake, no mock or spy is matched
 against it, and `WebSocketRelay` copies frames without consulting either

@@ -485,7 +485,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # otherwise re-record the stale mock, and the upstream route would
       # never be hit). Mirrors the legacy path skipping `TestExecutor` when
       # `auto_mock_action != nil` (`http_proxy_server.ex`).
-      auto_mock_mutation?(parsed.headers) ->
+      TestMatcher.auto_mock_mutation?(parsed.headers) ->
         forward_after_mock_check(state, parsed)
 
       body_inspection_required?(state) and parsed.body_mode != :none and
@@ -558,17 +558,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # True when the request carries a REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE
   # header — an auto-mock mutation that must be forwarded to upstream rather
   # than served from an existing mock.
-  defp auto_mock_mutation?(headers_list) do
-    headers_map = Map.new(headers_list, fn {k, v} -> {k, v} end)
-
-    case TestMatcher.check_test_header(headers_map) do
-      {:auto_create, _, _} -> true
-      {:auto_update, _, _} -> true
-      {:auto_delete, _, _} -> true
-      _ -> false
-    end
-  end
-
   # Only prebuffer (and thus fully buffer in memory) bodies small enough to
   # inspect. A declared `Content-Length` larger than the inspection cap would
   # otherwise force a multi-GiB allocation before the matcher even runs (OOM

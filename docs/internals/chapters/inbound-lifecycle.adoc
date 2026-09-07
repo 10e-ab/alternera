@@ -521,12 +521,15 @@ has its handler killed with `Process.exit(pid, :timeout)` and its row
 deleted. This is the inbound idle timeout. A connection that sends and
 receives nothing for five minutes is torn down, whatever protocol it
 speaks. Staying alive is what the codecs' `ConnectionTracker.touch/1`
-calls are for: the streaming forwarder, the H2 holder and the WebSocket
-relay touch their row as bytes move, and the intercepted-HTTPS keep-alive
-loop touches once per request. The blind `CONNECT` tunnel loop is the
-exception. It never touches, so a passthrough tunnel is killed 300 seconds
-after it was registered even while bytes are still moving, and its own
-`inbound_tunnel_idle_timeout_ms` (ten minutes) is never reached.
+calls are for: the streaming forwarder, the H2 holder, the WebSocket
+relay and the blind `CONNECT` tunnel loop touch their row as bytes move,
+and the intercepted-HTTPS keep-alive loop touches once per request.
+`touch/1` skips the write when the row is already stamped with the current
+second, which is what makes per-chunk call sites affordable. A passthrough
+tunnel that goes quiet is therefore reaped by this sweep after five minutes,
+before its own `inbound_tunnel_idle_timeout_ms` (ten minutes) would have
+closed it, and one that keeps relaying lives until the tunnel timeout or
+either side closes.
 
 `ConnectionRecorder` writes the inbound and outbound connection rows
 through `TrafficRepo` in a `Task`, never on the connection's own process.

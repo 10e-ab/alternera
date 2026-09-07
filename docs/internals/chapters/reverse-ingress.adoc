@@ -173,11 +173,17 @@ handshake token as soon as the transient phase ends: right after
 `handshake_continue` on the TLS listener, immediately on the plain one.
 Both early slots are monitored on the handler pid, so a crash releases
 them, and the tracker registration is what puts these connections in the
-shutdown walk. They are registered as `:pending` and never reclassified,
-since nothing on the reverse path calls `set_type/2` or
-`set_shutdown_target/2`, so the drain force-kills them in its first phase
-rather than giving them the GOAWAY, soft window and socket nudge a forward
-connection gets (<<shutdown-drain>>).
+shutdown walk. They are registered as `:pending` and reclassified at
+dispatch, once routing has resolved a site: the ingress calls
+`set_type_and_target/3` with the same shapes the forward door uses, a
+socket target for HTTP/1.1 and a message target for h2, so the drain gives
+them the GOAWAY, soft window and socket nudge a forward connection gets
+(<<shutdown-drain>>). Type and target go in as ONE write on purpose: the
+shutdown walk reads a snapshot of the whole table from another process at
+any moment, and a row caught between two writes — a negotiated protocol
+with no target yet — matches no drain clause and lands in the force-kill
+catch-all, which is the outcome classifying it exists to avoid. A connection still reading or routing its head when
+the drain starts is the only one left `:pending` and killed outright.
 
 After routing, the third gate applies: the tenant's connection quota is
 claimed (`ConnectionAdmission.claim_tenant_slot/1`, 503 when exhausted),
@@ -270,15 +276,18 @@ always add up, a handshake event whose duration spans SNI resolution,
 certificate materialisation and the crypto, and a handshake-refusal event
 carrying the reason. The ingress emits its refusal counter from the one
 place the wire response is written, so a new refusal path cannot be added
-without being measured. Attribution follows the site the connection was
-pinned to, not the one a refusal happened to touch: refusals on a TLS
-connection carry that connection's tenant and site and land in that
-tenant's front-door refusals, as do the post-routing 503 and 500.
-Everything on the plaintext listener, and anything that fails before a site
-is pinned, carries neither and lands in the installation-global snapshot.
-That includes a 421 for a foreign absolute-form authority, which resolved a
-site by `Host` but has no pinned entry to attribute to (<<observability>>).
-TLS key material is never logged.
+without being measured. Attribution follows what routing actually
+resolved: refusals on a TLS connection carry the pinned site's tenant and
+site and land in that tenant's front-door refusals, as do the post-routing
+503 and 500 on either listener, and so does the 421 for a foreign
+absolute-form authority, which is issued only after `Host` matched a site
+and is attributed to that site (the plaintext listener has no pinned entry,
+so `resolve_route/3` hands the matched site back with that refusal).
+Anything that fails before a site is resolved, an unknown `Host`, a
+malformed head, a 400 on the plaintext listener, carries neither and lands
+in the installation-global snapshot: claiming a tenant for a request that
+never resolved to one would be a fabricated attribution
+(<<observability>>). TLS key material is never logged.
 
 === The site cache
 

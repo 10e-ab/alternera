@@ -65,6 +65,12 @@ defmodule ReactiveProxyWeb.Endpoint do
     cookie_key: "request_logger"
 
   plug Plug.RequestId
+
+  # Before anything that reads or logs the caller's address. A no-op unless
+  # WEB_TRUSTED_PROXIES names the balancer in front of this endpoint; see the
+  # plug's moduledoc for why the peer address, not the header, decides.
+  plug ReactiveProxyWeb.Plugs.ClientIp
+
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint], log: {__MODULE__, :log_level, []}
 
   @doc false

@@ -93,15 +93,39 @@ installed on clients before it starts signing. The invariant "an active
 tenant has an active CA" is what makes interception work by default, and
 its failure mode is visible: `SSL.CaNotifications` keeps a persistent
 warning on any tenant without an active CA, whose HTTPS traffic passes
-through untouched. Reconciliation is not a resource hook: it is called
-from the certificates tab on activate, deactivate and delete, and from
-every run of the certificate expiry checker. An activation driven from
-somewhere else, such as the MCP certificate tools, does not reconcile the
-warning and does not refresh the settings cache either: the signing path
+through untouched. Activation is one path for every surface:
+`TenantCertificate`'s `:activate` action runs
+`Changes.ActivateTenantCertificateExclusively`, whose before-action takes
+the tenant's activation advisory lock and then deactivates the tenant's
+other active row (the table has a partial unique index on active
+certificates per tenant, so without that the second activation raised,
+which is what the MCP tool and the JSON:API route used to do) and whose
+after-action materialises the CA files, refreshes the
+settings cache and reconciles the warning, best-effort and logged rather
+than fatal, since the row is the source of truth and the signing path
+re-materialises on demand. The certificates tab, the MCP certificate
+tools, the JSON:API `activate` route and the provisioner therefore all get
+the same result from one `Ash.update`.
+
+The lock is `SSL.CertificateActivationLock`, a Postgres transaction-scoped
+advisory lock keyed per exclusivity scope: per tenant here, one global key
+for the endpoint certificate. Deactivate-then-activate is a read followed
+by a write, and under `READ COMMITTED` two activations in one scope each
+read a snapshot taken before the other committed, so neither finds a
+sibling to deactivate. For a tenant CA the unique index catches that and
+refuses the second caller — correct rows, but an error for an ordinary
+request; for the endpoint certificate, which has no scoping column and
+therefore no index, nothing catches it and the table is left with two
+active rows. Taking the lock before the sibling query makes the pair
+atomic: the second activation waits, then reads a fresh snapshot in which
+the first one's row is the sibling to deactivate, and both callers get
+what they asked for. Reconciliation on deactivate and
+delete is still called from the certificates tab, and every run of the
+certificate expiry checker reconciles as a safety net. The signing path
 reads the active CA id from `SettingsCache` (<<tenancy-and-auth>>), which
-the certificates tab refreshes explicitly on activation and every other
-node picks up only on its scheduled refresh, so the new CA starts signing
-there a refresh interval later.
+the activation refreshes on the node that ran it; every other node picks
+up only on its scheduled refresh, so the new CA starts signing there a
+refresh interval later.
 
 `CertificateManager.get_certificate_for_domain/2` is the hot path. It
 checks an ETS cache keyed by `{hostname, tenant_id}` without touching the
@@ -145,7 +169,9 @@ supply one through `SECURE_INGRESS_CERTFILE` and `KEYFILE`, and that always
 wins. Otherwise `SSL.EndpointCertificateProvisioner` mints a self-signed
 RSA leaf at boot with the configured hostnames as SANs, stores it with the
 key encrypted, activates it (deactivating any other active row through a
-change on the resource), and materialises the files to the local disk
+change on the resource, under the installation-wide activation lock
+described above, which also keeps two nodes booting at once from leaving
+two active rows), and materialises the files to the local disk
 cache the listener reads. On a fresh node whose data directory was wiped
 the same boot task re-materialises from the database. The resource has no
 API routes and no MCP tools, with one deliberate exception: any signed-in

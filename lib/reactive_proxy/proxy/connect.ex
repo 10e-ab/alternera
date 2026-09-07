@@ -2200,10 +2200,20 @@ defmodule ReactiveProxy.Proxy.Connect do
 
   # Unified tunnel loop: handles messages from both client and upstream sockets
   # in a single process. Byte counts are simple integer accumulators.
+  #
+  # Every data clause refreshes this connection's ConnectionTracker row.
+  # Before that, nothing in the blind tunnel ever touched it, so
+  # `cleanup_stale/0` hard-killed a passthrough tunnel 300s after `set_type`
+  # regardless of traffic — the tunnel's own (longer) idle timeout was
+  # unreachable and the inbound row closed as a kill instead of
+  # `:idle_timeout`. `touch/1` skips the ETS write when the row is already
+  # stamped with the current second, so per-chunk calls cost one lookup.
   defp unified_tunnel_loop(client, upstream, timeout, bytes_sent, bytes_recv) do
     receive do
       # Client → Upstream (TCP)
       {:tcp, ^client, data} ->
+        touch_connection_activity()
+
         case send_to_tunnel_socket(upstream, data) do
           :ok ->
             unified_tunnel_loop(
@@ -2220,6 +2230,8 @@ defmodule ReactiveProxy.Proxy.Connect do
 
       # Upstream → Client (TCP)
       {:tcp, ^upstream, data} ->
+        touch_connection_activity()
+
         case send_to_tunnel_socket(client, data) do
           :ok ->
             unified_tunnel_loop(
@@ -2252,6 +2264,8 @@ defmodule ReactiveProxy.Proxy.Connect do
 
       # Client → Upstream (SSL)
       {:ssl, ^client, data} ->
+        touch_connection_activity()
+
         case send_to_tunnel_socket(upstream, data) do
           :ok ->
             unified_tunnel_loop(
@@ -2268,6 +2282,8 @@ defmodule ReactiveProxy.Proxy.Connect do
 
       # Upstream → Client (SSL)
       {:ssl, ^upstream, data} ->
+        touch_connection_activity()
+
         case send_to_tunnel_socket(client, data) do
           :ok ->
             unified_tunnel_loop(

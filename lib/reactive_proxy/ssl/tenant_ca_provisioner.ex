@@ -27,7 +27,6 @@ defmodule ReactiveProxy.SSL.TenantCaProvisioner do
   require Logger
 
   alias ReactiveProxy.SSL.CertificateHelper
-  alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.SSL.TenantCertificate
 
   @default_validity_days 3650
@@ -113,22 +112,19 @@ defmodule ReactiveProxy.SSL.TenantCaProvisioner do
   end
 
   @doc """
-  Activates a persisted certificate and materializes its files to disk.
+  Activates a persisted certificate.
 
   The DB `active` flag is the source of truth for "the tenant has an active
-  CA"; the disk write is a best-effort cache (a failure is logged, not fatal —
-  the signing path materializes on demand / falls back while the system CA
-  still exists). Returns `{:ok, cert}` or `{:error, reason}` (only the Ash
-  activation can fail the call).
+  CA". `TenantCertificate.activate/2` itself deactivates any other active
+  certificate for the tenant, materializes the files to disk, refreshes the
+  settings cache, and reconciles the "no active CA" notification (see
+  `ReactiveProxy.SSL.Changes.ActivateTenantCertificateExclusively`) — the disk
+  write there is best-effort (a failure is logged, not fatal; the signing path
+  materializes on demand). Returns `{:ok, cert}` or `{:error, reason}`.
   """
   @spec activate_ca(struct(), String.t()) :: {:ok, struct()} | {:error, term()}
   def activate_ca(cert, tenant_id) do
-    actor = ReactiveProxy.SystemActor.new()
-
-    with {:ok, activated} <- TenantCertificate.activate(cert, actor: actor, tenant: tenant_id) do
-      materialize_to_disk(tenant_id, cert.id)
-      {:ok, activated}
-    end
+    TenantCertificate.activate(cert, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
   end
 
   defp has_active_certificate?(tenant_id) do
@@ -139,35 +135,6 @@ defmodule ReactiveProxy.SSL.TenantCaProvisioner do
       {:ok, %{}} -> true
       _ -> false
     end
-  end
-
-  defp materialize_to_disk(tenant_id, cert_id) do
-    case CertificateManager.activate_tenant_certificate(tenant_id, cert_id) do
-      :ok ->
-        :ok
-
-      {:error, reason} ->
-        Logger.error(
-          "[TenantCaProvisioner] CA row active but disk materialization failed for tenant " <>
-            "#{tenant_id} (will materialize on demand): #{inspect(reason)}"
-        )
-
-        :ok
-    end
-  rescue
-    e ->
-      Logger.error(
-        "[TenantCaProvisioner] disk materialization raised for tenant #{tenant_id}: #{inspect(e)}"
-      )
-
-      :ok
-  catch
-    :exit, reason ->
-      Logger.error(
-        "[TenantCaProvisioner] disk materialization exited for tenant #{tenant_id}: #{inspect(reason)}"
-      )
-
-      :ok
   end
 
   defp tenant_org(name) when is_binary(name) do
