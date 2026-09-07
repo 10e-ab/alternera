@@ -1,4 +1,5 @@
 # TODO List
+- [ ] Verify that all fields are searchable in Advanced Search(Ex the new Outcome field and maybe the relation to connections)
 - [ ] Investigate whether the recording queues should be per tenant
   - Today the recording pipeline batches ALL tenants' rows through four shared
     per-node buffers (exchange / ws_message / ws_session / test_execution), so
