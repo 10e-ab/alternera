@@ -118,7 +118,7 @@ defmodule ReactiveProxyWeb.CertificateController do
 
           conn
           |> put_status(:internal_server_error)
-          |> put_flash(:error, "Failed to generate certificate bundle: #{inspect(reason)}")
+          |> put_flash(:error, "Failed to generate certificate bundle")
           |> redirect(to: ~p"/settings")
       end
     else
@@ -163,7 +163,7 @@ defmodule ReactiveProxyWeb.CertificateController do
 
           conn
           |> put_status(:internal_server_error)
-          |> put_flash(:error, "Failed to get certificate: #{inspect(reason)}")
+          |> put_flash(:error, "Failed to get certificate")
           |> redirect(to: ~p"/settings")
       end
     else

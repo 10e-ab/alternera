@@ -6,10 +6,8 @@
 
 > **Status of this document:** a dated record of one audit and the work that
 > followed it, not a live view of the codebase. Every finding below has been
-> resolved except **Error Messages Leaking Implementation Details**, which is
-> still open (9 `inspect/1` calls reach a user-facing flash). `file:line`
-> references are as of writing and have drifted; treat them as pointers to the
-> module, not the line.
+> resolved. `file:line` references are as of writing and have drifted; treat
+> them as pointers to the module, not the line.
 
 ---
 
@@ -31,6 +29,7 @@
 | Atom Table Exhaustion | **FALSE POSITIVE** | Tenant creation is admin-only; atoms bounded by tenant count |
 | authorize?: false overuse | **COMPLETE** | Phase 1-4 complete. SystemActor pattern, redundant removals, current_user in LiveViews, and Tenant actor policies for MCP tools |
 | Certificate Download Auth | **FIXED** | Added RequireAuthenticatedUser plug, moved tenant cert routes to authenticated pipeline |
+| Error leakage via `inspect/1` | **FIXED** | Nine user-facing flash messages made generic; the five sites that were not logging now record the full error with context |
 | Shared secrets in `.env.example` | **FIXED** | `SECRET_KEY_BASE` and `TOKEN_SIGNING_SECRET` replaced with named placeholders and generation instructions; `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `JWT_SECRET` removed, as nothing read them |
 
 ---
@@ -70,7 +69,7 @@
 | **Missing Error Logging** | 30+ file operations | Silent failures in `File.rm()` calls | **FIXED** |
 | **ETS Race Conditions** | `protocol_upgrader.ex:244-265` | Check-then-create pattern for ETS tables | **FIXED** |
 | **Hardcoded Dev Secrets** | `dev.exs`, `test.exs`, `.env.example` | Secrets in version control | **RESOLVED** (`.env.example`); by design in dev/test |
-| **Error Leakage** | Multiple LiveViews | `inspect(error)` shown to users in flash messages | OPEN |
+| **Error Leakage** | Multiple LiveViews | `inspect(error)` shown to users in flash messages | **FIXED** |
 | **GenServer State Bloat** | `routing_rule_engine.ex:88-91` | `request_rules` map grows without cleanup | **ALREADY FIXED** |
 
 ---
@@ -286,10 +285,15 @@
 
 ### 8. Error Handling
 
-**Error Messages Leaking Implementation Details**
-- **Files:** Multiple LiveViews
+**Error Messages Leaking Implementation Details** - FIXED
+- **Files:** `certificate_controller.ex`, `routing_rules_live/index.ex`,
+  `tests_live.ex` — nine sites in all
 - **Issue:** `inspect(error)` in user-facing flash messages
-- **Fix:** Log full errors, show generic messages to users
+- **Fix:** Log full errors, show generic messages to users. Five of the nine
+  sites had no logging at all, so the leaked `inspect/1` was the only record of
+  the failure; those gained a `Logger.error` carrying the error and the id of
+  the rule or test it concerned, and four of them were bare `rescue` clauses
+  that swallowed the error entirely.
 
 **Silent Error Swallowing** - FIXED
 - **Files:** 30+ locations

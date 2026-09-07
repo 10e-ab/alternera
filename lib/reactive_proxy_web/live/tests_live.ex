@@ -2201,7 +2201,8 @@ defmodule ReactiveProxyWeb.TestsLive do
       probe_error: %{test_id: test_id, error: error}
     )
 
-    socket = notify_error(socket, "Probe failed: #{inspect(error)}")
+    Logger.error("Probe failed for test #{test_id}: #{inspect(error)}")
+    socket = notify_error(socket, "Probe failed")
     {:noreply, socket}
   end
 
@@ -2347,7 +2348,7 @@ defmodule ReactiveProxyWeb.TestsLive do
 
         {:error, error} ->
           Logger.error("Compilation failed: #{inspect(error)}")
-          notify_error(socket, "Compilation failed: #{inspect(error)}")
+          notify_error(socket, "Compilation failed")
       end
 
     {:noreply, socket}
