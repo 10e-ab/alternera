@@ -187,10 +187,9 @@ defmodule ReactiveProxy.MixProject do
         "credo --strict",
         "test"
       ],
-      "test.system": [
-        "cmd bash system_test/support/setup_test_network.sh",
-        "cmd elixir scripts/run_integration_tests.exs"
-      ]
+      # The system suite runs end-to-end against a live proxy, so start the
+      # server first. --setup-network needs sudo for the loopback aliases.
+      "test.system": ["cmd ./system_test/run_system_test.sh --setup-network --all"]
     ]
   end
 end
