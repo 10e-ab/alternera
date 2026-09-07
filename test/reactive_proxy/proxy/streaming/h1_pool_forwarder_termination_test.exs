@@ -195,7 +195,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTerminationTest do
     spy
   end
 
-  defp get_request(port, path \\ "/") do
+  defp get_request(port, path) do
     "GET #{path} HTTP/1.1\r\nHost: 127.0.0.1:#{port}\r\nConnection: close\r\n\r\n"
   end
 

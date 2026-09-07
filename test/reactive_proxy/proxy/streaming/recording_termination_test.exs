@@ -48,7 +48,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingTerminationTest do
     )
   end
 
-  defp acc_with_head(status \\ 200, extra_headers \\ []) do
+  defp acc_with_head(status, extra_headers \\ []) do
     Recording.capture_response_headers(acc(), [{":status", to_string(status)} | extra_headers])
   end
 
