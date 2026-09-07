@@ -260,6 +260,13 @@ defmodule ReactiveProxyWeb.Layouts do
           label_class="hidden lg:inline"
           shortcut="G ,"
         />
+        <.nav_link
+          navigate={~p"/docs"}
+          active={String.starts_with?(@current_path, "/docs")}
+          icon="hero-book-open"
+          label="Docs"
+          label_class="hidden lg:inline"
+        />
         <%= if @current_user do %>
           <%= cond do %>
             <% @current_user.is_super_admin && ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) -> %>

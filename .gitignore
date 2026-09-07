@@ -146,3 +146,6 @@ deploy/caddy.d/*
 # Per-checkout dev signing secrets, generated on first boot by
 # config/runtime.exs. Never commit these; see docs/SECURITY_AUDIT.md.
 /.dev_secrets/
+
+# User-guide images are copied here from docs/user/images at compile time (UserDocs)
+/priv/static/images/docs/

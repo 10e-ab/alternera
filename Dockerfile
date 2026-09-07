@@ -69,6 +69,10 @@ COPY priv priv
 
 COPY lib lib
 
+# The user guide is compiled into ReactiveProxyWeb.UserDocs; without the
+# Markdown sources the release would carry an empty guide.
+COPY docs/user docs/user
+
 # Compile the release
 RUN mix compile
 

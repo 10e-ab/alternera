@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="120" viewBox="0 0 640 120" font-family="ui-sans-serif, system-ui, sans-serif">
+  <rect width="640" height="120" rx="12" fill="#1f2937" stroke="#374151"/>
+  <text x="24" y="50" font-size="20" font-weight="700" fill="#f9fafb">Reactive Proxy</text>
+  <text x="200" y="50" font-size="14" fill="#d1d5db">Monitor</text>
+  <text x="270" y="50" font-size="14" fill="#d1d5db">Rules</text>
+  <text x="325" y="50" font-size="14" fill="#d1d5db">Tests</text>
+  <rect x="490" y="30" width="126" height="32" rx="16" fill="#111827" stroke="#374151"/>
+  <rect x="534" y="32" width="42" height="28" rx="14" fill="#1f2937" stroke="#4b5563"/>
+  <circle cx="513" cy="46" r="6" fill="none" stroke="#9ca3af" stroke-width="2"/>
+  <circle cx="555" cy="46" r="6" fill="none" stroke="#f9fafb" stroke-width="2"/>
+  <rect x="590" y="40" width="12" height="12" rx="2" fill="none" stroke="#9ca3af" stroke-width="2"/>
+  <text x="24" y="95" font-size="12" fill="#9ca3af">Dark theme screenshot placeholder — captured by the docs screenshot job</text>
+</svg>

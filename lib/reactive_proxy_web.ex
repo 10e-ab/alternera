@@ -112,6 +112,8 @@ defmodule ReactiveProxyWeb do
       import ReactiveProxyWeb.Filters.ReactiveFilterSelect
       import ReactiveProxyWeb.Filters.ReactiveFilterActionBar
       import ReactiveProxyWeb.Filters.ReactiveFilterPanel
+      # Contextual help links into the user guide (/docs)
+      import ReactiveProxyWeb.Components.HelpLink, only: [help_link: 1]
       # Formatting helpers
       import ReactiveProxyWeb.CoreComponents,
         only: [format_integer: 1, no_active_ca_banner: 1, recovered_badge: 1]
