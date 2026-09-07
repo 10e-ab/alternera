@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   Sets up a dedicated tenant and proxy user for load testing.
   Uses IP 127.0.0.4 for authentication to isolate load test traffic.
 
-  Called via RPC from scripts/setup_load_test.sh and scripts/run_load_test.sh
+  Called via RPC from load_test/setup_load_test.sh and load_test/run_load_test.sh
   """
 
   require Logger
