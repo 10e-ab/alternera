@@ -165,10 +165,10 @@ Several subsystems are dark until switched on: `PROBES_ENABLED`,
 
 ## Free mode and licensed features
 
-An installation without a PRO license runs in **Free mode**: a single user and
-no license key needed. The proxy engine itself is not gated — recording, rules,
-mocks, spies, tests, search, the monitor, HTTPS interception and the streaming
-forwarding path all work.
+An installation without a commercial (PRO) license runs in **Free mode**: a
+single user and no license key needed. The proxy engine itself is not gated —
+recording, rules, mocks, spies, tests, search, the monitor, HTTPS interception
+and the streaming forwarding path all work.
 
 Some surfaces are licensed. Notably, metrics collection, variables and
 environments, the reverse proxy, host-bound authorization profiles and
@@ -230,6 +230,29 @@ how the system works, one chapter per subsystem. Alongside it in [docs/](docs/):
 - [METRICS.md](docs/METRICS.md) — what the Metrics tab shows
 - [STORAGE_CONFIGURATION.md](docs/STORAGE_CONFIGURATION.md) — body storage and retention
 
+## License
+
+ReactiveProxy is **source-available** under the
+[Elastic License 2.0](LICENSE). It is not an OSI-approved open-source license.
+In plain terms, you may use, copy, modify and redistribute the software, run it
+in production, embed it in your own products and run it internally at any scale,
+free of charge, with three limitations:
+
+1. You may not provide it to third parties as a hosted or managed service. The
+   limitation is on hosting it for others, whether or not you charge.
+2. You may not move, change, disable or circumvent the license key
+   functionality, or remove or obscure any functionality it protects. The
+   licensed features are visible in this repository on purpose; enabling them
+   without a license is a breach of the license, not a configuration option.
+3. You may not remove or alter the licensor's copyright and license notices.
+
+The full text is short and is the only authoritative statement of the terms.
+Commercial licenses that lift these limitations, and the license keys that
+unlock the gated features, are available from 10e. The ReactiveProxy name is a
+trademark of 10:e AB and is not covered by the license.
+
 ## About
 
 ReactiveProxy is developed by [10e](https://www.10e.se).
+
+Copyright 2026 10:e AB. Licensed under the Elastic License 2.0.

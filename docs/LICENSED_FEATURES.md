@@ -9,6 +9,17 @@ config or the UI labels — because several "licensed" features gate only a
 free tier. Treat this file as the source of truth for what "licensed" means
 per-feature; verify against code before relying on any status here.
 
+## Relationship to the software license
+
+The repository is licensed under the [Elastic License 2.0](../LICENSE). Its
+second limitation is what backs every gate below: a user may not move, change,
+disable or circumvent the license key functionality, nor remove or obscure the
+functionality it protects. The gated code is in the tree deliberately, so that it
+can be read, reviewed and built; what the license withholds is the right to
+switch it on without a key. Every mechanism in this file is therefore "license
+key functionality" in the sense of that clause, from `pro:` in `config.exs` and
+`feature_enabled?/1` down to `strip_unlicensed_settings`.
+
 ## Mechanics
 
 - **Central check:** `ReactiveProxy.Licensing.feature_enabled?/1`
