@@ -41,9 +41,14 @@
 # ~600 MB of Maven repositories per protocol; the runner clears and recreates
 # them per run.
 /download_test/tmp/
-.system_test_api_key
+# Every variant: the system-test runner mints one file per role
+# (.system_test_api_key_tenant_admin, _log_viewer, _revoked, ...).
+.system_test_api_key*
 .load_test_api_key
 .download_test_api_key
+# The HTTP Garden checkout, cloned by conformance/http_garden_prepare.sh; the
+# runner stage copies conformance/ wholesale.
+/conformance/vendor/
 
 # Mix artifacts
 /_build/
@@ -65,6 +70,19 @@ erl_crash.dump
 /priv/body_storage/
 *.log
 
+# Local key material. The builder copies priv/ wholesale, so without these
+# a checkout that has run the server bakes its generated CA, endpoint and
+# mock-server private keys into the image. Only the placeholder and the
+# system-test fixture certificates are meant to ship.
+/priv/ssl/
+/priv/cert/
+/priv/mock_server_certs/
+/priv/mcp_exports/
+# Per-checkout dev signing secrets written by config/runtime.exs.
+/.dev_secrets/
+# Installation-specific Caddy drop-ins and certificates.
+/deploy/caddy.d/
+
 # Docker files themselves
 docker-compose*.yml
 Dockerfile*
@@ -75,3 +93,18 @@ Dockerfile*
 *.dump
 .DS_Store
 backups/
+fly.toml
+.vscode/
+
+# Local tooling state and development-process material. .claude/ holds
+# Claude Code worktrees (each with its own _build and deps — gigabytes) and
+# session state; the rest is spec-kit, Ralph and scan output that never
+# belongs in a build context.
+/.claude/
+/specs/
+/.specify/
+/ralph/
+/tasks/
+/notebooks/
+/security_reports/
+/docs/internals/build/
