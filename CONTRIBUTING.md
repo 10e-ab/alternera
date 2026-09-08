@@ -45,6 +45,11 @@ runs the test suite. CI runs the same, plus the tests under
 `--warnings-as-errors`, so a green local run predicts a green CI run. It takes
 several minutes; run it once at the end rather than after every edit.
 
+CI does not start on its own for pull requests from forks, because it runs on
+the project's own hardware. A maintainer runs it by adding the `run-ci` label
+after reading the change, so a green local `mix precommit` is what gets a
+pull request looked at.
+
 Two rules that are easy to miss:
 
 - **Every error is logged.** No `{:error, _} ->` branch swallows its reason.

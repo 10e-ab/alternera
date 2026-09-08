@@ -1,4 +1,25 @@
 # TODO List
+
+## After the repo goes public
+Both settings only exist for public repositories, so GitHub refuses them while
+the repo is private (the fork-PR endpoint answers 422 "not allowed for private
+repositories"). Do them right after the visibility flip.
+
+- [ ] Require maintainer approval before Actions runs a fork pull request. The
+  `if:` conditions in `.github/workflows/elixir.yml` already keep fork PRs off
+  the self-hosted runner until the `run-ci` label is added; this setting is the
+  platform-level guard behind them.
+  ```bash
+  gh api -X PUT repos/10e-ab/reactive_proxy/actions/permissions/fork-pr-contributor-approval -f approval_policy=all_external_contributors
+  ```
+- [ ] GitHub private vulnerability reporting is off by default. Enable it in
+  the repo's Security settings once the repo is public, or drop that bullet
+  from `SECURITY.md`.
+  ```bash
+  gh api -X PUT repos/10e-ab/reactive_proxy/private-vulnerability-reporting
+  ```
+
+## Web UI
 - [ ] Verify that all fields are searchable in Advanced Search(Ex the new Outcome field and maybe the relation to connections)
 - [ ] Investigate whether the recording queues should be per tenant
   - Today the recording pipeline batches ALL tenants' rows through four shared
