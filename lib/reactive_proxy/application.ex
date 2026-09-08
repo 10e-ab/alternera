@@ -115,10 +115,6 @@ defmodule ReactiveProxy.Application do
     # connections and must never be swept.
     ConnectionCleanupWorker.record_boot_time()
 
-    # Snapshot licensing decisions so supervisor inits (which re-run on every
-    # restart) never sit on a live licensing check.
-    ReactiveProxy.Licensing.snapshot_features_at_boot()
-
     # Setup file logging with rotation using Erlang's built-in :logger_std_h
     setup_file_logging()
 
@@ -137,6 +133,11 @@ defmodule ReactiveProxy.Application do
       {Oban, Application.fetch_env!(:reactive_proxy, Oban)},
       {DNSCluster, query: Application.get_env(:reactive_proxy, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: ReactiveProxy.PubSub},
+      # Reads the stored licence key (it lives in the database, so nothing
+      # before the Repo can) and takes the boot feature snapshot that later
+      # supervisor inits read. Must precede every child that consults
+      # `Licensing.feature_enabled_at_boot?/1`.
+      ReactiveProxy.Licensing.Loader,
       # Registry to track LiveView pause states
       {Registry, keys: :duplicate, name: ReactiveProxy.LiveViewRegistry},
       # Task supervisor for background jobs (LiveView search/timeline queries,

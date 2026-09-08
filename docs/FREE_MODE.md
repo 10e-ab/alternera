@@ -1,7 +1,10 @@
 # Free Mode
 
-"Free mode" is any installation without a PRO license (`config :reactive_proxy,
-:pro` is `false`, i.e. `ReactiveProxy.Licensing.pro?()` returns `false`).
+"Free mode" is any installation where `ReactiveProxy.Licensing.pro?()` returns
+`false`: no verified, unexpired licence key stored in the database (entered on
+the first-run setup page or the tenant page's Configuration tab), and the
+compile-time `config :reactive_proxy, :pro` flag at its release default of
+`false`. The flag is `true` only in the dev and test configs.
 
 ## Single user, username `admin`
 

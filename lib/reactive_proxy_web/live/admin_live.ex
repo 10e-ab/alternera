@@ -8,6 +8,12 @@ defmodule ReactiveProxyWeb.AdminLive do
   - NotificationsTab: Installation-scoped notifications (`Notification` rows
     with a `nil` tenant_id), which belong to no tenant and so never appear on
     a tenant's own Notifications tab
+  - License: `ReactiveProxyWeb.Components.LicenseCard`, the standing of the
+    licence key (`ReactiveProxy.Licensing.status/0`, recomputed on every
+    `handle_params/3` so a mid-run expiry shows on the next navigation) and
+    the form that verifies, saves and removes one. Plain function components
+    whose `license_*` events this LiveView delegates back to the card; the
+    tab id `license` is what `Workers.LicenseExpiryChecker` links to
 
   `mount/3` is the authorization boundary for every tab: only a super admin on
   an installation with the `:super_admin_bypass` feature gets past it.
@@ -18,6 +24,7 @@ defmodule ReactiveProxyWeb.AdminLive do
   import ReactiveProxyWeb.NotificationHelpers
   require Logger
 
+  alias ReactiveProxyWeb.Components.LicenseCard
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.AdminReturn
 
@@ -69,6 +76,7 @@ defmodule ReactiveProxyWeb.AdminLive do
         |> assign(:tenant_sort_field, :inserted_at)
         |> assign(:tenant_sort_direction, :desc)
         |> assign(:tenant_filters_collapsed, false)
+        |> LicenseCard.assign_license_card()
 
       {:ok, socket}
     else
@@ -117,6 +125,7 @@ defmodule ReactiveProxyWeb.AdminLive do
         |> assign(:tenant_sort_direction, tenant_sort_direction)
         |> assign(:user_filters_collapsed, user_filters_collapsed)
         |> assign(:tenant_filters_collapsed, tenant_filters_collapsed)
+        |> LicenseCard.refresh_license_status()
 
       {:noreply, socket}
     else
@@ -164,6 +173,11 @@ defmodule ReactiveProxyWeb.AdminLive do
   def handle_event("run_gc", _params, socket) do
     :erlang.garbage_collect(self())
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
+  # The licence card's form: mount/3 already admitted a super admin.
+  def handle_event("license_" <> _ = event, params, socket) do
+    LicenseCard.handle_event(event, params, socket)
   end
 
   # Handle child component messages for URL updates

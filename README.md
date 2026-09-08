@@ -170,6 +170,19 @@ single user and no license key needed. The proxy engine itself is not gated —
 recording, rules, mocks, spies, tests, search, the monitor, HTTPS interception
 and the streaming forwarding path all work.
 
+A license is one signed key string, entered in the web UI: on the first-run
+setup page, or later on the tenant page's Configuration tab (and, on a
+licensed installation, the admin panel's License tab). The key is verified in
+the browser before it is saved, stored in the database, and applies at once
+on every instance sharing that database. There is no environment variable
+for it. Expiry comes with a 30-day warning, then a 14-day grace period before
+licensed features switch off, and a key that stops verifying is reported as a
+notification rather than breaking anything. No network access is involved:
+the key is checked locally against the project's public key, and nothing
+phones home. Two licensed subsystems, the reverse proxy and metrics
+collection, start at boot, so switching those on needs one restart after the
+key is saved; the page says so.
+
 Some surfaces are licensed. Notably, metrics collection, variables and
 environments, the reverse proxy, host-bound authorization profiles and
 multi-user operation are unavailable in Free mode; rules and tests run

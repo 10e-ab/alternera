@@ -35,6 +35,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     VariablesTab
   }
 
+  alias ReactiveProxyWeb.Components.LicenseCard
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.AdminReturn
   import ReactiveProxyWeb.NotificationHelpers
@@ -208,6 +209,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     |> assign(:error, nil)
     |> assign(:timezone, current_user.timezone || "UTC")
     |> assign(:defaults, Defaults.all())
+    # The installation's licence card sits at the top of the Configuration
+    # tab: on a Free install this page is the only one its admin can reach.
+    |> LicenseCard.assign_license_card()
   end
 
   defp assign_modal_states(socket) do
@@ -483,6 +487,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> assign(:show_extract_cert_form, show_extract_form)
       |> assign(:extract_form_data, extract_form_data)
       |> maybe_load_storage_stats(active_tab)
+      |> LicenseCard.refresh_license_status()
 
     {:noreply, socket}
   end
@@ -817,6 +822,16 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   def handle_event("run_gc", _params, socket) do
     :erlang.garbage_collect(self())
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
+  # The licence card's form. mount/3 admits only super admins and tenant
+  # admins, so this gate mirrors the one that hides the form controls.
+  def handle_event("license_" <> _ = event, params, socket) do
+    if socket.assigns.can_manage_tenant_data do
+      LicenseCard.handle_event(event, params, socket)
+    else
+      {:noreply, notify_error(socket, "You must be a tenant admin to change the license")}
+    end
   end
 
   # Private helper functions

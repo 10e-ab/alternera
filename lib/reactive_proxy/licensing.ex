@@ -2,11 +2,36 @@ defmodule ReactiveProxy.Licensing do
   @moduledoc """
   Central licensing module for ReactiveProxy plan checks.
 
-  Phase 1: Reads a simple boolean config flag.
-  Phase 2: Will validate JWT license keys (Ed25519).
+  Whether an installation is licensed comes from two sources, either of which
+  is enough:
+
+  * A licence key, entered in the web UI (first-run setup, the tenant page's
+    Configuration tab, or the admin panel's License tab) and stored in the
+    database as the single `Accounts.InstallationSettings` row, behind
+    `Licensing.Store`. `Licensing.Loader`, a supervisor child that starts
+    right after the repos, reads it at boot; `install_key/1` and
+    `remove_key/0` change it at runtime, apply the change here and announce
+    it on PubSub so every other instance reloads. The verified
+    `Licensing.License` sits in `persistent_term`; `pro?/0` consults it on
+    every call, so a new key or an expiry mid-run is honoured live, while
+    supervisors keep the boot snapshot (`feature_enabled_at_boot?/1`) and are
+    never restarted by a licence change.
+  * `config :reactive_proxy, :pro` — a compile-time boolean, `false` in
+    `config.exs`, `true` in `dev.exs` and `test.exs` so development and the
+    test suite exercise the licensed surfaces without a key. No environment
+    variable sets it in a release, and none carries a key.
+
+  A stored key that fails to parse or verify is logged once, raised as a
+  system notification by `Workers.LicenseExpiryChecker`, and otherwise
+  ignored: the installation runs in Free mode rather than refusing to start.
+  A key offered through `install_key/1` that fails is never stored.
   """
 
+  require Logger
+
   alias Ash.Resource.Info
+  alias ReactiveProxy.Licensing.License
+  alias ReactiveProxy.Licensing.Store
 
   # Test-only, compile-time gated. Lets a test scope a `:features` / `:pro`
   # override to its own process tree (process dictionary + `$callers`, so
@@ -57,12 +82,212 @@ defmodule ReactiveProxy.Licensing do
     secure_ingress
   )a
 
+  # The 10:e AB licence signing key's public half, raw Ed25519 bytes. The
+  # private half is not in this repository. In the test environment the key
+  # can be swapped through config so the suite signs its own fixtures; that
+  # path compiles to nothing anywhere else.
+  @production_public_key Base.decode64!("YGRG5emheJc0pSk76x5JjoiSceg/fXq1sjTny3n4cuk=")
+
+  @license_key {__MODULE__, :license}
+  @pubsub_topic "licensing"
+
+  @typedoc """
+  What `status/0` reports.
+
+  * `:none` — no key stored.
+  * `:invalid` — a stored key did not verify; `reason` says why.
+  * `:valid`, `:expiring`, `:grace`, `:expired` — `License.state/2` of the
+    stored key on the current UTC date, with `days_left` signed.
+  """
+  @type status :: %{
+          state: :none | :invalid | License.state(),
+          license: License.t() | nil,
+          reason: License.parse_error() | nil,
+          days_left: integer() | nil
+        }
+
+  @doc "PubSub topic on which `install_key/1` and `remove_key/0` announce a change."
+  @spec pubsub_topic() :: String.t()
+  def pubsub_topic, do: @pubsub_topic
+
   @doc """
-  Returns `true` if the current installation has a PRO license.
+  Parses and verifies `key` against the signing key without storing anything.
+  The UI's "Verify" step, and the first half of `install_key/1`.
+  """
+  @spec verify(String.t()) :: {:ok, License.t()} | {:error, License.parse_error()}
+  def verify(key) when is_binary(key), do: License.parse(key, public_key())
+
+  @doc """
+  Verifies `key`, stores it, applies it on this node and announces it to the
+  others. A key that does not verify is refused before anything is written,
+  so the stored key is always one that verified at the time it was saved.
+  """
+  @spec install_key(String.t()) ::
+          {:ok, License.t()} | {:error, License.parse_error() | {:store, term()}}
+  def install_key(key) when is_binary(key) do
+    key = String.trim(key)
+
+    with {:ok, license} <- verify(key),
+         :ok <- store(Store.put_key(key)) do
+      activate(key)
+      broadcast_change()
+      {:ok, license}
+    end
+  end
+
+  @doc "Removes the stored key: this node drops to Free mode at once, the others on their next reload."
+  @spec remove_key() :: :ok | {:error, {:store, term()}}
+  def remove_key do
+    with :ok <- store(Store.clear_key()) do
+      activate(nil)
+      broadcast_change()
+      :ok
+    end
+  end
+
+  @doc """
+  Re-reads the stored key and applies it. `Licensing.Loader` calls this at
+  boot and whenever another node announces a change. A store failure keeps
+  whatever this node already holds, since a transient database error is no
+  reason to drop licensed features.
+  """
+  @spec reload() :: :ok
+  def reload do
+    case Store.fetch_key() do
+      {:ok, key} ->
+        activate(key)
+
+      {:error, reason} ->
+        Logger.error("License key could not be read from the database: #{inspect(reason)}")
+        :ok
+    end
+  end
+
+  @doc """
+  Verifies `key` (or clears the licence for `nil`) and makes it this node's
+  licence. Logs the outcome. Does not touch the store; `reload/0` and
+  `install_key/1` call it after reading or writing, and tests call it to load
+  a fixture key without a database.
+  """
+  @spec activate(String.t() | nil) :: :ok
+  def activate(nil), do: :persistent_term.put(@license_key, :none)
+
+  def activate(key) when is_binary(key) do
+    result =
+      case verify(key) do
+        {:ok, license} ->
+          log_loaded(license)
+          {:ok, license}
+
+        {:error, reason} ->
+          Logger.error(
+            "Stored license key rejected (#{describe_error(reason)}); running in Free mode"
+          )
+
+          {:invalid, reason}
+      end
+
+    :persistent_term.put(@license_key, result)
+  end
+
+  defp store(:ok), do: :ok
+  defp store({:error, reason}), do: {:error, {:store, reason}}
+
+  defp broadcast_change do
+    Phoenix.PubSub.broadcast(ReactiveProxy.PubSub, @pubsub_topic, {:license_changed, node()})
+  end
+
+  @doc "The verified licence, or `nil` when none is configured or it did not verify."
+  @spec license() :: License.t() | nil
+  def license do
+    case :persistent_term.get(@license_key, :none) do
+      {:ok, license} -> license
+      _ -> nil
+    end
+  end
+
+  @doc "The stored key's standing on the current UTC date, for the UI and the expiry worker."
+  @spec status() :: status()
+  def status, do: status(Date.utc_today())
+
+  @spec status(Date.t()) :: status()
+  def status(today) do
+    case :persistent_term.get(@license_key, :none) do
+      :none ->
+        %{state: :none, license: nil, reason: nil, days_left: nil}
+
+      {:invalid, reason} ->
+        %{state: :invalid, license: nil, reason: reason, days_left: nil}
+
+      {:ok, license} ->
+        %{
+          state: License.state(license, today),
+          license: license,
+          reason: nil,
+          days_left: License.days_left(license, today)
+        }
+    end
+  end
+
+  @doc """
+  Returns `true` if the current installation has a PRO license: either the
+  compile-time `:pro` flag or a verified, unexpired key that licenses every
+  feature. A key restricted to a feature list does not make the installation
+  PRO; it enables those features through `feature_enabled?/1`.
   """
   @spec pro?() :: boolean()
   def pro? do
-    pro_config()
+    pro_config() or full_license_active?()
+  end
+
+  @doc "Human-readable form of a `status/0` reason, for logs and the admin panel."
+  @spec describe_error(term()) :: String.t()
+  def describe_error(:bad_prefix), do: "does not start with RPL1-"
+  def describe_error(:bad_encoding), do: "is not valid base64url"
+  def describe_error(:too_short), do: "is too short to hold a signature"
+  def describe_error(:bad_signature), do: "signature does not match the ReactiveProxy signing key"
+  def describe_error({:bad_payload, detail}), do: "payload is malformed: #{detail}"
+
+  def describe_error({:store, reason}), do: "could not be saved: #{inspect(reason)}"
+  def describe_error(other), do: inspect(other)
+
+  defp full_license_active? do
+    case license() do
+      nil -> false
+      license -> License.full?(license) and License.active?(license, Date.utc_today())
+    end
+  end
+
+  defp subset_license_grants?(feature) do
+    case license() do
+      nil -> false
+      license -> License.grants?(license, feature) and License.active?(license, Date.utc_today())
+    end
+  end
+
+  defp log_loaded(%License{} = license) do
+    today = Date.utc_today()
+    scope = if License.full?(license), do: "all features", else: Enum.join(license.features, ", ")
+
+    case License.state(license, today) do
+      :expired ->
+        Logger.error(
+          "License #{license.id} for #{license.name} expired on #{license.expires} and its " <>
+            "#{License.grace_days()}-day grace period has passed; running in Free mode"
+        )
+
+      :grace ->
+        Logger.warning(
+          "License #{license.id} for #{license.name} expired on #{license.expires}; " <>
+            "#{scope} stay licensed for #{License.grace_days() + License.days_left(license, today)} more day(s)"
+        )
+
+      state ->
+        Logger.info(
+          "License #{license.id} for #{license.name} valid until #{license.expires} (#{scope})" <>
+            if(state == :expiring, do: " — renew soon", else: "")
+        )
+    end
   end
 
   @doc """
@@ -95,7 +320,7 @@ defmodule ReactiveProxy.Licensing do
       end
 
     case value do
-      nil -> feature in @free_features or pro?()
+      nil -> feature in @free_features or pro?() or subset_license_grants?(feature)
       val -> val == true
     end
   end
@@ -222,6 +447,12 @@ defmodule ReactiveProxy.Licensing do
       end
     end
 
+    # Test-only: `config :reactive_proxy, :licensing_public_key` (raw bytes)
+    # lets the suite verify keys signed with a throwaway pair.
+    defp public_key do
+      Application.get_env(:reactive_proxy, :licensing_public_key, @production_public_key)
+    end
+
     # `nil` means "no override in this process tree" — distinct from an
     # override whose value is `false`, hence the `{:ok, value}` wrapper.
     defp test_override(key) do
@@ -254,5 +485,6 @@ defmodule ReactiveProxy.Licensing do
 
     defp features_config, do: Application.get_env(:reactive_proxy, :features, %{})
     defp pro_config, do: Application.get_env(:reactive_proxy, :pro, false)
+    defp public_key, do: @production_public_key
   end
 end

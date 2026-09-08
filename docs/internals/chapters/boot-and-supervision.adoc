@@ -34,9 +34,15 @@ Tables and state created here, in order:
   connect-gate table (`H1Connection.init_tls_gate/0`).
 * `ConnectionCleanupWorker.record_boot_time/0` stores the cutoff the
   connection sweeper uses.
-* `Licensing.snapshot_features_at_boot/0` freezes licensing decisions.
-  Supervisor `init/1` callbacks run again on every restart, and none of them
-  may block on a live licensing check, so they read this snapshot instead.
+* Licensing is NOT decided here: the key lives in the database, so
+  `Licensing.Loader`, a child placed right after the repos and PubSub,
+  verifies it and then calls `Licensing.snapshot_features_at_boot/0`,
+  which freezes licensing decisions. Supervisor `init/1` callbacks run
+  again on every restart, and none of them may block on a live licensing
+  check, so they read this snapshot instead. Every child that consults it
+  starts after the loader; the reverse-proxy supervisor, appended to the
+  list whenever its installation flag is on, returns `:ignore` from
+  `init/1` when the snapshot says the feature is unlicensed.
 * File logging is configured (`logs/debug.log`, `logs/reactive_proxy.log`,
   `logs/error.log`).
 

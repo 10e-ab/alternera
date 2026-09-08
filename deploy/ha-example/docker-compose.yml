@@ -81,9 +81,6 @@ x-proxy-env: &proxy-env
   OBSERVATORY_ENABLED: ${OBSERVATORY_ENABLED:-false}
   OBSERVATORY_SCENARIOS: ${OBSERVATORY_SCENARIOS:-1,2,3,4}
   TEST_MODE_ENABLED: ${TEST_MODE_ENABLED:-false}
-  # PRO licensing tier: DISABLED by default; enable via .env
-  # (REACTIVE_PROXY_PRO=true) only with a valid license.
-  REACTIVE_PROXY_PRO: ${REACTIVE_PROXY_PRO:-false}
 
 services:
   rp1:

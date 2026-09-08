@@ -88,6 +88,19 @@ pinned to it (<<boot-and-supervision>>).
   runs too, so most ticks are deduped away and the cron is its retry
   cadence rather than its schedule.
 
+| `Workers.LicenseExpiryChecker`
+| every 4 hours
+| The licence key's standing as a notification (reference
+  `license_expiry`): warning from 30 days before expiry, error from 7,
+  error through the 14-day grace period and after it, and error with the
+  parse reason for a stored key that does not verify. Raised at
+  `tenant_id: nil` while `super_admin_bypass` is on, since only then can
+  anyone read installation-scoped rows; otherwise raised on every tenant,
+  linking to that tenant's Configuration tab where the key is entered.
+  Each run resolves the scope it did not raise, and everything when no key
+  is stored or the key is valid and more than 30 days out
+  (<<tenancy-and-auth>>).
+
 | `Workers.PassthroughStatsWorker`
 | hourly
 | Rolls minute rows older than 24 hours up to hours, hourly rows older

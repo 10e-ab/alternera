@@ -29,6 +29,7 @@
       <:tab id="users" label="Users" />
       <:tab id="tenants" label="Tenants" />
       <:tab id="notifications" label="Notifications" />
+      <:tab id="license" label="License" />
     </.reactive_tabs>
   </div>
 
@@ -71,5 +72,17 @@
       timezone={@timezone}
       notifications_revision={@notifications_revision}
     />
+  <% end %>
+
+  <%!-- License Tab: the installation's key, shared with every tenant's Configuration tab --%>
+  <%= if @active_tab == "license" do %>
+    <div id="license-tab">
+      <ReactiveProxyWeb.Components.LicenseCard.license_card
+        status={@license_status}
+        pro={@license_pro}
+        key={@license_key}
+        check={@license_check}
+      />
+    </div>
   <% end %>
 </Layouts.app>

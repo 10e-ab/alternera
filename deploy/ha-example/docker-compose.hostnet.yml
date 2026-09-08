@@ -58,7 +58,6 @@ x-hostnet-env: &hostnet-env
   # The suites' mock upstreams live on loopback; a release blocks loopback
   # dials (SSRF) unless allowlisted. Required for the suites to pass here.
   SSRF_CONNECT_ALLOWLIST: "localhost,127.0.0.1"
-  REACTIVE_PROXY_PRO: ${REACTIVE_PROXY_PRO:-false}
 
 services:
   rp1:

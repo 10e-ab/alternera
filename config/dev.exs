@@ -10,8 +10,10 @@ config :test_server,
 # Development-specific configuration
 # Proxy defaults are in config.exs under :proxy_defaults
 config :reactive_proxy,
-  # PRO license required to enable PRO features.
-  # Set to false to test Free tier behavior. Override with REACTIVE_PROXY_PRO=true/false.
+  # Development runs licensed without a key. This flag is read at COMPILE
+  # time and only here and in test.exs; a release has no variable for it and
+  # is licensed by a key entered in the UI instead. Set
+  # REACTIVE_PROXY_PRO=false (and recompile) to work on Free-mode behaviour.
   pro: System.get_env("REACTIVE_PROXY_PRO", "true") == "true",
   # Test mode exposes test API endpoints - only enable when running system/load tests
   test_mode_enabled: System.get_env("TEST_MODE_ENABLED") == "true",

@@ -256,6 +256,45 @@ licensed. Supervisor `init/1` callbacks read `feature_enabled_at_boot?/1`,
 a `persistent_term` snapshot, because they re-run on every restart and
 must never block on a live check.
 
+`pro?()` is true on either of two grounds. The compile-time flag
+`config :reactive_proxy, :pro` is `false` in `config.exs` and `true` in
+the dev and test configs; no environment variable sets it in a release.
+The other ground is a licence key, and there is no environment variable
+for that either: the key is entered in the UI (the first-run setup page,
+the tenant page's Configuration tab, or the admin panel's License tab)
+and kept in the single-row `installation_settings` table
+(`Accounts.InstallationSettings`, behind `Licensing.Store`). A key is
+`RPL1-` followed by the base64url encoding of a JSON payload and a
+64-byte Ed25519 signature over the payload bytes; `Licensing.License.parse/2`
+checks the signature against the public key embedded in `licensing.ex`
+before decoding the payload, then requires `v` of 1, `id`, `name` and an
+ISO `expires` date, with `issued` and a `features` list optional.
+
+`Licensing.Loader` is the supervisor child that reads the row. It sits
+right after the repos and PubSub in the tree, because the key cannot be
+read before the Repo is up and `Application.start/2` runs before the
+tree; it verifies the key, puts `{:ok, license}`, `{:invalid, reason}` or
+`:none` into `persistent_term`, and only then takes the boot feature
+snapshot that supervisor `init/1` callbacks read. A row that does not
+verify logs one error and the installation runs in Free mode; nothing
+about the key can stop the boot. Saving a key from the UI goes through
+`Licensing.install_key/1` (`remove_key/0` for the reverse): the key is
+verified first and never stored if it fails, then written, applied to this
+node's `persistent_term`, and announced on the `licensing` PubSub topic so
+every other instance's loader re-reads the row. The loader ignores its own
+node's announcement, since the write already applied locally.
+
+`pro?()` consults the stored key on every call: a full key (no
+`features` list) counts while today is no later than `expires` plus
+`License.grace_days/0`, 14 days. A key with a `features` list never makes
+`pro?()` true; `feature_enabled?/1` grants exactly the listed features
+instead, on the same expiry rule. Because the check is live, saving a key
+or letting one expire changes the licensed surfaces without a restart,
+while the supervisor children that read the boot snapshot (the reverse
+proxy, metrics collection) follow at the next restart.
+`Workers.LicenseExpiryChecker` turns the key's standing into
+notifications in the scope that can see them (see <<background-jobs>>).
+
 The catalogue below says what each gate blocks, as enforced in code
 rather than as labelled in the UI. Several gates cover only a control or
 a configuration surface while the engine runs regardless: compiled rules

@@ -140,12 +140,11 @@ config :reactive_proxy,
 # cannot happen here.
 config :reactive_proxy, web_trusted_proxies: System.get_env("WEB_TRUSTED_PROXIES")
 
-# Licensing tier at runtime. dev.exs defaults this to true (compile time);
-# releases default to the config.exs value (false) unless the env var is set.
-# Set to true only with a valid ReactiveProxy PRO license.
-if env = System.get_env("REACTIVE_PROXY_PRO") do
-  config :reactive_proxy, pro: env == "true"
-end
+# Licensing has no environment variable. The licence key is entered in the
+# web UI (first-run setup, or the tenant page's Configuration tab) and stored
+# in the database; `ReactiveProxy.Licensing.Loader` verifies it after the
+# Repo starts. The compile-time `:pro` flag in dev.exs/test.exs is the only
+# other way to be licensed, and no release reads it from the environment.
 
 # SSRF connect allowlist — hosts exempt from the loopback/private-address block
 # on upstream/CONNECT dials. Empty by default in a release (config.exs), which
@@ -264,6 +263,9 @@ if config_env() != :test do
          # Warn before an API key expires (30/7-day thresholds). An expired key
          # fails closed with a bare 401 — see the worker moduledoc.
          {"0 */4 * * *", ReactiveProxy.Workers.ApiKeyExpiryChecker},
+         # Licence key standing (expiring / grace / expired / rejected) as one
+         # installation-wide notification; resolves itself when the key is fine.
+         {"0 */4 * * *", ReactiveProxy.Workers.LicenseExpiryChecker},
          # Close connection/session rows owned by dead instances every minute
          # (multi-instance orphan cleanup; no-op on a single-instance deploy)
          {"* * * * *", ReactiveProxy.Workers.OrphanSweepWorker},

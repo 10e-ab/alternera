@@ -31,6 +31,7 @@ defmodule ReactiveProxy.Workers.CronUniquenessTest do
     {ReactiveProxy.Workers.PassthroughStatsWorker, @hourly},
     {ReactiveProxy.Workers.CertificateExpiryChecker, 4 * @hourly},
     {ReactiveProxy.Workers.ApiKeyExpiryChecker, 4 * @hourly},
+    {ReactiveProxy.Workers.LicenseExpiryChecker, 4 * @hourly},
     {ReactiveProxy.Observatory.ScheduleWorker, 60},
     {ReactiveProxy.Observatory.StuckRunCleanupWorker, 5 * 60},
     {ReactiveProxy.Workers.HealthCheckWorker, 5 * 60}
