@@ -30,7 +30,8 @@
 | authorize?: false overuse | **COMPLETE** | Phase 1-4 complete. SystemActor pattern, redundant removals, current_user in LiveViews, and Tenant actor policies for MCP tools |
 | Certificate Download Auth | **FIXED** | Added RequireAuthenticatedUser plug, moved tenant cert routes to authenticated pipeline |
 | Error leakage via `inspect/1` | **FIXED** | Nine user-facing flash messages made generic; the five sites that were not logging now record the full error with context |
-| Shared secrets in `.env.example` | **FIXED** | `SECRET_KEY_BASE` and `TOKEN_SIGNING_SECRET` replaced with named placeholders and generation instructions; `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `JWT_SECRET` removed, as nothing read them |
+| Shared signing secrets in version control | **FIXED** | `.env.example`'s `SECRET_KEY_BASE` and `TOKEN_SIGNING_SECRET` are named placeholders; `config/dev.exs` no longer carries literals either — `config/runtime.exs` generates a per-checkout key into gitignored `.dev_secrets/`; `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `JWT_SECRET` removed, as nothing read them |
+| Auth-profile token fetches recorded in cleartext | **OPEN** | An OAuth2 grant's `client_secret` lands in `http_exchanges` unless the tenant configures `mask_body_patterns`, which defaults to empty. See §4. |
 
 ---
 
@@ -68,7 +69,7 @@
 | **authorize?: false overuse** | ~100 LiveView locations | Bypasses Ash policy enforcement | **COMPLETE** |
 | **Missing Error Logging** | 30+ file operations | Silent failures in `File.rm()` calls | **FIXED** |
 | **ETS Race Conditions** | `protocol_upgrader.ex:244-265` | Check-then-create pattern for ETS tables | **FIXED** |
-| **Hardcoded Dev Secrets** | `dev.exs`, `test.exs`, `.env.example` | Secrets in version control | **RESOLVED** (`.env.example`); by design in dev/test |
+| **Hardcoded Dev Secrets** | `dev.exs`, `test.exs`, `.env.example` | Secrets in version control | **FIXED** (`.env.example`, `dev.exs`); by design in `test.exs` |
 | **Error Leakage** | Multiple LiveViews | `inspect(error)` shown to users in flash messages | **FIXED** |
 | **GenServer State Bloat** | `routing_rule_engine.ex:88-91` | `request_rules` map grows without cleanup | **ALREADY FIXED** |
 
@@ -180,17 +181,53 @@
 
 ### 4. Sensitive Data Exposure
 
-**Hardcoded Secrets in Config** - RESOLVED for `.env.example`, BY DESIGN elsewhere
+**Hardcoded Secrets in Config** - FIXED for `.env.example` and `dev.exs`, BY DESIGN in `test.exs`
 - **Files:** `config/dev.exs`, `config/test.exs`, `.env.example`
 - **`.env.example`:** carried a real generated `SECRET_KEY_BASE`, so every clone
   following the README's `cp .env.example .env` shared one signing secret. Both
   secrets are now named placeholders with the generation command beside them,
   and `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `JWT_SECRET` were removed outright —
   nothing under `config/` or `lib/` ever read them.
-- **`dev.exs` / `test.exs`:** the defaults stay. This is the stock Phoenix
-  arrangement, and it is not a production exposure: `config/runtime.exs` raises
+- **`dev.exs`:** carried literals too — and `secret_key_base` was byte-identical
+  to the value scrubbed from `.env.example`, so scrubbing one file alone changed
+  nothing. Neither documented setup path reads those variables: both run
+  `MIX_ENV=dev`, and `runtime.exs` only demands them under
+  `config_env() == :prod`, so `dev.exs` was the copy actually in use. Since the
+  dev endpoint binds `0.0.0.0` with `check_origin: false`, anyone who had read
+  this repository knew the key signing every default dev instance's session
+  cookies and could forge one. Rotating the literal would not have helped; the
+  replacement would be equally public. `config/runtime.exs` now resolves both
+  from the environment in dev as well, and when a variable is unset generates a
+  key per checkout into `.dev_secrets/`, which is gitignored. Cloning and
+  running `mix phx.server` still needs no setup.
+- **`test.exs`:** the literals stay, by design. `config/test.exs` is not
+  reachable over a network and tests want a fixed key.
+- **Production was never exposed** in any of these: `config/runtime.exs` raises
   when `SECRET_KEY_BASE` or `TOKEN_SIGNING_SECRET` is missing rather than
-  falling back to them.
+  falling back.
+
+**Auth-Profile Token Fetches Recorded in Cleartext** - OPEN
+- **Files:** `lib/reactive_proxy/testing/auth_token_fetcher.ex:195`,
+  tenant setting `mask_body_patterns`
+- **Finding:** `AuthTokenFetcher` issues its internal token with
+  `record_exchange: true`, so the token fetch is recorded like any other
+  exchange. For an OAuth2 client-credentials or password grant the request body
+  is form-encoded and carries the `client_secret` or the `password`. Nothing
+  removes it by default — `redaction_enabled` is off and both
+  `redact_body_patterns` and `mask_body_patterns` are empty — so those
+  credentials sit in `http_exchanges` in cleartext, readable by anyone who can
+  read that tenant's traffic. The profile's own copy is encrypted in the vault;
+  the recording of it being used is not.
+- **Mitigation today, all opt-in:** `redaction_enabled` plus a
+  `redact_body_patterns` entry removes the value before storage;
+  `ignored_hosts` keeps the fetch from being recorded at all. Note that
+  `mask_body_patterns` is *not* a mitigation for this — for an HTTP body
+  `DataMasker` is a display filter, so masking hides the secret in the UI and
+  leaves it on disk.
+- **Fix shape:** the internal fetch knows it is carrying credentials, so redact
+  its body at the emit site rather than relying on tenant configuration.
+  Tracked in `TODO.md`; the mechanism is documented in
+  `docs/internals/chapters/interception.adoc`.
 
 **Private Keys in Repository** - NOT APPLICABLE
 - **Location:** `priv/ssl/` directory

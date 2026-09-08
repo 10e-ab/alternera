@@ -31,12 +31,22 @@ PR #66 (instance identity + orphan sweeps) made safe.
 
 ## Run it
 
+Both instances share the native dev server's database, so they need the same
+signing secrets it uses. Those are generated per checkout into
+`.dev_secrets/` (see `config/runtime.exs`) and are not committed, so export
+them first — compose fails fast if they are missing:
+
 ```bash
 cd deploy/ha-example
+export SECRET_KEY_BASE=$(cat ../../.dev_secrets/secret_key_base)
+export TOKEN_SIGNING_SECRET=$(cat ../../.dev_secrets/token_signing_secret)
 docker compose build          # first build takes a while (full prod release)
 docker compose up -d
 docker compose logs -f rp1 rp2
 ```
+
+If `.dev_secrets/` does not exist yet, start the dev server once (`mix
+phx.server`) to create it.
 
 - Web UI through the LB: http://localhost:4000 (dev credentials work — same DB)
 - Proxy through the LB: `curl -x http://localhost:8888 https://example.com`

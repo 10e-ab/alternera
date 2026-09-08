@@ -142,3 +142,7 @@ deploy/caddy.d/*
 /.claude/commands/plan.md
 /.claude/commands/specify.md
 /.claude/commands/tasks.md
+
+# Per-checkout dev signing secrets, generated on first boot by
+# config/runtime.exs. Never commit these; see docs/SECURITY_AUDIT.md.
+/.dev_secrets/

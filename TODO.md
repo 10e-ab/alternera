@@ -632,10 +632,9 @@ Ideas and features that might be worth exploring but aren't committed yet:
     anchor is stale.
   - Code defects found by the same audit, not doc issues: `editor.ex` process-
     dictionary `{__MODULE__, :local_test}` state (32 sites) regressed through
-    merge 4b02452b after ff78a6a2 removed it; `mix.exs` `test.system` alias
-    calls the deleted `scripts/run_integration_tests.exs`; `test_matcher.ex`
-    moduledoc line 14 misstates the compiled fallback; the two unrouted
-    Observatory MCP tools above — and 21 more tools declared in
+    merge 4b02452b after ff78a6a2 removed it; `test_matcher.ex` moduledoc
+    line 14 misstates the compiled fallback; the two unrouted Observatory
+    MCP tools above — and 21 more tools declared in
     `ReactiveProxy.Mcp` but absent from the router `tools:` allowlist (same
     on `main`): `update_tenant_reverse_proxy`, the five reverse-site tools,
     the five server-certificate tools, the six export/import tools and the
@@ -652,5 +651,18 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - WebSocket message payloads never pass through `DataRedactor` at all
     (`WebSocketRecorder.store_payload/4`, inline and file). Routing the captured
     prefix through `redact_body/2` before storage closes the inline case.
-  - Both are documented in `docs/internals/chapters/recording.adoc`
-    ("Redaction and masking").
+  - An auth-profile token fetch records its own request body, so an OAuth2
+    grant's `client_secret` or `password` sits in `http_exchanges` in
+    cleartext on any tenant with default settings
+    (`Testing.AuthTokenFetcher` issues with `record_exchange: true`).
+    Unlike the two above this is not a gap in the redactor: the redactor is
+    simply never asked. Note that `mask_body_patterns` does not mitigate it —
+    for an HTTP body masking is a display filter and the stored bytes are
+    untouched; only `redaction_enabled` plus `redact_body_patterns`, or
+    scoping the host out, keeps it off disk. Fix shape: the internal fetch
+    knows it is carrying credentials, so redact its body at the emit site
+    rather than leaving it to tenant configuration. Listed in
+    `docs/SECURITY_AUDIT.md` §4 as OPEN.
+  - The first two are documented in
+    `docs/internals/chapters/recording.adoc` ("Redaction and masking"), the
+    token fetch in `docs/internals/chapters/interception.adoc`.

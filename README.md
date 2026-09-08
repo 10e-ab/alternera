@@ -64,9 +64,15 @@ Both paths need an environment file first:
 cp .env.example .env
 ```
 
-> **Change `SECRET_KEY_BASE` and `TOKEN_SIGNING_SECRET` in `.env` before running
-> anything you expose to a network.** The values in `.env.example` are shared by
-> every copy of this repository. Generate your own with `mix phx.gen.secret`.
+`.env.example` ships placeholders, not secrets. In development you can leave
+`SECRET_KEY_BASE` and `TOKEN_SIGNING_SECRET` as they are: `config/runtime.exs`
+generates a signing key per checkout into `.dev_secrets/` (gitignored) when the
+variable is unset, so no key is shared between clones. Set them to real values —
+`mix phx.gen.secret` — if you want to control them yourself, and note that in
+production both are **required**: the app refuses to boot without them.
+
+> The dev endpoint binds all interfaces with origin checking off. It is a
+> development server; put it behind something before exposing port 4000.
 
 ### Option 1 — Elixir locally, PostgreSQL in Docker
 

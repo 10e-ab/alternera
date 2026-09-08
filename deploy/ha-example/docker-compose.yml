@@ -55,13 +55,16 @@ x-proxy-env: &proxy-env
   TRAFFIC_POOL_SIZE: "10"
   SEARCH_POOL_SIZE: "2"
   OBAN_POOL_SIZE: "1"
-  # Dev-only public secrets — MUST match what the dev server uses, because the
-  # shared dev DB contains data encrypted/signed under them (Cloak-encrypted
-  # tenant CA keys, auth tokens). Both instances share them so LiveView
-  # tokens/cookies verify on either node.
-  SECRET_KEY_BASE: iZEGapmlBLJ5KLn2+CdDJHEHD2FVpG5bhOW4df4AW/0pyY1b3n2skfNApaXaO+oM
+  # Signing secrets, supplied by the operator rather than committed here.
+  # They MUST match what the native dev server uses, because this experiment
+  # shares the dev database: LiveView tokens and session cookies have to
+  # verify on either node, and auth tokens in that DB were signed under them.
+  # The dev server generates its own into .dev_secrets/ (see
+  # config/runtime.exs), so export them from there before `docker compose up`
+  # — the README has the one-liner. Compose fails fast if they are unset.
+  SECRET_KEY_BASE: ${SECRET_KEY_BASE:?export it from ../../.dev_secrets/secret_key_base, see README}
   LIVE_VIEW_SIGNING_SALT: CRkBk+h4
-  TOKEN_SIGNING_SECRET: vcq3Jj0JV0F6TbPqgqZle69vgj/Dh3NO
+  TOKEN_SIGNING_SECRET: ${TOKEN_SIGNING_SECRET:?export it from ../../.dev_secrets/token_signing_secret, see README}
   CLOAK_KEY: ZGV2LW9ubHktY2xvYWsta2V5LTMyLWJ5dGVzLWxvbmc=
   # HAProxy sends PROXY protocol v1 (send-proxy) so instances see real client
   # IPs. NOTE: with this enabled, connecting directly to an instance's :8888

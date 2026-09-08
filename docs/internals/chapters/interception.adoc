@@ -452,12 +452,21 @@ That has a consequence worth stating plainly. The token fetch itself goes
 through the proxy, and `AuthTokenFetcher` issues its internal token with
 `record_exchange: true`, so the fetch is recorded like any other exchange.
 For an OAuth2 client-credentials or password grant the request body is
-form-encoded and contains the `client_secret` or the `password`, and
-`mask_body_patterns` is empty by default. On a tenant that has not
-configured it, those credentials sit in `http_exchanges` in cleartext,
-readable by anyone who can read that tenant's traffic. The profile's own
-copy is encrypted in the vault; the recording of it using them is not.
-Configuring `mask_body_patterns` is what closes that, and it is opt-in.
+form-encoded and contains the `client_secret` or the `password`. Nothing
+removes it by default: `redaction_enabled` is off and both
+`redact_body_patterns` and `mask_body_patterns` are empty, so those
+credentials sit in `http_exchanges` in cleartext, readable by anyone who
+can read that tenant's traffic. The profile's own copy is encrypted in the
+vault; the recording of it being used is not.
+
+What closes it is redaction, not masking, and the distinction matters here.
+`redaction_enabled` together with a `redact_body_patterns` entry matching
+the grant field removes the value before storage. `mask_body_patterns` only
+hides it when the exchange is displayed — for an HTTP body `DataMasker` is
+a display filter and the stored bytes are untouched, so masking alone
+leaves the secret on disk. Scoping the authorization server's host out
+through `ignored_hosts` keeps the fetch from being recorded at all. All
+three are opt-in.
 
 `AuthTokenCache` keys tokens by tenant, profile and environment. A cached
 token is used while the current time is more than thirty seconds before its
