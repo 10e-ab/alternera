@@ -55,7 +55,7 @@ defmodule ReactiveProxy.Workers.LicenseExpiryCheckerTest do
     n = active()
     assert n.severity == :error
     assert n.title == "License expired"
-    assert n.message =~ "stay on for 9 more day(s) of grace"
+    assert n.message =~ "stay on for 10 more day(s) of grace"
 
     assert LicenseExpiryChecker.check(~D[2026-11-01]) == :raised
     n = active()
@@ -80,50 +80,55 @@ defmodule ReactiveProxy.Workers.LicenseExpiryCheckerTest do
   end
 
   describe "scope" do
-    test "licensed: one installation-scoped row, tenants left clean", %{
+    setup do
+      :ok = Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, SystemNotifications.topic())
+      :ok
+    end
+
+    test "licensed: one installation-scoped :license row linking to the admin panel", %{
       pub: pub,
       priv: priv,
       tenant: tenant
     } do
       capture_log(fn -> load(token(priv, %{expires: "2026-09-30"}), pub) end)
       assert LicenseExpiryChecker.check(~D[2026-09-20]) == :raised
-      assert active(nil)
+      n = active(nil)
+      assert n.category == :license
+      assert n.link == "/admin?admin_tab=license"
       refute active(tenant.id)
+      assert_receive {:notifications_updated, :installation}
     end
 
-    test "Free mode: one row per tenant, installation scope resolved", %{
+    test "Free mode: the same row, linking to the seeded admin's tenant page", %{
       pub: pub,
       tenant: tenant
     } do
-      # A rejected key leaves the installation in Free mode, where nobody can
-      # read installation-scoped rows; the suite's compile-time :pro flag has
-      # to be off for the worker to see that.
+      # A rejected key leaves the installation in Free mode; the suite's
+      # compile-time :pro flag has to be off for the worker to see that.
       Licensing.put_test_override(:pro, false)
-
-      SystemNotifications.upsert(@ref, :warning, "stale", "stale",
-        tenant_id: nil,
-        broadcast: false
-      )
-
+      admin = create_user(%{current_tenant_id: tenant.id, is_super_admin: true})
       {_pub, other_priv} = keypair()
       capture_log(fn -> load(token(other_priv), pub) end)
 
       assert LicenseExpiryChecker.check(~D[2026-09-08]) == :raised
-      refute active(nil)
-      n = active(tenant.id)
+      n = active(nil)
       assert n.title == "License key rejected"
-      assert n.link == "/tenants/#{tenant.id}?tenants_tab=settings"
+      assert n.category == :license
+      assert n.link == "/tenants/#{admin.current_tenant_id}?tenants_tab=settings"
+      refute active(tenant.id)
     end
 
-    test "a fixed key resolves the per-tenant rows too", %{pub: pub, priv: priv, tenant: tenant} do
+    test "a fixed key resolves the row and announces it", %{pub: pub, priv: priv} do
       SystemNotifications.upsert(@ref, :error, "stale", "stale",
-        tenant_id: tenant.id,
+        tenant_id: nil,
+        category: :license,
         broadcast: false
       )
 
       capture_log(fn -> load(token(priv, %{expires: "2030-01-01"}), pub) end)
       assert LicenseExpiryChecker.check(~D[2026-09-08]) == :resolved
-      refute active(tenant.id)
+      refute active(nil)
+      assert_receive {:notifications_updated, :installation}
     end
   end
 end

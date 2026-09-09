@@ -90,16 +90,17 @@ pinned to it (<<boot-and-supervision>>).
 
 | `Workers.LicenseExpiryChecker`
 | every 4 hours
-| The licence key's standing as a notification (reference
-  `license_expiry`): warning from 30 days before expiry, error from 7,
-  error through the 14-day grace period and after it, and error with the
-  parse reason for a stored key that does not verify. Raised at
-  `tenant_id: nil` while `super_admin_bypass` is on, since only then can
-  anyone read installation-scoped rows; otherwise raised on every tenant,
-  linking to that tenant's Configuration tab where the key is entered.
-  Each run resolves the scope it did not raise, and everything when no key
-  is stored or the key is valid and more than 30 days out
-  (<<tenancy-and-auth>>).
+| The licence key's standing as one installation-scoped notification
+  (reference `license_expiry`, category `:license`): warning from 30 days
+  before expiry, error from 7, error through the 14-day grace period and
+  after it, and error with the parse reason for a stored key that does not
+  verify; resolved when no key is stored or the key is valid and more than
+  30 days out. The `:license` category is the one installation row the
+  seeded admin can read in Free mode (<<tenancy-and-auth>>), so a single
+  row serves both cases; only the link differs, the admin panel's License
+  tab when `super_admin_bypass` is on and otherwise that admin's tenant
+  page, where the key is entered. The facade broadcasts each change, so an
+  open banner refreshes.
 
 | `Workers.PassthroughStatsWorker`
 | hourly

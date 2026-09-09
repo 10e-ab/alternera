@@ -47,6 +47,17 @@ defmodule ReactiveProxy.Application do
     # the boot instead of being discovered by the first request that needed it.
     ClientIp.configure!(Application.get_env(:reactive_proxy, :web_trusted_proxies))
 
+    # Licensing moved from this variable to a key entered in the UI. A
+    # deployment still setting it would otherwise boot in Free mode with
+    # nothing in the log to say why.
+    if System.get_env("REACTIVE_PROXY_PRO") do
+      Logger.warning(
+        "REACTIVE_PROXY_PRO is set but no longer read. Licensing now uses a key " <>
+          "entered on the tenant page's Configuration tab and stored in the database; " <>
+          "the variable can be removed."
+      )
+    end
+
     # Resolve and cache this instance's stable identity (INSTANCE_ID env var,
     # falling back to node()). Must run before anything that stamps rows with
     # it or scopes a sweep to it.
@@ -130,14 +141,16 @@ defmodule ReactiveProxy.Application do
       ReactiveProxy.SearchRepo,
       # Cloak vault for encrypting sensitive data (variables/secrets)
       ReactiveProxy.Vault,
-      {Oban, Application.fetch_env!(:reactive_proxy, Oban)},
-      {DNSCluster, query: Application.get_env(:reactive_proxy, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: ReactiveProxy.PubSub},
       # Reads the stored licence key (it lives in the database, so nothing
       # before the Repo can) and takes the boot feature snapshot that later
       # supervisor inits read. Must precede every child that consults
-      # `Licensing.feature_enabled_at_boot?/1`.
+      # `Licensing.feature_enabled_at_boot?/1` or `pro?/0` — Oban included,
+      # since a job left available across a restart would otherwise run
+      # its licence checks against an empty term.
       ReactiveProxy.Licensing.Loader,
+      {Oban, Application.fetch_env!(:reactive_proxy, Oban)},
+      {DNSCluster, query: Application.get_env(:reactive_proxy, :dns_cluster_query) || :ignore},
       # Registry to track LiveView pause states
       {Registry, keys: :duplicate, name: ReactiveProxy.LiveViewRegistry},
       # Task supervisor for background jobs (LiveView search/timeline queries,
@@ -173,9 +186,11 @@ defmodule ReactiveProxy.Application do
       {AshAuthentication.Supervisor, [otp_app: :reactive_proxy]}
     ]
 
-    # Reverse-proxy ingress (feature 026): included only when the installation
-    # flag AND the boot-snapshot licensing check both allow it. Isolated from
-    # Proxy.Supervisor's :rest_for_one chain on purpose.
+    # Reverse-proxy ingress (feature 026): included when the installation
+    # flag allows it; its own init/1 consults the boot-snapshot licensing
+    # check, which the Loader above has taken by then, and returns :ignore
+    # when unlicensed. Isolated from Proxy.Supervisor's :rest_for_one chain
+    # on purpose.
     children = children ++ ReactiveProxy.ReverseProxy.Supervisor.child_spec_if_enabled()
 
     # See https://hexdocs.pm/elixir/Supervisor.html

@@ -18,11 +18,13 @@ defmodule ReactiveProxyWeb.TenantShow.LicenseCardTest do
   alias ReactiveProxy.Licensing.Store
 
   setup %{conn: conn} do
-    # A Free-mode install: the tenant admin gets in on membership alone.
+    # A Free-mode install: the seeded admin carries `is_super_admin` but no
+    # bypass, so the page admits them on membership alone; the licence card
+    # takes the attribute as its rule.
     Licensing.put_test_override(:pro, false)
 
     tenant = create_tenant()
-    user = create_user(%{current_tenant_id: tenant.id})
+    user = create_user(%{current_tenant_id: tenant.id, is_super_admin: true})
 
     {pub, priv} = LicenseFixtures.keypair()
     Application.put_env(:reactive_proxy, :licensing_public_key, pub)
@@ -60,8 +62,27 @@ defmodule ReactiveProxyWeb.TenantShow.LicenseCardTest do
     assert has_element?(view, ~s(#license-state[data-state="none"]), "Free mode")
     assert has_element?(view, "#license-free-mode")
     assert has_element?(view, "#license-form")
-    assert has_element?(view, "#license-apply-note", "applies immediately on every instance")
+    assert has_element?(view, "#license-apply-note", "applies immediately here")
     refute has_element?(view, "#license-remove")
+  end
+
+  test "a tenant admin without the attribute sees the card read-only", %{
+    tenant: tenant,
+    priv: priv
+  } do
+    tenant_admin = create_user(%{current_tenant_id: tenant.id})
+    {:ok, view, _html} = live(log_in_user(build_conn(), tenant_admin), settings_path(tenant))
+
+    assert has_element?(view, "#license-card")
+    refute has_element?(view, "#license-key")
+    refute has_element?(view, "button", "Save license")
+
+    # The event gate is the same rule as the hidden form: a stored key
+    # survives a hand-crafted remove event from this user.
+    key = LicenseFixtures.token(priv)
+    :ok = Store.put_key(key)
+    render_hook(view, "license_remove", %{})
+    assert {:ok, ^key} = Store.fetch_key()
   end
 
   test "the card is not on the other tabs", %{conn: conn, tenant: tenant} do

@@ -25,13 +25,17 @@ key functionality" in the sense of that clause, from `pro:` in `config.exs` and
 - **Licence key:** stored in the single-row `installation_settings` table
   (`Accounts.InstallationSettings`, read and written through
   `Licensing.Store`), entered in the UI: the first-run setup page, the tenant
-  page's Configuration tab, or the admin panel's License tab. `Licensing.Loader`,
-  a supervisor child started right after the repos, reads the row at boot,
-  verifies it with `Licensing.License.parse/2` against the Ed25519 public key
-  embedded in `licensing.ex`, stores the result in `persistent_term`, and then
-  takes the boot feature snapshot. Saving a key from the UI goes through
-  `Licensing.install_key/1`: verify, store, apply locally, broadcast on PubSub so
-  every other instance reloads from the database. The key is `RPL1-` plus
+  page's Configuration tab, or the admin panel's License tab; the form is
+  offered to users `Licensing.manageable_by?/1` admits (the `is_super_admin`
+  attribute), never on a tenant-admin membership alone. `Licensing.Loader`, a
+  supervisor child started right after the repos and PubSub and ahead of Oban,
+  reads the row at boot (retrying for up to 30 s while the database is not
+  ready), verifies it with `Licensing.License.parse/2` against the Ed25519
+  public key embedded in `licensing.ex`, stores the result in `persistent_term`,
+  and then takes the boot feature snapshot; it re-reads the row every minute,
+  which is how a change reaches instances that are not Erlang-clustered. Saving
+  a key from the UI goes through `Licensing.install_key/1`: verify, store, apply
+  locally, broadcast on PubSub so a clustered instance reloads at once. The key is `RPL1-` plus
   base64url of a JSON payload (`v`, `id`, `name`, `issued`, `expires`, optional
   `features`) followed by the 64-byte signature over that payload. A key that
   fails verification is never stored; one that stops verifying later (or

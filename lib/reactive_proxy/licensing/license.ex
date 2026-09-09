@@ -2,7 +2,8 @@ defmodule ReactiveProxy.Licensing.License do
   @moduledoc """
   A parsed and verified licence key.
 
-  A key is one opaque string an operator pastes into `REACTIVE_PROXY_LICENSE`:
+  A key is one opaque string an operator pastes into the web UI (the first-run
+  setup page, a tenant's Configuration tab or the admin panel's License tab):
 
       RPL1-<base64url(payload <> signature)>
 
@@ -110,6 +111,20 @@ defmodule ReactiveProxy.Licensing.License do
   @doc "Signed days from `today` to `expires`; negative once past it."
   @spec days_left(t(), Date.t()) :: integer()
   def days_left(%__MODULE__{expires: expires}, today), do: Date.diff(expires, today)
+
+  @doc """
+  Days of grace still to come on `today`, counting today. The day after
+  `expires` has `grace_days/0` left and the last day of grace has 1; the
+  three surfaces that say "N more days" all read this so they cannot
+  disagree. Zero outside the grace period.
+  """
+  @spec grace_days_left(t(), Date.t()) :: non_neg_integer()
+  def grace_days_left(%__MODULE__{} = license, today) do
+    case state(license, today) do
+      :grace -> @grace_days + days_left(license, today) + 1
+      _ -> 0
+    end
+  end
 
   @doc "True when the key licenses every feature rather than a listed subset."
   @spec full?(t()) :: boolean()

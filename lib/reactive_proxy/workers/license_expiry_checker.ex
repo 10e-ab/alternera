@@ -22,13 +22,10 @@ defmodule ReactiveProxy.Workers.LicenseExpiryChecker do
     max_attempts: 3,
     unique: [period: 3600, states: :incomplete]
 
-  require Logger
-
-  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Admin
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Licensing.License
   alias ReactiveProxy.Monitoring.SystemNotifications
-  alias ReactiveProxy.SystemActor
 
   @reference_id "license_expiry"
   @error_threshold_days 7
@@ -43,33 +40,24 @@ defmodule ReactiveProxy.Workers.LicenseExpiryChecker do
   @doc """
   The body of `perform/1`, with the date injected for tests.
 
-  Scope follows who can see it. Installation-scoped rows (`tenant_id: nil`)
-  reach only super admins on an installation where `super_admin_bypass` is
-  on, and that is the licensed case. In Free mode — no key, a rejected key,
-  or one past its grace period — the person who must act is the tenant
-  admin, so the same notification is raised on every tenant, linking to that
-  tenant's Configuration tab where the key is entered. Each run resolves the
-  scope it did not raise, so a renewal or a lapse leaves no stale row behind.
+  One installation-scoped row (`tenant_id: nil`, category `:license`). Rows
+  in that scope are otherwise only readable by super admins on a licensed
+  installation, which would hide this one exactly when it matters, so the
+  `:license` category is the one installation row the seeded admin can also
+  read and acknowledge in Free mode (`LiveUserAuth`). The link follows the
+  same rule: the admin panel's License tab when the panel is reachable,
+  otherwise that admin's tenant page, where the key is entered. The facade
+  broadcasts the change, so an open banner refreshes.
   """
   @spec check(Date.t()) :: :resolved | :raised
   def check(today) do
-    status = Licensing.status(today)
-    tenant_ids = tenant_ids()
-
-    case notification_for(status) do
+    case notification_for(Licensing.status(today)) do
       nil ->
-        resolve_all(tenant_ids)
+        SystemNotifications.resolve(@reference_id, tenant_id: nil)
         :resolved
 
       {severity, title, message, metadata} ->
-        if Licensing.feature_enabled?(:super_admin_bypass) do
-          Enum.each(tenant_ids, &resolve/1)
-          raise_notification(nil, severity, title, message, metadata)
-        else
-          resolve(nil)
-          Enum.each(tenant_ids, &raise_notification(&1, severity, title, message, metadata))
-        end
-
+        raise_notification(severity, title, message, metadata)
         :raised
     end
   end
@@ -82,8 +70,13 @@ defmodule ReactiveProxy.Workers.LicenseExpiryChecker do
        "Licensed features are off until a valid key is entered.", %{"state" => "invalid"}}
   end
 
-  defp notification_for(%{state: state, license: license, days_left: days_left}) do
-    {severity, title, message} = expiry_text(state, license, days_left)
+  defp notification_for(%{
+         state: state,
+         license: license,
+         days_left: days_left,
+         grace_days_left: grace_days_left
+       }) do
+    {severity, title, message} = expiry_text(state, license, days_left, grace_days_left)
 
     {severity, title, message,
      %{
@@ -95,7 +88,7 @@ defmodule ReactiveProxy.Workers.LicenseExpiryChecker do
      }}
   end
 
-  defp expiry_text(:expiring, license, days_left) do
+  defp expiry_text(:expiring, license, days_left, _grace_days_left) do
     severity = if days_left <= @error_threshold_days, do: :error, else: :warning
 
     {severity, "License expiring",
@@ -103,15 +96,13 @@ defmodule ReactiveProxy.Workers.LicenseExpiryChecker do
        "(#{license.expires}). Renew it before then to keep licensed features on."}
   end
 
-  defp expiry_text(:grace, license, days_left) do
-    remaining = License.grace_days() + days_left
-
+  defp expiry_text(:grace, license, _days_left, grace_days_left) do
     {:error, "License expired",
      "License #{license.id} for #{license.name} expired on #{license.expires}. " <>
-       "Licensed features stay on for #{remaining} more day(s) of grace, then the installation drops to Free mode."}
+       "Licensed features stay on for #{grace_days_left} more day(s) of grace, then the installation drops to Free mode."}
   end
 
-  defp expiry_text(:expired, license, _days_left) do
+  defp expiry_text(:expired, license, _days_left, _grace_days_left) do
     {:error, "License expired",
      "License #{license.id} for #{license.name} expired on #{license.expires} and its " <>
        "#{License.grace_days()}-day grace period has passed. The installation is running in Free mode."}
@@ -121,43 +112,33 @@ defmodule ReactiveProxy.Workers.LicenseExpiryChecker do
   defp in_days(1), do: "tomorrow"
   defp in_days(n), do: "in #{n} days"
 
-  defp raise_notification(tenant_id, severity, title, message, metadata) do
+  defp raise_notification(severity, title, message, metadata) do
     case SystemNotifications.upsert(@reference_id, severity, title, message,
-           tenant_id: tenant_id,
-           category: :system,
-           broadcast: false,
-           link: link(tenant_id),
+           tenant_id: nil,
+           category: :license,
+           link: link(),
            link_text: "View license",
            metadata: metadata
          ) do
-      :error ->
-        Logger.error(
-          "LicenseExpiryChecker could not raise the license notification for tenant #{inspect(tenant_id)}"
-        )
-
-      _ ->
-        :ok
+      # The facade has logged the failure; the next run retries.
+      :error -> :error
+      _ -> :ok
     end
   end
 
-  defp link(nil), do: @admin_path
-  defp link(tenant_id), do: "/tenants/#{tenant_id}?tenants_tab=settings"
+  # Where the reader can act. The admin panel needs `super_admin_bypass`;
+  # without it the seeded admin's own tenant page carries the licence card.
+  defp link do
+    if Licensing.feature_enabled?(:super_admin_bypass) do
+      @admin_path
+    else
+      case Admin.super_admin() do
+        {:ok, %{current_tenant_id: tenant_id}} when is_binary(tenant_id) ->
+          "/tenants/#{tenant_id}?tenants_tab=settings"
 
-  defp resolve_all(tenant_ids) do
-    resolve(nil)
-    Enum.each(tenant_ids, &resolve/1)
-  end
-
-  defp resolve(tenant_id) do
-    SystemNotifications.resolve(@reference_id, tenant_id: tenant_id, broadcast: false)
-  end
-
-  # Every tenant, licensed or not: a lapsed licence is exactly when the list
-  # may hold more tenants than Free mode would allow to be created.
-  defp tenant_ids do
-    Tenant
-    |> Ash.Query.select([:id])
-    |> Ash.read!(actor: SystemActor.new())
-    |> Enum.map(& &1.id)
+        _ ->
+          "/"
+      end
+    end
   end
 end

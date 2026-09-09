@@ -9,13 +9,17 @@ defmodule ReactiveProxy.Licensing do
     Configuration tab, or the admin panel's License tab) and stored in the
     database as the single `Accounts.InstallationSettings` row, behind
     `Licensing.Store`. `Licensing.Loader`, a supervisor child that starts
-    right after the repos, reads it at boot; `install_key/1` and
-    `remove_key/0` change it at runtime, apply the change here and announce
-    it on PubSub so every other instance reloads. The verified
-    `Licensing.License` sits in `persistent_term`; `pro?/0` consults it on
-    every call, so a new key or an expiry mid-run is honoured live, while
-    supervisors keep the boot snapshot (`feature_enabled_at_boot?/1`) and are
-    never restarted by a licence change.
+    right after the repos and PubSub, reads it at boot (retrying for a
+    bounded time if the database is not ready yet), re-reads it every
+    minute, and re-reads it at once when another node announces a change;
+    `install_key/1` and `remove_key/0` change it at runtime, apply the change
+    here and make that announcement. The periodic re-read is what carries a
+    change to instances that share the database without being clustered.
+    The verified `Licensing.License` sits in `persistent_term`; `pro?/0`
+    consults it on every call, so a new key or an expiry mid-run is honoured
+    live, while supervisors keep the boot snapshot
+    (`feature_enabled_at_boot?/1`) and are never restarted by a licence
+    change.
   * `config :reactive_proxy, :pro` — a compile-time boolean, `false` in
     `config.exs`, `true` in `dev.exs` and `test.exs` so development and the
     test suite exercise the licensed surfaces without a key. No environment
@@ -89,6 +93,7 @@ defmodule ReactiveProxy.Licensing do
   @production_public_key Base.decode64!("YGRG5emheJc0pSk76x5JjoiSceg/fXq1sjTny3n4cuk=")
 
   @license_key {__MODULE__, :license}
+  @boot_snapshot_key {__MODULE__, :boot_features}
   @pubsub_topic "licensing"
 
   @typedoc """
@@ -103,7 +108,8 @@ defmodule ReactiveProxy.Licensing do
           state: :none | :invalid | License.state(),
           license: License.t() | nil,
           reason: License.parse_error() | nil,
-          days_left: integer() | nil
+          days_left: integer() | nil,
+          grace_days_left: non_neg_integer() | nil
         }
 
   @doc "PubSub topic on which `install_key/1` and `remove_key/0` announce a change."
@@ -147,19 +153,16 @@ defmodule ReactiveProxy.Licensing do
 
   @doc """
   Re-reads the stored key and applies it. `Licensing.Loader` calls this at
-  boot and whenever another node announces a change. A store failure keeps
-  whatever this node already holds, since a transient database error is no
-  reason to drop licensed features.
+  boot, on a timer, and whenever another node announces a change. A store
+  failure keeps whatever this node already holds, since a transient database
+  error is no reason to drop licensed features; the error is returned so the
+  loader can decide to retry. `Store` has already logged it.
   """
-  @spec reload() :: :ok
+  @spec reload() :: :ok | {:error, term()}
   def reload do
     case Store.fetch_key() do
-      {:ok, key} ->
-        activate(key)
-
-      {:error, reason} ->
-        Logger.error("License key could not be read from the database: #{inspect(reason)}")
-        :ok
+      {:ok, key} -> activate(key)
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -170,25 +173,46 @@ defmodule ReactiveProxy.Licensing do
   a fixture key without a database.
   """
   @spec activate(String.t() | nil) :: :ok
-  def activate(nil), do: :persistent_term.put(@license_key, :none)
-
-  def activate(key) when is_binary(key) do
+  def activate(key) when is_nil(key) or is_binary(key) do
     result =
-      case verify(key) do
-        {:ok, license} ->
-          log_loaded(license)
-          {:ok, license}
-
-        {:error, reason} ->
-          Logger.error(
-            "Stored license key rejected (#{describe_error(reason)}); running in Free mode"
-          )
-
-          {:invalid, reason}
+      case key && verify(key) do
+        nil -> :none
+        {:ok, license} -> {:ok, license}
+        {:error, reason} -> {:invalid, reason}
       end
 
+    # The loader re-reads every minute; only a change is worth a log line.
+    previous = :persistent_term.get(@license_key, :none)
+    if result != previous, do: log_change(previous, result)
     :persistent_term.put(@license_key, result)
   end
+
+  @doc "True once the boot feature snapshot has been taken on this node."
+  @spec boot_snapshot_taken?() :: boolean()
+  def boot_snapshot_taken?, do: :persistent_term.get(@boot_snapshot_key, nil) != nil
+
+  @doc """
+  Whether `user` may enter or remove the installation's licence key.
+
+  The key is installation state, so the rule is the same on every surface
+  that offers the form: the user must carry the `is_super_admin` attribute.
+  On a licensed installation that is a super admin; on a Free installation
+  it is the single seeded admin, who is treated as an ordinary tenant admin
+  everywhere else but is still the person who owns the installation. A
+  tenant-admin membership on its own never qualifies, because a tenant role
+  must not be able to switch every other tenant to Free mode.
+  """
+  @spec manageable_by?(map() | nil) :: boolean()
+  def manageable_by?(%{is_super_admin: true}), do: true
+  def manageable_by?(_user), do: false
+
+  defp log_change(_previous, :none), do: Logger.info("License key removed; running in Free mode")
+
+  defp log_change(_previous, {:invalid, reason}) do
+    Logger.error("Stored license key rejected (#{describe_error(reason)}); running in Free mode")
+  end
+
+  defp log_change(_previous, {:ok, license}), do: log_loaded(license)
 
   defp store(:ok), do: :ok
   defp store({:error, reason}), do: {:error, {:store, reason}}
@@ -214,17 +238,18 @@ defmodule ReactiveProxy.Licensing do
   def status(today) do
     case :persistent_term.get(@license_key, :none) do
       :none ->
-        %{state: :none, license: nil, reason: nil, days_left: nil}
+        %{state: :none, license: nil, reason: nil, days_left: nil, grace_days_left: nil}
 
       {:invalid, reason} ->
-        %{state: :invalid, license: nil, reason: reason, days_left: nil}
+        %{state: :invalid, license: nil, reason: reason, days_left: nil, grace_days_left: nil}
 
       {:ok, license} ->
         %{
           state: License.state(license, today),
           license: license,
           reason: nil,
-          days_left: License.days_left(license, today)
+          days_left: License.days_left(license, today),
+          grace_days_left: License.grace_days_left(license, today)
         }
     end
   end
@@ -248,20 +273,31 @@ defmodule ReactiveProxy.Licensing do
   def describe_error(:bad_signature), do: "signature does not match the ReactiveProxy signing key"
   def describe_error({:bad_payload, detail}), do: "payload is malformed: #{detail}"
 
-  def describe_error({:store, reason}), do: "could not be saved: #{inspect(reason)}"
+  def describe_error({:store, reason}),
+    do: "could not be saved: #{ReactiveProxy.ErrorMessage.human(reason)}"
+
   def describe_error(other), do: inspect(other)
 
-  defp full_license_active? do
+  # The stored licence while it still counts (valid, expiring or in grace),
+  # else nil. One persistent_term read and one date comparison per call.
+  defp active_license do
     case license() do
+      nil -> nil
+      license -> if License.active?(license, Date.utc_today()), do: license
+    end
+  end
+
+  defp full_license_active? do
+    case active_license() do
       nil -> false
-      license -> License.full?(license) and License.active?(license, Date.utc_today())
+      license -> License.full?(license)
     end
   end
 
   defp subset_license_grants?(feature) do
-    case license() do
+    case active_license() do
       nil -> false
-      license -> License.grants?(license, feature) and License.active?(license, Date.utc_today())
+      license -> License.grants?(license, feature)
     end
   end
 
@@ -279,7 +315,7 @@ defmodule ReactiveProxy.Licensing do
       :grace ->
         Logger.warning(
           "License #{license.id} for #{license.name} expired on #{license.expires}; " <>
-            "#{scope} stay licensed for #{License.grace_days() + License.days_left(license, today)} more day(s)"
+            "#{scope} stay licensed for #{License.grace_days_left(license, today)} more day(s)"
         )
 
       state ->
@@ -356,8 +392,6 @@ defmodule ReactiveProxy.Licensing do
       _ -> true
     end
   end
-
-  @boot_snapshot_key {__MODULE__, :boot_features}
 
   @doc """
   Snapshots `feature_enabled?/1` for every feature into `persistent_term`.

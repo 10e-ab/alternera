@@ -126,6 +126,31 @@ defmodule ReactiveProxyWeb.SetupLiveLicenseTest do
     assert has_element?(view, "#setup_form_username")
   end
 
+  test "a valid key with a rejected password stores nothing", %{conn: conn, priv: priv} do
+    key = LicenseFixtures.token(priv)
+    {:ok, view, _html} = live(conn, "/setup")
+
+    view
+    |> form("#setup-form", setup_form: %{license_key: key})
+    |> render_change()
+
+    html =
+      view
+      |> form("#setup-form",
+        setup_form: %{
+          license_key: key,
+          email: "operator@example.org",
+          password: @password,
+          password_confirmation: "does-not-match"
+        }
+      )
+      |> render_submit()
+
+    assert html =~ "setup-error"
+    assert {:ok, nil} = Store.fetch_key()
+    refute Licensing.license()
+  end
+
   test "a valid key licenses the install and claims by email", %{
     conn: conn,
     admin: admin,

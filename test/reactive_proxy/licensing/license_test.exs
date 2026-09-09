@@ -100,6 +100,13 @@ defmodule ReactiveProxy.Licensing.LicenseTest do
       refute License.active?(license, ~D[2026-10-15])
     end
 
+    test "grace_days_left counts today and reaches 1 on the last grace day", %{license: license} do
+      assert License.grace_days_left(license, ~D[2026-09-30]) == 0
+      assert License.grace_days_left(license, ~D[2026-10-01]) == 14
+      assert License.grace_days_left(license, ~D[2026-10-14]) == 1
+      assert License.grace_days_left(license, ~D[2026-10-15]) == 0
+    end
+
     test "days_left is signed", %{license: license} do
       assert License.days_left(license, ~D[2026-09-29]) == 1
       assert License.days_left(license, ~D[2026-10-02]) == -2

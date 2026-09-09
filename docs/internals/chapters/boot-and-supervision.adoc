@@ -35,14 +35,16 @@ Tables and state created here, in order:
 * `ConnectionCleanupWorker.record_boot_time/0` stores the cutoff the
   connection sweeper uses.
 * Licensing is NOT decided here: the key lives in the database, so
-  `Licensing.Loader`, a child placed right after the repos and PubSub,
-  verifies it and then calls `Licensing.snapshot_features_at_boot/0`,
-  which freezes licensing decisions. Supervisor `init/1` callbacks run
-  again on every restart, and none of them may block on a live licensing
-  check, so they read this snapshot instead. Every child that consults it
-  starts after the loader; the reverse-proxy supervisor, appended to the
-  list whenever its installation flag is on, returns `:ignore` from
-  `init/1` when the snapshot says the feature is unlicensed.
+  `Licensing.Loader`, a child placed right after the repos and PubSub and
+  ahead of Oban, reads it (retrying for up to 30 seconds while the
+  database is not ready), verifies it and then calls
+  `Licensing.snapshot_features_at_boot/0`, which freezes licensing
+  decisions once per node. Supervisor `init/1` callbacks run again on
+  every restart, and none of them may block on a live licensing check, so
+  they read this snapshot instead. Every child that consults it starts
+  after the loader; the reverse-proxy supervisor, appended to the list
+  whenever its installation flag is on, returns `:ignore` from `init/1`
+  when the snapshot says the feature is unlicensed.
 * File logging is configured (`logs/debug.log`, `logs/reactive_proxy.log`,
   `logs/error.log`).
 
@@ -65,7 +67,7 @@ flowchart LR
     subgraph infra["1. Infrastructure"]
         direction LR
         A1["Telemetry<br/>Repo · TrafficRepo<br/>ObanRepo · SearchRepo"]
-        A2["Vault · Oban<br/>DNSCluster · PubSub"]
+        A2["Vault · PubSub<br/>Licensing.Loader<br/>Oban · DNSCluster"]
         A3["LiveViewRegistry<br/>TaskSupervisor<br/>ProxyMonitorMetrics"]
         A4["Monitoring.<br/>InstanceHeartbeat"]
         A1 ~~~ A2 ~~~ A3 ~~~ A4

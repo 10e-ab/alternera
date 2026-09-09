@@ -174,8 +174,8 @@ A license is one signed key string, entered in the web UI: on the first-run
 setup page, or later on the tenant page's Configuration tab (and, on a
 licensed installation, the admin panel's License tab). The key is verified in
 the browser before it is saved, stored in the database, and applies at once
-on every instance sharing that database. There is no environment variable
-for it. Expiry comes with a 30-day warning, then a 14-day grace period before
+on the instance that saved it and within a minute on any other instance
+sharing that database. There is no environment variable for it. Expiry comes with a 30-day warning, then a 14-day grace period before
 licensed features switch off, and a key that stops verifying is reported as a
 notification rather than breaking anything. No network access is involved:
 the key is checked locally against the project's public key, and nothing

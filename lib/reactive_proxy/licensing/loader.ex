@@ -1,19 +1,28 @@
 defmodule ReactiveProxy.Licensing.Loader do
   @moduledoc """
   Supervisor child that reads the stored licence key once the database is
-  reachable, and re-reads it when another node changes it.
+  reachable, keeps re-reading it, and re-reads it at once when another node
+  announces a change.
 
   `Application.start/2` runs before the supervision tree, so nothing there can
   query the `installation_settings` row. This process is placed right after
-  the repos and PubSub in the tree and does three things in `init/1`: subscribe
-  to `Licensing.pubsub_topic/0`, `Licensing.reload/0`, and then
-  `Licensing.snapshot_features_at_boot/0`, so every later child that reads
-  the boot snapshot sees the stored key's verdict.
+  the repos and PubSub in the tree, ahead of Oban and of every child that
+  reads the boot feature snapshot. `init/1` subscribes to
+  `Licensing.pubsub_topic/0`, then calls `Licensing.reload/0`, retrying with
+  backoff for up to `boot_wait_ms/0` when the database is not ready (the Repo
+  starts before its first connection succeeds), and only then takes the boot
+  feature snapshot. If the database is still unreachable when that budget is
+  spent, the node boots in Free mode and the periodic reload keeps trying;
+  the first successful read after that is logged as needing a restart,
+  because the supervisor children that consulted the snapshot will not start
+  on their own.
 
-  A change announced by this node is ignored: `install_key/1` and
-  `remove_key/0` already applied it locally before broadcasting, and the
-  re-read would only race the write. In the test environment that also keeps
-  the loader from querying outside a test's sandbox.
+  The periodic reload, every `reload_interval_ms/0`, is what carries a key
+  saved on one instance to the others when they share the database without
+  being an Erlang cluster; the PubSub announcement only makes it immediate
+  where clustering exists. A change announced by this node is ignored, since
+  `install_key/1` and `remove_key/0` already applied it locally. A key that
+  has not changed costs one indexed row read per interval and no log line.
   """
 
   use GenServer
@@ -22,27 +31,92 @@ defmodule ReactiveProxy.Licensing.Loader do
 
   alias ReactiveProxy.Licensing
 
+  @boot_backoffs_ms [1_000, 2_000, 4_000, 8_000, 15_000]
+
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+
+  @doc "How often the stored key is re-read, in milliseconds (`:license_reload_interval_ms`, default one minute)."
+  @spec reload_interval_ms() :: pos_integer()
+  def reload_interval_ms,
+    do: Application.get_env(:reactive_proxy, :license_reload_interval_ms, 60_000)
+
+  @doc "The most a boot waits for the first successful read, in milliseconds."
+  @spec boot_wait_ms() :: pos_integer()
+  def boot_wait_ms, do: Enum.sum(@boot_backoffs_ms)
 
   @impl true
   def init(_opts) do
     :ok = Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, Licensing.pubsub_topic())
-    Licensing.reload()
-    Licensing.snapshot_features_at_boot()
-    {:ok, %{}}
+    loaded? = load_at_boot(@boot_backoffs_ms)
+
+    # Taken once per node. A restart of this process must not retake it:
+    # the snapshot exists so that supervisor children see one licensing
+    # verdict for the life of the node.
+    unless Licensing.boot_snapshot_taken?(), do: Licensing.snapshot_features_at_boot()
+
+    schedule_reload()
+    {:ok, %{booted_without_key: not loaded?}}
   end
 
   @impl true
+  def handle_info(:reload, state) do
+    state =
+      case Licensing.reload() do
+        :ok -> note_recovery(state)
+        {:error, _reason} -> state
+      end
+
+    schedule_reload()
+    {:noreply, state}
+  end
+
   def handle_info({:license_changed, origin}, state) when origin == node(), do: {:noreply, state}
 
   def handle_info({:license_changed, origin}, state) do
     Logger.info("License key changed on #{origin}; reloading")
-    Licensing.reload()
-    {:noreply, state}
+
+    case Licensing.reload() do
+      :ok -> {:noreply, note_recovery(state)}
+      {:error, _reason} -> {:noreply, state}
+    end
   end
 
-  def handle_info(other, state) do
-    Logger.warning("Licensing.Loader ignored unexpected message: #{inspect(other)}")
-    {:noreply, state}
+  defp load_at_boot(backoffs) do
+    case Licensing.reload() do
+      :ok ->
+        true
+
+      {:error, _reason} ->
+        case backoffs do
+          [] ->
+            Logger.error(
+              "License key could not be read within #{boot_wait_ms()} ms of boot; " <>
+                "starting in Free mode and retrying every #{reload_interval_ms()} ms"
+            )
+
+            false
+
+          [wait | rest] ->
+            Logger.warning("License key not readable yet; retrying in #{wait} ms")
+            Process.sleep(wait)
+            load_at_boot(rest)
+        end
+    end
   end
+
+  defp note_recovery(%{booted_without_key: true} = state) do
+    if Licensing.license() do
+      Logger.warning(
+        "License key read after the boot snapshot was taken without it: licensed " <>
+          "surfaces are on now, but the reverse proxy and metrics collection start " <>
+          "at boot and need a restart"
+      )
+    end
+
+    %{state | booted_without_key: false}
+  end
+
+  defp note_recovery(state), do: state
+
+  defp schedule_reload, do: Process.send_after(self(), :reload, reload_interval_ms())
 end

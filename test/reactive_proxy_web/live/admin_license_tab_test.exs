@@ -84,7 +84,7 @@ defmodule ReactiveProxyWeb.AdminLicenseTabTest do
     assert has_element?(view, ~s(#license-state[data-state="none"]), "Free mode")
     assert has_element?(view, "#license-free-mode", "This installation runs in Free mode.")
     assert has_element?(view, "#license-none-note", "Paste a license key below")
-    assert has_element?(view, "#license-apply-note", "applies immediately on every instance")
+    assert has_element?(view, "#license-apply-note", "applies immediately here")
     assert has_element?(view, "#license-form")
     refute has_element?(view, "#license-remove")
     refute has_element?(view, "#license-details")
@@ -134,7 +134,7 @@ defmodule ReactiveProxyWeb.AdminLicenseTabTest do
     assert has_element?(view, "#license-issued", "—")
     assert has_element?(view, "#license-scope", "metrics, variables")
     # grace_days (14) + days_left (-3)
-    assert has_element?(view, "#license-grace-note", "for 11 days more")
+    assert has_element?(view, "#license-grace-note", "for 12 days more")
   end
 
   test "a rejected stored key shows why and offers the form", %{conn: conn} do

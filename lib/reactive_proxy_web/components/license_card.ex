@@ -29,8 +29,9 @@ defmodule ReactiveProxyWeb.Components.LicenseCard do
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Licensing.License
 
-  @apply_note "A saved key applies immediately on every instance. The reverse proxy and " <>
-                "metrics collection start at boot, so enabling those needs one restart."
+  @apply_note "A saved key applies immediately here and within a minute on other instances " <>
+                "sharing this database. The reverse proxy and metrics collection start at " <>
+                "boot, so enabling those needs one restart."
 
   @doc "The wording every card shows about when a saved key takes effect."
   @spec apply_note() :: String.t()
@@ -177,7 +178,7 @@ defmodule ReactiveProxyWeb.Components.LicenseCard do
 
         <p :if={@status.state == :grace} id="license-grace-note">
           The key expired on {Date.to_string(@status.license.expires)}. Licensed features stay on
-          for {grace_remaining(@status.days_left)} more; save a renewed key before then to avoid
+          for {grace_remaining(@status.grace_days_left)} more; save a renewed key before then to avoid
           an outage.
         </p>
 
@@ -360,9 +361,7 @@ defmodule ReactiveProxyWeb.Components.LicenseCard do
   defp expiry_note(days) when days > 0, do: "#{days_phrase(days)} left"
   defp expiry_note(days), do: "expired #{days_phrase(-days)} ago"
 
-  # `days_left` is negative in the grace period, so this counts down from
-  # `License.grace_days/0` the way `Licensing.log_loaded/1` does.
-  defp grace_remaining(days_left), do: days_phrase(License.grace_days() + days_left)
+  defp grace_remaining(grace_days_left), do: days_phrase(grace_days_left)
 
   defp days_phrase(n), do: "#{n} #{plural(n, "day")}"
 

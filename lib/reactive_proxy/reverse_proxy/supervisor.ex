@@ -1,20 +1,17 @@
 defmodule ReactiveProxy.ReverseProxy.Supervisor do
   @moduledoc """
-  Supervision tree for the reverse-proxy ingress (feature 026).
+  Supervises the reverse-proxy ingress: the site cache and the plain and
+  TLS listeners.
 
-  A `:one_for_one` sibling of `ReactiveProxy.Proxy.Supervisor` — deliberately
-  NOT part of that `:rest_for_one` chain, so reverse-listener restarts never
-  bounce the forward proxy and vice versa.
-
-  This supervisor is only included in the application child list when BOTH
-  gates hold (see `child_spec_if_enabled/0`):
-
-    * the installation feature flag `config :reactive_proxy, :reverse_proxy,
-      enabled: true` — with it off, no reverse process starts and no reverse
-      port is ever opened, regardless of tenant configuration
-    * `Licensing.feature_enabled_at_boot?(:reverse_proxy)` — the boot
-      snapshot, per the Licensing rule that supervisor init paths must never
-      sit on a live licensing check
+  Two gates decide whether it runs. `child_spec_if_enabled/0` includes it in
+  `ReactiveProxy.Application`'s children only when the installation flag
+  `config :reactive_proxy, :reverse_proxy, enabled: true` is set — with it
+  off, no reverse process starts and no reverse port is ever opened,
+  regardless of tenant configuration. `init/1` then consults
+  `Licensing.feature_enabled_at_boot?(:reverse_proxy)`, the boot snapshot,
+  and returns `:ignore` when the installation is not licensed for it; the
+  licence lives in the database and is read by `Licensing.Loader` after the
+  children list is built, so the check cannot happen at child-spec time.
 
   Tenant-level and site-level gating are runtime concerns handled by
   `ReactiveProxy.ReverseProxy.SiteCache`, not by supervision.

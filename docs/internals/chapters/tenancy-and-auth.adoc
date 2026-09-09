@@ -209,8 +209,13 @@ hook a disabled tenant would keep authenticating for the length of each
 cache's TTL. All three are node-local; other nodes converge through each
 cache's periodic reload.
 The same module loads the persistent notifications for the tenant and, for
-super admins, the installation-scoped ones, and attaches the hooks that
-acknowledge and refresh them.
+super admins on an installation where `super_admin_bypass` is on, the
+installation-scoped ones, and attaches the hooks that acknowledge and
+refresh them. One installation-scoped category is exempt from that gate:
+`:license`, the row `Workers.LicenseExpiryChecker` keeps, is loaded and may
+be acknowledged by any user `Licensing.manageable_by?/1` admits, so the
+seeded admin of a Free installation sees the alert that tells them the key
+needs attention and nothing else in that scope.
 
 For MCP, `Plugs.McpSessionTenant` resolves the tenant per request, and
 what it consults depends on the credential. A tenant-scoped API key is
@@ -271,18 +276,36 @@ before decoding the payload, then requires `v` of 1, `id`, `name` and an
 ISO `expires` date, with `issued` and a `features` list optional.
 
 `Licensing.Loader` is the supervisor child that reads the row. It sits
-right after the repos and PubSub in the tree, because the key cannot be
-read before the Repo is up and `Application.start/2` runs before the
-tree; it verifies the key, puts `{:ok, license}`, `{:invalid, reason}` or
-`:none` into `persistent_term`, and only then takes the boot feature
-snapshot that supervisor `init/1` callbacks read. A row that does not
-verify logs one error and the installation runs in Free mode; nothing
-about the key can stop the boot. Saving a key from the UI goes through
-`Licensing.install_key/1` (`remove_key/0` for the reverse): the key is
-verified first and never stored if it fails, then written, applied to this
-node's `persistent_term`, and announced on the `licensing` PubSub topic so
-every other instance's loader re-reads the row. The loader ignores its own
-node's announcement, since the write already applied locally.
+right after the repos and PubSub in the tree and ahead of Oban, because
+the key cannot be read before the Repo is up, `Application.start/2` runs
+before the tree, and a job left available across a restart must not run
+its licence checks against an empty term. The Repo starts before its
+first connection succeeds, so the loader retries the read with backoff
+(1, 2, 4, 8 and 15 seconds, 30 seconds in all) before giving up on the
+boot; it then puts `{:ok, license}`, `{:invalid, reason}` or `:none` into
+`persistent_term` and takes the boot feature snapshot that supervisor
+`init/1` callbacks read, once per node, never again on a restart of the
+loader itself. A row that does not verify logs one error and the
+installation runs in Free mode; nothing about the key can stop the boot.
+If the database was still unreachable when the budget ran out, the node
+boots Free and the first later read that finds a key logs that the
+boot-snapshot children need a restart.
+
+The loader re-reads the row every minute (`:license_reload_interval_ms`),
+logging only when the verdict changes. That is what carries a change to
+instances that share the database without forming an Erlang cluster.
+Saving a key from the UI goes through `Licensing.install_key/1`
+(`remove_key/0` for the reverse): the key is verified first and never
+stored if it fails, then written, applied to this node's
+`persistent_term`, and announced on the `licensing` PubSub topic so a
+clustered instance re-reads at once rather than at the next tick. The
+loader ignores its own node's announcement, since the write already
+applied locally. Who may save or remove is one rule on every surface,
+`Licensing.manageable_by?/1`: the user must carry `is_super_admin`. On a
+Free installation that is the seeded admin, who is an ordinary tenant admin
+everywhere else; a tenant-admin membership alone never qualifies, because
+the key is installation state and a tenant role must not be able to switch
+every other tenant to Free mode.
 
 `pro?()` consults the stored key on every call: a full key (no
 `features` list) counts while today is no later than `expires` plus
@@ -292,8 +315,9 @@ instead, on the same expiry rule. Because the check is live, saving a key
 or letting one expire changes the licensed surfaces without a restart,
 while the supervisor children that read the boot snapshot (the reverse
 proxy, metrics collection) follow at the next restart.
-`Workers.LicenseExpiryChecker` turns the key's standing into
-notifications in the scope that can see them (see <<background-jobs>>).
+`Workers.LicenseExpiryChecker` turns the key's standing into one
+installation-scoped notification of category `:license` (see
+<<background-jobs>>).
 
 The catalogue below says what each gate blocks, as enforced in code
 rather than as labelled in the UI. Several gates cover only a control or

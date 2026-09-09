@@ -203,6 +203,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     # used to re-query it on every render of the authorization tab.
     |> assign(:is_tenant_admin, is_tenant_admin)
     |> assign(:can_manage_tenant_data, is_super_admin or is_tenant_admin)
+    # The licence is installation state, not tenant state: a tenant-admin
+    # membership must not be able to switch every other tenant to Free mode.
+    |> assign(:can_manage_license, ReactiveProxy.Licensing.manageable_by?(current_user))
     |> assign(:active_tab, active_tab)
     |> assign(:editing_section, nil)
     |> assign(:form_data, %{})
@@ -824,13 +827,14 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
-  # The licence card's form. mount/3 admits only super admins and tenant
-  # admins, so this gate mirrors the one that hides the form controls.
+  # The licence card's form. Same rule as the one that hides the controls:
+  # `Licensing.manageable_by?/1`, not the tenant role.
   def handle_event("license_" <> _ = event, params, socket) do
-    if socket.assigns.can_manage_tenant_data do
+    if socket.assigns.can_manage_license do
       LicenseCard.handle_event(event, params, socket)
     else
-      {:noreply, notify_error(socket, "You must be a tenant admin to change the license")}
+      {:noreply,
+       notify_error(socket, "Only the installation's administrator can change the license")}
     end
   end
 

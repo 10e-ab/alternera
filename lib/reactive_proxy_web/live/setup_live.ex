@@ -45,8 +45,17 @@ defmodule ReactiveProxyWeb.SetupLive do
   end
 
   @impl true
-  def handle_event("validate", %{"setup_form" => params}, socket) do
-    {:noreply, assign_license_check(socket, Map.get(params, "license_key", ""))}
+  # Only the key field changes what the page shows before submit; a password
+  # keystroke must not re-verify (and re-log) an unchanged key.
+  def handle_event("validate", %{"setup_form" => params} = event, socket) do
+    key = Map.get(params, "license_key", "")
+
+    if Map.get(event, "_target") == ["setup_form", "license_key"] or
+         key != socket.assigns.license_key do
+      {:noreply, assign_license_check(socket, key)}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event("submit", %{"setup_form" => params}, socket) do
@@ -88,14 +97,20 @@ defmodule ReactiveProxyWeb.SetupLive do
     |> assign(:free_mode?, not (Licensing.pro?() or licensed_by_key?))
   end
 
+  # Verify first, claim second, store last: a mistyped password must not
+  # leave a key behind on an installation whose setup is still pending.
   defp install_then_claim(socket, admin, "", params), do: claim(socket, admin, params, nil)
 
   defp install_then_claim(socket, admin, key, params) do
-    case Licensing.install_key(key) do
-      {:ok, license} ->
-        claim(socket, admin, params, license)
+    case Licensing.verify(key) do
+      {:ok, _license} ->
+        claim(socket, admin, params, key)
 
       {:error, reason} ->
+        Logger.warning(
+          "First-run setup refused a license key: #{Licensing.describe_error(reason)}"
+        )
+
         {:noreply,
          socket
          |> assign_license_check(key)
@@ -103,7 +118,7 @@ defmodule ReactiveProxyWeb.SetupLive do
     end
   end
 
-  defp claim(socket, admin, params, license) do
+  defp claim(socket, admin, params, key) do
     admin
     |> Ash.Changeset.for_update(:claim_initial_setup, params, authorize?: false)
     |> Ash.update()
@@ -113,9 +128,11 @@ defmodule ReactiveProxyWeb.SetupLive do
           "First-run setup completed: admin password set by #{socket.assigns.client_ip || "unknown client"}"
         )
 
+        {level, message} = install_after_claim(key)
+
         {:noreply,
          socket
-         |> Phoenix.LiveView.put_flash(:info, claimed_message(license))
+         |> Phoenix.LiveView.put_flash(level, message)
          |> redirect(to: ~p"/sign-in")}
 
       {:error, error} ->
@@ -124,7 +141,27 @@ defmodule ReactiveProxyWeb.SetupLive do
     end
   end
 
-  defp claimed_message(nil), do: "Password set — sign in with your new password"
+  # The claim is the irreversible step, so the key goes in only after it.
+  # The key verified a moment ago; what can still fail here is the store,
+  # and that must not hide the fact that the password is set.
+  defp install_after_claim(nil), do: {:info, "Password set — sign in with your new password"}
+
+  defp install_after_claim(key) do
+    case Licensing.install_key(key) do
+      {:ok, %License{} = license} ->
+        {:info, claimed_message(license)}
+
+      {:error, reason} ->
+        Logger.error(
+          "First-run setup could not store the license key: #{Licensing.describe_error(reason)}"
+        )
+
+        {:warning,
+         "Password set, but the license key " <>
+           Licensing.describe_error(reason) <>
+           ". Sign in as admin with this password and enter the key on the tenant page."}
+    end
+  end
 
   defp claimed_message(%License{} = license) do
     licensed = "Licensed to #{license.name} until #{Date.to_string(license.expires)}."
@@ -202,6 +239,7 @@ defmodule ReactiveProxyWeb.SetupLive do
                 <textarea
                   id="setup_form_license_key"
                   name="setup_form[license_key]"
+                  phx-debounce="300"
                   rows="3"
                   spellcheck="false"
                   autocomplete="off"
