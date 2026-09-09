@@ -522,6 +522,19 @@
       ]
     },
     {
+      "id": "admin-license",
+      "route": "/admin?admin_tab=license",
+      "actions": [],
+      "clip": "viewport",
+      "mask": [
+        "time[datetime]",
+        "[data-relative-time]"
+      ],
+      "used_by": [
+        "admin-users-and-tenants"
+      ]
+    },
+    {
       "id": "import-export",
       "route": "/import",
       "actions": [],

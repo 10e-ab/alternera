@@ -57,6 +57,7 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     admin_users: {"admin-users-and-tenants", "users"},
     admin_tenants: {"admin-users-and-tenants", "tenants"},
     admin_notifications: {"system-notifications", "installation-notifications"},
+    admin_license: {"admin-users-and-tenants", "the-licence-key"},
     # tenant tabs
     tenant_settings: {"tenant-settings", "settings-groups"},
     tenant_api: {"api", "api-keys"},

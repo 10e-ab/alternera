@@ -80,6 +80,9 @@
   <%!-- License Tab: the installation's key, shared with every tenant's Configuration tab --%>
   <%= if @active_tab == "license" do %>
     <div id="license-tab">
+      <div class="flex justify-end mb-2">
+        <.help_link topic={:admin_license} />
+      </div>
       <ReactiveProxyWeb.Components.LicenseCard.license_card
         status={@license_status}
         pro={@license_pro}

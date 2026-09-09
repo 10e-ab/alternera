@@ -287,6 +287,14 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       "admin/tenants_tab.html.heex"
     ),
     tab.(
+      :admin_license,
+      @admin_bar,
+      "license",
+      "/admin?admin_tab=license",
+      :admin_license,
+      "admin_live.html.heex"
+    ),
+    tab.(
       :admin_notifications,
       @admin_bar,
       "notifications",

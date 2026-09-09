@@ -488,7 +488,10 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
       assert page_two =~ "Page 2"
       assert stream_row_count(page_two, "tenants") == 1
 
-      # The 21st tenant is a row page 1 never showed.
+      # The 21st tenant is a row page 1 never showed. Compare parsed names
+      # rather than searching the HTML: "…-1" is a substring of "…-19", so a
+      # `=~` here fails whenever the overflow row is one whose name prefixes
+      # another's — which depends on where the sort happens to cut.
       [overflow] = matched_names(page_two, prefix)
       refute overflow in matched_names(page_one, prefix)
 

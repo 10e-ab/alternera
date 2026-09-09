@@ -181,7 +181,46 @@ viewer and so on) is set on the tenant's **Members** tab — see
 are likewise per tenant, under the tenant's **API** tab and the user's own
 settings; see [The API](api.md#api-keys).
 
+## The licence key
+
+The **License** tab holds the installation's key. Most of the proxy works
+without one — see [Licensed features](reference-licensing.md) for what a key
+turns on — and an installation with no key runs in free mode rather than in
+a crippled one.
+
+Paste the key (they begin `RPL1-`) and press **Verify** to check it without
+saving, or **Save license** to install it. A key that does not verify is
+refused before anything is stored, so a stored key is always one that
+verified when it was saved. **Remove** appears once a key is stored and
+returns the installation to free mode. Only a super admin sees those
+controls; everyone else sees the card read-only.
+
+A saved key applies at once on the instance that saved it and within a
+minute on the others sharing the database. The reverse proxy and metrics
+collection start at boot, so turning those on with a key needs one restart.
+
+An installation can also be licensed through its configuration rather than a
+key, in which case the card says so and every feature is on without one.
+
+Once a key is installed the card shows its **Licensee**, **Scope**,
+**Issued**, **Expires** and **Key id**, and one of five states:
+
+| State | Meaning |
+|---|---|
+| Valid | In force |
+| Expiring | Within 30 days of the expiry date |
+| Grace | Past expiry, still licensed — a key keeps its features for 14 days afterwards |
+| Expired | Past the grace period; the licensed features are off |
+| Invalid | The stored key no longer verifies, and the installation runs in free mode |
+
+The same card appears on a tenant's Configuration tab, because that is where
+an admin of a free-mode installation lands and where the expiry notification
+links to. It is the installation's licence in both places, not the tenant's.
+
 ## Screenshots
+
+![The License tab](images/admin-license-light.png#gh-light-mode-only)
+![The License tab](images/admin-license-dark.png#gh-dark-mode-only)
 
 ![Admin users](images/admin-users-light.png#gh-light-mode-only)
 ![Admin users](images/admin-users-dark.png#gh-dark-mode-only)
