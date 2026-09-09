@@ -348,8 +348,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> push_navigate(to: ~p"/routing-rules")
 
     error ->
+      Logger.error("Failed to load rule #{id} for editing: #{inspect(error)}")
+
       socket
-      |> put_flash(:error, "Error loading rule: #{inspect(error)}")
+      |> put_flash(:error, "Could not load that rule")
       |> push_navigate(to: ~p"/routing-rules")
   end
 
@@ -406,7 +408,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           {:noreply, socket}
 
         {:error, error} ->
-          socket = notify_error(socket, "Failed to delete rule: #{inspect(error)}")
+          Logger.error("Failed to delete rule #{id}: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to delete the rule")
           {:noreply, socket}
       end
     rescue
@@ -415,7 +418,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         {:noreply, socket}
 
       error ->
-        socket = notify_error(socket, "Error: #{inspect(error)}")
+        Logger.error("Failed to delete rule #{id}: #{inspect(error)}")
+        socket = notify_error(socket, "Failed to delete the rule")
         {:noreply, socket}
     end
   end
@@ -464,7 +468,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
         {:error, error} ->
           Logger.error("Failed to update rule: #{inspect(error)}")
-          socket = notify_error(socket, "Failed to update rule: #{inspect(error)}")
+          socket = notify_error(socket, "Failed to update the rule")
           {:noreply, socket}
       end
     rescue
@@ -516,7 +520,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       {:noreply, socket}
 
     error ->
-      socket = notify_error(socket, "Error: #{inspect(error)}")
+      Logger.error("Failed to test rule #{id}: #{inspect(error)}")
+      socket = notify_error(socket, "Could not test the rule")
       {:noreply, socket}
   end
 

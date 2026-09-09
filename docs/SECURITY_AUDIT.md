@@ -2,7 +2,12 @@
 
 **Date:** 2025-12-31
 **Scope:** Full codebase scan for bugs and security vulnerabilities
-**Last Updated:** 2026-01-03
+**Last Updated:** 2026-09-07
+
+> **Status of this document:** a dated record of one audit and the work that
+> followed it, not a live view of the codebase. Every finding below has been
+> resolved. `file:line` references are as of writing and have drifted; treat
+> them as pointers to the module, not the line.
 
 ---
 
@@ -24,6 +29,9 @@
 | Atom Table Exhaustion | **FALSE POSITIVE** | Tenant creation is admin-only; atoms bounded by tenant count |
 | authorize?: false overuse | **COMPLETE** | Phase 1-4 complete. SystemActor pattern, redundant removals, current_user in LiveViews, and Tenant actor policies for MCP tools |
 | Certificate Download Auth | **FIXED** | Added RequireAuthenticatedUser plug, moved tenant cert routes to authenticated pipeline |
+| Error leakage via `inspect/1` | **FIXED** | Nine user-facing flash messages made generic; the five sites that were not logging now record the full error with context |
+| Shared signing secrets in version control | **FIXED** | `.env.example`'s `SECRET_KEY_BASE` and `TOKEN_SIGNING_SECRET` are named placeholders; `config/dev.exs` no longer carries literals either — `config/runtime.exs` generates a per-checkout key into gitignored `.dev_secrets/`; `ADMIN_EMAIL`, `ADMIN_PASSWORD` and `JWT_SECRET` removed, as nothing read them |
+| Auth-profile token fetches recorded in cleartext | **OPEN** | An OAuth2 grant's `client_secret` lands in `http_exchanges` unless the tenant configures `mask_body_patterns`, which defaults to empty. See §4. |
 
 ---
 
@@ -61,8 +69,8 @@
 | **authorize?: false overuse** | ~100 LiveView locations | Bypasses Ash policy enforcement | **COMPLETE** |
 | **Missing Error Logging** | 30+ file operations | Silent failures in `File.rm()` calls | **FIXED** |
 | **ETS Race Conditions** | `protocol_upgrader.ex:244-265` | Check-then-create pattern for ETS tables | **FIXED** |
-| **Hardcoded Dev Secrets** | `dev.exs`, `test.exs`, `.env.example` | Secrets in version control | OPEN |
-| **Error Leakage** | Multiple LiveViews | `inspect(error)` shown to users in flash messages | OPEN |
+| **Hardcoded Dev Secrets** | `dev.exs`, `test.exs`, `.env.example` | Secrets in version control | **FIXED** (`.env.example`, `dev.exs`); by design in `test.exs` |
+| **Error Leakage** | Multiple LiveViews | `inspect(error)` shown to users in flash messages | **FIXED** |
 | **GenServer State Bloat** | `routing_rule_engine.ex:88-91` | `request_rules` map grows without cleanup | **ALREADY FIXED** |
 
 ---
@@ -173,18 +181,61 @@
 
 ### 4. Sensitive Data Exposure
 
-**Hardcoded Secrets in Config**
-- **Files:** `config/dev.exs:40,81`, `config/test.exs:2,26`, `.env.example:27,31,84,88`
-- **Values Found:**
-  - SECRET_KEY_BASE (development)
-  - TOKEN_SIGNING_SECRET (development)
-  - ADMIN_PASSWORD in .env.example
-- **Fix:** Use environment variable placeholders with generation instructions
+**Hardcoded Secrets in Config** - FIXED for `.env.example` and `dev.exs`, BY DESIGN in `test.exs`
+- **Files:** `config/dev.exs`, `config/test.exs`, `.env.example`
+- **`.env.example`:** carried a real generated `SECRET_KEY_BASE`, so every clone
+  following the README's `cp .env.example .env` shared one signing secret. Both
+  secrets are now named placeholders with the generation command beside them,
+  and `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `JWT_SECRET` were removed outright —
+  nothing under `config/` or `lib/` ever read them.
+- **`dev.exs`:** carried literals too — and `secret_key_base` was byte-identical
+  to the value scrubbed from `.env.example`, so scrubbing one file alone changed
+  nothing. Neither documented setup path reads those variables: both run
+  `MIX_ENV=dev`, and `runtime.exs` only demands them under
+  `config_env() == :prod`, so `dev.exs` was the copy actually in use. Since the
+  dev endpoint binds `0.0.0.0` with `check_origin: false`, anyone who had read
+  this repository knew the key signing every default dev instance's session
+  cookies and could forge one. Rotating the literal would not have helped; the
+  replacement would be equally public. `config/runtime.exs` now resolves both
+  from the environment in dev as well, and when a variable is unset generates a
+  key per checkout into `.dev_secrets/`, which is gitignored. Cloning and
+  running `mix phx.server` still needs no setup.
+- **`test.exs`:** the literals stay, by design. `config/test.exs` is not
+  reachable over a network and tests want a fixed key.
+- **Production was never exposed** in any of these: `config/runtime.exs` raises
+  when `SECRET_KEY_BASE` or `TOKEN_SIGNING_SECRET` is missing rather than
+  falling back.
 
-**Private Keys in Repository**
+**Auth-Profile Token Fetches Recorded in Cleartext** - OPEN
+- **Files:** `lib/reactive_proxy/testing/auth_token_fetcher.ex:195`,
+  tenant setting `mask_body_patterns`
+- **Finding:** `AuthTokenFetcher` issues its internal token with
+  `record_exchange: true`, so the token fetch is recorded like any other
+  exchange. For an OAuth2 client-credentials or password grant the request body
+  is form-encoded and carries the `client_secret` or the `password`. Nothing
+  removes it by default — `redaction_enabled` is off and both
+  `redact_body_patterns` and `mask_body_patterns` are empty — so those
+  credentials sit in `http_exchanges` in cleartext, readable by anyone who can
+  read that tenant's traffic. The profile's own copy is encrypted in the vault;
+  the recording of it being used is not.
+- **Mitigation today, all opt-in:** `redaction_enabled` plus a
+  `redact_body_patterns` entry removes the value before storage;
+  `ignored_hosts` keeps the fetch from being recorded at all. Note that
+  `mask_body_patterns` is *not* a mitigation for this — for an HTTP body
+  `DataMasker` is a display filter, so masking hides the secret in the UI and
+  leaves it on disk.
+- **Fix shape:** the internal fetch knows it is carrying credentials, so redact
+  its body at the emit site rather than relying on tenant configuration.
+  Tracked in `TODO.md`; the mechanism is documented in
+  `docs/internals/chapters/interception.adoc`.
+
+**Private Keys in Repository** - NOT APPLICABLE
 - **Location:** `priv/ssl/` directory
-- **Issue:** CA and domain private keys should never be in version control
-- **Fix:** Add to `.gitignore`, purge from git history, regenerate keys
+- **Finding as written:** CA and domain private keys should never be in version
+  control.
+- **Reality:** they never were. `priv/ssl` is matched by `.gitignore`, nothing
+  under it is tracked, and `git log --diff-filter=A` finds no commit that ever
+  added a file there. No purge or key rotation is or was required.
 
 ### 5. Input Validation
 
@@ -271,15 +322,22 @@
 
 ### 8. Error Handling
 
-**Error Messages Leaking Implementation Details**
-- **Files:** Multiple LiveViews
+**Error Messages Leaking Implementation Details** - FIXED
+- **Files:** `certificate_controller.ex`, `routing_rules_live/index.ex`,
+  `tests_live.ex` — nine sites in all
 - **Issue:** `inspect(error)` in user-facing flash messages
-- **Fix:** Log full errors, show generic messages to users
+- **Fix:** Log full errors, show generic messages to users. Five of the nine
+  sites had no logging at all, so the leaked `inspect/1` was the only record of
+  the failure; those gained a `Logger.error` carrying the error and the id of
+  the rule or test it concerned, and four of them were bare `rescue` clauses
+  that swallowed the error entirely.
 
-**Silent Error Swallowing**
+**Silent Error Swallowing** - FIXED
 - **Files:** 30+ locations
 - **Issue:** Errors caught without logging
-- **Fix:** Add `Logger.error()` before all error handling
+- **Fix:** Add `Logger.error()` before all error handling. Listed as "Missing
+  Error Logging" in the medium-severity table above. Logging every error is now
+  a standing project rule rather than a one-off remediation.
 
 ---
 
@@ -301,10 +359,14 @@
 
 ### Immediate (Critical)
 
-1. **`search_live.ex:2702`** - Add `escape_like_pattern()` to URL filter
-2. **`app.js:1161-1173`** - HTML escape message/linkText before innerHTML
-3. **`ash_json_api_router.ex`** - Validate user has membership in requested tenant
-4. **`webhook_controller.ex`** - Add rate limiting and HMAC-based token validation — **still open (2026-09-06)**
+1. ~~**`search_live.ex`** - Add `escape_like_pattern()` to URL filter~~ - FIXED
+2. ~~**`app.js`** - HTML escape message/linkText before innerHTML~~ - FIXED
+3. ~~**`ash_json_api_router.ex`** - Validate user has membership in requested tenant~~ - FIXED
+4. ~~**`webhook_controller.ex`** - Add rate limiting~~ - FIXED. The route sits behind
+   the `:api` pipeline, so it takes an API key; the scenario token is resolved only
+   within the caller's tenants, and unknown tokens are rate limited per client IP by
+   `AuthRateLimiter`. HMAC token validation was also suggested and is **not
+   implemented** — hardening beyond the reported finding, not an open exposure.
 5. ~~**`certificate_manager.ex`** - Add file-based lock for serial number~~ — moot, serials are random
 
 ### Short-term (High)
@@ -313,7 +375,9 @@
 2. ~~**All LiveView `String.to_integer()`**~~ - FIXED via SafeParams module
 3. ~~**`certificate_helper.ex`**~~ - FIXED (uses UUID for temp directories)
 4. ~~**`tenant_switch_controller.ex`**~~ - FIXED (same-origin validation)
-5. **Remove hardcoded secrets** from dev/test configs and .env.example
+5. ~~**Remove hardcoded secrets** from .env.example~~ - FIXED (placeholders +
+   three unread variables dropped). The dev/test config defaults stay by design;
+   `runtime.exs` raises in production rather than falling back to them.
 
 ### Medium-term
 

@@ -100,14 +100,14 @@ defmodule ReactiveProxyWeb.ClientCertificatesTabTest do
       tenant: tenant,
       fx: fx
     } do
-      cert = create_cert(tenant, fx, %{name: "Mule Ingest 2026", description: "prod identity"})
+      cert = create_cert(tenant, fx, %{name: "Acme Ingest 2026", description: "prod identity"})
 
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
 
       html = render(view)
 
-      assert html =~ "Mule Ingest 2026"
+      assert html =~ "Acme Ingest 2026"
       assert html =~ "prod identity"
       assert html =~ "api.upstream.example"
       assert html =~ "*.upstream.example"
@@ -160,11 +160,11 @@ defmodule ReactiveProxyWeb.ClientCertificatesTabTest do
           "cert_pem" => fx.client.cert_pem,
           "chain_pem" => fx.client.chain_pem,
           "key_pem" => fx.client.key_pem_plain,
-          "host_patterns" => "eu1.ingest.mulesoft.com\n*.ingest.mulesoft.com"
+          "host_patterns" => "eu1.ingest.example.com\n*.ingest.example.com"
         })
 
       assert html =~ "Uploaded Identity"
-      assert html =~ "eu1.ingest.mulesoft.com"
+      assert html =~ "eu1.ingest.example.com"
 
       # Modal closed and the form reset — no PEM or key material is echoed.
       refute has_element?(view, "form#client-certificate-form")

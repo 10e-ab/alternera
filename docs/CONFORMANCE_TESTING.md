@@ -1039,8 +1039,8 @@ The first measurement of this suite, on 2026-08-23, was **92 / 54 / 1**
 with **9** differing cases. Both halves of the improvement have to be
 attributed separately, because they came from different changes and the
 two runs were not measured from the same tree — the 92/54 run was from a
-worktree on `claude/http-testing-tools-research-53d334` @ `31aa27bd`, this
-one from `main` @ `562d3d12` (dirty):
+feature-branch worktree at `31aa27bd`, this one from `main` @ `562d3d12`
+(dirty):
 
 - **9 cases** — `generic/5/1`, `http2/8.1.2.3/{1,2,4,5,6,7}`,
   `http2/8.1.2.6/{1,2}` — are [F16](CONFORMANCE_FINDINGS.md#f16) and

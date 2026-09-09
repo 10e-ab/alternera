@@ -22,7 +22,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecRuleRewriteMockTest do
       Test
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: tenant.id,
-        name: "GET mule.test /mockme",
+        name: "GET app.test /mockme",
         type: :mock,
         enabled: true,
         priority: 100,
@@ -30,7 +30,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecRuleRewriteMockTest do
           "1" => %{"type" => "method", "value" => "GET", "enabled" => true},
           "2" => %{
             "type" => "url",
-            "pattern" => "https://mule.test/mockme",
+            "pattern" => "https://app.test/mockme",
             "operator" => "equals_without_query",
             "enabled" => true
           }
@@ -47,7 +47,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecRuleRewriteMockTest do
     original = [
       {":method", "GET"},
       {":scheme", "https"},
-      {":authority", "mule.test"},
+      {":authority", "app.test"},
       {":path", "/mockme"}
     ]
 
@@ -83,7 +83,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecRuleRewriteMockTest do
       mutated = %{
         method: "GET",
         scheme: :https,
-        host: "mule.test",
+        host: "app.test",
         port: 443,
         path: "/x",
         headers: %{"X-Trace-Id" => "abc", "accept" => "*/*"}

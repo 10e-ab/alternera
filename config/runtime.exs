@@ -140,12 +140,11 @@ config :reactive_proxy,
 # cannot happen here.
 config :reactive_proxy, web_trusted_proxies: System.get_env("WEB_TRUSTED_PROXIES")
 
-# Licensing tier at runtime. dev.exs defaults this to true (compile time);
-# releases default to the config.exs value (false) unless the env var is set.
-# Set to true only with a valid ReactiveProxy PRO license.
-if env = System.get_env("REACTIVE_PROXY_PRO") do
-  config :reactive_proxy, pro: env == "true"
-end
+# Licensing has no environment variable. The licence key is entered in the
+# web UI (first-run setup, or the tenant page's Configuration tab) and stored
+# in the database; `ReactiveProxy.Licensing.Loader` verifies it after the
+# Repo starts. The compile-time `:pro` flag in dev.exs/test.exs is the only
+# other way to be licensed, and no release reads it from the environment.
 
 # SSRF connect allowlist — hosts exempt from the loopback/private-address block
 # on upstream/CONNECT dials. Empty by default in a release (config.exs), which
@@ -264,6 +263,9 @@ if config_env() != :test do
          # Warn before an API key expires (30/7-day thresholds). An expired key
          # fails closed with a bare 401 — see the worker moduledoc.
          {"0 */4 * * *", ReactiveProxy.Workers.ApiKeyExpiryChecker},
+         # Licence key standing (expiring / grace / expired / rejected) as one
+         # installation-wide notification; resolves itself when the key is fine.
+         {"0 */4 * * *", ReactiveProxy.Workers.LicenseExpiryChecker},
          # Close connection/session rows owned by dead instances every minute
          # (multi-instance orphan cleanup; no-op on a single-instance deploy)
          {"* * * * *", ReactiveProxy.Workers.OrphanSweepWorker},
@@ -681,6 +683,65 @@ if config_env() in [:dev, :test] do
   if val = env_int.("PORT") do
     config :reactive_proxy, ReactiveProxyWeb.Endpoint, http: [ip: {0, 0, 0, 0}, port: val]
   end
+end
+
+# Dev signing secrets.
+#
+# These used to be literals in config/dev.exs, which in a public repository
+# makes them shared secrets: every clone signs session cookies and Ash
+# authentication tokens with the same key, and the dev endpoint binds
+# 0.0.0.0 with `check_origin: false`, so anyone who can reach port 4000 can
+# forge a signed session. Rotating the literal would not help — the
+# replacement is just as public.
+#
+# So dev resolves them the way prod does, from the environment, and when the
+# variable is unset generates its own into a gitignored file instead of
+# falling back to a value in git. Cloning and running `mix phx.server` still
+# works with no setup, and the key is unique per checkout. Delete
+# .dev_secrets/ to roll it.
+#
+# Generated once and persisted, not per boot, so sessions survive a restart —
+# the same reason CLOAK_KEY's dev fallback above is a fixed value. Two
+# checkouts sharing the dev database get different keys, so switching between
+# them means signing in again; `deploy/ha-example` needs the native server's
+# key exported for that reason and its README says how.
+#
+# config/test.exs keeps its literals: it is not reachable over a network, and
+# tests want a fixed key.
+if config_env() == :dev do
+  dev_secret = fn env_var, filename, bytes ->
+    from_env = System.get_env(env_var) || ""
+    path = Path.join([File.cwd!(), ".dev_secrets", filename])
+
+    stored =
+      case File.read(path) do
+        {:ok, contents} -> String.trim(contents)
+        {:error, _} -> ""
+      end
+
+    cond do
+      from_env != "" ->
+        from_env
+
+      stored != "" ->
+        stored
+
+      true ->
+        generated = bytes |> :crypto.strong_rand_bytes() |> Base.encode64(padding: false)
+        File.mkdir_p!(Path.dirname(path))
+        File.write!(path, generated)
+        File.chmod!(path, 0o600)
+        generated
+    end
+  end
+
+  # 48 bytes base64-encodes to the 64 characters Phoenix requires of
+  # secret_key_base, which is also what `mix phx.gen.secret` emits.
+  config :reactive_proxy, ReactiveProxyWeb.Endpoint,
+    secret_key_base: dev_secret.("SECRET_KEY_BASE", "secret_key_base", 48)
+
+  config :reactive_proxy,
+    token_signing_secret: dev_secret.("TOKEN_SIGNING_SECRET", "token_signing_secret", 24)
 end
 
 if config_env() == :prod do

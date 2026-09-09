@@ -801,7 +801,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
   end
 
   describe "create_test/4 - spy selection by sequence step" do
-    # The Mule policy stamps REACTIVE-PROXY-TEST-SEQ on every backend call the
+    # The instrumenting policy stamps REACTIVE-PROXY-TEST-SEQ on every backend call the
     # entry request fans out to; the entry request itself carries none.
     defp seq_exchange(tenant, seq, attrs \\ %{}) do
       headers =

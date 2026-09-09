@@ -2,11 +2,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderRuleRewriteMockTest do
   # Regression lock: mock/spy matching must run against the ORIGINAL
   # client-facing request, not the target a `rewrite_host` rule redirected to.
   #
-  # The customer setup is `mule.local:443 -> localhost:81xx` rewrite rules. Tests
+  # The customer setup is `erp.local:443 -> localhost:81xx` rewrite rules. Tests
   # are authored (and auto-created) from the recorded exchange, which records
   # the original client URL — commit 9a8baf10 made recording + auto-mock use
   # that identity. Matching was left on the rewritten target, so a mock/spy
-  # keyed to `https://mule.local/...` could never fire behind such a rule: the
+  # keyed to `https://erp.local/...` could never fire behind such a rule: the
   # matcher was comparing it against `http://localhost:81xx/...`.
   #
   # `async: false` so the DataCase sandbox runs in SHARED mode — the forwarder
@@ -147,8 +147,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderRuleRewriteMockTest do
 
       insert_routing_rule(%{
         tenant_id: tenant.id,
-        name: "mule.test -> dead local port",
-        host_pattern: "mule.test:8443",
+        name: "app.test -> dead local port",
+        host_pattern: "app.test:8443",
         enabled: true,
         priority: 10,
         request_transformations: [
@@ -164,7 +164,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderRuleRewriteMockTest do
         Test
         |> Ash.Changeset.for_create(:create, %{
           tenant_id: tenant.id,
-          name: "GET mule.test /mockme",
+          name: "GET app.test /mockme",
           type: :mock,
           enabled: true,
           priority: 100,
@@ -172,7 +172,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderRuleRewriteMockTest do
             "1" => %{"type" => "method", "value" => "GET", "enabled" => true},
             "2" => %{
               "type" => "url",
-              "pattern" => "http://mule.test:8443/mockme",
+              "pattern" => "http://app.test:8443/mockme",
               "operator" => "equals_without_query",
               "enabled" => true
             }
@@ -193,7 +193,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderRuleRewriteMockTest do
         :gen_tcp.send(
           client_sock,
           "GET /mockme HTTP/1.1\r\n" <>
-            "Host: mule.test:8443\r\n" <>
+            "Host: app.test:8443\r\n" <>
             "Connection: close\r\n\r\n"
         )
 
@@ -222,8 +222,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderRuleRewriteMockTest do
       # `http://127.0.0.1:<dead>/upstream/mockme`.
       insert_routing_rule(%{
         tenant_id: tenant.id,
-        name: "mule.test -> dead port + /upstream prefix",
-        host_pattern: "mule.test:8443",
+        name: "app.test -> dead port + /upstream prefix",
+        host_pattern: "app.test:8443",
         enabled: true,
         priority: 10,
         request_transformations: [
@@ -240,7 +240,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderRuleRewriteMockTest do
         Test
         |> Ash.Changeset.for_create(:create, %{
           tenant_id: tenant.id,
-          name: "GET mule.test /mockme (original path)",
+          name: "GET app.test /mockme (original path)",
           type: :mock,
           enabled: true,
           priority: 100,
@@ -248,7 +248,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderRuleRewriteMockTest do
             "1" => %{"type" => "method", "value" => "GET", "enabled" => true},
             "2" => %{
               "type" => "url",
-              "pattern" => "http://mule.test:8443/mockme",
+              "pattern" => "http://app.test:8443/mockme",
               "operator" => "equals_without_query",
               "enabled" => true
             }
@@ -269,7 +269,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderRuleRewriteMockTest do
         :gen_tcp.send(
           client_sock,
           "GET /mockme HTTP/1.1\r\n" <>
-            "Host: mule.test:8443\r\n" <>
+            "Host: app.test:8443\r\n" <>
             "Connection: close\r\n\r\n"
         )
 

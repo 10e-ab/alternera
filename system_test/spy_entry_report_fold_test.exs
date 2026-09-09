@@ -11,7 +11,7 @@ defmodule ReactiveProxy.SystemTest.SpyEntryReportFoldTest do
   The entry spy's verdict is folded into the upstream's aggregated
   `Reactive-Proxy-Test-Report` (`SpyInjection.fold_entry_into_report/2`).
 
-  The report is written by the app under test (the Mule policy) from its OWN
+  The report is written by the app under test (the instrumenting policy) from its OWN
   outbound calls — before the proxy has evaluated the spy on the entry
   request. A client that asserts on the report alone therefore never saw an
   entry-spy failure. The proxy now adds the entry as `calls["0"] =

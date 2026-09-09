@@ -106,9 +106,8 @@ See [LOAD_TEST.md](LOAD_TEST.md) for complete instructions on running performanc
 | Script | Description |
 |--------|-------------|
 | `scripts/load_test_stream_buffer.exs` | Test LiveView stream buffering (1000 msg/sec) |
-| `scripts/partition_performance_test.exs` | Database partition performance |
-| `scripts/test_liveview_load.exs` | LiveView concurrent connections |
-| `scripts/test_large_upload.sh` | Large file upload handling |
+| `mix test_liveview_load` | LiveView concurrent connections |
+| `system_test/streaming_large_upload_test.exs` | Large file upload handling |
 
 ## Benchmark Results
 

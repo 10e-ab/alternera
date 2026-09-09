@@ -173,12 +173,23 @@
   <%!-- Tab Content --%>
   <%= case @active_tab do %>
     <% "settings" -> %>
-      <.live_component
-        module={SettingsTab}
-        id="settings-tab"
-        tenant={@tenant}
-        current_user={@current_user}
-      />
+      <div class="space-y-6">
+        <%!-- The installation's licence, not the tenant's: this tab is where a
+              Free-mode admin lands, and where the expiry notification links. --%>
+        <ReactiveProxyWeb.Components.LicenseCard.license_card
+          status={@license_status}
+          pro={@license_pro}
+          key={@license_key}
+          check={@license_check}
+          can_manage={@can_manage_license}
+        />
+        <.live_component
+          module={SettingsTab}
+          id="settings-tab"
+          tenant={@tenant}
+          current_user={@current_user}
+        />
+      </div>
     <% "api" -> %>
       <%= if ReactiveProxy.Licensing.feature_enabled?(:multi_user) do %>
         <.live_component

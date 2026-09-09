@@ -173,7 +173,7 @@
           type="text"
           name="client_certificate_form[name]"
           value={@certificate_form["name"]}
-          placeholder="e.g., mule-ingest 2026"
+          placeholder="e.g., acme-ingest 2026"
           required
         />
 
@@ -254,7 +254,7 @@
           rows={3}
           name="client_certificate_form[host_patterns]"
           value={@certificate_form["host_patterns"]}
-          placeholder="eu1.ingest.mulesoft.com"
+          placeholder="eu1.ingest.example.com"
           class="font-mono text-xs"
           help={"One per line: an exact hostname or a single-level \"*.example.com\" wildcard. The identity is presented to upstreams whose host matches."}
           required

@@ -1562,8 +1562,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # rule engine carries the new target on `mutated_req` (`:host` / `:port` /
     # `:scheme`); propagate it into `parsed` so `do_forward`/`acquire` dials the
     # rewritten upstream. Without this the proxy rewrites the Host header but
-    # still connects to the ORIGINAL host — e.g. a `mule.local:443 →
-    # localhost:8110` rule fails with `:econnrefused` against mule.local:443.
+    # still connects to the ORIGINAL host — e.g. a `erp.local:443 →
+    # localhost:8110` rule fails with `:econnrefused` against erp.local:443.
     # For header-only mutations `mutated_req` still carries the originals
     # (seeded by `build_rule_request/2`), so this is a no-op there.
     base = apply_upstream_target_rewrite(base, mutated_req, parsed)
@@ -2589,7 +2589,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # rewrite_host/rewrite_url/path rule mutates host/port/scheme/target/
       # headers. Recording, auto-mock, and mock/spy matching use these so the
       # exchange and the generated mock reflect what the CLIENT requested
-      # (https://mule.local:443/foo), not the rewritten upstream target
+      # (https://erp.local:443/foo), not the rewritten upstream target
       # (localhost:8110/bar) the proxy actually dials. `original_target` is the
       # raw request-line target pre-rule (path — and query — for origin-form,
       # absolute-URI for proxy-form); `recorded_path/1` derives the path from
@@ -6192,7 +6192,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # No-op when nothing was stashed.
   #
   # Used by BOTH auto-mock creation and mock/spy matching: a `rewrite_host`
-  # (mule.local:443 -> localhost:8112) or `path`/`rewrite_url` rule mutates
+  # (erp.local:443 -> localhost:8112) or `path`/`rewrite_url` rule mutates
   # `parsed` in place, so without this the matcher would evaluate conditions
   # against the rewritten upstream target while every test authored from a
   # recorded exchange carries the original client URL — the two could never

@@ -37,6 +37,13 @@
 | 4000 | Web application and every API. `PORT`.
 |===
 
+The configured listen backlog, 1024 by default, is an upper bound the
+kernel is free to ignore. Linux and macOS both clamp it to `somaxconn`,
+which is 128 on macOS and on older Linux, so on those hosts the setting is
+a no-op and a burst of simultaneous connects is dropped at the SYN stage
+rather than queued. Connection failures under a synchronised load test are
+worth checking against that limit before looking at the application.
+
 === Environment variables
 
 Read in `config/runtime.exs`. The table lists the groups; the file is the
@@ -95,7 +102,7 @@ Observatory and conformance runners read their own set when a run starts:
 | `RETENTION_{MIN,MAX,DEFAULT}_{DAYS,WEEKS,MONTHS}` and the per-table `*_RETENTION_DEFAULT_WEEKS` variables.
 
 | Features and licensing
-| `REACTIVE_PROXY_PRO`, `OBSERVATORY_ENABLED`, `OBSERVATORY_RUNNER_ROOT`, `PROBES_ENABLED`, `SCENARIOS_ENABLED`, `TEST_STALENESS_CRON`, `REACTIVE_PROXY_SOCKET_MONITOR_NOTIFICATIONS`, `REACTIVE_PROXY_SOCKET_{WARNING,CRITICAL}_THRESHOLD`, `REACTIVE_PROXY_SOCKET_SUSTAINED_SAMPLES`.
+| `OBSERVATORY_ENABLED`, `OBSERVATORY_RUNNER_ROOT`, `PROBES_ENABLED`, `SCENARIOS_ENABLED`, `TEST_STALENESS_CRON`, `REACTIVE_PROXY_SOCKET_MONITOR_NOTIFICATIONS`, `REACTIVE_PROXY_SOCKET_{WARNING,CRITICAL}_THRESHOLD`, `REACTIVE_PROXY_SOCKET_SUSTAINED_SAMPLES`.
 
 | Cluster and logging
 | `INSTANCE_ID`, `DNS_CLUSTER_QUERY`, `RELEASE_NAME`, `LOG_DIR`, `LOG_ROTATION_ENABLED`, `LOG_{DEBUG,INFO,ERROR}_MAX_{BYTES,FILES}`.

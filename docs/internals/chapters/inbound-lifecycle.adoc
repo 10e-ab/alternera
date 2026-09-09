@@ -88,6 +88,20 @@ the `:DOWN` immediately and cleans the tracker row. The accept workers used
 to do this monitoring themselves and could not keep up, because a process
 parked in `accept/2` cannot service its mailbox.
 
+==== The PROXY protocol header
+
+With `PROXY_PROTOCOL_ENABLED` set, the listener reads a PROXY protocol v1
+header before anything else and believes the source address it carries.
+Version 2, the binary form, is not parsed.
+
+This is a trust boundary, and it is not defended in code because it cannot
+be: the header is authoritative by design, so anything that can reach the
+port can send `PROXY TCP4 127.0.0.1 …` and present itself as any address it
+likes. Since a proxy user may be authorised by source IP, that is enough to
+impersonate one. The flag is therefore safe only where the port is reachable
+from the load balancer alone. On a directly reachable port it must stay off,
+and it is off by default.
+
 === Classification
 
 `handle_connection/3` resets the socket to raw, passive, binary mode,
@@ -500,6 +514,17 @@ intercepted path rules may rewrite the host, so the codecs validate the
 post-rewrite target instead. `SsrfProtection` resolves the host and refuses
 private, loopback, link-local and cloud-metadata ranges unless allowlisted.
 
+That relay is one process, not three. The loop is transport-generic, so the
+same code carries a CONNECT tunnel established on the TLS leg, and both
+sockets run in `{:active, 100}` with byte counts as plain integer
+accumulators. The earlier shape, a process per direction plus a supervisor,
+cost measurable throughput to scheduler contention at a few thousand
+concurrent tunnels. Every data clause also refreshes the connection's
+`ConnectionTracker` row: before that the blind tunnel never touched it, so
+the stale sweeper hard-killed a busy passthrough five minutes after setup
+regardless of traffic, and the row closed as a kill rather than an idle
+timeout.
+
 A refused dial answers a fixed refusal response; a failed dial answers 502
 and records a *failed CONNECT exchange* so the attempt is visible in the
 monitor even though no request body ever existed. A successful dial relays
@@ -535,6 +560,17 @@ either side closes.
 through `TrafficRepo` in a `Task`, never on the connection's own process.
 Connection volume is orders of magnitude below exchange volume, so unlike
 exchanges these writes are not buffered or batched.
+
+=== Where a timeout comes from
+
+Inbound and outbound timeouts resolve in the same two steps.
+`ProxyHelpers.get_inbound_timeout/2` reads the `:inbound` keyword list
+first, which is where the environment variable overrides land, and falls
+back to `:proxy_defaults` under the same key with an `inbound_` prefix, then
+to the caller's default. The outbound helper is identical with `outbound_`.
+So a `REACTIVE_PROXY_INBOUND_*` variable always wins over the compiled
+default, and a key present in neither list falls through to whatever the
+call site passed.
 
 === Limits at a glance
 

@@ -334,7 +334,7 @@ defmodule ReactiveProxyWeb.ProxyUsersTabTest do
       view
       |> form("form#create-proxy-user-form", %{
         "create_proxy_user_form" => %{
-          "display_name" => "Mule",
+          "display_name" => "Acme",
           "method_password" => "false",
           "method_ip" => "false",
           "method_client_cert" => "true",
@@ -347,7 +347,7 @@ defmodule ReactiveProxyWeb.ProxyUsersTabTest do
       assert has_element?(view, "#create_proxy_user_cert_#{cert.id}")
 
       submit_create(view, %{
-        "display_name" => "Mule",
+        "display_name" => "Acme",
         "method_password" => "false",
         "method_ip" => "false",
         "method_client_cert" => "true",

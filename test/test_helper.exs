@@ -1,6 +1,7 @@
 # Exclude integration tests by default
 # Run with: mix test --include integration
-# For integration tests, use the standalone script: elixir scripts/run_integration_tests.exs
+# For end-to-end tests against a live proxy, use the system suite:
+#   ./system_test/run_system_test.sh system_test/proxy_flow_test.exs
 # :network tests make real network calls and are slow
 #
 # assert_receive_timeout also governs Phoenix.LiveViewTest's assert_patch/1 and

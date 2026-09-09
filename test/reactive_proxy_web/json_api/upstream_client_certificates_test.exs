@@ -98,7 +98,7 @@ defmodule ReactiveProxyWeb.JsonApi.UpstreamClientCertificatesTest do
           "cert_pem" => fx.client.cert_pem,
           "chain_pem" => fx.client.chain_pem,
           "key_pem" => fx.client.key_pem_plain,
-          "host_patterns" => ["eu1.ingest.mulesoft.com", "*.ingest.mulesoft.com"]
+          "host_patterns" => ["eu1.ingest.example.com", "*.ingest.example.com"]
         },
         attr_overrides
       )
@@ -152,18 +152,18 @@ defmodule ReactiveProxyWeb.JsonApi.UpstreamClientCertificatesTest do
       fx: fx
     } do
       conn =
-        post(conn, certs_path(tenant_id), cert_params(fx, %{"name" => "mule-ingest"}))
+        post(conn, certs_path(tenant_id), cert_params(fx, %{"name" => "acme-ingest"}))
 
       assert json = json_response(conn, 201)
       attrs = json["data"]["attributes"]
 
       assert json["data"]["id"]
-      assert attrs["name"] == "mule-ingest"
+      assert attrs["name"] == "acme-ingest"
       assert attrs["fingerprint_sha256"] == fx.client.fingerprint_sha256
       assert attrs["key_type"] =~ ~r/rsa/i
       assert is_binary(attrs["serial_number"])
       assert attrs["active"] == true
-      assert attrs["host_patterns"] == ["eu1.ingest.mulesoft.com", "*.ingest.mulesoft.com"]
+      assert attrs["host_patterns"] == ["eu1.ingest.example.com", "*.ingest.example.com"]
 
       assert {:ok, valid_from, _} = DateTime.from_iso8601(attrs["valid_from"])
       assert {:ok, valid_until, _} = DateTime.from_iso8601(attrs["valid_until"])

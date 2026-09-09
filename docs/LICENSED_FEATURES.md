@@ -9,8 +9,44 @@ config or the UI labels — because several "licensed" features gate only a
 free tier. Treat this file as the source of truth for what "licensed" means
 per-feature; verify against code before relying on any status here.
 
+## Relationship to the software license
+
+The repository is licensed under the [Elastic License 2.0](../LICENSE). Its
+second limitation is what backs every gate below: a user may not move, change,
+disable or circumvent the license key functionality, nor remove or obscure the
+functionality it protects. The gated code is in the tree deliberately, so that it
+can be read, reviewed and built; what the license withholds is the right to
+switch it on without a key. Every mechanism in this file is therefore "license
+key functionality" in the sense of that clause, from `pro:` in `config.exs` and
+`feature_enabled?/1` down to `strip_unlicensed_settings`.
+
 ## Mechanics
 
+- **Licence key:** stored in the single-row `installation_settings` table
+  (`Accounts.InstallationSettings`, read and written through
+  `Licensing.Store`), entered in the UI: the first-run setup page, the tenant
+  page's Configuration tab, or the admin panel's License tab; the form is
+  offered to users `Licensing.manageable_by?/1` admits (the `is_super_admin`
+  attribute), never on a tenant-admin membership alone. `Licensing.Loader`, a
+  supervisor child started right after the repos and PubSub and ahead of Oban,
+  reads the row at boot (retrying for up to 30 s while the database is not
+  ready), verifies it with `Licensing.License.parse/2` against the Ed25519
+  public key embedded in `licensing.ex`, stores the result in `persistent_term`,
+  and then takes the boot feature snapshot; it re-reads the row every minute,
+  which is how a change reaches instances that are not Erlang-clustered. Saving
+  a key from the UI goes through `Licensing.install_key/1`: verify, store, apply
+  locally, broadcast on PubSub so a clustered instance reloads at once. The key is `RPL1-` plus
+  base64url of a JSON payload (`v`, `id`, `name`, `issued`, `expires`, optional
+  `features`) followed by the 64-byte signature over that payload. A key that
+  fails verification is never stored; one that stops verifying later (or
+  expires) is reported by `Workers.LicenseExpiryChecker` as a notification and
+  leaves the installation in Free mode. `pro?/0` is `true` when the compile-time
+  `:pro` flag is set (dev/test only; no environment variable sets it) or when a
+  full key (no `features` list) is within its expiry plus a 14-day grace period.
+  A key with a `features` list enables only those, through `feature_enabled?/1`,
+  without making the installation PRO. Features that are supervisor children
+  (the reverse proxy, metrics collection) read the boot snapshot and start on
+  the next restart after a key is saved.
 - **Central check:** `ReactiveProxy.Licensing.feature_enabled?/1`
   (`lib/reactive_proxy/licensing.ex`). Each feature reads
   `config :reactive_proxy, :features` per-feature and falls back to a default. On

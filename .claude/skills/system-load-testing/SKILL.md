@@ -90,7 +90,6 @@ Test reports are saved to `load_test/reports/` with timestamps.
 For detailed documentation, see:
 - `load_test/LOAD_TEST.md` - Load testing guide
 - `load_test/TUNING.md` - Performance tuning
-- `docs/REMOTE_TESTING_SUPPORT.md` - Remote testing implementation
 - `docs/REMOTE_TESTING_SECURITY.md` - Security considerations for test APIs
 
 ## Conformance Suites

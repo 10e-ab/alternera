@@ -1,20 +1,17 @@
 defmodule ReactiveProxy.ReverseProxy.Supervisor do
   @moduledoc """
-  Supervision tree for the reverse-proxy ingress (feature 026).
+  Supervises the reverse-proxy ingress: the site cache and the plain and
+  TLS listeners.
 
-  A `:one_for_one` sibling of `ReactiveProxy.Proxy.Supervisor` — deliberately
-  NOT part of that `:rest_for_one` chain, so reverse-listener restarts never
-  bounce the forward proxy and vice versa.
-
-  This supervisor is only included in the application child list when BOTH
-  gates hold (see `child_spec_if_enabled/0`):
-
-    * the installation feature flag `config :reactive_proxy, :reverse_proxy,
-      enabled: true` — with it off, no reverse process starts and no reverse
-      port is ever opened, regardless of tenant configuration
-    * `Licensing.feature_enabled_at_boot?(:reverse_proxy)` — the boot
-      snapshot, per the Licensing rule that supervisor init paths must never
-      sit on a live licensing check
+  Two gates decide whether it runs. `child_spec_if_enabled/0` includes it in
+  `ReactiveProxy.Application`'s children only when the installation flag
+  `config :reactive_proxy, :reverse_proxy, enabled: true` is set — with it
+  off, no reverse process starts and no reverse port is ever opened,
+  regardless of tenant configuration. `init/1` then consults
+  `Licensing.feature_enabled_at_boot?(:reverse_proxy)`, the boot snapshot,
+  and returns `:ignore` when the installation is not licensed for it; the
+  licence lives in the database and is read by `Licensing.Loader` after the
+  children list is built, so the check cannot happen at child-spec time.
 
   Tenant-level and site-level gating are runtime concerns handled by
   `ReactiveProxy.ReverseProxy.SiteCache`, not by supervision.
@@ -29,27 +26,32 @@ defmodule ReactiveProxy.ReverseProxy.Supervisor do
   end
 
   @doc """
-  Returns `[child_spec]` when the reverse proxy should run, `[]` otherwise.
-  Intended for `++` inclusion in `ReactiveProxy.Application` children.
+  Returns `[child_spec]` when the installation flag allows the reverse proxy,
+  `[]` otherwise. Intended for `++` inclusion in `ReactiveProxy.Application`
+  children.
+
+  The licensing half of the gate is NOT decided here. The children list is
+  built before the supervision tree starts, and the licence key lives in the
+  database, which `Licensing.Loader` reads only once the Repo is up. So the
+  licence is checked in `init/1`, which runs after the loader, and an
+  unlicensed installation gets `:ignore`: the child sits in the tree with no
+  process, no port is opened, and nothing restarts it until the next boot.
   """
   @spec child_spec_if_enabled() :: [Supervisor.child_spec() | module()]
   def child_spec_if_enabled do
     config = Application.get_env(:reactive_proxy, :reverse_proxy, [])
 
-    cond do
-      Keyword.get(config, :enabled, false) != true ->
-        []
-
-      not Licensing.feature_enabled_at_boot?(:reverse_proxy) ->
-        []
-
-      true ->
-        [__MODULE__]
-    end
+    if Keyword.get(config, :enabled, false) == true, do: [__MODULE__], else: []
   end
 
   @impl true
-  def init(_init_arg) do
+  def init(init_arg) do
+    if Licensing.feature_enabled_at_boot?(:reverse_proxy),
+      do: start_listeners(init_arg),
+      else: :ignore
+  end
+
+  defp start_listeners(_init_arg) do
     # Config is read here (not at child_spec time) so test-time app-env
     # overrides set right before `start_supervised!` take effect. Each
     # listener binds its port in its own `init/1`, so both ports are

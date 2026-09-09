@@ -8,6 +8,7 @@ on:
       - 'docs/**'
   pull_request:
     branches: [ "main" ]
+    types: [opened, synchronize, reopened, labeled]
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -21,6 +22,22 @@ jobs:
   build:
     name: Build and test
     runs-on: self-hosted
+    # This job runs on a self-hosted runner, so it must never execute code
+    # from a pull request nobody here has looked at: a fork PR can change
+    # mix.exs, the test helpers or any script the job runs. Pushes to main and
+    # PRs from branches in this repository run as before. A PR from a fork
+    # runs only at the moment a maintainer adds the `run-ci` label, and for
+    # the commit the PR had at that moment; a later push to the fork does not
+    # re-run it (that is a `synchronize` event, not `labeled`). Remove and
+    # re-add the label to test a newer commit. The `labeled` event is ignored
+    # for same-repository PRs, which already ran on push.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.action != 'labeled') ||
+      (github.event.pull_request.head.repo.full_name != github.repository &&
+       github.event.action == 'labeled' &&
+       github.event.label.name == 'run-ci')
 
     container:
       image: ghcr.io/${{ github.repository }}/ci:latest
@@ -98,7 +115,7 @@ jobs:
         echo "$delimiter" >> $GITHUB_OUTPUT
         exit ${exit_code:-0}
     - name: Comment on PR (Credo)
-      if: failure() && steps.credo.outcome == 'failure' && github.event_name == 'pull_request'
+      if: failure() && steps.credo.outcome == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
       uses: actions/github-script@v9
       env:
         CREDO_OUTPUT: ${{ steps.credo.outputs.output }}
@@ -123,7 +140,7 @@ jobs:
         echo "$delimiter" >> $GITHUB_OUTPUT
         exit ${exit_code:-0}
     - name: Comment on PR (Sobelow)
-      if: failure() && steps.sobelow.outcome == 'failure' && github.event_name == 'pull_request'
+      if: failure() && steps.sobelow.outcome == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
       uses: actions/github-script@v9
       env:
         SOBELOW_OUTPUT: ${{ steps.sobelow.outputs.output }}

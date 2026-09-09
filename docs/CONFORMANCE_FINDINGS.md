@@ -2247,7 +2247,7 @@ the suites are unreachable there. Test:
 
 **Sibling finding, same run, not a defect:** `serverDefaults/cert_trust —
 certificate does not match supplied URI`. The runner scanned `localhost`
-while the certificate says `devbox.10e.se`. `TESTSSL_SCAN_HOSTNAME` now
+while the certificate says `proxy.example.com`. `TESTSSL_SCAN_HOSTNAME` now
 names the scan target (SNI and every name check; the address still comes
 from `--ip`), and with a CA-issued endpoint certificate the runner passes
 no `--add-ca` and does not apply [N8](#n8) — the chain is then judged
@@ -2616,7 +2616,7 @@ The leftover `conformance-garden-echo` container is still on disk in
 `Created` state with `{"56062/tcp":[{"HostIp":"127.0.0.1","HostPort":"80"}]}`.
 
 Port 80 on this host belongs to **caddy** (pid 897, running since
-2026-03-01) — the front that also terminates `devbox.10e.se` and supplies
+2026-03-01) — the front that also terminates the operator hostname and supplies
 the ingress its certificate, so it is not going away. It binds `*:80`, i.e.
 the wildcard address, so publishing the echo on another loopback alias
 (127.0.0.5, the address the forward door resolves `a` to) does not dodge
@@ -2670,7 +2670,7 @@ eight seconds, `testssl wrote a report with no findings (exit 245)`, and
 the log says:
 
 ```
-Start 2026-08-25 05:17:35  -->> 172.17.0.1:8443 (devbox.10e.se) <<--
+Start 2026-08-25 05:17:35  -->> 172.17.0.1:8443 (proxy.example.com) <<--
 172.17.0.1:8443 doesn't seem to be a TLS/SSL enabled server
 ```
 
@@ -2678,13 +2678,13 @@ The listener was up the whole time (`ss` shows `beam.smp` on
 `0.0.0.0:8443`). What changed is the NAME: this is the first reverse scan
 to be pointed at an operator hostname. Every earlier run scanned
 `localhost:8443` and completed (155 / 5 on 2026-08-24); the scheduled run
-scans `devbox.10e.se`, taken from `TESTSSL_SCAN_HOSTNAME`
+scans `proxy.example.com`, taken from `TESTSSL_SCAN_HOSTNAME`
 (`testssl_runner.ex:269`).
 
 The fixture did not follow. `reverse_fixtures/4` creates its site and its
 CA-signed certificate for `hostnames/0`, which is hardcoded to
 `["localhost", "host.docker.internal"]` (`testssl_runner.ex:677`). SNI
-`devbox.10e.se` therefore matches no reverse site, and the reverse listener
+`proxy.example.com` therefore matches no reverse site, and the reverse listener
 answers unknown SNI with `handshake_cancel` and serves no certificate — the
 026 wire contract, working as specified. On the wire that is
 indistinguishable from a plaintext port, so testssl concludes there is no

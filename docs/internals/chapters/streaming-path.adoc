@@ -273,6 +273,44 @@ mid-flight. The row carries the caller pid rather than a count because
 caller's row can be pruned, where a stuck counter wedged the pool as busy
 for ever. A new pool gets one full grace period.
 
+==== The TLS connect gate
+
+Every outbound `:ssl.connect` on the node serialises through one OTP
+process, the singleton `tls_connection_sup`, whose `start_child` blocks per
+child init. That is fine until a herd arrives. After any idle period every
+pooled upstream socket is dead, because upstreams close idle keep-alives,
+so the next burst makes every checkout dial at once — up to pool size times
+ports, several hundred handshakes, all queued on that one supervisor. Its
+per-child service time degrades to about 8.5 ms under that load, so ten
+millisecond handshakes became multi-second waits while each caller sat on a
+checked-out pool worker. That was the cause of the synchronised `pool_full`
+503 bursts on the bridge scenarios, not the pool size.
+
+The gate bounds how many handshakes run concurrently, 48 by default. It is
+a public ETS table of slot rows and deliberately not a process, since a
+gating process would recreate the bottleneck it exists to fix. Over the cap
+a caller sleeps in short retries until a slot frees or its deadline passes,
+and sheds at the deadline as an ordinary connect failure.
+
+Two details are load-bearing. The rows are keyed by holder pid rather than
+counted in an `:atomics` counter, because the counter's release ran in an
+`after` block and `Process.exit(pid, :kill)` — which `H2HolderCodec` sends
+to bridge translators on teardown, exactly while one may be blocked in
+`:ssl.connect` — does no unwinding at all. The `after` never ran, the slot
+leaked, and 48 leaked slots meant every outbound TLS dial shed until the
+node restarted. With pid-keyed rows the waiters reclaim them: a caller that
+finds the gate saturated sweeps rows whose holder is no longer alive before
+sleeping, which costs microseconds and only under contention.
+
+The deadline is 20 seconds, not the 4 it started at. Shedding here surfaces
+to the client as a 503, while waiting only delays a request the client is
+still willing to wait for. Draining a full cold herd takes 15 to 25
+seconds, so a 4-second cutoff turned that transient into hundreds of 503s
+at every load-tier start — and each shed request landed on a still-cold
+worker and rejoined the herd. Waiting lets the herd converge into a one-off
+latency hump; genuine overload is still bounded upstream by StreamBudget
+admission.
+
 ==== What the client gets when it fails
 
 Every refusal below records an exchange row before answering, so the
@@ -398,6 +436,36 @@ long-poll or sparse-SSE upstreams must not have its connection reaped at
 30 seconds mid-exchange. Each stream claims a slot from the tenant's
 `StreamBudget`; exhaustion is answered with
 `RST_STREAM(REFUSED_STREAM)`, and the codec sweeps its claims at teardown.
+
+==== Remembering closed streams
+
+RFC 9113 §5.1 answers "a frame arrived on a stream that is closed" three
+different ways, so the codec records not just that a stream closed but how.
+A stream we reset ourselves means frames the peer already had in flight must
+be ignored. A stream the client reset means a later frame is a stream error.
+A stream that ended with the client's `END_STREAM` means a later frame is a
+*connection* error, and h2spec accepts nothing weaker. The `:completed`
+verdict is therefore only claimed once the client has actually finished its
+request half, since claiming it early would escalate an ordinary race into
+killing the whole connection.
+
+The record is bounded, so it forgets. That creates a third state the code
+has to keep separate from the other two: a stream id at or below
+`evicted_sid_watermark` was opened once and has since fallen out of the set,
+which is not the same as never having been opened. Treating a forgotten
+stream as idle would let a stale frame open a phantom upstream stream and
+burn a `StreamBudget` claim.
+
+==== HPACK table sizes
+
+A peer's `SETTINGS_HEADER_TABLE_SIZE` bounds *our encoder* only. It is the
+largest dynamic table the peer's decoder will keep, so we must not encode
+against a bigger one. It says nothing about our decoder, whose maximum is
+the size we advertised in our own SETTINGS and is never changed here.
+Resizing the decoder to the peer's value would shrink it below what we told
+the peer we accept, so a compliant peer using dynamic-table entries up to
+our advertised size would fail to decode — a spurious
+`GOAWAY(COMPRESSION_ERROR)` that kills every stream on the connection.
 
 === Bridging
 

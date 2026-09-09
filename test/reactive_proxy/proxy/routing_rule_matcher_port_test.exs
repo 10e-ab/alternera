@@ -6,14 +6,14 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcherPortTest do
   describe "host matching with ports" do
     test "matches HTTPS request without explicit port against rule with :443" do
       rule = %{
-        host_pattern: "mule.local:443",
+        host_pattern: "erp.local:443",
         name: "Test Rule with Port 443"
       }
 
       request = %{
-        host: "mule.local",
+        host: "erp.local",
         scheme: "https",
-        headers: %{"Host" => "mule.local"},
+        headers: %{"Host" => "erp.local"},
         method: "GET",
         path: "/test"
       }
@@ -24,15 +24,15 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcherPortTest do
 
     test "matches HTTPS request with explicit :443 against rule with :443" do
       rule = %{
-        host_pattern: "mule.local:443",
+        host_pattern: "erp.local:443",
         name: "Test Rule with Port 443"
       }
 
       request = %{
-        host: "mule.local",
+        host: "erp.local",
         port: 443,
         scheme: "https",
-        headers: %{"Host" => "mule.local:443"},
+        headers: %{"Host" => "erp.local:443"},
         method: "GET",
         path: "/test"
       }
@@ -42,14 +42,14 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcherPortTest do
 
     test "does not match HTTP request against rule with :443" do
       rule = %{
-        host_pattern: "mule.local:443",
+        host_pattern: "erp.local:443",
         name: "Test Rule with Port 443"
       }
 
       request = %{
-        host: "mule.local",
+        host: "erp.local",
         scheme: "http",
-        headers: %{"Host" => "mule.local"},
+        headers: %{"Host" => "erp.local"},
         method: "GET",
         path: "/test"
       }
@@ -60,22 +60,22 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcherPortTest do
 
     test "matches any port when rule has no port specified" do
       rule = %{
-        host_pattern: "mule.local",
+        host_pattern: "erp.local",
         name: "Test Rule without Port"
       }
 
       request_https = %{
-        host: "mule.local",
+        host: "erp.local",
         scheme: "https",
-        headers: %{"Host" => "mule.local"},
+        headers: %{"Host" => "erp.local"},
         method: "GET",
         path: "/test"
       }
 
       request_http = %{
-        host: "mule.local",
+        host: "erp.local",
         scheme: "http",
-        headers: %{"Host" => "mule.local"},
+        headers: %{"Host" => "erp.local"},
         method: "GET",
         path: "/test"
       }
@@ -92,17 +92,17 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcherPortTest do
       }
 
       request_match = %{
-        host: "mule.local",
+        host: "erp.local",
         scheme: "https",
-        headers: %{"Host" => "mule.local"},
+        headers: %{"Host" => "erp.local"},
         method: "GET",
         path: "/test"
       }
 
       request_no_match = %{
-        host: "mule.local",
+        host: "erp.local",
         scheme: "http",
-        headers: %{"Host" => "mule.local"},
+        headers: %{"Host" => "erp.local"},
         method: "GET",
         path: "/test"
       }

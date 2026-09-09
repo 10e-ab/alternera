@@ -82,22 +82,22 @@ defmodule ReactiveProxy.SSL.ClientIdentityStoreTest do
 
   describe "select/2 matching" do
     test "exact pattern matches, non-matching host → :none", ctx do
-      create_cert!(ctx, %{host_patterns: ["eu1.ingest.mulesoft.com"]})
+      create_cert!(ctx, %{host_patterns: ["eu1.ingest.example.com"]})
 
       assert {:ok, identity} =
-               ClientIdentityStore.select(ctx.tenant.id, "eu1.ingest.mulesoft.com")
+               ClientIdentityStore.select(ctx.tenant.id, "eu1.ingest.example.com")
 
       assert identity.fingerprint_sha256 == ctx.fx.client.fingerprint_sha256
       assert ClientIdentityStore.select(ctx.tenant.id, "other.example.com") == :none
     end
 
     test "wildcard matches one level only (HostnameMatcher semantics)", ctx do
-      create_cert!(ctx, %{host_patterns: ["*.ingest.mulesoft.com"]})
+      create_cert!(ctx, %{host_patterns: ["*.ingest.example.com"]})
 
-      assert {:ok, _} = ClientIdentityStore.select(ctx.tenant.id, "eu1.ingest.mulesoft.com")
+      assert {:ok, _} = ClientIdentityStore.select(ctx.tenant.id, "eu1.ingest.example.com")
       # No multi-level match, no bare-domain match — same as the skip list.
-      assert ClientIdentityStore.select(ctx.tenant.id, "a.b.ingest.mulesoft.com") == :none
-      assert ClientIdentityStore.select(ctx.tenant.id, "ingest.mulesoft.com") == :none
+      assert ClientIdentityStore.select(ctx.tenant.id, "a.b.ingest.example.com") == :none
+      assert ClientIdentityStore.select(ctx.tenant.id, "ingest.example.com") == :none
     end
 
     test "returned identity is handshake-ready", ctx do
@@ -131,7 +131,7 @@ defmodule ReactiveProxy.SSL.ClientIdentityStoreTest do
 
   describe "select/2 precedence (FR-007)" do
     test "exact beats wildcard regardless of age", ctx do
-      exact = create_cert!(ctx, %{host_patterns: ["eu1.ingest.mulesoft.com"]})
+      exact = create_cert!(ctx, %{host_patterns: ["eu1.ingest.example.com"]})
       # Wildcard created LATER — newest must not beat more-specific.
       deep = MtlsFixtures.deep_client()
 
@@ -140,16 +140,16 @@ defmodule ReactiveProxy.SSL.ClientIdentityStoreTest do
           cert_pem: deep.cert_pem,
           chain_pem: deep.chain_pem_ordered,
           key_pem: deep.key_pem,
-          host_patterns: ["*.ingest.mulesoft.com"]
+          host_patterns: ["*.ingest.example.com"]
         })
 
       assert {:ok, identity} =
-               ClientIdentityStore.select(ctx.tenant.id, "eu1.ingest.mulesoft.com")
+               ClientIdentityStore.select(ctx.tenant.id, "eu1.ingest.example.com")
 
       assert identity.id == exact.id
 
       # A host only the wildcard covers still gets the wildcard.
-      assert {:ok, other} = ClientIdentityStore.select(ctx.tenant.id, "us1.ingest.mulesoft.com")
+      assert {:ok, other} = ClientIdentityStore.select(ctx.tenant.id, "us1.ingest.example.com")
       refute other.id == exact.id
     end
 

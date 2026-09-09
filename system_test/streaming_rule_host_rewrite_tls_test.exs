@@ -11,13 +11,13 @@ defmodule ReactiveProxy.SystemTest.StreamingRuleHostRewriteTlsTest do
     1. REDIRECT the upstream connection to the rewritten host:port (not just
        change the `Host` header), and
     2. PRESERVE the inbound HTTPS scheme when the rewrite target is a TLS
-       listener on a non-"x443" port (e.g. a local Mule HTTPS listener on
+       listener on a non-"x443" port (e.g. a local gateway HTTPS listener on
        8112).
 
-  Regression for a customer's `mule.local:443 -> localhost:81xx` rules. Two bugs
+  Regression for a customer's `erp.local:443 -> localhost:81xx` rules. Two bugs
   were in play:
     * the rewrite changed only the Host header while the proxy kept dialing the
-      original host (`:econnrefused` against mule.local:443), and
+      original host (`:econnrefused` against erp.local:443), and
     * once that was fixed, `rewrite_host` downgraded internal non-443 targets to
       plaintext http, so the proxy spoke plaintext to a TLS upstream and the
       connection was closed (Bad Gateway / 502).
@@ -71,7 +71,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRuleHostRewriteTlsTest do
        %{api_key: api_key} do
     test_id = "rule-host-rewrite-tls-#{System.unique_integer([:positive])}"
 
-    # The "local Mule" stand-in: a TLS listener on a random (non-443) port that
+    # The "local gateway" stand-in: a TLS listener on a random (non-443) port that
     # captures the request bytes and answers 200.
     {upstream_port, server_task} = BF.start_tls_capture_upstream()
 

@@ -23,7 +23,7 @@ defmodule ReactiveProxy.Testing.CompiledSpyInlineTest do
       Map.merge(
         %{
           "id" => Ecto.UUID.generate(),
-          "name" => "GET https://mule.local/supported-languages",
+          "name" => "GET https://erp.local/supported-languages",
           "type" => "spy",
           "enabled" => true,
           "priority" => 100,
@@ -41,7 +41,7 @@ defmodule ReactiveProxy.Testing.CompiledSpyInlineTest do
       result.module_name.match_spy(
         "GET",
         "/supported-languages",
-        "mule.local",
+        "erp.local",
         %{},
         %{},
         nil,

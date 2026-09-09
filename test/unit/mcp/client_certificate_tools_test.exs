@@ -60,11 +60,11 @@ defmodule ReactiveProxy.Mcp.ClientCertificateToolsTest do
   defp valid_args(fx, overrides \\ %{}) do
     Map.merge(
       %{
-        name: "mcp-mule-ingest",
+        name: "mcp-acme-ingest",
         cert_pem: fx.client.cert_pem,
         chain_pem: fx.client.chain_pem,
         key_pem: fx.client.key_pem_plain,
-        host_patterns: ["eu1.ingest.mulesoft.com", "*.ingest.mulesoft.com"]
+        host_patterns: ["eu1.ingest.example.com", "*.ingest.example.com"]
       },
       overrides
     )
@@ -160,11 +160,11 @@ defmodule ReactiveProxy.Mcp.ClientCertificateToolsTest do
       assert {:ok, result} =
                run(:create_upstream_client_cert, valid_args(fx), tenant, :tenant_admin)
 
-      assert result.name == "mcp-mule-ingest"
+      assert result.name == "mcp-acme-ingest"
       assert result.fingerprint_sha256 == fx.client.fingerprint_sha256
       assert result.key_type =~ ~r/rsa/i
       assert result.active == true
-      assert result.host_patterns == ["eu1.ingest.mulesoft.com", "*.ingest.mulesoft.com"]
+      assert result.host_patterns == ["eu1.ingest.example.com", "*.ingest.example.com"]
       assert %DateTime{} = result.valid_from
       assert %DateTime{} = result.valid_until
 

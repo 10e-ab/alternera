@@ -227,8 +227,9 @@ defmodule ReactiveProxy.Accounts.Notification do
 
     attribute :category, :atom do
       allow_nil? false
-      constraints one_of: [:certificate_expiry, :system, :security]
-      description "Notification category for grouping and filtering"
+      constraints one_of: [:certificate_expiry, :system, :security, :license]
+
+      description "Notification category for grouping and filtering. :license marks the one installation-scoped row the seeded admin may read in Free mode."
     end
 
     attribute :severity, :atom do

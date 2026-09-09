@@ -294,6 +294,21 @@ silent drop and the one that keeps a producer storm from turning the
 buffer into the bottleneck. A screen that missed a batch is refreshed by
 the next one.
 
+A fifth filter sits earlier, at the producer. `StreamBuffer.fresh?/2` asks
+whether a row's *capture* time is recent, five seconds by default, and the
+recording buffers and recorders call it before adding a message at all. The
+buffer's own staleness check cannot do this job, because it measures from
+the moment a message was enqueued for broadcast, which is insert time rather
+than capture time. Without the earlier gate, a recording buffer working
+through a post-burst backlog would broadcast minutes-old traffic to the live
+tail as though it were happening now. The rows still land in the database;
+they are simply not announced as news. A missing or non-timestamp value
+broadcasts, which is the safe default.
+
+Buffers are created per tenant and per stream type on demand, so an idle one
+is a leak waiting to happen: a cleanup pass runs every minute and reaps any
+buffer untouched for five.
+
 `Telemetry.RecordingBufferDepth` samples every recording buffer's ETS
 depth and mailbox every second, emits a telemetry event per buffer, tracks
 high-water marks and logs a throttled warning past a threshold. It is

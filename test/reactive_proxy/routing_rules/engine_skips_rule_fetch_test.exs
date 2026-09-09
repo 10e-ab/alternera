@@ -24,7 +24,7 @@ defmodule ReactiveProxy.RoutingRules.EngineSkipsRuleFetchTest do
       insert_routing_rule(%{
         tenant_id: tenant.id,
         name: "ping rule",
-        host_pattern: "mule.local",
+        host_pattern: "erp.local",
         enabled: true,
         priority: 100,
         conditions: [%{"type" => "path", "operator" => "starts_with", "pattern" => "/ping"}]
@@ -46,8 +46,8 @@ defmodule ReactiveProxy.RoutingRules.EngineSkipsRuleFetchTest do
     %{
       method: "GET",
       path: "/ping",
-      host: "mule.local",
-      headers: %{"host" => "mule.local"},
+      host: "erp.local",
+      headers: %{"host" => "erp.local"},
       query_string: "",
       scheme: "https",
       port: 443,
@@ -69,7 +69,7 @@ defmodule ReactiveProxy.RoutingRules.EngineSkipsRuleFetchTest do
         "enabled" => true,
         "priority" => 100,
         "continue" => false,
-        "host_pattern" => "mule.local",
+        "host_pattern" => "erp.local",
         "conditions" => [%{"type" => "path", "operator" => "starts_with", "pattern" => "/ping"}],
         "request_transformations" => [],
         "response_transformations" => []
@@ -164,7 +164,7 @@ defmodule ReactiveProxy.RoutingRules.EngineSkipsRuleFetchTest do
       insert_routing_rule(%{
         tenant_id: tenant.id,
         name: "second ping rule",
-        host_pattern: "mule.local",
+        host_pattern: "erp.local",
         enabled: true,
         priority: 50,
         continue: true,

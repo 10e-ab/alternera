@@ -247,7 +247,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
         Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "notifications:#{tenant_id}")
       end
 
-      if installation_scope?(socket) do
+      if installation_scope?(socket) or license_scope?(socket) do
         Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, SystemNotifications.topic())
       end
 
@@ -277,6 +277,15 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)
   end
 
+  # The one exception: the licence row. It is installation-scoped too, but
+  # the person who has to act on it in Free mode is the seeded admin, who
+  # has the attribute and not the bypass. They see and may acknowledge that
+  # single category, and nothing else in the installation scope.
+  defp license_scope?(socket) do
+    ReactiveProxy.Licensing.manageable_by?(socket.assigns.current_user) and
+      not installation_scope?(socket)
+  end
+
   # `scope` names which list a broadcast actually changed, so an event on one
   # does not pay for a read of the other. A super admin sits on both topics,
   # and the tenant one fires on every ordinary certificate acknowledgement.
@@ -291,7 +300,11 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
 
     installation_notifications =
       if reload?(socket, scope, :installation_notifications, scope == :installation) do
-        if installation_scope?(socket), do: load_installation_notifications(), else: []
+        cond do
+          installation_scope?(socket) -> load_installation_notifications()
+          license_scope?(socket) -> load_installation_notifications(:license)
+          true -> []
+        end
       else
         socket.assigns[:installation_notifications] || []
       end
@@ -423,8 +436,12 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   # A user may only silence what they can see: their current tenant's rows,
   # and — for a super admin — the installation-scoped ones. Mirrors exactly
   # what `assign_notifications/2` puts in the banner.
-  defp authorize_acknowledge(%{tenant_id: nil}, socket) do
-    if installation_scope?(socket), do: :ok, else: {:error, :unauthorized}
+  defp authorize_acknowledge(%{tenant_id: nil, category: category}, socket) do
+    cond do
+      installation_scope?(socket) -> :ok
+      category == :license and license_scope?(socket) -> :ok
+      true -> {:error, :unauthorized}
+    end
   end
 
   defp authorize_acknowledge(%{tenant_id: tenant_id}, socket) do
@@ -468,10 +485,13 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   # policy walks tenant memberships, and a row with no tenant has nothing to
   # walk. Gating on `is_super_admin` is what authorizes this — see
   # `installation_scope?/1`.
-  defp load_installation_notifications do
+  defp load_installation_notifications(only_category \\ nil) do
     query =
       Notification
       |> Ash.Query.filter(is_nil(tenant_id) and acknowledged == false and is_nil(resolved_at))
+      |> then(fn q ->
+        if only_category, do: Ash.Query.filter(q, category == ^only_category), else: q
+      end)
       |> Ash.Query.sort(severity_rank: :desc, inserted_at: :desc)
 
     case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), authorize?: false) do

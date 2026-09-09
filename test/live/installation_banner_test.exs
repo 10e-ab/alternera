@@ -129,6 +129,50 @@ defmodule ReactiveProxyWeb.InstallationBannerTest do
     end
   end
 
+  # The licence row is the one installation-scoped notification the seeded
+  # admin must reach in Free mode, where `super_admin_bypass` is off and
+  # every other installation row stays hidden from them.
+  describe "the licence row in Free mode" do
+    setup do
+      ReactiveProxy.Licensing.put_test_override(:pro, false)
+      :ok
+    end
+
+    test "the seeded admin sees and can dismiss it, and nothing else", %{
+      conn: conn,
+      super_admin: super_admin
+    } do
+      create_installation_notification()
+
+      license_row =
+        create_installation_notification(%{
+          category: :license,
+          reference_id: "license_expiry",
+          title: "License expiring",
+          message: "License lic_x expires in 3 days."
+        })
+
+      {:ok, view, _html} = live(log_in_user(conn, super_admin), @path)
+
+      assert render(view) =~ "License expiring"
+      refute render(view) =~ "Port count not draining"
+
+      view
+      |> element("[phx-click='acknowledge_notification'][phx-value-id='#{license_row.id}']")
+      |> render_click()
+
+      assert Ash.get!(Notification, license_row.id, actor: system(), authorize?: false).acknowledged
+    end
+
+    test "a tenant member still sees nothing installation-scoped", %{conn: conn, member: member} do
+      create_installation_notification(%{category: :license, reference_id: "license_expiry"})
+
+      {:ok, view, _html} = live(log_in_user(conn, member), @path)
+
+      refute render(view) =~ "Port count not draining"
+    end
+  end
+
   # `:error` must outrank `:warning`. Both Elixir term order and Postgres text
   # order put these alphabetically (`:error < :info < :warning`), so a plain
   # descending sort on the atom would list warnings first.

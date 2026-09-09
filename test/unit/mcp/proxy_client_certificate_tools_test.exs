@@ -173,12 +173,12 @@ defmodule ReactiveProxy.Mcp.ProxyClientCertificateToolsTest do
       fx: fx,
       proxy_user: proxy_user
     } do
-      args = valid_args(fx, proxy_user, %{description: "mule ingest access"})
+      args = valid_args(fx, proxy_user, %{description: "acme ingest access"})
 
       assert {:ok, result} = run(:create_proxy_client_cert, args, tenant, :tenant_admin)
 
       assert result.name == "mcp-access-cert"
-      assert result.description == "mule ingest access"
+      assert result.description == "acme ingest access"
       assert result.fingerprint_sha256 == fx.client.fingerprint_sha256
       assert result.fingerprint_sha256 == String.downcase(result.fingerprint_sha256)
       assert result.fingerprint_sha256 =~ ~r/\A[0-9a-f]{64}\z/

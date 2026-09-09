@@ -10,8 +10,11 @@ config :test_server,
 # Development-specific configuration
 # Proxy defaults are in config.exs under :proxy_defaults
 config :reactive_proxy,
-  # PRO license required to enable PRO features.
-  # Set to false to test Free tier behavior. Override with REACTIVE_PROXY_PRO=true/false.
+  # Development runs licensed without a key. Only dev.exs and test.exs set
+  # this flag; a release has no variable for it and is licensed by a key
+  # entered in the UI instead. Start the server with REACTIVE_PROXY_PRO=false
+  # to work on Free-mode behaviour; config is evaluated per start, so no
+  # recompile is needed.
   pro: System.get_env("REACTIVE_PROXY_PRO", "true") == "true",
   # Test mode exposes test API endpoints - only enable when running system/load tests
   test_mode_enabled: System.get_env("TEST_MODE_ENABLED") == "true",
@@ -133,7 +136,9 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   check_origin: false,
   code_reloader: true,
   debug_errors: true,
-  secret_key_base: "iZEGapmlBLJ5KLn2+CdDJHEHD2FVpG5bhOW4df4AW/0pyY1b3n2skfNApaXaO+oM",
+  # secret_key_base is set in config/runtime.exs: SECRET_KEY_BASE if set,
+  # otherwise generated per checkout into .dev_secrets/. A literal here
+  # would be a signing key shared by every clone of a public repository.
   watchers: [
     esbuild: {Esbuild, :install_and_run, [:reactive_proxy, ~w(--sourcemap=inline --watch)]},
     tailwind: {Tailwind, :install_and_run, [:reactive_proxy, ~w(--watch)]}
@@ -173,8 +178,9 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
     ]
   ]
 
-# Enable dev routes for dashboard and mailbox
-config :reactive_proxy, dev_routes: true, token_signing_secret: "vcq3Jj0JV0F6TbPqgqZle69vgj/Dh3NO"
+# Enable dev routes for dashboard and mailbox. token_signing_secret is set in
+# config/runtime.exs alongside secret_key_base, for the same reason.
+config :reactive_proxy, dev_routes: true
 
 # Configure logger
 # File handlers with rotation are configured in application.ex using Erlang's :logger_std_h

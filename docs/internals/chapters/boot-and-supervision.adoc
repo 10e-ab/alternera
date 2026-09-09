@@ -34,9 +34,17 @@ Tables and state created here, in order:
   connect-gate table (`H1Connection.init_tls_gate/0`).
 * `ConnectionCleanupWorker.record_boot_time/0` stores the cutoff the
   connection sweeper uses.
-* `Licensing.snapshot_features_at_boot/0` freezes licensing decisions.
-  Supervisor `init/1` callbacks run again on every restart, and none of them
-  may block on a live licensing check, so they read this snapshot instead.
+* Licensing is NOT decided here: the key lives in the database, so
+  `Licensing.Loader`, a child placed right after the repos and PubSub and
+  ahead of Oban, reads it (retrying for up to 30 seconds while the
+  database is not ready), verifies it and then calls
+  `Licensing.snapshot_features_at_boot/0`, which freezes licensing
+  decisions once per node. Supervisor `init/1` callbacks run again on
+  every restart, and none of them may block on a live licensing check, so
+  they read this snapshot instead. Every child that consults it starts
+  after the loader; the reverse-proxy supervisor, appended to the list
+  whenever its installation flag is on, returns `:ignore` from `init/1`
+  when the snapshot says the feature is unlicensed.
 * File logging is configured (`logs/debug.log`, `logs/reactive_proxy.log`,
   `logs/error.log`).
 
@@ -59,7 +67,7 @@ flowchart LR
     subgraph infra["1. Infrastructure"]
         direction LR
         A1["Telemetry<br/>Repo · TrafficRepo<br/>ObanRepo · SearchRepo"]
-        A2["Vault · Oban<br/>DNSCluster · PubSub"]
+        A2["Vault · PubSub<br/>Licensing.Loader<br/>Oban · DNSCluster"]
         A3["LiveViewRegistry<br/>TaskSupervisor<br/>ProxyMonitorMetrics"]
         A4["Monitoring.<br/>InstanceHeartbeat"]
         A1 ~~~ A2 ~~~ A3 ~~~ A4
@@ -352,8 +360,14 @@ before any connection is drained, which is worse than no hold at all.
 
 The drain itself runs in the listener's `terminate/2`, once the tree starts
 coming down. It closes the listen socket, so the accept workers exit on
-their own, and sets the `:shutting_down` flag. Two kinds of connection read
-that flag: a fresh HTTP/1.1 or TLS-leg connection, which is answered 503
+their own, and sets the `:shutting_down` flag. That is a second flag, not
+the drain flag set earlier, and the split is deliberate: the keep-alive
+loops read `:shutting_down` to bail before serving another request on an
+existing connection. That is the right behaviour for a listener that is
+closing, and the wrong behaviour during a drain, where the point is to keep
+serving what is already connected while the balancer stops sending more.
+One flag doing both jobs would cut live connections the moment draining
+began. Two kinds of connection read the shutdown flag: a fresh HTTP/1.1 or TLS-leg connection, which is answered 503
 and closed instead of being registered, and the MITM'd HTTPS request loop
 inside the `CONNECT` path, which bails before reading the next request so a
 handler in the middle of a response finishes it and then exits. The plain

@@ -1,5 +1,10 @@
 # Plan — HTTP Garden as an Observatory conformance suite
 
+> **Status of this document:** a dated decision record (2026-08-22). The
+> operator documentation is [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md);
+> code cites this file by section number for the reasoning behind specific
+> choices.
+
 Date: 2026-08-22. Answers the planning brief (since deleted).
 **BUILT the same day — the suite is implemented, tested and has a live
 baseline; see §12 for where the build differed from this plan, and

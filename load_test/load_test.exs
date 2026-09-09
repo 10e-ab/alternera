@@ -427,7 +427,7 @@ case LoadTest.Setup.auth_mode() do
         #{IO.ANSI.red()}Error: Load test IP #{load_test_ip} is not configured#{IO.ANSI.reset()}
 
         Please run the setup script first:
-          ./scripts/setup_load_test.sh
+          ./load_test/setup_load_test.sh
 
         This creates the loopback alias and load test tenant.
         """)

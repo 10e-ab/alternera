@@ -92,7 +92,7 @@ sees the opposite: both codecs capture the client-facing identity at parse
 time and `with_original_identity/2` puts scheme, host, port, path, query
 and the `Host` header back before `TestExecutor` runs. A `rewrite_host`
 rule would otherwise make the matcher evaluate `localhost:8112` while
-every test authored from a recorded exchange carries `mule.local:443`, and
+every test authored from a recorded exchange carries `erp.local:443`, and
 the two could never agree. Rule-added or modified headers other than
 `Host` do survive, so header conditions still see the post-rule request,
 and auto-mock creation keys on the same reverted identity as recording.
@@ -447,6 +447,37 @@ only decrypted for the executor. Traffic that carries these credentials is
 why internal connections are always intercepted rather than tunnelled: the
 executors trust the proxy's own certificate for the inner TLS, and that
 trust must never be extended to a real upstream.
+
+That has a consequence worth stating plainly. The token fetch itself goes
+through the proxy, and `AuthTokenFetcher` issues its internal token with
+`record_exchange: true`, so the fetch is recorded like any other exchange.
+For an OAuth2 client-credentials or password grant the request body is
+form-encoded and contains the `client_secret` or the `password`. Nothing
+removes it by default: `redaction_enabled` is off and both
+`redact_body_patterns` and `mask_body_patterns` are empty, so those
+credentials sit in `http_exchanges` in cleartext, readable by anyone who
+can read that tenant's traffic. The profile's own copy is encrypted in the
+vault; the recording of it being used is not.
+
+What closes it is redaction, not masking, and the distinction matters here.
+`redaction_enabled` together with a `redact_body_patterns` entry matching
+the grant field removes the value before storage. `mask_body_patterns` only
+hides it when the exchange is displayed — for an HTTP body `DataMasker` is
+a display filter and the stored bytes are untouched, so masking alone
+leaves the secret on disk. Scoping the authorization server's host out
+through `ignored_hosts` keeps the fetch from being recorded at all. All
+three are opt-in.
+
+`AuthTokenCache` keys tokens by tenant, profile and environment. A cached
+token is used while the current time is more than thirty seconds before its
+expiry, a response without `expires_in` is treated as five minutes, and
+concurrent callers for one key park on a single in-flight fetch rather than
+stampeding the authorization server. A failed fetch is cached negatively for
+thirty seconds, so a broken profile fails fast instead of retrying on every
+request. The `auth_profiles` licence check lives inside
+`AuthHostMatcher.match/2` rather than in a policy, because the runtime path
+runs with authorization disabled and a resource policy would never be
+consulted there.
 
 === Staleness
 
