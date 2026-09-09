@@ -134,8 +134,8 @@ Remove those by hand first. What goes with the tenant when it is deleted:
 its proxy users and their IP addresses, memberships, all recorded traffic
 (its partitions are dropped), version history, notifications, rate-limit
 state, compiled rule modules, scenario executions, stored body files and
-leftover SSL files on disk, and pending background jobs. User accounts and
-Observatory runs are never touched.
+leftover SSL files on disk, and pending background jobs. User accounts are
+never touched.
 
 ## Super admins [pro]
 
@@ -143,8 +143,7 @@ The **Super Admin** flag on an account is installation-wide: a super admin
 reaches every tenant without holding a membership there, opens the Admin
 Panel, creates and deletes tenants and users, sees the installation's own
 notifications as a banner on every page (see
-[System notifications](system-notifications.md#installation-notifications))
-and manages the Observatory's targets and schedules.
+[System notifications](system-notifications.md#installation-notifications)).
 
 All of that depends on the `super_admin_bypass` feature. Where it is not
 licensed the flag grants nothing extra: the account is treated like any

@@ -21,12 +21,8 @@ same method. It runs in two ways:
 - **Check Staleness** on a mock's row enqueues a check for that one test
   right away. This works on every installation (`test_staleness` is a free
   gate).
-- An hourly cron tick (`TEST_STALENESS_CRON` overrides `0 * * * *`) fans out
-  one job per tenant, and each job re-checks every enabled mock that has not
-  been checked within `staleness_check_interval_hours` (default 4). This
-  automated scan, and tuning of the five `staleness_*` tenant settings, are
-  gated by `advanced_staleness`; without it the tick logs that scanning is
-  not licensed and the defaults apply.
+- An hourly scan re-checks every enabled mock on its own — see
+  [Automatic scanning](#automatic-scanning) below, which is licensed.
 
 Before an exchange may be offered as an update it has to pass the
 **relevance gate**: the mock's own enabled conditions are replayed against
@@ -56,12 +52,26 @@ responses themselves* — request ids, timestamps, counters — are volatile,
 not stale: a candidate made only of volatile differences is not created,
 and a mixed one flags those paths as **likely volatile** in the review.
 
+### Automatic scanning [pro]
+
+An hourly cron tick (`TEST_STALENESS_CRON` overrides `0 * * * *`) fans out
+one job per tenant, and each job re-checks every enabled mock that has not
+been checked within `staleness_check_interval_hours` (default 4), so
+staleness surfaces without anyone pressing a button.
+
+The scan and the tuning of the five `staleness_*` settings are both gated by
+`advanced_staleness`. Without it the tick logs that scanning is not licensed
+and does nothing; checks still run whenever you press **Check Staleness**,
+and they use the default tuning.
+
 The five settings live on the tenant's Testing settings as **Staleness
 Sample Size**, **Staleness Similarity Threshold**, **Staleness Lookback
 Window**, **Staleness Check Interval** and **Staleness Max Pending
-Candidates** ([Testing](tenant-settings.md#testing)).
+Candidates** ([Testing](tenant-settings.md#testing)). They govern every
+check, licensed or not — the gate is on changing them away from the
+defaults, and the fields are hidden without it.
 
-## Body drift [pro]
+## Body drift
 
 `/person/1` and `/person/2` are usually the same endpoint. Each check
 derives an endpoint template from the mock's URL by value shape alone: a

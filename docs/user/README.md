@@ -27,8 +27,8 @@ mechanism and reasons, no marketing.
 ```
 
 - `section` is one of: Basics, Traffic control, Testing, Tenant
-  administration, Installation administration, Observatory, Programmatic
-  access, Reference. Pages sort by `order` inside a section.
+  administration, Installation administration, Programmatic access,
+  Reference. Pages sort by `order` inside a section.
 - `verified` is the release (`version:` in `mix.exs`) the page was last
   read against. `mix docs.verify_report` lists pages that fall behind; run
   it before tagging a release and re-read what it names.
