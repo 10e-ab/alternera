@@ -25,19 +25,6 @@
   },
   "entries": [
     {
-      "id": "theme-toggle",
-      "route": "/settings",
-      "actions": [],
-      "clip": "#theme-toggle",
-      "mask": [
-        "time[datetime]",
-        "[data-relative-time]"
-      ],
-      "used_by": [
-        "getting-started"
-      ]
-    },
-    {
       "id": "monitor-http",
       "route": "/monitor?time_range=custom&date_from=2026-01-01T00:00&date_to=2027-01-01T00:00",
       "actions": [],

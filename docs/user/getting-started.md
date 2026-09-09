@@ -69,12 +69,3 @@ methods enabled for a proxy user:
 
 A user can require any one of them or all of them. See
 [writing rules](writing-rules.md) for what happens once the tenant is known.
-
-## Screenshots follow your theme
-
-Images in this guide are captured in both themes and the one matching
-your current theme is shown. Flip the toggle in the navigation bar and the
-picture below changes with it.
-
-![The theme toggle in the navigation bar](images/theme-toggle-light.png#gh-light-mode-only)
-![The theme toggle in the navigation bar](images/theme-toggle-dark.png#gh-dark-mode-only)

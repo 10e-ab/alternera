@@ -26,11 +26,16 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Licensing do
       summary: "Every feature a licence can enable, and which ones the free tier includes."
     ) <>
       """
-      Every feature below has a flag. On the free tier only the ones marked
-      free are on; a licence turns on the rest, and an installation can
-      override any single flag in its configuration. The pages of this guide
-      mark gated content with a badge; the badge means the feature is listed
-      here with "no" in the free-tier column.
+      This page lists the features a licence controls. Most of the proxy is
+      not on it and is never gated: recording and searching traffic, routing
+      rules, mocks and spies, tests, certificates and the APIs all work on
+      any installation.
+
+      Of the features that are listed, only the ones marked free are on
+      without a licence; a licence turns on the rest, and an installation
+      can override any single flag in its configuration. The pages of this
+      guide mark gated content with a badge, which means the feature is
+      listed here with "no" in the free-tier column.
 
       ## Features
 
