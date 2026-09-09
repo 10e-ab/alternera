@@ -119,10 +119,48 @@ The same builder serves the JSON:API action
 `POST /tenants/:tenant_id/tests/from-exchange` and the MCP tool
 `create_test_from_exchange`, so all four surfaces produce the same test.
 
-Clients can also create tests without the UI by sending
-`REACTIVE-PROXY-TEST-CREATE` control headers with their traffic; the
-auto-mock switches for that live in the tenant's
-[Testing](tenant-settings.md#testing) settings.
+## Creating tests with headers
+
+A client can build tests out of its own traffic without touching the UI:
+send a control header with a normal request and the proxy forwards it as
+usual, then turns the real exchange into a test. Point a test suite or a
+crawl at the proxy once and it writes the mocks for everything it touched.
+
+Every control header needs `REACTIVE-PROXY-TEST-ID` alongside it — that id
+names the test being written, and later selects it. The three actions are
+switched per tenant under [Testing](tenant-settings.md#testing) and are all
+on by default:
+
+| Header | Value | What happens |
+|---|---|---|
+| `REACTIVE-PROXY-TEST-CREATE` | `true`, `mock`, `spy` or `mock,spy` | Creates a test of each named type from the exchange (`true` means `mock`) |
+| `REACTIVE-PROXY-TEST-UPDATE` | same | Re-baselines the existing test from the exchange |
+| `REACTIVE-PROXY-TEST-DELETE` | same | Deletes the test |
+
+CREATE is idempotent: if the request already matches an existing test — by
+the full matching logic, not just the URL — it is skipped. A crawl can
+therefore be re-run to pick up new endpoints without duplicating what it
+recorded last time.
+
+These narrow what a session records:
+
+| Header | Effect |
+|---|---|
+| `REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL` | Regex; create only for matching URLs |
+| `REACTIVE-PROXY-TEST-CREATE-EXCLUDE-URL` | Regex; skip matching URLs — wins over include |
+| `REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH` | Skip calls nested deeper than this |
+| `REACTIVE-PROXY-TEST-MOCK-URL` / `-SPY-URL` | Regexes deciding, per URL, which of the two a `mock,spy` request creates. A mock match wins |
+| `REACTIVE-PROXY-TEST-SPY-SEQ` | Comma-separated `REACTIVE-PROXY-TEST-SEQ` values whose calls become spies; `null` matches the entry request |
+| `REACTIVE-PROXY-TEST-DELAY` | `real` to mirror the upstream's response time, or milliseconds |
+| `REACTIVE-PROXY-TEST-LABELS` | Comma-separated `key:value` labels. Any other `REACTIVE-PROXY-*` header becomes a label too |
+| `REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY` | `off`, `presence` or `equals` — how much of the request body the generated assertion pins |
+
+When a spy runs, the proxy adds its verdict to the response, which is what
+lets a suite assert without reading the dashboard:
+`REACTIVE-PROXY-TEST-EXECUTED: true`, `-TYPE: spy`, `-ID`, `-RESULT:
+success | failure`, the `-SEQ` if the request carried one, and
+`-FAILURE-REASON` on a failure.
+
 
 ## The test editor
 

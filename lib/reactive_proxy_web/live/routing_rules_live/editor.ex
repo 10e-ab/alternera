@@ -1294,8 +1294,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           Path Rewrite
                         <% "query" -> %>
                           Query Parameters
-                        <% "body" -> %>
-                          Body Transformation (retired)
                         <% _ -> %>
                           {transformation["type"] || "Transformation"}
                       <% end %>
@@ -1471,16 +1469,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                           />
                         </div>
                       </div>
-                    <% "body" -> %>
-                      <%!-- Body mutation is retired (docs/BODY_MUTATION_DEPRECATION.md):
-                            the proxy streams bodies and never buffers one to edit. A rule
-                            carrying one cannot be saved, so the only thing left to offer is
-                            the delete button above — the editor for it is gone. --%>
-                      <div class="text-xs text-amber-700 dark:text-amber-400">
-                        Body transformations are retired — the proxy streams bodies and
-                        never buffers one to edit. Remove this transformation before saving
-                        the rule.
-                      </div>
                     <% _ -> %>
                       <div class="text-xs text-gray-500">Configuration needed</div>
                   <% end %>
@@ -1515,8 +1503,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                       <%= case transformation["type"] do %>
                         <% "headers" -> %>
                           Headers
-                        <% "body" -> %>
-                          Body Transformation (retired)
                         <% _ -> %>
                           {transformation["type"] || "Transformation"}
                       <% end %>
@@ -1582,16 +1568,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                             class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                           />
                         </div>
-                      </div>
-                    <% "body" -> %>
-                      <%!-- Body mutation is retired (docs/BODY_MUTATION_DEPRECATION.md):
-                            the proxy streams bodies and never buffers one to edit. A rule
-                            carrying one cannot be saved, so the only thing left to offer is
-                            the delete button above — the editor for it is gone. --%>
-                      <div class="text-xs text-amber-700 dark:text-amber-400">
-                        Body transformations are retired — the proxy streams bodies and
-                        never buffers one to edit. Remove this transformation before saving
-                        the rule.
                       </div>
                     <% _ -> %>
                       <div class="text-xs text-gray-500">Configuration needed</div>

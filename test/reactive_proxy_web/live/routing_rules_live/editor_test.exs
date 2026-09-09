@@ -270,7 +270,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
     end
   end
 
-  describe "retired body transformations" do
+  describe "body transformations" do
     setup %{conn: conn} do
       tenant = create_tenant()
 
@@ -302,12 +302,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
       assert html =~ ~s(<option value="headers">)
     end
 
-    test "a rule written before the retirement shows it as retired and removable", %{
+    test "a stray body transformation still renders and can be deleted", %{
       conn: conn,
       rule: rule
     } do
       # The resource refuses this shape, so it can only be planted underneath
-      # Ash — which is exactly how such a row got there: it predates the gate.
+      # Ash. Nothing should create one any more, but a row that predates the
+      # retirement must not break the editor that has to remove it.
       {1, _} =
         ReactiveProxy.Repo.update_all(
           from(r in "routing_rules", where: r.id == type(^rule.id, :binary_id)),
@@ -320,9 +321,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
 
       {:ok, _view, html} = live(conn, "/routing-rules/#{rule.id}/edit")
 
-      assert html =~ "Body Transformation (retired)"
-      assert html =~ "Remove this transformation before saving"
-      # The delete button is the only control left for it.
+      # It falls through to the generic branch: the type, and a delete button.
+      assert html =~ "Configuration needed"
       assert html =~ ~s(phx-click="remove_transformation")
       refute html =~ ~s(phx-change="update_body_action")
     end

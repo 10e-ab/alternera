@@ -62,15 +62,6 @@ requests: **Retry Policy** (Disabled, Safe, Idempotent, All Methods),
 (HTTP/1.1 or HTTP/2) and **WebSocket Support**. **Use Tenant Default**
 does nothing.
 
-Body-mutating transformations are retired: the proxy streams bodies and
-never buffers one to edit. The editor no longer offers **Body
-Transformation**, the resource refuses a rule that carries one with an
-error naming the type and action, and the compiler refuses a whole rule
-set that contains one (see [Compilation status](#compilation-status)). A
-rule written before the retirement shows the transformation as **Body
-Transformation (retired)** with a delete button and nothing else — remove
-it before saving, and use a mock or a header transformation instead.
-
 ## A rule as the engine sees it
 
 In the default *interpreted* mode the engine keeps each tenant's enabled
@@ -163,11 +154,9 @@ Conditions**, added from **Add condition...**. On the right:
 query manipulations take JSON such as `{"X-Env": "staging"}` for add
 and modify and a comma-separated list for remove.
 
-**Save** validates the rule and clears the tenant's rule cache. A
-problem — a duplicate name, a second host rewrite, a retired body
-transformation on a new rule — is shown above the form and nothing is
-saved. Editing an existing rule is not checked for body
-transformations; the compiler catches them instead.
+**Save** validates the rule and clears the tenant's rule cache. A problem
+— a duplicate name, a second host rewrite — is shown above the form and
+nothing is saved.
 
 ## Executions
 
@@ -198,9 +187,8 @@ admin sees a compilation bar above the list. **Compile Rules** opens
 **Recording** badge; the streaming forwarders record according to the
 tenant's recording settings regardless) and **Enable debug mode**.
 
-Compiling takes the enabled rules, refuses the whole set if any rule
-carries a body-mutating transformation, and otherwise stores a new
-version with its bytecode and source. The version picker lists every
+Compiling takes the enabled rules and stores a new version with its
+bytecode and source. The version picker lists every
 version — **None (Use Interpreted)** returns to the interpreted matcher
 — and **Activate** makes the selected one live. **Source** downloads
 the generated Elixir; the trash button deletes a version.
