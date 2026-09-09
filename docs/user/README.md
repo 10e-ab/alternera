@@ -58,6 +58,21 @@ checked at compile time; the surface is listed in
 with the router, the tab literals and `Tenant.settings_field_groups/0`.
 Renaming a heading a topic points at fails the build — fix the topic.
 
+To leave a surface out of the guide on purpose, add it to
+`Coverage.undocumented/0` with a reason rather than quietly omitting it:
+the coverage test subtracts that list before comparing, so the decision is
+recorded, and a blacklisted surface that no longer exists fails the test
+too. The Observatory (its page, run page, compare page and five tabs) and
+the Scenarios and Probes tabs are blacklisted — all off by default and
+aimed at whoever operates the proxy's own test infrastructure.
+
+A blacklisted feature must also be disabled on the instance the screenshots
+come from. Undocumented is not invisible: the Observatory adds a link to the
+navbar of every page, Scenarios and Probes add tabs to the Tests page, and a
+capture run with one of them on puts a surface the guide never explains into
+dozens of images. Blacklisting something therefore costs a full re-capture —
+see `scripts/docs_screenshots/README.md`.
+
 ## Generated pages
 
 `reference-settings`, `reference-mcp-tools`, `reference-json-api` and

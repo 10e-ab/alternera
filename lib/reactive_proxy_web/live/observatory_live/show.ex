@@ -167,7 +167,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
               <%= if @run.protocol do %>
                 <span class="text-gray-400 font-normal">({@run.protocol})</span>
               <% end %>
-              <.help_link topic={:observatory_run} />
             </h1>
             <div class="flex items-center gap-3">
               <button

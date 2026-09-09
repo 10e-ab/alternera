@@ -22,12 +22,18 @@ carries an API key ([API keys](api.md#api-keys)) as a bearer token.
 For Claude Code, one command registers the server for every project:
 
 ```bash
-export MCP_API_KEY="apikey_..."
 claude mcp add --transport http \
-  --header 'Authorization: Bearer ${MCP_API_KEY}' \
+  --header 'Authorization: Bearer apikey_...' \
   -s user \
   reactive_proxy http://localhost:4000/mcp
 ```
+
+Claude Code also expands `${MCP_API_KEY}` in that header, but it does so
+when it connects, not when you register the server — the variable has to be
+set for every process that starts Claude Code, and an app launched from the
+Dock or Spotlight never reads your shell profile. When it is missing the
+literal `${MCP_API_KEY}` is sent as the key and the connection is refused,
+so put the key in the command unless you can guarantee the environment.
 
 Any client that speaks HTTP MCP is configured the same way — the URL plus
 the header:
@@ -49,7 +55,7 @@ To check the connection without a client, list the tools directly:
 ```bash
 curl -X POST http://localhost:4000/mcp \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $MCP_API_KEY" \
+  -H "Authorization: Bearer apikey_..." \
   -d '{"jsonrpc": "2.0", "method": "tools/list", "id": 1}'
 ```
 

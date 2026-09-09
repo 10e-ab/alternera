@@ -7,14 +7,19 @@
 //   2. Read the manifest (docs/user/screenshots.json by default; contract in
 //      specs/039-user-guide-full/contracts/screenshot-manifest.md).
 //   3. Launch headless Chromium, sign in once at `${base}/sign-in` as the demo
-//      admin and keep the session cookies (storage state).
+//      admin and keep the session cookies (storage state), then resolve the
+//      `:name` placeholders the manifest's routes use (defaults.placeholders)
+//      by reading them out of the running app.
 //   4. For every entry x theme (light, dark): open a fresh context with the
 //      entry's viewport and device scale factor, the saved cookies and an init
 //      script that stores the theme in localStorage["phx:theme"] (the key the
-//      root layout reads before first paint); navigate to the entry's route,
-//      run its actions in order, paint every `mask` selector over with the
-//      page background, then capture the clip (`"page"` = full page, anything
-//      else = that element) into a temp dir.
+//      root layout reads before first paint); navigate to the entry's route
+//      (refusing a page the app redirected away from), hide every `hide`
+//      selector, run its actions in order, paint every `mask` selector over
+//      with the page background, then capture the clip (`"page"` = the whole
+//      scrollable page, `"viewport"` = what fits on screen, anything else =
+//      that element) into a temp dir. `mask` and `hide` are
+//      the manifest's `defaults` lists plus the entry's own.
 //   5. Compare each capture with the stored PNG under images/<id>-<theme>.png
 //      using pixelmatch (threshold 0.1). More than 0.5% differing pixels, or a
 //      size difference, counts as changed; a missing stored image is new.
@@ -56,12 +61,94 @@ const NAVIGATION_TIMEOUT_MS = 30_000;
 const PIXELMATCH_THRESHOLD = 0.1;
 const CHANGED_PERCENT = 0.5;
 
+// --- Route placeholders -----------------------------------------------------
+// A manifest route may name a row the seed creates but cannot pin an id for
+// (`mix docs.seed_demo` lets the database mint uuids, so a literal id in the
+// manifest would go stale on the next seeded database). Every `:name` segment
+// is resolved once, right after sign-in, from `defaults.placeholders[name]` in
+// the manifest:
+//
+//   {"route": "/monitor", "select": "[data-tenant-switch]",
+//    "attribute": "data-tenant-switch", "contains": "Acme"}
+//
+// The resolver opens `route`, waits for `select`, takes the first match whose
+// text contains `contains` (or simply the first when `contains` is absent) and
+// reads `attribute` off it. `--var name=value` skips the resolver for one name.
+function placeholderNames(routes) {
+  const names = new Set();
+  for (const route of routes) {
+    for (const match of route.matchAll(/:([a-z_][a-z0-9_]*)/g)) names.add(match[1]);
+  }
+  return names;
+}
+
+// Replaces every `:name` in a route with its resolved value. An unresolved
+// placeholder is fatal for that entry: navigating to the literal `:name`
+// lands on some other page (or a redirect to sign-in) and would quietly
+// capture the wrong screen.
+function substitutePlaceholders(route, values) {
+  return route.replace(/:([a-z_][a-z0-9_]*)/g, (whole, name) => {
+    const value = values[name];
+    if (!value) throw new Error(`route placeholder ${whole} is unresolved`);
+    return value;
+  });
+}
+
+async function resolveOne(page, base, spec) {
+  await page.goto(base + spec.route, { waitUntil: "load", timeout: NAVIGATION_TIMEOUT_MS });
+  await page.locator(spec.select).first().waitFor({ state: "attached", timeout: ACTION_TIMEOUT_MS });
+  return page.evaluate(
+    ({ select, attribute, contains }) => {
+      const found = [...document.querySelectorAll(select)];
+      const wanted = contains ? found.find((el) => (el.textContent || "").includes(contains)) : found[0];
+      return wanted?.getAttribute(attribute) ?? null;
+    },
+    { select: spec.select, attribute: spec.attribute, contains: spec.contains ?? null }
+  );
+}
+
+async function resolvePlaceholders(browser, base, storageState, routes, specs, overrides) {
+  const needed = placeholderNames(routes);
+  const values = {};
+  for (const name of needed) if (name in overrides) values[name] = overrides[name];
+
+  const toResolve = [...needed].filter((name) => !(name in overrides));
+  const unknown = toResolve.filter((name) => !specs[name]);
+  if (unknown.length > 0) {
+    throw new Error(
+      `no defaults.placeholders entry for route placeholder(s): ${unknown.join(", ")}` +
+        ` (or pass --var ${unknown[0]}=…)`
+    );
+  }
+  if (toResolve.length === 0) return values;
+
+  const context = await browser.newContext({ storageState });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(ACTION_TIMEOUT_MS);
+    for (const name of toResolve) {
+      let value;
+      try {
+        value = await resolveOne(page, base, specs[name]);
+      } catch (err) {
+        throw new Error(`resolving :${name} failed: ${firstLine(err.message)}`);
+      }
+      if (!value) throw new Error(`resolving :${name} found nothing — is the demo data seeded?`);
+      values[name] = value;
+    }
+  } finally {
+    await context.close();
+  }
+  return values;
+}
+
 const EXIT_OK = 0;
 const EXIT_ERROR = 1;
 const EXIT_CHANGED = 2;
 const EXIT_USAGE = 64;
 
-const USAGE = `usage: node capture.mjs --base URL [--manifest PATH] [--only ID] [--accept] [--help]
+const USAGE = `usage: node capture.mjs --base URL [--manifest PATH] [--only ID] [--var NAME=VALUE]
+                       [--accept] [--help]
 
   --base URL       Root of a running server seeded with demo data,
                    e.g. http://localhost:4009
@@ -69,6 +156,8 @@ const USAGE = `usage: node capture.mjs --base URL [--manifest PATH] [--only ID] 
                    relative to this script). Images live next to it under
                    images/<id>-<theme>.png.
   --only ID        Capture only this entry (repeatable).
+  --var NAME=VALUE Fix a route placeholder instead of resolving it from the
+                   manifest's defaults.placeholders (repeatable).
   --accept         Overwrite stored images for changed and new captures.
   --help           Show this text.
 
@@ -84,8 +173,8 @@ const DEFAULT_MANIFEST = path.resolve(SCRIPT_DIR, "../../docs/user/screenshots.j
 // --- Argument parsing -------------------------------------------------------
 
 function parseArgs(argv) {
-  const opts = { base: null, manifest: DEFAULT_MANIFEST, only: [], accept: false, help: false };
-  const takesValue = new Set(["--base", "--manifest", "--only"]);
+  const opts = { base: null, manifest: DEFAULT_MANIFEST, only: [], vars: {}, accept: false, help: false };
+  const takesValue = new Set(["--base", "--manifest", "--only", "--var"]);
 
   for (let i = 0; i < argv.length; i++) {
     let arg = argv[i];
@@ -103,7 +192,12 @@ function parseArgs(argv) {
       }
       if (arg === "--base") opts.base = value;
       else if (arg === "--manifest") opts.manifest = path.resolve(value);
-      else opts.only.push(value);
+      else if (arg === "--only") opts.only.push(value);
+      else {
+        const eqAt = value.indexOf("=");
+        if (eqAt <= 0) throw new UsageError(`--var needs NAME=VALUE, got ${value}`);
+        opts.vars[value.slice(0, eqAt)] = value.slice(eqAt + 1);
+      }
     } else if (arg === "--accept") {
       opts.accept = true;
     } else if (arg === "--help" || arg === "-h") {
@@ -129,6 +223,13 @@ function readManifest(manifestPath, only) {
   if (!Array.isArray(manifest.entries)) throw new Error(`${manifestPath}: "entries" must be an array`);
 
   const defaults = manifest.defaults?.viewport ?? { width: 1280, height: 800, scale: 2 };
+  // Applied to every entry on top of its own lists: `mask` paints the page
+  // background over a box (a timestamp that moves between runs), `hide`
+  // removes it outright (floating dev-only chrome that has no place in the
+  // guide and no box worth reserving).
+  const commonMask = manifest.defaults?.mask ?? [];
+  const commonHide = manifest.defaults?.hide ?? [];
+  const placeholderSpecs = manifest.defaults?.placeholders ?? {};
   let entries = manifest.entries;
   if (only.length > 0) {
     const wanted = new Set(only);
@@ -137,7 +238,14 @@ function readManifest(manifestPath, only) {
     if (missing.length > 0) throw new UsageError(`no manifest entry with id: ${missing.join(", ")}`);
     entries = entries.filter((e) => wanted.has(e.id));
   }
-  return { defaults, entries, imagesDir: path.join(path.dirname(manifestPath), "images") };
+  return {
+    defaults,
+    commonMask,
+    commonHide,
+    placeholderSpecs,
+    entries,
+    imagesDir: path.join(path.dirname(manifestPath), "images"),
+  };
 }
 
 // --- Browser work -----------------------------------------------------------
@@ -226,7 +334,7 @@ async function applyMasks(page, selectors, theme) {
   );
 }
 
-async function captureEntry(browser, base, storageState, entry, theme, viewport, outFile) {
+async function captureEntry(browser, base, storageState, entry, theme, viewport, outFile, route, mask, hide) {
   const context = await browser.newContext({
     storageState,
     viewport: { width: viewport.width, height: viewport.height },
@@ -247,8 +355,29 @@ async function captureEntry(browser, base, storageState, entry, theme, viewport,
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(ACTION_TIMEOUT_MS);
-    await page.goto(base + entry.route, { waitUntil: "load", timeout: NAVIGATION_TIMEOUT_MS });
+    await page.goto(base + route, { waitUntil: "load", timeout: NAVIGATION_TIMEOUT_MS });
+    // A route the app redirects away from (an unauthenticated session, a row
+    // that is not there) still renders *something*, and capturing it would
+    // store a picture of the wrong page under the entry's name. The query
+    // check catches the quieter version of the same mistake: a LiveView that
+    // does not know the parameter canonicalises the URL to its own default —
+    // a tab request spelled wrong lands on the first tab and looks fine.
+    const landed = new URL(page.url());
+    const wanted = new URL(base + route);
+    if (landed.pathname !== wanted.pathname) {
+      throw new Error(`redirected to ${landed.pathname} (wanted ${wanted.pathname})`);
+    }
+    for (const [key, value] of wanted.searchParams) {
+      if (landed.searchParams.get(key) !== value) {
+        throw new Error(
+          `${key}=${value} did not stick (the page reads ${key}=${landed.searchParams.get(key) ?? "nothing"})`
+        );
+      }
+    }
     await page.waitForLoadState("networkidle", { timeout: ACTION_TIMEOUT_MS }).catch(() => {});
+    if (hide.length > 0) {
+      await page.addStyleTag({ content: `${hide.join(", ")} { display: none !important; }` });
+    }
     await page.locator("#docs-content, body").first().waitFor({ state: "attached" });
     // Let LiveView finish its websocket join so the page is in its live state.
     await page
@@ -261,15 +390,35 @@ async function captureEntry(browser, base, storageState, entry, theme, viewport,
       await runAction(page, action);
     }
 
-    await applyMasks(page, entry.mask, theme);
+    // An action often pushes an event, so let the resulting LiveView patch
+    // land before measuring anything: a mask painted over the pre-patch
+    // geometry, or a clip resolved to a node the patch replaces, is wasted.
+    await page.waitForLoadState("networkidle", { timeout: ACTION_TIMEOUT_MS }).catch(() => {});
 
-    if (entry.clip === "page") {
-      await page.screenshot({ path: outFile, fullPage: true, animations: "disabled" });
-    } else {
-      await page
-        .locator(entry.clip)
-        .first()
-        .screenshot({ path: outFile, animations: "disabled", timeout: ACTION_TIMEOUT_MS });
+    const shoot = async () => {
+      await applyMasks(page, mask, theme);
+      if (entry.clip === "page" || entry.clip === "viewport") {
+        await page.screenshot({
+          path: outFile,
+          fullPage: entry.clip === "page",
+          animations: "disabled",
+        });
+      } else {
+        await page
+          .locator(entry.clip)
+          .first()
+          .screenshot({ path: outFile, animations: "disabled", timeout: ACTION_TIMEOUT_MS });
+      }
+    };
+
+    try {
+      await shoot();
+    } catch (err) {
+      // A patch that lands between resolving the clip and taking the picture
+      // detaches the node. Re-resolve once; a second failure is real.
+      if (!/not attached/i.test(err.message)) throw err;
+      await page.waitForTimeout(500);
+      await shoot();
     }
   } finally {
     await context.close();
@@ -365,8 +514,33 @@ async function main() {
       return EXIT_ERROR;
     }
 
+    let placeholders;
+    try {
+      placeholders = await resolvePlaceholders(
+        browser,
+        base,
+        storageState,
+        manifest.entries.map((e) => e.route),
+        manifest.placeholderSpecs,
+        opts.vars
+      );
+    } catch (err) {
+      process.stderr.write(`capture.mjs: ${err.message}\n`);
+      return EXIT_ERROR;
+    }
+
     for (const entry of manifest.entries) {
       const viewport = { ...manifest.defaults, ...(entry.viewport ?? {}) };
+      const mask = [...manifest.commonMask, ...(entry.mask ?? [])];
+      const hide = [...manifest.commonHide, ...(entry.hide ?? [])];
+      let route;
+      try {
+        route = substitutePlaceholders(entry.route, placeholders);
+      } catch (err) {
+        anyError = true;
+        process.stdout.write(`${entry.id}: error: ${firstLine(err.message)}\n`);
+        continue;
+      }
       for (const theme of THEMES) {
         const name = `${entry.id}-${theme}.png`;
         const capturedFile = path.join(tmpDir, name);
@@ -374,7 +548,18 @@ async function main() {
         const label = `${entry.id} (${theme})`;
 
         try {
-          await captureEntry(browser, base, storageState, entry, theme, viewport, capturedFile);
+          await captureEntry(
+            browser,
+            base,
+            storageState,
+            entry,
+            theme,
+            viewport,
+            capturedFile,
+            route,
+            mask,
+            hide
+          );
         } catch (err) {
           anyError = true;
           process.stdout.write(`${label}: error: ${firstLine(err.message)}\n`);

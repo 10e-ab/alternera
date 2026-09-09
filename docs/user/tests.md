@@ -16,9 +16,9 @@ page (`/tests`):
 | **Spy**   | Forwards a matching request unchanged and checks assertions on the exchange | Live traffic matches its conditions         |
 | **Probe** | Sends its own request through the proxy and checks assertions on the answer | You press **Run Probe**, or on a schedule   |
 
-Mocks and spies are covered in detail on [Mocks and spies](mocks.md#mock-responses);
-probes and scenarios on [Scenarios and probes](scenarios.md#probes). This
-page is about the machinery they share.
+Mocks and spies are covered in detail on
+[Mocks and spies](mocks.md#mock-responses). This page is about the
+machinery they share.
 
 ## The tests list
 

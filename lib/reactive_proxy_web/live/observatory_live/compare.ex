@@ -257,7 +257,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
         </.link>
 
         <h1 class="text-2xl font-bold mb-6">
-          Compare Runs <.help_link topic={:observatory_compare} />
+          Compare Runs
         </h1>
 
         <%= if @error do %>

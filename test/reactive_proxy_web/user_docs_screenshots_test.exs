@@ -4,6 +4,12 @@ defmodule ReactiveProxyWeb.UserDocsScreenshotsTest do
   the pages that use them. The captures themselves are a maintainer job
   (`scripts/docs_screenshots/`), never CI. Contract:
   `specs/039-user-guide-full/contracts/screenshot-manifest.md`.
+
+  `docs/user/images/` is not in version control (see `.gitignore`), so a
+  clone has no captures until someone runs the capture tool. The two tests
+  that read the directory therefore check the set is *complete and named
+  correctly whenever it is non-empty*, and pass on an empty one — a partial
+  or misnamed set is still an error, an absent one is not.
   """
   use ExUnit.Case, async: true
 
@@ -20,6 +26,14 @@ defmodule ReactiveProxyWeb.UserDocsScreenshotsTest do
   end
 
   defp page_source(slug), do: File.read!(Path.join(@docs_dir, slug <> ".md"))
+
+  # Capture files present on this machine, ".gitkeep" and friends excluded.
+  defp captures do
+    case File.ls(@images_dir) do
+      {:ok, files} -> Enum.filter(files, &(Path.extname(&1) in ~w(.png .webp)))
+      {:error, _} -> []
+    end
+  end
 
   test "the manifest has defaults and well-formed, unique entry ids", %{
     manifest: m,
@@ -43,10 +57,19 @@ defmodule ReactiveProxyWeb.UserDocsScreenshotsTest do
     end
   end
 
-  test "every entry has both theme images on disk", %{entries: entries} do
-    for entry <- entries, theme <- ~w(light dark) do
-      path = Path.join(@images_dir, "#{entry["id"]}-#{theme}.png")
-      assert File.exists?(path), "#{entry["id"]}: #{path} missing"
+  test "every entry has both theme images on disk, once any have been captured", %{
+    entries: entries
+  } do
+    if captures() != [] do
+      missing =
+        for entry <- entries,
+            theme <- ~w(light dark),
+            Path.wildcard(Path.join(@images_dir, "#{entry["id"]}-#{theme}.*")) == [],
+            do: "#{entry["id"]}-#{theme}"
+
+      assert missing == [],
+             "captures exist but these are missing: #{Enum.join(missing, ", ")}. " <>
+               "Re-run scripts/docs_screenshots/capture.mjs."
     end
   end
 
@@ -73,10 +96,10 @@ defmodule ReactiveProxyWeb.UserDocsScreenshotsTest do
     ids = MapSet.new(entries, & &1["id"])
 
     orphans =
-      for file <- File.ls!(@images_dir),
+      for file <- captures(),
           base = Path.rootname(file),
           id = String.replace(base, ~r/-(light|dark)\z/, ""),
-          not MapSet.member?(ids, id) or not String.ends_with?(file, ".png"),
+          not MapSet.member?(ids, id),
           do: file
 
     assert orphans == [], "files without a manifest entry: #{inspect(orphans)}"

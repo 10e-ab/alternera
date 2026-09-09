@@ -31,9 +31,6 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     import_export: {"import-export", nil},
     tests: {"tests", nil},
     test_editor: {"tests", "the-test-editor"},
-    observatory: {"observatory", nil},
-    observatory_run: {"observatory", "a-runs-page"},
-    observatory_compare: {"observatory", "comparing-runs"},
     # monitor tabs
     exchange_filters: {"recording", "filtering-exchanges"},
     monitor_websocket: {"monitor-tabs", "websocket-sessions"},
@@ -50,8 +47,6 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     rules_executions: {"writing-rules", "executions"},
     # tests tabs
     mocks_spies: {"mocks", nil},
-    probes: {"scenarios", "probes"},
-    scenarios: {"scenarios", "scenarios"},
     tests_executions: {"tests", "executions"},
     # personal settings tabs
     settings_user: {"your-account", "personal-settings"},
@@ -79,12 +74,6 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     storage: {"storage-and-retention", "the-storage-tab"},
     retention: {"recording", "retention"},
     version_history: {"tenant-settings", "history"},
-    # observatory tabs
-    observatory_system: {"observatory", "system-tests"},
-    observatory_load: {"observatory", "load-tests"},
-    observatory_conformance: {"observatory", "conformance-suites"},
-    observatory_download: {"observatory", "download-verification"},
-    observatory_config: {"observatory", "targets-and-schedules"},
     # tenant settings groups
     settings_basic: {"tenant-settings", "basic"},
     masking: {"recording", "masking"},

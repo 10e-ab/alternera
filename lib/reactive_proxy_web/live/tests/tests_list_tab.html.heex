@@ -1,7 +1,6 @@
 <div id={@id}>
   <div class="flex justify-end">
     <.help_link :if={is_list(@test_type)} topic={:mocks_spies} />
-    <.help_link :if={@test_type == :probe} topic={:probes} />
   </div>
   <%!-- Filter Panel (collapsible) --%>
   <.reactive_filter_panel

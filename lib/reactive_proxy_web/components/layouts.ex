@@ -310,6 +310,7 @@ defmodule ReactiveProxyWeb.Layouts do
 
     <div
       :for={notification <- @persistent_notifications}
+      data-persistent-notification={notification.severity}
       class={[
         "px-4 py-3 flex items-center justify-between border-b",
         notification.severity == :error &&

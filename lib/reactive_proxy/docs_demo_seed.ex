@@ -17,19 +17,30 @@ defmodule ReactiveProxy.DocsDemoSeed do
   require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Accounts.Notification
   alias ReactiveProxy.Accounts.ProxyIpAddress
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.User
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Observatory.TestRun
+  alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.InboundConnection
+  alias ReactiveProxy.Proxy.ReverseSite
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.RoutingRules.RuleExecution
+  alias ReactiveProxy.SSL.UpstreamClientCertificate
+  alias ReactiveProxy.Testing.AuthProfile
+  alias ReactiveProxy.Testing.CandidateSweeper
+  alias ReactiveProxy.Testing.Environment
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.TestUpdateCandidate
+  alias ReactiveProxy.Testing.Variable
 
   @tenant_name "Acme"
   @tenant_slug "acme"
@@ -66,7 +77,16 @@ defmodule ReactiveProxy.DocsDemoSeed do
          {:ok, tests} <- ensure_tests(tenant),
          {:ok, executions} <- ensure_test_executions(tenant, tests, exchanges),
          {:ok, findings} <- ensure_staleness_findings(tenant, tests, exchanges),
-         {:ok, runs} <- ensure_observatory_runs() do
+         {:ok, runs} <- ensure_observatory_runs(),
+         {:ok, variables} <- ensure_variables(tenant),
+         {:ok, profiles} <- ensure_auth_profiles(tenant),
+         {:ok, api_keys} <- ensure_api_keys(tenant),
+         {:ok, connections} <- ensure_inbound_connections(tenant, exchanges),
+         {:ok, cert_errors} <- ensure_certificate_errors(tenant),
+         {:ok, rule_execs} <- ensure_rule_executions(tenant, rules, exchanges),
+         {:ok, notifications} <- ensure_notifications(tenant),
+         {:ok, client_certs} <- ensure_upstream_client_certificates(tenant),
+         {:ok, sites} <- ensure_reverse_sites(tenant) do
       {:ok,
        %{
          tenant: @tenant_name,
@@ -79,7 +99,16 @@ defmodule ReactiveProxy.DocsDemoSeed do
          tests: length(tests),
          test_executions: length(executions),
          staleness_findings: length(findings),
-         observatory_runs: length(runs)
+         observatory_runs: length(runs),
+         variables: length(variables),
+         auth_profiles: length(profiles),
+         api_keys: length(api_keys),
+         inbound_connections: length(connections),
+         certificate_errors: length(cert_errors),
+         rule_executions: length(rule_execs),
+         notifications: length(notifications),
+         upstream_client_certificates: length(client_certs),
+         reverse_sites: length(sites)
        }}
     else
       {:error, reason} ->
@@ -798,7 +827,15 @@ defmodule ReactiveProxy.DocsDemoSeed do
             "removed" => [],
             "changed" => ["orders"]
           },
-          response_diff: "response body gained a \"meta\" field",
+          # The tests list reads this as a unified diff: only `+ `/`- ` lines
+          # count as body changes, so prose here would render an empty
+          # "Changes:" label next to the finding.
+          response_diff: """
+            {
+               "orders": [],
+          +    "meta": {"page": 1}
+            }
+          """,
           headers_diff: %{},
           status_code_changed: false,
           detected_at: DateTime.add(@base_time, 3600, :second)
@@ -806,11 +843,16 @@ defmodule ReactiveProxy.DocsDemoSeed do
         |> Ash.create(authorize?: false, tenant: tenant.id)
         |> log_on_error("create staleness finding for #{first_test.name}")
         |> case do
-          {:ok, candidate} -> {:ok, [candidate]}
-          {:error, reason} -> {:error, reason}
+          {:ok, candidate} ->
+            light_update_badge(first_test, tenant)
+            {:ok, [candidate]}
+
+          {:error, reason} ->
+            {:error, reason}
         end
 
       {:ok, candidate} ->
+        light_update_badge(first_test, tenant)
         {:ok, [candidate]}
 
       {:error, reason} ->
@@ -819,6 +861,522 @@ defmodule ReactiveProxy.DocsDemoSeed do
   end
 
   defp ensure_staleness_findings(_tenant, _tests, _exchanges), do: {:ok, []}
+
+  # The tests list only shows a finding under a test whose `update_available`
+  # flag is lit, and that flag is written by the sweeper rather than by the
+  # candidate's own create action — a candidate inserted directly (as here)
+  # leaves the badge dark and the finding invisible. Recomputing it from the
+  # candidates in the database is exactly what the checker does after a run.
+  defp light_update_badge(test, tenant) do
+    CandidateSweeper.refresh_update_available(test, tenant.id)
+  end
+
+  # -- Variables ----------------------------------------------------------
+
+  @variable_specs [
+    %{
+      key: "API_BASE",
+      value: "https://api.example.com",
+      description: "Base URL every mock and probe points at",
+      is_secret: false,
+      is_global: true
+    },
+    %{
+      key: "ORDER_ID",
+      value: "9f2c1b04",
+      description: "Order used by the checkout examples",
+      is_secret: false,
+      is_global: false
+    },
+    %{
+      key: "ACME_API_TOKEN",
+      value: "demo-token-not-a-real-secret",
+      description: "Injected by the Acme auth profile",
+      is_secret: true,
+      is_global: false
+    }
+  ]
+
+  defp ensure_variables(tenant) do
+    with {:ok, environment} <- ensure_environment(tenant) do
+      ensure_each(@variable_specs, fn attrs ->
+        # A variable is either global or bound to an environment; the tab
+        # groups by environment, so only the shared base URL is global.
+        attrs =
+          if attrs.is_global,
+            do: attrs,
+            else: Map.put(attrs, :environment_id, environment.id)
+
+        ensure_row(
+          Variable,
+          tenant,
+          Ash.Query.filter(Variable, tenant_id == ^tenant.id and key == ^attrs.key),
+          Map.put(attrs, :tenant_id, tenant.id),
+          "variable #{attrs.key}"
+        )
+      end)
+    end
+  end
+
+  defp ensure_environment(tenant) do
+    name = "Staging"
+
+    ensure_row(
+      Environment,
+      tenant,
+      Ash.Query.filter(Environment, tenant_id == ^tenant.id and name == ^name),
+      %{
+        tenant_id: tenant.id,
+        name: name,
+        description: "The environment the demo mocks and probes run against",
+        color: "#2563eb"
+      },
+      "environment #{name}"
+    )
+  end
+
+  # -- Auth profiles ------------------------------------------------------
+
+  # `client_secret` is a virtual create argument, encrypted on the way in and
+  # never readable again — the tab shows only that a secret is set.
+  @auth_profile_specs [
+    %{
+      name: "Acme API (client credentials)",
+      host_pattern: "api.example.com",
+      grant_type: :oauth2_client_credentials,
+      token_url: "https://auth.example.com/oauth2/token",
+      client_id: "acme-dashboard",
+      scope: "orders.read orders.write",
+      client_secret: "demo-secret-not-a-real-credential",
+      enabled: true
+    },
+    %{
+      name: "Shop backend (static token)",
+      host_pattern: "shop.example.com",
+      grant_type: :static_token,
+      static_token: "demo-static-token-not-a-real-credential",
+      enabled: true
+    }
+  ]
+
+  defp ensure_auth_profiles(tenant) do
+    ensure_each(@auth_profile_specs, fn attrs ->
+      ensure_row(
+        AuthProfile,
+        tenant,
+        Ash.Query.filter(AuthProfile, tenant_id == ^tenant.id and name == ^attrs.name),
+        Map.put(attrs, :tenant_id, tenant.id),
+        "auth profile #{attrs.name}"
+      )
+    end)
+  end
+
+  # -- API keys -----------------------------------------------------------
+
+  # The create action forces `user_id` from the actor, so the demo admin is
+  # passed as actor rather than as an attribute. The plaintext key is shown
+  # once at creation and never stored; the tab lists only the metadata.
+  defp ensure_api_keys(tenant) do
+    case find_user(@admin_email) do
+      {:ok, admin} -> do_ensure_api_keys(tenant, admin)
+      :not_found -> log_and_error(:not_found, "look up user #{@admin_email} for its api key")
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp do_ensure_api_keys(tenant, admin) do
+    ensure_each([%{name: "CI pipeline", role: :test_admin}], fn attrs ->
+      ApiKey
+      |> Ash.Query.filter(tenant_id == ^tenant.id and name == ^attrs.name)
+      |> Ash.read_one(authorize?: false, tenant: tenant.id)
+      |> case do
+        {:ok, nil} ->
+          ApiKey
+          |> Ash.Changeset.for_create(
+            :create,
+            Map.merge(attrs, %{
+              tenant_id: tenant.id,
+              user_id: admin.id,
+              default_tenant_id: tenant.id,
+              expires_at: DateTime.add(@base_time, 365, :day)
+            }),
+            actor: admin
+          )
+          |> Ash.create(authorize?: false, tenant: tenant.id)
+          |> log_on_error("create api key #{attrs.name}")
+
+        {:ok, key} ->
+          {:ok, key}
+
+        {:error, reason} ->
+          log_and_error(reason, "look up api key #{attrs.name}")
+      end
+    end)
+  end
+
+  # -- Inbound connections ------------------------------------------------
+
+  @connection_specs [
+    %{
+      connection_id: "acme-demo-conn-1",
+      connection_type: :https,
+      target_host: "api.example.com",
+      target_port: 443,
+      handshake_duration_us: 18_400,
+      auth_method: "basic"
+    },
+    %{
+      connection_id: "acme-demo-conn-2",
+      connection_type: :http,
+      target_host: "shop.example.com",
+      target_port: 80,
+      handshake_duration_us: nil,
+      auth_method: "basic"
+    },
+    %{
+      connection_id: "acme-demo-conn-3",
+      connection_type: :passthrough,
+      target_host: "updates.example.com",
+      target_port: 443,
+      handshake_duration_us: 9_100,
+      auth_method: nil
+    },
+    %{
+      connection_id: "acme-demo-conn-4",
+      connection_type: :websocket,
+      target_host: "feed.example.com",
+      target_port: 443,
+      handshake_duration_us: 21_700,
+      auth_method: "basic"
+    }
+  ]
+
+  defp ensure_inbound_connections(tenant, _exchanges) do
+    @connection_specs
+    |> Enum.with_index()
+    |> Enum.map(fn {attrs, index} ->
+      Map.merge(attrs, %{
+        tenant_id: tenant.id,
+        client_ip: @ip_address,
+        client_port: 51_000 + index,
+        connected_at: DateTime.add(@base_time, index * 120, :second),
+        tls_to_proxy: attrs.connection_type in [:https, :websocket]
+      })
+    end)
+    |> ensure_each(fn attrs ->
+      ensure_row(
+        InboundConnection,
+        tenant,
+        Ash.Query.filter(
+          InboundConnection,
+          tenant_id == ^tenant.id and connection_id == ^attrs.connection_id and
+            inserted_at >= ^@base_time
+        ),
+        attrs,
+        "inbound connection #{attrs.connection_id}"
+      )
+    end)
+  end
+
+  # -- Certificate errors -------------------------------------------------
+
+  @certificate_error_specs [
+    %{
+      host: "legacy.example.com",
+      port: 443,
+      error_direction: :upstream,
+      error_type: :unknown_ca,
+      error_message: "unable to build a chain to a trusted root"
+    },
+    %{
+      host: "expired.example.com",
+      port: 443,
+      error_direction: :upstream,
+      error_type: :expired,
+      error_message: "certificate expired on 2026-02-14"
+    },
+    %{
+      host: "shop.example.com",
+      port: 443,
+      error_direction: :client_handshake,
+      error_type: :alert_unknown_ca,
+      error_message: "client rejected the tenant CA (alert 48)"
+    }
+  ]
+
+  defp ensure_certificate_errors(tenant) do
+    @certificate_error_specs
+    |> Enum.with_index()
+    |> Enum.map(fn {attrs, index} ->
+      Map.merge(attrs, %{
+        tenant_id: tenant.id,
+        occurred_at: DateTime.add(@base_time, 300 + index * 180, :second)
+      })
+    end)
+    |> ensure_each(fn attrs ->
+      ensure_row(
+        CertificateError,
+        tenant,
+        Ash.Query.filter(
+          CertificateError,
+          tenant_id == ^tenant.id and host == ^attrs.host and
+            error_type == ^attrs.error_type and inserted_at >= ^@base_time
+        ),
+        attrs,
+        "certificate error #{attrs.host}"
+      )
+    end)
+  end
+
+  # -- Rule executions ----------------------------------------------------
+
+  # One execution per seeded rule, against the first few exchanges, so the
+  # Rules page's Executions tab has rows to show.
+  defp ensure_rule_executions(tenant, rules, exchanges) do
+    rules
+    |> Enum.with_index()
+    |> Enum.map(fn {rule, index} ->
+      exchange = Enum.at(exchanges, index)
+
+      %{
+        routing_rule_id: rule.id,
+        tenant_id: tenant.id,
+        exchange_id: exchange && exchange.id,
+        request_id: "acme-demo-rule-exec-#{index}",
+        method: "GET",
+        original_url: "https://api.example.com/v1/orders",
+        transformed_url: "https://api.example.com/v1/orders",
+        conditions_matched: true,
+        transformations_applied: %{"rule" => rule.name},
+        execution_time_us: 400 + index * 130,
+        success: true
+      }
+    end)
+    |> ensure_each(fn attrs ->
+      ensure_row(
+        RuleExecution,
+        tenant,
+        Ash.Query.filter(
+          RuleExecution,
+          tenant_id == ^tenant.id and request_id == ^attrs.request_id and
+            inserted_at >= ^@base_time
+        ),
+        attrs,
+        "rule execution #{attrs.request_id}"
+      )
+    end)
+  end
+
+  # -- Notifications ------------------------------------------------------
+
+  # Tenant-scoped only: the installation-wide ones belong to the admin page
+  # and are raised by the running system, not by a seed.
+  @notification_specs [
+    %{
+      category: :certificate_expiry,
+      severity: :warning,
+      title: "Tenant CA expires in 21 days",
+      message: "The Acme signing CA expires on 2026-03-22. Rotate it before then.",
+      link: "?tenants_tab=certificates",
+      link_text: "Open certificates",
+      reference_id: "acme-demo-ca-expiry"
+    },
+    %{
+      category: :security,
+      severity: :info,
+      title: "A proxy user has no IP restriction",
+      message: "ci-runner authenticates by password from any address.",
+      link: "?tenants_tab=proxy",
+      link_text: "Open proxy users",
+      reference_id: "acme-demo-open-proxy-user"
+    }
+  ]
+
+  defp ensure_notifications(tenant) do
+    ensure_each(@notification_specs, fn attrs ->
+      ensure_row(
+        Notification,
+        tenant,
+        Ash.Query.filter(
+          Notification,
+          tenant_id == ^tenant.id and reference_id == ^attrs.reference_id
+        ),
+        Map.put(attrs, :tenant_id, tenant.id),
+        "notification #{attrs.reference_id}"
+      )
+    end)
+  end
+
+  # The monitor's Passthrough tab is deliberately not seeded: it reads the
+  # in-memory ETS table of `PassthroughStatsCollector`, which live traffic
+  # fills and which is flushed *to* `passthrough_stats` one-way. Rows written
+  # straight to that table are never read back by the UI, so seeding them
+  # would be data nothing displays.
+
+  # -- Upstream client certificates ---------------------------------------
+
+  # A throwaway self-signed RSA identity generated at seed time: nothing here
+  # is a credential, and nothing outside the demo database ever sees it. The
+  # key is passed as the virtual `key_pem` argument, which the resource
+  # decrypts, validates against the leaf and Vault-encrypts — so the tab
+  # shows a real, fully valid identity rather than a stub row.
+  defp ensure_upstream_client_certificates(tenant) do
+    name = "Acme partner API"
+
+    UpstreamClientCertificate
+    |> Ash.Query.filter(tenant_id == ^tenant.id and name == ^name)
+    |> Ash.read_one(authorize?: false, tenant: tenant.id)
+    |> case do
+      {:ok, nil} ->
+        {cert_pem, key_pem} = self_signed_identity("acme-partner-client")
+
+        UpstreamClientCertificate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: name,
+            description: "Presented to partner-api.example.com",
+            cert_pem: cert_pem,
+            host_patterns: ["partner-api.example.com"],
+            key_pem: key_pem
+          },
+          tenant: tenant.id
+        )
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+        |> log_on_error("create upstream client certificate #{name}")
+        |> case do
+          {:ok, cert} -> {:ok, [cert]}
+          {:error, reason} -> {:error, reason}
+        end
+
+      {:ok, cert} ->
+        {:ok, [cert]}
+
+      {:error, reason} ->
+        log_and_error(reason, "look up upstream client certificate #{name}")
+    end
+  end
+
+  # RSA, not EC: OTP's TLS 1.3 cannot handshake with the EC defaults, and a
+  # certificate the guide shows should be one the proxy could actually use.
+  defp self_signed_identity(common_name) do
+    key = X509.PrivateKey.new_rsa(2048)
+
+    cert =
+      X509.Certificate.self_signed(
+        key,
+        "/C=SE/O=Acme/CN=#{common_name}",
+        validity: 3650
+      )
+
+    {X509.Certificate.to_pem(cert), X509.PrivateKey.to_pem(key)}
+  end
+
+  # -- Reverse sites ------------------------------------------------------
+
+  # Gated four ways (installation flag, licence, tenant flag, site flag). The
+  # seed turns the tenant flag on and lets the rest fail loudly: a run with
+  # REVERSE_PROXY_ENABLED unset simply reports zero sites rather than
+  # aborting everything before it.
+  defp ensure_reverse_sites(tenant) do
+    if ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy) do
+      with {:ok, tenant} <- enable_reverse_proxy(tenant) do
+        do_ensure_reverse_sites(tenant)
+      end
+    else
+      Logger.info(
+        "DocsDemoSeed: skipping reverse sites — the :reverse_proxy feature is not enabled " <>
+          "(set REVERSE_PROXY_ENABLED=true to seed them)"
+      )
+
+      {:ok, []}
+    end
+  end
+
+  defp enable_reverse_proxy(%{reverse_proxy_enabled: true} = tenant), do: {:ok, tenant}
+
+  defp enable_reverse_proxy(tenant) do
+    tenant
+    |> Ash.Changeset.for_update(:update_reverse_proxy, %{reverse_proxy_enabled: true})
+    |> Ash.update(authorize?: false)
+    |> log_on_error("enable reverse proxy for #{@tenant_name}")
+  end
+
+  @reverse_site_specs [
+    %{
+      name: "Acme storefront",
+      hostnames: ["shop.example.com"],
+      upstream_scheme: :https,
+      upstream_host: "shop-backend.example.com",
+      upstream_port: 443
+    },
+    %{
+      name: "Acme API",
+      hostnames: ["api.example.com", "api-v2.example.com"],
+      upstream_scheme: :http,
+      upstream_host: "api-backend.example.com",
+      upstream_port: 8080
+    }
+  ]
+
+  defp do_ensure_reverse_sites(tenant) do
+    ensure_each(@reverse_site_specs, fn attrs ->
+      ReverseSite
+      |> Ash.Query.filter(tenant_id == ^tenant.id and name == ^attrs.name)
+      |> Ash.read_one(authorize?: false, tenant: tenant.id)
+      |> case do
+        {:ok, nil} ->
+          ReverseSite
+          |> Ash.Changeset.for_create(:create, Map.put(attrs, :enabled, true), tenant: tenant.id)
+          |> Ash.create(authorize?: false, tenant: tenant.id)
+          |> log_on_error("create reverse site #{attrs.name}")
+
+        {:ok, site} ->
+          {:ok, site}
+
+        {:error, reason} ->
+          log_and_error(reason, "look up reverse site #{attrs.name}")
+      end
+    end)
+  end
+
+  # -- Shared helpers for the sections above ------------------------------
+
+  # Runs `fun` over each spec, stopping at the first error and returning the
+  # rows in spec order.
+  defp ensure_each(specs, fun) do
+    specs
+    |> Enum.reduce_while({:ok, []}, fn spec, {:ok, acc} ->
+      case fun.(spec) do
+        {:ok, row} -> {:cont, {:ok, [row | acc]}}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+    |> case do
+      {:ok, rows} -> {:ok, Enum.reverse(rows)}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Look the row up before creating it — the seed is re-run whenever the demo
+  # database is refreshed and must not duplicate anything.
+  defp ensure_row(resource, tenant, query, attrs, label) do
+    query
+    |> Ash.read_one(authorize?: false, tenant: tenant.id)
+    |> case do
+      {:ok, nil} ->
+        resource
+        |> Ash.Changeset.for_create(:create, attrs, tenant: tenant.id)
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+        |> log_on_error("create #{label}")
+
+      {:ok, row} ->
+        {:ok, row}
+
+      {:error, reason} ->
+        log_and_error(reason, "look up #{label}")
+    end
+  end
 
   # -- Observatory runs ---------------------------------------------------
 

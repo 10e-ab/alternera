@@ -101,8 +101,7 @@ Index routes that paginate take `page[limit]` and `page[offset]` (default
 A few controllers sit beside the JSON:API and take the same key:
 `/api/tenants/:tenant_id/export` and `/import/*` for
 [import and export](import-export.md#importing), and
-`/api/webhooks/scenarios/:token` to
-[trigger a scenario](scenarios.md#scenarios).
+`/api/webhooks/scenarios/:token` to trigger a scenario.
 
 ## GraphQL
 

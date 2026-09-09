@@ -296,11 +296,10 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
 
   # Images live in docs/user/images and are written relatively so GitHub
   # shows them; the app serves the same files under /images/docs. A
-  # `foo-light.<ext>` image implies `foo-dark.<ext>` — which must exist —
-  # and both are emitted inside a `.docs-shot` span for the CSS to pick
-  # from. The GitHub-only `#gh-light-mode-only` / `#gh-dark-mode-only`
-  # suffixes are stripped, and a dark-only image is dropped outright: its
-  # light twin already carries it.
+  # `foo-light.<ext>` image implies `foo-dark.<ext>`, and both are emitted
+  # inside a `.docs-shot` span for the CSS to pick from. The GitHub-only
+  # `#gh-light-mode-only` / `#gh-dark-mode-only` suffixes are stripped, and
+  # a dark-only image is dropped outright: its light twin already carries it.
   defp transform_node({"img", atts, [], meta}, acc, ctx) do
     src = atts |> List.keyfind("src", 0, {"src", ""}) |> elem(1)
 
@@ -345,13 +344,20 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
     end
   end
 
-  defp check_dark_twin!(ctx, "images/" <> _ = light_src, "images/" <> dark_name) do
-    path = Path.join(ctx.images_dir, dark_name)
+  # A half-captured pair is a real error; an absent one is not.
+  # `docs/user/images/` is not in version control (the captures are a
+  # maintainer artefact — see `.gitignore` and `scripts/docs_screenshots/`),
+  # so a clone builds the guide with no images at all and must not fail for
+  # it. Keying on the light twin's own presence draws the line exactly
+  # there: nothing captured, nothing to check.
+  defp check_dark_twin!(ctx, "images/" <> light_name = light_src, "images/" <> dark_name) do
+    light_path = Path.join(ctx.images_dir, light_name)
+    dark_path = Path.join(ctx.images_dir, dark_name)
 
-    unless File.exists?(path) do
+    if File.exists?(light_path) and not File.exists?(dark_path) do
       raise ArgumentError,
             "#{ctx.source}: #{light_src} needs its dark twin images/#{dark_name}, " <>
-              "but #{path} does not exist"
+              "but #{dark_path} does not exist"
     end
   end
 

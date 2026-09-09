@@ -17,6 +17,13 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
   convention: the link sits in the surface's heading (page `h1`, tab
   panel's first heading, settings card `h2`), beside a button, never
   inside one.
+
+  `undocumented/0` is the other half of the registry: the surfaces the guide
+  deliberately leaves out. A surface is in exactly one of the two lists, and
+  the coverage test subtracts the blacklist before comparing — so "we chose
+  not to document this" is a recorded decision with a reason, not a silent
+  gap. Deleting a page without blacklisting its surfaces fails the test,
+  which is the point.
   """
 
   alias ReactiveProxyWeb.UserDocs.Help
@@ -133,27 +140,6 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       :test_editor,
       "tests_live/editor.html.heex"
     ),
-    page.(
-      :observatory,
-      ReactiveProxyWeb.ObservatoryLive,
-      "/observatory",
-      :observatory,
-      "observatory_live.ex"
-    ),
-    page.(
-      :observatory_run,
-      ReactiveProxyWeb.ObservatoryLive.Show,
-      "/observatory/runs/:id",
-      :observatory_run,
-      "observatory_live/show.ex"
-    ),
-    page.(
-      :observatory_compare,
-      ReactiveProxyWeb.ObservatoryLive.Compare,
-      "/observatory/compare",
-      :observatory_compare,
-      "observatory_live/compare.ex"
-    ),
 
     # ── monitor tabs ───────────────────────────────────────────────────
     tab.(
@@ -239,22 +225,6 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       "/tests?tab=mocks_spies",
       :mocks_spies,
       "tests/tests_list_tab.html.heex"
-    ),
-    tab.(
-      :tests_probes,
-      @tests_bar,
-      "probes",
-      "/tests?tab=probes",
-      :probes,
-      "tests/tests_list_tab.html.heex"
-    ),
-    tab.(
-      :tests_scenarios,
-      @tests_bar,
-      "scenarios",
-      "/tests?tab=scenarios",
-      :scenarios,
-      "tests/scenarios_tab.html.heex"
     ),
     tab.(
       :tests_executions,
@@ -431,48 +401,6 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       "tenant_show_live.html.heex"
     ),
 
-    # ── observatory tabs ───────────────────────────────────────────────
-    tab.(
-      :observatory_system,
-      @observatory_bar,
-      "system",
-      "/observatory?tab=system",
-      :observatory_system,
-      "observatory_live.ex"
-    ),
-    tab.(
-      :observatory_load,
-      @observatory_bar,
-      "load",
-      "/observatory?tab=load",
-      :observatory_load,
-      "observatory_live.ex"
-    ),
-    tab.(
-      :observatory_conformance,
-      @observatory_bar,
-      "conformance",
-      "/observatory?tab=conformance",
-      :observatory_conformance,
-      "observatory_live.ex"
-    ),
-    tab.(
-      :observatory_download,
-      @observatory_bar,
-      "download",
-      "/observatory?tab=download",
-      :observatory_download,
-      "observatory_live.ex"
-    ),
-    tab.(
-      :observatory_config,
-      @observatory_bar,
-      "config",
-      "/observatory?tab=config",
-      :observatory_config,
-      "observatory_live.ex"
-    ),
-
     # ── tenant settings groups (Tenant.settings_field_groups/0) ────────
     # The Configuration tab's cards do not map one-to-one onto the groups:
     # "Proxy Settings" edits protocol and recording fields, the redaction
@@ -582,7 +510,48 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
           "coverage surface #{surface.id}: help topic #{inspect(surface.topic)} is not registered"
   end
 
+  # Surfaces the user guide deliberately does not cover. Every entry carries
+  # the reason, because a blacklist without one rots into "nobody remembers
+  # why". Shapes mirror the registry: `{:page, module}`,
+  # `{:tab, tab_bar_template, tab_id}`, `{:settings_group, group}`.
+  @undocumented [
+    # Not product surfaces — authentication and the guide's own viewer.
+    {{:page, ReactiveProxyWeb.SignInLive}, "sign-in is not a feature to document"},
+    {{:page, ReactiveProxyWeb.SetupLive}, "first-run setup is a one-time wizard"},
+    {{:page, ReactiveProxyWeb.ChangePasswordLive}, "reached from the sign-in flow"},
+    {{:page, ReactiveProxyWeb.DocsLive}, "the guide renders itself"},
+
+    # Off by default and aimed at whoever operates the proxy's own test
+    # infrastructure, not at someone using the proxy. Gated by the
+    # :observatory_enabled feature flag; see ReactiveProxy.Features.
+    {{:page, ReactiveProxyWeb.ObservatoryLive}, "Observatory: not documented for users"},
+    {{:page, ReactiveProxyWeb.ObservatoryLive.Show}, "Observatory: not documented for users"},
+    {{:page, ReactiveProxyWeb.ObservatoryLive.Compare}, "Observatory: not documented for users"},
+    {{:tab, @web <> @observatory_bar, "system"}, "Observatory: not documented for users"},
+    {{:tab, @web <> @observatory_bar, "load"}, "Observatory: not documented for users"},
+    {{:tab, @web <> @observatory_bar, "conformance"}, "Observatory: not documented for users"},
+    {{:tab, @web <> @observatory_bar, "download"}, "Observatory: not documented for users"},
+    {{:tab, @web <> @observatory_bar, "config"}, "Observatory: not documented for users"},
+
+    # Scenarios and probes shared one page; both are off by default
+    # (:scenarios_enabled, :probes_enabled).
+    {{:tab, @web <> @tests_bar, "scenarios"}, "Scenarios: not documented for users"},
+    {{:tab, @web <> @tests_bar, "probes"}, "Probes: shared the scenarios page, dropped with it"}
+  ]
+
   @doc "Every registered surface."
   @spec surfaces() :: [surface()]
   def surfaces, do: @surfaces
+
+  @doc """
+  Surfaces the guide deliberately omits, as `{shape, reason}`. The coverage
+  test subtracts these from what it derives from the router, the tab bars
+  and the settings groups.
+  """
+  @spec undocumented() :: [{tuple(), String.t()}]
+  def undocumented, do: @undocumented
+
+  @doc "The blacklisted shapes only, for set subtraction."
+  @spec undocumented_shapes() :: [tuple()]
+  def undocumented_shapes, do: Enum.map(@undocumented, &elem(&1, 0))
 end

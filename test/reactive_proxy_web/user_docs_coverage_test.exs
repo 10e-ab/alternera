@@ -16,14 +16,18 @@ defmodule ReactiveProxyWeb.UserDocsCoverageTest do
 
   @web_root Path.expand("../../lib/reactive_proxy_web", __DIR__)
 
-  @excluded_live_views [
-    ReactiveProxyWeb.SignInLive,
-    ReactiveProxyWeb.SetupLive,
-    ReactiveProxyWeb.ChangePasswordLive,
-    ReactiveProxyWeb.DocsLive
-  ]
-
   defp registry(kind), do: Enum.filter(Coverage.surfaces(), &(&1.kind == kind))
+
+  # Surfaces the guide deliberately omits, with the reason, live in
+  # `Coverage.undocumented/0` — one list rather than one here and one there.
+  defp blacklisted(kind) do
+    for {shape, _reason} <- Coverage.undocumented(),
+        elem(shape, 0) == kind,
+        do: shape
+  end
+
+  defp undocumented_pages, do: for({:page, module} <- blacklisted(:page), do: module)
+  defp undocumented_tabs, do: for({:tab, bar, id} <- blacklisted(:tab), do: {bar, id})
 
   defp assert_same(expected, actual, what) do
     expected = MapSet.new(expected)
@@ -44,7 +48,7 @@ defmodule ReactiveProxyWeb.UserDocsCoverageTest do
             route.plug == Phoenix.LiveView.Plug,
             module = route.metadata.phoenix_live_view |> elem(0),
             String.starts_with?(Atom.to_string(module), "Elixir.ReactiveProxyWeb."),
-            module not in @excluded_live_views,
+            module not in undocumented_pages(),
             uniq: true,
             do: module
 
@@ -62,10 +66,40 @@ defmodule ReactiveProxyWeb.UserDocsCoverageTest do
       from_assign = for tab <- ReactiveProxyWeb.SettingsLive.tabs(), do: {settings_bar, tab.id}
 
       assert_same(
-        literal ++ from_assign,
+        (literal ++ from_assign) -- undocumented_tabs(),
         Enum.map(registry(:tab), &{&1.tab_bar, &1.tab}),
         "tabs"
       )
+    end
+
+    test "the blacklist names real surfaces and gives a reason for each" do
+      routed =
+        for route <- ReactiveProxyWeb.Router.__routes__(),
+            route.plug == Phoenix.LiveView.Plug,
+            uniq: true,
+            do: route.metadata.phoenix_live_view |> elem(0)
+
+      tabs =
+        for file <- Path.wildcard(Path.join(@web_root, "live/**/*.{heex,ex}")),
+            source = File.read!(file),
+            [_, id] <- Regex.scan(~r/<:tab\b[^>]*?\bid="([a-z_]+)"/s, source),
+            do: {Path.relative_to(file, Path.expand("../..", @web_root)), id}
+
+      for {shape, reason} <- Coverage.undocumented() do
+        assert is_binary(reason) and reason != "", "#{inspect(shape)} needs a reason"
+
+        case shape do
+          {:page, module} ->
+            assert module in routed, "#{inspect(module)} is blacklisted but has no route"
+
+          {:tab, bar, id} ->
+            assert {bar, id} in tabs, "tab #{id} of #{bar} is blacklisted but does not exist"
+
+          {:settings_group, group} ->
+            groups = for {g, _, _} <- Tenant.settings_field_groups(), do: g
+            assert group in groups, "settings group #{group} is blacklisted but does not exist"
+        end
+      end
     end
 
     test "covers every tenant settings group" do
