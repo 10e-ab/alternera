@@ -56,14 +56,39 @@ checked first, and only enabled tests take part. Two tests with identical
 conditions can never both match — the compile dialog warns about such
 groups.
 
-### Compiled matching
+### Compiled matching [pro]
 
-When the `compiled_rules` gate is on, a row above the list offers **Compile
-Mocks** and **Compile Spies**. Compiling turns the enabled tests of that type
-into a native matching module; the **Mock version** / **Spy version**
-selector activates a compiled version or **None (Interpreted)**. Without an
-active version the matcher evaluates conditions one by one. The **Mode**
-column on the Executions tab shows which path answered.
+Mocks and spies compile the way routing rules do, and they share the gate:
+the `compiled_rules` licensing feature covers both. Without it a tenant stays
+on the interpreted matcher, which is the default and needs no configuration.
+
+With the gate on, a row above the list carries one line per test type —
+**Compile Mocks** and **Compile Spies**, each with its own version selector.
+Compiling turns that type's tests into a native matching module in which each
+test is a function clause, so matching costs the same whether the first test
+or the hundredth answers; conditions a clause head cannot express are checked
+in the clause body by the interpreted matcher's own code, so both modes agree.
+
+**Compile Mocks** / **Compile Spies** opens the compile dialog:
+
+| Option | What it does |
+|---|---|
+| **Version name** | An optional label, e.g. `release-candidate` |
+| **Include disabled tests** | Keeps disabled tests in the module so they can be re-enabled without recompiling. Unchecked, the module is leaner but re-enabling needs a new version |
+| **Static version (no runtime toggling)** | Compiles the enable/disable check out entirely for the fastest matching. Only currently-enabled tests go in, and enabling or disabling one later has no effect on this version until you recompile. It ANDs **Include disabled tests** away, so that control is disabled rather than left looking effective |
+| **Test scope** | **All tests**, or **Selected tests** filtered by name |
+
+The dialog also warns when several tests share identical match conditions:
+only the first of each group (by priority, then creation order) can ever
+match, in compiled and interpreted matching alike, so the rest are dead
+weight until it is disabled.
+
+Each type's selector lists its versions; **None (Interpreted)** returns to
+the interpreted matcher. **Activate** makes the selected version live,
+**Source** downloads the generated Elixir and the trash button deletes a
+version. A shared status line below the two rows reports the last compile,
+including a failure. The **Mode** column on the Executions tab shows which
+path actually answered a request.
 
 ## Creating a test from an exchange
 

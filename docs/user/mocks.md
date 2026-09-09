@@ -130,7 +130,9 @@ forwarded unchanged, and once the response has arrived an execution is
 written with the request the client sent, the response the upstream
 returned and the result of the spy's **Request Assertions** — method,
 headers, query and body checks with AND/OR groups, edited in their own
-panel. Assertion values may use `{{NAME}}` variables.
+panel. Assertion values may use `{{NAME}}` variables, which are substituted
+from the test's environment when the `variables` feature is licensed;
+without it the placeholder is left as written.
 
 Use a spy when you want to verify what a client sends to a real upstream
 — that a header is present, that a JSON field has the expected value —

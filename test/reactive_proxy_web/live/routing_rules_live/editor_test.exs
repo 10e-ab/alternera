@@ -3,6 +3,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  import Ecto.Query, only: [from: 2]
+
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.RoutingRules.RoutingRule
 
@@ -265,6 +267,64 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
 
       saved = RoutingRule |> Ash.get!(rule.id, authorize?: false, tenant: tenant.id)
       assert saved.metadata == %{"custom_key" => "kept"}
+    end
+  end
+
+  describe "retired body transformations" do
+    setup %{conn: conn} do
+      tenant = create_tenant()
+
+      user =
+        create_user(%{
+          email: "body_#{System.unique_integer([:positive])}@example.com",
+          password: "Password123!",
+          password_confirmation: "Password123!",
+          current_tenant_id: tenant.id
+        })
+
+      rule =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{tenant_id: tenant.id, name: "Legacy Rule", host_pattern: "*.test.com", priority: 50},
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.create!(tenant: tenant.id)
+
+      {:ok, conn: log_in_user(conn, user), tenant: tenant, rule: rule}
+    end
+
+    test "the editor does not offer body transformations", %{conn: conn, rule: rule} do
+      {:ok, _view, html} = live(conn, "/routing-rules/#{rule.id}/edit")
+
+      refute html =~ ~s(<option value="body">)
+      assert html =~ ~s(<option value="headers">)
+    end
+
+    test "a rule written before the retirement shows it as retired and removable", %{
+      conn: conn,
+      rule: rule
+    } do
+      # The resource refuses this shape, so it can only be planted underneath
+      # Ash — which is exactly how such a row got there: it predates the gate.
+      {1, _} =
+        ReactiveProxy.Repo.update_all(
+          from(r in "routing_rules", where: r.id == type(^rule.id, :binary_id)),
+          set: [
+            request_transformations: [
+              %{"type" => "body", "action" => "replace", "value" => "{}"}
+            ]
+          ]
+        )
+
+      {:ok, _view, html} = live(conn, "/routing-rules/#{rule.id}/edit")
+
+      assert html =~ "Body Transformation (retired)"
+      assert html =~ "Remove this transformation before saving"
+      # The delete button is the only control left for it.
+      assert html =~ ~s(phx-click="remove_transformation")
+      refute html =~ ~s(phx-change="update_body_action")
     end
   end
 end

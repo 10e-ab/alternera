@@ -62,12 +62,14 @@ requests: **Retry Policy** (Disabled, Safe, Idempotent, All Methods),
 (HTTP/1.1 or HTTP/2) and **WebSocket Support**. **Use Tenant Default**
 does nothing.
 
-The editor still lists **Body Transformation**, but body-mutating
-transformations are retired: the proxy streams bodies and never buffers
-one to edit it. A new rule with one is refused when saved, with an error
-naming the type and action, and the compiler refuses a rule set that
-contains one (see [Compilation status](#compilation-status)). Replace
-such a rule with a mock or a header transformation.
+Body-mutating transformations are retired: the proxy streams bodies and
+never buffers one to edit. The editor no longer offers **Body
+Transformation**, the resource refuses a rule that carries one with an
+error naming the type and action, and the compiler refuses a whole rule
+set that contains one (see [Compilation status](#compilation-status)). A
+rule written before the retirement shows the transformation as **Body
+Transformation (retired)** with a delete button and nothing else — remove
+it before saving, and use a mock or a header transformation instead.
 
 ## A rule as the engine sees it
 
@@ -76,6 +78,10 @@ rules in an in-memory cache and walks them in priority order for every
 request whose host matches at least one host pattern. Saving, enabling or
 disabling a rule clears the cache, so a change applies to the next
 request without a restart.
+
+Compiling rules is gated by the `compiled_rules` licensing feature; without
+it a tenant stays on the interpreted matcher, which is the default and needs
+no configuration. The rest of this section describes what compilation adds.
 
 With compiled rules the same rules become one module per version. Each
 rule is a function clause whose head carries what the matcher can prove
