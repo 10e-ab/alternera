@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Telemetry.RecordingBufferDepth do
   @moduledoc """
   Measure-first step for the recording-backpressure decision
-  (docs/WS_RECORDER_DROP_RETHINK.md, rev 7): before building any watermark
+  (docs/WS_RECORDER_DROP_RETHINK.md, L4): before building any watermark
   machinery, make the recording queues OBSERVABLE so load tests tell us
   whether unbounded growth is even reachable after L1 (retry, crash-safe
   tables) and L3 (de-singletoned WS pipeline).

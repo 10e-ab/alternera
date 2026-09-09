@@ -1,8 +1,14 @@
 # Plan — `http-garden-forward`
 
-Date: 2026-08-22. Answers the planning brief (since deleted). **Plan only — nothing here is built.** The model is
+> **Status of this document:** a dated decision record (2026-08-22). The
+> suite was built the same day; §12 records where the build departed from
+> the plan. The operator documentation is
+> [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md); code and docs cite this
+> file by section number for the reasoning behind specific choices.
+
+Date: 2026-08-22. Answers the planning brief (since deleted). The model is
 [HTTP_GARDEN_PLAN.md](HTTP_GARDEN_PLAN.md): §0 is the decision table,
-§12 is reserved for where the build disagrees with it.
+§12 is where the build disagrees with it.
 
 Facts marked **(verified)** were read in this tree on 2026-08-22 or
 measured on this machine; **(predicted)** means "replace with the first

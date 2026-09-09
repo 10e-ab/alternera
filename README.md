@@ -242,6 +242,12 @@ how the system works, one chapter per subsystem. Alongside it in [docs/](docs/):
 - [TEST_STALENESS.md](docs/TEST_STALENESS.md) — detecting when recorded tests drift
 - [METRICS.md](docs/METRICS.md) — what the Metrics tab shows
 - [STORAGE_CONFIGURATION.md](docs/STORAGE_CONFIGURATION.md) — body storage and retention
+- [EXCHANGE_TERMINATION.md](docs/EXCHANGE_TERMINATION.md) — who ended an exchange, where, and why
+- [MOCK_COMPRESSED_RESPONSES.md](docs/MOCK_COMPRESSED_RESPONSES.md) — how a mock serves a body the recorder decompressed
+- [HOST_BOUND_AUTHORIZATION.md](docs/HOST_BOUND_AUTHORIZATION.md) — authorization profiles for probes and replay
+- [DISABLING_A_TENANT.md](docs/DISABLING_A_TENANT.md) — what the tenant kill switch stops
+- [OBSERVATORY_COMPILED_MODE.md](docs/OBSERVATORY_COMPILED_MODE.md) — running the Observatory from a release
+- [COMPILED_TEST_MATCHING.md](docs/COMPILED_TEST_MATCHING.md) — what the mock and spy compiler generates
 
 ## License
 

@@ -73,7 +73,9 @@ written by hand.
 - One concern per pull request. Formatting drift from `mix format` goes in the
   same commit as the change that caused it.
 - Describe how you verified the change. For proxy behaviour that means which
-  system test or conformance suite you ran, not only `mix test`.
+  system test or conformance suite you ran, not only `mix test`. A system
+  test that touches more than one protocol follows
+  [docs/PROTOCOL_TESTING_GUIDE.md](docs/PROTOCOL_TESTING_GUIDE.md).
 
 ## Reporting bugs and security issues
 

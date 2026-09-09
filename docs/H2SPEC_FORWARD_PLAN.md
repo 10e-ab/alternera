@@ -1,9 +1,12 @@
 # Plan — the `h2spec-forward` conformance suite
 
-Date: 2026-08-23. Branch `claude/http-testing-tools-research-53d334`
-(rebased onto `origin/main` the same day), worktree
-`.claude/worktrees/magical-lehmann-e766e2`. Supersedes the planning
-brief (since deleted), whose spike this document records in §2.
+> **Status of this document:** a dated decision record (2026-08-23). The
+> operator documentation for the suite is
+> [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md); code and tests cite
+> this file by section number for the reasoning behind specific choices.
+
+Date: 2026-08-23. Supersedes the planning brief (since deleted), whose
+spike this document records in §2.
 
 **Status: built and baselined 2026-08-23.** The spike found a defect that
 blocked the suite outright (§3), fixed the same day; the suite exists,

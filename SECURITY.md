@@ -48,5 +48,7 @@ circumventing the licence key are a licensing matter, not a vulnerability.
 Two documents record earlier security work and are worth reading before
 reporting: [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md), a dated audit
 with its open items, and [docs/SOBELOW_TRIAGE.md](docs/SOBELOW_TRIAGE.md), the
-triage of the static analysis findings that CI re-runs weekly. Dependency
-advisories are checked with `mix hex.audit`.
+triage of the static analysis findings that CI re-runs weekly. The test-mode
+API that system and load tests use, and the layers that protect it, are
+described in [docs/REMOTE_TESTING_SECURITY.md](docs/REMOTE_TESTING_SECURITY.md).
+Dependency advisories are checked with `mix hex.audit`.

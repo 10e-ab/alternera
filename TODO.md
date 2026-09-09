@@ -143,11 +143,12 @@ Ideas and features that might be worth exploring but aren't committed yet:
       guidance for a refused rule, and the interception chapter does not cover
       body mutation at all. Deleting it breaks a message shown to operators.
     - `WS_RECORDER_DROP_RETHINK.md` is cited from **27 `lib/` and `test/`
-      files** as the rationale for specific mechanisms. It is also not simply
-      superseded: the guide's recording chapter says backpressure does not
-      exist ("by measurement rather than by omission"), while this document is
-      the decision record for the never-drop policy. Reconcile the two before
-      deleting either.
+      files** as the rationale for specific mechanisms, by the section labels
+      L1.1–L1.6, L2, L3, L4, "measure-first" and "audit". Reduced on
+      2026-09-09 from a dated revision log to the policy statement and the
+      decision record behind each label; the file name stays because of the
+      citations. It agrees with the guide's recording chapter: the never-drop
+      policy holds, and the L4 watermark is parked pending measurement.
     - `MULTI_INSTANCE_DEPLOYMENT_PLAN.md` carries the HAProxy/LB rollout recipe
       that `deploy/ha-example/` derives from (20 mentions here, 2 in the guide
       chapter, which covers identity and convergence rather than deployment).
