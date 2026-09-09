@@ -94,6 +94,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WsMessagesTabLiveFilterTest do
 
       assert render(view) =~ "matched-url-marker"
     end
+
+    # The row renders `strip_query_params/1`, so a match on the query string
+    # would be invisible in the table. Same rule as the HTTP tab's URL filter.
+    test "a term only in the session url's query string does not match", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @tab)
+      set_filter(view, %{"url" => "token"})
+
+      broadcast_message(view, %{
+        payload_preview: "query-only-marker",
+        session: %{upstream_url: "wss://chat.example.test/socket?token=abc"}
+      })
+
+      refute render(view) =~ "query-only-marker"
+    end
+
+    test "the same session url still matches on its path", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @tab)
+      set_filter(view, %{"url" => "chat.example.test/socket"})
+
+      broadcast_message(view, %{
+        payload_preview: "path-marker",
+        session: %{upstream_url: "wss://chat.example.test/socket?token=abc"}
+      })
+
+      assert render(view) =~ "path-marker"
+    end
   end
 
   describe "payload filter" do

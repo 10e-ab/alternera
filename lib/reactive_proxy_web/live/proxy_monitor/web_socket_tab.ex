@@ -516,7 +516,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
   defp session_url_matches?(session, url_filter) do
     terms = QueryBuilder.parse_or_terms(url_filter)
-    value = String.downcase(Map.get(session, :upstream_url) || "")
+    # Path only — the row renders `strip_query_params/1`, and the two queries
+    # below match the same half.
+    value = session |> Map.get(:upstream_url) |> QueryBuilder.url_path() |> String.downcase()
     Enum.any?(terms, fn term -> String.contains?(value, String.downcase(term)) end)
   end
 
@@ -877,7 +879,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   defp apply_url_filter(query, ""), do: query
 
   defp apply_url_filter(query, url) do
-    QueryBuilder.apply_or_ilike_filter(query, QueryBuilder.parse_or_terms(url), :upstream_url)
+    QueryBuilder.apply_url_path_filter(
+      query,
+      QueryBuilder.parse_or_terms(url),
+      Ash.Expr.ref(:upstream_url)
+    )
   end
 
   defp apply_status_filter(query, nil), do: query
@@ -1067,13 +1073,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
 
       [single] ->
         pattern = "%#{QueryBuilder.escape_like_pattern(single)}%"
-        from ws in query, where: ilike(ws.upstream_url, ^pattern)
+
+        from ws in query,
+          where: fragment("split_part(?, ?, 1) ILIKE ?", ws.upstream_url, ^"?", ^pattern)
 
       multiple ->
         conditions =
           Enum.map(multiple, fn term ->
             pattern = "%#{QueryBuilder.escape_like_pattern(term)}%"
-            dynamic([ws], ilike(ws.upstream_url, ^pattern))
+
+            dynamic(
+              [ws],
+              fragment("split_part(?, ?, 1) ILIKE ?", ws.upstream_url, ^"?", ^pattern)
+            )
           end)
 
         combined =

@@ -244,6 +244,20 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_field_condition(query, "proxy_user_id", operator, value, negate),
     do: apply_uuid_field(query, :proxy_user_id, operator, value, negate)
 
+  # `contains` is the advanced builder's fuzzy operator, so on a URL it obeys
+  # the same path-only rule as the filter box — see `apply_url_path_filter/3`.
+  # `eq`/`not_eq` still address the whole stored value, query string included.
+  defp apply_field_condition(query, "url", operator, value, negate)
+       when operator in ["contains", "not_contains"] do
+    matches = url_path_ilike(ref(:url), value)
+
+    if operator == "not_contains" or negate do
+      filter(query, not (^matches))
+    else
+      filter(query, ^matches)
+    end
+  end
+
   defp apply_field_condition(query, "url", operator, value, negate),
     do: apply_string_field(query, :url, operator, value, negate)
 
@@ -1069,7 +1083,8 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   @doc """
   Filter by URL content (case-insensitive partial match).
 
-  Supports OR operator with `|` separator.
+  Matches the URL *path* only — everything before the first `?`. Supports the
+  OR operator with a `|` separator.
 
   ## Examples
 
@@ -1080,9 +1095,58 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   def apply_url_filter(query, ""), do: query
 
   def apply_url_filter(query, url_filter) do
-    terms = parse_or_terms(url_filter)
-    apply_or_ilike_filter(query, terms, :url)
+    apply_url_path_filter(query, parse_or_terms(url_filter), ref(:url))
   end
+
+  @doc """
+  Match pre-parsed OR terms against the path portion of a URL field.
+
+  The query string is deliberately out of scope. Every surface renders URLs
+  with it stripped (`display_url/1`, `strip_query_params/1`) because the raw
+  query string is not masked, so a filter that read the hidden half reported
+  hits the operator could not see in the row. Query-string values have their
+  own filter, which reads the parsed `query_params` map.
+
+  `field_ref` is an `Ash.Expr.ref/1,2` — `ref(:url)` for an exchange,
+  `ref([:session], :upstream_url)` across a relationship.
+
+  ## Examples
+
+      apply_url_path_filter(query, ["complete/search"], ref(:url))
+  """
+  def apply_url_path_filter(query, [], _field_ref), do: query
+
+  def apply_url_path_filter(query, [first | rest], field_ref) do
+    condition =
+      Enum.reduce(rest, url_path_ilike(field_ref, first), fn term, acc ->
+        expr(^acc or ^url_path_ilike(field_ref, term))
+      end)
+
+    filter(query, ^condition)
+  end
+
+  # `split_part(url, '?', 1)` is the SQL half of `url_path/1`. The delimiter
+  # rides as a bound parameter because a literal `?` in a fragment string is
+  # read as a placeholder.
+  defp url_path_ilike(field_ref, term) do
+    pattern = "%#{escape_like_pattern(term)}%"
+    expr(fragment("split_part(?, ?, 1) ILIKE ?", ^field_ref, ^"?", ^pattern))
+  end
+
+  @doc """
+  The path portion of a URL — everything before the first `?`.
+
+  The in-memory half of `apply_url_path_filter/3`, for live-streamed rows the
+  monitor filters without a round trip. Both must agree or a row is admitted
+  live and then vanishes on the next reload.
+
+  ## Examples
+
+      iex> QueryBuilder.url_path("https://example.com/a?q=b")
+      "https://example.com/a"
+  """
+  def url_path(url) when is_binary(url), do: url |> :binary.split("?") |> hd()
+  def url_path(_url), do: ""
 
   @doc """
   Filter by status code or range.

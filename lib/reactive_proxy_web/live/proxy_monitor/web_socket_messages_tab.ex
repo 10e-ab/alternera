@@ -622,8 +622,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   defp message_url_matches?(_message, ""), do: true
 
   defp message_url_matches?(message, url_filter) do
-    # Mirrors the query's `ilike(session.upstream_url, ...)` OR-terms.
-    contains_any_term?(message_session_url(message), url_filter)
+    # Mirrors the query's `apply_url_path_filter/3` OR-terms over
+    # `session.upstream_url` — path only, the half the row renders.
+    contains_any_term?(QueryBuilder.url_path(message_session_url(message)), url_filter)
   end
 
   defp message_session_url(%{session: %{upstream_url: url}}) when is_binary(url), do: url
@@ -1014,27 +1015,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   defp filter_by_session_id(query, _), do: query
 
   defp filter_by_url(query, url_search) when is_binary(url_search) and url_search != "" do
-    terms = QueryBuilder.parse_or_terms(url_search)
-
-    case terms do
-      [] ->
-        query
-
-      [single] ->
-        p = "%#{QueryBuilder.escape_like_pattern(single)}%"
-        Ash.Query.filter(query, ilike(session.upstream_url, ^p))
-
-      [first | rest] ->
-        first_p = "%#{QueryBuilder.escape_like_pattern(first)}%"
-
-        condition =
-          Enum.reduce(rest, expr(ilike(session.upstream_url, ^first_p)), fn term, acc ->
-            p = "%#{QueryBuilder.escape_like_pattern(term)}%"
-            expr(^acc or ilike(session.upstream_url, ^p))
-          end)
-
-        Ash.Query.filter(query, ^condition)
-    end
+    QueryBuilder.apply_url_path_filter(
+      query,
+      QueryBuilder.parse_or_terms(url_search),
+      Ash.Expr.ref([:session], :upstream_url)
+    )
   end
 
   defp filter_by_url(query, _), do: query

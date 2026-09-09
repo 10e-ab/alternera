@@ -205,7 +205,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       end
 
       argument :url_contains, :string do
-        description "Filter by URL content (case-insensitive partial match)"
+        description "Filter by URL content, ignoring the query string (case-insensitive partial match)"
       end
 
       argument :query_params_contain, :string do
@@ -293,7 +293,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       end
 
       argument :url_contains, :string do
-        description "Filter by URL content (case-insensitive partial match)"
+        description "Filter by URL content, ignoring the query string (case-insensitive partial match)"
       end
 
       argument :query_params_contain, :string do
@@ -371,6 +371,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     use Ash.Resource.Preparation
     require Logger
 
+    alias ReactiveProxy.Search.QueryBuilder
+
     def prepare(query, _opts, _context) do
       import Ash.Query
 
@@ -426,8 +428,10 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     defp apply_url_filter(query, ""), do: query
 
     defp apply_url_filter(query, url_filter) do
-      import Ash.Query
-      filter(query, ilike(url, ^"%#{url_filter}%"))
+      # Path only, and the same predicate the monitor and the search page use
+      # — see `QueryBuilder.apply_url_path_filter/3` for why the query string
+      # is out of scope.
+      QueryBuilder.apply_url_path_filter(query, [url_filter], Ash.Expr.ref(:url))
     end
 
     defp apply_query_params_filter(query, nil), do: query

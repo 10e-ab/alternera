@@ -1529,11 +1529,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   defp exchange_method_matches?(_exchange, _methods), do: true
 
-  # url_terms is a pre-parsed list of OR terms (or nil if no filter)
+  # url_terms is a pre-parsed list of OR terms (or nil if no filter).
+  # Path only, mirroring the query's `apply_url_path_filter/3` — a live row
+  # admitted on a query-string hit would vanish on the next reload.
   defp exchange_url_matches?(_exchange, nil), do: true
 
   defp exchange_url_matches?(exchange, url_terms) do
-    exchange_url = String.downcase(exchange.url || "")
+    exchange_url = exchange.url |> QueryBuilder.url_path() |> String.downcase()
     Enum.any?(url_terms, &String.contains?(exchange_url, &1))
   end
 

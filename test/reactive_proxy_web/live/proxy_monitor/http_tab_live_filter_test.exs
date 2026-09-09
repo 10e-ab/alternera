@@ -150,6 +150,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
     end
   end
 
+  describe "URL filter ignores the query string" do
+    # The row renders `display_url/1`, which drops everything from the first
+    # `?`. Matching the hidden half showed rows that had no visible trace of
+    # the search term — a Google omnibox request read `.../complete/search`
+    # while matching `application` on `?q=azure+application+insights`.
+    @query_only_url "https://www.google.com/complete/search?q=azure+application+insights"
+
+    test "a live exchange whose term is only in the query string is not shown", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor?url=application")
+
+      broadcast_exchange(view, @query_only_url)
+
+      refute render(view) =~ "complete/search"
+    end
+
+    test "the same exchange still matches on its path", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor?url=complete%2Fsearch")
+
+      broadcast_exchange(view, @query_only_url)
+
+      assert render(view) =~ "complete/search"
+    end
+  end
+
   describe "method filter" do
     test "a live exchange with a non-matching method is not shown", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor?methods=POST")
