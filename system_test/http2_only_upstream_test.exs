@@ -65,9 +65,6 @@ defmodule ReactiveProxy.SystemTest.HTTP2OnlyUpstreamTest do
 
   describe "HTTP/2-only upstream with :http2 preference" do
     setup do
-      # Configure TestServer timeout for large payloads (must be set before starting)
-      Application.put_env(:test_server, :dispatch_timeout, 120_000)
-
       # Start TestServer with ONLY HTTP/2 enabled (no HTTP/1.1 fallback)
       TestServer.start(
         scheme: :http,

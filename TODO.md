@@ -91,6 +91,21 @@ repositories"). Do them right after the visibility flip.
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
 
 ## Code Quality & Refactoring
+- [ ] Upstream the `test_server` dispatch-timeout patch and drop the fork.
+  `mix.exs` pins `johan-carlsson/test_server` at tag `v0.1.21-dispatch-timeout`:
+  upstream 0.1.21 plus a 14-line change to `lib/test_server/instance.ex`
+  that gives the instance's `dispatch` `GenServer.call`s a compile-time
+  `:dispatch_timeout` (default 120 s) instead of the 5 s default, which a
+  handler reading a multi-MB body at flow-controlled pace exceeds. Hex
+  0.1.22 (2026-03) still makes the bare call, and so does upstream `main`
+  (`lib/test_server/http/instance.ex`, mid-refactor with breaking renames:
+  `TestServer.add/2` → `TestServer.HTTP.handle/2`, `websocket_info/2` →
+  `websocket_send/2`). Open a PR against `danschultzer/test_server` adding
+  the option (or `:infinity`); once it ships, move back to hex, which also
+  means migrating the ~110 `TestServer.*` call sites in `test/`,
+  `system_test/` and `load_test/` to the renamed API. Nothing to open
+  upstream first: the two closed upstream timeout issues (#13, #39) are
+  about other timeouts.
 - [ ] Can we start fresh with one migration? (The UUIDv7/rename batch it was going to umbrella is all DONE as of 2026-09-05, so this stands on its own now.)
 
 ## Maybe/Future Ideas

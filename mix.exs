@@ -143,11 +143,13 @@ defmodule ReactiveProxy.MixProject do
       # Test dependencies
       {:ex_machina, "~> 2.7", only: :test},
       {:mox, "~> 1.0", only: :test},
-      # Using forked version with GenServer timeout fix for large payloads (1MB+)
+      # Upstream 0.1.21 plus one patch: the instance's dispatch call gets a
+      # two-minute timeout instead of GenServer's five-second default, which a
+      # handler reading a multi-MB body at flow-controlled pace exceeds. Hex
+      # 0.1.22 and upstream main still make the bare call. The value is read
+      # with compile_env, so it cannot be changed at runtime.
       {:test_server,
-       github: "johan-carlsson/test_server",
-       branch: "large-payload-timeout-fix",
-       only: [:test, :dev]},
+       github: "johan-carlsson/test_server", tag: "v0.1.21-dispatch-timeout", only: [:test, :dev]},
       {:floki, "~> 0.35", only: :test},
       {:excoveralls, "~> 0.17", only: :test},
       {:uniq, "~> 0.6"},
