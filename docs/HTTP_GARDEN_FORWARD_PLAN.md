@@ -141,7 +141,7 @@ comparison fair is lost for us alone.
 So `a` must resolve on the proxy host, and the proxy will dial `a:80`:
 
 1. `/etc/hosts`: `127.0.0.1 a`. Same class of one-time step as the
-   loopback aliases; this machine already carries `mule.local` and
+   loopback aliases; this machine already carries `erp.local` and
    `dev.local` the same way **(verified)**. Erlang's resolver consults
    `/etc/hosts` by default — **spike item §10.2**.
 2. Echo container published as `-p 127.0.0.1:80:56062` (port 80 is free

@@ -403,7 +403,7 @@ Two things follow from that, and both matter operationally:
   intercepted tunnel is not checked at CONNECT time: the target it finally
   dials is decided by the rules that run on the decrypted request —
   `rewrite_host` may retarget it — and *that* host is validated by the
-  upstream dial. So a tenant fronting an internal name (say `mule.local`
+  upstream dial. So a tenant fronting an internal name (say `erp.local`
   resolving to loopback) with rewrite rules works through the relay exactly
   as it does on the plain port, without allowlisting the pre-rewrite name.
 

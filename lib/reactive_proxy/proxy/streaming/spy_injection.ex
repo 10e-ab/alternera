@@ -239,7 +239,7 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
   Fold the entry spy's verdict into an aggregated `Reactive-Proxy-Test-Report`
   the upstream already put on its response.
 
-  The report is written by the app under test (the Mule policy) from the
+  The report is written by the app under test (the instrumenting policy) from the
   results of ITS outbound calls, before the proxy has evaluated the spy on
   the entry request itself — so that verdict can only ever be added here, on
   the way back to the client. The entry becomes `calls["0"] = "spy:<result>"`

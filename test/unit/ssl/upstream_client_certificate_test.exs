@@ -55,11 +55,11 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateTest do
   defp valid_params(fx, overrides \\ %{}) do
     Map.merge(
       %{
-        name: "mule-ingest",
+        name: "acme-ingest",
         cert_pem: fx.client.cert_pem,
         chain_pem: fx.client.chain_pem,
         key_pem: fx.client.key_pem_plain,
-        host_patterns: ["eu1.ingest.mulesoft.com", "*.ingest.mulesoft.com"]
+        host_patterns: ["eu1.ingest.example.com", "*.ingest.example.com"]
       },
       overrides
     )
@@ -99,7 +99,7 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateTest do
     test "plaintext key: derives metadata, encrypts key, defaults active", ctx do
       cert = create_cert!(valid_params(ctx.fx), ctx)
 
-      assert cert.name == "mule-ingest"
+      assert cert.name == "acme-ingest"
       assert cert.subject =~ "client Peer cert"
       assert cert.fingerprint_sha256 == ctx.fx.client.fingerprint_sha256
       assert cert.fingerprint_sha256 =~ ~r/^[0-9a-f]{64}$/
@@ -109,7 +109,7 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateTest do
       assert %DateTime{} = cert.valid_until
       assert DateTime.compare(cert.valid_until, DateTime.utc_now()) == :gt
       assert cert.active == true
-      assert cert.host_patterns == ["eu1.ingest.mulesoft.com", "*.ingest.mulesoft.com"]
+      assert cert.host_patterns == ["eu1.ingest.example.com", "*.ingest.example.com"]
 
       # Key is Vault-encrypted at rest — decryptable by us, never plaintext.
       assert is_binary(cert.key_pem_encrypted)

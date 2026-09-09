@@ -832,7 +832,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     # Examples:
     # - "www.google.com" -> "wildcard.google.com"
     # - "mail.google.com" -> "wildcard.google.com"
-    # - "mq-eu-central-1.eu1.anypoint.mulesoft.com" -> use exact hostname (too complex for wildcard)
+    # - "mq-eu-central-1.eu1.platform.example.com" -> use exact hostname (too complex for wildcard)
     # - "google.com" -> "google.com"
     # - "localhost" -> "localhost"
     # - IP addresses -> use as-is
@@ -866,7 +866,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
             "wildcard.#{base_domain}"
 
           _ ->
-            # Multi-level subdomain (e.g., "mq-eu-central-1.eu1.anypoint.mulesoft.com")
+            # Multi-level subdomain (e.g., "mq-eu-central-1.eu1.platform.example.com")
             # Wildcards don't work for multi-level (*.example.com won't match sub.sub.example.com)
             # So we must use exact hostname for these
             hostname

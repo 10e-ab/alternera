@@ -92,7 +92,7 @@ sees the opposite: both codecs capture the client-facing identity at parse
 time and `with_original_identity/2` puts scheme, host, port, path, query
 and the `Host` header back before `TestExecutor` runs. A `rewrite_host`
 rule would otherwise make the matcher evaluate `localhost:8112` while
-every test authored from a recorded exchange carries `mule.local:443`, and
+every test authored from a recorded exchange carries `erp.local:443`, and
 the two could never agree. Rule-added or modified headers other than
 `Host` do survive, so header conditions still see the post-rule request,
 and auto-mock creation keys on the same reverted identity as recording.

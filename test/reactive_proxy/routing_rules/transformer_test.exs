@@ -70,9 +70,9 @@ defmodule ReactiveProxy.RoutingRules.TransformerTest do
       # coalesces on the wire into `Host: original, target` (RFC 7230 §3.2.2),
       # or (b) rewriting the header-name casing the client sent.
       request = %{
-        url: "https://mule.local:443/test",
-        host: "mule.local:443",
-        headers: %{"host" => "mule.local:443"}
+        url: "https://erp.local:443/test",
+        host: "erp.local:443",
+        headers: %{"host" => "erp.local:443"}
       }
 
       rules = [

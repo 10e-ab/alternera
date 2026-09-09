@@ -2142,7 +2142,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # H2 recording restores via `restore_original_pseudos/2` (:authority,
   # :scheme, :path) and auto-mock creation keys on (`auto_mock_request_data/2`).
   #
-  # Without this, a `rewrite_host` (mule.local:443 -> localhost:8112) or
+  # Without this, a `rewrite_host` (erp.local:443 -> localhost:8112) or
   # `rewrite_url`/`path` rule would make the matcher evaluate conditions
   # against the rewritten upstream target while every test authored from a
   # recorded exchange carries the original client URL — the two could never

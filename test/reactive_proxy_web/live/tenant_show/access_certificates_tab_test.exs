@@ -137,7 +137,7 @@ defmodule ReactiveProxyWeb.AccessCertificatesTabTest do
   describe "rendering" do
     test "lists registered certs: name, proxy user, truncated fingerprint, validity, active badge",
          %{conn: conn, admin: admin, tenant: tenant, proxy_user: proxy_user} do
-      cert = register_cert(tenant, proxy_user, %{name: "Mule Access 2026", description: "prod"})
+      cert = register_cert(tenant, proxy_user, %{name: "Acme Access 2026", description: "prod"})
 
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
@@ -149,7 +149,7 @@ defmodule ReactiveProxyWeb.AccessCertificatesTabTest do
       refute has_element?(view, "button[data-tab-item]", "Access Certificates")
       assert has_element?(view, "#access-certificates-list")
 
-      assert html =~ "Mule Access 2026"
+      assert html =~ "Acme Access 2026"
       assert html =~ "prod"
 
       # The bound proxy user is shown by display name.

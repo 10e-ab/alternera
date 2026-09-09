@@ -18,8 +18,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
-  @matching_url "https://mule.local:443/translate-sapi/v1/ping"
-  @other_url "https://eu1.ingest.mulesoft.com:8443/api/v2/metrics"
+  @matching_url "https://erp.local:443/translate-sapi/v1/ping"
+  @other_url "https://eu1.ingest.example.com:8443/api/v2/metrics"
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -82,7 +82,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
       broadcast_exchange(view, @other_url)
 
       html = render(view)
-      refute html =~ "eu1.ingest.mulesoft.com"
+      refute html =~ "eu1.ingest.example.com"
     end
 
     test "a matching live exchange is shown", %{conn: conn} do
@@ -106,7 +106,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
       broadcast_exchange(view, @other_url)
 
       html = render(view)
-      refute html =~ "eu1.ingest.mulesoft.com"
+      refute html =~ "eu1.ingest.example.com"
     end
 
     test "a narrowed filter applies before the debounce elapses", %{conn: conn} do
@@ -118,23 +118,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
       # DB reload — live matching must use the new filter meanwhile, not the
       # one from before the debounce window.
       view
-      |> form("#filter-form", %{"filters" => %{"url" => "mulesoft"}})
+      |> form("#filter-form", %{"filters" => %{"url" => "ingest"}})
       |> render_change()
 
-      # "mulesoft" matches the other URL, so it is visible at this point
+      # "ingest" matches the other URL, so it is visible at this point
       broadcast_exchange(view, @other_url)
-      assert render(view) =~ "eu1.ingest.mulesoft.com"
+      assert render(view) =~ "eu1.ingest.example.com"
 
       view
       |> form("#filter-form", %{"filters" => %{"url" => "translate-sapi/v1/ping"}})
       |> render_change()
 
-      # This URL matches the PREVIOUS filter ("mulesoft") but not the new one,
+      # This URL matches the PREVIOUS filter ("ingest") but not the new one,
       # so a stale filters_lowercase admits it — and it is distinct from the
       # row already streamed, so the assertion cannot pass by accident.
-      broadcast_exchange(view, "https://second.mulesoft.example.test/nope")
+      broadcast_exchange(view, "https://second.ingest.example.test/nope")
 
-      refute render(view) =~ "second.mulesoft.example.test"
+      refute render(view) =~ "second.ingest.example.test"
     end
 
     test "a matching live exchange is shown", %{conn: conn} do
@@ -156,7 +156,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
 
       broadcast_exchange(view, @other_url, %{method: "GET"})
 
-      refute render(view) =~ "eu1.ingest.mulesoft.com"
+      refute render(view) =~ "eu1.ingest.example.com"
     end
   end
 
@@ -166,13 +166,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
 
       # Filtered out while the filter is active
       broadcast_exchange(view, @other_url)
-      refute render(view) =~ "eu1.ingest.mulesoft.com"
+      refute render(view) =~ "eu1.ingest.example.com"
 
       view |> element(~s{button[aria-label="Clear Filters"]}) |> render_click()
 
       # A stale filters_lowercase would keep hiding this one
       broadcast_exchange(view, @other_url)
-      assert render(view) =~ "eu1.ingest.mulesoft.com"
+      assert render(view) =~ "eu1.ingest.example.com"
     end
   end
 
@@ -200,7 +200,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
          %{messages: [{:new_request, request}], count: 1, dropped: 0}}
       )
 
-      refute render(view) =~ "eu1.ingest.mulesoft.com"
+      refute render(view) =~ "eu1.ingest.example.com"
     end
   end
 end
