@@ -44,7 +44,7 @@ then creation order) and the first match wins. Matching runs after
 [routing rules](writing-rules.md#order-and-versions), so a rule that
 rewrites the host changes what the mock sees. When the tenant has
 compiled tests active, the same conditions are matched by a generated
-module and fall back to the interpreted matcher otherwise.
+module — see [Compiled mocks and spies](#compiled-mocks-and-spies).
 
 A client can also select a mock explicitly with the
 `REACTIVE-PROXY-TEST-ID` header, and can create, update or delete mocks
@@ -144,6 +144,80 @@ Spies can be created from traffic like mocks: `REACTIVE-PROXY-TEST-CREATE:
 spy` creates one from the next exchange, and `REACTIVE-PROXY-TEST-SPY-URL`
 and `REACTIVE-PROXY-TEST-MOCK-URL` hold regexes that decide, per URL,
 which of the two a `mock,spy` request creates.
+
+## Compiled mocks and spies [pro]
+
+Matching a request against a tenant's tests normally means walking them and
+evaluating conditions one at a time. Compiling turns them into a generated
+Elixir module instead, so the BEAM's own pattern matcher does the work and a
+hundred tests cost about what one does. It is gated by the `compiled_rules`
+licensing feature, the same one that covers compiled routing rules; without
+it a tenant stays interpreted, which is the default and needs no setup.
+
+### Compiling a version
+
+The bar above the list carries one row per type — **Compile Mocks** and
+**Compile Spies** — because the two compile independently: a mock version
+and a spy version are separate modules with separate selectors, and
+recompiling one leaves the other alone.
+
+Either button opens a dialog:
+
+| Option | What it does |
+|---|---|
+| **Version name** | An optional label, e.g. `release-candidate` |
+| **Include disabled tests** | Keeps disabled tests in the module so one can be re-enabled without recompiling. Unchecked, the module is leaner but re-enabling needs a new version |
+| **Static version (no runtime toggling)** | Compiles the enable/disable check out altogether. Only currently-enabled tests go in, and enabling or disabling one afterwards has no effect on this version until you recompile |
+| **Test scope** | **All tests**, or **Selected tests** narrowed by name |
+
+**Static version** ANDs **Include disabled tests** away, so that checkbox is
+disabled rather than left looking effective. The dialog also warns when
+several tests share identical match conditions: only the first of each group
+— by priority, then creation order — can ever match, compiled or
+interpreted, so the rest are dead weight until it is disabled.
+
+### Selecting a version
+
+Each row's selector lists that type's versions, newest first, plus **None
+(Interpreted)**. Choosing a version does not switch to it: **Activate**
+does, and appears once the selection differs from what is live. **Source**
+downloads the generated Elixir for the selected version — worth reading if
+you want to see exactly what your conditions became — and the trash button
+deletes it. Picking **None (Interpreted)** and activating returns that type
+to the interpreted matcher.
+
+One client can be put on a different version from everyone else — see
+[Pinning a version to one proxy user](members-and-proxy-users.md#pinning-a-version-to-one-proxy-user).
+
+A status line under the two rows reports **Compiling**, **Last compile
+failed** or when the last compile happened. The **Mode** column on the
+[Executions](tests.md#executions) tab shows which path actually answered a
+given request, which is the way to confirm a version is really serving.
+
+### What compiling can and cannot bake in
+
+A generated clause head carries only what is provably equivalent to what the
+evaluator would compute: exact method, exact host, path equals or
+starts-with, header and query equals, and URL equals, equals-without-query
+or starts-with. Everything else stays in the clause body and is re-evaluated
+through the very same `ConditionEvaluator` the interpreted matcher uses —
+client IP, protocol, port, boolean and regex operators, body conditions and
+`{{VARIABLE}}` substitution. That is why the two modes agree: the compiled
+path is a faster route to the same code, not a second implementation.
+
+A condition whose value contains `{{VARIABLE}}` is never baked into a head,
+since its value is not known until the request arrives; it is checked in the
+body like any other residual condition.
+
+Interpreted matching simply carries on scanning when a test fails to match,
+and a compiled clause cannot fall through to the next one on its own, so the
+compiler works out the fallthroughs. Tests with an identical head share one
+clause and try their bodies in order; otherwise a clause falls through to
+the first later test whose head is not provably disjoint from its own. When
+no later test could match the same request, no fallthrough is emitted at
+all. For the common auto-mock shape — one test per distinct URL — nothing
+overlaps, and with **Static version** on the bodies are empty too, leaving a
+module that is pure pattern matching.
 
 ## Screenshots
 

@@ -177,6 +177,32 @@ MCP tools are `create_proxy_client_cert`, `generate_proxy_client_cert`
 The client-side configuration — which flags to give `curl` — is on
 [connecting clients](connecting-clients.md#tls-to-the-proxy).
 
+## Pinning a version to one proxy user [pro]
+
+A tenant activates one compiled mock version, one spy version and one rule
+version, and every request uses them. A proxy user can override any of the
+three for its own traffic, which is what lets one client try a new version
+while everyone else stays on the current one — a canary, or a rollback for
+a single integration.
+
+The row for each proxy user carries a **Mock:**, **Spy:** and **Rule:**
+selector, shown only for the types that actually have compiled versions.
+Each offers:
+
+| Choice | Effect for this proxy user |
+|---|---|
+| **Tenant Default** | Whatever the tenant has active — the active version number is shown beside the label |
+| **Interpreted** | Skip compiled matching entirely and evaluate conditions one by one |
+| **v1**, **v2**, … | Pin that specific version, whether or not the tenant has it active |
+
+A pin holds until you change it: a later tenant-wide activation does not
+move a pinned user, so pins are worth clearing once a rollout is done.
+**Tenant Default** clears one.
+
+Pinning is gated by the `compiled_proxy_users` licensing feature. Clearing
+a pin back to **Tenant Default** is deliberately left ungated, so an
+installation that loses the licence can still unpin its users.
+
 ## Screenshots
 
 ![Tenant members](images/tenant-members-light.png#gh-light-mode-only)

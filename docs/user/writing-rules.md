@@ -187,11 +187,21 @@ admin sees a compilation bar above the list. **Compile Rules** opens
 **Recording** badge; the streaming forwarders record according to the
 tenant's recording settings regardless) and **Enable debug mode**.
 
-Compiling takes the enabled rules and stores a new version with its
-bytecode and source. The version picker lists every
-version — **None (Use Interpreted)** returns to the interpreted matcher
-— and **Activate** makes the selected one live. **Source** downloads
-the generated Elixir; the trash button deletes a version.
+### Compiling a version
+
+Compiling takes the tenant's enabled rules and stores a new version with
+its bytecode and source. Nothing changes for live traffic yet: a fresh
+version is inert until it is activated, so compiling is always safe to do
+on a running tenant.
+
+### Selecting a version
+
+The version picker lists every version, plus **None (Use Interpreted)**,
+which returns the tenant to the interpreted matcher. Selecting one does
+not switch to it — **Activate** does. **Source** downloads the generated
+Elixir for the selected version, and the trash button deletes it.
+Activating is how you roll back too: pick the previous version and
+activate it.
 
 Badges show the state: **Active**, **Metrics**, **Recording**, **Debug**
 or **No Recording** for the selected version; **Last compile failed**;
@@ -200,6 +210,9 @@ was compiled — that version keeps serving the old rules until you
 recompile. **Last compiled** shows the time of the last success. On a
 multi-instance installation another node picks up an activation within
 a few minutes, through its own cache, rather than at once.
+
+Which version a given client gets can also be pinned per proxy user — see
+[Pinning a version to one proxy user](members-and-proxy-users.md#pinning-a-version-to-one-proxy-user).
 
 ## Screenshots
 
