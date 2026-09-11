@@ -104,12 +104,17 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
     end
 
-    # Tenant admins can manage upstream CA certificates
+    # Tenant admins can manage upstream CA certificates. Membership roles are
+    # tenant_admin / test_admin / log_viewer; this used to test for owner and
+    # admin, which no membership can hold, so only the super-admin bypass
+    # ever wrote here. No current-tenant clause on purpose: the tenant page
+    # can be opened for any tenant the actor administers, not only the
+    # account's default one.
     policy action_type([:create, :update, :destroy]) do
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and role in [:owner, :admin]
+                       user_id == ^actor(:id) and role == :tenant_admin
                      )
                    )
     end

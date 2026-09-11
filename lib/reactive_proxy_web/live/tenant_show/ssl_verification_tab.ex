@@ -303,7 +303,8 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
             key_type: cert_info[:key_type],
             key_size: cert_info[:key_size]
           },
-          actor: current_user
+          actor: current_user,
+          tenant: tenant_id
         )
 
       {:error, reason} ->
@@ -327,7 +328,8 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
         key_type: extracted_cert.key_type,
         key_size: extracted_cert.key_size
       },
-      actor: current_user
+      actor: current_user,
+      tenant: tenant_id
     )
   end
 end
