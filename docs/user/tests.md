@@ -157,10 +157,17 @@ Spy**, and so on. The left column holds the identity and matching fields:
 condition...** picker: **URL Pattern**, **Host Pattern**, **Path Pattern**,
 **Method**, **Protocol**, **Header**, **Query Parameter**, **Port**,
 **Client IP**, **Request Body**, **Request Body JSON** (a JSON path, with an
-optional expected value) and **Request Body XML** (an XPath). Text
-conditions take an operator such as equals or regex; URL patterns accept
-`*` wildcards. Every enabled condition must hold. Values may contain
-`{{VARIABLE}}` placeholders.
+optional expected value) and **Request Body XML** (an XPath). Every enabled
+condition must hold. Values may contain `{{VARIABLE}}` placeholders.
+
+| Condition | How the value is matched |
+|-----------|--------------------------|
+| **URL Pattern** | Equals, Equals without query params, Starts with, Contains, Wildcard (`*`) or Regex |
+| **Host Pattern**, **Path Pattern** | A wildcard pattern: `*` matches any run of characters, a pattern without `*` must match exactly. The host is compared without its port. |
+| **Header**, **Query Parameter** | A name plus equals, contains or matches regex on its value |
+| **Client IP** | Equals, starts with, contains, matches regex, wildcard or in list (comma-separated) |
+| **Request Body** | Contains, Equals or Regex |
+| **Method**, **Protocol**, **Port** | Exact |
 
 A probe shows **Request Configuration** instead: **Target URL**, **HTTP
 Method** (GET, POST, PUT, PATCH, DELETE), **Timeout (ms)** (default 30000),

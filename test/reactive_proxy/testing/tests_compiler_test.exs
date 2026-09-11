@@ -2,6 +2,7 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.RoutingRules.RulesCompiler
+  alias ReactiveProxy.Testing.ConditionEvaluator
   alias ReactiveProxy.Testing.TestsCompiler
 
   @tenant_id "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -812,6 +813,69 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
       end
 
       assert [[_, _]] = TestsCompiler.duplicate_condition_groups([make.("a"), make.("b")])
+    end
+  end
+
+  describe "editor-shaped host and path conditions" do
+    # `build_condition_for_type/3` in the editor writes host and path as
+    # `"matches"` + `"pattern"`. Neither is head-bakeable, so both go through
+    # ConditionEvaluator at runtime — compiled and interpreted must agree.
+    test "a wildcard host and path match in compiled mode as they do interpreted" do
+      conditions = [
+        %{"type" => "host", "operator" => "matches", "pattern" => "*.example.com"},
+        %{"type" => "path", "operator" => "matches", "pattern" => "/api/v1/*"}
+      ]
+
+      test = mock_test(%{"conditions" => conditions})
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [test], version: 1, test_type: :mock)
+
+      mod = result.module_name
+
+      assert {:match, _data, %{match_type: :compiled}} =
+               mod.match_mock("GET", "/api/v1/users", "api.example.com", %{}, %{}, nil, "https")
+
+      refute mod.match_mock("GET", "/api/v1/users", "api.other.test", %{}, %{}, nil, "https")
+      refute mod.match_mock("GET", "/v2/users", "api.example.com", %{}, %{}, nil, "https")
+
+      request = %{method: "GET", path: "/api/v1/users", host: "api.example.com", headers: %{}}
+      assert ConditionEvaluator.conditions_match?(conditions, request)
+
+      refute ConditionEvaluator.conditions_match?(
+               conditions,
+               %{request | host: "api.other.test"}
+             )
+    end
+
+    test "two editor-shaped host conditions with different hosts are not duplicates" do
+      # The fingerprint used to read only "value", so every editor host
+      # condition looked like {:host, "matches", ""} and unrelated tests were
+      # grouped as identical.
+      a =
+        mock_test(%{
+          "conditions" => [
+            %{"type" => "host", "operator" => "matches", "pattern" => "a.example.com"}
+          ]
+        })
+
+      b =
+        mock_test(%{
+          "conditions" => [
+            %{"type" => "host", "operator" => "matches", "pattern" => "b.example.com"}
+          ]
+        })
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [a, b], version: 1, test_type: :mock)
+
+      mod = result.module_name
+
+      assert {:match, data, _} =
+               mod.match_mock("GET", "/", "b.example.com", %{}, %{}, nil, "https")
+
+      assert data.id == b["id"]
+      refute mod.match_mock("GET", "/", "c.example.com", %{}, %{}, nil, "https")
     end
   end
 
