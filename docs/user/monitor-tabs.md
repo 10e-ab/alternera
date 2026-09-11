@@ -68,7 +68,9 @@ by the relay and are not recorded as messages.
 
 Filters: **URL**, **Payload** (text in the payload), **Min Size** and
 **Max Size**, **Session ID**, **Direction** and **Type** (**Text**,
-**Binary**, **Close**, **Ping**, **Pong**).
+**Binary**, **Close**, **Ping**, **Pong**). The list shows 20 messages
+per page, newest first, with **Previous** and **Next** below it; the page
+size is fixed.
 
 An expanded message shows **Message Details** (ids, timestamp, sequence,
 direction, **Message Type**, **Opcode**, **Flags**, and the session's URL,

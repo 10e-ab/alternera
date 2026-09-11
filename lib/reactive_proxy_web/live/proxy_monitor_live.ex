@@ -488,8 +488,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   @tab_filter_keys %{
     websocket_tab:
       ~w(url status upstream_host inbound_connection_id time_range date_from date_to),
-    websocket_messages_tab:
-      ~w(session_id url direction message_type payload size_min size_max row_limit),
+    websocket_messages_tab: ~w(session_id url direction message_type payload size_min size_max),
     http_tab:
       ~w(id methods status protocol client_protocol direction termination url query_params headers body response_time_min response_time_max request_body_size response_body_size connection_id time_range date_from date_to),
     ssl_errors_tab:

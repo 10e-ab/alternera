@@ -25,7 +25,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   # URL param carrying this tab's expanded rows (see RowExpansion).
   @expanded_param "websocket_messages_expanded"
 
-  @page_size 50
+  # Rows per page. The only page size this tab has: there is no UI control
+  # and no URL parameter for it, and FilterHelpers carries no default either,
+  # so the tab and the parent LiveView cannot disagree.
+  @page_size 20
 
   @impl true
   def mount(socket) do
@@ -540,8 +543,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
          "message_type" => "",
          "payload" => "",
          "size_min" => "",
-         "size_max" => "",
-         "row_limit" => ""
+         "size_max" => ""
        }}
     )
 
@@ -565,8 +567,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       "size_max" => "",
       "time_range" => "60",
       "date_from" => "",
-      "date_to" => "",
-      "row_limit" => "50"
+      "date_to" => ""
     }
   end
 
@@ -770,8 +771,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       {"direction", "all"} -> false
       {"message_type", "all"} -> false
       {"time_range", _} -> false
-      {"row_limit", "50"} -> false
-      {"row_limit", "20"} -> false
       {"date_from", ""} -> false
       {"date_to", ""} -> false
       {_key, value} -> value != nil and value != ""
@@ -785,8 +784,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       {_key, nil} -> false
       {"direction", "all"} -> false
       {"message_type", "all"} -> false
-      {"row_limit", "50"} -> false
-      {"row_limit", "20"} -> false
       {_key, _value} -> true
     end)
     |> Enum.into(%{})
@@ -807,18 +804,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       old_filters["size_min"] != new_filters["size_min"] or
       old_filters["size_max"] != new_filters["size_max"]
   end
-
-  defp parse_row_limit(nil), do: @page_size
-  defp parse_row_limit(""), do: @page_size
-
-  defp parse_row_limit(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {n, _} when n > 0 -> n
-      _ -> @page_size
-    end
-  end
-
-  defp parse_row_limit(_), do: @page_size
 
   defp notify_parent(msg) do
     send(self(), {:websocket_messages_tab, msg})
@@ -841,7 +826,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   defp do_load_websocket_messages(socket, tenant_id, current_user) do
     filters = socket.assigns[:ws_message_filters] || default_filters()
     page = socket.assigns[:ws_messages_page] || 1
-    per_page = parse_row_limit(filters["row_limit"])
+    per_page = @page_size
     timezone = socket.assigns[:timezone] || "UTC"
 
     # Get time range from filters
