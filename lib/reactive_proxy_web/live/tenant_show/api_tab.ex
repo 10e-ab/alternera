@@ -241,13 +241,17 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
     end
   end
 
+  # The replacement carries everything the row showed for the old key. A
+  # super-admin key's default tenant is the tenant the MCP server starts in,
+  # so dropping it here would silently change what that key does.
   defp regenerate_create(old_key, expires_at, current_user, socket) do
     case ApiKey.create(
            %{
              tenant_id: old_key.tenant_id,
              name: old_key.name,
              expires_at: expires_at,
-             role: old_key.role
+             role: old_key.role,
+             default_tenant_id: old_key.default_tenant_id
            },
            actor: current_user
          ) do

@@ -39,6 +39,43 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTabTest do
 
   defp tab_path(tenant), do: "/tenants/#{tenant.id}?tenants_tab=api"
 
+  describe "regenerate" do
+    test "the replacement key keeps the old key's default tenant", %{
+      conn: conn,
+      tenant: tenant,
+      admin: admin,
+      unique_id: unique_id
+    } do
+      name = "regen-#{unique_id}-x"
+      old_key = create_api_key(admin, tenant, %{name: name, default_tenant_id: tenant.id})
+      assert old_key.default_tenant_id == tenant.id
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      view
+      |> element(
+        "button[phx-click='show_regenerate_modal'][phx-value-api-key-id='#{old_key.id}']"
+      )
+      |> render_click()
+
+      view
+      |> form("form[phx-submit='confirm_regenerate']", %{"expires_in_days" => "30"})
+      |> render_submit()
+
+      require Ash.Query
+
+      [new_key] =
+        ReactiveProxy.Accounts.ApiKey
+        |> Ash.Query.filter(name == ^name)
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+
+      assert new_key.id != old_key.id
+      assert new_key.default_tenant_id == tenant.id
+      assert new_key.role == old_key.role
+    end
+  end
+
   describe "api key list pagination" do
     test "a table that exactly fills one page renders no pagination control", %{
       conn: conn,
