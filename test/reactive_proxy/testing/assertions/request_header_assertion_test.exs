@@ -364,13 +364,40 @@ defmodule ReactiveProxy.Testing.Assertions.RequestHeaderAssertionTest do
     end
   end
 
+  describe "evaluate/3 with the builder's operator spellings" do
+    test "not_exists behaves as absent" do
+      config = %{"operator" => "not_exists", "header_name" => "x-debug"}
+
+      assert {:ok, _} = RequestHeaderAssertion.evaluate(config, %{headers: %{}}, %{})
+
+      assert {:error, _} =
+               RequestHeaderAssertion.evaluate(config, %{headers: %{"x-debug" => "1"}}, %{})
+    end
+
+    test "matches_regex behaves as matches" do
+      config = %{
+        "operator" => "matches_regex",
+        "header_name" => "content-type",
+        "value" => "application/(json|xml)"
+      }
+
+      request = %{headers: %{"content-type" => "application/json"}}
+      assert {:ok, _} = RequestHeaderAssertion.evaluate(config, request, %{})
+
+      request = %{headers: %{"content-type" => "text/plain"}}
+      assert {:error, _} = RequestHeaderAssertion.evaluate(config, request, %{})
+    end
+  end
+
   describe "supported_operators/0" do
-    test "returns list of supported operators" do
+    test "lists both the builder's spellings and the historical aliases" do
       operators = RequestHeaderAssertion.supported_operators()
       assert "exists" in operators
+      assert "not_exists" in operators
       assert "absent" in operators
       assert "equals" in operators
       assert "contains" in operators
+      assert "matches_regex" in operators
       assert "matches" in operators
     end
   end

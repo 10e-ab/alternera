@@ -346,14 +346,27 @@ defmodule ReactiveProxy.Testing.Assertions.RequestQueryAssertionTest do
     end
   end
 
+  describe "evaluate/3 with the builder's operator spelling" do
+    test "not_exists behaves as absent" do
+      config = %{"operator" => "not_exists", "param_name" => "debug"}
+
+      assert {:ok, _} =
+               RequestQueryAssertion.evaluate(config, %{query_params: %{"a" => "1"}}, %{})
+
+      assert {:error, _} =
+               RequestQueryAssertion.evaluate(config, %{query_params: %{"debug" => "1"}}, %{})
+    end
+  end
+
   describe "supported_operators/0" do
-    test "returns list of supported operators" do
+    test "lists both the builder's spelling and the historical alias" do
       operators = RequestQueryAssertion.supported_operators()
       assert "exists" in operators
+      assert "not_exists" in operators
       assert "absent" in operators
       assert "equals" in operators
       assert "contains" in operators
-      assert length(operators) == 4
+      assert length(operators) == 5
     end
   end
 

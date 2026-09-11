@@ -185,10 +185,19 @@ with AND / OR, optionally negated, and evaluate these types:
 }
 ```
 
-Types: `status_code` (equals, not_equals, one_of, in_range),
-`response_header`, `response_body`, `response_time`, `request_method`,
-`request_header`, `request_query`, `request_body`. A disabled assertion or
-group is skipped; an empty group passes.
+Types and the operators the editor offers for each:
+
+| Type | Operators |
+|------|-----------|
+| `status_code` | equals, not_equals, one_of, in_range |
+| `response_time` | less_than, less_than_or_equal (milliseconds) |
+| `response_header`, `request_header` | exists, not_exists, equals, contains, matches_regex |
+| `response_body` | equals, contains, json_path_equals, json_schema |
+| `request_body` | is_empty, not_empty, equals, contains, matches_regex, json_path_equals, json_schema |
+| `request_method` | equals, one_of |
+| `request_query` | exists, not_exists, equals, contains |
+
+A disabled assertion or group is skipped; an empty group passes.
 
 An existing mock also has a **Diff Ignore Rules** panel — **Body Ignore
 Rules**, **Header Ignore Rules** and **Status Code Ignore Rules** — which

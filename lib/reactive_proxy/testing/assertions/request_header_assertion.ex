@@ -68,11 +68,15 @@ defmodule ReactiveProxy.Testing.Assertions.RequestHeaderAssertion do
 
   @behaviour ReactiveProxy.Testing.Assertions.Assertion
 
+  # The assertion builder and the response_* evaluators spell the negated
+  # presence check "not_exists" and the regex check "matches_regex"; this
+  # module historically used "absent" and "matches". Both spellings are
+  # accepted so assertions stored under either keep evaluating.
   @impl true
   def evaluate(config, request, _response) do
     headers = Map.get(request, :headers, %{})
     header_name = Map.get(config, "header_name")
-    operator = Map.get(config, "operator", "exists")
+    operator = normalize_operator(Map.get(config, "operator", "exists"))
     expected_value = Map.get(config, "value")
 
     cond do
@@ -98,6 +102,10 @@ defmodule ReactiveProxy.Testing.Assertions.RequestHeaderAssertion do
         {:error, "Unknown operator: #{operator}"}
     end
   end
+
+  defp normalize_operator("not_exists"), do: "absent"
+  defp normalize_operator("matches_regex"), do: "matches"
+  defp normalize_operator(operator), do: operator
 
   # Check if header exists
   defp check_exists(headers, header_name) do
@@ -213,5 +221,6 @@ defmodule ReactiveProxy.Testing.Assertions.RequestHeaderAssertion do
   def validate_config(_config), do: :ok
 
   @impl true
-  def supported_operators, do: ["exists", "absent", "equals", "contains", "matches"]
+  def supported_operators,
+    do: ["exists", "not_exists", "absent", "equals", "contains", "matches_regex", "matches"]
 end

@@ -66,11 +66,14 @@ defmodule ReactiveProxy.Testing.Assertions.RequestQueryAssertion do
 
   @behaviour ReactiveProxy.Testing.Assertions.Assertion
 
+  # The assertion builder and the response_* evaluators spell the negated
+  # presence check "not_exists"; this module historically used "absent".
+  # Both are accepted so assertions stored under either keep evaluating.
   @impl true
   def evaluate(config, request, _response) do
     query_params = get_query_params(request)
     param_name = Map.get(config, "param_name")
-    operator = Map.get(config, "operator", "exists")
+    operator = normalize_operator(Map.get(config, "operator", "exists"))
     expected_value = Map.get(config, "value")
 
     cond do
@@ -93,6 +96,9 @@ defmodule ReactiveProxy.Testing.Assertions.RequestQueryAssertion do
         {:error, "Unknown operator: #{operator}"}
     end
   end
+
+  defp normalize_operator("not_exists"), do: "absent"
+  defp normalize_operator(operator), do: operator
 
   # Check if parameter exists
   defp check_exists(query_params, param_name) do
@@ -197,5 +203,5 @@ defmodule ReactiveProxy.Testing.Assertions.RequestQueryAssertion do
   end
 
   @impl true
-  def supported_operators, do: ["exists", "absent", "equals", "contains"]
+  def supported_operators, do: ["exists", "not_exists", "absent", "equals", "contains"]
 end
