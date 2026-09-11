@@ -152,6 +152,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
         phx-target={@target}
         data-palette-section="Actions"
         data-palette-action
+        aria-expanded={to_string(!@collapsed)}
         aria-label={
           if @collapsed,
             do: "Expand #{@item_type} filters",
@@ -174,7 +175,9 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
           type="button"
           phx-click={@toggle_event}
           phx-target={@target}
-          data-palette-expand-filters
+          data-palette-expand-filters={@collapsed}
+          data-palette-exclude
+          aria-expanded={to_string(!@collapsed)}
           data-palette-section="Actions"
           class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
           aria-label={if @collapsed, do: "Expand Filters", else: "Collapse Filters"}

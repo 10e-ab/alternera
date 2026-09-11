@@ -77,6 +77,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           data-palette-section="Actions"
           class="flex flex-1 items-center gap-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
           aria-label={if @collapsed, do: "Expand advanced search", else: "Collapse advanced search"}
+          aria-expanded={to_string(!@collapsed)}
         >
           <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
             <.icon

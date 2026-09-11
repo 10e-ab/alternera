@@ -68,6 +68,12 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
               Navigation
             </span>
             <span
+              x-show="actionsFilterActive()"
+              class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300 flex-shrink-0"
+            >
+              Actions
+            </span>
+            <span
               x-show="filtersFilterActive()"
               class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex-shrink-0"
             >
@@ -203,7 +209,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                           d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244"
                         />
                       </svg>
-                      <%!-- Expand row icon --%>
+                      <%!-- Expand icon, a right arrow: a closed row or disclosure --%>
                       <svg
                         x-show="item.kind === 'expand'"
                         xmlns="http://www.w3.org/2000/svg"
@@ -216,10 +222,10 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                         <path
                           stroke-linecap="round"
                           stroke-linejoin="round"
-                          d="M19.5 8.25l-7.5 7.5-7.5-7.5"
+                          d="M8.25 4.5l7.5 7.5-7.5 7.5"
                         />
                       </svg>
-                      <%!-- Collapse row icon --%>
+                      <%!-- Collapse icon, a down arrow: an open row or disclosure --%>
                       <svg
                         x-show="item.kind === 'collapse'"
                         xmlns="http://www.w3.org/2000/svg"
@@ -232,7 +238,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                         <path
                           stroke-linecap="round"
                           stroke-linejoin="round"
-                          d="M4.5 15.75l7.5-7.5 7.5 7.5"
+                          d="M19.5 8.25l-7.5 7.5-7.5-7.5"
                         />
                       </svg>
                       <span x-text="item.label" class="flex-1 truncate"></span>
@@ -269,19 +275,19 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
             </span>
             <span class="flex items-center gap-1 shrink-0">
               <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-400 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
-                esc
-              </kbd>
-              <span class="hidden sm:inline">close</span>
-            </span>
-            <span class="flex items-center gap-1 shrink-0">
-              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-400 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
                 /
               </kbd>
               <span class="hidden sm:inline">go to</span>
             </span>
             <span class="flex items-center gap-1 shrink-0">
               <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-400 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
-                ?
+                tab
+              </kbd>
+              <span class="hidden sm:inline">actions</span>
+            </span>
+            <span class="flex items-center gap-1 shrink-0">
+              <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-400 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
+                ,
               </kbd>
               <span class="hidden sm:inline">filters</span>
             </span>
@@ -293,7 +299,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
             </span>
             <span class="ml-auto hidden sm:flex items-center gap-1 text-gray-600 dark:text-gray-300 shrink-0">
               <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-400 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
-                <span x-text="isMac ? 'Command K' : 'Control K'">Command K</span>
+                <span x-text="isMac ? '⌘ K' : 'Ctrl K'">⌘ K</span>
               </kbd>
               toggle
             </span>

@@ -4262,14 +4262,20 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         <% depth = leaf.depth %>
         <% is_row_expanded = leaf.expanded? %>
         <div>
+          <%!-- `main-row-content` with `data-row-id`, `data-expanded` and
+               `data-expand-label` is what the command palette reads to offer
+               the row as "Expand: <name>", the name the table view gives it. --%>
           <div
-            class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors group/test cursor-pointer"
+            class="main-row-content flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors group/test cursor-pointer"
             style={"padding-left: #{depth * 20 + 12}px"}
             phx-click="toggle_tree_expand"
             phx-target={@myself}
             phx-value-path={test_path}
             phx-value-test-id={test.id}
             data-tree-node="leaf"
+            data-row-id={test_path}
+            data-expanded={is_row_expanded && "true"}
+            data-expand-label={test.name}
             aria-label={"Expand test: #{test.name}"}
           >
             <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">
@@ -4355,18 +4361,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               phx-click="noop"
               phx-target={@myself}
             >
-              <button
-                type="button"
-                id={"palette-expand-#{test.id}"}
-                phx-click={
-                  JS.dispatch("click",
-                    to: "[phx-click='toggle_tree_expand'][phx-value-path='#{test_path}']:not(.hidden)"
-                  )
-                }
-                aria-label={"Expand test: #{test.name}"}
-                data-palette-action
-                class="hidden"
-              />
               <button
                 :if={
                   test.type == :mock and

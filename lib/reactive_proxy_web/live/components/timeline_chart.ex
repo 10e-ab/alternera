@@ -105,6 +105,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           data-palette-section="Actions"
           class="flex items-center gap-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded px-1 py-0.5 transition-colors"
           aria-label={if @collapsed, do: "Expand timeline", else: "Collapse timeline"}
+          aria-expanded={to_string(!@collapsed)}
         >
           <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
             <.icon
@@ -171,6 +172,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
           data-palette-exclude
           class="flex flex-1 items-center justify-end gap-1.5 h-6 cursor-pointer"
           aria-label={if @collapsed, do: "Expand timeline", else: "Collapse timeline"}
+          aria-expanded={to_string(!@collapsed)}
         >
           <%!-- Scope chip: which population the selected graph describes --%>
           <span

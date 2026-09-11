@@ -32,7 +32,7 @@ export function commandPaletteData() {
       this.$watch("query", (newVal, oldVal) => {
         this.activeIndex = 0;
         this._sectionsCache = null;
-        if (newVal.startsWith("?") && !oldVal.startsWith("?")) {
+        if (newVal.startsWith(",") && !oldVal.startsWith(",")) {
           this._expandFilters();
           // Always rescan after a tick in case filters were already expanded —
           // the initial openPalette scan may have missed inputs not yet in the DOM.
@@ -104,6 +104,15 @@ export function commandPaletteData() {
       this.items = null; // invalidate cache so next open re-scans fresh DOM
     },
 
+    // Tab: switch to Actions only (the ">" prefix), or back. Replaces any other
+    // mode prefix, so Tab from "/search" lands on ">search" rather than ">/search".
+    toggleActionsMode() {
+      this.query = this.query.startsWith(">")
+        ? this.query.slice(1)
+        : ">" + this.query.replace(/^[/,.]/, "");
+      this.$refs.search?.focus();
+    },
+
     // ── Global key handler (attached to window) ──────────────────────────────
 
     handleKey(e) {
@@ -133,17 +142,19 @@ export function commandPaletteData() {
         e.preventDefault();
         this.close();
       } else if (e.key === "Tab") {
-        // Focus trap: keep Tab/Shift+Tab inside the palette panel while open.
-        // The search input is the only focusable element, so Tab is a no-op
-        // that prevents focus from escaping to the page behind the dialog.
+        // Focus trap: keep Tab/Shift+Tab inside the palette panel while open —
+        // the search input is the only focusable element. Tab itself toggles
+        // Actions mode.
         e.preventDefault();
+        this.toggleActionsMode();
       }
     },
 
     _expandFilters() {
-      // Click is intentional: the expand button is only rendered when the filter panel
-      // is actually collapsed (`:if={@collapsed}` in reactive_filter_panel.ex), so this
-      // querySelectorAll returns nothing when filters are already expanded. The phx-click
+      // Click is intentional: the marker is only rendered while the filter panel is
+      // collapsed (`data-palette-expand-filters={@collapsed}` on a toggle that stays in
+      // both states), so this querySelectorAll returns nothing when filters are
+      // already expanded — clicking it then would collapse them. The phx-click
       // server round-trip is necessary since panel state lives on the server.
       document.querySelectorAll("[data-palette-expand-filters]").forEach((el) => el.click());
     },
@@ -230,15 +241,24 @@ export function commandPaletteData() {
         })
         .map((el, i) => {
           const isPagination = !!el.closest("[data-palette-pagination]");
+          // A disclosure (a tree node's toggle, say) carries aria-expanded, and
+          // shows the same expand/collapse arrow as an expandable row rather
+          // than whatever icon it holds.
+          const expanded = el.getAttribute("aria-expanded");
+          const disclosure = !isPagination && (expanded === "true" || expanded === "false");
           return {
             id: `focus_button_${i}`,
             el,
             label: this._getButtonLabel(el),
             section: this._getSectionForEl(el),
-            iconClass: this._extractIconClass(el),
-            shortcut: el.dataset.shortcut || null,
+            iconClass: disclosure ? null : this._extractIconClass(el),
+            shortcut: this._shortcutFor(el),
             order: el.dataset.paletteOrder ? parseInt(el.dataset.paletteOrder, 10) : 0,
-            kind: isPagination ? "pagination" : "button",
+            kind: isPagination
+              ? "pagination"
+              : disclosure
+                ? expanded === "true" ? "collapse" : "expand"
+                : "button",
             inputType: isPagination ? "pagination" : "button",
           };
         });
@@ -258,7 +278,7 @@ export function commandPaletteData() {
           label: this._getLinkLabel(el),
           section: this._getSectionForEl(el),
           iconClass: this._extractIconClass(el),
-          shortcut: el.dataset.shortcut || null,
+          shortcut: this._shortcutFor(el),
           order: el.dataset.paletteOrder ? parseInt(el.dataset.paletteOrder, 10) : 0,
           kind: "link",
           inputType: "link",
@@ -329,11 +349,19 @@ export function commandPaletteData() {
           };
         });
 
+      // An open modal's items go first (a stable sort), so they win the
+      // de-duplication below and lead their section: with a modal open over a
+      // page, a "Save" is the modal's, not the one on the page behind it.
+      const inModal = (el) => !!el.closest("[data-palette-modal], [aria-modal='true']");
+      const all = [...links, ...buttons, ...fields, ...checkboxes, ...expandableRows, ...simpleRows]
+        .map((item) => ({ ...item, modal: inModal(item.el) }))
+        .sort((a, b) => Number(b.modal) - Number(a.modal));
+
       // Deduplicate by (label, section) pair — items with the same name in different
       // page regions are kept (e.g. "Clear Filters" in Actions vs Filters sections).
-      // Within the same section, first DOM-order occurrence wins.
+      // Within the same section, the first occurrence wins: a modal's, then DOM order.
       const seen = new Set();
-      return [...links, ...buttons, ...fields, ...checkboxes, ...expandableRows, ...simpleRows].filter((item) => {
+      return all.filter((item) => {
         const key = `${item.label.toLowerCase().trim()}|${item.section ?? ""}`;
         if (seen.has(key)) return false;
         seen.add(key);
@@ -342,14 +370,19 @@ export function commandPaletteData() {
     },
 
     // Returns focus items grouped by section for the current query.
-    // Sections ordered by priority: Actions, Navigation, then remaining in DOM order.
-    // When the query starts with "/" only Navigation items are returned.
+    // Sections ordered by priority: Navigation, Actions, then remaining in DOM order.
+    // When the query starts with "/" only Navigation items are returned, and with
+    // ">" (toggled by Tab) only Actions.
     navFilterActive() {
       return this.query.startsWith("/");
     },
 
+    actionsFilterActive() {
+      return this.query.startsWith(">");
+    },
+
     filtersFilterActive() {
-      return this.query.startsWith("?");
+      return this.query.startsWith(",");
     },
 
     rowsFilterActive() {
@@ -366,20 +399,25 @@ export function commandPaletteData() {
       if (!this.items) return [];
 
       const navOnly = raw.startsWith("/");
-      const filtersOnly = raw.startsWith("?");
+      const actionsOnly = raw.startsWith(">");
+      const filtersOnly = raw.startsWith(",");
       const rowsOnly = raw.startsWith(".");
-      const q = (navOnly || filtersOnly || rowsOnly ? raw.slice(1) : raw).toLowerCase().trim();
+      const q = (navOnly || actionsOnly || filtersOnly || rowsOnly ? raw.slice(1) : raw)
+        .toLowerCase()
+        .trim();
 
       const source = navOnly
         ? this.items.filter((item) => item.section === "Navigation")
-        : filtersOnly
-          ? this.items.filter((item) => item.section === "Filters")
-          : rowsOnly
-            ? this.items.filter((item) =>
-                item.section !== "Actions" &&
-                (item.el && item.el.closest("[data-palette-table], [data-palette-pagination]"))
-              )
-            : this.items;
+        : actionsOnly
+          ? this.items.filter((item) => item.section === "Actions")
+          : filtersOnly
+            ? this.items.filter((item) => item.section === "Filters")
+            : rowsOnly
+              ? this.items.filter((item) =>
+                  item.section !== "Actions" &&
+                  (item.el && item.el.closest("[data-palette-table], [data-palette-pagination]"))
+                )
+              : this.items;
 
       const filtered = source.filter(
         (item) => !q || fuzzyMatch(q, item.label.toLowerCase())
@@ -396,13 +434,15 @@ export function commandPaletteData() {
         map.get(s).push(item);
       }
 
-      const PRIORITY = ["Actions", "Navigation", "Filters"];
+      const PRIORITY = ["Navigation", "Actions", "Filters"];
       const prioritized = PRIORITY.filter((s) => map.has(s));
       const rest = order.filter((s) => !PRIORITY.includes(s));
 
-      // Sort items within each section: rows first, pagination last, then by data-palette-order
+      // Sort items within each section: an open modal's first, pagination last,
+      // then by data-palette-order
       for (const [, items] of map) {
         items.sort((a, b) => {
+          if (a.modal !== b.modal) return a.modal ? -1 : 1;
           const aLast = a.kind === "pagination" ? 1 : 0;
           const bLast = b.kind === "pagination" ? 1 : 0;
           if (aLast !== bLast) return aLast - bLast;
@@ -411,10 +451,11 @@ export function commandPaletteData() {
       }
 
       const sectionShortcut = (name, items) => {
-        if (name === "Navigation") return "G /";
-        if (name === "Filters") return "G ?";
+        if (name === "Navigation") return "/";
+        if (name === "Actions") return "Tab";
+        if (name === "Filters") return ",";
         if (items.some((i) => i.kind === "expand" || i.kind === "collapse" || i.kind === "row"))
-          return "G .";
+          return ".";
         return null;
       };
 
@@ -533,6 +574,13 @@ export function commandPaletteData() {
       const title = el.getAttribute("title");
       if (title) return title;
 
+      // An icon button whose only name is screen-reader text, e.g. a toolbar
+      // button whose label stays sr-only until the toolbar is wide enough.
+      const named = el.cloneNode(true);
+      named.querySelectorAll("[aria-hidden='true']").forEach((n) => n.remove());
+      const srText = named.textContent.replace(/\s+/g, " ").trim();
+      if (srText && srText.length < 80) return srText;
+
       return null;
     },
 
@@ -561,6 +609,14 @@ export function commandPaletteData() {
         if (heroClass && /^hero-[\w-]+$/.test(heroClass)) return heroClass;
       }
       return null;
+    },
+
+    // data-shortcut as rendered, with "Mod" resolved to this platform's key:
+    // Cmd+Enter on a mac is Ctrl+Enter elsewhere, which the server cannot know.
+    _shortcutFor(el) {
+      const hint = el.dataset.shortcut;
+      if (!hint) return null;
+      return hint.replace(/\bMod\b/, this.isMac ? "⌘" : "Ctrl");
     },
 
     selectItem(item) {

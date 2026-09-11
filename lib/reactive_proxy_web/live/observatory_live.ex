@@ -3391,6 +3391,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         type="button"
         phx-click={@toggle_event}
         aria-label={if(@collapsed, do: "Expand #{@title}", else: "Collapse #{@title}")}
+        aria-expanded={to_string(!@collapsed)}
         data-palette-section="Actions"
         class="flex items-center gap-1.5 mb-3 text-left hover:bg-gray-50 dark:hover:bg-gray-800 rounded transition-colors p-1 -m-1"
       >

@@ -2022,12 +2022,18 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         <% depth = leaf.depth %>
         <% is_row_expanded = leaf.expanded? %>
         <div>
+          <%!-- `main-row-content` with `data-row-id`, `data-expanded` and
+               `data-expand-label` is what the command palette reads to offer
+               the row as "Expand: <name>", the name the table view gives it. --%>
           <div
-            class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors cursor-pointer"
+            class="main-row-content flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors cursor-pointer"
             style={"padding-left: #{depth * 20 + 12}px"}
             phx-click="toggle_tree_expand"
             phx-value-path={rule_path}
             data-tree-node="leaf"
+            data-row-id={rule_path}
+            data-expanded={is_row_expanded && "true"}
+            data-expand-label={rule.name}
             aria-label={"Expand rule: #{rule.name}"}
           >
             <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">

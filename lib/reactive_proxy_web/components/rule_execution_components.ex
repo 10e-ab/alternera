@@ -76,6 +76,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             data-palette-section="Actions"
             class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
             aria-label={if @filters_collapsed, do: "Expand filters", else: "Collapse filters"}
+            aria-expanded={to_string(!@filters_collapsed)}
           >
             <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
               <.icon

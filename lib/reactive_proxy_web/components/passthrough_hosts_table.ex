@@ -141,7 +141,8 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           phx-click="toggle_filters"
           phx-target={@target}
           data-palette-section="Actions"
-          data-palette-expand-filters
+          data-palette-expand-filters={@filters_collapsed}
+          aria-expanded={to_string(!@filters_collapsed)}
           class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
           aria-label={if @filters_collapsed, do: "Expand Filters", else: "Collapse Filters"}
         >

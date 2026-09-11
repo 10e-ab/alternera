@@ -97,6 +97,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTree do
       node_bulk_running={@node_bulk_running}
       target={@target}
       id_prefix={@id_prefix}
+      trail={[]}
       leaf={@leaf}
       node_actions={@node_actions}
       node_badges={@node_badges}
@@ -129,7 +130,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTree do
                 phx-target={@target}
                 phx-value-path={group.path}
                 data-tree-node="group"
-                aria-label={"Expand group: #{group.key}: #{group.value}"}
+                aria-label={"#{if is_expanded, do: "Collapse", else: "Expand"} group: #{Enum.join(@trail ++ ["#{group.key}: #{group.value}"], " › ")}"}
+                aria-expanded={to_string(is_expanded)}
                 class={[
                   "flex-1 flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
                   @depth == 0 && "text-sm font-semibold",
@@ -176,6 +178,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTree do
                   node_bulk_running={@node_bulk_running}
                   target={@target}
                   id_prefix={@id_prefix}
+                  trail={@trail ++ ["#{group.key}: #{group.value}"]}
                   leaf={@leaf}
                   node_actions={@node_actions}
                   node_badges={@node_badges}

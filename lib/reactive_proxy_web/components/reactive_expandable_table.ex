@@ -444,6 +444,13 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
     end
   end
 
+  @doc """
+  A `type="datetime"` cell's text, for naming the same row elsewhere: the
+  command palette calls a table row "Expand: <first cell>", and a tree showing
+  that row names its toggle the same way.
+  """
+  def datetime_cell_text(datetime, timezone), do: format_table_datetime(datetime, timezone)
+
   defp format_table_datetime(nil, _timezone), do: "-"
 
   defp format_table_datetime(datetime, timezone) do

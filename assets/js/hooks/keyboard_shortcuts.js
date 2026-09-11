@@ -8,8 +8,6 @@
  *   G O  → /observatory
  *   G A  → Admin (/admin, or /tenants/:id for tenant admins)
  *   G ,  → /settings
- *   G /  → open command palette in Navigation mode
- *   G ?  → open command palette in Filter mode ("?")
  *   G 1–9 → switch to the Nth tab on the current page
  *
  * Initialised once from app.js via initKeyboardShortcuts().
@@ -68,7 +66,7 @@ export function initKeyboardShortcuts() {
 
     if (leader) {
       // Don't consume the leader on standalone modifier keypresses (Shift, Control, etc.)
-      // so that sequences like G + Shift+/ (which produces "?") work correctly.
+      // so a modifier pressed on its own does not cancel the sequence.
       if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(e.key)) return;
 
       clearTimeout(leaderTimer);
@@ -80,27 +78,6 @@ export function initKeyboardShortcuts() {
         const tabs = [...document.querySelectorAll("[data-tab-item]")];
         const tab = tabs[parseInt(key, 10) - 1];
         if (tab) tab.click();
-        return;
-      }
-
-      // G + / → open palette in Navigation mode (pre-fill "/" to show navigation section).
-      if (e.key === "/") {
-        e.preventDefault();
-        window.dispatchEvent(new CustomEvent("palette:open-with-prefix", { detail: { prefix: "/" } }));
-        return;
-      }
-
-      // G + ? → open palette in Filter mode (pre-fill "?").
-      if (e.key === "?") {
-        e.preventDefault();
-        window.dispatchEvent(new CustomEvent("palette:open-with-prefix", { detail: { prefix: "?" } }));
-        return;
-      }
-
-      // G + . → open palette in Actions mode (pre-fill ".").
-      if (e.key === ".") {
-        e.preventDefault();
-        window.dispatchEvent(new CustomEvent("palette:open-with-prefix", { detail: { prefix: "." } }));
         return;
       }
 

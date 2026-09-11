@@ -82,6 +82,7 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
           !@collapsed && "mb-3"
         ]}
         aria-label={if @collapsed, do: "Expand statistics", else: "Collapse statistics"}
+        aria-expanded={to_string(!@collapsed)}
       >
         <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
           <.icon

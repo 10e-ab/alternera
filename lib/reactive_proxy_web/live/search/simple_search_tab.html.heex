@@ -16,7 +16,8 @@
         phx-click="toggle_simple_search"
         phx-target={@myself}
         data-palette-section="Actions"
-        data-palette-expand-filters
+        data-palette-expand-filters={@search_filters_collapsed}
+        aria-expanded={to_string(!@search_filters_collapsed)}
         class={[
           "flex items-center gap-1.5 text-left cursor-pointer transition-colors",
           @search_filters_collapsed &&

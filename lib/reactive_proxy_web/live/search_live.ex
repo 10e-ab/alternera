@@ -5721,6 +5721,11 @@ defmodule ReactiveProxyWeb.SearchLive do
   attr :expanded_exchanges, :any, required: true
   attr :exchange_details, :map, required: true
   attr :depth, :integer, default: 0
+
+  attr :trail, :list,
+    default: [],
+    doc: "`key: value` of each group above, so a group's toggle is named by its path"
+
   attr :timezone, :string, default: "UTC"
   attr :masking_enabled, :boolean, default: true
   attr :mask_headers, :list, default: []
@@ -5748,7 +5753,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               phx-click="toggle_tree_node"
               phx-value-path={group.path}
               data-tree-node="group"
-              aria-label={"#{if is_expanded, do: "Collapse", else: "Expand"} group: #{group.key}: #{group.value}"}
+              aria-label={"#{if is_expanded, do: "Collapse", else: "Expand"} group: #{Enum.join(@trail ++ ["#{group.key}: #{group.value}"], " › ")}"}
               aria-expanded={to_string(is_expanded)}
               class={[
                 "w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
@@ -5788,6 +5793,7 @@ defmodule ReactiveProxyWeb.SearchLive do
                 expanded_exchanges={@expanded_exchanges}
                 exchange_details={@exchange_details}
                 depth={@depth + 1}
+                trail={@trail ++ ["#{group.key}: #{group.value}"]}
                 timezone={@timezone}
                 masking_enabled={@masking_enabled}
                 mask_headers={@mask_headers}
@@ -5810,6 +5816,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               phx-value-id={exchange.id}
               phx-value-path={exchange_path}
               data-tree-node="leaf"
+              aria-label={"#{if is_exchange_expanded, do: "Collapse", else: "Expand"}: #{ReactiveProxyWeb.Components.ReactiveExpandableTable.datetime_cell_text(exchange.requested_at, @timezone)}"}
               aria-expanded={to_string(is_exchange_expanded)}
               class="w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-md transition-colors"
               style={"padding-left: #{@depth * 20 + 12}px"}
