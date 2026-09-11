@@ -124,8 +124,9 @@ A passthrough host is one the proxy tunnels without interception, so no
 exchange is recorded for it: hosts on the tenant's ignored list, every
 host not on the recorded list in **Record Selected** mode, plain-HTTP
 hosts that are proxied but not recorded, HTTPS connections that fell
-back to a tunnel because interception failed, and traffic that arrived
-while a recording rate limit was active. The proxy keeps aggregate
+back to a tunnel because interception failed, and HTTP requests served
+while the tenant's recording rate limit was at its ceiling (forwarded in
+full, only the exchange row is skipped). The proxy keeps aggregate
 statistics instead of exchanges.
 
 The **Passthrough Traffic Statistics** panel splits the window into
@@ -133,7 +134,11 @@ The **Passthrough Traffic Statistics** panel splits the window into
 (requests, average response time, requests per second and a status-code
 breakdown), **HTTPS Fallback** (count, rate and **Failure Reasons** such
 as a failed certificate generation or handshake) and **Rate Limited**
-(requests recorded as passthrough because of a rate limit).
+(HTTP requests the proxy served but did not record because a rate limit
+was at its ceiling, with their share of all HTTP passthrough). A manual
+recording pause is not a rate limit and is not counted here, and neither
+are WebSocket messages: those show as **Messages Not Recorded** on their
+session.
 
 The table below lists hosts with **Last Accessed**, **Host**, **Type**,
 **Connections**, **Requests** and **Traffic**. Filters: **Host**, **Type**

@@ -464,8 +464,13 @@ count exchanges that were actually recorded: the check runs first and only
 an admitted exchange increments every configured window, so nothing
 accrues while a tenant is in passthrough, and a tenant with rate limiting
 disabled never touches them. The first window to reach its limit flips the
-mode to passthrough, and the passthrough statistics record the traffic
-with the exceeded window as the reason. Coming back is not the exceeded
+mode to passthrough; from then on `Streaming.Recording.emit/2` skips the
+row of every completed HTTP exchange and reports it to
+`PassthroughStatsCollector` as an `:http_passthrough` with the reason
+`rate_limited_http`, which is what the Passthrough tab's Rate Limited card
+and Reason filter read. A manual pause skips the row the same way but is
+not reported, and skipped WebSocket messages are only counted on their
+session. Coming back is not the exceeded
 window's reset: recording resumes only when every window is below its
 threshold or expired, checked both by the manager's one-second sweep and
 by the next request's own re-check.

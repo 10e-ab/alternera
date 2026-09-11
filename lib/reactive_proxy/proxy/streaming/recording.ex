@@ -75,6 +75,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.RateLimiting.RateLimitChecker
@@ -779,10 +780,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     # the forwarder. `catch :exit` additionally covers a GenServer.call
     # into a just-died manager, which `rescue` alone would let escape.
     try do
-      if rate_limit_admits?(ctx) do
-        do_emit(acc, ctx)
-      else
-        :noop
+      case recording_gate(ctx) do
+        :admit ->
+          do_emit(acc, ctx)
+
+        :rate_limited ->
+          count_rate_limited_passthrough(acc, ctx)
+          :noop
+
+        :paused ->
+          :noop
       end
     rescue
       e ->
@@ -901,11 +908,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # Holder default is "HTTP/2"; anything unrecognized falls back to it.
   defp protocol_tag(_), do: :http2
 
-  defp rate_limit_admits?(%{tenant_id: tenant_id} = ctx) do
-    if completed?(ctx), do: gate_admits?(tenant_id), else: true
+  # `:admit` writes the row; `:paused` and `:rate_limited` both skip it. The
+  # two skips are told apart because only the second is counted on the
+  # Passthrough tab: a manual pause is an operator's choice, a ceiling is not.
+  defp recording_gate(%{tenant_id: tenant_id} = ctx) do
+    if completed?(ctx), do: gate_verdict(tenant_id), else: :admit
   end
 
-  defp gate_admits?(tenant_id) do
+  defp gate_verdict(tenant_id) do
     if RateLimitChecker.manually_paused?(tenant_id, :http) do
       # Debug level: pauses can span thousands of requests, but without any
       # trail "recording silently stopped" is undiagnosable from logs alone.
@@ -913,12 +923,52 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         "[Streaming.Recording] skipping exchange: manual recording pause active for tenant #{tenant_id}"
       )
 
-      false
+      :paused
     else
       case RateLimitChecker.check_http_limit(tenant_id) do
-        {:ok, :record} -> true
-        {:error, :rate_limited, _reason} -> false
+        {:ok, :record} -> :admit
+        # The checker answers a pause set through the manager the same way
+        # it answers a ceiling; keep the two apart here.
+        {:error, :rate_limited, "manual_pause"} -> :paused
+        {:error, :rate_limited, _reason} -> :rate_limited
       end
+    end
+  end
+
+  # A request the ceiling kept out of the exchange table was still served in
+  # full, so it is passthrough in the Passthrough tab's sense: forwarded, not
+  # recorded. "rate_limited_http" is the reason the tab's Rate Limited card,
+  # its Reason filter and the collector's host filter all read; nothing else
+  # ever produced it. Bytes are not tracked here — the recorder only knows
+  # the tee sizes, and they would be zero for a body the ceiling skipped.
+  defp count_rate_limited_passthrough(acc, ctx) do
+    response_time_us =
+      if acc.started_mono, do: System.monotonic_time(:microsecond) - acc.started_mono, else: 0
+
+    PassthroughStatsCollector.record_passthrough_request(ctx.tenant_id, %{
+      type: :http_passthrough,
+      host: passthrough_host(acc),
+      status_code: acc.response_status || 0,
+      bytes_sent: 0,
+      bytes_received: 0,
+      response_time_us: response_time_us,
+      request_count: 1,
+      reason: "rate_limited_http"
+    })
+  end
+
+  # The bare host, the way the H1 forwarder reports its own passthrough rows
+  # (`parsed.host`): no port, so one host does not split into two table rows.
+  defp passthrough_host(acc) do
+    case acc.request_url && URI.parse(acc.request_url) do
+      %URI{host: host} when is_binary(host) and host != "" ->
+        host
+
+      _ ->
+        acc.request_headers
+        |> split_request_headers()
+        |> Map.fetch!(:authority)
+        |> String.replace(~r/:\d+$/, "")
     end
   end
 

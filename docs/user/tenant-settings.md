@@ -124,8 +124,9 @@ licensed. It takes a ceiling per second, minute, hour, day, week and
 month for HTTP requests and, separately, for WebSocket messages; an
 empty box is no limit for that window. At a ceiling the tenant is not
 refused: the proxy switches to passthrough, forwarding without
-recording, and resumes once the window resets, logging each switch on
-the monitor's [Passthrough tab](monitor-tabs.md#passthrough). The
+recording, and resumes once the window resets. Every HTTP request served
+that way is counted on the **Rate Limited** card of the monitor's
+[Passthrough tab](monitor-tabs.md#passthrough). The
 `persist_*` flags that decide which counters survive a restart have no
 card and are set through `update_tenant_rate_limits`. Fields:
 [Rate limits](reference-settings.md#rate-limits).
