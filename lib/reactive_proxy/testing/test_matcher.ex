@@ -680,13 +680,25 @@ defmodule ReactiveProxy.Testing.TestMatcher do
           test_host == :any or test_host == host
 
         host_cond ->
-          Map.get(host_cond, "value", "") == host
+          host_condition_could_match?(host_cond, host)
 
         # No host or URL condition — test can match any host
         true ->
           true
       end
     end)
+  end
+
+  # The API writes the host under "value" with operator "equals"; the editor
+  # writes it under "pattern" with "matches", a wildcard. Ask the evaluator
+  # the same question the full match asks, so this pre-check can never drop
+  # a test the evaluation would accept. A pattern still carrying a `{{VAR}}`
+  # is substituted only during the full match, so it may match here.
+  defp host_condition_could_match?(host_cond, host) do
+    pattern = Map.get(host_cond, "value") || Map.get(host_cond, "pattern") || ""
+
+    String.contains?(pattern, "{{") or
+      ConditionEvaluator.evaluate_condition(host_cond, %{host: host}) != :no_match
   end
 
   defp extract_host_from_pattern(pattern) when is_binary(pattern) do
