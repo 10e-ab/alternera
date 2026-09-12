@@ -458,16 +458,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     {:noreply, socket}
   end
 
+  # Fetches the raw payload instead of the page carrying a second copy of every
+  # message body (see the same handler in HttpTab for the measurements).
   def handle_event("show_raw_body", params, socket) do
     body_id = params["body_id"] || params["body-id"]
+    record_id = params["record_id"] || params["record-id"]
 
-    socket =
-      push_event(socket, "update_body_display", %{
-        "body_id" => body_id,
-        "is_prettified" => false
-      })
+    payload =
+      case fetch_message_payload(record_id, socket.assigns.tenant_id) do
+        {:ok, content} -> %{"body_id" => body_id, "is_prettified" => false, "content" => content}
+        {:error, _reason} -> %{"body_id" => body_id, "is_prettified" => false}
+      end
 
-    {:noreply, socket}
+    {:noreply, push_event(socket, "update_body_display", payload)}
   end
 
   def handle_event("prettify_body", params, socket) do

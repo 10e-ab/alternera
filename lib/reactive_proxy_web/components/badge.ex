@@ -849,44 +849,12 @@ defmodule ReactiveProxyWeb.Components.Badge do
   defp indicator_size("extra_large"), do: "!size-4"
   defp indicator_size(params) when is_binary(params), do: params
 
-  defp size_class("extra_small", circle) do
-    [
-      is_nil(circle) && "px-2 py-px",
-      "text-[12px] [&>.indicator]:size-1",
-      !is_nil(circle) && "size-6"
-    ]
-  end
-
-  defp size_class("small", circle) do
-    [
-      is_nil(circle) && "px-2.5 py-0.5",
-      "text-[13px] [&>.indicator]:size-1.5",
-      !is_nil(circle) && "size-7"
-    ]
-  end
-
-  defp size_class("medium", circle) do
-    [
-      is_nil(circle) && "px-2.5 py-1",
-      "text-[14px] [&>.indicator]:size-2",
-      !is_nil(circle) && "size-8"
-    ]
-  end
-
-  defp size_class("large", circle) do
-    [
-      is_nil(circle) && "px-3 py-1.5",
-      "text-[15px] [&>.indicator]:size-2.5",
-      !is_nil(circle) && "size-9"
-    ]
-  end
-
-  defp size_class("extra_large", circle) do
-    [
-      is_nil(circle) && "px-3.5 py-2",
-      "text-[16px] [&>.indicator]:size-3",
-      !is_nil(circle) && "size-10"
-    ]
+  # Sizes live in `.rp-badge-<size>` in app.css — see default_classes/1 above for
+  # why. The named sizes are translated there verbatim; an arbitrary string is
+  # still passed through as a caller-supplied class.
+  defp size_class(size, circle)
+       when size in ~w(extra_small small medium large extra_large) do
+    ["rp-badge-#{size}", !is_nil(circle) && "rp-badge-circle"]
   end
 
   defp size_class(params, _circle) when is_binary(params), do: [params]
@@ -901,11 +869,16 @@ defmodule ReactiveProxyWeb.Components.Badge do
   defp dismiss_position(%{dismiss: true}), do: "right"
   defp dismiss_position(_), do: false
 
+  # The invariant layout of every badge lives in `.rp-badge` in app.css rather
+  # than in ~190 characters of Tailwind utilities rebuilt on every render. The
+  # arbitrary-variant selectors cost triple their length once HTML-escaped
+  # (`[&>.indicator]:` becomes `[&amp;&gt;.indicator]:`), and a badge string is
+  # a template *dynamic*, so all of it shipped again for every badge on every
+  # row the monitor streamed in.
   defp default_classes(pinging) do
     [
-      "has-[.indicator]:relative inline-flex gap-1.5 justify-center items-center",
-      "[&>.indicator]:inline-block [&>.indicator]:shrink-0 [&>.indicator]:rounded-full",
-      !is_nil(pinging) && "[&>.indicator]:animate-ping"
+      "rp-badge",
+      !is_nil(pinging) && "rp-badge-ping"
     ]
   end
 

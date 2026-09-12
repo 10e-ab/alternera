@@ -375,7 +375,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       <:col :let={exchange} label="URL" class="flex-[4] min-w-0" field={:url} sortable>
         <div class="truncate font-mono">
           <%!-- Query string stripped: it is shown (masked) in Query Parameters. --%>
-          <span class="cursor-help" title={display_url(exchange.url)}>
+          <%!-- The tooltip is filled in from the element's own text on first
+                hover (see the title-from-text listener in app.js). Rendering
+                it as a `title` attribute sent the full URL a second time on
+                every row the stream inserted, for a tooltip most rows never
+                show. --%>
+          <span class="cursor-help" data-title-from-text>
             {display_url(exchange.url)}
           </span>
         </div>

@@ -105,6 +105,122 @@
 
 /* This file is for your main application CSS */
 
+/* Badge layout — the invariant part of every <.badge>.
+ *
+ * These rules used to be Tailwind utilities built at runtime by
+ * Badge.default_classes/1, which meant the whole string travelled the wire on
+ * every badge of every row the monitor's stream inserted. The arbitrary-variant
+ * selectors made that far worse than their length suggests: `[&>.indicator]:`
+ * HTML-escapes to `[&amp;&gt;.indicator]:`, so each one costs three times its
+ * own characters. Seven badges per row, twice per exchange, added up to about a
+ * kilobyte of identical bytes per arriving row.
+ *
+ * In @layer components so that Tailwind utilities — including a caller's
+ * `class` override — still win over them.
+ */
+@layer components {
+  .rp-badge {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.375rem; /* gap-1.5 */
+  }
+
+  .rp-badge:has(.indicator) {
+    position: relative;
+  }
+
+  .rp-badge > .indicator {
+    display: inline-block;
+    flex-shrink: 0;
+    border-radius: 9999px;
+  }
+
+  .rp-badge-ping > .indicator {
+    animation: var(--animate-ping);
+  }
+
+  /* Badge sizes, likewise moved off the wire. These are exact translations of
+   * what Badge.size_class/2 used to emit as utilities; the indicator sizing in
+   * particular was another `[&>.indicator]:` arbitrary variant paying the
+   * triple escaping cost on every badge. Padding is skipped for circle badges,
+   * which get a fixed box instead — same as the old `is_nil(circle) &&` guard. */
+  .rp-badge-extra_small:not(.rp-badge-circle) {
+    padding: 1px 0.5rem;
+  }
+  .rp-badge-extra_small {
+    font-size: 12px;
+  }
+  .rp-badge-extra_small > .indicator {
+    width: 0.25rem;
+    height: 0.25rem;
+  }
+  .rp-badge-extra_small.rp-badge-circle {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+
+  .rp-badge-small:not(.rp-badge-circle) {
+    padding: 0.125rem 0.625rem;
+  }
+  .rp-badge-small {
+    font-size: 13px;
+  }
+  .rp-badge-small > .indicator {
+    width: 0.375rem;
+    height: 0.375rem;
+  }
+  .rp-badge-small.rp-badge-circle {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+
+  .rp-badge-medium:not(.rp-badge-circle) {
+    padding: 0.25rem 0.625rem;
+  }
+  .rp-badge-medium {
+    font-size: 14px;
+  }
+  .rp-badge-medium > .indicator {
+    width: 0.5rem;
+    height: 0.5rem;
+  }
+  .rp-badge-medium.rp-badge-circle {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  .rp-badge-large:not(.rp-badge-circle) {
+    padding: 0.375rem 0.75rem;
+  }
+  .rp-badge-large {
+    font-size: 15px;
+  }
+  .rp-badge-large > .indicator {
+    width: 0.625rem;
+    height: 0.625rem;
+  }
+  .rp-badge-large.rp-badge-circle {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+
+  .rp-badge-extra_large:not(.rp-badge-circle) {
+    padding: 0.5rem 0.875rem;
+  }
+  .rp-badge-extra_large {
+    font-size: 16px;
+  }
+  .rp-badge-extra_large > .indicator {
+    width: 0.75rem;
+    height: 0.75rem;
+  }
+  .rp-badge-extra_large.rp-badge-circle {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+}
+
 /* JSON Syntax Highlighting */
 .json-key {
   color: #0969da; /* Blue for property names */

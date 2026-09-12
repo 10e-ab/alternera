@@ -133,6 +133,18 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
   slot :expanded, required: true, doc: "content to show when row is expanded"
 
   def reactive_expandable_table(assigns) do
+    # Derived values are computed HERE, not as `<% x = ... %>` inside the
+    # template. HEEx cannot change-track a dynamic that reads a template-local
+    # variable, so every one of them was re-sent on every render — including
+    # constants like phx-update="stream" and the entire header row, on each of
+    # the two diffs every arriving exchange produces. As assigns they are
+    # compared by value, so an unchanged header now diffs to nothing.
+    assigns =
+      assigns
+      |> assign(:is_stream, is_struct(assigns.rows, Phoenix.LiveView.LiveStream))
+      |> assign(:server_side_expansion, assigns.expanded_ids != nil)
+      |> assign(:col_states, header_col_states(assigns))
+
     ~H"""
     <div class={@class}>
       <div
@@ -147,38 +159,22 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
             <%!-- Header row --%>
             <div class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500 relative">
               <div class={["flex items-center w-full", @resizable && "pr-6"]}>
-                <%!-- A column is effectively sortable when it's marked sortable AND not blocked by sort_restricted --%>
-                <% col_states =
-                  Enum.map(@col, fn col ->
-                    effectively_sortable =
-                      col[:sortable] && @sort_event &&
-                        (!@sort_restricted || col[:field] in @unrestricted_sort_fields)
-
-                    disabled =
-                      col[:sortable] && @sort_event && @sort_restricted &&
-                        col[:field] not in @unrestricted_sort_fields
-
-                    {col, effectively_sortable, disabled}
-                  end) %>
                 <div
-                  :for={{col, effectively_sortable, disabled} <- col_states}
-                  data-col-id={slugify_col_id(col.label)}
+                  :for={col <- @col_states}
+                  data-col-id={col.id}
                   class={[
                     "px-4 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider relative overflow-hidden",
-                    effectively_sortable &&
+                    col.effectively_sortable &&
                       "group cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-600 select-none",
-                    disabled && "cursor-not-allowed",
-                    col_class(col[:class])
+                    col.disabled && "cursor-not-allowed",
+                    col.class
                   ]}
-                  phx-click={effectively_sortable && @sort_event}
-                  phx-target={effectively_sortable && @sort_target}
-                  phx-value-field={effectively_sortable && col[:field]}
-                  phx-value-direction={
-                    effectively_sortable &&
-                      toggle_sort_direction(@sort_field, @sort_direction, col[:field])
-                  }
+                  phx-click={col.effectively_sortable && @sort_event}
+                  phx-target={col.effectively_sortable && @sort_target}
+                  phx-value-field={col.effectively_sortable && col.field}
+                  phx-value-direction={col.direction}
                   title={
-                    if(disabled,
+                    if(col.disabled,
                       do: "Sort disabled for large result sets. Narrow your filters or time range.",
                       else: nil
                     )
@@ -186,23 +182,23 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                 >
                   <span class="inline-flex items-center gap-1 whitespace-nowrap">
                     {col.label}
-                    <%= if col[:type] == "datetime" do %>
+                    <%= if col.datetime? do %>
                       <span class="text-[10px] text-gray-600 dark:text-gray-300 normal-case">
                         ({get_timezone_abbreviation(@timezone)})
                       </span>
                     <% end %>
-                    <%= if col[:sortable] && @sort_event do %>
+                    <%= if col.sortable? do %>
                       <.sort_indicator
-                        field={col[:field]}
+                        field={col.field}
                         sort_field={@sort_field}
                         sort_direction={@sort_direction}
-                        disabled={disabled}
+                        disabled={col.disabled}
                       />
                     <% end %>
                   </span>
                   <%= if @resizable do %>
                     <div
-                      data-resize-handle={slugify_col_id(col.label)}
+                      data-resize-handle={col.id}
                       class="resize-handle absolute right-0 top-3 bottom-3 w-0.5 cursor-col-resize bg-gray-300/25 hover:bg-blue-500/60 hover:w-1 transition-all z-10"
                     >
                     </div>
@@ -235,16 +231,21 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
               <% end %>
             </div>
             <%!-- Body rows with expansion support --%>
-            <% is_stream = is_struct(@rows, Phoenix.LiveView.LiveStream) %>
-            <% server_side_expansion = @expanded_ids != nil %>
+            <%!-- Server-side expansion pushes the event with a plain
+                 `phx-click` + `phx-value-id`; the chevron animation and the
+                 row-expanded class are done client-side by ServerRowExpander,
+                 delegated from this container. Rows used to carry all three
+                 steps as a serialised JS command, which spelled the row's DOM
+                 id out twice inside ~490 bytes of HTML-escaped JSON — on every
+                 row, and the stream inserts twice per exchange. --%>
             <div
               id={@id}
-              phx-update={is_stream && "stream"}
-              phx-hook={!server_side_expansion && "RowExpander"}
+              phx-update={@is_stream && "stream"}
+              phx-hook={if @server_side_expansion, do: "ServerRowExpander", else: "RowExpander"}
               class="divide-y divide-white bg-white dark:divide-gray-800 dark:bg-gray-800"
             >
               <%!-- Empty state --%>
-              <%= if is_stream do %>
+              <%= if @is_stream do %>
                 <div
                   id={"#{@id}-empty"}
                   class="hidden only:block px-4 py-12 text-center text-sm text-gray-500 dark:text-gray-300"
@@ -252,16 +253,16 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                   {@empty_message}
                 </div>
               <% end %>
-              <%= if !is_stream && @rows == [] do %>
+              <%= if !@is_stream && @rows == [] do %>
                 <div class="px-4 py-12 text-center text-sm text-gray-500 dark:text-gray-300">
                   {@empty_message}
                 </div>
               <% else %>
                 <%= for row_entry <- @rows do %>
-                  <% {dom_id, row} = if is_stream, do: row_entry, else: {nil, row_entry} %>
+                  <% {dom_id, row} = if @is_stream, do: row_entry, else: {nil, row_entry} %>
                   <% row_unique_id = to_string(@row_id.(row)) %>
                   <% is_expanded =
-                    server_side_expansion && row_expanded?(@expanded_ids, row_unique_id) %>
+                    @server_side_expansion && row_expanded?(@expanded_ids, row_unique_id) %>
                   <div
                     id={dom_id || "row-#{row_unique_id}"}
                     data-row-id={row_unique_id}
@@ -286,19 +287,9 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                          inline style and cancels the spinner cleanly
                          before row-expanded is removed. --%>
                     <div
-                      phx-click={
-                        server_side_expansion &&
-                          Phoenix.LiveView.JS.dispatch("rp:before-toggle",
-                            to: "##{dom_id || "row-#{row_unique_id}"}"
-                          )
-                          |> Phoenix.LiveView.JS.toggle_class("row-expanded",
-                            to: "##{dom_id || "row-#{row_unique_id}"}"
-                          )
-                          |> Phoenix.LiveView.JS.push(@expand_event,
-                            target: @expand_target,
-                            value: %{id: row_unique_id}
-                          )
-                      }
+                      phx-click={@server_side_expansion && @expand_event}
+                      phx-target={@server_side_expansion && @expand_target}
+                      phx-value-id={@server_side_expansion && row_unique_id}
                       data-expand-label={@row_label && @row_label.(row)}
                       class={[
                         "main-row-content flex items-center w-full relative cursor-pointer",
@@ -335,7 +326,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                     <div
                       class="row-details bg-white dark:bg-gray-800 px-6 py-4 border-t border-gray-200 dark:border-gray-700"
                       style={
-                        if(server_side_expansion,
+                        if(@server_side_expansion,
                           do: if(is_expanded, do: "display: block;", else: "display: none;"),
                           else: "display: none;"
                         )
@@ -361,6 +352,46 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
 
   # Helper to convert column class to flex-compatible classes
   # Only treat explicit width classes (w-XX) as fixed, not min-w or max-w
+  # Flattens each `:col` slot into a plain map of primitives for the header row.
+  # The slot entry itself must not reach the comprehension's bindings: it carries
+  # an `inner_block` closure, and two closures built on different renders never
+  # compare equal, so the header would re-diff even with change tracking on.
+  # A column is effectively sortable when it's marked sortable AND not blocked
+  # by sort_restricted.
+  defp header_col_states(assigns) do
+    %{
+      col: cols,
+      sort_event: sort_event,
+      sort_field: sort_field,
+      sort_direction: sort_direction,
+      sort_restricted: sort_restricted,
+      unrestricted_sort_fields: unrestricted_sort_fields
+    } = assigns
+
+    Enum.map(cols, fn col ->
+      effectively_sortable =
+        col[:sortable] && sort_event &&
+          (!sort_restricted || col[:field] in unrestricted_sort_fields)
+
+      disabled =
+        col[:sortable] && sort_event && sort_restricted &&
+          col[:field] not in unrestricted_sort_fields
+
+      %{
+        id: slugify_col_id(col.label),
+        label: col.label,
+        class: col_class(col[:class]),
+        datetime?: col[:type] == "datetime",
+        field: col[:field],
+        sortable?: !!(col[:sortable] && sort_event),
+        effectively_sortable: !!effectively_sortable,
+        disabled: !!disabled,
+        direction:
+          effectively_sortable && toggle_sort_direction(sort_field, sort_direction, col[:field])
+      }
+    end)
+  end
+
   defp col_class(nil), do: "flex-1 min-w-0"
 
   defp col_class(class) when is_binary(class) do

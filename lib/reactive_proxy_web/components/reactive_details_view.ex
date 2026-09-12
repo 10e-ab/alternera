@@ -694,7 +694,6 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
 
     * `id` - DOM ID for the pre element (required)
     * `content` - Formatted content to display (required)
-    * `raw_content` - Original raw content for the hook
     * `record_id` - ID of the record (for hook events)
     * `record_type` - Type of record: "http_exchange", "websocket_message", etc.
     * `is_json` - Whether content is JSON
@@ -712,7 +711,6 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   <.details_body_display
     id={"payload-\#{@id}"}
     content={@formatted_payload}
-    raw_content={@raw_payload}
     record_id={@id}
     record_type="websocket_message"
     is_json={true}
@@ -722,7 +720,6 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   """
   attr :id, :string, required: true
   attr :content, :string, required: true
-  attr :raw_content, :string, default: ""
   attr :record_id, :string, default: nil
   attr :record_type, :string, default: nil
   attr :is_json, :boolean, default: false
@@ -746,7 +743,6 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       role="region"
       aria-label={@label}
       phx-hook="BodyDisplay"
-      data-original-content={@raw_content}
       data-is-prettified={to_string(@is_prettified)}
       data-has-nested={to_string(@has_nested)}
       data-is-json={to_string(@is_json)}
@@ -834,6 +830,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         phx-click="show_raw_body"
         phx-target={@target}
         phx-value-body-id={@body_id}
+        phx-value-record-id={@record_id}
+        phx-value-record-type={@record_type}
         data-no-expand="true"
         class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
         title="Show raw content"
@@ -1232,7 +1230,6 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     assigns =
       assigns
       |> assign(:content, display_content)
-      |> assign(:raw_content, content)
       |> assign(:is_json, is_json)
       |> assign(:is_xml, is_xml)
       |> assign(:is_html, is_html)
@@ -1269,7 +1266,6 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
 
         <.body_text_display
           content={@content}
-          raw_content={@raw_content}
           body_id={@body_id}
           record_id={@record_id}
           record_type={@record_type}
@@ -1495,7 +1491,6 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   ## Attributes
 
     * `content` - Formatted content to display
-    * `raw_content` - Original raw content
     * `body_id` - DOM ID for the pre element
     * `record_id` - ID of the record
     * `record_type` - Type for events
@@ -1509,7 +1504,6 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       of capping at `max-h-96` (parent chain must be `flex flex-col min-h-0`)
   """
   attr :content, :string, required: true
-  attr :raw_content, :string, default: ""
   attr :body_id, :string, required: true
   attr :record_id, :string, required: true
   attr :record_type, :string, required: true
@@ -1545,6 +1539,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           phx-click="show_raw_body"
           phx-target={@target}
           phx-value-body-id={@body_id}
+          phx-value-record-id={@record_id}
+          phx-value-record-type={@record_type}
           class="inline-flex items-center px-2 py-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-600 rounded shadow-sm transition-colors duration-150"
           title={"Show raw #{content_type_label(@is_json, @is_xml, @is_html)}"}
         >
@@ -1577,7 +1573,6 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           if(@fill_height, do: "flex-1 min-h-0", else: "max-h-96")
         ]}
         phx-hook="BodyDisplay"
-        data-original-content={@raw_content || @content}
         data-is-prettified={to_string(@is_prettified)}
         data-has-nested={to_string(@has_nested)}
         data-is-json={to_string(@is_json)}

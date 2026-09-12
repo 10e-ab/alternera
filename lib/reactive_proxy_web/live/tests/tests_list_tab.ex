@@ -1327,12 +1327,21 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     {:noreply, push_event(socket, "update_body_display", payload)}
   end
 
+  # Fetches the raw body instead of the modal carrying a second copy of it
+  # (see the same handler in HttpTab for the measurements).
   def handle_event("show_raw_body", params, socket) do
-    {:noreply,
-     push_event(socket, "update_body_display", %{
-       "body_id" => body_id_param(params),
-       "is_prettified" => false
-     })}
+    body_id = body_id_param(params)
+
+    payload =
+      case execution_response_body(socket) do
+        body when is_binary(body) ->
+          %{"body_id" => body_id, "is_prettified" => false, "content" => body}
+
+        _ ->
+          %{"body_id" => body_id, "is_prettified" => false}
+      end
+
+    {:noreply, push_event(socket, "update_body_display", payload)}
   end
 
   def handle_event("expand_nested_json", params, socket) do

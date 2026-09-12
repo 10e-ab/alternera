@@ -684,8 +684,11 @@ const BodyDisplay = {
     this.isHTML = isHTMLAttr === 'true';
 
     if (this.isPrettified) {
-      // Content is already prettified, we need to get the original from data attribute
-      this.originalContent = this.el.dataset.originalContent || this.el.textContent;
+      // The raw body is NOT shipped alongside the prettified one — doing that
+      // doubled the wire cost of every expanded row (a 75 KB body cost 150 KB).
+      // "Raw" asks the server for it (show_raw_body answers with `content`);
+      // this is only the fallback for when that round-trip fails.
+      this.originalContent = this.el.textContent;
 
       // Apply syntax highlighting if it's JSON, XML, or HTML
       const colorized = this.colorizeFor(this.el.textContent);
@@ -843,8 +846,17 @@ const BodyDisplay = {
         } else if (payload.is_prettified === false) {
           // Show original content (RAW) - explicit check for false
 
-          if (this.originalContent) {
-            this.el.textContent = this.originalContent;
+          // The server sends the raw body with the event rather than the page
+          // shipping a second copy of every body up front. Fall back to the
+          // cached text only if the handler answered without content.
+          const raw =
+            payload.content !== undefined && payload.content !== null
+              ? payload.content
+              : this.originalContent;
+
+          if (raw) {
+            this.originalContent = raw;
+            this.el.textContent = raw;
 
             // Raw means unformatted, not uncolored: mounted() colorizes raw
             // bodies too, so re-apply the highlighting here as well.
@@ -1007,6 +1019,34 @@ const RuleRowExpander = {
 
 // Hook to handle row expansion in the monitoring view
 // Works with both table-based (tr) and div-based row structures
+// The client-side half of server-controlled row expansion, delegated from the
+// rows container. The server round-trip itself is a plain phx-click on the row.
+//
+// Both halves used to live in a per-row phx-click that serialised JS.dispatch +
+// JS.toggle_class + JS.push — spelling the row's DOM id out twice inside ~490
+// bytes of HTML-escaped JSON, on every row, with the stream inserting twice per
+// exchange. Only the push needs the server, so only the push stayed in markup.
+const ServerRowExpander = {
+  mounted() {
+    this.el.addEventListener("click", (e) => {
+      // Same exclusions as RowExpander: opt-out elements and the details pane.
+      if (e.target.closest("[data-no-expand]")) return;
+      if (e.target.closest(".row-details")) return;
+
+      const mainRowContent = e.target.closest(".main-row-content");
+      if (!mainRowContent || !this.el.contains(mainRowContent)) return;
+
+      const row = mainRowContent.closest("[data-row-id]");
+      if (!row) return;
+
+      // rp:before-toggle must fire BEFORE row-expanded flips — the window
+      // listener reads the pre-toggle state to decide whether it is a collapse.
+      row.dispatchEvent(new CustomEvent("rp:before-toggle", { bubbles: true }));
+      row.classList.toggle("row-expanded");
+    });
+  }
+};
+
 const RowExpander = {
   mounted() {
     // Handle click events on rows
@@ -2283,6 +2323,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ScrollToTop,
     Download: DownloadHook,
     RowExpander: RowExpander,
+    ServerRowExpander: ServerRowExpander,
     RuleRowExpander: RuleRowExpander,
     BodyDisplay: BodyDisplay,
     Notification: NotificationHook,
@@ -2402,6 +2443,20 @@ function chevronAngleDeltaFrom90(chevron) {
 // from the captured transform and animates back to 0° smoothly. We also
 // remove row-expand-queued here so the chevron stops spinning immediately
 // instead of waiting for the server's round-trip.
+// Fills in a tooltip from the element's own text the first time it is hovered.
+// Used where the title would otherwise duplicate visible text on the wire —
+// a truncated URL in a table row costs its own length twice per inserted row
+// otherwise, for a tooltip most rows never show.
+document.addEventListener(
+  "mouseover",
+  (e) => {
+    const el = e.target.closest?.("[data-title-from-text]");
+    if (!el || el.hasAttribute("title")) return;
+    el.setAttribute("title", el.textContent.trim());
+  },
+  { passive: true }
+);
+
 window.addEventListener("rp:before-toggle", (e) => {
   const row = e.target;
   if (!row || !row.classList) return;

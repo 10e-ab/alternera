@@ -993,18 +993,22 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, socket}
   end
 
+  # Fetches the raw body instead of the page carrying a second copy of every
+  # body (see the same handler in HttpTab for the measurements).
   def handle_event("show_raw_body", params, socket) do
-    # Handle both old hyphenated and new underscore formats
     body_id = params["body_id"] || params["body-id"]
+    record_id = params["record_id"] || params["record-id"]
 
-    # Simply push event to restore raw content
-    socket =
-      push_event(socket, "update_body_display", %{
-        "body_id" => body_id,
-        "is_prettified" => false
-      })
+    payload =
+      case body_content_for_display(socket, body_id, record_id) do
+        {:ok, :text, content} ->
+          %{"body_id" => body_id, "is_prettified" => false, "content" => content}
 
-    {:noreply, socket}
+        _ ->
+          %{"body_id" => body_id, "is_prettified" => false}
+      end
+
+    {:noreply, push_event(socket, "update_body_display", payload)}
   end
 
   def handle_event("expand_nested_json", params, socket) do

@@ -167,7 +167,7 @@ defmodule ReactiveProxyWeb.SearchLiveSortTest do
     view
     |> render()
     |> Floki.parse_fragment!()
-    |> Floki.find(~s|[data-col-id="url"] span[title]|)
+    |> Floki.find(~s|[data-col-id="url"] span[data-title-from-text]|)
     |> Enum.map(fn el -> el |> Floki.text() |> String.trim() |> Path.basename() end)
   end
 

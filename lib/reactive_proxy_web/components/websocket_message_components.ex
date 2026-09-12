@@ -190,7 +190,6 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                 <.details_body_display
                   id={"ws-payload-#{message.id}"}
                   content={format_full_payload(message)}
-                  raw_content={get_raw_payload(message)}
                   record_id={message.id}
                   record_type="websocket_message"
                   is_json={get_payload_info(message, :is_json)}
@@ -394,14 +393,6 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   defp format_session_url(session) do
     %URI{scheme: scheme, host: host, port: port, path: path} = URI.parse(session.upstream_url)
     "#{scheme}://#{host}:#{port}#{path || "/"}"
-  end
-
-  defp get_raw_payload(message) do
-    cond do
-      message.payload_text -> message.payload_text
-      message.payload_binary -> message.payload_binary
-      true -> message.payload_preview || ""
-    end
   end
 
   defp get_payload_info(message, key) do

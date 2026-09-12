@@ -650,7 +650,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
      |> assign_message_rate(rate)
      |> assign(:buffer_queue_len, buffer_queue_len)
      |> assign(:message_queue_len, queue_len)
-     |> assign(:memory_usage, memory_formatted)
+     |> assign(:memory_usage, navbar_memory(memory_formatted))
      |> assign(:rate_limit_stats, rate_limit_stats)
      |> assign(:message_count, 0)
      |> assign(:last_health_check_time, now)}
@@ -822,7 +822,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         message_rate: stats.rate,
         buffer_queue_len: stats.buffer_queue_len,
         message_queue_len: stats.queue_len,
-        memory_usage: stats.memory_formatted,
         dropped_messages: socket.assigns.dropped_messages,
         pending_updates: socket.assigns.pending_updates,
         rate_limit_stats: stats.rate_limit_stats,
@@ -944,7 +943,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_event("run_gc", _params, socket) do
     :erlang.garbage_collect(self())
     {:memory, memory} = Process.info(self(), :memory)
-    {:noreply, assign(socket, :memory_usage, format_memory(memory))}
+    {:noreply, assign(socket, :memory_usage, navbar_memory(format_memory(memory)))}
   end
 
   # Note: toggle_errors_pause removed - SSLErrorsTab handles its own pause state
@@ -1219,6 +1218,22 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Delegate memory formatting to shared helper
   defp format_memory(bytes), do: FormatHelpers.format_bytes(bytes)
+
+  # The navbar memory readout is off unless :show_navbar_memory is set, and the
+  # layout renders nothing for it when it is off — but handing it the number
+  # anyway is NOT free. `Layouts.app` is a function component, so its assigns
+  # map is rebuilt from the call-site attrs on every invocation; every nav href
+  # and class it derives in its own body (monitor_query, current_path, …) hits
+  # the "key absent" branch of Phoenix.Component.assign/3 and is marked changed.
+  # One changing attr therefore re-renders the WHOLE navbar — measured at 4.2 KB
+  # per health tick, every 5s, for a readout nobody can see. Every other LiveView
+  # skips its memory timer entirely when the flag is off; the monitor's health
+  # tick has to run regardless, so it drops the value here instead.
+  defp navbar_memory(memory_formatted) do
+    if Application.get_env(:reactive_proxy, :show_navbar_memory, false) do
+      memory_formatted
+    end
+  end
 
   # Body display helper functions (find_record_by_id_and_type_from_db, extract_body_display_params,
   # extract_body_type_from_id, get_record_displayable_content, get_websocket_payload,
@@ -1558,7 +1573,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> assign(:drop_notification_state, %{})
     |> assign(:buffer_queue_len, 0)
     |> assign(:message_queue_len, 0)
-    |> assign(:memory_usage, "0 KB")
+    |> assign(:memory_usage, navbar_memory("0 KB"))
   end
 
   defp maybe_subscribe_on_connect(socket, tenant_id) do

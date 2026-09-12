@@ -95,7 +95,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:buffer_queue_len, 0)
      |> assign(:message_queue_len, 0)
      |> assign(:message_rate, 0.0)
-     |> assign(:memory_usage, "0 KB")
      |> assign(:active_connections, 0)
      |> assign(:circuit_breaker_open, false)
      |> assign(:rate_limit_stats, default_rate_limit_stats())
@@ -1103,19 +1102,36 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     {:noreply, socket}
   end
 
+  # The raw body is fetched here rather than shipped with every expanded row.
+  # Rendering both copies up front doubled the diff for an expanded exchange
+  # (a 75 KB body cost 150 KB on the wire and ~600ms of client render time),
+  # and almost no expansion is ever followed by a click on Raw.
   def handle_event("show_raw_body", params, socket) do
-    # Handle both old hyphenated and new underscore formats
-    body_id = params["body_id"] || params["body-id"]
+    %{body_id: body_id, record_id: record_id, record_type: record_type} =
+      extract_body_display_params(params)
 
-    # Simply push event to restore raw content
-    event_payload = %{
-      "body_id" => body_id,
-      "is_prettified" => false
-    }
+    body_type = extract_body_type_from_id(body_id)
+    tenant_id = socket.assigns.current_user.current_tenant_id
 
-    socket = push_event(socket, "update_body_display", event_payload)
+    # DataMasker reads the prefixed columns (response_text_body and friends),
+    # so it needs the whole exchange: the "probe"/"response" lookup clauses
+    # hand back a flattened map whose keys it cannot find, and every body would
+    # come back empty.
+    lookup_type = if record_type == "websocket_message", do: record_type, else: "unknown"
 
-    {:noreply, socket}
+    record =
+      find_record_by_id_and_type_from_db(record_id, lookup_type, socket.assigns[:current_user])
+
+    payload =
+      case get_record_displayable_content(record, tenant_id, body_type, record_type) do
+        {:ok, :text, content} ->
+          %{"body_id" => body_id, "is_prettified" => false, "content" => content}
+
+        _ ->
+          %{"body_id" => body_id, "is_prettified" => false}
+      end
+
+    {:noreply, push_event(socket, "update_body_display", payload)}
   end
 
   def handle_event("collapse_nested_json", params, socket) do

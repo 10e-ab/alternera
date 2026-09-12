@@ -593,11 +593,21 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   # this component by the shared `body_display` markup. The http_tab versions
   # reload the record from the DB; here the response is in-memory, so the
   # content comes from the synthesized records in assigns.
+  # Fetches the raw body instead of the modal carrying a second copy of it
+  # (see the same handler in HttpTab for the measurements).
   def handle_event("show_raw_body", params, socket) do
     body_id = body_id_param(params)
 
-    {:noreply,
-     push_event(socket, "update_body_display", %{"body_id" => body_id, "is_prettified" => false})}
+    payload =
+      case displayable_content(body_id, socket) do
+        {:ok, :text, content} ->
+          %{"body_id" => body_id, "is_prettified" => false, "content" => content}
+
+        _ ->
+          %{"body_id" => body_id, "is_prettified" => false}
+      end
+
+    {:noreply, push_event(socket, "update_body_display", payload)}
   end
 
   def handle_event("collapse_nested_json", params, socket) do
