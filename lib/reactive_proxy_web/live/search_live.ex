@@ -3027,7 +3027,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> handle_search_errors(query_error, nil)
       else
         # Check if chunked search is needed: text filters active + large dataset
-        should_chunk = should_use_chunked_search?(socket.assigns.filters, date_range, tenant_id)
+        should_chunk = should_use_chunked_search?(socket.assigns, date_range, tenant_id)
 
         if should_chunk do
           # Build query WITHOUT date range — chunks provide their own time windows
@@ -3136,8 +3136,16 @@ defmodule ReactiveProxyWeb.SearchLive do
   # time-range-only searches use indexed lookups and don't need chunking.
   # For small datasets, the first boundary query returns nil and it completes in
   # a single chunk (same perf as non-chunked path).
-  defp should_use_chunked_search?(filters, _date_range, tenant_id) do
-    tenant_id != nil and has_text_search_filters?(filters)
+  # Both modes chunk on the same trigger, a text scan: the simple form's
+  # URL / Headers / Body / Query Params boxes, or an advanced `contains` /
+  # `not contains` condition on one of the text fields. Indexed searches stay
+  # single queries so their sort and paging remain whole-set.
+  defp should_use_chunked_search?(%{search_mode: "advanced"} = assigns, _date_range, tenant_id) do
+    tenant_id != nil and QueryBuilder.text_scan?(assigns.query_structure)
+  end
+
+  defp should_use_chunked_search?(assigns, _date_range, tenant_id) do
+    tenant_id != nil and has_text_search_filters?(assigns.filters)
   end
 
   # Check if any text/ILIKE filters are active (URL, headers, body, query_params)
