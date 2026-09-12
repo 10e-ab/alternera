@@ -2,7 +2,8 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   @moduledoc """
   Oban worker for cleaning up expired partitions.
 
-  Runs hourly per tenant to:
+  Runs every three hours; each tenant's job then skips itself unless the
+  tenant's `cleanup_interval_hours` has elapsed. Per tenant it will:
   1. Find partitions older than the tenant's retention settings for each table type
   2. Drop each expired partition (instant database cleanup)
   3. Delete the week's file directory (instant file cleanup)

@@ -2,9 +2,9 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   @moduledoc """
   Oban worker for partition maintenance tasks.
 
-  Runs daily to:
+  Runs every three hours to:
   1. Ensure tenant partitions exist for all active tenants
-  2. Create week partitions for the next 4 weeks
+  2. Create period partitions ahead (28 days, 4 weeks or 2 months)
   3. Move any misrouted rows from the default partition to correct partitions
 
   ## Usage
