@@ -6103,6 +6103,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       termination_phase: phase
     }
     |> put_reverse_recording_ctx(state)
+    |> put_rule_meta(parsed)
+  end
+
+  # A synthesized 502/504 still names the rules that shaped the request, as
+  # the success and bridge-failure emits do: with a rule's `timeout_ms` or
+  # `retry_policy` override the rule is the reason for the status, and a row
+  # without `applied_rule_ids` hides that from the monitor. Sites that fail
+  # before the rule engine ran carry no `rule_meta` and record none.
+  defp put_rule_meta(ctx, parsed) do
+    case Map.get(parsed, :rule_meta) do
+      nil -> ctx
+      rule_meta -> Map.put(ctx, :rule_meta, rule_meta)
+    end
   end
 
   # An internal-token replay can opt out of being recorded as a new exchange.

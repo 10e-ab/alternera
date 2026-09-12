@@ -355,7 +355,11 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
   end
 
   defp build_http1_connect_opts(:http, client_ip) do
-    proxy_opts = [transport_opts: client_bind_opts(client_ip)]
+    # Mint 1.10 hands the plain-HTTP proxy connection only these options, so
+    # the passive mode `recv/3` needs must be set here as well. Not on the
+    # HTTPS branch above: the tunnel reads the CONNECT reply from active-mode
+    # messages and applies the host options after the upgrade.
+    proxy_opts = [mode: :passive, transport_opts: client_bind_opts(client_ip)]
 
     [
       mode: :passive,
