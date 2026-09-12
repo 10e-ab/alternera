@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   require Logger
 
   alias ReactiveProxy.Proxy.ConnectionRecorder
+  alias ReactiveProxy.Proxy.PoolManager
   alias ReactiveProxy.Proxy.StreamBudget
 
   alias ReactiveProxy.Proxy.Streaming.{
@@ -45,6 +46,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   @default_max_frame_size 16_384
   @default_max_concurrent_streams 100
   @default_idle_close_ms 30_000
+  # Share of a holder's advertised MAX_CONCURRENT_STREAMS at which the
+  # selection stops reusing it and spawns another connection for the key —
+  # the tenant's `http2_busy_threshold` when set (see `select_from_capacities/2`).
+  @default_busy_threshold 0.8
   # Default per-stream receive-window target (== the connector's
   # SETTINGS_INITIAL_WINDOW_SIZE cap, see
   # `H2Connector.initial_stream_recv_window/0`). The production acquire path
@@ -122,8 +127,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   @doc """
   Look up (or spawn) a holder for the given upstream key. Returns the
-  least-loaded non-draining holder; spawns a new one when all holders
-  for the key are at >= 80% of `MAX_CONCURRENT_STREAMS`.
+  least-loaded non-draining holder; spawns a new one when every holder
+  for the key is at or past the busy threshold of its advertised
+  `MAX_CONCURRENT_STREAMS` (the tenant's `http2_busy_threshold`, default
+  0.8), unless the key already has the tenant's
+  `http2_max_connections_per_host` holders open — then the least-loaded
+  holder with any headroom is reused, and when none has, the acquire
+  fails with `{:error, :h2_connections_exhausted}` (the codecs may bridge
+  to HTTP/1.1 on that when the tenant's `http2_fallback_to_http1` allows).
 
   Connect cost (TCP/TLS handshake + H2 preface + initial SETTINGS) is
   paid by the first acquisition for each key — `acquire/5` blocks
@@ -137,7 +148,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       omitted, the production `acquire/5` will source TLS options
       from tenant settings via `tenant_id`. (Tenant-settings sourcing
       is deferred to T045h's wiring.)
-    * `:idle_close_ms` — passed through to the holder.
+    * `:idle_close_ms` — passed through to the holder; defaults to the
+      tenant's `http2_idle_timeout_ms`.
+    * `:busy_threshold`, `:max_holders` — selection overrides (tests);
+      default to the tenant's `http2_busy_threshold` and
+      `http2_max_connections_per_host`.
   """
   @spec acquire(binary() | nil, binary(), pos_integer(), :http | :https, keyword()) ::
           {:ok, pid()} | {:error, term()}
@@ -175,9 +190,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # explicit caller override win and skips the settings lookup on the
     # registry fast path below.
     opts =
-      Keyword.put_new_lazy(opts, :connect_timeout_ms, fn ->
+      opts
+      |> Keyword.put_new_lazy(:connect_timeout_ms, fn ->
         ReactiveProxy.Settings.get_pool_setting(tenant_id, :upstream_connect_timeout_ms)
       end)
+      # Resolved once per acquire and carried into the coordinator so the
+      # post-lock re-scan in `do_acquire/5` selects by the same rules.
+      |> Keyword.put_new_lazy(:busy_threshold, fn ->
+        ReactiveProxy.Settings.get_pool_setting(tenant_id, :http2_busy_threshold)
+      end)
+      |> Keyword.put_new_lazy(:max_holders, fn ->
+        ReactiveProxy.Settings.get_pool_setting(tenant_id, :http2_max_connections_per_host)
+      end)
+      # The tenant's pool generation is the last key element: a settings save
+      # bumps it (`PoolManager.recreate_pools/3`), so this acquire misses every
+      # holder of the previous generation and spawns one under the new
+      # settings while the old ones drain.
+      |> Keyword.put_new_lazy(:generation, fn -> PoolManager.generation(tenant_id) end)
 
     # Fast path: registry hit without coordinator round-trip. The
     # coordinator only matters when no holder exists yet for this key
@@ -186,13 +215,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # `reverse_trusted?` is part of the key so reverse-proxy holders (which skip
     # the client-SSRF guard on their operator-configured fixed upstream) are
     # never reused by a forward request — that would inherit the SSRF bypass.
-    key =
-      {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false),
-       Keyword.get(opts, :client_identity_fp)}
+    key = holder_key(tenant_id, host, port, scheme, opts)
 
-    case pick_holder(key) do
+    case pick_holder(key, selection_opts(opts)) do
       {:ok, pid} ->
         {:ok, pid}
+
+      {:ok, pid, :saturated} ->
+        # At the tenant's connection limit and every holder past the busy
+        # threshold: reuse the least-loaded one, but this is the same
+        # outbound pressure a saturated spawn would report.
+        StreamBudget.report_outbound_pressure(tenant_id)
+        {:ok, pid}
+
+      {:exhausted, _saturated?} ->
+        StreamBudget.report_outbound_pressure(tenant_id)
+        {:error, :h2_connections_exhausted}
 
       {:spawn_new, saturated?} ->
         # No reusable holder — either none exist yet, or every one is ≥80% of
@@ -248,7 +286,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   def list_holders do
     entries =
       Registry.select(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, [
-        {{{:"$1", :"$2", :"$3", :"$4", :"$5", :"$6"}, :"$7", :_}, [],
+        {{{:"$1", :"$2", :"$3", :"$4", :"$5", :"$6", :_}, :"$7", :_}, [],
          [
            {{:"$1", :"$2", :"$3", :"$4", :"$7"}}
          ]}
@@ -286,28 +324,65 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   end
 
   @doc """
-  Forcibly terminate every H2 holder for `tenant_id`. Used by the
-  pool-recreation flow (`PoolManager`) when settings change in a way
-  that requires fresh upstream connections — matches the legacy
-  `MintPoolHttpClient.remove_pools/1` contract. Returns the count of
-  holders terminated.
+  Forcibly terminate every H2 holder for `tenant_id`, whatever its
+  generation. Behind the tenant page's "Force Apply Pools" and the protocol
+  settings save — streams in flight on the holders fail. Returns the count
+  of holders terminated.
   """
   @spec stop_tenant(binary() | nil) :: non_neg_integer()
   def stop_tenant(tenant_id) do
     pids =
       Registry.select(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, [
-        {{{:"$1", :_, :_, :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
+        {{{:"$1", :_, :_, :_, :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
       ])
 
-    Enum.each(pids, fn pid ->
-      _ =
-        DynamicSupervisor.terminate_child(
-          H2HolderSupervisor,
-          pid
-        )
-    end)
+    Enum.each(pids, &terminate_holder/1)
 
     length(pids)
+  end
+
+  @doc """
+  Pids of the tenant's holders registered under a generation older than
+  `generation` — the holders a recreation drains (`PoolManager`).
+  """
+  @spec stale_holder_pids(binary() | nil, non_neg_integer()) :: [pid()]
+  def stale_holder_pids(tenant_id, generation) do
+    Registry.select(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, [
+      {{{:"$1", :_, :_, :_, :_, :_, :"$2"}, :"$3", :_},
+       [{:andalso, {:==, :"$1", tenant_id}, {:<, :"$2", generation}}], [:"$3"]}
+    ])
+  end
+
+  @doc """
+  Terminate one holder. `{:error, :not_found}` when the pid is not a child
+  of `H2HolderSupervisor` (already gone, or an H1 pool's pid from a mixed
+  drain list).
+  """
+  @spec terminate_holder(pid()) :: :ok | {:error, :not_found}
+  def terminate_holder(pid) do
+    DynamicSupervisor.terminate_child(H2HolderSupervisor, pid)
+  end
+
+  @doc """
+  Ask a holder to close as soon as it carries no stream: it stops being
+  selectable (`capacity/1` reports it draining) and sends the upstream
+  `GOAWAY(NO_ERROR)` the moment its last stream is released — at once when
+  it is already idle. Idempotent. Used by `PoolManager` to drain the
+  holders of a retired generation without cutting a response short.
+  """
+  @spec close_when_idle(pid()) :: :ok
+  def close_when_idle(holder), do: GenServer.cast(holder, :close_when_idle)
+
+  @doc false
+  # The registry key: tenant, upstream authority, the two trust/identity
+  # elements and the tenant's pool generation. `H2AcquireCoordinator` keys
+  # its per-key serializer on the same tuple, so the two must not drift.
+  @spec holder_key(binary() | nil, binary(), pos_integer(), :http | :https, keyword()) ::
+          tuple()
+  def holder_key(tenant_id, host, port, scheme, opts) do
+    {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false),
+     Keyword.get(opts, :client_identity_fp),
+     Keyword.get_lazy(opts, :generation, fn -> PoolManager.generation(tenant_id) end)}
   end
 
   @doc false
@@ -318,13 +393,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   @spec do_acquire(binary() | nil, binary(), pos_integer(), :http | :https, keyword()) ::
           {:ok, pid()} | {:error, term()}
   def do_acquire(tenant_id, host, port, scheme, opts) do
-    key =
-      {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false),
-       Keyword.get(opts, :client_identity_fp)}
+    key = holder_key(tenant_id, host, port, scheme, opts)
 
-    case pick_holder(key) do
+    case pick_holder(key, selection_opts(opts)) do
       {:ok, pid} ->
         {:ok, pid}
+
+      {:ok, pid, :saturated} ->
+        {:ok, pid}
+
+      {:exhausted, _saturated?} ->
+        {:error, :h2_connections_exhausted}
 
       {:spawn_new, _saturated?} ->
         # Post-lock re-check inside the coordinator. The outbound-pressure
@@ -335,10 +414,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
-  defp pick_holder(key) do
+  # The tenant's selection rules, resolved in `pick_or_coordinate/5` and
+  # carried in `opts`; a direct `do_acquire/5` caller without them gets the
+  # global defaults.
+  defp selection_opts(opts) do
+    [
+      busy_threshold: Keyword.get(opts, :busy_threshold, @default_busy_threshold),
+      max_holders: Keyword.get(opts, :max_holders, :infinity)
+    ]
+  end
+
+  defp pick_holder(key, selection) do
     Registry.lookup(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key)
     |> Enum.map(fn {pid, _} -> {pid, candidate_capacity(pid, key)} end)
-    |> select_from_capacities()
+    |> select_from_capacities(selection)
   rescue
     # A raised exception here is NOT an expected condition (per-candidate
     # failures are absorbed by `candidate_capacity/2`) — it means
@@ -357,41 +446,61 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   end
 
   # Pure selection over `[{pid, capacity_result}]` (capacity_result is
-  # `{:ok, cap_map}` or `:skip` from `candidate_capacity/2`). Returns the
-  # least-loaded reusable holder as `{:ok, pid}`, or `{:spawn_new, saturated?}`
-  # where `saturated?` is true when at least one FINITE holder was ≥80% full
-  # and none were reusable — i.e. the pool is genuinely at capacity, not merely
-  # cold (no holders yet) or draining. `saturated?` drives the StreamBudget
-  # outbound-pressure signal in `do_acquire/5`.
+  # `{:ok, cap_map}` or `:skip` from `candidate_capacity/2`), under the
+  # tenant's rules:
+  #
+  #   * `:busy_threshold` — a finite holder at or past this share of its
+  #     `max_streams` is not reused while another connection may be opened;
+  #   * `:max_holders` — the number of non-draining holders the key may
+  #     have (`:infinity` = no cap).
+  #
+  # Returns the least-loaded holder under the threshold as `{:ok, pid}`;
+  # `{:spawn_new, saturated?}` when there is none and the cap allows one
+  # more, where `saturated?` is true when at least one FINITE holder was at
+  # the threshold — genuine capacity pressure, not a cold start or a
+  # draining holder; at the cap, `{:ok, pid, :saturated}` for the
+  # least-loaded holder that still has a free stream slot, or
+  # `{:exhausted, true}` when none has. `saturated?` drives the StreamBudget
+  # outbound-pressure signal in `acquire/5`.
   #
   # W8.4: each candidate is guarded individually by `candidate_capacity/2`, so
   # one dead/misbehaving holder only loses ITS candidacy — it never aborts the
   # whole scan (which would force a surplus upstream connection, against FR-037).
   @doc false
-  @spec select_from_capacities([{pid(), {:ok, map()} | :skip}]) ::
-          {:ok, pid()} | {:spawn_new, boolean()}
-  def select_from_capacities(caps) when is_list(caps) do
-    caps
-    |> Enum.reduce({nil, false}, fn
-      {_pid, :skip}, acc ->
-        acc
+  @spec select_from_capacities([{pid(), {:ok, map()} | :skip}], keyword()) ::
+          {:ok, pid()} | {:ok, pid(), :saturated} | {:spawn_new, boolean()} | {:exhausted, true}
+  def select_from_capacities(caps, selection \\ []) when is_list(caps) do
+    threshold = Keyword.get(selection, :busy_threshold, @default_busy_threshold)
+    max_holders = Keyword.get(selection, :max_holders, :infinity)
 
-      {_pid, {:ok, %{draining?: true}}}, acc ->
-        acc
+    live =
+      for {pid, {:ok, %{open_streams: open, max_streams: max} = cap}} <- caps,
+          not Map.get(cap, :draining?, false),
+          do: {pid, open, max}
 
-      {pid, {:ok, %{open_streams: open, max_streams: :infinity}}}, {best, sat} ->
-        {choose_best(best, pid, open, :infinity), sat}
+    {best, headroom, saturated?} =
+      Enum.reduce(live, {nil, nil, false}, fn
+        {pid, open, :infinity}, {best, headroom, sat} ->
+          {choose_best(best, pid, open, :infinity), choose_best(headroom, pid, open, :infinity),
+           sat}
 
-      {pid, {:ok, %{open_streams: open, max_streams: max}}}, {best, sat} ->
-        if open / max >= 0.80 do
-          {best, true}
-        else
-          {choose_best(best, pid, open, max), sat}
-        end
-    end)
-    |> case do
-      {nil, saturated?} -> {:spawn_new, saturated?}
-      {{pid, _ratio}, _saturated?} -> {:ok, pid}
+        {pid, open, max}, {best, headroom, sat} ->
+          headroom = if open < max, do: choose_best(headroom, pid, open, max), else: headroom
+
+          if open / max >= threshold do
+            {best, headroom, true}
+          else
+            {choose_best(best, pid, open, max), headroom, sat}
+          end
+      end)
+
+    at_cap? = is_integer(max_holders) and length(live) >= max(max_holders, 1)
+
+    cond do
+      best != nil -> {:ok, elem(best, 0)}
+      not at_cap? -> {:spawn_new, saturated?}
+      headroom != nil -> {:ok, elem(headroom, 0), :saturated}
+      true -> {:exhausted, true}
     end
   end
 
@@ -503,7 +612,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             # stream can't pin the shared window.
             local_initial_window_size: window_target,
             conn_window_target: conn_window_target_for(window_target),
-            idle_close_ms: Keyword.get(opts, :idle_close_ms, @default_idle_close_ms),
+            # The tenant's `http2_idle_timeout_ms` (global default 30 s) —
+            # fixed for the holder's lifetime, like the window targets above.
+            idle_close_ms:
+              Keyword.get_lazy(opts, :idle_close_ms, fn ->
+                ReactiveProxy.Settings.get_pool_setting(tenant_id, :http2_idle_timeout_ms)
+              end),
             outbound_record_id: record_id
           ]
 
@@ -511,12 +625,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         # via the :registry_key opt. This way the registered pid is the
         # holder's, not the caller's.
         holder_opts =
-          Keyword.put(
-            holder_opts,
-            :registry_key,
-            {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false),
-             Keyword.get(opts, :client_identity_fp)}
-          )
+          Keyword.put(holder_opts, :registry_key, holder_key(tenant_id, host, port, scheme, opts))
 
         case H2HolderSupervisor.start_holder(holder_opts) do
           {:ok, holder} ->
@@ -854,6 +963,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           # GOAWAY drain state
           draining?: false,
           peer_last_stream_id: nil,
+          # `close_when_idle/1` (pool recreation): GOAWAY + stop as soon as
+          # the stream map is empty instead of waiting for the idle timer.
+          close_when_idle?: false,
           # Upstream GOAWAY error-code name, recorded on the
           # outbound_connections row at terminate (set-once).
           goaway_error_code: nil,
@@ -1192,6 +1304,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # folded into the connection accounting by release_stream/3).
     state = %{state | flow: H2FlowControl.ack_recv(state.flow, sid, nbytes)}
     {:noreply, state |> maybe_send_window_update(0) |> maybe_send_window_update(sid)}
+  end
+
+  def handle_cast(:close_when_idle, state) do
+    # Retired by a pool recreation: drop out of selection now and close as
+    # soon as nothing is in flight. An already idle holder closes at once
+    # (`:idle_close` sends GOAWAY(NO_ERROR) and stops when no stream is open).
+    state = %{state | close_when_idle?: true, draining?: true}
+    if map_size(state.streams) == 0, do: send(self(), :idle_close)
+    {:noreply, state}
   end
 
   # Defensive catch-all — same rationale as the handle_call catch-all above.
@@ -2423,7 +2544,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         # isn't left waiting on acks that will never arrive.
         new_state = maybe_send_window_update(new_state, 0)
 
-        if map_size(new_state.streams) == 0, do: arm_idle_timer(new_state), else: new_state
+        cond do
+          map_size(new_state.streams) > 0 ->
+            new_state
+
+          new_state.close_when_idle? ->
+            # Retired holder: its last stream just ended, close now.
+            send(self(), :idle_close)
+            new_state
+
+          true ->
+            arm_idle_timer(new_state)
+        end
     end
   end
 

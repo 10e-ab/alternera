@@ -381,8 +381,8 @@ defmodule ReactiveProxy.Mcp do
     tool :update_tenant_pool, ReactiveProxy.Mcp.SettingsTools, :update_tenant_pool do
       description """
       Update connection pool tuning. Set to null for global defaults.
-      Fields: http1_pool_size, http2_max_connections_per_host,
-      timeouts, retry settings, fallback options.
+      Fields: streaming_h1_pool_size, http2_max_connections_per_host,
+      http2_busy_threshold, http2_fallback_to_http1, timeouts.
       """
     end
 

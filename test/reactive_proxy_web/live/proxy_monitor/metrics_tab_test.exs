@@ -213,10 +213,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=metrics")
 
       html = render(view)
-      # Check for HTTP/2 settings
+      # Check for HTTP/2 settings (the legacy pool's queue/retry rows are gone)
       assert html =~ "Max Connections"
       assert html =~ "Busy Threshold"
-      assert html =~ "Queue Timeout"
+      assert html =~ "Fallback to HTTP/1.1"
+      refute html =~ "Queue Timeout"
     end
 
     test "displays pools by host section", %{conn: conn} do

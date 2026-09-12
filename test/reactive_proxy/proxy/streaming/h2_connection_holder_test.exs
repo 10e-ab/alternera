@@ -149,19 +149,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       # Pre-fix the rescue/catch wrapped the WHOLE reduce: one bad candidate
       # aborted the scan → :spawn_new even though a healthy registered holder
       # existed → surplus upstream connections (against FR-037).
-      # 6-tuple key: `false` is the feature-026 `reverse_trusted?` element and
-      # the trailing `nil` the feature-028 `client_identity_fp` element that
-      # acquire/5 adds for the normal/forward path.
+      # 7-tuple key: `false` is the feature-026 `reverse_trusted?` element,
+      # the `nil` the feature-028 `client_identity_fp` element that acquire/5
+      # adds for the normal/forward path, and the trailing `0` the tenant's
+      # pool generation (bumped by a settings save).
       key =
         {"w84-tenant-#{System.unique_integer([:positive])}", "upstream.example", 443, :https,
-         false, nil}
+         false, nil, 0}
 
       {healthy, _peer} = loopback_pair_with_holder(registry_key: key)
 
       {:ok, stub} = BadCapacityStub.start(key)
       on_exit(fn -> if Process.alive?(stub), do: Process.exit(stub, :kill) end)
 
-      {tenant, host, port, scheme, _reverse_trusted?, _client_identity_fp} = key
+      {tenant, host, port, scheme, _reverse_trusted?, _client_identity_fp, _generation} = key
 
       assert {:ok, ^healthy} =
                H2ConnectionHolder.acquire(tenant, host, port, scheme, connect_timeout_ms: 200)
@@ -172,10 +173,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
     test "emits [:streaming, :h2_holder, :acquire] with the span and result" do
       key =
         {"acq-tel-tenant-#{System.unique_integer([:positive])}", "upstream.example", 443, :https,
-         false, nil}
+         false, nil, 0}
 
       {healthy, _peer} = loopback_pair_with_holder(registry_key: key)
-      {tenant, host, port, scheme, _, _} = key
+      {tenant, host, port, scheme, _, _, _} = key
 
       handler_id = {__MODULE__, :acquire_telemetry, make_ref()}
       test_pid = self()
@@ -1382,4 +1383,138 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
                ])
     end
   end
+
+  # ── select_from_capacities/2: the tenant's busy threshold + connection cap ──
+  # `http2_busy_threshold` and `http2_max_connections_per_host` arrive as the
+  # `:busy_threshold` / `:max_holders` selection opts.
+  describe "select_from_capacities/2 — tenant rules" do
+    test "the busy threshold decides when a holder stops being reused" do
+      p = fake_pid()
+      caps = [{p, {:ok, %{open_streams: 60, max_streams: 100, draining?: false}}}]
+
+      assert {:ok, ^p} = H2ConnectionHolder.select_from_capacities(caps, busy_threshold: 1.0)
+
+      assert {:spawn_new, true} =
+               H2ConnectionHolder.select_from_capacities(caps, busy_threshold: 0.5)
+    end
+
+    test "at the connection cap the least-loaded holder with a free slot is reused, flagged saturated" do
+      fuller = fake_pid()
+      emptier = fake_pid()
+
+      caps = [
+        {fuller, {:ok, %{open_streams: 99, max_streams: 100, draining?: false}}},
+        {emptier, {:ok, %{open_streams: 90, max_streams: 100, draining?: false}}}
+      ]
+
+      assert {:spawn_new, true} = H2ConnectionHolder.select_from_capacities(caps, max_holders: 3)
+
+      assert {:ok, ^emptier, :saturated} =
+               H2ConnectionHolder.select_from_capacities(caps, max_holders: 2)
+    end
+
+    test "at the connection cap with every holder full the acquire is exhausted" do
+      a = fake_pid()
+      b = fake_pid()
+
+      caps = [
+        {a, {:ok, %{open_streams: 100, max_streams: 100, draining?: false}}},
+        {b, {:ok, %{open_streams: 100, max_streams: 100, draining?: false}}}
+      ]
+
+      assert {:exhausted, true} = H2ConnectionHolder.select_from_capacities(caps, max_holders: 2)
+    end
+
+    test "draining holders do not count toward the cap" do
+      draining = fake_pid()
+      full = fake_pid()
+
+      caps = [
+        {draining, {:ok, %{draining?: true}}},
+        {full, {:ok, %{open_streams: 100, max_streams: 100, draining?: false}}}
+      ]
+
+      assert {:spawn_new, true} = H2ConnectionHolder.select_from_capacities(caps, max_holders: 2)
+    end
+
+    test "an :infinity holder is reused at the cap without a saturation flag" do
+      p = fake_pid()
+      caps = [{p, {:ok, %{open_streams: 5_000, max_streams: :infinity, draining?: false}}}]
+
+      assert {:ok, ^p} = H2ConnectionHolder.select_from_capacities(caps, max_holders: 1)
+    end
+  end
+
+  # ── pool recreation: stale-generation lookup + close_when_idle/1 ───────────
+  describe "pool recreation support" do
+    test "stale_holder_pids/2 lists the tenant's holders below a generation" do
+      tenant = "gen-tenant-#{System.unique_integer([:positive])}"
+      key = {tenant, "upstream.example", 443, :https, false, nil, 0}
+      {holder, _peer} = loopback_pair_with_holder(registry_key: key, tenant_id: tenant)
+
+      assert H2ConnectionHolder.stale_holder_pids(tenant, 0) == []
+      assert H2ConnectionHolder.stale_holder_pids(tenant, 1) == [holder]
+      assert H2ConnectionHolder.stale_holder_pids("other-tenant", 1) == []
+    end
+
+    test "close_when_idle/1 on an idle holder sends GOAWAY and stops it" do
+      {holder, peer} = loopback_pair_with_holder()
+      Process.unlink(holder)
+      ref = Process.monitor(holder)
+
+      :ok = H2ConnectionHolder.close_when_idle(holder)
+
+      assert_receive {:DOWN, ^ref, :process, ^holder, :normal}, 2_000
+      assert goaway_received?(peer)
+    end
+
+    test "close_when_idle/1 on a busy holder waits for its last stream" do
+      {holder, _peer} = loopback_pair_with_holder()
+      Process.unlink(holder)
+      ref = Process.monitor(holder)
+
+      {:ok, handle} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":path", "/"}, {":authority", "u"}],
+          true
+        )
+
+      :ok = H2ConnectionHolder.close_when_idle(holder)
+
+      # Retired: no longer selectable, but the open stream keeps it alive.
+      assert {:ok, %{draining?: true, open_streams: 1}} = H2ConnectionHolder.capacity(holder)
+      refute_receive {:DOWN, ^ref, :process, ^holder, _}, 200
+
+      GenServer.cast(holder, {:reset_stream, handle.upstream_stream_id, 0x8})
+      assert_receive {:DOWN, ^ref, :process, ^holder, :normal}, 2_000
+    end
+  end
+
+  # Scan the peer socket for a GOAWAY frame (type 0x7) among whatever the
+  # holder wrote, one frame at a time.
+  defp goaway_received?(peer, acc \\ <<>>) do
+    case :gen_tcp.recv(peer, 0, 1_000) do
+      {:ok, bytes} ->
+        scan_for_goaway(acc <> bytes, peer)
+
+      {:error, _} ->
+        scan_frames(acc)
+    end
+  end
+
+  defp scan_for_goaway(buf, peer) do
+    case scan_frames(buf) do
+      true -> true
+      false -> goaway_received?(peer, buf)
+    end
+  end
+
+  defp scan_frames(<<len::24, type, _flags, _sid::32, rest::binary>>)
+       when byte_size(rest) >= len do
+    <<_payload::binary-size(^len), tail::binary>> = rest
+    type == 0x7 or scan_frames(tail)
+  end
+
+  defp scan_frames(_), do: false
 end

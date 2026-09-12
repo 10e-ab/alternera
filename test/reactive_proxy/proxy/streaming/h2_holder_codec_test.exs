@@ -712,7 +712,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     # Snapshot the registry — exactly one holder for the upstream key.
     # 5-tuple key: trailing `false` is the feature-026 reverse_trusted? element
     # (false = normal/forward path).
-    key = {"shared-tenant", "127.0.0.1", upstream_port, :http, false, nil}
+    key = {"shared-tenant", "127.0.0.1", upstream_port, :http, false, nil, 0}
     holders_after_first = Registry.lookup(H2HolderRegistry, key)
     assert length(holders_after_first) == 1
     [{holder_pid_1, _}] = holders_after_first
@@ -1166,7 +1166,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb))
 
     # Wait for the holder to come up, then kill it brutally.
-    key = {tenant_id, "127.0.0.1", upstream_port, :http, false, nil}
+    key = {tenant_id, "127.0.0.1", upstream_port, :http, false, nil, 0}
 
     holder =
       Enum.reduce_while(1..100, nil, fn _, _ ->
@@ -1452,13 +1452,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     [{holder_a, _}] =
       Registry.lookup(
         H2HolderRegistry,
-        {"tenant-A", "127.0.0.1", upstream_port, :http, false, nil}
+        {"tenant-A", "127.0.0.1", upstream_port, :http, false, nil, 0}
       )
 
     [{holder_b, _}] =
       Registry.lookup(
         H2HolderRegistry,
-        {"tenant-B", "127.0.0.1", upstream_port, :http, false, nil}
+        {"tenant-B", "127.0.0.1", upstream_port, :http, false, nil, 0}
       )
 
     assert holder_a != holder_b

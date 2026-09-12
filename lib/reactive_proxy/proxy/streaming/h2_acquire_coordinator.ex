@@ -55,9 +55,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
   @spec acquire(binary() | nil, binary(), pos_integer(), :http | :https, keyword()) ::
           {:ok, pid()} | {:error, term()}
   def acquire(tenant_id, host, port, scheme, opts) do
-    key =
-      {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false),
-       Keyword.get(opts, :client_identity_fp)}
+    key = H2ConnectionHolder.holder_key(tenant_id, host, port, scheme, opts)
 
     args = {tenant_id, host, port, scheme, opts}
 

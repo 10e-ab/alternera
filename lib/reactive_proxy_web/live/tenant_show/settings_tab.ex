@@ -36,16 +36,11 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   ]
 
   @pool_tuning_fields [
-    :http1_pool_size,
     :streaming_h1_pool_size,
     :http1_pool_timeout_ms,
     :http1_idle_timeout_ms,
     :http2_max_connections_per_host,
     :http2_busy_threshold,
-    :http2_call_timeout_ms,
-    :http2_queue_timeout_ms,
-    :http2_retry_max_attempts,
-    :http2_retry_wait_increment_ms,
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
     :read_timeout_ms,
@@ -524,17 +519,12 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   defp build_section_update_params("pool_tuning", params) do
     %{
-      http1_pool_size: parse_integer_field(params["http1_pool_size"]),
       streaming_h1_pool_size: parse_integer_field(params["streaming_h1_pool_size"]),
       http1_pool_timeout_ms: parse_integer_field(params["http1_pool_timeout_ms"]),
       http1_idle_timeout_ms: parse_integer_field(params["http1_idle_timeout_ms"]),
       http2_max_connections_per_host:
         parse_integer_field(params["http2_max_connections_per_host"]),
       http2_busy_threshold: parse_float_field(params["http2_busy_threshold"]),
-      http2_call_timeout_ms: parse_integer_field(params["http2_call_timeout_ms"]),
-      http2_queue_timeout_ms: parse_integer_field(params["http2_queue_timeout_ms"]),
-      http2_retry_max_attempts: parse_integer_field(params["http2_retry_max_attempts"]),
-      http2_retry_wait_increment_ms: parse_integer_field(params["http2_retry_wait_increment_ms"]),
       http2_fallback_to_http1: parse_boolean_field(params["http2_fallback_to_http1"]),
       http2_idle_timeout_ms: parse_integer_field(params["http2_idle_timeout_ms"]),
       read_timeout_ms: parse_integer_field(params["read_timeout_ms"]),
@@ -731,10 +721,11 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     pool_settings_changed = pool_tuning_settings_changed?(update_params, tenant)
 
     if pool_settings_changed do
-      # Use graceful pool recreation
+      # Graceful recreation: requests from now on get pools built under the
+      # new values; the existing pools are closed once idle (PoolManager).
       case PoolManager.recreate_pools(tenant.id, update_params) do
         {:ok, status} ->
-          Logger.info("Initiated graceful pool recreation for tenant #{tenant.id}: #{status}")
+          Logger.info("Pool recreation for tenant #{tenant.id}: #{status}")
 
         {:error, :already_recreating} ->
           Logger.warning("Pool recreation already in progress for tenant #{tenant.id}")

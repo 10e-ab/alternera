@@ -17,9 +17,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   same key, the loser sees `{:error, {:already_started, pid}}` from
   `DynamicSupervisor.start_child/2` and returns the winner's pid — no
   separate coordinator GenServer needed.
+
+  ## Generations
+
+  The last key element is the tenant's pool generation
+  (`PoolManager.generation/1`). A settings save bumps it, so the next
+  `acquire/5` misses the registry and spawns a pool under the new settings
+  while the previous generation's pools drain (`PoolManager`).
   """
 
   require Logger
+
+  alias ReactiveProxy.Proxy.PoolManager
 
   alias ReactiveProxy.Proxy.Streaming.{
     H1Connection,
@@ -32,10 +41,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   @default_size 16
   @default_checkout_timeout_ms 5_000
 
+  @doc "Workers per pool key when the tenant sets no `streaming_h1_pool_size`."
+  @spec default_size() :: pos_integer()
+  def default_size, do: @default_size
+
   @type key ::
           {tenant_id :: binary() | nil, host :: binary(), port :: pos_integer(),
            scheme :: :http | :https, reverse_trusted? :: boolean(),
-           client_identity_fp :: binary() | nil}
+           client_identity_fp :: binary() | nil, generation :: non_neg_integer()}
 
   @type fun_result :: {:ok, term(), H1Connection.t()} | {:close, term()} | {:error, term()}
 
@@ -58,7 +71,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
     # changes the key, stranding old pools for the sweeper instead of
     # needing any invalidation plumbing (FR-009).
     client_identity_fp = Keyword.get(opts, :client_identity_fp)
-    key = {tenant_id, host, port, scheme, reverse_trusted?, client_identity_fp}
+
+    key =
+      {tenant_id, host, port, scheme, reverse_trusted?, client_identity_fp,
+       PoolManager.generation(tenant_id)}
 
     # The registry drops a dead pool's entry asynchronously (its monitor
     # fires after the exit), so a lookup right after `stop_tenant/1` — the
@@ -91,7 +107,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
         ]
   def list_pools do
     Registry.select(H1PoolRegistry, [
-      {{{:"$1", :"$2", :"$3", :"$4", :"$5", :"$6"}, :"$7", :_}, [],
+      {{{:"$1", :"$2", :"$3", :"$4", :"$5", :"$6", :_}, :"$7", :_}, [],
        [
          %{
            tenant_id: :"$1",
@@ -106,24 +122,43 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   end
 
   @doc """
-  Forcibly terminate every H1 pool for `tenant_id`. Used by the
-  pool-recreation flow (`PoolManager`) when settings change in a way
-  that requires fresh pools — matches the legacy
-  `MintPoolHttpClient.remove_pools/1` contract. Returns the count of
-  pools terminated.
+  Forcibly terminate every H1 pool for `tenant_id`, whatever its
+  generation. Behind the tenant page's "Force Apply Pools" and the protocol
+  settings save — requests in flight on the pools fail. Returns the count
+  of pools terminated.
   """
   @spec stop_tenant(binary() | nil) :: non_neg_integer()
   def stop_tenant(tenant_id) do
     pids =
       Registry.select(H1PoolRegistry, [
-        {{{:"$1", :_, :_, :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
+        {{{:"$1", :_, :_, :_, :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
       ])
 
-    Enum.each(pids, fn pid ->
-      _ = DynamicSupervisor.terminate_child(H1PoolSupervisor, pid)
-    end)
+    Enum.each(pids, &terminate_pool/1)
 
     length(pids)
+  end
+
+  @doc """
+  Pids of the tenant's pools registered under a generation older than
+  `generation` — the pools a recreation drains (`PoolManager`).
+  """
+  @spec stale_pool_pids(binary() | nil, non_neg_integer()) :: [pid()]
+  def stale_pool_pids(tenant_id, generation) do
+    Registry.select(H1PoolRegistry, [
+      {{{:"$1", :_, :_, :_, :_, :_, :"$2"}, :"$3", :_},
+       [{:andalso, {:==, :"$1", tenant_id}, {:<, :"$2", generation}}], [:"$3"]}
+    ])
+  end
+
+  @doc """
+  Terminate one pool. `:ok` when it was terminated, `{:error, :not_found}`
+  when the pid is not a pool of `H1PoolSupervisor` (already gone, or a
+  holder's pid handed over by a mixed drain list).
+  """
+  @spec terminate_pool(pid()) :: :ok | {:error, :not_found}
+  def terminate_pool(pid) do
+    DynamicSupervisor.terminate_child(H1PoolSupervisor, pid)
   end
 
   @doc """
@@ -305,7 +340,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   ## ── internals ─────────────────────────────────────────────────────────
 
   defp spawn_pool(key, host, port, scheme, opts) do
-    {tenant_id, _, _, _, _, _} = key
+    {tenant_id, _, _, _, _, _, _generation} = key
 
     worker_args =
       [

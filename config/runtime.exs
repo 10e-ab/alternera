@@ -456,19 +456,15 @@ if inbound_overrides != [], do: config(:reactive_proxy, :inbound, inbound_overri
 # Only set when environment variables are explicitly provided.
 #
 # Environment variables:
-# REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE: HTTP/1.1 connections per tenant/host
 # REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS: Timeout to acquire connection from pool
 # REACTIVE_PROXY_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS: HTTP/1.1 idle connection timeout
 # REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK: Fallback if server doesn't advertise
 # REACTIVE_PROXY_OUTBOUND_HTTP2_MAX_CONNECTIONS_PER_HOST: Max HTTP/2 connections per host
 # REACTIVE_PROXY_OUTBOUND_HTTP2_BUSY_THRESHOLD: Threshold (0.0-1.0) for busy connection
-# REACTIVE_PROXY_OUTBOUND_HTTP2_QUEUE_TIMEOUT_MS: Timeout for waiting in HTTP/2 queue
+# REACTIVE_PROXY_OUTBOUND_HTTP2_IDLE_TIMEOUT_MS: Idle close for an upstream HTTP/2 connection
 # REACTIVE_PROXY_OUTBOUND_RESPONSE_TIMEOUT_MS: Wait for upstream server to respond
 outbound_overrides =
   [
-    if(val = env_int.("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_SIZE"),
-      do: {:http1_pool_size, val}
-    ),
     if(val = env_int.("REACTIVE_PROXY_OUTBOUND_HTTP1_POOL_TIMEOUT_MS"),
       do: {:http1_pool_timeout_ms, val}
     ),
@@ -484,14 +480,8 @@ outbound_overrides =
     if(val = env_float.("REACTIVE_PROXY_OUTBOUND_HTTP2_BUSY_THRESHOLD"),
       do: {:http2_busy_threshold, val}
     ),
-    if(val = env_int.("REACTIVE_PROXY_OUTBOUND_HTTP2_QUEUE_TIMEOUT_MS"),
-      do: {:http2_queue_timeout_ms, val}
-    ),
-    if(val = env_int.("REACTIVE_PROXY_OUTBOUND_HTTP2_RETRY_MAX_ATTEMPTS"),
-      do: {:http2_retry_max_attempts, val}
-    ),
-    if(val = env_int.("REACTIVE_PROXY_OUTBOUND_HTTP2_RETRY_WAIT_INCREMENT_MS"),
-      do: {:http2_retry_wait_increment_ms, val}
+    if(val = env_int.("REACTIVE_PROXY_OUTBOUND_HTTP2_IDLE_TIMEOUT_MS"),
+      do: {:http2_idle_timeout_ms, val}
     ),
     # Support both old and new env var names for backward compatibility.
     # env_int returns nil when unset, so || chains to the fallback var.

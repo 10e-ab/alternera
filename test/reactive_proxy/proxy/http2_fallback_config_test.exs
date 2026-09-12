@@ -84,13 +84,6 @@ defmodule ReactiveProxy.Proxy.Http2FallbackConfigTest do
       assert Settings.get_pool_setting(tenant.id, :http2_fallback_to_http1) == false
     end
 
-    test "http2_call_timeout_ms is included in pool config", %{tenant: tenant} do
-      config = Settings.get_pool_config(tenant.id)
-
-      assert is_integer(config.http2_call_timeout_ms)
-      assert config.http2_call_timeout_ms > 0
-    end
-
     test "false boolean values are not overridden by defaults" do
       # Test with a non-existent tenant where we manually populate the cache
       # to ensure the nil-vs-false distinction works

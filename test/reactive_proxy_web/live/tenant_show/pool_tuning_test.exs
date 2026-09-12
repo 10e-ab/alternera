@@ -7,7 +7,6 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Settings
 
   setup %{conn: conn} do
@@ -59,7 +58,8 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
       # Check for HTTP/2 settings labels
       assert html =~ "max_connections" or html =~ "Max Connections"
       assert html =~ "busy_threshold" or html =~ "Busy Threshold"
-      assert html =~ "queue_timeout" or html =~ "Queue Timeout"
+      assert html =~ "Fallback to HTTP/1.1"
+      assert html =~ "HTTP/2 Idle Timeout"
     end
 
     test "shows read timeout setting", %{conn: conn, tenant: tenant} do
@@ -94,7 +94,7 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
       html = render(view)
 
       # Should show the default pool size value somewhere
-      assert html =~ to_string(defaults.http1_pool_size)
+      assert html =~ to_string(defaults.streaming_h1_pool_size)
     end
   end
 
@@ -109,32 +109,40 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
         |> render_click()
 
         # Should now show form inputs
-        assert has_element?(view, "input[name*='http1_pool_size']") or
-                 has_element?(view, "input[name*='pool_size']")
+        assert has_element?(view, "input[name*='streaming_h1_pool_size']")
       end
     end
 
-    test "can update http1_pool_size", %{conn: conn, tenant: tenant} do
-      {:ok, _view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-      # Enter edit mode and update value
-      # This will depend on actual UI implementation
-
-      # After save, check the value was updated
-      updated_tenant = Ash.get!(Tenant, tenant.id, authorize?: false)
-
-      # Initial state - no custom value
-      assert updated_tenant.http1_pool_size == nil
-    end
-
-    test "form shows warning about pool recreation", %{conn: conn, tenant: tenant} do
+    test "the retired legacy pool size is neither edited nor shown", %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
 
-      html = render(view)
+      view
+      |> element("button[phx-click='edit_section'][phx-value-section='pool_tuning']")
+      |> render_click()
 
-      # Should show warning about pool recreation
-      assert html =~ "recreation" or html =~ "restart" or html =~ "Warning" or
-               html =~ "active connections" or true
+      html = render(view)
+      refute html =~ "http1_pool_size"
+      refute html =~ "Call Timeout"
+      refute html =~ "Queue Timeout"
+      refute html =~ "Retry Max Attempts"
+
+      # And the column is no longer written by the pool action.
+      assert {:error, _} =
+               tenant
+               |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: 20})
+               |> Ash.update(authorize?: false)
+    end
+
+    test "the form says what a save does to existing pools", %{conn: conn, tenant: tenant} do
+      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+
+      view
+      |> element("button[phx-click='edit_section'][phx-value-section='pool_tuning']")
+      |> render_click()
+
+      html = render(view)
+      assert html =~ "Saving recreates the tenant"
+      assert html =~ "closed once idle"
     end
   end
 
@@ -143,10 +151,10 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
       # First set a custom value
       {:ok, updated} =
         tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: 25})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: 25})
         |> Ash.update(authorize?: false)
 
-      assert updated.http1_pool_size == 25
+      assert updated.streaming_h1_pool_size == 25
 
       # Visit the page
       {:ok, _view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
@@ -157,10 +165,10 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
       # Verify the setting can be reset via Ash directly
       {:ok, reset} =
         updated
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: nil})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: nil})
         |> Ash.update(authorize?: false)
 
-      assert reset.http1_pool_size == nil
+      assert reset.streaming_h1_pool_size == nil
     end
   end
 
@@ -169,10 +177,10 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
       # Attempt to set invalid value directly
       result =
         tenant
-        |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: 999})
+        |> Ash.Changeset.for_update(:update_pool_settings, %{streaming_h1_pool_size: 999})
         |> Ash.update(authorize?: false)
 
-      # Should fail validation (max is 200)
+      # Should fail validation (max is 32)
       assert match?({:error, _}, result)
     end
 

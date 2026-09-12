@@ -225,8 +225,9 @@ config :reactive_proxy,
     # and dynamically increases via SETTINGS update once upstream capacity is discovered.
     inbound_http2_initial_max_concurrent_streams: 10,
 
-    # Outbound HTTP/1.1 (proxy -> upstream)
-    outbound_http1_pool_size: 20,
+    # Outbound HTTP/1.1 (proxy -> upstream). The streaming pool's worker count
+    # per upstream key is `H1ConnectionPool.default_size/0` (16), overridden
+    # per tenant by `streaming_h1_pool_size`; there is no global knob for it.
     # Pool checkout timeout: how long a caller waits to acquire a pooled connection.
     # 30s handles HTTP/2→HTTP/1 fan-out where many multiplexed streams compete
     # for a limited pool of HTTP/1.1 connections to the same upstream.
@@ -245,17 +246,17 @@ config :reactive_proxy,
     # RFC 7540: If MAX_CONCURRENT_STREAMS is not advertised, there is no limit.
     # The proxy correctly interprets nil as :infinity per the spec.
     outbound_http2_max_concurrent_streams_fallback: 100,
+    # H2 holder selection (per upstream key): the connection cap, and the
+    # share of a connection's advertised MAX_CONCURRENT_STREAMS at which the
+    # proxy opens another one. Tenants override both.
     outbound_http2_max_connections_per_host: 20,
     outbound_http2_busy_threshold: 0.8,
-    outbound_http2_call_timeout_ms: 30_000,
-    outbound_http2_queue_timeout_ms: 2_000,
-    # Retry configuration for HTTP/2 requests after queue wait
-    # Uses progressive backoff: 1s, 2s, 3s (total 6s with 3 retries)
-    outbound_http2_retry_max_attempts: 3,
-    outbound_http2_retry_wait_increment_ms: 1_000,
-    # Idle timeout for HTTP/2 connections with no active requests (2 minutes)
-    # Longer than HTTP/1.1 (10s) since HTTP/2 connections are more expensive to establish
-    outbound_http2_idle_timeout_ms: 120_000,
+    # At the cap with every connection full: serve over HTTP/1.1 (true) or
+    # refuse the stream (false). Tenants override.
+    outbound_http2_fallback_to_http1: true,
+    # Idle close for an upstream HTTP/2 connection with no open stream.
+    # Matches H2ConnectionHolder's own default; tenants override.
+    outbound_http2_idle_timeout_ms: 30_000,
 
     # Shared outbound read timeout - timeout between receiving data chunks
     # 60s aligns with NGINX proxy_read_timeout / Apache ProxyTimeout defaults
@@ -428,7 +429,8 @@ config :reactive_proxy,
     http1_idle_threshold_ms: 300_000,
     # HTTP/2 queue polling
     http2_queue_poll_interval_ms: 20,
-    # Pool drain (graceful shutdown)
+    # Pool recreation drain (PoolManager): how long retired pools may stay
+    # busy before they are terminated, and how often idle ones are collected
     drain_timeout_ms: 30_000,
     drain_poll_interval_ms: 100,
     # Flow control retry interval (H2StreamWriter)

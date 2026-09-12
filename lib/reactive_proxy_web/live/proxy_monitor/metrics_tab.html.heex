@@ -1010,9 +1010,9 @@
           </h4>
           <dl class="space-y-2">
             <div class="flex justify-between">
-              <dt class="text-sm text-gray-500 dark:text-gray-300">Pool Size</dt>
+              <dt class="text-sm text-gray-500 dark:text-gray-300">Streaming Pool Size</dt>
               <dd class="text-sm font-medium text-gray-900 dark:text-white">
-                {@pool_config.http1_pool_size}
+                {@pool_config.streaming_h1_pool_size}
               </dd>
             </div>
             <div class="flex justify-between">
@@ -1046,24 +1046,6 @@
               <dt class="text-sm text-gray-500 dark:text-gray-300">Busy Threshold</dt>
               <dd class="text-sm font-medium text-gray-900 dark:text-white">
                 {@pool_config.http2_busy_threshold}
-              </dd>
-            </div>
-            <div class="flex justify-between">
-              <dt class="text-sm text-gray-500 dark:text-gray-300">Queue Timeout</dt>
-              <dd class="text-sm font-medium text-gray-900 dark:text-white">
-                {@pool_config.http2_queue_timeout_ms} ms
-              </dd>
-            </div>
-            <div class="flex justify-between">
-              <dt class="text-sm text-gray-500 dark:text-gray-300">Retry Attempts</dt>
-              <dd class="text-sm font-medium text-gray-900 dark:text-white">
-                {@pool_config.http2_retry_max_attempts}
-              </dd>
-            </div>
-            <div class="flex justify-between">
-              <dt class="text-sm text-gray-500 dark:text-gray-300">Retry Increment</dt>
-              <dd class="text-sm font-medium text-gray-900 dark:text-white">
-                {@pool_config.http2_retry_wait_increment_ms} ms
               </dd>
             </div>
             <div class="flex justify-between">
