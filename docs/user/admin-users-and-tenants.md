@@ -55,9 +55,9 @@ authentications for that user are revoked at the same time.
 
 Users change their own password under **Settings → Security** (see
 [Your account](your-account.md#security)). From the Admin Panel, **Send
-Password Reset** on a user's page emails a reset link to the user. The
-email-based reset is refused on an unlicensed installation, even with a valid
-link; there the console command below is the only reset.
+Password Reset** on a user's page emails a reset link to the user. On an
+unlicensed installation the button sends nothing and says so; there the
+console command below is the only reset.
 
 ### The first sign-in and the console reset
 

@@ -173,38 +173,25 @@ defmodule ReactiveProxyWeb.UserShowLive do
 
   @impl true
   def handle_event("send_password_reset", _params, socket) do
-    user = socket.assigns.user
-    current_user = socket.assigns.current_user
+    if ReactiveProxy.Licensing.pro?() do
+      send_password_reset(socket)
+    else
+      # The gated action answers :ok in free mode on purpose (the public
+      # forgot-password endpoint must not reveal anything), but an admin
+      # clicking this button deserves the truth: nothing is sent.
+      Logger.warning(
+        "Free-mode: password reset for #{socket.assigns.user.email} not sent " <>
+          "(email-based reset is disabled; use the console reset command)"
+      )
 
-    input =
-      User
-      |> Ash.ActionInput.for_action(:request_password_reset_token, %{email: user.email})
-
-    # Password reset action is bypassed by AshAuthenticationInteraction
-    case Ash.run_action(input, actor: current_user) do
-      :ok ->
-        {:noreply,
-         push_event(socket, "notification", %{
-           type: "success",
-           message: "Password reset email sent to #{user.email}"
-         })}
-
-      {:error, %Ash.Error.Forbidden{} = error} ->
-        Logger.warning(
-          "Unauthorized password reset attempt by #{current_user.id}: #{inspect(error)}"
-        )
-
-        {:noreply,
-         notify_error(socket, "You don't have permission to send password reset emails")}
-
-      {:error, error} ->
-        Logger.error("Failed to send password reset email: #{inspect(error)}")
-
-        {:noreply,
-         push_event(socket, "notification", %{
-           type: "error",
-           message: "Failed to send password reset email"
-         })}
+      {:noreply,
+       push_event(socket, "notification", %{
+         type: "error",
+         message:
+           "Email-based password reset is off on this installation. " <>
+             "Reset the admin password from the server console instead " <>
+             "(mix reactive_proxy.reset_admin_password)."
+       })}
     end
   end
 
@@ -320,6 +307,42 @@ defmodule ReactiveProxyWeb.UserShowLive do
   end
 
   # Private helpers
+
+  defp send_password_reset(socket) do
+    user = socket.assigns.user
+    current_user = socket.assigns.current_user
+
+    input =
+      User
+      |> Ash.ActionInput.for_action(:request_password_reset_token, %{email: user.email})
+
+    # Password reset action is bypassed by AshAuthenticationInteraction
+    case Ash.run_action(input, actor: current_user) do
+      :ok ->
+        {:noreply,
+         push_event(socket, "notification", %{
+           type: "success",
+           message: "Password reset email sent to #{user.email}"
+         })}
+
+      {:error, %Ash.Error.Forbidden{} = error} ->
+        Logger.warning(
+          "Unauthorized password reset attempt by #{current_user.id}: #{inspect(error)}"
+        )
+
+        {:noreply,
+         notify_error(socket, "You don't have permission to send password reset emails")}
+
+      {:error, error} ->
+        Logger.error("Failed to send password reset email: #{inspect(error)}")
+
+        {:noreply,
+         push_event(socket, "notification", %{
+           type: "error",
+           message: "Failed to send password reset email"
+         })}
+    end
+  end
 
   defp handle_update_result(socket, {:ok, updated_user}) do
     socket =
