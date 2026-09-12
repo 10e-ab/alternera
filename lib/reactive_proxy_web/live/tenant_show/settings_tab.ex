@@ -358,7 +358,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
       "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
       "retry_policy" => to_string(tenant.retry_policy || :safe),
-      "enable_response_decompression" => tenant.enable_response_decompression != false,
+      "enable_response_decompression" => to_string(tenant.enable_response_decompression != false),
       # Feature 023 streaming — body_inspect_max_bytes is operator-tunable;
       # body_inspection_required is read-only (rule compiler writes it).
       "body_inspect_max_bytes" => to_string(tenant.body_inspect_max_bytes || 1_048_576),
