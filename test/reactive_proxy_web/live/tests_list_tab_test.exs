@@ -115,7 +115,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert html =~ "manual"
     end
 
-    test "collapsing test row hides expanded content via display:none", %{
+    test "collapsing test row drops the expanded content from the page", %{
       conn: conn,
       tenant: tenant
     } do
@@ -126,15 +126,18 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
       expand_test_row(view, test_record.id)
 
-      # Verify expanded content is visible (display: block)
       html = render(view)
-      assert html =~ "display: block"
+      assert html =~ "row-details"
+      assert html =~ "Test Details"
 
       collapse_test_row(view, test_record.id)
 
+      # A collapsed row carries no details at all: they are rendered by the
+      # round trip that expands it, rather than rendered for every row and
+      # hidden with display:none.
       html = render(view)
-      # After collapse, expanded details should be hidden (display: none, no display: block)
-      refute html =~ "display: block"
+      refute html =~ "row-details"
+      refute html =~ "Test Details"
     end
   end
 

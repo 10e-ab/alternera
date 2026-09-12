@@ -193,9 +193,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
         |> Floki.attribute("class")
         |> Enum.join(" ")
 
-      assert classes =~ "bg-transparent"
-      refute classes =~ "bg-green"
-      refute classes =~ "bg-[#"
+      # Outlined, not filled: .rp-tbadge-natural is the background-transparent
+      # variant in app.css. The filled variants are what must not appear here.
+      assert classes =~ "rp-tbadge-natural"
+      refute classes =~ "rp-tbadge-natural-filled"
+      refute classes =~ "rp-tbadge-info"
+      refute classes =~ "rp-tbadge-warning"
+      refute classes =~ "rp-tbadge-danger"
+      refute classes =~ "rp-tbadge-aborted"
     end
   end
 
