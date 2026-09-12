@@ -61,11 +61,30 @@ Conditions see the request as earlier rules left it, so a rule with
 the header list as it arrives so duplicate headers such as `Set-Cookie`
 survive.
 
-**Configuration Overrides** replace tenant settings for matching
-requests: **Retry Policy** (Disabled, Safe, Idempotent, All Methods),
-**Timeout (milliseconds)** from 1000 to 600000, **Protocol Preference**
-(HTTP/1.1 or HTTP/2) and **WebSocket Support**. **Use Tenant Default**
-does nothing.
+**Configuration Overrides** replace three tenant settings for the
+requests a rule matches. They need the `rule_overrides` licence feature;
+without it the fields are shown disabled, and an override already saved
+on a rule is kept but never applied. **Retry Policy** replaces the
+tenant's retry policy for a request the upstream received but did not
+answer (a timeout or a dropped connection on the response): **Disabled**
+never re-sends, **Safe** re-sends GET, HEAD, OPTIONS and TRACE,
+**Idempotent** adds PUT and DELETE, **All Methods** re-sends anything. A
+request whose body has already been sent upstream is never re-sent under
+any policy. **Timeout (milliseconds)**, from 1000 to 600000, replaces the
+tenant's read timeout for that request: the wait for the upstream's
+response head, the gap allowed between response chunks, and the idle
+window of the request-body floor. On HTTP/2 it bounds the request-body
+floor and a bridged stream's idle guard only. **Protocol Preference**
+replaces the tenant's outbound protocol preference: **HTTP/2** sends an
+HTTP/1.1 request upstream over HTTP/2 through the bridge, **HTTP/1.1**
+keeps or bridges to HTTP/1.1. It never enables a protocol the tenant's
+allowed outbound protocols exclude, and the tenant's bridging control
+still applies. **Use Tenant Default** leaves the tenant setting in force.
+When several rules of a continue cascade set the same override, the first
+matched rule's value wins, key by key. A tenant running compiled rules
+must recompile before an override takes effect. The rule list shows each
+override as a badge, and the Executions tab lists the overrides a rule
+contributed to each request.
 
 ## A rule as the engine sees it
 

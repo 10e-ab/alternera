@@ -146,7 +146,9 @@ defmodule ReactiveProxy.Licensing do
       "Keeps every version of a rule and a test and lets an earlier one be restored.",
     auth_profiles:
       "Stored credentials the proxy attaches to upstream requests on the client's behalf.",
-    advanced_retention: "Per-table retention periods and a daily or monthly partition interval."
+    advanced_retention: "Per-table retention periods and a daily or monthly partition interval.",
+    rule_overrides:
+      "Lets a routing rule replace the tenant's retry policy, read timeout and upstream protocol for the requests it matches."
   }
 
   @doc "Every licensable feature, in declaration order."
