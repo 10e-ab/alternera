@@ -454,14 +454,39 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         _ -> 0
       end
 
-    # exchange_count starts at 0; updated when storage tab data loads
-    # to ensure stat card and storage tab always show the same number
+    # Same pg_class estimate the Storage tab shows, so the card and the tab
+    # agree; the tab re-syncs the card after it ANALYZEs the partitions.
     %{
       member_count: 0,
       proxy_user_count: proxy_user_count,
-      exchange_count: 0,
+      exchange_count: estimated_exchange_count(tenant),
       mock_count: mock_count
     }
+  end
+
+  defp estimated_exchange_count(tenant) do
+    alias ReactiveProxy.Partition.Naming
+
+    pattern =
+      "#{Naming.table_prefix(:http_exchanges)}_tenant_#{Naming.short_tenant_id(tenant.id)}%"
+
+    sql = """
+    SELECT COALESCE(SUM(GREATEST(c.reltuples, 0)), 0)::bigint
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relname LIKE $1
+      AND c.relkind = 'r'
+      AND n.nspname = 'public'
+    """
+
+    case ReactiveProxy.Repo.query(sql, [pattern]) do
+      {:ok, %{rows: [[count]]}} ->
+        count
+
+      {:error, error} ->
+        Logger.warning("Failed to estimate exchange count for stat card: #{inspect(error)}")
+        0
+    end
   end
 
   @impl true
