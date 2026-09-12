@@ -276,8 +276,11 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_field_condition(query, "status_code", operator, value, negate),
     do: apply_numeric_field(query, :status_code, operator, value, negate)
 
+  # The field is labelled "Response Time (ms)" and the column is in
+  # microseconds; convert the same way apply_response_time_filter/3 does for
+  # the simple filter, so 500 means 500 ms on both paths.
   defp apply_field_condition(query, "response_time_us", operator, value, _negate),
-    do: apply_numeric_comparison(query, :response_time_us, operator, value)
+    do: apply_numeric_comparison(query, :response_time_us, operator, parse_integer(value) * 1000)
 
   defp apply_field_condition(query, "request_body_size", operator, value, _negate),
     do: apply_numeric_comparison(query, :request_body_size, operator, value)

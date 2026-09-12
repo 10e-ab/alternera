@@ -60,7 +60,7 @@ can be dragged between groups.
 | **Status Code**                         | equals, not equals, greater/less than (or equal), in, not in   |
 | **Headers**, **Query Parameters**       | contains, does not contain, equals, not equals — with an optional **Key** and **Value** |
 | **Request Body**, **Response Body**     | contains, does not contain                                     |
-| **Response Time (ms)**, **Request Body Size**, **Response Body Size** | equals, not equals, greater/less than (or equal) |
+| **Response Time (ms)** (whole milliseconds), **Request Body Size**, **Response Body Size** (bytes) | equals, not equals, greater/less than (or equal) |
 | **Client Protocol**, **Upstream Protocol** | equals, not equals, in, not in                              |
 | **Test Result**                         | equals, not equals, in, not in                                 |
 | **Test Executed**, **Rules Applied**    | equals                                                         |

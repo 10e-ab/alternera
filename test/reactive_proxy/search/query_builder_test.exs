@@ -121,6 +121,20 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
       assert %Ash.Query{} = query
     end
 
+    test "response time conditions are entered in milliseconds and compared in microseconds" do
+      query_structure = %{
+        "combinator" => "and",
+        "conditions" => [
+          %{"field" => "response_time_us", "operator" => "gt", "value" => "500"}
+        ]
+      }
+
+      assert {:ok, query} = QueryBuilder.build_query(HttpExchange, query_structure)
+      filter = query.filter |> inspect() |> String.replace(~r/\e\[[\d;]*m/, "")
+      assert filter =~ "response_time_us > 500000"
+      refute filter =~ "response_time_us > 500)"
+    end
+
     test "builds query with status code greater than condition" do
       query_structure = %{
         "combinator" => "and",
