@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
   alias ReactiveProxy.RoutingRules
+  alias ReactiveProxy.RoutingRules.Overrides
   alias ReactiveProxy.RoutingRules.RuleEvaluator
   alias ReactiveProxy.TrafficRepo
 
@@ -194,7 +195,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     :rule_evaluation_mode,
     :record_execution,
     :routing_rules_applied,
-    :matching_rules
+    :matching_rules,
+    :rule_overrides
   ]
 
   defp transformed_equivalent?(transformed, request) do
@@ -348,44 +350,14 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
       {:ok, evaluated_request, applied_rules} ->
         execution_time_us = System.monotonic_time(:microsecond) - start_time
 
-        # What the request actually cost: the whole engine window (host check,
-        # rule-list lookup when interpreted, mode resolution, evaluation), not
-        # just the evaluation RuleEvaluator timed. This is what the monitor
-        # shows per exchange, so it must be the total.
-        transformed_request =
-          Map.put(evaluated_request, :rule_evaluation_time_us, execution_time_us)
-
-        evaluation_time_us = evaluated_request[:rule_evaluation_time_us]
-        evaluation_mode = evaluated_request[:rule_evaluation_mode]
-
-        applied_rules_with_execution =
-          Enum.with_index(applied_rules, fn rule, index ->
-            execution_data = %{
-              routing_rule_id: rule.id,
-              tenant_id: tenant_id,
-              request_id: request[:request_id],
-              method: request[:method],
-              original_url: build_url(request),
-              transformed_url: build_url(transformed_request),
-              conditions_matched: true,
-              transformations_applied: %{
-                transformations: rule.request_transformations || [],
-                cascaded: length(applied_rules) > 1,
-                rule_order: index,
-                # Per-request context, repeated on each row of a cascade.
-                # Previously execution_time_us was the total DIVIDED by the
-                # number of matched rules, which matched no real quantity.
-                engine_time_us: execution_time_us,
-                evaluation_time_us: evaluation_time_us,
-                evaluation_mode: evaluation_mode,
-                compiled_rules_version: transformed_request[:compiled_rules_version]
-              },
-              execution_time_us: execution_time_us,
-              success: true
-            }
-
-            Map.put(rule, :execution_data, execution_data)
-          end)
+        {transformed_request, applied_rules_with_execution} =
+          with_execution_data(
+            evaluated_request,
+            applied_rules,
+            request,
+            tenant_id,
+            execution_time_us
+          )
 
         {:ok, transformed_request, applied_rules_with_execution}
     end
@@ -809,59 +781,125 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     # Compile the host pattern to regex for faster matching
     compiled_pattern = RoutingRuleMatcher.compile_pattern(rule.host_pattern)
 
+    # Parse the configuration overrides once per cache fill, so the
+    # interpreted request path reads a parsed map like the compiled one does.
+    {overrides, invalid} = Overrides.parse(rule.metadata)
+
+    if invalid != [] do
+      Logger.warning(
+        "Routing rule #{rule.id} (#{inspect(rule.name)}) has configuration overrides " <>
+          "that cannot be read and are ignored: " <>
+          Enum.map_join(invalid, ", ", &Overrides.describe_invalid/1)
+      )
+    end
+
     # Convert struct to map and add compiled pattern
     rule
     |> Map.from_struct()
     |> Map.put(:compiled_pattern, compiled_pattern)
+    |> Map.put(:overrides, overrides)
   end
 
   defp process_request(request, rules, tenant_id, start_time) do
     # Try to use compiled rules first
     case RuleEvaluator.evaluate(request, tenant_id, rules) do
       {:ok, evaluated_request, applied_rules} ->
-        # Calculate execution time
         execution_time_us = System.monotonic_time(:microsecond) - start_time
 
-        # Report the whole engine window per exchange (see process_request_direct/5)
-        transformed_request =
-          Map.put(evaluated_request, :rule_evaluation_time_us, execution_time_us)
-
-        evaluation_time_us = evaluated_request[:rule_evaluation_time_us]
-        evaluation_mode = evaluated_request[:rule_evaluation_mode]
-
-        # Add execution data to each applied rule for later processing
-        applied_rules_with_execution =
-          Enum.with_index(applied_rules, fn rule, index ->
-            execution_data = %{
-              routing_rule_id: rule.id,
-              tenant_id: tenant_id,
-              request_id: request[:request_id],
-              method: request[:method],
-              original_url: build_url(request),
-              transformed_url: build_url(transformed_request),
-              conditions_matched: true,
-              transformations_applied: %{
-                transformations: rule.request_transformations || [],
-                cascaded: length(applied_rules) > 1,
-                rule_order: index,
-                engine_time_us: execution_time_us,
-                evaluation_time_us: evaluation_time_us,
-                evaluation_mode: evaluation_mode,
-                compiled_rules_version: transformed_request[:compiled_rules_version]
-              },
-              execution_time_us: execution_time_us,
-              success: true
-            }
-
-            Map.put(rule, :execution_data, execution_data)
-          end)
+        {transformed_request, applied_rules_with_execution} =
+          with_execution_data(
+            evaluated_request,
+            applied_rules,
+            request,
+            tenant_id,
+            execution_time_us
+          )
 
         {:ok, transformed_request, applied_rules_with_execution}
     end
   end
 
+  # The transformed request and, per applied rule, the execution row the
+  # recorder writes. One implementation behind both entry points.
+  #
+  # `execution_time_us` is the whole engine window (host check, rule-list
+  # lookup when interpreted, mode resolution, evaluation), not just the
+  # evaluation `RuleEvaluator` timed; it replaces `rule_evaluation_time_us`
+  # on the request because that is what the monitor shows per exchange.
+  # It is also repeated on every row of a cascade: it used to be the total
+  # divided by the number of matched rules, which matched no real quantity.
+  #
+  # Licence state is read off the evaluator's decision: `rule_overrides` is
+  # its licence-gated effective set, so a rule that carries overrides while
+  # that set is empty carried them unlicensed. No second check here.
+  defp with_execution_data(
+         evaluated_request,
+         applied_rules,
+         request,
+         tenant_id,
+         execution_time_us
+       ) do
+    transformed_request =
+      Map.put(evaluated_request, :rule_evaluation_time_us, execution_time_us)
+
+    evaluation_time_us = evaluated_request[:rule_evaluation_time_us]
+    evaluation_mode = evaluated_request[:rule_evaluation_mode]
+    override_contributions = Overrides.contributions(applied_rules)
+    overrides_licensed? = map_size(Map.get(evaluated_request, :rule_overrides) || %{}) > 0
+
+    applied_rules_with_execution =
+      Enum.with_index(applied_rules, fn rule, index ->
+        transformations_applied =
+          %{
+            transformations: rule.request_transformations || [],
+            cascaded: length(applied_rules) > 1,
+            rule_order: index,
+            engine_time_us: execution_time_us,
+            evaluation_time_us: evaluation_time_us,
+            evaluation_mode: evaluation_mode,
+            compiled_rules_version: transformed_request[:compiled_rules_version]
+          }
+          |> put_overrides_execution_data(
+            Enum.at(override_contributions, index),
+            overrides_licensed?
+          )
+
+        execution_data = %{
+          routing_rule_id: rule.id,
+          tenant_id: tenant_id,
+          request_id: request[:request_id],
+          method: request[:method],
+          original_url: build_url(request),
+          transformed_url: build_url(transformed_request),
+          conditions_matched: true,
+          transformations_applied: transformations_applied,
+          execution_time_us: execution_time_us,
+          success: true
+        }
+
+        Map.put(rule, :execution_data, execution_data)
+      end)
+
+    {transformed_request, applied_rules_with_execution}
+  end
+
   defp build_url(request) do
     HttpUtils.build_url(request)
+  end
+
+  # What the rule-execution row says about configuration overrides, only
+  # when the rule carries any (`Overrides.contributions/1`, one parse per
+  # rule): `overrides` is the part of this rule's set the request took from
+  # it, per key the first matched rule, so a value a later rule repeats is
+  # not credited to it; when the feature is not enabled the rule's whole
+  # set is recorded under `overrides_unlicensed` so the Executions tab can
+  # show why a saved override did nothing.
+  defp put_overrides_execution_data(applied, {carried, contributed}, licensed?) do
+    cond do
+      carried == %{} -> applied
+      licensed? -> Map.put(applied, :overrides, contributed)
+      true -> Map.put(applied, :overrides_unlicensed, carried)
+    end
   end
 
   # Store request rules in ETS with size limit enforcement

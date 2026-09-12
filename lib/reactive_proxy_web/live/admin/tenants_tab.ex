@@ -240,7 +240,10 @@ defmodule ReactiveProxyWeb.Admin.TenantsTab do
     query =
       base_query
       |> Ash.Query.select([:id, :name, :disabled, :inserted_at])
-      |> Ash.Query.sort([{sort_field, sort_direction}])
+      # The id tiebreaker makes the order total: inserted_at has whole-second
+      # resolution, so rows created in the same second tie, and without it
+      # Postgres may hand a tied row to two pages and skip another.
+      |> Ash.Query.sort([{sort_field, sort_direction}, {:id, :asc}])
       |> Ash.Query.offset(Pagination.offset(page, per_page))
       |> Ash.Query.limit(per_page)
 

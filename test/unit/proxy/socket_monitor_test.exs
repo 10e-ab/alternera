@@ -113,7 +113,9 @@ defmodule ReactiveProxy.Proxy.SocketMonitorTest do
       thresholds(:critical)
       Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, SystemNotifications.topic())
 
-      state = tick(%{recent: []}, sustained())
+      # A pinned count: the message buckets the count, and a VM whose real
+      # count straddles a bucket boundary would rewrite the row legitimately.
+      state = tick(%{recent: [], port_count_override: 1_234}, sustained())
       assert_receive {:notifications_updated, :installation}
 
       updated_at = notification().updated_at

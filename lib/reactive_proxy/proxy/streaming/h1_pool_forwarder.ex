@@ -49,6 +49,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.Streaming.BodyRateFloor
+  alias ReactiveProxy.Proxy.Streaming.RetryPolicy
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.Settings.Defaults
@@ -291,6 +292,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           Keyword.get(opts, :upstream_scheme, default_upstream)
       end
 
+    # One settings lookup; both timeout fields below start from it.
+    read_timeout_ms = tenant_read_timeout_ms(Keyword.get(opts, :tenant_id))
+
     %{
       inbound_socket: inbound_socket,
       inbound_transport: transport,
@@ -311,7 +315,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # Used for all inbound-client recv calls; falls back to the 30s default
       # when the tenant has no override. Previously these reads ignored the
       # setting and always waited the hardcoded default.
-      read_timeout_ms: tenant_read_timeout_ms(Keyword.get(opts, :tenant_id)),
+      read_timeout_ms: read_timeout_ms,
+      # The read timeout the CURRENT request runs under: the tenant's value,
+      # or a matched routing rule's `timeout_ms` override for this one
+      # request (`apply_request_overrides/2`, set after rule evaluation and
+      # reset per request). Everything scoped to one exchange — the upstream
+      # response reads, the request-body floor, the bridge's idle guard —
+      # reads this; the inbound head read of the NEXT request on a keep-alive
+      # connection reads `read_timeout_ms`, since rules have not run for it.
+      effective_read_timeout_ms: read_timeout_ms,
       # Per-tenant inbound request-body rate floor (bytes/sec, 0 = off) — the
       # other half of the `BodyRateFloor` every body loop below reads under.
       # `body_floor` is (re)started at each body loop's entry; see
@@ -432,7 +444,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         if decision == :keep_alive, do: loop(state), else: :ok
 
       {rule_outcome, parsed} when rule_outcome in [:transformed, :unchanged] ->
-        dispatch_after_rules(state, parsed)
+        dispatch_after_rules(apply_request_overrides(state, parsed), parsed)
+    end
+  end
+
+  # Per-request configuration overrides from the matched routing rules
+  # (`parsed.rule_meta.overrides`, the licence-gated set built by
+  # `Overrides.effective/1`). The timeout is the only one that lives on
+  # `state`, because the sites that read it have no `parsed` in scope; the
+  # protocol preference and the retry policy are read from `parsed` where
+  # they are decided (`forward_with_bridge_decision/2`, `retry_permitted?/2`).
+  # Reset on every request so an override never leaks onto the next
+  # request of a keep-alive connection.
+  defp apply_request_overrides(state, parsed) do
+    timeout_ms =
+      case request_override(parsed, :timeout_ms) do
+        ms when is_integer(ms) and ms > 0 -> ms
+        nil -> state.read_timeout_ms
+      end
+
+    %{state | effective_read_timeout_ms: timeout_ms}
+  end
+
+  defp request_override(parsed, key) do
+    case get_in(parsed, [:rule_meta, :overrides]) do
+      %{} = overrides -> Map.get(overrides, key)
+      _ -> nil
     end
   end
 
@@ -1764,7 +1801,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       compiled_rules_version: Map.get(tracked || %{}, :compiled_rules_version),
       rule_evaluation_time_us: Map.get(tracked || %{}, :rule_evaluation_time_us),
       rule_evaluation_mode: Map.get(tracked || %{}, :rule_evaluation_mode),
-      record_execution: Map.get(tracked || %{}, :record_execution, false)
+      record_execution: Map.get(tracked || %{}, :record_execution, false),
+      # The matched rules' configuration overrides (`Overrides.effective/1`):
+      # `%{}` unless a rule carries one AND the feature is licensed.
+      overrides: Map.get(tracked || %{}, :rule_overrides) || %{}
     }
   end
 
@@ -3292,10 +3332,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     # Would the bridge be the selected path for this request? These are
     # the auto-engage conditions (#2/#3 in the dispatch comment below):
-    # the operator prefers H2 outbound, or the allowed-outbound list
-    # excludes H1 so only the bridge can serve.
+    # the operator prefers H2 outbound (a matched rule's
+    # `protocol_preference` override replaces the tenant setting for this
+    # request), or the allowed-outbound list excludes H1 so only the
+    # bridge can serve.
     bridge_required? =
-      h2_outbound_preferred?(state.tenant_id) or h1_outbound_disallowed?(state.tenant_id)
+      h2_outbound_preferred?(state, parsed) or h1_outbound_disallowed?(state.tenant_id)
 
     # T110: :disabled → refuse the H1→H2 bridge without even attempting
     # upstream — but ONLY when the bridge would actually be the selected
@@ -3489,11 +3531,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     ReactiveProxy.Settings.get_bridge_setting(tenant_id, :h1_to_h2)
   end
 
-  defp h2_outbound_preferred?(tenant_id) when is_binary(tenant_id) do
+  # A rule's `protocol_preference` override stands in for the tenant's
+  # `outbound_protocol_preference` and nothing else: the allowed-outbound
+  # set, the bridge control and `BridgePolicy` still apply downstream, so an
+  # override naming HTTP/2 on a tenant whose outbound set has no H2 variant
+  # is refused with the same 403 the tenant setting would earn, never
+  # granted. `:force_on` still bridges over an `http1` override, as it does
+  # over the tenant preference.
+  defp h2_outbound_preferred?(state, parsed) do
+    case request_override(parsed, :protocol_preference) do
+      :http2 -> true
+      :http1 -> false
+      nil -> tenant_h2_outbound_preferred?(state.tenant_id)
+    end
+  end
+
+  defp tenant_h2_outbound_preferred?(tenant_id) when is_binary(tenant_id) do
     tenant_setting(tenant_id, :outbound_protocol_preference) in [:http2, :h2, :h2c]
   end
 
-  defp h2_outbound_preferred?(_), do: false
+  defp tenant_h2_outbound_preferred?(_), do: false
 
   defp h1_outbound_disallowed?(tenant_id) when is_binary(tenant_id) do
     allowed = ReactiveProxy.Settings.get_allowed_outbound_protocols(tenant_id)
@@ -3608,7 +3665,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            # `read_timeout_ms` (was the translator's hardcoded 60s default) so
            # slow-uplink tenants can raise it, and so the owner's completion
            # backstop below can be derived from the same value.
-           recv_timeout_ms: state.read_timeout_ms,
+           recv_timeout_ms: state.effective_read_timeout_ms,
            # T103 bridge spy parity. `parsed.spy_info` is populated by
            # `maybe_serve_url_header_mock/2` when a URL/header spy matched
            # but no mock fired; thread it (and the request seq) into the
@@ -3831,7 +3888,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:cont, %{paused?: true} = _bp} ->
         # A flow-control pause is the upstream's time, not the client's.
         {waited, state} =
-          timed_upstream(state, fn -> wait_for_resume_or_done(handle, state.read_timeout_ms) end)
+          timed_upstream(state, fn ->
+            wait_for_resume_or_done(handle, state.effective_read_timeout_ms)
+          end)
 
         case waited do
           {:resumed, bp} ->
@@ -3915,8 +3974,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             {:error, {:translator_down, reason}}
         end
     after
-      # Honour the tenant's read timeout (was a hardcoded 60s) — the rest of the
-      # bridge drain already passes `state.read_timeout_ms` everywhere.
+      # Honour the read timeout in force for this request,
+      # `state.effective_read_timeout_ms` (was a hardcoded 60s) — the rest of
+      # the bridge drain reads the same field.
       timeout_ms -> {:error, :backpressure_timeout}
     end
   end
@@ -4094,13 +4154,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # Owner-side backstop for a bridge translator that never sends
   # `:exchange_done`. The translator's own per-event idle guard
-  # (`recv_timeout_ms`, set to the tenant's `read_timeout_ms` above) is the
+  # (`recv_timeout_ms`, set to `state.effective_read_timeout_ms` above) is the
   # normal completion signal; this only catches a translator that is alive but
-  # silently stuck. Derived from `read_timeout_ms` + slack so it always
-  # outlives the translator's idle guard and honours a tenant that raised its
-  # timeout (the old hardcoded 120s undercut tenants configured above ~60s).
+  # silently stuck. Derived from `effective_read_timeout_ms` + slack so it
+  # always outlives the translator's idle guard and honours a tenant that
+  # raised its timeout, or a rule's `timeout_ms` (the old hardcoded 120s
+  # undercut tenants configured above ~60s).
   defp bridge_completion_backstop_ms(state) do
-    state.read_timeout_ms + 60_000
+    state.effective_read_timeout_ms + 60_000
   end
 
   defp wait_for_bridge_completion(state, parsed, handle, rec_acc) do
@@ -5136,12 +5197,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # Backstop for a reused connection silently reaped INSIDE the
     # `http1_idle_timeout_ms` window (a race the checkout staleness
     # guard can't catch): a half-open keep-alive swallows the request
-    # and never answers, timing out at `read_timeout_ms`. For an
+    # and never answers, timing out at `effective_read_timeout_ms`. For an
     # idempotent method with no forwarded body (RFC 9110 §9.2.2 — safe
     # to repeat, and nothing on the inbound pipe was consumed) retry
     # ONCE on a fresh worker rather than surfacing a 120s 504. A FRESH
     # connection timing out is a genuinely slow upstream → 504.
-    if H1Connection.reused?(conn) and idempotent?(parsed.method) and
+    if H1Connection.reused?(conn) and retry_permitted?(state, parsed) and
          parsed.body_mode == :none do
       Logger.warning(
         "[H1PoolForwarder] read timeout on reused upstream connection " <>
@@ -5150,7 +5211,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:retry, :timeout_on_reused_conn}
     else
-      # Upstream took longer than the tenant's `read_timeout_ms` to
+      # Upstream took longer than `effective_read_timeout_ms` (the tenant's
+      # `read_timeout_ms`, or a matched rule's `timeout_ms`) to
       # produce a response head. Report as 504 Gateway Timeout (not
       # 502) so monitors can distinguish "upstream slow" from
       # "upstream broken". Return the `{:close, ...}` shape so the
@@ -5169,11 +5231,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp handle_recv_head_error(state, parsed, acc, reason) do
     # Upstream RST after we sent the request but before responding.
-    # For idempotent methods (RFC 9110 §9.2.2), HTTP semantics
-    # guarantee retry is safe. We still require body_mode :none —
-    # if we forwarded a body, the inbound pipe is partially consumed
-    # and we can't repeat without buffering.
-    if idempotent?(parsed.method) and parsed.body_mode == :none and
+    # Whether the method may be re-sent is the retry policy's call
+    # (`retry_permitted?/2`; the tenant default `:safe` is RFC 9110 §9.2.1's
+    # safe methods). We still require body_mode :none — if we forwarded a
+    # body, the inbound pipe is partially consumed and we can't repeat
+    # without buffering.
+    if retry_permitted?(state, parsed) and parsed.body_mode == :none and
          transient_transport_error?(reason) do
       {:retry, reason}
     else
@@ -5489,12 +5552,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp send_chunk_if_any(_state, <<>>), do: :ok
   defp send_chunk_if_any(state, bytes), do: send_inbound(state, chunk_frame(bytes))
 
-  # Use the tenant's `read_timeout_ms` for the upstream response-head
-  # recv. Without this the streaming forwarder ignored
+  # Use the tenant's `read_timeout_ms` — or a matched rule's `timeout_ms`
+  # override, see `apply_request_overrides/2` — for the upstream
+  # response-head recv. Without this the streaming forwarder ignored
   # `update_tenant_response_timeout` and waited the full 30s default,
   # so client-visible "504 Gateway Timeout" never fired before
   # upstream finally responded (test 504 expected → got 200).
-  defp response_recv_timeout(state), do: state.read_timeout_ms
+  defp response_recv_timeout(state), do: state.effective_read_timeout_ms
 
   # Per-tenant H1 pool checkout timeout (`http1_pool_timeout_ms`); 5s default.
   defp tenant_pool_checkout_timeout_ms(nil), do: 5_000
@@ -5553,7 +5617,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp new_body_floor(state) do
-    BodyRateFloor.new(state.read_timeout_ms, Map.get(state, :body_min_rate, 0))
+    BodyRateFloor.new(state.effective_read_timeout_ms, Map.get(state, :body_min_rate, 0))
   end
 
   # Receive inbound BODY bytes under the floor. Returns the bytes AND the
@@ -5672,13 +5736,44 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # RFC 9110 §9.2.2 — methods that are guaranteed safe to repeat.
-  defp idempotent?("GET"), do: true
-  defp idempotent?("HEAD"), do: true
-  defp idempotent?("OPTIONS"), do: true
-  defp idempotent?("DELETE"), do: true
-  defp idempotent?("PUT"), do: true
-  defp idempotent?("TRACE"), do: true
-  defp idempotent?(_), do: false
+  # Whether the retry policy in force for this request lets it be re-sent
+  # after the upstream received it and failed to answer (`RetryPolicy`).
+  # A matched rule's `retry_policy` override wins; otherwise the tenant's
+  # `retry_policy`, `:safe` by default. Untenanted traffic (an IP-auth miss)
+  # has no setting and keeps the idempotent-methods behaviour it always had.
+  # The pre-send re-dial on a stale pooled socket is not governed here: the
+  # upstream never saw that request.
+  defp retry_permitted?(state, parsed) do
+    policy =
+      request_override(parsed, :retry_policy) ||
+        tenant_retry_policy(state.tenant_id)
+
+    RetryPolicy.permits?(policy, parsed.method)
+  end
+
+  defp tenant_retry_policy(nil), do: :idempotent
+
+  defp tenant_retry_policy(tenant_id) do
+    case tenant_setting(tenant_id, :retry_policy) do
+      nil ->
+        :safe
+
+      policy ->
+        if policy in RetryPolicy.policies() do
+          policy
+        else
+          # Falling back is right; the value must not pass silently — it
+          # was written past the tenant resource's constraint, and a tenant
+          # whose retries went quiet is otherwise hard to explain.
+          Logger.warning(
+            "[H1PoolForwarder] unexpected retry_policy #{inspect(policy)} for " <>
+              "tenant=#{tenant_id} (using :safe)"
+          )
+
+          :safe
+        end
+    end
+  end
 
   # Errors where retrying with a fresh upstream connection is genuinely
   # likely to succeed because the failure is about THIS connection
@@ -6029,6 +6124,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       termination_phase: phase
     }
     |> put_reverse_recording_ctx(state)
+    |> put_rule_meta(parsed)
+  end
+
+  # A synthesized 502/504 still names the rules that shaped the request, as
+  # the success and bridge-failure emits do: with a rule's `timeout_ms` or
+  # `retry_policy` override the rule is the reason for the status, and a row
+  # without `applied_rule_ids` hides that from the monitor. Sites that fail
+  # before the rule engine ran carry no `rule_meta` and record none.
+  defp put_rule_meta(ctx, parsed) do
+    case Map.get(parsed, :rule_meta) do
+      nil -> ctx
+      rule_meta -> Map.put(ctx, :rule_meta, rule_meta)
+    end
   end
 
   # An internal-token replay can opt out of being recorded as a new exchange.
@@ -6607,7 +6715,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         end
 
       true ->
-        # Honor the tenant's read_timeout_ms here too (matches the spy path and
+        # Honor `effective_read_timeout_ms` here too (matches the spy path and
         # the response-head recv) — without it these ordinary-body recvs fall
         # back to H1Connection's hardcoded 60s default, so a tenant that
         # configured a short read timeout to fail fast on stalled upstreams

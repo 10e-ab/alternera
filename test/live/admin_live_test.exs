@@ -454,8 +454,13 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
       unique_id: unique_id
     } do
       # The search filter pins the result set to these 21 tenants, so page 2 of
-      # the 20-per-page table holds exactly one row whatever else the database
-      # holds.
+      # the 20-per-page table holds exactly one row whatever the other async
+      # tests create or delete in the global tenant list meanwhile.
+      #
+      # All 21 share one whole-second inserted_at, so the default sort ties
+      # across the board and only the id tiebreaker in load_tenants/1 decides
+      # which row is the overflow. Which one it is stays arbitrary, so the
+      # assertions below compare whole names: "-2" is a substring of "-20".
       prefix = "PagedTenant-#{unique_id}"
       for i <- 0..20, do: create_tenant(%{name: "#{prefix}-#{i}"})
 
@@ -485,7 +490,7 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
 
       # The 21st tenant is a row page 1 never showed.
       [overflow] = matched_names(page_two, prefix)
-      refute page_one =~ overflow
+      refute overflow in matched_names(page_one, prefix)
 
       # A stale page number — the page a delete emptied out — lands on the last
       # real page rather than an empty table.
@@ -496,7 +501,7 @@ defmodule ReactiveProxyWeb.AdminLiveTest do
 
       assert clamped =~ "Page 2"
       assert stream_row_count(clamped, "tenants") == 1
-      assert clamped =~ overflow
+      assert matched_names(clamped, prefix) == [overflow]
     end
   end
 

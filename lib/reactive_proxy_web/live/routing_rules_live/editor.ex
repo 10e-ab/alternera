@@ -3,6 +3,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   require Logger
 
   alias ReactiveProxy.RoutingRules
+  alias ReactiveProxy.RoutingRules.Overrides
 
   # Convert list to map for UI editing
   defp list_to_map_for_ui(nil), do: %{}
@@ -40,6 +41,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       |> assign_new(:show_history, fn -> false end)
       |> assign(:new_label_key, "")
       |> assign(:new_label_value, "")
+      |> assign(:rule_overrides_licensed?, Overrides.licensed?())
 
     {:ok, socket}
   end
@@ -654,6 +656,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     # Updating existing rule
     params = prepare_params(rule_params, socket.assigns.tenant_id)
 
+    metadata =
+      merge_metadata(
+        socket.assigns.rule.metadata,
+        Map.get(rule_params, "metadata") || %{},
+        params["metadata"] || %{}
+      )
+
     # Use Ash.Changeset directly like the admin form does
     update_attrs = %{
       name: params["name"],
@@ -665,7 +674,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       conditions: params["conditions"] || [],
       request_transformations: params["request_transformations"] || [],
       response_transformations: params["response_transformations"] || [],
-      metadata: params["metadata"] || %{},
+      metadata: metadata,
       labels: params["labels"] || %{}
     }
 
@@ -761,6 +770,22 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   end
 
   defp prepare_metadata(_), do: %{}
+
+  # The submitted metadata laid over the stored map: a key the editor has no
+  # field for (a legacy or custom key) survives a save, a submitted key wins.
+  # `prepare_metadata/1` drops the "Use Tenant Default" spelling (an empty
+  # value) before this runs, so a key that was submitted empty is removed
+  # from the stored map rather than kept by the merge. A stored override the
+  # parser cannot read is not carried over: the editor names it as ignored
+  # and `Changes.ValidateOverrides` would refuse to store it again.
+  defp merge_metadata(stored, submitted_raw, submitted_prepared) do
+    cleared = Map.keys(submitted_raw) -- Map.keys(submitted_prepared)
+
+    (stored || %{})
+    |> Overrides.strip_invalid()
+    |> Map.drop(cleared)
+    |> Map.merge(submitted_prepared)
+  end
 
   defp convert_map_to_list(value) when is_map(value) do
     # Convert map to list of values for Ash
@@ -1282,126 +1307,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           <%!-- Right Column: Configuration Overrides + Transformations --%>
           <div class="space-y-4">
             <%!-- Configuration Overrides Section --%>
-            <div>
-              <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
-                Configuration Overrides (Optional)
-              </h4>
-              <p class="text-xs text-gray-500 dark:text-gray-300 mb-4">
-                Override tenant-level settings for requests matching this rule
-              </p>
-
-              <div class="grid grid-cols-1 gap-4">
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Retry Policy
-                  </label>
-                  <select
-                    name="routing_rule[metadata][retry_policy]"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  >
-                    <option value="">Use Tenant Default</option>
-                    <option
-                      value="disabled"
-                      selected={Map.get(@rule.metadata || %{}, "retry_policy") == "disabled"}
-                    >
-                      Disabled - No retry
-                    </option>
-                    <option
-                      value="safe"
-                      selected={Map.get(@rule.metadata || %{}, "retry_policy") == "safe"}
-                    >
-                      Safe - GET/HEAD only
-                    </option>
-                    <option
-                      value="idempotent"
-                      selected={Map.get(@rule.metadata || %{}, "retry_policy") == "idempotent"}
-                    >
-                      Idempotent - Standard methods
-                    </option>
-                    <option
-                      value="all_methods"
-                      selected={Map.get(@rule.metadata || %{}, "retry_policy") == "all_methods"}
-                    >
-                      All Methods - Including POST/PATCH
-                    </option>
-                  </select>
-                </div>
-
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Timeout (milliseconds)
-                  </label>
-                  <input
-                    type="number"
-                    name="routing_rule[metadata][timeout_ms]"
-                    value={Map.get(@rule.metadata || %{}, "timeout_ms") || ""}
-                    min="1000"
-                    max="600000"
-                    placeholder="Leave empty for tenant default"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  />
-                </div>
-
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    Protocol Preference
-                  </label>
-                  <select
-                    name="routing_rule[metadata][protocol_preference]"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  >
-                    <option value="">Use Tenant Default</option>
-                    <option
-                      value="http1"
-                      selected={
-                        Map.get(@rule.metadata || %{}, "protocol_preference") in [
-                          "http1",
-                          "http1_only"
-                        ]
-                      }
-                    >
-                      HTTP/1.1
-                    </option>
-                    <option
-                      value="http2"
-                      selected={
-                        Map.get(@rule.metadata || %{}, "protocol_preference") in [
-                          "http2",
-                          "prefer_http2",
-                          "auto"
-                        ]
-                      }
-                    >
-                      HTTP/2
-                    </option>
-                  </select>
-                </div>
-
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    WebSocket Support
-                  </label>
-                  <select
-                    name="routing_rule[metadata][websocket_enabled]"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  >
-                    <option value="">Use Tenant Default</option>
-                    <option
-                      value="true"
-                      selected={Map.get(@rule.metadata || %{}, "websocket_enabled") == "true"}
-                    >
-                      Enabled
-                    </option>
-                    <option
-                      value="false"
-                      selected={Map.get(@rule.metadata || %{}, "websocket_enabled") == "false"}
-                    >
-                      Disabled
-                    </option>
-                  </select>
-                </div>
-              </div>
-            </div>
+            <.configuration_overrides rule={@rule} licensed?={@rule_overrides_licensed?} />
 
             <%!-- Request Transformations --%>
             <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
@@ -2345,6 +2251,151 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           />
         </div>
       <% end %>
+    </div>
+    """
+  end
+
+  @doc """
+  The "Configuration Overrides" block of the editor: the three
+  `metadata` keys `RoutingRules.Overrides` reads (`retry_policy`,
+  `timeout_ms`, `protocol_preference`), gated on the `rule_overrides`
+  licence feature. Without the feature the fields are shown disabled with
+  the reason, and the overrides already stored on the rule ride along as
+  hidden inputs so saving the rule for another reason keeps them (the
+  resource would otherwise see them removed). A stored value the parser
+  cannot read is named and not re-submitted.
+  """
+  attr :rule, :map, required: true
+  attr :licensed?, :boolean, required: true
+
+  def configuration_overrides(assigns) do
+    metadata = assigns.rule.metadata
+    {overrides, invalid} = Overrides.parse(metadata)
+
+    # The readable overrides in their stored (string-keyed, canonical) form,
+    # for the hidden inputs of the gated editor; only that editor renders
+    # them. `normalize_metadata/1` parses once more; `strip_invalid/1` once
+    # again, so it runs only when there is something to strip. With the
+    # unreadable keys gone the normalisation cannot fail, and a crash here
+    # is a parser bug worth seeing.
+    stored =
+      if assigns.licensed? do
+        %{}
+      else
+        readable = if invalid == [], do: metadata, else: Overrides.strip_invalid(metadata)
+        {:ok, canonical} = Overrides.normalize_metadata(readable)
+        Map.take(canonical, Overrides.keys())
+      end
+
+    {timeout_min, timeout_max} = Overrides.timeout_bounds()
+
+    assigns =
+      assign(assigns,
+        overrides: overrides,
+        invalid: invalid,
+        stored: stored,
+        timeout_min: timeout_min,
+        timeout_max: timeout_max,
+        feature: Overrides.feature()
+      )
+
+    ~H"""
+    <div>
+      <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+        Configuration Overrides (Optional)
+      </h4>
+      <p class="text-xs text-gray-500 dark:text-gray-300 mb-2">
+        Replace the tenant's retry policy, read timeout and upstream protocol preference for requests matching this rule.
+      </p>
+      <p
+        :if={!@licensed?}
+        class="text-xs text-amber-700 dark:text-amber-300 mb-4"
+        data-test="rule-overrides-gate"
+      >
+        Configuration overrides require the <code>{@feature}</code>
+        licence feature. Overrides already saved on this rule are kept but not applied.
+      </p>
+      <p
+        :if={@invalid != []}
+        class="text-xs text-red-600 dark:text-red-400 mb-4"
+        data-test="rule-overrides-invalid"
+      >
+        Stored override values that cannot be read and are ignored: {Enum.map_join(
+          @invalid,
+          ", ",
+          &Overrides.describe_invalid/1
+        )}. Pick a value to replace them.
+      </p>
+      <%= if !@licensed? do %>
+        <input
+          :for={{key, value} <- @stored}
+          type="hidden"
+          name={"routing_rule[metadata][#{key}]"}
+          value={value}
+        />
+      <% end %>
+
+      <div class="grid grid-cols-1 gap-4">
+        <div>
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+            Retry Policy
+          </label>
+          <select
+            name="routing_rule[metadata][retry_policy]"
+            disabled={!@licensed?}
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-60"
+          >
+            <option value="">Use Tenant Default</option>
+            <option value="disabled" selected={@overrides[:retry_policy] == :disabled}>
+              Disabled - No retry
+            </option>
+            <option value="safe" selected={@overrides[:retry_policy] == :safe}>
+              Safe - GET/HEAD/OPTIONS/TRACE only
+            </option>
+            <option value="idempotent" selected={@overrides[:retry_policy] == :idempotent}>
+              Idempotent - Safe methods plus PUT/DELETE
+            </option>
+            <option value="all_methods" selected={@overrides[:retry_policy] == :all_methods}>
+              All Methods - Including POST/PATCH (bodyless requests only)
+            </option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+            Timeout (milliseconds)
+          </label>
+          <input
+            type="number"
+            name="routing_rule[metadata][timeout_ms]"
+            value={@overrides[:timeout_ms] || ""}
+            min={@timeout_min}
+            max={@timeout_max}
+            disabled={!@licensed?}
+            placeholder="Leave empty for tenant default"
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-60"
+          />
+        </div>
+
+        <div>
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+            Protocol Preference
+          </label>
+          <select
+            name="routing_rule[metadata][protocol_preference]"
+            disabled={!@licensed?}
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-60"
+          >
+            <option value="">Use Tenant Default</option>
+            <option value="http1" selected={@overrides[:protocol_preference] == :http1}>
+              HTTP/1.1
+            </option>
+            <option value="http2" selected={@overrides[:protocol_preference] == :http2}>
+              HTTP/2
+            </option>
+          </select>
+        </div>
+      </div>
     </div>
     """
   end

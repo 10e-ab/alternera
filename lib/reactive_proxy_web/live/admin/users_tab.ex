@@ -261,7 +261,10 @@ defmodule ReactiveProxyWeb.Admin.UsersTab do
         :inserted_at,
         :last_signed_in_at
       ])
-      |> Ash.Query.sort([{sort_field, sort_direction}])
+      # The id tiebreaker makes the order total: rows created in the same
+      # instant tie on inserted_at, and without it Postgres may hand a tied
+      # row to two pages and skip another.
+      |> Ash.Query.sort([{sort_field, sort_direction}, {:id, :asc}])
       |> Ash.Query.offset(Pagination.offset(page, per_page))
       |> Ash.Query.limit(per_page)
 

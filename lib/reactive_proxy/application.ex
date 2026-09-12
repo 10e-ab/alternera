@@ -33,12 +33,7 @@ defmodule ReactiveProxy.Application do
 
   @impl true
   def start(_type, _args) do
-    # SSL debugging can be enabled via environment variable if needed
-    if System.get_env("ENABLE_SSL_DEBUG") == "true" do
-      :application.set_env(:ssl, :debug, true)
-      :application.set_env(:ssl, :log_level, :debug)
-      IO.puts("SSL low-level debugging enabled")
-    end
+    maybe_enable_ssl_debug()
 
     # Addresses of the HTTP-terminating proxies allowed to report a client
     # address for the web endpoint. Parsed here rather than in runtime.exs (a
@@ -47,16 +42,7 @@ defmodule ReactiveProxy.Application do
     # the boot instead of being discovered by the first request that needed it.
     ClientIp.configure!(Application.get_env(:reactive_proxy, :web_trusted_proxies))
 
-    # Licensing moved from this variable to a key entered in the UI. A
-    # deployment still setting it would otherwise boot in Free mode with
-    # nothing in the log to say why.
-    if System.get_env("REACTIVE_PROXY_PRO") do
-      Logger.warning(
-        "REACTIVE_PROXY_PRO is set but no longer read. Licensing now uses a key " <>
-          "entered on the tenant page's Configuration tab and stored in the database; " <>
-          "the variable can be removed."
-      )
-    end
+    warn_if_pro_env_set()
 
     # Resolve and cache this instance's stable identity (INSTANCE_ID env var,
     # falling back to node()). Must run before anything that stamps rows with
@@ -468,6 +454,28 @@ defmodule ReactiveProxy.Application do
 
       {:error, reason} ->
         Logger.warning("Failed to add file handler #{handler_id}: #{inspect(reason)}")
+    end
+  end
+
+  # SSL debugging can be enabled via environment variable if needed.
+  defp maybe_enable_ssl_debug do
+    if System.get_env("ENABLE_SSL_DEBUG") == "true" do
+      :application.set_env(:ssl, :debug, true)
+      :application.set_env(:ssl, :log_level, :debug)
+      IO.puts("SSL low-level debugging enabled")
+    end
+  end
+
+  # Licensing moved from this variable to a key entered in the UI. A
+  # deployment still setting it would otherwise boot in Free mode with
+  # nothing in the log to say why.
+  defp warn_if_pro_env_set do
+    if System.get_env("REACTIVE_PROXY_PRO") do
+      Logger.warning(
+        "REACTIVE_PROXY_PRO is set but no longer read. Licensing now uses a key " <>
+          "entered on the tenant page's Configuration tab and stored in the database; " <>
+          "the variable can be removed."
+      )
     end
   end
 end

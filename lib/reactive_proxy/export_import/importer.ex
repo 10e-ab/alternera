@@ -7,7 +7,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Format}
-  alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.RoutingRules.{Overrides, RoutingRule}
   alias ReactiveProxy.Testing.Test, as: TestResource
 
   @type import_mode :: :create_only | :update_existing | :overwrite_all
@@ -826,8 +826,50 @@ defmodule ReactiveProxy.ExportImport.Importer do
       conditions: data["conditions"] || [],
       request_transformations: data["request_transformations"] || [],
       response_transformations: data["response_transformations"] || [],
-      metadata: data["metadata"] || %{}
+      metadata: import_rule_metadata(data)
     }
+  end
+
+  # The configuration-override keys of a rule's metadata are licence-gated
+  # (`:rule_overrides`). An export carries them at whatever the source had
+  # them; the rule resource would refuse the WHOLE rule on an unlicensed
+  # target, so strip them first and let the rest of the rule land — the
+  # same treatment `Tenant.strip_unlicensed_settings/1` gives the licensed
+  # tenant settings above. A value that cannot be read is dropped the same
+  # way rather than failing the import; both are logged.
+  defp import_rule_metadata(data) do
+    metadata = data["metadata"] || %{}
+
+    readable =
+      case Overrides.normalize_metadata(metadata) do
+        {:ok, normalized} ->
+          normalized
+
+        {:error, invalid} ->
+          Logger.warning(
+            "Import: dropping unreadable configuration overrides of rule " <>
+              "#{inspect(data["name"])}: " <>
+              Enum.map_join(invalid, ", ", &Overrides.describe_invalid/1)
+          )
+
+          # Only the unreadable keys go; a readable override next to one
+          # is kept and normalised like any other.
+          {:ok, normalized} =
+            metadata |> Overrides.strip_invalid() |> Overrides.normalize_metadata()
+
+          normalized
+      end
+
+    if Overrides.present?(readable) and not Overrides.licensed?() do
+      Logger.warning(
+        "Import: skipping configuration overrides of rule #{inspect(data["name"])} — " <>
+          "#{Overrides.feature()} is not enabled"
+      )
+
+      Overrides.strip(readable)
+    else
+      readable
+    end
   end
 
   defp build_ash_opts(tenant_id, actor) do

@@ -1608,9 +1608,16 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   defp build_proxy_connect(:http, all_headers, local_ip) do
+    # Since Mint 1.10 the plain-HTTP proxy connection takes only the proxy
+    # tuple's own options, so `mode: :passive` must sit there for `recv/3`
+    # to work. The HTTPS tunnel path is different: it reads the CONNECT reply
+    # from active-mode socket messages and applies the host options after the
+    # upgrade, so its proxy tuple must stay without a mode.
     opts = [
       mode: :passive,
-      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: local_bind_opts(local_ip)]}
+      proxy:
+        {:http, @proxy_host, @proxy_port,
+         [mode: :passive, transport_opts: local_bind_opts(local_ip)]}
     ]
 
     {opts, all_headers}

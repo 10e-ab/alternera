@@ -90,7 +90,10 @@ defmodule ReactiveProxy.Proxy.SocketMonitor do
 
   @impl true
   def handle_info(:check_ports, state) do
-    count = port_count()
+    # A test pins the count through state: the real count of a test VM can
+    # sit on a message-bucket boundary and flip the message between ticks.
+    # Nothing else writes this key.
+    count = Map.get_lazy(state, :port_count_override, &port_count/0)
     critical = critical_threshold()
     warning = warning_threshold()
     interval = check_interval()

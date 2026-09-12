@@ -3,6 +3,14 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
   require Logger
 
   alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.RoutingRules.Overrides
+
+  # Editor key order with the line label of each override.
+  @override_labels [
+    {:retry_policy, "Retry policy override: "},
+    {:timeout_ms, "Timeout override: "},
+    {:protocol_preference, "Protocol preference override: "}
+  ]
 
   @impl true
   def update(%{rule: rule} = assigns, socket) do
@@ -139,7 +147,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
     {:noreply, assign(socket, :test_result, result)}
   end
 
-  defp run_rule_test(_rule, url, method, headers_text, tenant_id) do
+  defp run_rule_test(rule, url, method, headers_text, tenant_id) do
     # Parse headers
     headers = parse_headers(headers_text)
 
@@ -162,12 +170,20 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
     require Logger
     Logger.info("Test request: #{inspect(request)}")
 
-    # Apply rules through the engine
+    # Apply rules through the engine. It evaluates every enabled rule of the
+    # tenant, so `rules` can hold other rules' ids; only the rule under test
+    # counts. `transformed != request` is not a match signal: the evaluator
+    # merges its tracking keys (`rule_evaluation_mode`, `rule_overrides`,
+    # ...) into the request whether or not any rule matched.
     {:ok, transformed, rules} = RoutingRuleEngine.apply_rules(request, tenant_id)
 
-    matched = request != transformed
-    Logger.info("Rule match result: matched=#{matched}, rules_applied=#{length(rules)}")
-    Logger.info("Request equals transformed: #{request == transformed}")
+    matched = rule_applied?(rules, rule.id)
+
+    Logger.info(
+      "Rule match result: rule=#{rule.id} matched=#{matched}, " <>
+        "rules_applied=#{inspect(Enum.map(rules, & &1.id))}"
+    )
+
     Logger.info("Original URL: #{request.url}")
     Logger.info("Transformed URL: #{transformed.url}")
     Logger.info("Original headers: #{inspect(request.headers)}")
@@ -178,7 +194,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
       original: request,
       transformed: transformed,
       matched: matched,
-      transformations_applied: extract_transformations(request, transformed)
+      transformations_applied: extract_transformations(rule, request, transformed, rules)
     }
   rescue
     error ->
@@ -188,6 +204,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
         success: false,
         error: inspect(error)
       }
+  end
+
+  # Applied rules carry `:id` on both evaluation paths (the struct's id when
+  # interpreted, `rule_id` normalised to `:id` when compiled).
+  defp rule_applied?(applied_rules, rule_id) do
+    Enum.any?(applied_rules, &(&1.id == rule_id))
   end
 
   defp parse_headers(headers_text) do
@@ -205,7 +227,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
     end)
   end
 
-  defp extract_transformations(original, transformed) do
+  # The lines under "Transformations Applied": the URL and header diff, the
+  # configuration overrides the request took from the rule under test (not
+  # the cascade-wide effective set `transformed.rule_overrides` carries,
+  # which an earlier `continue` rule may have filled), and a note when the
+  # rule carries overrides that the gate keeps inert.
+  defp extract_transformations(rule, original, transformed, applied_rules) do
     transformations = []
 
     transformations =
@@ -235,7 +262,84 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
         transformations
       end
 
-    if transformations == [], do: ["No transformations applied"], else: transformations
+    transformations = transformations ++ override_lines(rule, applied_rules)
+
+    transformations =
+      if transformations == [], do: ["No transformations applied"], else: transformations
+
+    transformations ++ unlicensed_override_lines(rule)
+  end
+
+  # The override lines of the rule under test, in the editor's key order:
+  # a key the request took from this rule, or one the rule carries that an
+  # earlier matched rule already set (first match per key wins, see
+  # `Overrides.contributions/1`), marked as shadowed. `contributions/1` is
+  # computed whether or not the feature is licensed, so the lines render
+  # only when it is; without it nothing applied and
+  # `unlicensed_override_lines/1` says so. A rule that did not match
+  # contributes nothing.
+  defp override_lines(rule, applied_rules) do
+    if Overrides.licensed?() do
+      entry =
+        applied_rules
+        |> Enum.zip(Overrides.contributions(applied_rules))
+        |> Enum.find(fn {applied, _sets} -> applied.id == rule.id end)
+
+      case entry do
+        {_applied, {carried, contributed}} ->
+          Enum.flat_map(@override_labels, fn {key, label} ->
+            cond do
+              Map.has_key?(contributed, key) ->
+                [label <> format_override(key, Map.fetch!(contributed, key))]
+
+              Map.has_key?(carried, key) ->
+                [
+                  label <>
+                    format_override(key, Map.fetch!(carried, key)) <>
+                    " shadowed by an earlier rule"
+                ]
+
+              true ->
+                []
+            end
+          end)
+
+        nil ->
+          []
+      end
+    else
+      []
+    end
+  end
+
+  defp format_override(:timeout_ms, ms), do: "#{ms} ms"
+  defp format_override(_key, value), do: "#{value}"
+
+  # Overrides stored on the rule under test that `Overrides.effective/1`
+  # leaves out because the `rule_overrides` feature is not licensed.
+  defp unlicensed_override_lines(rule) do
+    {stored, _invalid} = Overrides.parse(Map.get(rule, :metadata))
+
+    if stored != %{} and not Overrides.licensed?() do
+      # In the editor's key order. The map's own key order is not stable:
+      # since OTP 26 a small atom-keyed map orders its keys by atom creation
+      # order, which differs from one VM run to the next.
+      key_order = Overrides.keys()
+
+      names =
+        stored
+        |> Map.keys()
+        |> Enum.map(&Atom.to_string/1)
+        |> Enum.sort_by(&Enum.find_index(key_order, fn key -> key == &1 end))
+        |> Enum.join(", ")
+
+      [
+        "Configuration overrides (#{names}) not applied: the " <>
+          "#{Overrides.feature()} feature is not licensed"
+      ]
+    else
+      []
+    end
   end
 
   @impl true

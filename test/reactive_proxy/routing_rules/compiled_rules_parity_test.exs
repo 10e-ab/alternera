@@ -12,7 +12,7 @@ defmodule ReactiveProxy.RoutingRules.CompiledRulesParityTest do
 
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.RoutingRules.{RuleEvaluator, RulesCompiler}
+  alias ReactiveProxy.RoutingRules.{Overrides, RuleEvaluator, RulesCompiler}
 
   # ---------------------------------------------------------------------------
   # Harness
@@ -661,6 +661,94 @@ defmodule ReactiveProxy.RoutingRules.CompiledRulesParityTest do
         RulesCompiler.compile_rules(Ecto.UUID.generate(), [rule(%{})], version: 1)
 
       assert result.module_name.has_rules_for_host?("anything.at.all")
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # configuration overrides
+  # ---------------------------------------------------------------------------
+
+  describe "configuration overrides" do
+    # Both evaluators must hand the forwarders the same override set for the
+    # same cascade: the compiled module bakes each rule's parsed overrides
+    # into its matched-rule payload, the interpreter parses the rule's
+    # metadata, and `Overrides.effective/1` merges per key, first match wins.
+    defp override_rules do
+      [
+        rule(%{
+          "name" => "first",
+          "priority" => 10,
+          "continue" => true,
+          "conditions" => [%{"type" => "path", "operator" => "starts_with", "value" => "/api"}],
+          "metadata" => %{"timeout_ms" => "2000", "retry_policy" => "safe_methods"}
+        }),
+        rule(%{
+          "name" => "second",
+          "priority" => 20,
+          "continue" => false,
+          "conditions" => [%{"type" => "path", "operator" => "starts_with", "value" => "/api"}],
+          "metadata" => %{
+            "timeout_ms" => 9_000,
+            "protocol_preference" => "http2_preferred",
+            "owner" => "team-a"
+          }
+        })
+      ]
+    end
+
+    defp rule_struct_with_metadata(rule) do
+      rule |> rule_struct() |> Map.put(:metadata, rule["metadata"] || %{})
+    end
+
+    test "the compiled payload carries each rule's parsed overrides" do
+      tenant = Ecto.UUID.generate()
+      {:ok, result} = RulesCompiler.compile_rules(tenant, override_rules(), version: 1)
+
+      {_transformed, matched} = result.module_name.evaluate_cascade(base_request())
+
+      assert [
+               %{rule_name: "first", overrides: %{timeout_ms: 2_000, retry_policy: :safe}},
+               %{
+                 rule_name: "second",
+                 overrides: %{timeout_ms: 9_000, protocol_preference: :http2}
+               }
+             ] = matched
+
+      # The free-form metadata itself is not part of the payload.
+      assert Enum.all?(matched, &(&1.metadata == %{}))
+    end
+
+    test "compiled and interpreted evaluation agree on the effective set" do
+      rules = override_rules()
+      tenant = Ecto.UUID.generate()
+      {:ok, result} = RulesCompiler.compile_rules(tenant, rules, version: 1)
+
+      {_transformed, matched} = result.module_name.evaluate_cascade(base_request())
+      compiled_effective = Overrides.effective(matched)
+
+      structs = Enum.map(rules, &rule_struct_with_metadata/1)
+
+      {:ok, tracked, _applied} =
+        RuleEvaluator.evaluate(base_request(), @tenant, structs, rule_version_override: 0)
+
+      assert tracked.rule_overrides == compiled_effective
+
+      assert compiled_effective == %{
+               timeout_ms: 2_000,
+               retry_policy: :safe,
+               protocol_preference: :http2
+             }
+    end
+
+    test "a request that matches no rule carries an empty set" do
+      structs = Enum.map(override_rules(), &rule_struct_with_metadata/1)
+
+      {:ok, tracked, []} =
+        RuleEvaluator.evaluate(base_request(%{path: "/other"}), @tenant, structs,
+          rule_version_override: 0
+        )
+
+      assert tracked.rule_overrides == %{}
     end
   end
 end

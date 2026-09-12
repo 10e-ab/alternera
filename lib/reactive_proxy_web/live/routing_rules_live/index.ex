@@ -38,6 +38,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   alias ReactiveProxy.Accounts.TenantRole
   alias ReactiveProxy.Repo
   alias ReactiveProxy.RoutingRules
+  alias ReactiveProxy.RoutingRules.Overrides
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.CompiledVersions
@@ -3162,45 +3163,67 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     """
   end
 
+  # The rule's configuration overrides (`RoutingRules.Overrides`) as badges.
+  # Muted with the reason in the title when the `rule_overrides` feature is
+  # not licensed, since a stored override does nothing then; a value the
+  # parser cannot read is shown as such instead of being echoed as if it
+  # applied.
   attr :rule, :map, required: true
 
   def rule_metadata_badges(assigns) do
+    {overrides, invalid} = Overrides.parse(assigns.rule.metadata)
+    licensed? = Overrides.licensed?()
+
+    title_suffix =
+      if licensed?,
+        do: "",
+        else: " (not applied: the #{Overrides.feature()} feature is not licensed)"
+
+    assigns =
+      assign(assigns,
+        overrides: overrides,
+        invalid: invalid,
+        licensed?: licensed?,
+        title_suffix: title_suffix
+      )
+
     ~H"""
     <div class="flex flex-wrap gap-1 mt-2">
-      <%= if @rule.metadata["retry_policy"] do %>
-        <span
-          class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-300"
-          title={"Retry: #{@rule.metadata["retry_policy"]}"}
-        >
-          <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> {@rule.metadata["retry_policy"]}
-        </span>
-      <% end %>
-      <%= if @rule.metadata["timeout_ms"] do %>
-        <span
-          class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300"
-          title={"Timeout: #{@rule.metadata["timeout_ms"]}ms"}
-        >
-          <.icon name="hero-clock" class="h-3 w-3 mr-1" /> {@rule.metadata["timeout_ms"]}ms
-        </span>
-      <% end %>
-      <%= if @rule.metadata["protocol_preference"] do %>
-        <span
-          class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
-          title={"Protocol: #{@rule.metadata["protocol_preference"]}"}
-        >
-          <.icon name="hero-server-stack" class="h-3 w-3 mr-1" /> {@rule.metadata[
-            "protocol_preference"
-          ]}
-        </span>
-      <% end %>
-      <%= if @rule.metadata["websocket_enabled"] do %>
-        <span
-          class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
-          title={"WebSocket: #{@rule.metadata["websocket_enabled"]}"}
-        >
-          <.icon name="hero-bolt" class="h-3 w-3 mr-1" /> WS: {@rule.metadata["websocket_enabled"]}
-        </span>
-      <% end %>
+      <.reactive_badge
+        :if={@overrides[:retry_policy]}
+        variant="small"
+        color={if @licensed?, do: "orange", else: "gray"}
+        class={if !@licensed?, do: "line-through"}
+        title={"Retry policy override: #{@overrides[:retry_policy]}#{@title_suffix}"}
+      >
+        <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> retry: {@overrides[:retry_policy]}
+      </.reactive_badge>
+      <.reactive_badge
+        :if={@overrides[:timeout_ms]}
+        variant="small"
+        color={if @licensed?, do: "blue", else: "gray"}
+        class={if !@licensed?, do: "line-through"}
+        title={"Timeout override: #{@overrides[:timeout_ms]}ms#{@title_suffix}"}
+      >
+        <.icon name="hero-clock" class="h-3 w-3 mr-1" /> {@overrides[:timeout_ms]}ms
+      </.reactive_badge>
+      <.reactive_badge
+        :if={@overrides[:protocol_preference]}
+        variant="small"
+        color={if @licensed?, do: "purple", else: "gray"}
+        class={if !@licensed?, do: "line-through"}
+        title={"Protocol override: #{@overrides[:protocol_preference]}#{@title_suffix}"}
+      >
+        <.icon name="hero-server-stack" class="h-3 w-3 mr-1" /> {@overrides[:protocol_preference]}
+      </.reactive_badge>
+      <.reactive_badge
+        :for={{key, raw} <- @invalid}
+        variant="small"
+        color="red"
+        title={"#{key}=#{inspect(raw)} cannot be read and is ignored"}
+      >
+        <.icon name="hero-exclamation-triangle" class="h-3 w-3 mr-1" /> {key}: invalid
+      </.reactive_badge>
     </div>
     """
   end
