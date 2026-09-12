@@ -286,11 +286,18 @@ config :reactive_proxy,
 
     # Security hardening (pre-authentication protection)
     # Per-IP connection limit before authentication (prevents single-IP flood).
-    # 5000 is required for HTTP/2 multiplexing where a single IP may legitimately
-    # open many connections (e.g. browser + build tools + CI). The stream_budget
-    # AIMD mechanism provides per-tenant backpressure above this layer.
+    #
+    # MUST stay well below `max_total_connections` or this limiter is dead code:
+    # the node check refuses at `total >= max_total_connections` while this one
+    # refuses at `new_count > max_connections_per_ip`, so an equal value means
+    # the node cap always fires first and a single IP can consume every slot
+    # (~1 byte per socket, pre-auth) before this limit is ever consulted.
+    # 500 still covers HTTP/2 multiplexing from one legitimate origin (browser +
+    # build tools + CI) while leaving 10 such origins' worth of headroom under
+    # the 5000 node cap. The stream_budget AIMD mechanism provides per-tenant
+    # backpressure above this layer.
     # Override via REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP env var.
-    max_connections_per_ip: 5000,
+    max_connections_per_ip: 500,
     # Maximum number of headers per request (Apache default: 100)
     max_header_count: 100,
     # Maximum size of a single header value in bytes (8KB)

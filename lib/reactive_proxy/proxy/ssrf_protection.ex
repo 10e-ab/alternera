@@ -124,6 +124,13 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
        when is_integer(a) and is_integer(b) and is_integer(c) and
               is_integer(d) do
     cond do
+      # "This network": 0.0.0.0/8. MUST be blocked, and MUST come before the
+      # loopback arm is reached by anything: Linux routes a connect() to
+      # 0.0.0.0 (and to the short forms `0`, `0.0.0.0`) at 127.0.0.1, so
+      # allowing it is a loopback reach that never touches the `a == 127` arm.
+      a == 0 ->
+        {:error, :loopback_address}
+
       # Loopback: 127.0.0.0/8
       a == 127 ->
         {:error, :loopback_address}
@@ -131,6 +138,25 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
       # Private: 10.0.0.0/8
       a == 10 ->
         {:error, :private_ip}
+
+      # Carrier-grade NAT: 100.64.0.0/10 — routable-looking but internal in
+      # carrier and container environments.
+      a == 100 and b >= 64 and b <= 127 ->
+        {:error, :private_ip}
+
+      # IETF protocol assignments: 192.0.0.0/24
+      a == 192 and b == 0 and c == 0 ->
+        {:error, :reserved_address}
+
+      # Benchmarking: 198.18.0.0/15 — appliance/test networks.
+      a == 198 and b >= 18 and b <= 19 ->
+        {:error, :reserved_address}
+
+      # Documentation ranges (TEST-NET-1/2/3). Never a legitimate upstream.
+      (a == 192 and b == 0 and c == 2) or
+        (a == 198 and b == 51 and c == 100) or
+          (a == 203 and b == 0 and c == 113) ->
+        {:error, :reserved_address}
 
       # Private: 172.16.0.0/12
       a == 172 and b >= 16 and b <= 31 ->
@@ -173,9 +199,26 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
        when is_integer(a) and is_integer(b) and is_integer(c) and is_integer(d) and
               is_integer(e) and is_integer(f) and is_integer(g) and is_integer(h) do
     cond do
+      # IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96) addresses carry
+      # an embedded IPv4 address in the low 32 bits. Re-validate them as IPv4
+      # so every rule above applies — without this, `::ffff:127.0.0.1` matches
+      # none of the IPv6 arms below (it is not the exact `::1` tuple, and the
+      # masks all fail on a == 0) and falls through to `:ok`.
+      a == 0 and b == 0 and c == 0 and d == 0 and e == 0 and (f == 0xFFFF or f == 0) ->
+        validate_ip({g >>> 8, g &&& 0xFF, h >>> 8, h &&& 0xFF})
+
+      # Unspecified: :: — routes to loopback the same way 0.0.0.0 does.
+      a == 0 and b == 0 and c == 0 and d == 0 and e == 0 and f == 0 and g == 0 and h == 0 ->
+        {:error, :loopback_address}
+
       # Loopback: ::1
       a == 0 and b == 0 and c == 0 and d == 0 and e == 0 and f == 0 and g == 0 and h == 1 ->
         {:error, :loopback_address}
+
+      # NAT64 well-known prefix: 64:ff9b::/96 — embeds an IPv4 address that a
+      # translating gateway will dial, so validate the embedded address.
+      a == 0x0064 and b == 0xFF9B and c == 0 and d == 0 and e == 0 and f == 0 ->
+        validate_ip({g >>> 8, g &&& 0xFF, h >>> 8, h &&& 0xFF})
 
       # Link-local: fe80::/10
       (a &&& 0xFFC0) == 0xFE80 ->
