@@ -7,90 +7,165 @@ verified: "0.1.0"
 ---
 
 The monitor shows what is arriving now. **Search History** (the
-**Search** page) runs over everything the tenant still keeps: it has no
-live stream, every query is bounded by a time range, and the results
-come from a separate, slower-tolerant database pool so a long search
-cannot starve the proxy. The result rows are the same as the monitor's:
-click one to expand it, and the **Actions** menu offers the same replay,
-mock and spy shortcuts described in [exchange detail](recording.md#exchange-detail).
+**Search** page, `G S` from the keyboard) runs over everything the tenant
+still keeps: it has no live stream, every query is bounded by a time
+range, and the results come from a separate database pool with a longer
+statement timeout so a long search cannot starve the proxy. The result
+rows are the same as the monitor's: click one to expand it, and the
+**Actions** menu offers the same replay, mock and spy shortcuts described
+in [exchange detail](recording.md#exchange-detail), with two differences.
+**Ignore Host** and **Ignore Domain** appear in **Record All** mode only,
+and there are no **Stop Recording** entries in **Record Selected** mode.
+The **Show →** links on a connection leave for the monitor's Connections
+tab.
 
-The page has two modes, switched with the **Simple Search** /
-**Advanced Search** toggle in the filter panel, and two result views,
-**Table** and **Tree**. Above both sits the timeline chart.
+The page has two modes, switched with the **Search** / **Advanced
+Search** tabs in the filter panel, and two result views, **Table** and
+**Tree**. Above both sits the timeline chart. Switching mode, view or
+page, sorting, loading a saved search and **Search deeper** all run a
+query; only editing a filter waits for **Search**.
 
 ## Simple search
 
-Simple search is the monitor's filter panel applied to history. Fill in
-any of **Methods**, **URL**, **Body**, **Headers**, **Query Params**,
-**Status**, **Protocol (Server)**, **Client Protocol**, **Min Time
-(ms)** / **Max Time (ms)**, **Req Size** / **Resp Size**, **Exchange
-ID**, **Connection ID** and **Time Range**, then press **Search**. Fields
-combine with AND; inside a text field a bar separates alternatives
-(`google|microsoft`). Nothing runs until you press **Search**, and
-**Cancel** stops a search that is still scanning.
+Simple search is a flat form, the monitor's filter panel without its
+Direction and Termination fields: **Methods**, **URL**, **Body**,
+**Headers**, **Query Params**, **Status**, **Protocol (Server)**,
+**Client Protocol**, **Min Time (ms)** / **Max Time (ms)**, **Req Size**
+/ **Resp Size**, **Exchange ID**, **Connection ID** and **Time Range**.
+Fields combine with AND; inside a text field a bar separates
+alternatives (`shop|api`). The syntax is the monitor's (see
+[filtering exchanges](recording.md#filtering-exchanges)): **URL** matches
+the path before the first `?`; **Body** searches text bodies stored
+inline; **Status** takes codes and `2xx` to `5xx`; the size fields take
+`>100`, `>=1MB`, `<500KB` or `>100&<1MB`; **Exchange ID** and
+**Connection ID** take one full id each, so `|` is refused there, and a
+connection id finds inbound or outbound. A field that does not parse
+disables **Search** with "Fix validation errors first". The label of a
+field with a value turns amber and the action bar counts them.
 
-A search reads the time range newest-first in chunks rather than in one
-query, so the first page of matches appears quickly. The status line
-under the panel reports progress: *Scanning… ~N rows*, then either
+**Time Range** offers the last 5, 15 or 30 minutes, 1, 3, 6, 12 or 24
+hours, 3 or 7 days (default the last hour) or a **Custom Range**,
+pre-filled with the last ten hours; both dates are required, From must
+precede To, and a To without seconds is rounded up to the end of that
+minute. Dates, the Timestamp column and the chart axis use your account's
+display timezone, named next to the status line.
+
+### The scan
+
+A search that includes a text field (**URL**, **Body**, **Headers** or
+**Query Params**) reads the time range newest-first in chunks rather than
+in one query, so the first page of matches appears quickly. The status
+line under the panel reports progress: *Scanning… ~N rows*, then either
 *Searched all ~N rows* or *N matches found (~N rows scanned)* with a
-**Search deeper** button that continues into older history. Scanning
-stops on its own after 10,000 accumulated matches. Chunks adapt to the
-database's speed: a chunk that answered in under two seconds is
-followed by a larger one, one that took more than eight by a smaller one.
+**Search deeper** button that continues into older history. The scan
+pauses as soon as it has a page's worth of matches, and paging forward or
+**Search deeper** resumes it; it stops for good after 10,000 accumulated
+matches. Chunks start at 25,000 rows and adapt to the database's speed
+between 10,000 and a million: a chunk that answered in under two seconds
+is followed by a larger one, one that took more than eight by a smaller
+one, and no chunk contributes more than 500 matches. **Search deeper** is
+not shown while the filter panel is collapsed.
 
-The table pages 20 rows at a time. Columns sort as on the monitor, with
-one restriction: once the count for the range passes 100,000 rows only
-**Timestamp** sorting is offered, because sorting a result set that size
-on any other column would scan it whole. The lock icons on the headers
-show when that applies.
+A search with no text field is one query, abandoned after 65 seconds
+with "Search timed out". Either way **Cancel**, on the panel and on the
+timeline header, stops the scan and the row count. A badge shows the
+timings: *search 850ms (so far)* for the rows, then the timeline and
+count, which start once a page is on screen. The row count comes from
+the timeline, so the status reads *Showing N results (counting...)*
+until it lands and *Showing N of M results* after.
+
+### The table
+
+The table pages 20 rows at a time with **Previous**, **Page N** and
+**Next**, and the columns are the monitor's; the **Test** badge here is
+a plain pill whose tooltip sends you to the monitor for the details.
+**Timestamp**, **URL**, **Method**, **Status** and **Time** sort the
+list, newest first by default; re-running **Search** keeps the sort and
+collapses the expanded rows. Column sorting is available only while the
+row count is known and below the installation's threshold (100,000
+rows unless `sort_row_threshold` is configured otherwise): with no time
+range, the timeline collapsed, a timed-out or cancelled count, or a
+larger result set, only **Timestamp** stays sortable, the lock icons on
+the other headers say so, and a chosen sort that turns out too large is
+put back to Timestamp with the toast "Sort reset to Timestamp — result
+set too large for column sorting." During a chunked scan a column sort
+orders what has been scanned so far; scanning deeper refines it.
 
 ## Advanced search
 
 Advanced search builds a condition tree instead of a flat form. The root
 group holds conditions and nested groups; each group has an **AND** /
 **OR** combinator and a **NOT** toggle that negates the whole group.
-**+ Add Condition** and **+ Add Group** extend a group, and conditions
-can be dragged between groups.
+**+ Add Condition** (URL contains, until you change it) and **+ Add
+Group** extend a group, conditions can be dragged between groups and
+reordered within one, and the checkbox on a condition or a nested group
+switches it off without removing it: it stays in the tree, dimmed, and
+is ignored.
 
-| Field                                   | Operators                                                      |
-|-----------------------------------------|----------------------------------------------------------------|
-| **URL**, **Client IP**, **Proxy User** | contains, does not contain, equals, not equals           |
-| **Exchange ID**                         | equals, not equals                                             |
-| **Method**                              | equals, not equals, in, not in                                 |
-| **Status Code**                         | equals, not equals, greater/less than (or equal), in, not in   |
-| **Headers**, **Query Parameters**       | contains, does not contain, equals, not equals — with an optional **Key** and **Value** |
-| **Request Body**, **Response Body**     | contains, does not contain                                     |
-| **Response Time (ms)** (whole milliseconds), **Request Body Size**, **Response Body Size** (bytes) | equals, not equals, greater/less than (or equal) |
-| **Client Protocol**, **Upstream Protocol** | equals, not equals, in, not in                              |
-| **Test Result**                         | equals, not equals, in, not in                                 |
-| **Test Executed**, **Rules Applied**    | equals                                                         |
+| Field                                   | Operators and value                                  |
+|-----------------------------------------|------------------------------------------------------|
+| **URL**                                 | contains and does not contain match the path before the first `?`; equals and not equals compare the whole stored URL |
+| **Client IP**, **Proxy User**           | contains, does not contain, equals, not equals       |
+| **Exchange ID**                         | contains, does not contain, equals, not equals       |
+| **Method**                              | equals, not equals, in, not in — GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS (CONNECT only in simple search); in and not in pick several |
+| **Status Code**                         | equals, not equals, greater/less than (or equal), in, not in — in and not in take a comma-separated list |
+| **Headers**, **Query Parameters**       | contains and does not contain search the text of the request and response headers, or the query string; equals and not equals take a **Key** and a **Value**: both for an exact pair (header names case-insensitive), the key alone for presence, the value alone for a substring anywhere |
+| **Request Body**, **Response Body**     | contains, does not contain, over bodies stored inline |
+| **Response Time (ms)**, **Request Body Size**, **Response Body Size** | equals, not equals, greater/less than (or equal); whole milliseconds or bytes |
+| **Client Protocol**, **Upstream Protocol** | equals, not equals, in, not in                    |
+| **Test Result**                         | equals, not equals, in, not in — success, failure or error of any execution recorded for the exchange, spy or mock |
+| **Test Executed**, **Rules Applied**    | equals true or false                                 |
 
 The **Time Range** sits above the tree and applies to the whole query.
-**Clear** empties the tree; **Search** runs it with the same chunked scan
-and the same **Search deeper** continuation as simple search.
+**Clear** empties the tree; **Search** runs it. A tree with a contains or
+does-not-contain condition on URL, Headers, Query Parameters or a body
+runs as the same chunked scan as simple search, with the same **Search
+deeper**; any other tree is a single query.
+
+### Building conditions from a row
+
+In advanced mode every expanded row grows a pair of magnifier buttons
+next to its **URL**, **Method**, **Client IP**, **Proxy User** and
+**Status**, next to each request header and query parameter, and on the
+bodies. **+** appends a condition for that value to the root group and
+**−** appends its negation; neither runs the search, so several can be
+collected before pressing **Search**. URL and the bodies add a contains
+condition (the URL one on the path, which is what the row displays), the
+rest add equals.
 
 ### Saved searches
 
-**Save** stores the current tree under a name and an optional
-description; when a saved search is loaded and then edited, the header
-shows its name with *(modified)* and the button reads **Update**.
-**Load** lists your own saved searches for the tenant plus those other
-members shared; **Share with all users in this tenant** on the save
-dialog makes yours visible to them. **New** starts from an empty tree. A
-saved search belongs to the tenant it was saved in.
+**Save** stores the current tree under a name (up to 255 characters) and
+an optional description (up to 1,000); the time range is not part of it.
+Once a saved search is loaded and then edited, the header shows its name
+with *(modified)* and the button reads **Update**, which overwrites it.
+**Clear** empties the tree but stays attached to the loaded search;
+**New** empties it and detaches. **Load** lists your own saved searches
+for the tenant plus those other members shared, each with a **Shared**
+badge, its description and when it was last updated; loading one runs it
+at once and resets the sort. The trash icon deletes a search after a
+confirmation, and only its creator can delete or update it: a shared
+search you did not create loads but cannot be changed. **Share with all
+users in this tenant** on the save dialog needs the `multi_tenant`
+feature. A saved search belongs to the tenant it was saved in.
 
 ### The timeline
 
 The chart above the filters plots the current query over the selected
-range, one bucket at a time (from one second up to one day per bucket,
-chosen from the range), and picks the graph from **Requests**, **Status
-Codes** (2xx to 5xx as separate series), **Response Time** (average, P95,
-max, client and upstream) and **Body Size** (average and maximum request
-and response). Changing the graph does not rerun the search. Drag across
-the chart to zoom: the selection becomes a custom **From Date** /
-**To Date** range in the filters and the URL, and the search runs again
-when you press **Search**. The chart can be collapsed, and its state is
-kept in the URL.
+range in buckets sized from the range (one second under a minute, ten
+seconds under five minutes, one minute under two hours, fifteen minutes
+under twelve hours, an hour under two days, four hours under fourteen
+days, a day beyond; the chip names it) and picks the graph from
+**Requests**, **Status Codes** (2xx to 5xx as separate series),
+**Response Time** (average, P95 and max) and **Body Size** (average and
+maximum request and response). The legend entries toggle their series.
+Changing the graph does not rerun the search. Drag across the chart to
+zoom: the selection becomes a custom **From Date** / **To Date** range,
+written to the second, in the filters and the URL, and the search runs
+again when you press **Search**; there is no zoom-out, so pick a range
+from **Time Range** to go back. The chart can be collapsed, and its state
+is kept in the URL; collapsed, it no longer counts rows, so the status
+loses its *of M* and column sorting locks.
 
 ## Tree view
 
@@ -99,15 +174,34 @@ kept in the URL.
 organises them by the keys shown as pills under **Organize by**: by
 default **host** then **path**; **url**, **method** and **status** can be
 added with **+ Add level**, removed with the pill's cross, and reordered
-by dragging when there is more than one. **Sort page by** orders the rows
-inside the groups by **Time**, **Host**, **Path**, **URL**, **Method** or
-**Status**, ascending or descending.
+by dragging when there is more than one. Removing every key gives a flat
+list. Hosts are lower-cased and an exchange without one files under
+**(no host)**. **Sort page by** orders the rows inside the groups by
+**Time** (newest first by default), **Host**, **Path**, **URL**,
+**Method** or **Status** (ascending by default).
 
-A group's chevron expands it; holding Alt while clicking collapses the
-group and everything beneath it, and **Collapse all** does the same for
-the whole tree. Leaf rows expand into the same detail view as the
-table. Grouping happens over the loaded page only, so a host with
-exchanges on several pages appears on each of them.
+A group header shows its value, a red badge counting responses of 400
+and up, and the total in grey; a last-level group with a single exchange
+is drawn as the row itself. A row shows the timestamp, method, status,
+URL without its query string and response time, and expands into the
+same detail view as the table, fetched again each time it is opened.
+The chevron expands a group one level. Holding Alt (Option on a Mac)
+while clicking a group collapses everything open beneath it and leaves
+the group itself open; if nothing beneath is open, the same click
+expands one more level. On a row it collapses that row and its
+siblings. **Collapse all**, shown while anything is expanded, closes the
+whole tree. Grouping happens over the loaded page only, so a host with
+exchanges on several pages appears on each of them, and switching
+between **Table** and **Tree** reloads at the other page size and drops
+the other view's expansion.
+
+## Opening one exchange
+
+**View Exchange** on a rule execution or a test execution opens Search
+with that exchange's id filled in and a **Custom Range** of one hour
+either side of the exchange's own timestamp, and runs it on arrival, so
+the preset range cannot hide an older exchange. **Clear** drops that
+range together with the id.
 
 ## Sharing a search
 
@@ -117,23 +211,25 @@ address bar reproduces it for another member of the tenant:
 | In the URL                          | What it carries                                           |
 |-------------------------------------|-----------------------------------------------------------|
 | `search_tab`                        | `simple` or `advanced`                                    |
-| the simple filters                  | Each field as its own parameter, e.g. `url=`, `status=`   |
+| the simple filters                  | Each field as its own parameter, e.g. `url=`, `status=`, `methods[]=` |
 | `advanced_query`                    | The whole condition tree, encoded as Base64 JSON          |
 | `time_range`, `date_from`, `date_to`| The range, including a range set by zooming the timeline  |
-| `search_view`, `search_group_by`, `search_tree_sort`, `search_tree_dir` | Table or tree, the grouping keys and the sort |
-| `search_expanded`, `search_tree_expanded`, `search_tree_exchanges` | Which rows and groups are open (the first fifty) |
-| `search_sort`, `search_dir`         | The table sort                                            |
+| `exchange_id`                       | One exchange, with its derived one-hour range             |
+| `tenant_id`                         | The tenant; a member who opens the link is switched to it |
+| `search_view`, `search_group_by`, `search_tree_sort`, `search_tree_dir` | Table or tree, the grouping keys (`none` for a flat list) and the sort |
+| `search_expanded`, `search_tree_expanded`, `search_tree_exchanges` | Which rows and groups are open: the first fifty of each, as the last twelve characters of their ids |
+| `search_sort`, `search_dir`         | The table sort, omitted at the default                    |
 | `timeline_graph`, `timeline_collapsed`, `search_filters_collapsed`, `details_collapsed` | Chart and panel state |
 
-Opening a shared link runs the search it describes, against the
-viewer's own current tenant and subject to their own access, so masked
-values stay masked.
-For a query you will run again, a [saved search](#saved-searches) is
-shorter than a link and can be shared with the whole tenant.
+Opening a shared link runs the search it describes, subject to the
+viewer's own access, so masked values stay masked. For a query you will
+run again, a [saved search](#saved-searches) is shorter than a link and
+can be shared with the whole tenant.
 
 Scripts can search too: the MCP tool `search_http_proxy_logs` takes the
-simple-search filters, and exchanges are readable through the JSON:API —
-see [the MCP tools reference](reference-mcp-tools.md) and
+text, method, status, size, response-time and date filters of simple
+search, and exchanges are readable through the JSON:API — see
+[the MCP tools reference](reference-mcp-tools.md) and
 [the JSON:API reference](reference-json-api.md).
 
 ## Screenshots
