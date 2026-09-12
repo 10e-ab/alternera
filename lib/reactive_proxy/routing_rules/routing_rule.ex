@@ -127,49 +127,6 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       end
     end
 
-    update :update_internal do
-      accept [
-        :name,
-        :description,
-        :host_pattern,
-        :priority,
-        :enabled,
-        :continue,
-        :conditions,
-        :request_transformations,
-        :response_transformations,
-        :metadata,
-        :labels
-      ]
-
-      # Disable atomic updates to avoid issues with JSONB fields
-      require_atomic? false
-
-      # Clear routing rule cache after update
-      change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
-
-      # Validate conditions and transformations format (skip if prior validations failed)
-      change {ReactiveProxy.RoutingRules.Changes.ValidateConditions, []} do
-        only_when_valid? true
-      end
-
-      change {ReactiveProxy.RoutingRules.Changes.ValidateTransformations, []} do
-        only_when_valid? true
-      end
-
-      # Configuration overrides in `metadata`: canonical vocabulary, refused
-      # when unreadable, licence-gated on their way in.
-      change {ReactiveProxy.RoutingRules.Changes.ValidateOverrides, []} do
-        only_when_valid? true
-      end
-    end
-
-    destroy :destroy_internal do
-      require_atomic? false
-      # Clear routing rule cache after deletion
-      change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
-    end
-
     read :api_read do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
@@ -236,6 +193,15 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
 
       # Clear routing rule cache after update
       change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
+
+      # Validate conditions and transformations format (skip if prior validations failed)
+      change {ReactiveProxy.RoutingRules.Changes.ValidateConditions, []} do
+        only_when_valid? true
+      end
+
+      change {ReactiveProxy.RoutingRules.Changes.ValidateTransformations, []} do
+        only_when_valid? true
+      end
 
       # Configuration overrides in `metadata`: canonical vocabulary, refused
       # when unreadable, licence-gated on their way in.

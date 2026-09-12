@@ -470,4 +470,61 @@ defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
       assert Enum.at(updated_rule.conditions, 3)["type"] == "second"
     end
   end
+
+  describe "the primary update action validates like create" do
+    setup do
+      tenant = ReactiveProxy.TestHelpers.create_tenant()
+
+      rule =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            name: "Validated on update",
+            host_pattern: "api.example.com",
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Env" => "staging"}}
+            ]
+          },
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.create!(tenant: tenant.id)
+
+      {:ok, tenant_id: tenant.id, rule: rule}
+    end
+
+    test "a retired body-mutating transformation is refused", %{tenant_id: tenant_id, rule: rule} do
+      assert {:error, %Ash.Error.Invalid{} = error} =
+               rule
+               |> Ash.Changeset.for_update(
+                 :update,
+                 %{
+                   request_transformations: [
+                     %{"type" => "body", "action" => "replace", "value" => "x"}
+                   ]
+                 },
+                 authorize?: false,
+                 tenant: tenant_id
+               )
+               |> Ash.update(tenant: tenant_id)
+
+      assert Enum.any?(error.errors, &(&1.field == :request_transformations))
+    end
+
+    test "a condition without a type is refused", %{tenant_id: tenant_id, rule: rule} do
+      assert {:error, %Ash.Error.Invalid{} = error} =
+               rule
+               |> Ash.Changeset.for_update(
+                 :update,
+                 %{conditions: [%{"operator" => "equals", "value" => "GET"}]},
+                 authorize?: false,
+                 tenant: tenant_id
+               )
+               |> Ash.update(tenant: tenant_id)
+
+      assert Enum.any?(error.errors, &(&1.field == :conditions))
+    end
+  end
 end
