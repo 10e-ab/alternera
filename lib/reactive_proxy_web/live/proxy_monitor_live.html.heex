@@ -8,7 +8,12 @@
   persistent_notifications={@persistent_notifications}
 >
   <div phx-hook="Download" id="download-handler" style="display: none;"></div>
-  <div phx-hook="Notification" id="notification-handler"></div>
+  <%!-- No Notification hook here: Layouts.app already mounts one
+       (#notification-container) on every page. A second instance registers a
+       second handleEvent("notification", ...), and LiveView delivers a
+       push_event to every registered handler — so one notify_error rendered
+       two identical toasts, and every connection-lost/restored message
+       doubled too. --%>
   <div
     phx-hook="PageVisibility"
     id="page-visibility"
