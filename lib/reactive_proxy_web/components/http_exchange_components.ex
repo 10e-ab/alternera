@@ -69,6 +69,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       <button
         type="button"
         data-actions-trigger
+        aria-haspopup="true"
+        aria-expanded="false"
         class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
         data-no-expand="true"
       >

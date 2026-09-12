@@ -39,6 +39,16 @@ function syncLabel(el, container) {
   const label = collapsed ? expandLabel : collapseLabel;
   el.setAttribute("aria-label", label);
   el.setAttribute("title", label);
+
+  // aria-expanded cannot be server-rendered for these: the button is inside a
+  // stream row, which does not re-render when the collapsed set changes, so a
+  // rendered value would be wrong from the first toggle onwards. Deriving it
+  // here, from the same ancestor the label comes from, is the only place it
+  // can be kept true. Only for grouped toggles — an ungrouped one's state
+  // lives in an assign this hook cannot see.
+  if (detailsGroupToggle) {
+    el.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  }
 }
 
 export default {

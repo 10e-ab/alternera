@@ -222,9 +222,13 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     |> JS.toggle_attribute({"title", collapse, expand}, opts)
   end
 
-  # Server mode omits aria-expanded entirely: the button sits inside a LiveView
+  # Server mode renders no aria-expanded: the button sits inside a LiveView
   # stream row that never re-renders on assign changes, so any rendered value
-  # would go stale on the first toggle. Client mode starts expanded.
+  # would go stale on the first toggle. A grouped toggle gets one from the
+  # CollapseLabel hook instead, derived from the same [data-collapsed-groups]
+  # ancestor as its label. An ungrouped one keeps none — its collapsed state is
+  # an assign of the owning LiveView, which the hook cannot see.
+  # Client mode starts expanded.
   defp section_aria_expanded(nil = _toggle_event), do: "true"
   defp section_aria_expanded(_event), do: nil
 
