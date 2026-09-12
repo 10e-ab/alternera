@@ -22,163 +22,324 @@ machinery they share.
 
 ## The tests list
 
-The page has up to four tabs: **Mocks & Spies**, **Probes** (only when the
-installation runs with `PROBES_ENABLED=true`), **Scenarios** (only with
-`SCENARIOS_ENABLED=true`) and **Executions**. The header carries **Export**
-(a ZIP of every test in the tenant) and **Import** — see
-[Import and export](import-export.md#exporting).
+The page has up to four tabs: **Mocks & Spies**, **Probes** (only when
+the installation runs with `PROBES_ENABLED=true`), **Scenarios** (only
+with `SCENARIOS_ENABLED=true`) and **Executions**. The header carries
+**Export** (a ZIP of every test in the tenant, all types) and
+**Import** — see [Import and export](import-export.md#exporting).
 
-The filter panel narrows the list by **Search** (name, description or
-label), **Status** (Enabled / Disabled), **Priority** (High 1–50, Normal
-51–150, Low >150) and, on the combined tab, **Type** (Mocks / Spies). Below
-it, **View:** switches between the table and a tree grouped by label keys;
-**+ Add level** adds a grouping key and **Collapse all** folds the tree.
+The filter panel narrows the list by **Search** (a substring of the
+name, the description, or a label key or value), **Status** (All,
+Enabled, Disabled), **Priority** (High 1–50, Normal 51–150, Low >150)
+and, on the combined tab, **Type** (Mocks, Spies). The panel collapses
+to a bar that shows how many filters are active, with **Clear** and
+**Refresh** beside it. On the combined tab **New** opens a menu with
+**New Mock** and **New Spy**; the Probes tab has **New Probe**. Clicking
+a label on a test adds a `key: value` chip under **Labels:** that
+filters the list; **Clear all** removes the chips.
 
-The table columns are **Name / Description**, **Type**, **Priority**,
-**Executions** (how many times the test has run) and **Status**. Clicking
-the **Enabled** / **Disabled** pill toggles the test. Two badges can sit next
-to the name:
+**Tree** is the default view; **View:** switches to **Table**. The tree
+groups tests by label keys. The starting keys come from the tenant's
+**Default Organize By** setting, keeping only keys your tests actually
+carry; without a usable key the tree groups by `host`, or by the first
+key alphabetically. **Organize by:** shows one pill per key, removable
+with its × and draggable when there are several; **+ Add level** nests
+another key and tests without it gather under **(no key)**.
+**Collapse all** appears once a group is open, and Alt-clicking a
+chevron (Option on a Mac) collapses everything below a group or opens
+one more level. A group row shows its value, a count, a red badge with
+the number of enabled mocks whose last execution failed and an amber
+badge with the number of tests that have updates to review. Hovering
+a group reveals its bulk actions: review the updates, review the
+failures, check staleness for the group (the first and third need the
+`test_staleness` gate), **Enable all**, **Disable all** and **Delete
+all**, the last with a confirmation. A leaf shows a status dot, a
+**Mock** or **Spy** chip, the name, the **Update** and **Error** /
+**Failed** badges, an execution count and the description; its hover
+icons are check staleness, add to scenario, enable or disable, version
+history (gated by `version_history`), edit and delete. The tree always
+shows every matching test.
 
-- **Update** — the staleness check found newer traffic that differs from the
-  stored response ([Test staleness](staleness.md#findings)).
-- **Error** / **Failed** — the last execution did not pass; click it to open
-  that execution.
+**Table** shows twenty tests per page with **Name / Description**,
+**Type** (combined tab only), **Priority**, **Executions** (how many
+times the test has matched) and **Status**; clicking the **Enabled** /
+**Disabled** pill toggles the test. Every column sorts; the default is
+priority ascending. Two badges can sit next to the name:
 
-**Review N updates** and **Review N failures** step through those tests one
-at a time. Each row expands into **Test Details** with the test **ID**, its
-**Match Conditions** and any **Updates Available**. The row actions are
-**Enable** / **Disable**, **Edit**, **History** (gated by `version_history`),
-**Run Probe** (probes), **Delete**, **Add to Scenario** (when scenarios are
-enabled) and, on mocks, **Check Staleness**.
+- **Update** — the staleness check found newer traffic that differs
+  from the stored response ([Test staleness](staleness.md#findings)).
+- **Error** / **Failed** — the test is enabled and its most recent
+  execution since the test was last saved did not pass. Clicking it
+  opens the test's latest execution, whatever its result. Saving the
+  test clears the badge.
 
-Priority decides which test wins when several match: lower numbers are
-checked first, and only enabled tests take part. Two tests with identical
-conditions can never both match — the compile dialog warns about such
-groups.
+**Review N updates** counts tests on the loaded page with updates and
+steps through their pending update candidates one by one, so a test
+with three candidates takes three steps. **Review N failures** steps
+through the failing tests; each step shows the test's latest failing
+execution with **Previous** / **Next** and a position such as
+"2 of 5". Per assertion the review shows a state — **passes now**,
+**accepted**, **still fails** or **not re-checked** — and offers
+**Update assertion to match actual**, **Expect no request body** /
+**Expect a request body** for presence checks, **Enable JSON
+normalization** when the two sides differ only in whitespace or
+formatting, an **Ignore fields** block that adds a body ignore rule
+per path (or tenant-wide, for a tenant admin), and **Accept all
+values**. The queue ends with **All failures handled** or **All updates
+handled**.
+
+Each table row expands into **Test Details** with the test's **ID**
+(copy button), its labels, **Match Conditions**, **Updates Available**
+with a **Review** button per candidate, and a collapsed **Recent
+Executions** section listing the last ten. The **Actions** menu holds
+**Enable** / **Disable**, **Edit**, **History** (gated by
+`version_history`), **Run Probe** (probes), **Delete**, **Add to
+Scenario** (when scenarios are enabled) and, on mocks with the
+`test_staleness` gate, **Check Staleness**. The tree's expanded panel
+has the same sections but no menu; it uses the hover icons instead.
+
+Priority decides which test wins when several match: lower numbers
+are checked first, equal priorities in creation order, and only
+enabled mocks and spies take part. Two tests with identical
+conditions can never both match — the compile dialog lists such
+groups, and a compile that includes them reports how many tests are
+unreachable.
+
+The view, grouping, expanded nodes and filters are kept in the URL. An
+execution can be deep-linked as `/tests?execution_id=<id>`, which the
+monitor and Search use to open the **Execution Details** modal
+(**Timing**, **Failure Reason**, **Assertion Results** with a diff,
+**Request**, **Response**, and **Close** / **Edit Test** / **View
+Exchange**).
 
 ### Compiled matching [pro]
 
-With the `compiled_rules` gate on, a row above the list compiles the
-tenant's mocks and spies into generated matching modules — separately, one
-version selector each. The dialog, the version controls and what the
+With the `compiled_rules` gate on, two rows above the list compile the
+tenant's mocks and spies into generated matching modules — separately,
+with a **Mock version** and a **Spy version** picker. Every member of
+the tenant sees them. The dialog, the version controls and what the
 compiler can bake into a clause are covered on
-[Compiled mocks and spies](mocks.md#compiled-mocks-and-spies). Without an
-active version the matcher evaluates conditions one by one; the **Mode**
-column on the Executions tab shows which path answered.
+[Compiled mocks and spies](mocks.md#compiled-mocks-and-spies). Without
+an active version the matcher evaluates conditions one by one; the
+**Mode** column on the Executions tab shows which path answered.
+Toggling a test while a static version is active warns that the toggle
+does not affect compiled matching until you recompile.
 
 ## Creating a test from an exchange
 
 The quickest way to a test is a recorded exchange. Open one on the
-monitor's HTTP tab or in Search and use **Create Mock**, **Create Spy** or
-**Create Probe** (the last only when probes are enabled). The editor opens
-pre-filled from the exchange:
+monitor's HTTP tab or in Search and use **Create Mock**, **Create Spy**
+or **Create Probe** (the last only when probes are enabled). An
+exchange without a recorded response, or one that did not complete, is
+refused with a message saying there is nothing to build a test from.
+The editor opens pre-filled:
 
-- **Conditions** — the request method, the URL, a `REACTIVE-PROXY-TEST-ID`
-  header and every other `reactive-proxy-*` header the request carried.
-  If the recorded request already had a test-id header its value is
-  adopted, so the test matches the traffic it came from; otherwise an id is
-  generated as a suggestion. Probes get no conditions — they are not
-  matched against traffic.
+- **Conditions** — the request method, the URL compared without its
+  query string, a `REACTIVE-PROXY-TEST-ID` header and every other
+  `reactive-proxy-*` header the request carried, except the creation
+  instructions listed under [Creating tests with
+  headers](#creating-tests-with-headers). If the recorded request
+  already had a test-id header its value is adopted, so the test
+  matches the traffic it came from; otherwise a UUID is generated.
+  Probes get no conditions — they are not matched against traffic.
+- **Name** and **Description** — `METHOD url-without-query` and
+  "Created from exchange <id>".
+- **Labels** — `host`, `method`, `test-seq` when the request carried
+  `REACTIVE-PROXY-TEST-SEQ`, and `test-id` when the id was adopted.
 - **Response** — for a mock, the recorded status, headers and body. A
   response the recorder decompressed is stored as plain text and the
-  original coding is remembered so the mock can be re-compressed when
-  served ([Compressed bodies](mocks.md#compressed-bodies)).
+  original coding is prefilled in **Serve compressed as** so the mock
+  can be re-compressed when served
+  ([Compressed bodies](mocks.md#compressed-bodies)).
 - **Assertions** — a probe asserts the recorded status code, so it is
   runnable the moment it exists. Mocks and spies start with none.
 - **Target** — a probe's **Target URL** and **HTTP Method** are the
   recorded ones.
 
-The exchange stays linked as the test's source (**Linked Exchange** in the
-editor), and a snapshot of it is stored on the test so staleness checks and
-**Repopulate** keep working after the exchange itself has been cleaned up.
-The same builder serves the JSON:API action
+Nothing is saved until you press **Create Test**. The exchange stays
+linked as the test's source (**Linked Exchange** in the editor), and a
+snapshot of it — headers, query, status, timing and bodies up to 64 KB
+— is stored on the test so staleness checks keep working after the
+exchange itself has been cleaned up. **Repopulate** reads the live
+exchange, not the snapshot. The same builder serves the JSON:API action
 `POST /tenants/:tenant_id/tests/from-exchange` and the MCP tool
 `create_test_from_exchange`, so all four surfaces produce the same test.
 
 ## Creating tests with headers
 
-A client can build tests out of its own traffic without touching the UI:
-send a control header with a normal request and the proxy forwards it as
-usual, then turns the real exchange into a test. Point a test suite or a
-crawl at the proxy once and it writes the mocks for everything it touched.
+A client can build tests out of its own traffic without touching the
+UI: send a control header with a normal request and the proxy forwards
+it as usual, then turns the recorded exchange into a test. Point a test
+suite or a crawl at the proxy once and it writes the mocks for
+everything it touched.
 
-Every control header needs `REACTIVE-PROXY-TEST-ID` alongside it — that id
-names the test being written, and later selects it. The three actions are
-switched per tenant under [Testing](tenant-settings.md#testing) and are all
-on by default:
+Every control header needs `REACTIVE-PROXY-TEST-ID` alongside it — that
+id names the test being written, becomes a header condition on it, and
+later selects it. Without the id the control headers are ignored. The
+three actions are switched per tenant under
+[Testing](tenant-settings.md#testing) and are all on by default:
 
 | Header | Value | What happens |
 |---|---|---|
-| `REACTIVE-PROXY-TEST-CREATE` | `true`, `mock`, `spy` or `mock,spy` | Creates a test of each named type from the exchange (`true` means `mock`) |
+| `REACTIVE-PROXY-TEST-CREATE` | `true`, `1`, `mock`, `spy` or `mock,spy` | Creates one test from the exchange (`true` means `mock`; with `mock,spy` the `-MOCK-URL`, `-SPY-URL` and `-SPY-SEQ` headers decide which, defaulting to a mock) |
 | `REACTIVE-PROXY-TEST-UPDATE` | same | Re-baselines the existing test from the exchange |
-| `REACTIVE-PROXY-TEST-DELETE` | same | Deletes the test |
+| `REACTIVE-PROXY-TEST-DELETE` | same | Deletes every test bound to the id, of the named types — `true` deletes only mocks |
 
-CREATE is idempotent: if the request already matches an existing test — by
-the full matching logic, not just the URL — it is skipped. A crawl can
-therefore be re-run to pick up new endpoints without duplicating what it
-recorded last time.
+Values are matched case-insensitively except the `true` shortcut, which
+must be `true`, `TRUE` or `1`. When a request carries more than one
+action, delete wins over create, and create over update. A request with
+a control header is always forwarded and always recorded, even when a
+mock would otherwise have answered it; the action runs after the
+exchange is stored. The control headers are not stripped, so the
+upstream sees them, and they stay in the request stored on the test.
+
+CREATE is idempotent: if a test of the same type bound to the id
+already matches the request — by the full matching logic, not just the
+URL — it is skipped. A crawl can therefore be re-run to pick up new
+endpoints without duplicating what it recorded last time. UPDATE
+rewrites the response fields (status, headers, body, content type,
+coding), the delay, the labels and the automatic assertions; it leaves
+the name, description, priority, enabled flag and stored request alone,
+and refuses an exchange that did not complete or whose body was
+truncated.
 
 These narrow what a session records:
 
 | Header | Effect |
 |---|---|
-| `REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL` | Regex; create only for matching URLs |
+| `REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL` | Regex; create only for URLs it matches anywhere |
 | `REACTIVE-PROXY-TEST-CREATE-EXCLUDE-URL` | Regex; skip matching URLs — wins over include |
-| `REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH` | Skip calls nested deeper than this |
-| `REACTIVE-PROXY-TEST-MOCK-URL` / `-SPY-URL` | Regexes deciding, per URL, which of the two a `mock,spy` request creates. A mock match wins |
-| `REACTIVE-PROXY-TEST-SPY-SEQ` | Comma-separated `REACTIVE-PROXY-TEST-SEQ` values whose calls become spies; `null` matches the entry request |
-| `REACTIVE-PROXY-TEST-DELAY` | `real` to mirror the upstream's response time, or milliseconds |
-| `REACTIVE-PROXY-TEST-LABELS` | Comma-separated `key:value` labels. Any other `REACTIVE-PROXY-*` header becomes a label too |
-| `REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY` | `off`, `presence` or `equals` — how much of the request body the generated assertion pins |
+| `REACTIVE-PROXY-TEST-CREATE-MAX-DEPTH` | Skip calls whose `REACTIVE-PROXY-TEST-SEQ` has more dot-separated parts than this (no seq is depth 0, `22` is 1, `22.1` is 2); an unparseable value skips creation |
+| `REACTIVE-PROXY-TEST-MOCK-URL` / `-SPY-URL` | Regexes deciding, per URL, which of the two a `mock,spy` request creates. A mock match wins; a spy needs every spy filter present to hold |
+| `REACTIVE-PROXY-TEST-SPY-SEQ` | Comma-separated `REACTIVE-PROXY-TEST-SEQ` values whose calls become spies, compared exactly; `null` or an empty entry matches the entry request |
+| `REACTIVE-PROXY-TEST-DELAY` | `real` (or `auto`) to mirror the upstream's response time, or milliseconds with no upper bound. Absent on an UPDATE it resets the delay to 0 |
+| `REACTIVE-PROXY-TEST-LABELS` | Comma-separated `key:value` labels (a bare word is `word:true`; keys are lowercased). Any other `REACTIVE-PROXY-*` header becomes a label too, its prefix stripped; at most twenty labels are kept |
+| `REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY` | `off`, `presence` or `auto` (alias `equals`), the default: how much of the request body the generated assertion pins — nothing, presence only, or the exact bytes with JSON normalization when the body is JSON |
+| `REACTIVE-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP` | `mock`, `spy` or `mock,spy`: leave the request-body assertion off for those types |
 
-When a spy runs, the proxy adds its verdict to the response, which is what
-lets a suite assert without reading the dashboard:
-`REACTIVE-PROXY-TEST-EXECUTED: true`, `-TYPE: spy`, `-ID`, `-RESULT:
-success | failure`, the `-SEQ` if the request carried one, and
-`-FAILURE-REASON` on a failure.
+`REACTIVE-PROXY-TEST-SEQ` itself is not an instruction, but it becomes
+a header condition and the `test-seq` label on the created test.
 
+When a spy runs, the proxy adds its verdict to the response, which is
+what lets a suite assert without reading the dashboard:
+`reactive-proxy-test-executed: true`, `-type: spy`, `-id` (the test's
+own id, not the value the client sent), `-result: success | failure`,
+`-seq` if the request carried one, and `-failure-reason` on a failure.
+A mock adds `Reactive-Proxy-Test-Executed`, `-Id`, `-Type`, `-Name`,
+`-Executed-At`, `-Seq` when the request carried one, `-Delay-Ms` when
+a delay is configured and, when its request assertions ran,
+`-Result`.
 
 ## The test editor
 
-The editor opens as a full-screen modal titled **Create New Mock**, **Edit
-Spy**, and so on. The left column holds the identity and matching fields:
+The editor opens as a full-screen modal headed **Create New Mock**,
+**Edit Spy**, and so on, with **Cancel** and **Create Test** /
+**Update Test** at the bottom. Saving returns to the list you came
+from and shows a toast with an **Edit mock** / **Edit spy** link for
+ten seconds. A saved test shows a **History** button next to the
+heading with the `version_history` gate.
+
+The left column holds the identity and matching fields:
 
 | Field                  | Notes                                                                                   |
 |------------------------|-----------------------------------------------------------------------------------------|
-| **Test ID**            | The value clients send in `REACTIVE-PROXY-TEST-ID` to address this test directly        |
-| **Linked Exchange**    | Paste an exchange id and **Update** to relink; **Clear** to detach                      |
-| **Environment**        | Which environment's variables substitute `{{NAME}}` placeholders (gated by `variables`) |
+| **Test ID**            | The saved test's own id, read-only with a copy button. The value clients send in `REACTIVE-PROXY-TEST-ID` is a header condition, not this field |
+| **Linked Exchange**    | Paste an exchange id and **Update** to relink; **Clear** (with a confirmation) detaches. An id that is not an exchange id, or not recorded for the tenant, is refused with a message |
+| **Environment**        | Which environment's variables substitute `{{NAME}}` placeholders; **(Global variables only)** uses none. An environment variable wins over a global one of the same key. Gated by `variables` |
 | **Name**, **Description** | Free text; the name is what executions and exports show                              |
-| **Priority**           | Default 100; lower wins                                                                 |
+| **Priority**           | 1 to 1000 in the form, default 100; lower wins. Not shown for probes                    |
 | **Enabled**            | Disabled tests never match and never run                                                |
-| Labels                 | **Key** / **Value** pairs; the list can group and filter by them                         |
+| Labels                 | **Key** / **Value** pairs; **Add** or Enter adds one, × removes it. The list groups and filters by them |
 
 **Match Conditions** (mocks and spies) are added from the **Add
-condition...** picker: **URL Pattern**, **Host Pattern**, **Path Pattern**,
-**Method**, **Protocol**, **Header**, **Query Parameter**, **Port**,
-**Client IP**, **Request Body**, **Request Body JSON** (a JSON path, with an
-optional expected value) and **Request Body XML** (an XPath). Every enabled
-condition must hold. Values may contain `{{VARIABLE}}` placeholders.
+condition...** picker: **URL Pattern**, **Host Pattern**, **Path
+Pattern**, **Method**, **Protocol**, **Header**, **Query Parameter**,
+**Port**, **Client IP**, **Request Body**, **Request Body JSON** and
+**Request Body XML**. Every enabled condition must hold. A new
+mock that did not come from an exchange starts with one condition, a
+`REACTIVE-PROXY-TEST-ID` header equal to a fresh UUID. Values may
+contain `{{VARIABLE}}` placeholders; field names, JSON paths and XPaths
+may not.
 
 | Condition | How the value is matched |
 |-----------|--------------------------|
-| **URL Pattern** | Equals, Equals without query params, Starts with, Contains, Wildcard (`*`) or Regex |
-| **Host Pattern**, **Path Pattern** | A wildcard pattern: `*` matches any run of characters, a pattern without `*` must match exactly. The host is compared without its port. |
-| **Header**, **Query Parameter** | A name plus equals, contains or matches regex on its value |
-| **Client IP** | Equals, starts with, contains, matches regex, wildcard or in list (comma-separated) |
-| **Request Body** | Contains, Equals or Regex |
-| **Method**, **Protocol**, **Port** | Exact |
+| **URL Pattern** | **Equals (exact match)**, **Equals without query params**, **Starts with**, **Contains**, **Wildcard (use \*)** or **Regex**; both sides are normalised first (default ports dropped, a missing path becomes `/`) |
+| **Host Pattern**, **Path Pattern** | A wildcard pattern, anchored and case-insensitive: `*` matches any run of characters, a pattern without `*` must match the whole value. The host is compared without its port |
+| **Header**, **Query Parameter** | A name (case-insensitive for headers, with autocomplete from the linked exchange) plus **equals**, **contains** or **matches regex** on the value, compared case-sensitively |
+| **Method** | One of GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS |
+| **Protocol** | **HTTP** or **HTTPS** |
+| **Port** | Exact |
+| **Client IP** | **equals**, **starts with**, **contains**, **matches regex**, **wildcard** or **in list** (comma-separated) |
+| **Request Body** | **Contains**, **Equals (exact match)** or **Regex** |
+| **Request Body JSON** | A JSONPath and an expected value; an empty value checks that the path exists, a list result passes when any element matches, strings compare case-insensitively. A new condition is prefilled with `$` and the whole recorded body |
+| **Request Body XML** | An XPath and an expected value, on the same terms; prefilled with `/*` |
+
+With a linked exchange every condition shows a live indicator: a green
+check, or **Mismatch** with the value the exchange actually has. Typing a header or parameter name fills in the exchange's
+value; a JSONPath or XPath fills in the extracted value, or shows the
+parse error inline.
 
 A probe shows **Request Configuration** instead: **Target URL**, **HTTP
-Method** (GET, POST, PUT, PATCH, DELETE), **Timeout (ms)** (default 30000),
-**Request Body**, **Request Headers** and **Query Parameters**.
+Method** (GET, POST, PUT, PATCH, DELETE), **Timeout (ms)** (default
+30000, 1000 to 300000 in the form), **Request Headers** and **Query
+Parameters** (each with an **Add** button), and **Request Body**.
 
-The middle column is **Mock Response** for a mock — **Status Code**,
-**Response Delay (ms)**, **Serve compressed as**, **Response Headers** and
-**Response Body**, with **Repopulate** to reload them from the linked
-exchange — or **Response Assertions** for the other types. Mocks and spies
-also get **Request Assertions**. Assertions form a tree of groups combined
-with AND / OR, optionally negated, and evaluate these types:
+The middle column is **Mock Response** for a mock, or **Response
+Assertions** for the other types; mocks and spies also get **Request
+Assertions**. A spy keeps the status code it was created with, which
+the staleness check compares against; only a mock's can be edited.
+
+**Mock Response** holds **Status Code** (100 to 599 in the form),
+**Response Delay (ms)** (0 to 60000 in the form), **Serve compressed
+as** (**Not compressed**, gzip, br, zstd, deflate or **Negotiate with
+client**), **Response Headers** and **Response Body**. **Add Header**
+adds a row; a row whose checkbox is off is dropped when you save, so
+untick to delete. Names that look like credentials are shown as
+password fields with an eye toggle. An invalid name refuses the save,
+and so does a reserved one: `content-length`, `transfer-encoding`,
+`date`, `connection`, `keep-alive`, `host`, `upgrade`, `te`,
+`trailer`, `proxy-connection`, `proxy-authenticate`,
+`proxy-authorization` and anything starting `reactive-proxy-`. Those
+are dropped when a mock is created from an exchange, as are redacted
+values, the tenant's `strip_mock_response_headers` list and a
+`content-encoding` for a body the recorder decompressed. The body is
+edited inline with a **Format** button for JSON, XML or HTML; a body
+stored as a file (anything over 64 KB) shows a **Stored as file**
+badge, **Download**, the first 4 KB as a preview and a **Replace body**
+box. **Upload file as body** replaces the body on save with a file of
+up to 100 MB, one at a time; saving waits for the upload to finish. A
+browser type of `application/octet-stream` never becomes the content
+type. **Repopulate** (mocks with a linked exchange, after a
+confirmation) reloads the status, headers, coding and body from the
+live exchange and keeps conditions, assertions, name, labels and
+priority; when the exchange is no longer recorded it says so in a toast
+and changes nothing.
+
+Assertions form a tree of groups combined with **AND** / **OR**, with
+a **NOT** toggle on the root and an enable checkbox and **Remove
+Group** on nested groups. Each assertion has an enable checkbox, a
+type, an operator, a value, an optional description and a live
+**Pass** / **Fail** chip evaluated against the linked exchange (or the
+test's own stored request and response); a disabled assertion shows
+Pass. The types and the operators the editor offers:
+
+| Type | Operators |
+|------|-----------|
+| `status_code` | equals, not_equals, one_of (comma-separated), in_range |
+| `response_time` | less_than, less_than_or_equal, in milliseconds |
+| `response_header`, `request_header` | exists, not_exists, equals, contains, matches_regex |
+| `response_body` | equals, contains, json_path_equals, json_schema |
+| `request_body` | is_empty, not_empty, equals, contains, matches_regex, json_path_equals, json_schema |
+| `request_method` | equals, one_of |
+| `request_query` | exists, not_exists, equals, contains |
+
+Header names are matched case-insensitively and values
+case-sensitively. A body **equals** can list **Ignore fields** (JSONPath
+expressions dropped from both sides) and **Normalize JSON before
+comparison**; either switches the comparison to parsed JSON. **+ Add
+Assertion** prefills from the linked exchange: the request body, else
+the method, on the request side; the response body on the response
+side. A disabled assertion or group is skipped; an empty group passes.
 
 ```json
 {
@@ -192,67 +353,78 @@ with AND / OR, optionally negated, and evaluate these types:
 }
 ```
 
-Types and the operators the editor offers for each:
+A saved mock also has a collapsed **Diff Ignore Rules** panel with a
+count badge — **Body Ignore Rules**, **Header Ignore Rules** and
+**Status Code Ignore Rules**, each entry with its reason and a
+**Remove** button. Rules are added with **Ignore** and **Ignore for all
+tests** in the review views
+([Accepting and ignoring](staleness.md#accepting-and-ignoring)). Removing a rule
+writes immediately, outside the form save.
 
-| Type | Operators |
-|------|-----------|
-| `status_code` | equals, not_equals, one_of, in_range |
-| `response_time` | less_than, less_than_or_equal (milliseconds) |
-| `response_header`, `request_header` | exists, not_exists, equals, contains, matches_regex |
-| `response_body` | equals, contains, json_path_equals, json_schema |
-| `request_body` | is_empty, not_empty, equals, contains, matches_regex, json_path_equals, json_schema |
-| `request_method` | equals, one_of |
-| `request_query` | exists, not_exists, equals, contains |
-
-A disabled assertion or group is skipped; an empty group passes.
-
-An existing mock also has a **Diff Ignore Rules** panel — **Body Ignore
-Rules**, **Header Ignore Rules** and **Status Code Ignore Rules** — which
-tell the staleness check which differences to disregard
-([Accepting and ignoring](staleness.md#accepting-and-ignoring)).
-
-**Create Test** / **Update Test** saves. A saved change applies to the next
-matching request; the matcher's per-tenant cache is invalidated on write.
+**Create Test** / **Update Test** saves and invalidates the matcher's
+per-tenant cache, so the change applies to the next matching request in
+interpreted mode. With an active compiled version only the enabled
+flag reaches the compiled matcher; changed conditions, responses and
+assertions wait for a recompile, and the editor does not warn about
+this.
 
 ## Executions
 
-Every run of a test is recorded as an execution: a mock answering, a spy
-evaluating its assertions after the upstream replied, or a probe
-completing. The **Executions** tab lists them live (**Pause** / **Resume**
-stops the stream while you read) with filters **Test Name**, **Result**
-(Success, Failure, Error, Timeout), **Type** (Mock, Spy, Probe) and **Time
-Range**, including a custom **From Date** / **To Date**.
+Every run of a test is recorded as an execution: a mock answering, a
+spy evaluating its assertions after the upstream replied, or a probe
+completing. The **Executions** tab lists them, fifty per page, with
+filters **Test Name**, **Result** (All Results, Success, Failure, Error,
+Timeout), **Type** (All Types, Mock, Spy, and Probe when probes are
+enabled) and **Time Range** from **Last 5 minutes** to **Last 7 days**
+plus **Custom Range** with **From Date** / **To Date**; the default is
+**Last 1 hour**, and **Clear** resets the other three but not the
+range. **Refresh** is disabled while the custom dates are invalid.
+New rows arrive live on page 1 when they pass the filters; on a later
+page a banner counts them and offers **Go to Page 1**. **Pause**
+freezes the window and counts arrivals as **N pending**; **Resume**
+reloads.
 
 | Column       | Meaning                                                                         |
 |--------------|---------------------------------------------------------------------------------|
-| **Time**     | When the execution was recorded                                                 |
-| **Test**     | The test's name                                                                 |
+| **Time**     | When the execution was recorded, in your timezone                               |
+| **Test**     | The test's name, or the name recorded at match time once the test is deleted   |
 | **Type**     | Mock, Spy or Probe                                                              |
-| **Result**   | `success`, `failure` (an assertion did not hold), `error`, `timeout`            |
-| **Mode**     | Compiled (with the version) or Interpreted matching                             |
-| **Duration** | Matching plus execution time; a mock's configured delay is shown separately     |
+| **Result**   | **Success**, **Failure** (an assertion did not hold), **Error**, **Timeout**    |
+| **Mode**     | **Compiled v3** or **Interpreted**; a dash on rows recorded before the mode was captured |
+| **Duration** | Matching plus execution time, with the split beneath; a mock's configured delay is shown separately in amber and is not part of the total |
 
-Expanding a row shows **Test Information** (including whether the test was
-matched by header or by conditions), the **Failure Reason**, **Timing**, the
-**Request** and **Response** snapshots and **Assertion Results** with
-expected and actual values. Probe executions also record whether they were
-triggered manually or by the scheduler, and the variables that were
-substituted.
+Expanding a row shows **Test Information** (the name, **Match Type:**
+`header` or `conditions`, and **Triggered By:**) beside **Timing**
+(executed at, matching, execution, total, response delay, response
+time), then **Failure Reason**, the **Request** and **Response**
+snapshots with headers and a body preview, and **Assertion Results**
+with expected and actual values and a diff. A failure whose two sides
+are identical apart from whitespace says so and offers **Enable JSON
+normalization**; a real difference offers **Update assertion to match
+actual**. **View Exchange** opens the exchange in Search and **Edit
+Test** opens the editor. The variables a probe substituted are stored
+with the execution but not shown.
 
-Executions are kept for the tenant's `test_executions_retention` period
-([Retention](tenant-settings.md#retention)) and are readable over JSON:API at
-`/tenants/:tenant_id/test-executions`.
+Executions are kept for the tenant's `test_executions_retention`
+number of partition periods, 0 meaning forever
+([Retention](tenant-settings.md#retention)), and are readable over
+JSON:API at `/api/json/tenants/:tenant_id/test-executions`.
 
 ## History
 
-With the `version_history` gate every save of a test is kept as a version.
-**History** on a row (or `/tests/<id>/history`) opens the **Version
-History** modal; the editor has the same panel behind its **History**
-toggle. Each entry shows who changed what. Select two entries and **Compare
-Selected** to diff them; **Restore this version** writes the old values back
-as a new version, so nothing is lost and the restore itself is recorded.
-Only the fields that changed are stored per version, and the staleness
-bookkeeping the checker writes does not create versions.
+Every save of a test is kept as a version; only the fields that changed
+are stored, and the bookkeeping the staleness checker writes creates
+none. With the `version_history` gate, **History** on a row (or
+`/tests/<id>/history`) opens the **Version History** modal — without
+the gate the address silently returns to the list — and the editor has
+the same panel behind its **History** button. Each entry shows the
+action, how many fields it changed and when; expanding it lists the
+fields. No user is shown. Tick two entries and **Compare Selected** to
+diff them oldest first; ticking a third drops one of the two, not
+necessarily the older. **Restore this version** re-applies the fields
+that version recorded (never the id, tenant or type) as a new version,
+after a confirmation, so nothing is lost; a deletion entry has no
+Restore. **Load more...** fetches twenty more.
 
 ## Screenshots
 
