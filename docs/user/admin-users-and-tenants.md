@@ -35,8 +35,11 @@ Click a row to open [the user's page](#a-users-page).
 **New User** opens a form with **Email Address**, **Name (Optional)**,
 **Password** (at least 8 characters) and **Confirm Password**. The account
 is created immediately and can sign in with that password; its email starts
-as **Pending**. Creating users needs the `multi_user` feature: without it the
-installation is a single-user one, and the only account is the seeded admin.
+as **Pending**. It belongs to no tenant yet: add it from a tenant page's
+**Members** tab (see [Members and proxy users](members-and-proxy-users.md)),
+or it signs in to an empty application. Creating users needs the
+`multi_user` feature: without it the installation is a single-user one, and
+the only account is the seeded admin.
 
 ### Disabling a user
 
