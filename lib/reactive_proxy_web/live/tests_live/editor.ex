@@ -1846,7 +1846,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             "[TestEditor] Failed to fetch exchange for repopulation: #{inspect(error)}"
           )
 
-          {:noreply, socket}
+          # A LiveComponent's put_flash is dropped, so the failure is a toast.
+          # The common case is an exchange that retention has since removed.
+          message =
+            if exchange_not_found?(error),
+              do:
+                "The exchange this mock was created from is no longer recorded, " <>
+                  "so there is nothing to repopulate from",
+              else: "Failed to load the linked exchange: #{Exception.message(error)}"
+
+          {:noreply, push_event(socket, "notification", %{type: "error", message: message})}
       end
     else
       {:noreply, socket}
@@ -4681,4 +4690,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     </div>
     """
   end
+
+  defp exchange_not_found?(%Ash.Error.Invalid{errors: errors}),
+    do: Enum.any?(errors, &match?(%Ash.Error.Query.NotFound{}, &1))
+
+  defp exchange_not_found?(_error), do: false
 end
