@@ -208,6 +208,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
                        :rule_executions,
                        :passthrough_stats,
                        :certificate_errors,
+                       :performance_metrics,
                        :test_executions,
                        :inbound_connections,
                        :outbound_connections

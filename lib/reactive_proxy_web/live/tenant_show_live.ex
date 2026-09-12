@@ -349,6 +349,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
        retention.(tenant.passthrough_stats_retention)},
       {:certificate_errors, Naming.table_prefix(:certificate_errors),
        retention.(tenant.certificate_errors_retention)},
+      {:performance_metrics, Naming.table_prefix(:performance_metrics),
+       retention.(tenant.performance_metrics_retention)},
       {:test_executions, Naming.table_prefix(:test_executions),
        retention.(tenant.test_executions_retention)},
       {:inbound_connections, Naming.table_prefix(:inbound_connections),
