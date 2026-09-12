@@ -292,6 +292,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           Keyword.get(opts, :upstream_scheme, default_upstream)
       end
 
+    # One settings lookup; both timeout fields below start from it.
+    read_timeout_ms = tenant_read_timeout_ms(Keyword.get(opts, :tenant_id))
+
     %{
       inbound_socket: inbound_socket,
       inbound_transport: transport,
@@ -312,7 +315,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # Used for all inbound-client recv calls; falls back to the 30s default
       # when the tenant has no override. Previously these reads ignored the
       # setting and always waited the hardcoded default.
-      read_timeout_ms: tenant_read_timeout_ms(Keyword.get(opts, :tenant_id)),
+      read_timeout_ms: read_timeout_ms,
       # The read timeout the CURRENT request runs under: the tenant's value,
       # or a matched routing rule's `timeout_ms` override for this one
       # request (`apply_request_overrides/2`, set after rule evaluation and
@@ -320,7 +323,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # response reads, the request-body floor, the bridge's idle guard —
       # reads this; the inbound head read of the NEXT request on a keep-alive
       # connection reads `read_timeout_ms`, since rules have not run for it.
-      effective_read_timeout_ms: tenant_read_timeout_ms(Keyword.get(opts, :tenant_id)),
+      effective_read_timeout_ms: read_timeout_ms,
       # Per-tenant inbound request-body rate floor (bytes/sec, 0 = off) — the
       # other half of the `BodyRateFloor` every body loop below reads under.
       # `body_floor` is (re)started at each body loop's entry; see

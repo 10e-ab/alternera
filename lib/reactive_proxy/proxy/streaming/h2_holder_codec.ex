@@ -1549,13 +1549,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # feature is licensed — `Overrides.effective/1`). Consulted where the
   # tenant setting it replaces is read: the request-body floor, the bridge
   # translator's idle guard, and the bridge-or-holder decision.
-  defp stream_override(state, sid, key) do
-    case pending_meta_for(state, sid).rule_meta do
-      %{overrides: %{} = overrides} -> Map.get(overrides, key)
-      _ -> nil
-    end
-  end
+  defp stream_override(state, sid, key), do: entry_override(pending_meta_for(state, sid), key)
 
+  # The same lookup on a pending-meta entry a caller already holds.
   defp entry_override(%{rule_meta: %{overrides: %{} = overrides}}, key),
     do: Map.get(overrides, key)
 

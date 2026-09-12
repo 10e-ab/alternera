@@ -2269,15 +2269,23 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   attr :licensed?, :boolean, required: true
 
   def configuration_overrides(assigns) do
-    {overrides, invalid} = Overrides.parse(assigns.rule.metadata)
+    metadata = assigns.rule.metadata
+    {overrides, invalid} = Overrides.parse(metadata)
 
     # The readable overrides in their stored (string-keyed, canonical) form,
-    # for the hidden inputs of the gated editor.
+    # for the hidden inputs of the gated editor; only that editor renders
+    # them. `normalize_metadata/1` parses once more; `strip_invalid/1` once
+    # again, so it runs only when there is something to strip. With the
+    # unreadable keys gone the normalisation cannot fail, and a crash here
+    # is a parser bug worth seeing.
     stored =
-      Map.new(overrides, fn
-        {:timeout_ms, ms} -> {"timeout_ms", ms}
-        {key, value} -> {Atom.to_string(key), Atom.to_string(value)}
-      end)
+      if assigns.licensed? do
+        %{}
+      else
+        readable = if invalid == [], do: metadata, else: Overrides.strip_invalid(metadata)
+        {:ok, canonical} = Overrides.normalize_metadata(readable)
+        Map.take(canonical, Overrides.keys())
+      end
 
     {timeout_min, timeout_max} = Overrides.timeout_bounds()
 

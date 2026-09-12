@@ -129,7 +129,12 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
             name: "Overrides Rule",
             host_pattern: "*.test.com",
             priority: 50,
-            metadata: %{"timeout_ms" => 2000, "protocol_preference" => "http2_only"}
+            # Two 2025-10 spellings, to see them come back in today's vocabulary.
+            metadata: %{
+              "retry_policy" => "safe_methods",
+              "timeout_ms" => 2000,
+              "protocol_preference" => "http2_only"
+            }
           },
           authorize?: false,
           tenant: tenant.id
@@ -159,9 +164,20 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
       assert html =~ "rule-overrides-gate"
       assert html =~ "rule_overrides"
       assert html =~ ~s(name="routing_rule[metadata][timeout_ms]" value="2000" min=)
+      # The hidden inputs carry the canonical stored form: the 2025-10
+      # spellings `safe_methods` and `http2_only` become `safe` and `http2`.
+      assert html =~ ~s(type="hidden" name="routing_rule[metadata][retry_policy]" value="safe")
       assert html =~ ~s(type="hidden" name="routing_rule[metadata][timeout_ms]" value="2000")
 
-      # The disabled controls are not submitted; the hidden inputs are.
+      assert html =~
+               ~s(type="hidden" name="routing_rule[metadata][protocol_preference]" value="http2")
+
+      refute html =~ ~s(value="safe_methods")
+      refute html =~ ~s(value="http2_only")
+
+      # The disabled controls are not submitted; the hidden inputs are
+      # (`form/3` picks them up from the rendered form, so `retry_policy`
+      # travels through the hidden input alone).
       view
       |> form("form[phx-submit='save']", %{
         "routing_rule" => %{
@@ -175,6 +191,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
 
       saved = RoutingRule |> Ash.get!(rule.id, authorize?: false, tenant: tenant.id)
       assert saved.name == "renamed"
+      assert saved.metadata["retry_policy"] == "safe"
       assert saved.metadata["timeout_ms"] == 2000
       assert saved.metadata["protocol_preference"] == "http2"
     end

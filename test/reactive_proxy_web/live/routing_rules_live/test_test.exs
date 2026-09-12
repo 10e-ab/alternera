@@ -326,7 +326,38 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
         )
         |> Ash.create!()
 
-      {:ok, conn: log_in_user(conn, user), rule: rule}
+      {:ok, conn: log_in_user(conn, user), tenant: tenant, rule: rule}
+    end
+
+    # A rule the engine evaluates before the rule under test (lower priority
+    # number), matching the same host with no conditions and continuing the
+    # cascade, so both rules apply to the dialog's default request.
+    defp create_earlier_rule(tenant, metadata) do
+      RoutingRule
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: "Earlier Rule",
+          host_pattern: "override.example.com",
+          priority: 5,
+          continue: true,
+          conditions: [],
+          metadata: metadata
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.create!()
+    end
+
+    defp update_rule_metadata(rule, tenant, metadata) do
+      rule
+      |> Ash.Changeset.for_update(:update, %{metadata: metadata},
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!()
     end
 
     defp run_test_dialog(view, rule) do
@@ -352,6 +383,40 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       assert html =~ ~r|<li>\s*Timeout override: 1000 ms\s*</li>|
       refute html =~ "No transformations applied"
       refute html =~ "not applied"
+    end
+
+    test "licensed: only the overrides the rule under test contributed are listed",
+         %{conn: conn, tenant: tenant, rule: rule} do
+      create_earlier_rule(tenant, %{"timeout_ms" => 1000})
+      rule = update_rule_metadata(rule, tenant, %{"retry_policy" => "disabled"})
+
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
+
+      html = run_test_dialog(view, rule)
+
+      assert html =~ "Rule matched and applied"
+      assert html =~ ~r|<li>\s*Retry policy override: disabled\s*</li>|
+      # The request runs with the earlier rule's timeout, but that is not
+      # this rule's doing.
+      refute html =~ ~r|<li>\s*Timeout override: 1000 ms\s*</li>|
+      refute html =~ "shadowed by an earlier rule"
+    end
+
+    test "licensed: an override an earlier rule already set is reported as shadowed",
+         %{conn: conn, tenant: tenant, rule: rule} do
+      create_earlier_rule(tenant, %{"retry_policy" => "safe"})
+      rule = update_rule_metadata(rule, tenant, %{"retry_policy" => "disabled"})
+
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
+
+      html = run_test_dialog(view, rule)
+
+      assert html =~ "Rule matched and applied"
+
+      assert html =~
+               ~r|<li>\s*Retry policy override: disabled shadowed by an earlier rule\s*</li>|
+
+      refute html =~ ~r|<li>\s*Retry policy override: safe\s*</li>|
     end
 
     test "unlicensed: the overrides are reported as not applied", %{conn: conn, rule: rule} do

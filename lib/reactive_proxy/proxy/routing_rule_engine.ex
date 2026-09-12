@@ -361,6 +361,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         evaluation_mode = evaluated_request[:rule_evaluation_mode]
         override_contributions = Overrides.contributions(applied_rules)
 
+        # One licence check per request, and none when no rule carries an override.
+        overrides_licensed? =
+          Enum.any?(override_contributions, fn {carried, _} -> carried != %{} end) and
+            Overrides.licensed?()
+
         applied_rules_with_execution =
           Enum.with_index(applied_rules, fn rule, index ->
             transformations_applied =
@@ -376,7 +381,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
                 evaluation_mode: evaluation_mode,
                 compiled_rules_version: transformed_request[:compiled_rules_version]
               }
-              |> put_overrides_execution_data(Enum.at(override_contributions, index))
+              |> put_overrides_execution_data(
+                Enum.at(override_contributions, index),
+                overrides_licensed?
+              )
 
             execution_data = %{
               routing_rule_id: rule.id,
@@ -850,6 +858,11 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         evaluation_mode = evaluated_request[:rule_evaluation_mode]
         override_contributions = Overrides.contributions(applied_rules)
 
+        # One licence check per request, and none when no rule carries an override.
+        overrides_licensed? =
+          Enum.any?(override_contributions, fn {carried, _} -> carried != %{} end) and
+            Overrides.licensed?()
+
         # Add execution data to each applied rule for later processing
         applied_rules_with_execution =
           Enum.with_index(applied_rules, fn rule, index ->
@@ -863,7 +876,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
                 evaluation_mode: evaluation_mode,
                 compiled_rules_version: transformed_request[:compiled_rules_version]
               }
-              |> put_overrides_execution_data(Enum.at(override_contributions, index))
+              |> put_overrides_execution_data(
+                Enum.at(override_contributions, index),
+                overrides_licensed?
+              )
 
             execution_data = %{
               routing_rule_id: rule.id,
@@ -896,10 +912,10 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   # not credited to it; when the feature is not enabled the rule's whole
   # set is recorded under `overrides_unlicensed` so the Executions tab can
   # show why a saved override did nothing.
-  defp put_overrides_execution_data(applied, {carried, contributed}) do
+  defp put_overrides_execution_data(applied, {carried, contributed}, licensed?) do
     cond do
       carried == %{} -> applied
-      Overrides.licensed?() -> Map.put(applied, :overrides, contributed)
+      licensed? -> Map.put(applied, :overrides, contributed)
       true -> Map.put(applied, :overrides_unlicensed, carried)
     end
   end

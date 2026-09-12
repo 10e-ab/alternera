@@ -5,6 +5,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.RoutingRules.Overrides
 
+  # Editor key order with the line label of each override.
+  @override_labels [
+    {:retry_policy, "Retry policy override: "},
+    {:timeout_ms, "Timeout override: "},
+    {:protocol_preference, "Protocol preference override: "}
+  ]
+
   @impl true
   def update(%{rule: rule} = assigns, socket) do
     # Build a default test URL based on the rule's conditions
@@ -187,7 +194,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
       original: request,
       transformed: transformed,
       matched: matched,
-      transformations_applied: extract_transformations(rule, request, transformed)
+      transformations_applied: extract_transformations(rule, request, transformed, rules)
     }
   rescue
     error ->
@@ -221,10 +228,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
   end
 
   # The lines under "Transformations Applied": the URL and header diff, the
-  # configuration overrides the evaluator put on the request
-  # (`transformed.rule_overrides`, the licence-gated effective set), and a
-  # note when the rule carries overrides that the gate keeps inert.
-  defp extract_transformations(rule, original, transformed) do
+  # configuration overrides the request took from the rule under test (not
+  # the cascade-wide effective set `transformed.rule_overrides` carries,
+  # which an earlier `continue` rule may have filled), and a note when the
+  # rule carries overrides that the gate keeps inert.
+  defp extract_transformations(rule, original, transformed, applied_rules) do
     transformations = []
 
     transformations =
@@ -254,8 +262,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
         transformations
       end
 
-    transformations =
-      transformations ++ override_lines(Map.get(transformed, :rule_overrides, %{}))
+    transformations = transformations ++ override_lines(rule, applied_rules)
 
     transformations =
       if transformations == [], do: ["No transformations applied"], else: transformations
@@ -263,27 +270,50 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
     transformations ++ unlicensed_override_lines(rule)
   end
 
-  # The request's effective override set, in the editor's key order. A request
-  # that matched no rule with overrides, or runs without the licence feature,
-  # carries `%{}` and contributes nothing.
-  defp override_lines(effective) when is_map(effective) do
-    Enum.flat_map(
-      [
-        {:retry_policy, "Retry policy override: "},
-        {:timeout_ms, "Timeout override: "},
-        {:protocol_preference, "Protocol preference override: "}
-      ],
-      fn {key, label} ->
-        case Map.fetch(effective, key) do
-          {:ok, ms} when key == :timeout_ms -> [label <> "#{ms} ms"]
-          {:ok, value} -> [label <> "#{value}"]
-          :error -> []
-        end
+  # The override lines of the rule under test, in the editor's key order:
+  # a key the request took from this rule, or one the rule carries that an
+  # earlier matched rule already set (first match per key wins, see
+  # `Overrides.contributions/1`), marked as shadowed. `contributions/1` is
+  # computed whether or not the feature is licensed, so the lines render
+  # only when it is; without it nothing applied and
+  # `unlicensed_override_lines/1` says so. A rule that did not match
+  # contributes nothing.
+  defp override_lines(rule, applied_rules) do
+    if Overrides.licensed?() do
+      entry =
+        applied_rules
+        |> Enum.zip(Overrides.contributions(applied_rules))
+        |> Enum.find(fn {applied, _sets} -> applied.id == rule.id end)
+
+      case entry do
+        {_applied, {carried, contributed}} ->
+          Enum.flat_map(@override_labels, fn {key, label} ->
+            cond do
+              Map.has_key?(contributed, key) ->
+                [label <> format_override(key, Map.fetch!(contributed, key))]
+
+              Map.has_key?(carried, key) ->
+                [
+                  label <>
+                    format_override(key, Map.fetch!(carried, key)) <>
+                    " shadowed by an earlier rule"
+                ]
+
+              true ->
+                []
+            end
+          end)
+
+        nil ->
+          []
       end
-    )
+    else
+      []
+    end
   end
 
-  defp override_lines(_), do: []
+  defp format_override(:timeout_ms, ms), do: "#{ms} ms"
+  defp format_override(_key, value), do: "#{value}"
 
   # Overrides stored on the rule under test that `Overrides.effective/1`
   # leaves out because the `rule_overrides` feature is not licensed.
