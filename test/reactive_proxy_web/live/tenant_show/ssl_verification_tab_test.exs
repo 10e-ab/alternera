@@ -64,4 +64,36 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTabTest do
     assert certificates(tenant) == []
     refute render(view) =~ name
   end
+
+  # The monitor's "Extract Cert from Host" action redirects here with the
+  # host and port in the query string; the tab used to open with the form
+  # hidden and empty.
+  test "extract_host and extract_port open and prefill the extract form", %{
+    conn: conn,
+    tenant: tenant,
+    admin: admin
+  } do
+    conn = log_in_user(conn, admin)
+
+    {:ok, view, _html} =
+      live(conn, tab_path(tenant) <> "&extract_host=upstream.example.com&extract_port=8443")
+
+    form = view |> element("#ca-cert-extract-form-ssl-verification-tab") |> render()
+
+    refute form =~ ~r/class="[^"]*\bhidden\b/
+    assert form =~ ~s(value="upstream.example.com")
+    assert form =~ ~s(value="8443")
+  end
+
+  test "without the params the extract form stays hidden", %{
+    conn: conn,
+    tenant: tenant,
+    admin: admin
+  } do
+    conn = log_in_user(conn, admin)
+    {:ok, view, _html} = live(conn, tab_path(tenant))
+
+    form = view |> element("#ca-cert-extract-form-ssl-verification-tab") |> render()
+    assert form =~ ~r/class="[^"]*\bhidden\b/
+  end
 end

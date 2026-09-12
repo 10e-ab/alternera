@@ -37,6 +37,8 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:show_extract_form, assigns[:show_extract_form] || false)
+      |> assign(:extract_form_data, assigns[:extract_form_data] || %{})
 
     # Load CA certificates if not already loaded or if tenant changed
     socket =
