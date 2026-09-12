@@ -145,4 +145,55 @@ defmodule ReactiveProxy.Proxy.Streaming.H1GrammarTest do
       assert H1Grammar.version_token(nil) == nil
     end
   end
+
+  describe "forbidden_trailer_field?/1" do
+    # One list, two answers: `H1ChunkedDecoder` REFUSES a message carrying one
+    # of these in a trailer section (the H1 -> H1 path replays raw bytes, so
+    # there is nothing to drop the field into), while `Bridge.TrailerTranslator`
+    # STRIPS it (that path is rewriting the section into the other protocol).
+    # Both read the set from here so they cannot drift.
+    test "names every field RFC 9110 §6.5.1 forbids in a trailer" do
+      assert H1Grammar.forbidden_trailer_fields() == ~w(content-length transfer-encoding host
+             trailer te authorization proxy-authorization content-encoding content-type
+             content-range)
+    end
+
+    test "refuses each forbidden field, case-insensitively" do
+      for field <- H1Grammar.forbidden_trailer_fields(),
+          spelling <- [field, String.upcase(field), String.capitalize(field)] do
+        assert H1Grammar.forbidden_trailer_field?("#{spelling}: v"),
+               "expected #{inspect(spelling)} to be forbidden in a trailer"
+      end
+    end
+
+    test "tolerates optional whitespace before the colon" do
+      # `invalid_field_line?/1` refuses the line for the space anyway; this only
+      # asserts the identity check is not fooled into reading a different name.
+      assert H1Grammar.forbidden_trailer_field?("Content-Length\t: 5")
+      assert H1Grammar.forbidden_trailer_field?("  transfer-encoding : chunked")
+    end
+
+    test "allows the trailers a real client actually sends" do
+      for line <- ["X-Checksum: abc", "grpc-status: 0", "grpc-message: ok", "Expires: 0"] do
+        refute H1Grammar.forbidden_trailer_field?(line),
+               "expected #{inspect(line)} to be allowed in a trailer"
+      end
+    end
+
+    test "a colon-less line is not this function's business" do
+      # `Http1Head.invalid_field_line?/1` owns that refusal; answering `true`
+      # here would report the wrong reason for the failure.
+      refute H1Grammar.forbidden_trailer_field?("Content-Length")
+      refute H1Grammar.forbidden_trailer_field?("")
+    end
+
+    test "ignores a forbidden name appearing in the VALUE" do
+      refute H1Grammar.forbidden_trailer_field?("X-Note: content-length is a header")
+    end
+
+    test "non-binary input is not forbidden" do
+      refute H1Grammar.forbidden_trailer_field?(nil)
+      refute H1Grammar.forbidden_trailer_field?(:content_length)
+    end
+  end
 end

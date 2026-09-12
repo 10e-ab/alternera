@@ -86,11 +86,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # client's proxy credentials (or an internal replay token), `proxy-connection`
   # is a hop-control header. Names are compared lowercased (the parsed header
   # list is already lowercased; the raw block is downcased per-line).
-  # `upgrade`/`http2-settings` are stripped so an h2c-upgrade request that fell
-  # through (tenant disallows inbound h2c, or arrived over TLS) reaches the
-  # upstream as plain HTTP/1.1 — otherwise an h2c-capable upstream could honor
-  # the Upgrade and start speaking H2 while this forwarder still frames H1.
+  # This list is scrubbed EARLY, before the parsed head is built, so nothing
+  # downstream can read a credential the proxy hop owns.
   @upstream_strip_request_headers ~w(proxy-authorization proxy-connection)
+
+  # Upgrade-offer headers, stripped LATE — at the wire send, not at parse.
+  #
+  # These must not reach the origin: an h2c-upgrade request that fell through
+  # to plain forwarding (tenant disallows inbound h2c, or it arrived over TLS)
+  # would otherwise let an h2c-capable upstream honour the Upgrade and start
+  # speaking H2 while this forwarder still frames H1 — and a `101` answer put a
+  # protocol-switched socket back in the tenant-shared pool for the next
+  # client's request to inherit. (`H1Connection` retiring the worker on a
+  # relayed `101` is the other half, for an upstream that switches unbidden.)
+  #
+  # But the proxy must still READ them: `handle_parsed_request/2` dispatches on
+  # `parsed.ws_upgrade?` and `H2cUpgrade.detect_upgrade?(parsed.headers)`, both
+  # computed from the parsed list AFTER the early scrub. Stripping these there
+  # made every WebSocket and h2c upgrade at the forward door undetectable —
+  # dispatch silently fell through to plain H1 forwarding. Hence two lists with
+  # two timings: own it at the hop, strip it at the wire.
+  @upstream_strip_at_send_headers ~w(upgrade http2-settings)
 
   ## ── public API ─────────────────────────────────────────────────────────
 
@@ -2687,8 +2703,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp stripped_request_header_line?(line) do
+    header_line_named?(line, @upstream_strip_request_headers)
+  end
+
+  # Drop the upgrade offer from the assembled wire block, at the last moment
+  # before the upstream send. Deliberately NOT done at parse time — the
+  # dispatch predicates read those headers; see
+  # `@upstream_strip_at_send_headers`. Operates on the block (not the parsed
+  # list) because this is the single point the forward verbatim path and the
+  # reverse rewrite path both funnel through.
+  defp strip_upgrade_offer_lines(headers_block) do
+    headers_block
+    |> :binary.split("\r\n", [:global])
+    |> Enum.reject(&header_line_named?(&1, @upstream_strip_at_send_headers))
+    |> Enum.join("\r\n")
+  end
+
+  defp header_line_named?(line, names) do
     case :binary.split(line, ":") do
-      [name, _rest] -> String.downcase(String.trim(name)) in @upstream_strip_request_headers
+      [name, _rest] -> String.downcase(String.trim(name)) in names
       _ -> false
     end
   end
@@ -4817,6 +4850,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     :chunk_size_line_too_long,
     :missing_chunk_crlf,
     :malformed_trailer,
+    # A field forbidden in a trailer section (RFC 9110 §6.5.1). Request-side
+    # that is the client's fault (400); the same reason off the response body
+    # is the upstream's (502), which the untagged path already answers.
+    :forbidden_trailer_field,
     :trailer_section_too_long
   ]
 
@@ -4879,7 +4916,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # path re-enters here with the same `parsed`, recomputing an identical
     # block. Identity when `state.reverse` is nil (forward path: the
     # original `parsed.headers_block` bytes go out verbatim).
-    upstream_headers_block = reverse_upstream_headers_block(state, parsed)
+    upstream_headers_block =
+      state
+      |> reverse_upstream_headers_block(parsed)
+      |> strip_upgrade_offer_lines()
 
     # The first `send_request_head` is the canonical "is this socket
     # still alive?" probe. If it fails with a transient transport
@@ -5577,7 +5617,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # `keep-alive` while `finalize_exchange` then closed the socket (upstream
     # sent `Connection: close`), so the client's next reused request hit a reset.
     conn_header =
-      if keep_alive? and response_keep_alive?(resp_headers), do: "keep-alive", else: "close"
+      if keep_alive? and response_keep_alive?(resp_headers, status),
+        do: "keep-alive",
+        else: "close"
 
     block =
       Enum.map_join(reject_forbidden_octets(filtered), "", fn {k, v} ->
@@ -5851,7 +5893,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     case H1Connection.confirm_drain(conn) do
       :ok ->
         decision =
-          if parsed.keep_alive? and response_keep_alive?(resp_headers) do
+          if parsed.keep_alive? and response_keep_alive?(resp_headers, status) do
             :keep_alive
           else
             :close
@@ -6382,7 +6424,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp response_keep_alive?(headers) do
+  # A relayed `101` is terminal on this path, not interim: past it the socket is
+  # no longer HTTP/1.1 framed in either direction, so the inbound connection
+  # must close rather than loop reading another request from a client that
+  # believes it now owns a tunnel. Status-blind, this returned `true` for a 101
+  # via the catch-all (`Connection: upgrade` is not `close`) and the loop
+  # carried on.
+  defp response_keep_alive?(_headers, 101), do: false
+
+  defp response_keep_alive?(headers, _status) do
     case Enum.find_value(headers, fn {k, v} -> if k == "connection", do: String.downcase(v) end) do
       "close" -> false
       _ -> true

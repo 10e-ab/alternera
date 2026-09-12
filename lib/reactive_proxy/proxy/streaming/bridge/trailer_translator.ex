@@ -26,8 +26,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslator do
   # strip the set in BOTH directions. (`transfer-encoding`/`te`/`trailer` are
   # also caught by the hop-by-hop drop; listed here as the explicit single
   # source of truth.)
-  @forbidden_trailer_fields ~w(content-length transfer-encoding host trailer te
-    authorization proxy-authorization content-encoding content-type content-range)
+  # Lives in `H1Grammar` so the H1 -> H1 refusal and this strip set cannot
+  # drift. The two answers differ on purpose: here we are rewriting the trailer
+  # section into the other protocol and can drop a field; H1 -> H1 replays raw
+  # bytes and therefore refuses instead.
+  @forbidden_trailer_fields ReactiveProxy.Proxy.Streaming.H1Grammar.forbidden_trailer_fields()
 
   @doc """
   Translate H2 trailing HEADERS into H1 chunked trailer headers.

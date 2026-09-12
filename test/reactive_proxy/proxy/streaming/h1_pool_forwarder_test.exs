@@ -1094,6 +1094,114 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     end
   end
 
+  describe "a relayed 101 does not return the worker to the pool" do
+    # The upstream socket is no longer HTTP/1.1 framed past a `101` — it is an
+    # H2 connection or a tunnel. Pooling it hands the NEXT request on this
+    # tenant a socket the origin has stopped speaking H1 on, and any bytes the
+    # upstream coalesced after the `101` would be parsed as that request's
+    # response head (cross-request response smuggling). `response_keep_alive?/2`
+    # used to be status-blind: `Connection: upgrade` is not `close`, so it
+    # answered `true` via the catch-all and the inbound loop carried on.
+    test "the inbound connection closes instead of serving a second request" do
+      {upstream_port, _} =
+        start_upstream_server(
+          "HTTP/1.1 101 Switching Protocols\r\nUpgrade: h2c\r\nConnection: upgrade\r\n\r\n"
+        )
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-101-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /a HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n\r\n"
+        )
+
+      # The 101 is relayed to the client…
+      {:ok, resp} = recv_head_only(client_sock)
+      assert String.starts_with?(resp, "HTTP/1.1 101")
+
+      # …and the connection is done. A second request must not be answered on
+      # it. The socket is `active: false`, so the only honest check is a read:
+      # a finished connection gives :closed (or nothing at all), never a second
+      # response head.
+      :gen_tcp.send(client_sock, "GET /b HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n\r\n")
+
+      case :gen_tcp.recv(client_sock, 0, 500) do
+        {:error, :closed} ->
+          :ok
+
+        {:error, :timeout} ->
+          :ok
+
+        {:ok, bytes} ->
+          refute String.contains?(bytes, "HTTP/1.1"),
+                 "a second response was served on a connection finished by a 101: #{inspect(bytes)}"
+      end
+
+      # The forwarder loop must have exited on its own.
+      assert Task.await(task, 3_000) in [:ok, :hijacked]
+    end
+  end
+
+  describe "upgrade headers are not offered to the upstream" do
+    # The strip list's comment claimed `upgrade`/`http2-settings` were removed
+    # so an h2c-upgrade request that fell through reaches the origin as plain
+    # HTTP/1.1. The list did not contain them, so an h2c-capable origin could
+    # honour the Upgrade while this forwarder kept framing H1. Genuine upgrades
+    # never reach here: WebSocket goes through `WebSocketUpgrade` and h2c
+    # through `H2cUpgrade`, both dispatched before forwarding.
+    test "Upgrade and HTTP2-Settings are stripped from the forwarded head" do
+      parent = self()
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, upstream_port} = :inet.port(listener)
+
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+        {:ok, head} = read_until_request_end(sock)
+        send(parent, {:upstream_saw_head, head})
+        :gen_tcp.send(sock, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+        :gen_tcp.close(sock)
+      end)
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-upg-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /a HTTP/1.1\r\n" <>
+            "Host: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Connection: close\r\n" <>
+            "Upgrade: h2c\r\n" <>
+            "HTTP2-Settings: AAMAAABkAAQAoAAAAAIAAAAA\r\n" <>
+            "X-Kept: yes\r\n\r\n"
+        )
+
+      assert_receive {:upstream_saw_head, head}, 3_000
+
+      lower = String.downcase(head)
+      refute String.contains?(lower, "\r\nupgrade:"), "Upgrade reached the upstream: #{head}"
+
+      refute String.contains?(lower, "\r\nhttp2-settings:"),
+             "HTTP2-Settings reached the upstream: #{head}"
+
+      # Only those two are removed — an ordinary header still goes through.
+      assert String.contains?(lower, "\r\nx-kept: yes")
+
+      {:ok, resp} = recv_response(client_sock)
+      assert String.starts_with?(resp, "HTTP/1.1 200 OK")
+
+      Task.await(task, 3_000)
+    end
+  end
+
   describe "chunked request body — keep-alive upstream connection stays clean" do
     # Regression: the chunked request pump forwarded the client's raw wire
     # stream (which already ends with the `0\r\n\r\n` terminator) and then

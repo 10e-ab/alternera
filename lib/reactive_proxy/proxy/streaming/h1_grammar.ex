@@ -287,6 +287,50 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Grammar do
   def chunk_ext?(bin) when is_binary(bin), do: ext_name(skip_bws(bin))
   def chunk_ext?(_), do: false
 
+  # RFC 9110 §6.5.1: message framing, routing, request-modifier, authentication
+  # and payload-processing fields MUST NOT be generated in a trailer section.
+  # The framing pair is the security-critical case — a hop that merges trailers
+  # into the header set re-derives framing from them and desyncs from the hop
+  # that did not, which is a request-smuggling / response-splitting primitive.
+  #
+  # Single source of truth for both the H1 trailer refusal
+  # (`H1ChunkedDecoder.scan_trailer_line/1`) and the bridge's strip set
+  # (`Bridge.TrailerTranslator`). The two answers differ deliberately: the
+  # bridge is REWRITING a trailer section into the other protocol, so it can
+  # drop a field; H1 -> H1 replays the raw chunked bytes to the other hop, so
+  # there is nothing to drop into — the only faithful answer is to refuse.
+  @forbidden_trailer_fields ~w(content-length transfer-encoding host trailer te
+    authorization proxy-authorization content-encoding content-type content-range)
+
+  @doc """
+  The field names RFC 9110 §6.5.1 forbids in a trailer section.
+
+  Lowercased. See `forbidden_trailer_field?/1` for the membership test.
+  """
+  @spec forbidden_trailer_fields() :: [binary]
+  def forbidden_trailer_fields, do: @forbidden_trailer_fields
+
+  @doc """
+  True when a trailer field LINE names a field forbidden in a trailer section.
+
+  Takes the raw line (`name: value`) rather than a parsed pair, so it can sit
+  beside `Http1Head.invalid_field_line?/1` in the decoder's scan without the
+  caller having to parse first. A line with no colon is not this function's
+  business — `invalid_field_line?/1` already refuses it.
+
+  Note this asks about a field inside a TRAILER section. A `Trailer:` field in
+  the header section is legitimate and unaffected.
+  """
+  @spec forbidden_trailer_field?(term) :: boolean
+  def forbidden_trailer_field?(line) when is_binary(line) do
+    case :binary.split(line, ":") do
+      [_no_colon] -> false
+      [raw_name, _value] -> String.downcase(trim_ows(raw_name)) in @forbidden_trailer_fields
+    end
+  end
+
+  def forbidden_trailer_field?(_), do: false
+
   defp ext_name(bin) do
     case take_token(bin) do
       {<<>>, _rest} -> false

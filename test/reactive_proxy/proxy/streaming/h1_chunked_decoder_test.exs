@@ -413,30 +413,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
       d = H1ChunkedDecoder.new()
 
       assert {:error, :malformed_trailer} =
-               H1ChunkedDecoder.feed(d, trailered("Trailer : v\r\n"))
+               H1ChunkedDecoder.feed(d, trailered("X-Checksum : v\r\n"))
     end
 
     test "refuses a NUL in a trailer value" do
       d = H1ChunkedDecoder.new()
 
       assert {:error, :malformed_trailer} =
-               H1ChunkedDecoder.feed(d, trailered("Trailer: a\0b\r\n"))
+               H1ChunkedDecoder.feed(d, trailered("X-Checksum: a\0b\r\n"))
     end
 
     test "accepts an ordinary trailer section" do
       d = H1ChunkedDecoder.new()
 
       assert {:done, _consumed, <<>>, trailers} =
-               H1ChunkedDecoder.feed(d, trailered("Trailer: v\r\nX-Other: 1\r\n"))
+               H1ChunkedDecoder.feed(d, trailered("X-Checksum: v\r\nX-Other: 1\r\n"))
 
-      assert trailers == [{"trailer", "v"}, {"x-other", "1"}]
+      assert trailers == [{"x-checksum", "v"}, {"x-other", "1"}]
     end
 
     test "obs-text in a trailer value is still allowed" do
       d = H1ChunkedDecoder.new()
 
-      assert {:done, _consumed, <<>>, [{"trailer", value}]} =
-               H1ChunkedDecoder.feed(d, trailered("Trailer: caf\xC3\xA9\r\n"))
+      assert {:done, _consumed, <<>>, [{"x-checksum", value}]} =
+               H1ChunkedDecoder.feed(d, trailered("X-Checksum: caf\xC3\xA9\r\n"))
 
       assert value == "caf\xC3\xA9"
     end
@@ -444,12 +444,94 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
     test "the incremental scan reaches the same verdict byte by byte" do
       # `trailer_scan_pos` resumes the scan at the last validated line
       # boundary; a per-byte feed is what proves the resume point is right.
-      wire = trailered("Trailer: v\r\nX-Other: 1\r\n")
+      wire = trailered("X-Checksum: v\r\nX-Other: 1\r\n")
 
       assert {:done, _consumed, <<>>} = feed_byte_by_byte(H1ChunkedDecoder.new(), wire)
 
-      bad = trailered("Trailer: v\r\nX-Injected\r\n")
+      bad = trailered("X-Checksum: v\r\nX-Injected\r\n")
       assert {:error, :malformed_trailer} = feed_byte_by_byte(H1ChunkedDecoder.new(), bad)
+    end
+  end
+
+  describe "trailer-section forbidden fields (RFC 9110 §6.5.1)" do
+    # The H1 -> H1 path replays the raw chunked stream — trailers included — so
+    # a field we cannot drop is a field we must refuse: forwarded, a
+    # trailer-merging next hop re-derives framing from it and desyncs from this
+    # hop, which is the smuggling / response-splitting primitive. The H2 bridge
+    # strips the same set instead, because it is rewriting the section rather
+    # than replaying it (`Bridge.TrailerTranslator`). One list, in `H1Grammar`.
+    #
+    # Note the decoder also parses UPSTREAM response bodies, so the same
+    # refusal answers 400 request-side and 502 response-side.
+    for field <- ~w(content-length transfer-encoding host trailer te
+                    authorization proxy-authorization content-encoding
+                    content-type content-range) do
+      test "refuses #{field} in a trailer section" do
+        d = H1ChunkedDecoder.new()
+
+        assert {:error, :forbidden_trailer_field} =
+                 H1ChunkedDecoder.feed(d, trailered("#{unquote(field)}: v\r\n"))
+      end
+    end
+
+    test "refuses a forbidden field regardless of case" do
+      d = H1ChunkedDecoder.new()
+
+      assert {:error, :forbidden_trailer_field} =
+               H1ChunkedDecoder.feed(d, trailered("Content-Length: 5\r\n"))
+
+      assert {:error, :forbidden_trailer_field} =
+               H1ChunkedDecoder.feed(
+                 H1ChunkedDecoder.new(),
+                 trailered("TRANSFER-ENCODING: x\r\n")
+               )
+    end
+
+    test "refuses a forbidden field that follows a legitimate one" do
+      d = H1ChunkedDecoder.new()
+
+      assert {:error, :forbidden_trailer_field} =
+               H1ChunkedDecoder.feed(
+                 d,
+                 trailered("X-Checksum: abc\r\nTransfer-Encoding: chunked\r\n")
+               )
+    end
+
+    test "reaches the same verdict byte by byte" do
+      wire = trailered("X-Checksum: abc\r\nContent-Length: 5\r\n")
+
+      assert {:error, :forbidden_trailer_field} =
+               feed_byte_by_byte(H1ChunkedDecoder.new(), wire)
+    end
+
+    test "a grammar error still reports malformed_trailer, not the field tag" do
+      # The two refusals are distinct on purpose: one is the line's shape, the
+      # other its identity, and an operator reading the log wants to know which.
+      d = H1ChunkedDecoder.new()
+
+      assert {:error, :malformed_trailer} =
+               H1ChunkedDecoder.feed(d, trailered("Content-Length\r\n"))
+    end
+
+    test "still accepts trailers a real client sends" do
+      d = H1ChunkedDecoder.new()
+
+      assert {:done, _consumed, <<>>, trailers} =
+               H1ChunkedDecoder.feed(
+                 d,
+                 trailered("grpc-status: 0\r\ngrpc-message: ok\r\nX-Checksum: abc\r\n")
+               )
+
+      assert trailers == [{"grpc-status", "0"}, {"grpc-message", "ok"}, {"x-checksum", "abc"}]
+    end
+
+    test "unwrap mode (H2 bridge capture) refuses the same set" do
+      # `unwrap: true` is the capture/bridge decoder. The refusal is in the
+      # shared scan, so it cannot apply to only one mode.
+      d = H1ChunkedDecoder.new(unwrap: true)
+
+      assert {:error, :forbidden_trailer_field} =
+               H1ChunkedDecoder.feed(d, trailered("Host: evil\r\n"))
     end
   end
 end
