@@ -150,7 +150,8 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                 items={message.session.query_params}
                 id={"ws-query-params-#{message.id}"}
                 label="Query Parameters"
-                format_for_copy={&format_query_params_for_copy/1}
+                copy_pair_sep="="
+                copy_line_sep="&"
               />
 
               <.details_kv_list
@@ -161,7 +162,6 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                 items={message.session.headers}
                 id={"ws-headers-#{message.id}"}
                 label="Headers"
-                format_for_copy={&format_headers_for_copy/1}
               />
             </.details_section>
 
@@ -452,23 +452,4 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
       raw_payload: payload
     }
   end
-
-  defp format_query_params_for_copy(params) when is_map(params) do
-    Enum.map_join(params, "\n", fn {key, value} -> "#{key}=#{value}" end)
-  end
-
-  defp format_query_params_for_copy(_), do: ""
-
-  defp format_headers_for_copy(headers) when is_map(headers) do
-    Enum.map_join(headers, "\n", fn
-      {key, value} when is_list(value) ->
-        # For headers with multiple values, format each on its own line
-        Enum.map_join(value, "\n", fn v -> "#{key}: #{v}" end)
-
-      {key, value} ->
-        "#{key}: #{value}"
-    end)
-  end
-
-  defp format_headers_for_copy(_), do: ""
 end

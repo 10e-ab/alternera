@@ -956,7 +956,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               region_label="Request headers"
               filter_field={if @show_filter_buttons, do: "headers"}
               show_filter_buttons={@show_filter_buttons}
-              format_for_copy={&format_headers_for_copy/1}
               value_class_fn={&masked_value_class/1}
             />
 
@@ -979,7 +978,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               label="Trailing Headers"
               region_label="Request trailing headers"
               show_filter_buttons={false}
-              format_for_copy={&format_headers_for_copy/1}
               value_class_fn={&masked_value_class/1}
             />
 
@@ -1002,7 +1000,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               label="Query Parameters"
               filter_field={if @show_filter_buttons, do: "query_params"}
               show_filter_buttons={@show_filter_buttons}
-              format_for_copy={&format_query_params_for_copy/1}
+              copy_pair_sep="="
+              copy_line_sep="&"
               value_class_fn={&masked_value_class/1}
             />
 
@@ -1150,7 +1149,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 label="Headers"
                 region_label="Response headers"
                 show_filter_buttons={false}
-                format_for_copy={&format_headers_for_copy/1}
                 value_class_fn={&masked_value_class/1}
               />
 
@@ -1173,7 +1171,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 label="Trailing Headers"
                 region_label="Response trailing headers"
                 show_filter_buttons={false}
-                format_for_copy={&format_headers_for_copy/1}
                 value_class_fn={&masked_value_class/1}
               />
 
@@ -1645,24 +1642,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp format_status_code(0), do: "Failed"
   defp format_status_code(code), do: to_string(code)
-
-  defp format_headers_for_copy(headers) when is_map(headers) do
-    Enum.map_join(headers, "\n", fn {key, value} ->
-      if is_list(value) do
-        Enum.map_join(value, "\n", fn v -> "#{key}: #{v}" end)
-      else
-        "#{key}: #{value}"
-      end
-    end)
-  end
-
-  defp format_headers_for_copy(_), do: ""
-
-  defp format_query_params_for_copy(params) when is_map(params) do
-    Enum.map_join(params, "&", fn {key, value} -> "#{key}=#{value}" end)
-  end
-
-  defp format_query_params_for_copy(_), do: ""
 
   defp timezone_abbrev("UTC"), do: "UTC"
 

@@ -1185,22 +1185,4 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   end
 
   defp format_session_url(_), do: ""
-
-  defp format_query_params_for_copy(params) when is_map(params) do
-    Enum.map_join(params, "\n", fn {key, value} -> "#{key}=#{value}" end)
-  end
-
-  defp format_query_params_for_copy(_), do: ""
-
-  defp format_headers_for_copy(headers) when is_map(headers) do
-    Enum.map_join(headers, "\n", fn
-      {key, value} when is_list(value) ->
-        Enum.map_join(value, "\n", fn v -> "#{key}: #{v}" end)
-
-      {key, value} ->
-        "#{key}: #{value}"
-    end)
-  end
-
-  defp format_headers_for_copy(_), do: ""
 end
