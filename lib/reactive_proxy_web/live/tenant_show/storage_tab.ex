@@ -732,6 +732,16 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       "cleanup_interval_hours",
       params["cleanup_interval_hours"] || ""
     )
+    |> maybe_carry("compiled_versions_to_keep", params)
+  end
+
+  # Keep what the user typed in a box the conversion does not touch;
+  # without the key the template falls back to the stored tenant value.
+  defp maybe_carry(form_data, key, params) do
+    case params do
+      %{^key => value} -> Map.put(form_data, key, value)
+      _ -> form_data
+    end
   end
 
   # Convert a retention value between intervals via days as intermediate unit
@@ -746,6 +756,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   defp to_days(value, :week), do: value * 7
   defp to_days(value, :month), do: value * 30
 
+  # 0 is "keep forever" in every unit and must survive the conversion.
+  defp from_days(0, _unit), do: 0
   defp from_days(days, :day), do: max(1, round(days))
   defp from_days(days, :week), do: max(1, round(days / 7))
   defp from_days(days, :month), do: max(1, round(days / 30))
