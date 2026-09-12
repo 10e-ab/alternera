@@ -483,7 +483,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             -
           </div>
         </:col>
-        <:col :let={host} label="Actions" class="hidden xl:block w-28">
+        <:col :let={host} label="Actions" class="w-28">
           <.passthrough_actions_dropdown
             host={host.host}
             recording_mode={@recording_mode}
