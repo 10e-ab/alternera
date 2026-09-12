@@ -41,10 +41,8 @@ web application login only: proxy users have their own passwords,
 managed under the tenant's Proxy Users tab, and API keys are separate
 credentials.
 
-The **SSL Certificate** card on this tab offers a **Download
-Certificate** link for the proxy's root certificate. The
-[SSL Certificates](#ssl-certificates) tab is the fuller surface for the
-same download and is the one to use.
+Certificates are not on this tab: the current tenant's CA is downloaded
+from the [SSL Certificates](#ssl-certificates) tab.
 
 ## API keys and integrations
 
