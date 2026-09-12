@@ -3198,6 +3198,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         |> carried_create_attrs()
         |> Map.merge(filtered_params)
         |> Map.put("tenant_id", tenant_id)
+        |> Map.put_new("status_code", 200)
+        |> Map.put_new("response_delay_ms", 0)
       end
 
     Logger.info(
@@ -3269,6 +3271,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # one.
   @carried_on_create [
     :created_from_request_id,
+    # Only `mock_response_section/1` renders these two; a spy or probe seeded
+    # from an exchange must still keep the recorded status.
+    :status_code,
+    :response_delay_ms,
     :source_exchange_snapshot,
     :source_exchange_snapshot_at,
     :client_ip,
@@ -3505,10 +3511,18 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     |> normalize_environment_id()
     |> Map.update("enabled", true, fn v -> v == "true" end)
     |> Map.update("priority", 100, &to_integer(&1, 100))
-    |> Map.update("status_code", 200, &to_integer(&1, 200))
-    |> Map.update("response_delay_ms", 0, &to_integer(&1, 0))
+    # Status code and delay are only in the form for a mock. Inserting a
+    # default here would overwrite a spy's recorded status (which the
+    # staleness differ compares against) and any seed on create; a missing
+    # key is left missing and defaulted only for a brand-new test.
+    |> update_present("status_code", &to_integer(&1, 200))
+    |> update_present("response_delay_ms", &to_integer(&1, 0))
     |> normalize_content_encoding()
     |> decode_json_fields()
+  end
+
+  defp update_present(params, key, fun) do
+    if Map.has_key?(params, key), do: Map.update!(params, key, fun), else: params
   end
 
   # "Not compressed" posts an empty string, which the resource's regex
