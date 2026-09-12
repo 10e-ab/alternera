@@ -1,0 +1,131 @@
+defmodule ReactiveProxyWeb.TestsEditorConditionsTest do
+  @moduledoc """
+  Editor behaviours around conditions and the linked exchange: a fresh
+  condition's checkbox ignored its first click, a Query Parameter condition
+  always previewed as a mismatch, and a bad exchange id on Update gave no
+  feedback.
+  """
+
+  use ReactiveProxyWeb.ConnCase, async: true
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  require Ash.Query
+  alias ReactiveProxy.Testing.Test
+
+  setup %{conn: conn} do
+    tenant = create_tenant(%{name: "Editor Tenant #{System.unique_integer([:positive])}"})
+
+    user =
+      create_user(%{
+        email: "admin_#{System.unique_integer([:positive])}@example.com",
+        password: "Password123!",
+        password_confirmation: "Password123!",
+        current_tenant_id: tenant.id
+      })
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant}
+  end
+
+  defp create_exchange(tenant, attrs) do
+    ReactiveProxy.Proxy.HttpExchange
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          method: "GET",
+          url: "https://api.example.com/api/test",
+          status_code: 200,
+          request_headers: %{"host" => "api.example.com"},
+          response_text_body: ~s({"ok": true}),
+          response_content_type: "application/json",
+          response_time_us: 1000,
+          client_ip: "127.0.0.1",
+          requested_at: DateTime.utc_now()
+        },
+        attrs
+      )
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp create_test(tenant, attrs) do
+    Test
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          name: "Test #{System.unique_integer([:positive])}",
+          type: :mock,
+          enabled: true,
+          priority: 50,
+          status_code: 200,
+          response_text_body: ~s({"ok": true}),
+          conditions: %{"0" => %{"type" => "method", "value" => "GET"}}
+        },
+        attrs
+      ),
+      authorize?: false
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp find_by_name(tenant, name) do
+    Test
+    |> Ash.Query.filter(name == ^name)
+    |> Ash.read_one!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+  end
+
+  test "the first click on a fresh condition's checkbox disables it", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/tests/new?type=mock")
+
+    selector = "input[phx-click='toggle_condition'][phx-value-key='item_0']"
+    assert has_element?(view, selector <> "[checked]")
+
+    view |> element(selector) |> render_click()
+
+    refute has_element?(view, selector <> "[checked]")
+  end
+
+  test "a Query Parameter condition that matches the linked exchange shows no mismatch", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    exchange =
+      create_exchange(tenant, %{
+        url: "https://api.example.com/api/test?page=1",
+        query_params: %{"page" => "1"}
+      })
+
+    mock =
+      create_test(tenant, %{
+        created_from_request_id: exchange.id,
+        conditions: %{
+          "0" => %{"type" => "query", "field" => "page", "operator" => "equals", "value" => "1"}
+        }
+      })
+
+    {:ok, _view, html} = live(conn, "/tests/#{mock.id}/edit")
+
+    refute html =~ "Mismatch"
+    assert html =~ "Condition matches source request"
+  end
+
+  test "linking a missing or malformed exchange id says so", %{conn: conn, tenant: tenant} do
+    mock = create_test(tenant, %{})
+    {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+
+    view |> element("#exchange_id_input") |> render_change(%{"exchange_id" => "not-an-id"})
+    view |> element("button[phx-click='update_exchange_link']") |> render_click()
+    assert_push_event(view, "notification", %{type: "error", message: message})
+    assert message =~ "not an exchange id"
+
+    missing = Ecto.UUID.generate()
+    view |> element("#exchange_id_input") |> render_change(%{"exchange_id" => missing})
+    view |> element("button[phx-click='update_exchange_link']") |> render_click()
+    assert_push_event(view, "notification", %{type: "error", message: message})
+    assert message =~ "No exchange with id #{missing}"
+  end
+end

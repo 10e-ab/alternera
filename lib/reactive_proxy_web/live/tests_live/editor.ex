@@ -132,6 +132,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       port: Map.get(exchange_data, :port),
       headers: Map.get(exchange_data, :request_headers, %{}),
       query_params: Map.get(exchange_data, :query_params, %{}),
+      # The evaluator reads the query from :query_string (and rebuilds the
+      # URL from it), not from :query_params.
+      query_string: exchange_data |> Map.get(:query_params, %{}) |> URI.encode_query(),
       body: Map.get(exchange_data, :request_body, ""),
       client_ip: Map.get(exchange_data, :client_ip, "")
     }
@@ -1453,10 +1456,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     test = socket.assigns.test
     conditions = test.conditions || %{}
 
+    # A condition without the key is enabled, so the first toggle disables it.
     updated_condition =
       conditions
       |> Map.get(key, %{})
-      |> Map.update("enabled", true, &(!&1))
+      |> Map.update("enabled", false, &(!&1))
 
     updated_conditions = Map.put(conditions, key, updated_condition)
     updated_test = %{test | conditions: updated_conditions}
@@ -1762,12 +1766,22 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
             {:error, _} ->
               Logger.warning("[TestEditor] Exchange not found or access denied: #{valid_uuid}")
-              {:noreply, socket}
+
+              {:noreply,
+               push_event(socket, "notification", %{
+                 type: "error",
+                 message: "No exchange with id #{valid_uuid} is recorded for this tenant"
+               })}
           end
 
         :error ->
           Logger.warning("[TestEditor] Invalid UUID format: #{exchange_id}")
-          {:noreply, socket}
+
+          {:noreply,
+           push_event(socket, "notification", %{
+             type: "error",
+             message: "#{exchange_id} is not an exchange id"
+           })}
       end
     end
   end
