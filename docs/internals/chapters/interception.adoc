@@ -162,8 +162,9 @@ mapped; anything else is not) is logged at cache fill or compile time and
 treated as absent, never guessed at; the resource refuses such a value on
 write, and rewrites the old vocabulary into today's on every save. What
 the forwarders do with the map is in <<streaming-path>>. The
-rule-execution row records, per rule, the subset of its overrides that
-made it into the request's set as `overrides`, or the whole set as
+rule-execution row records, per rule, the part of its overrides the
+request took from it as `overrides` (per key the first matched rule; a
+value a later rule repeats is not credited to it), or the whole set as
 `overrides_unlicensed` while the feature is off.
 
 Compiled rule evaluation degrades rather than fails. A version whose

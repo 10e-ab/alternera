@@ -3971,8 +3971,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             {:error, {:translator_down, reason}}
         end
     after
-      # Honour the tenant's read timeout (was a hardcoded 60s) — the rest of the
-      # bridge drain already passes `state.read_timeout_ms` everywhere.
+      # Honour the read timeout in force for this request,
+      # `state.effective_read_timeout_ms` (was a hardcoded 60s) — the rest of
+      # the bridge drain reads the same field.
       timeout_ms -> {:error, :backpressure_timeout}
     end
   end
@@ -4150,11 +4151,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # Owner-side backstop for a bridge translator that never sends
   # `:exchange_done`. The translator's own per-event idle guard
-  # (`recv_timeout_ms`, set to the tenant's `read_timeout_ms` above) is the
+  # (`recv_timeout_ms`, set to `state.effective_read_timeout_ms` above) is the
   # normal completion signal; this only catches a translator that is alive but
-  # silently stuck. Derived from `read_timeout_ms` + slack so it always
-  # outlives the translator's idle guard and honours a tenant that raised its
-  # timeout (the old hardcoded 120s undercut tenants configured above ~60s).
+  # silently stuck. Derived from `effective_read_timeout_ms` + slack so it
+  # always outlives the translator's idle guard and honours a tenant that
+  # raised its timeout, or a rule's `timeout_ms` (the old hardcoded 120s
+  # undercut tenants configured above ~60s).
   defp bridge_completion_backstop_ms(state) do
     state.effective_read_timeout_ms + 60_000
   end
@@ -5192,7 +5194,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # Backstop for a reused connection silently reaped INSIDE the
     # `http1_idle_timeout_ms` window (a race the checkout staleness
     # guard can't catch): a half-open keep-alive swallows the request
-    # and never answers, timing out at `read_timeout_ms`. For an
+    # and never answers, timing out at `effective_read_timeout_ms`. For an
     # idempotent method with no forwarded body (RFC 9110 §9.2.2 — safe
     # to repeat, and nothing on the inbound pipe was consumed) retry
     # ONCE on a fresh worker rather than surfacing a 120s 504. A FRESH
@@ -5206,7 +5208,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:retry, :timeout_on_reused_conn}
     else
-      # Upstream took longer than the tenant's `read_timeout_ms` to
+      # Upstream took longer than `effective_read_timeout_ms` (the tenant's
+      # `read_timeout_ms`, or a matched rule's `timeout_ms`) to
       # produce a response head. Report as 504 Gateway Timeout (not
       # 502) so monitors can distinguish "upstream slow" from
       # "upstream broken". Return the `{:close, ...}` shape so the
@@ -5749,8 +5752,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp tenant_retry_policy(tenant_id) do
     case tenant_setting(tenant_id, :retry_policy) do
-      policy when policy in [:disabled, :safe, :idempotent, :all_methods] -> policy
-      _ -> :safe
+      nil ->
+        :safe
+
+      policy ->
+        if policy in RetryPolicy.policies() do
+          policy
+        else
+          # Falling back is right; the value must not pass silently — it
+          # was written past the tenant resource's constraint, and a tenant
+          # whose retries went quiet is otherwise hard to explain.
+          Logger.warning(
+            "[H1PoolForwarder] unexpected retry_policy #{inspect(policy)} for " <>
+              "tenant=#{tenant_id} (using :safe)"
+          )
+
+          :safe
+        end
     end
   end
 
@@ -6694,7 +6712,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         end
 
       true ->
-        # Honor the tenant's read_timeout_ms here too (matches the spy path and
+        # Honor `effective_read_timeout_ms` here too (matches the spy path and
         # the response-head recv) — without it these ordinary-body recvs fall
         # back to H1Connection's hardcoded 60s default, so a tenant that
         # configured a short read timeout to fail fast on stalled upstreams

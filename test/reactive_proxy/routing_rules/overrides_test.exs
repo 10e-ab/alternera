@@ -187,15 +187,31 @@ defmodule ReactiveProxy.RoutingRules.OverridesTest do
     end
   end
 
-  describe "applied_by/2" do
-    test "is the part of the rule's set that reached the effective set" do
-      effective = %{timeout_ms: 1_000, retry_policy: :disabled}
+  describe "contributions/1" do
+    test "credits a key to the first rule that sets it, never to a later one repeating it" do
+      first = %{overrides: %{retry_policy: :safe, timeout_ms: 1_000}}
+      second = %{overrides: %{retry_policy: :safe, protocol_preference: :http2}}
+      third = %{overrides: %{timeout_ms: 2_000}}
 
-      assert %{retry_policy: :disabled} ==
-               Overrides.applied_by(
-                 %{overrides: %{retry_policy: :disabled, timeout_ms: 2_000}},
-                 effective
-               )
+      assert [
+               {%{retry_policy: :safe, timeout_ms: 1_000},
+                %{retry_policy: :safe, timeout_ms: 1_000}},
+               {%{retry_policy: :safe, protocol_preference: :http2},
+                %{protocol_preference: :http2}},
+               {%{timeout_ms: 2_000}, %{}}
+             ] == Overrides.contributions([first, second, third])
+    end
+
+    test "a rule without overrides contributes none and the contributions merge to the effective set" do
+      rules = [%{overrides: %{}}, %{metadata: %{"timeout_ms" => 1_000}}]
+
+      assert [{%{}, %{}}, {%{timeout_ms: 1_000}, %{timeout_ms: 1_000}}] ==
+               Overrides.contributions(rules)
+
+      contributed = rules |> Overrides.contributions() |> Enum.map(&elem(&1, 1))
+
+      assert Overrides.merge(contributed) ==
+               Overrides.merge(Enum.map(rules, &Overrides.of_rule/1))
     end
   end
 

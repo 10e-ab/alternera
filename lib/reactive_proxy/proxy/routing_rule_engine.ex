@@ -359,6 +359,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
         evaluation_time_us = evaluated_request[:rule_evaluation_time_us]
         evaluation_mode = evaluated_request[:rule_evaluation_mode]
+        override_contributions = Overrides.contributions(applied_rules)
 
         applied_rules_with_execution =
           Enum.with_index(applied_rules, fn rule, index ->
@@ -375,7 +376,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
                 evaluation_mode: evaluation_mode,
                 compiled_rules_version: transformed_request[:compiled_rules_version]
               }
-              |> put_overrides_execution_data(rule, transformed_request)
+              |> put_overrides_execution_data(Enum.at(override_contributions, index))
 
             execution_data = %{
               routing_rule_id: rule.id,
@@ -847,6 +848,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
         evaluation_time_us = evaluated_request[:rule_evaluation_time_us]
         evaluation_mode = evaluated_request[:rule_evaluation_mode]
+        override_contributions = Overrides.contributions(applied_rules)
 
         # Add execution data to each applied rule for later processing
         applied_rules_with_execution =
@@ -861,7 +863,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
                 evaluation_mode: evaluation_mode,
                 compiled_rules_version: transformed_request[:compiled_rules_version]
               }
-              |> put_overrides_execution_data(rule, transformed_request)
+              |> put_overrides_execution_data(Enum.at(override_contributions, index))
 
             execution_data = %{
               routing_rule_id: rule.id,
@@ -888,24 +890,17 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   end
 
   # What the rule-execution row says about configuration overrides, only
-  # when the rule carries any: `overrides` is the part of this rule's set
-  # that made it into the request's effective set (per-key first match
-  # wins across a cascade); when the feature is not enabled the same values
-  # are recorded under `overrides_unlicensed` so the Executions tab can
+  # when the rule carries any (`Overrides.contributions/1`, one parse per
+  # rule): `overrides` is the part of this rule's set the request took from
+  # it, per key the first matched rule, so a value a later rule repeats is
+  # not credited to it; when the feature is not enabled the rule's whole
+  # set is recorded under `overrides_unlicensed` so the Executions tab can
   # show why a saved override did nothing.
-  defp put_overrides_execution_data(applied, rule, transformed_request) do
-    rule_overrides = Overrides.of_rule(rule)
-
+  defp put_overrides_execution_data(applied, {carried, contributed}) do
     cond do
-      rule_overrides == %{} ->
-        applied
-
-      Overrides.licensed?() ->
-        effective = Map.get(transformed_request, :rule_overrides) || %{}
-        Map.put(applied, :overrides, Overrides.applied_by(rule, effective))
-
-      true ->
-        Map.put(applied, :overrides_unlicensed, rule_overrides)
+      carried == %{} -> applied
+      Overrides.licensed?() -> Map.put(applied, :overrides, contributed)
+      true -> Map.put(applied, :overrides_unlicensed, carried)
     end
   end
 

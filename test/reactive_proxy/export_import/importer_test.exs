@@ -301,6 +301,34 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert Enum.any?(rules, &(&1.name == "Imported Rule"))
     end
 
+    test "drops only the unreadable configuration override and keeps the rest of the metadata",
+         %{tenant: tenant} do
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "routing_rule",
+          "name" => "Mixed Overrides Rule",
+          "host_pattern" => "api\\.example\\.com",
+          "metadata" => %{
+            "retry_policy" => "safe_methods",
+            "protocol_preference" => "http3",
+            "custom_key" => "kept"
+          }
+        })
+
+      assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :create_only)
+      assert results.rules.created == 1
+
+      rule =
+        RoutingRule
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+        |> Enum.find(&(&1.name == "Mixed Overrides Rule"))
+
+      # The readable override survives in today's vocabulary, the unreadable
+      # one is gone, and a key that is no override is untouched.
+      assert rule.metadata == %{"retry_policy" => "safe", "custom_key" => "kept"}
+    end
+
     test "skips existing rule in create_only mode", %{tenant: tenant, user: user} do
       {:ok, _rule} = create_rule_resource(tenant, user, %{name: "Existing Rule"})
 

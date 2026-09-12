@@ -3,6 +3,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
   require Logger
 
   alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.RoutingRules.Overrides
 
   @impl true
   def update(%{rule: rule} = assigns, socket) do
@@ -139,7 +140,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
     {:noreply, assign(socket, :test_result, result)}
   end
 
-  defp run_rule_test(_rule, url, method, headers_text, tenant_id) do
+  defp run_rule_test(rule, url, method, headers_text, tenant_id) do
     # Parse headers
     headers = parse_headers(headers_text)
 
@@ -178,7 +179,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
       original: request,
       transformed: transformed,
       matched: matched,
-      transformations_applied: extract_transformations(request, transformed)
+      transformations_applied: extract_transformations(rule, request, transformed)
     }
   rescue
     error ->
@@ -205,7 +206,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
     end)
   end
 
-  defp extract_transformations(original, transformed) do
+  # The lines under "Transformations Applied": the URL and header diff, the
+  # configuration overrides the evaluator put on the request
+  # (`transformed.rule_overrides`, the licence-gated effective set), and a
+  # note when the rule carries overrides that the gate keeps inert.
+  defp extract_transformations(rule, original, transformed) do
     transformations = []
 
     transformations =
@@ -235,7 +240,52 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
         transformations
       end
 
-    if transformations == [], do: ["No transformations applied"], else: transformations
+    transformations =
+      transformations ++ override_lines(Map.get(transformed, :rule_overrides, %{}))
+
+    transformations =
+      if transformations == [], do: ["No transformations applied"], else: transformations
+
+    transformations ++ unlicensed_override_lines(rule)
+  end
+
+  # The request's effective override set, in the editor's key order. A request
+  # that matched no rule with overrides, or runs without the licence feature,
+  # carries `%{}` and contributes nothing.
+  defp override_lines(effective) when is_map(effective) do
+    Enum.flat_map(
+      [
+        {:retry_policy, "Retry policy override: "},
+        {:timeout_ms, "Timeout override: "},
+        {:protocol_preference, "Protocol preference override: "}
+      ],
+      fn {key, label} ->
+        case Map.fetch(effective, key) do
+          {:ok, ms} when key == :timeout_ms -> [label <> "#{ms} ms"]
+          {:ok, value} -> [label <> "#{value}"]
+          :error -> []
+        end
+      end
+    )
+  end
+
+  defp override_lines(_), do: []
+
+  # Overrides stored on the rule under test that `Overrides.effective/1`
+  # leaves out because the `rule_overrides` feature is not licensed.
+  defp unlicensed_override_lines(rule) do
+    {stored, _invalid} = Overrides.parse(Map.get(rule, :metadata))
+
+    if stored != %{} and not Overrides.licensed?() do
+      names = stored |> Map.keys() |> Enum.map_join(", ", &Atom.to_string/1)
+
+      [
+        "Configuration overrides (#{names}) not applied: the " <>
+          "#{Overrides.feature()} feature is not licensed"
+      ]
+    else
+      []
+    end
   end
 
   @impl true

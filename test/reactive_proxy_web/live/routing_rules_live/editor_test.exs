@@ -179,4 +179,75 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
       assert saved.metadata["protocol_preference"] == "http2"
     end
   end
+
+  describe "saving keeps metadata the editor has no field for" do
+    setup %{conn: conn} do
+      tenant = create_tenant()
+
+      user =
+        create_user(%{
+          email: "metadata_#{System.unique_integer([:positive])}@example.com",
+          password: "Password123!",
+          password_confirmation: "Password123!",
+          current_tenant_id: tenant.id
+        })
+
+      rule =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            name: "Custom Metadata Rule",
+            host_pattern: "*.test.com",
+            priority: 50,
+            metadata: %{"custom_key" => "kept", "retry_policy" => "safe"}
+          },
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.create!(tenant: tenant.id)
+
+      {:ok, conn: log_in_user(conn, user), tenant: tenant, rule: rule}
+    end
+
+    test "a custom key survives a save that changes an override",
+         %{conn: conn, rule: rule, tenant: tenant} do
+      {:ok, view, _html} = live(conn, "/routing-rules/#{rule.id}/edit")
+
+      view
+      |> form("form[phx-submit='save']", %{
+        "routing_rule" => %{
+          "name" => rule.name,
+          "host_pattern" => rule.host_pattern,
+          "priority" => "50",
+          "metadata" => %{"retry_policy" => "disabled"}
+        }
+      })
+      |> render_submit()
+
+      saved = RoutingRule |> Ash.get!(rule.id, authorize?: false, tenant: tenant.id)
+      assert saved.metadata["custom_key"] == "kept"
+      assert saved.metadata["retry_policy"] == "disabled"
+    end
+
+    test "picking Use Tenant Default removes the stored override and keeps the custom key",
+         %{conn: conn, rule: rule, tenant: tenant} do
+      {:ok, view, _html} = live(conn, "/routing-rules/#{rule.id}/edit")
+
+      view
+      |> form("form[phx-submit='save']", %{
+        "routing_rule" => %{
+          "name" => rule.name,
+          "host_pattern" => rule.host_pattern,
+          "priority" => "50",
+          "metadata" => %{"retry_policy" => "", "timeout_ms" => "", "protocol_preference" => ""}
+        }
+      })
+      |> render_submit()
+
+      saved = RoutingRule |> Ash.get!(rule.id, authorize?: false, tenant: tenant.id)
+      assert saved.metadata == %{"custom_key" => "kept"}
+    end
+  end
 end

@@ -646,6 +646,15 @@ code before relying on this — enforcement drifts.
 > start, so it was never one of the 12 audited features. It is listed as properly
 > blocked below; verify against code as with the rest.
 
+> **`rule_overrides` postdates this audit.** It landed 2026-09-12 with
+> data-layer enforcement from the start: `Changes.ValidateOverrides` runs on
+> every `RoutingRule` create and update (editor, JSON:API, MCP, importer), so an
+> override cannot be introduced or changed without the feature, and
+> `Overrides.effective/1` returns `%{}` on the request path, so a stored override
+> is never applied. Covered by
+> `test/reactive_proxy/routing_rules/overrides_validation_test.exs` and the
+> forwarder override tests; verify against code as with the rest.
+
 > **`version_history` is read-gated at the data/tool layer.** Version-history
 > *reads* are blocked across UI, MCP, and JSON:API (resource read policy + MCP
 > tool guards); version *writes* (paper-trail) are intentionally bypassed so
@@ -664,6 +673,7 @@ code before relying on this — enforcement drifts.
 | `scheduled_probes` | Oban worker gate blocks cron cleanly (manual execution intentionally free) |
 | `scheduled_scenarios` | Oban worker gate blocks cron cleanly (manual/webhook/API intentionally free) |
 | `reverse_proxy` | Data-layer validation on all `ReverseSite` writes (runs pre-auth, under `authorize?: false`) + `ServerCertificate` policy; listeners omitted at boot / SiteCache refuses vhost rows |
+| `rule_overrides` | `ValidateOverrides` change on every `RoutingRule` create/update (all write paths, runs under `authorize?: false` too) + `Overrides.effective/1` empties the set on the request path |
 
 ### Leaks found by the audit (now fixed)
 

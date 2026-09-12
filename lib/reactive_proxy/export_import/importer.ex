@@ -840,27 +840,35 @@ defmodule ReactiveProxy.ExportImport.Importer do
   defp import_rule_metadata(data) do
     metadata = data["metadata"] || %{}
 
-    case Overrides.normalize_metadata(metadata) do
-      {:ok, normalized} ->
-        if Overrides.present?(normalized) and not Overrides.licensed?() do
+    readable =
+      case Overrides.normalize_metadata(metadata) do
+        {:ok, normalized} ->
+          normalized
+
+        {:error, invalid} ->
           Logger.warning(
-            "Import: skipping configuration overrides of rule #{inspect(data["name"])} — " <>
-              "#{Overrides.feature()} is not enabled"
+            "Import: dropping unreadable configuration overrides of rule " <>
+              "#{inspect(data["name"])}: " <>
+              Enum.map_join(invalid, ", ", &Overrides.describe_invalid/1)
           )
 
-          Overrides.strip(normalized)
-        else
+          # Only the unreadable keys go; a readable override next to one
+          # is kept and normalised like any other.
+          {:ok, normalized} =
+            metadata |> Overrides.strip_invalid() |> Overrides.normalize_metadata()
+
           normalized
-        end
+      end
 
-      {:error, invalid} ->
-        Logger.warning(
-          "Import: dropping unreadable configuration overrides of rule " <>
-            "#{inspect(data["name"])}: " <>
-            Enum.map_join(invalid, ", ", &Overrides.describe_invalid/1)
-        )
+    if Overrides.present?(readable) and not Overrides.licensed?() do
+      Logger.warning(
+        "Import: skipping configuration overrides of rule #{inspect(data["name"])} — " <>
+          "#{Overrides.feature()} is not enabled"
+      )
 
-        Overrides.strip(metadata)
+      Overrides.strip(readable)
+    else
+      readable
     end
   end
 

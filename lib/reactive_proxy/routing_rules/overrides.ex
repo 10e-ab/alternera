@@ -237,15 +237,24 @@ defmodule ReactiveProxy.RoutingRules.Overrides do
   end
 
   @doc """
-  For one applied rule, the subset of its overrides that made it into the
-  request's effective set (a later rule's value shadowed by an earlier one
-  is not "applied"). What the rule-execution row records.
+  Per applied rule, in match order, `{carried, contributed}`: the rule's
+  own override set and the part of it the request takes. The second is
+  `merge/1`'s first-match rule seen from the rule's side: a key an earlier
+  rule already set is not credited to a later rule, even when the later
+  rule repeats the same value. The contributions merge to what `merge/1`
+  gives for the carried sets. What the rule-execution rows record; each
+  rule is parsed once.
   """
-  @spec applied_by(map(), t()) :: t()
-  def applied_by(rule, effective) when is_map(rule) and is_map(effective) do
-    rule
-    |> of_rule()
-    |> Map.filter(fn {key, value} -> Map.get(effective, key) == value end)
+  @spec contributions([map()]) :: [{t(), t()}]
+  def contributions(applied_rules) when is_list(applied_rules) do
+    {pairs, _claimed} =
+      Enum.map_reduce(applied_rules, %{}, fn rule, claimed ->
+        carried = of_rule(rule)
+        contributed = Map.drop(carried, Map.keys(claimed))
+        {{carried, contributed}, Map.merge(claimed, contributed)}
+      end)
+
+    pairs
   end
 
   @doc "Human-readable rendering of one invalid entry, for logs and badges."

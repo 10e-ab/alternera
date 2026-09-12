@@ -656,6 +656,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     # Updating existing rule
     params = prepare_params(rule_params, socket.assigns.tenant_id)
 
+    metadata =
+      merge_metadata(
+        socket.assigns.rule.metadata,
+        Map.get(rule_params, "metadata") || %{},
+        params["metadata"] || %{}
+      )
+
     # Use Ash.Changeset directly like the admin form does
     update_attrs = %{
       name: params["name"],
@@ -667,7 +674,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       conditions: params["conditions"] || [],
       request_transformations: params["request_transformations"] || [],
       response_transformations: params["response_transformations"] || [],
-      metadata: params["metadata"] || %{},
+      metadata: metadata,
       labels: params["labels"] || %{}
     }
 
@@ -763,6 +770,22 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   end
 
   defp prepare_metadata(_), do: %{}
+
+  # The submitted metadata laid over the stored map: a key the editor has no
+  # field for (a legacy or custom key) survives a save, a submitted key wins.
+  # `prepare_metadata/1` drops the "Use Tenant Default" spelling (an empty
+  # value) before this runs, so a key that was submitted empty is removed
+  # from the stored map rather than kept by the merge. A stored override the
+  # parser cannot read is not carried over: the editor names it as ignored
+  # and `Changes.ValidateOverrides` would refuse to store it again.
+  defp merge_metadata(stored, submitted_raw, submitted_prepared) do
+    cleared = Map.keys(submitted_raw) -- Map.keys(submitted_prepared)
+
+    (stored || %{})
+    |> Overrides.strip_invalid()
+    |> Map.drop(cleared)
+    |> Map.merge(submitted_prepared)
+  end
 
   defp convert_map_to_list(value) when is_map(value) do
     # Convert map to list of values for Ash
@@ -2246,14 +2269,15 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   attr :licensed?, :boolean, required: true
 
   def configuration_overrides(assigns) do
-    metadata = assigns.rule.metadata || %{}
-    {overrides, invalid} = Overrides.parse(metadata)
+    {overrides, invalid} = Overrides.parse(assigns.rule.metadata)
 
+    # The readable overrides in their stored (string-keyed, canonical) form,
+    # for the hidden inputs of the gated editor.
     stored =
-      case Overrides.normalize_metadata(metadata) do
-        {:ok, normalized} -> Map.take(normalized, Overrides.keys())
-        {:error, _invalid} -> Map.take(Overrides.strip_invalid(metadata), Overrides.keys())
-      end
+      Map.new(overrides, fn
+        {:timeout_ms, ms} -> {"timeout_ms", ms}
+        {key, value} -> {Atom.to_string(key), Atom.to_string(value)}
+      end)
 
     {timeout_min, timeout_max} = Overrides.timeout_bounds()
 

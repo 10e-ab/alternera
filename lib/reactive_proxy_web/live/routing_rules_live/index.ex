@@ -3189,61 +3189,43 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
     ~H"""
     <div class="flex flex-wrap gap-1 mt-2">
-      <span
+      <.reactive_badge
         :if={@overrides[:retry_policy]}
-        class={
-          override_badge_class(
-            @licensed?,
-            "bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-300"
-          )
-        }
+        variant="small"
+        color={if @licensed?, do: "orange", else: "gray"}
+        class={if !@licensed?, do: "line-through"}
         title={"Retry policy override: #{@overrides[:retry_policy]}#{@title_suffix}"}
       >
         <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> retry: {@overrides[:retry_policy]}
-      </span>
-      <span
+      </.reactive_badge>
+      <.reactive_badge
         :if={@overrides[:timeout_ms]}
-        class={
-          override_badge_class(
-            @licensed?,
-            "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300"
-          )
-        }
+        variant="small"
+        color={if @licensed?, do: "blue", else: "gray"}
+        class={if !@licensed?, do: "line-through"}
         title={"Timeout override: #{@overrides[:timeout_ms]}ms#{@title_suffix}"}
       >
         <.icon name="hero-clock" class="h-3 w-3 mr-1" /> {@overrides[:timeout_ms]}ms
-      </span>
-      <span
+      </.reactive_badge>
+      <.reactive_badge
         :if={@overrides[:protocol_preference]}
-        class={
-          override_badge_class(
-            @licensed?,
-            "bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
-          )
-        }
+        variant="small"
+        color={if @licensed?, do: "purple", else: "gray"}
+        class={if !@licensed?, do: "line-through"}
         title={"Protocol override: #{@overrides[:protocol_preference]}#{@title_suffix}"}
       >
         <.icon name="hero-server-stack" class="h-3 w-3 mr-1" /> {@overrides[:protocol_preference]}
-      </span>
-      <span
+      </.reactive_badge>
+      <.reactive_badge
         :for={{key, raw} <- @invalid}
-        class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300"
+        variant="small"
+        color="red"
         title={"#{key}=#{inspect(raw)} cannot be read and is ignored"}
       >
         <.icon name="hero-exclamation-triangle" class="h-3 w-3 mr-1" /> {key}: invalid
-      </span>
+      </.reactive_badge>
     </div>
     """
-  end
-
-  # Colour classes are passed as literals so Tailwind's scanner sees them.
-  defp override_badge_class(true = _licensed?, colors) do
-    "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium " <> colors
-  end
-
-  defp override_badge_class(false = _licensed?, _colors) do
-    "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium line-through " <>
-      "bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400"
   end
 
   attr :show_compile_modal, :boolean, required: true

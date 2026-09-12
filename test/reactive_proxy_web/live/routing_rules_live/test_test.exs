@@ -3,6 +3,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.RoutingRules.RoutingRule
 
   describe "routing rule test component" do
@@ -234,6 +235,84 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
       # Should handle the test without crashing
       assert html =~ "Test Results" or html =~ "Rule did not match" or
                html =~ "No transformations"
+    end
+  end
+
+  describe "configuration overrides in the test result" do
+    setup %{conn: conn} do
+      tenant = create_tenant()
+
+      user =
+        create_user(%{
+          email: "overrides_#{System.unique_integer([:positive])}@example.com",
+          password: "Password123!",
+          password_confirmation: "Password123!",
+          current_tenant_id: tenant.id
+        })
+
+      # No conditions and a literal host pattern, so the dialog's defaults
+      # (host = the pattern, path "/test") match the rule as they are.
+      rule =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            name: "Override Only Rule",
+            host_pattern: "override.example.com",
+            priority: 10,
+            conditions: [],
+            metadata: %{"retry_policy" => "disabled", "timeout_ms" => 1000}
+          },
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.create!()
+
+      {:ok, conn: log_in_user(conn, user), rule: rule}
+    end
+
+    defp run_test_dialog(view, rule) do
+      view
+      |> element(~s([phx-click="test_rule"][phx-value-id="#{rule.id}"]))
+      |> render_click()
+
+      view
+      |> element("button[phx-click=\"run_test\"]")
+      |> render_click()
+
+      render(view)
+    end
+
+    test "licensed: the effective overrides are listed", %{conn: conn, rule: rule} do
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
+
+      html = run_test_dialog(view, rule)
+
+      # The list badge behind the dialog carries the same words in its
+      # title, so match the result's list items, not the whole page.
+      assert html =~ ~r|<li>\s*Retry policy override: disabled\s*</li>|
+      assert html =~ ~r|<li>\s*Timeout override: 1000 ms\s*</li>|
+      refute html =~ "No transformations applied"
+      refute html =~ "not applied"
+    end
+
+    test "unlicensed: the overrides are reported as not applied", %{conn: conn, rule: rule} do
+      Licensing.put_test_override(:features, %{rule_overrides: false})
+
+      try do
+        {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
+
+        html = run_test_dialog(view, rule)
+
+        assert html =~ "No transformations applied"
+        refute html =~ ~r|<li>\s*Retry policy override: disabled\s*</li>|
+
+        assert html =~
+                 "Configuration overrides (retry_policy, timeout_ms) not applied: the rule_overrides feature is not licensed"
+      after
+        Licensing.delete_test_override(:features)
+      end
     end
   end
 
