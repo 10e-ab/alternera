@@ -36,6 +36,8 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStoreTest do
   """
   use ReactiveProxy.DataCase, async: false
 
+  import ExUnit.CaptureLog
+
   alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.Test.MtlsFixtures
@@ -331,6 +333,58 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStoreTest do
                Ash.get(ProxyClientCertificate, cert.id, authorize?: false, tenant: ctx.tenant.id)
 
       assert reloaded.proxy_user_id == nil
+    end
+  end
+
+  describe "a raising load is contained (never takes the app down)" do
+    test "refresh/0 keeps the loaded table, returns :ok, and leaves the store alive", ctx do
+      register!(ctx)
+      assert {:ok, _} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
+
+      store_pid = Process.whereis(@store)
+
+      # The test env runs at `level: :none`, so nothing reaches capture_log
+      # without a module-scoped level (same mechanism and reason as
+      # pkcs12_test). Module-scoped rather than `Logger.configure/1` so this
+      # stays local to the store.
+      Logger.put_module_level(ProxyClientCertStore, :error)
+      on_exit(fn -> Logger.delete_module_level(ProxyClientCertStore) end)
+
+      # The load must RAISE here, not return {:error, _} — that is the whole
+      # point. In production the trigger was a dev hot-recompile purging
+      # ProxyUser mid-reload (`Ash.Query.load(:proxy_user)` raised
+      # ArgumentError); four crashes in 35ms exhausted the supervisor's
+      # restart intensity, because init/1 re-runs the load on every restart,
+      # and the whole application exited. Any throw out of the load has to be
+      # contained, whatever threw.
+      #
+      # Staged through the module's `:loader` seam. The sandbox cannot stand
+      # in for it: it hands every process a connection, so the read succeeds
+      # and the rescue is never reached.
+      Application.put_env(:reactive_proxy, @config_key,
+        refresh_interval_ms: :disabled,
+        loader: fn -> raise ArgumentError, "simulated purge of a loaded resource" end
+      )
+
+      # Without the rescue this call does not return — it kills the caller.
+      log = capture_log(fn -> assert :ok = ProxyClientCertStore.refresh() end)
+
+      assert log =~ "[ProxyClientCertStore] refresh raised"
+      assert log =~ "keeping the previously loaded table"
+
+      # Containment: the entries loaded before the failure are still served.
+      assert {:ok, _} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
+
+      # ...and the raising loader is provably what ran, without relying on the
+      # log at all: with the table emptied, a refresh that reached the DB would
+      # repopulate it from the registration above. It stays empty.
+      wipe_table!()
+      capture_log(fn -> assert :ok = ProxyClientCertStore.refresh() end)
+      assert {:error, :unknown} = ProxyClientCertStore.match(ctx.fx.client.cert_der)
+
+      # The owner never restarted through any of it.
+      assert Process.alive?(store_pid)
+      assert Process.whereis(@store) == store_pid
     end
   end
 

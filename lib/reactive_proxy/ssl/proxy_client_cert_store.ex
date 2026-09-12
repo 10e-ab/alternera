@@ -144,6 +144,24 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStore do
         Logger.error("[ProxyClientCertStore] refresh failed: #{inspect(reason)}")
         :error
     end
+  rescue
+    # A RAISE gets the same treatment as `{:error, _}`: keep the table, log,
+    # carry on. Without this the promise above ("a broken DB must not tear
+    # down a working auth table") held only for loads that RETURN an error —
+    # anything that throws went straight through `refresh/0` and killed the
+    # owner. That is not hypothetical: `init/1` re-runs this load via
+    # `handle_continue`, so one repeatable raise became a restart loop that
+    # exhausted the supervisor's restart intensity and took the whole
+    # application down with it (observed 2026-09-12: a dev hot-recompile
+    # purged `ProxyUser` mid-reload, `Ash.Query.load(:proxy_user)` raised
+    # ArgumentError, four crashes landed in 35ms, app exited).
+    exception ->
+      Logger.error(
+        "[ProxyClientCertStore] refresh raised — keeping the previously loaded table: " <>
+          Exception.format(:error, exception, __STACKTRACE__)
+      )
+
+      :error
   end
 
   defp existing_keys do
@@ -300,7 +318,21 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStore do
 
   ## ── loading ────────────────────────────────────────────────────────
 
+  # Test seam, read from the same Application env key as `refresh_interval_ms`
+  # above: a 0-arity function returning `{:ok, entries} | {:error, reason}`, or
+  # raising. It exists because the containment guarantee in `read_snapshot/0`
+  # is about EXCEPTIONS, and there is no honest way to make the real Ash read
+  # throw from a test — the sandbox hands every process a connection, and the
+  # production trigger (a hot recompile purging `ProxyUser`) cannot be staged
+  # in-process without killing the suite the same way it killed the app.
   defp load_entries do
+    case Application.get_env(:reactive_proxy, __MODULE__, [])[:loader] do
+      nil -> load_entries_from_db()
+      loader when is_function(loader, 0) -> loader.()
+    end
+  end
+
+  defp load_entries_from_db do
     require Ash.Query
 
     # A disabled tenant's certificates are simply absent from the store, so
