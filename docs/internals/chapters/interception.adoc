@@ -224,8 +224,10 @@ interpreted matcher computes: an exact ASCII host against a downcased host
 slot, an explicit port, path equality or prefix against a trimmed path,
 single-value methods, and header or query equality. Everything else,
 wildcard and regex hosts, `contains` and `regex` operators, client IP,
-protocol and body conditions, stays in the clause body and is delegated to
-the same `RoutingRuleMatcher` the interpreter uses. Fallthrough and the
+protocol and body conditions, and any condition carrying `negate: true`
+(a head can prove that a slot has a value, not that it lacks one), stays
+in the clause body and is delegated to the same `RoutingRuleMatcher` the
+interpreter uses. Fallthrough and the
 `continue` cascade, which a single Elixir clause head cannot express, are
 generated as code rather than folded away. A clause whose delegated body
 check fails drops into a `resume/N` linear walk over the remaining rules,

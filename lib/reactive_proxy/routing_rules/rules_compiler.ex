@@ -22,8 +22,9 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       pattern
 
   Everything else — regex/wildcard hosts, `matches`/`contains`/`regex`
-  operators, client_ip, protocol, boolean, url conditions, and unknown
-  condition types (which the interpreted matcher treats as matching) — stays
+  operators, client_ip, protocol, boolean, url conditions, any condition
+  with `negate: true`, and unknown condition types (which the interpreted
+  matcher treats as matching) — stays
   in the clause body and is delegated back to `RoutingRuleMatcher`, so
   compiled and interpreted evaluation agree by construction.
 
@@ -44,6 +45,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   require Logger
 
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.RoutingRules.Overrides
 
   # Feature 024 / FR-027 / T064: body-mutating transformations are
@@ -371,8 +373,14 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     %{method: :any, tpath: :any, headers: [], query: []}
   end
 
+  # A negated condition is never baked: the clause head can only prove that a
+  # slot HAS a value, so `negate: true` stays in the residual list where the
+  # interpreted matcher inverts it.
   defp conditions_head(conditions) do
-    indexed = Enum.with_index(conditions)
+    indexed =
+      conditions
+      |> Enum.with_index()
+      |> Enum.reject(fn {condition, _index} -> RoutingRuleMatcher.negated?(condition) end)
 
     {method, method_covered} = method_head(indexed)
     {tpath, path_covered} = path_head(indexed)

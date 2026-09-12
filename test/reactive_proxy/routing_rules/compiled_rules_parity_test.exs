@@ -599,6 +599,58 @@ defmodule ReactiveProxy.RoutingRules.CompiledRulesParityTest do
     end
   end
 
+  describe "negated condition parity" do
+    # Each of these would be baked into the clause head without `negate`;
+    # with it the condition must stay residual and invert in both engines.
+    test "negated path equals" do
+      condition_parity(
+        %{"type" => "path", "operator" => "equals", "pattern" => "/api/users", "negate" => true},
+        base_request(%{path: "/other"}),
+        base_request()
+      )
+    end
+
+    test "negated method" do
+      condition_parity(
+        %{"type" => "method", "value" => "GET", "negate" => true},
+        base_request(%{method: "POST"}),
+        base_request()
+      )
+    end
+
+    test "negated header equals with a value" do
+      condition_parity(
+        %{"type" => "headers", "pattern" => "X-Token", "value" => "secret", "negate" => true},
+        base_request(%{headers: %{"host" => "example.com", "x-token" => "other"}}),
+        base_request()
+      )
+    end
+
+    test "negated header presence" do
+      condition_parity(
+        %{"type" => "headers", "operator" => "exists", "pattern" => "X-Token", "negate" => true},
+        base_request(%{headers: %{"host" => "example.com"}}),
+        base_request()
+      )
+    end
+
+    test "the flag may arrive as the string \"true\"" do
+      condition_parity(
+        %{"type" => "path", "operator" => "starts_with", "pattern" => "/api", "negate" => "true"},
+        base_request(%{path: "/other"}),
+        base_request()
+      )
+    end
+
+    test "negate: false is the plain condition" do
+      condition_parity(
+        %{"type" => "path", "operator" => "equals", "pattern" => "/api/users", "negate" => false},
+        base_request(),
+        base_request(%{path: "/other"})
+      )
+    end
+  end
+
   describe "unknown condition parity" do
     test "unknown condition type does not block rule matching (rules-specific)" do
       rules = [rule(%{"conditions" => [%{"type" => "quantum", "value" => "?"}]})]

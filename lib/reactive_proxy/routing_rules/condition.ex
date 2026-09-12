@@ -66,6 +66,10 @@ defmodule ReactiveProxy.RoutingRules.Condition do
 
   The validation is intentionally minimal to support various condition formats
   used by the routing rule transformer. Only the `type` field is required.
+
+  `negate` inverts the condition in both matchers. `case_sensitive` has no
+  reader — every operator has a fixed case behaviour — so `true` is refused
+  rather than stored as a promise the engines do not keep.
   """
   def changeset(condition, attrs) do
     # Pre-process attrs to convert non-string values to strings for casting
@@ -74,6 +78,13 @@ defmodule ReactiveProxy.RoutingRules.Condition do
     condition
     |> cast(attrs, [:type, :field, :operator, :value, :pattern, :case_sensitive, :negate])
     |> validate_required([:type])
+    |> validate_change(:case_sensitive, fn
+      :case_sensitive, true ->
+        [case_sensitive: "is not supported: each operator has a fixed case behaviour"]
+
+      :case_sensitive, _ ->
+        []
+    end)
   end
 
   # Convert integer/float values to strings for value and pattern fields

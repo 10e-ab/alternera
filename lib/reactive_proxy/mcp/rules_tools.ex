@@ -128,6 +128,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
       - query: {"type": "query", "operator": "equals", "pattern": "page", "value": "1"}
 
       Operators: equals, contains, starts_with, exists, regex, matches
+      Add "negate": true to a condition to require that it does NOT hold.
 
       ## Transformations (array of objects)
       - Add headers: {"type": "headers", "add": {"X-New": "value", "X-Other": "val2"}}

@@ -177,13 +177,27 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     # Conditions are stored as an array of condition objects
     if is_list(conditions) do
       Enum.all?(conditions, fn condition ->
-        evaluate_condition_object(condition, request)
+        result = evaluate_condition_object(condition, request)
+        if negated?(condition), do: not result, else: result
       end)
     else
       # No conditions means it matches
       true
     end
   end
+
+  @doc """
+  Whether a condition object carries `negate: true`.
+
+  Conditions come out of JSONB with string keys and, through the API, the
+  flag may arrive as the string `"true"`. The compiler asks the same
+  question to keep a negated condition out of a clause head.
+  """
+  def negated?(condition) when is_map(condition) do
+    Map.get(condition, "negate") in [true, "true"]
+  end
+
+  def negated?(_condition), do: false
 
   # Private Functions
 
