@@ -31,6 +31,7 @@ defmodule ReactiveProxy.RoutingRules.Overrides do
   require Logger
 
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Proxy.Streaming.RetryPolicy
 
   @feature :rule_overrides
 
@@ -44,15 +45,13 @@ defmodule ReactiveProxy.RoutingRules.Overrides do
   # Editor order; also the order invalid entries are reported in.
   @keys ~w(retry_policy timeout_ms protocol_preference)
 
-  @retry_policies %{
-    "disabled" => :disabled,
-    "safe" => :safe,
-    "idempotent" => :idempotent,
-    "all_methods" => :all_methods,
-    # 2025-10 vocabulary.
-    "none" => :disabled,
-    "safe_methods" => :safe
-  }
+  # Today's values are `RetryPolicy`'s own list, so the policies a rule may
+  # name and the policies the forwarder honours cannot drift apart.
+  @retry_policies Map.merge(
+                    Map.new(RetryPolicy.policies(), &{Atom.to_string(&1), &1}),
+                    # 2025-10 vocabulary.
+                    %{"none" => :disabled, "safe_methods" => :safe}
+                  )
 
   @protocols %{
     "http1" => :http1,
@@ -161,11 +160,7 @@ defmodule ReactiveProxy.RoutingRules.Overrides do
 
   @doc "`metadata` without any override key, under either key spelling."
   @spec strip(map() | nil) :: map()
-  def strip(nil), do: %{}
-
-  def strip(metadata) when is_map(metadata) do
-    Map.reject(metadata, fn {k, _v} -> key_name(k) in @keys end)
-  end
+  def strip(metadata), do: reject_keys(metadata, @keys)
 
   @doc """
   `metadata` without the override keys whose value cannot be read; readable
@@ -173,12 +168,17 @@ defmodule ReactiveProxy.RoutingRules.Overrides do
   (the importer, the gated editor's hidden inputs) keeps.
   """
   @spec strip_invalid(map() | nil) :: map()
-  def strip_invalid(nil), do: %{}
-
-  def strip_invalid(metadata) when is_map(metadata) do
+  def strip_invalid(metadata) do
     {_overrides, invalid} = parse(metadata)
-    invalid_keys = Enum.map(invalid, fn {key, _raw} -> key end)
-    Map.reject(metadata, fn {k, _v} -> key_name(k) in invalid_keys end)
+    reject_keys(metadata, Enum.map(invalid, fn {key, _raw} -> key end))
+  end
+
+  # `metadata` without the named override keys, under either key spelling;
+  # `nil` (a rule without metadata) is an empty map.
+  defp reject_keys(nil, _keys), do: %{}
+
+  defp reject_keys(metadata, keys) when is_map(metadata) do
+    Map.reject(metadata, fn {k, _v} -> key_name(k) in keys end)
   end
 
   @doc """
@@ -289,16 +289,17 @@ defmodule ReactiveProxy.RoutingRules.Overrides do
     if raw >= @timeout_min and raw <= @timeout_max, do: {:ok, raw}, else: :error
   end
 
+  # The same "use the tenant default" spellings as the two lookup keys.
   defp parse_value("timeout_ms", raw) when is_binary(raw) do
-    case String.trim(raw) do
-      "" ->
-        :none
+    normalized = raw |> String.trim() |> String.downcase()
 
-      trimmed ->
-        case Integer.parse(trimmed) do
-          {ms, ""} -> parse_value("timeout_ms", ms)
-          _ -> :error
-        end
+    if normalized in @no_override do
+      :none
+    else
+      case Integer.parse(normalized) do
+        {ms, ""} -> parse_value("timeout_ms", ms)
+        _ -> :error
+      end
     end
   end
 

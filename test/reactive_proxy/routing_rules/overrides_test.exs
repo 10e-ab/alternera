@@ -64,6 +64,18 @@ defmodule ReactiveProxy.RoutingRules.OverridesTest do
       assert {%{}, []} = Overrides.parse(%{"timeout_ms" => nil})
       assert {%{}, []} = Overrides.parse(nil)
       assert {%{}, []} = Overrides.parse(%{"unrelated" => "kept elsewhere"})
+
+      # The three keys accept the same spellings.
+      for spelling <- ["auto", "default", "tenant_default", " Default "] do
+        assert {%{}, []} = Overrides.parse(%{"timeout_ms" => spelling}), spelling
+      end
+    end
+
+    test "today's retry policies are RetryPolicy's own list" do
+      for policy <- RetryPolicy.policies() do
+        assert {%{retry_policy: ^policy}, []} =
+                 Overrides.parse(%{"retry_policy" => Atom.to_string(policy)})
+      end
     end
 
     test "reports what it cannot read instead of guessing" do
