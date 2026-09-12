@@ -8,46 +8,65 @@ verified: "0.1.0"
 
 The **HTTP** tab is covered in [recording and the monitor](recording.md).
 The other tabs of the **Live Monitor** page show the rest of what the
-proxy records. They share the mechanics of the HTTP tab: rows stream in
-live and can be paused, the **Filters** panel narrows the list, the
-**Time Range** selector (last 5 minutes to 7 days, or a custom range)
-bounds every query, and expanded rows, filters and the pause state live in
-the page URL so a link reproduces the view.
+proxy records. They share its mechanics: rows stream in live, 20 to a
+page, and new rows land on page 1 only (a banner on a later page counts
+them and offers **Go to Page 1**); **Pause** stops every tab at once;
+the **Time Range** selector (last 5 minutes to 7 days, default the last
+hour, or a **Custom Range** pre-filled with the last ten hours) bounds
+every query; text filters apply 300 ms after you stop typing and accept
+`a|b` for either; a query over five seconds is abandoned with a "query
+timed out" notice; and expanded rows, filters and the pause state live in
+the page URL so a link reproduces the view. Switching to a tab reloads it
+from the URL, so a filter typed but not yet applied is gone. The
+tenant's **Max Scan Rows** cap (see [filtering
+exchanges](recording.md#filtering-exchanges)) applies to the WebSocket
+and SSL Errors tabs whenever a filter is active, not to Connections or
+Passthrough. Auto-pause on expanding a row applies to the HTTP and
+WebSocket Messages tabs only. `G` followed by `1` to `9` switches tabs
+from the keyboard (see
+[keyboard shortcuts](getting-started.md#keyboard-shortcuts)).
 
 ## WebSocket sessions
 
-A session row is written when a client's upgrade to WebSocket completes
-and updated while the connection lives. The **WebSocket Statistics**
+A session row is written as **connecting** when a client starts an
+upgrade to WebSocket, becomes **connected** when the upgrade completes,
+and is updated while the connection lives. The **WebSocket Statistics**
 panel counts **Active Sessions**, **Total Sessions**, **Messages Sent**
-and **Messages Received** for the window.
+and **Messages Received** for the window, narrowed by the URL, Status
+and Upstream Host filters.
 
 | Column           | Shows                                                        |
 |------------------|--------------------------------------------------------------|
-| **Connected At** | When the upgrade completed                                   |
-| **URL**          | The `ws://` or `wss://` URL the client opened                |
-| **Status**       | `connected`, `connecting` or `closed`, with a live dot while open |
+| **Connected At** | When the upgrade started                                     |
+| **URL**          | The `ws://` or `wss://` URL the client opened, without its query string |
+| **Status**       | `connected` (green pulsing dot), `connecting` (yellow) or `closed` |
 | **Upstream Host**| The server the proxy relays to                               |
-| **Duration**     | Open time, still counting for an active session              |
+| **Duration**     | Open time, computed when the row is drawn; it does not tick  |
 | **Messages**     | Messages relayed in each direction                           |
 | **Bytes**        | Bytes relayed in each direction                              |
 
 Filters: **URL**, **Upstream Host**, **Inbound Conn ID** (every session
-on one inbound connection) and **Status** (**Active** or
-**Disconnected**).
+on one inbound connection, as a full id) and **Status** (**Active**,
+which is connecting or connected, or **Disconnected**).
 
-An expanded session shows **Session Details** (session id, client,
-protocol, upstream, connect and disconnect times, **Close Code** and
-**Close Reason**, and the **Instance** that carried it), **Traffic**
-(messages and bytes per direction) and **Headers & Metadata** (the
-upgrade request's query parameters and headers).
+An expanded session shows **Session Details** (session id and URL with
+copy buttons, status, duration, client, protocol, upstream, connect and
+disconnect times, **Close Code** and **Close Reason**, and the
+**Instance** that carried it), **Traffic** (messages and bytes per
+direction), **Headers & Metadata** (the upgrade request's query
+parameters and headers, and a collapsible metadata block) and a
+**Connection** line whose **Show →** opens the inbound connection on the
+Connections tab. **View Messages** switches to the WebSocket Messages
+tab with the session id already in its filter.
 
 Two fields appear only when recording fell behind the traffic.
 **Messages Not Recorded** counts messages the relay carried while the
 tenant's recording rate limit had flipped it into passthrough; they still
 count towards the session's bytes but not towards its message counts.
-**Recording Stopped** names the reason recording ended for the session,
-for example a `permessage-deflate` stream that could not be inflated or
-one that exceeded the decompression ceiling. The relay is unaffected in
+**Recording Stopped** names the reason recording ended for the session:
+`malformed_frame`, or for a `permessage-deflate` stream
+`pmd_inflate_error` (it could not be inflated) or `pmd_inflate_ceiling`
+(it exceeded the decompression ceiling). The relay is unaffected in
 both cases: only the recording stops.
 
 ## WebSocket messages
@@ -62,22 +81,27 @@ by the relay and are not recorded as messages.
 | **URL**             | The session's URL                                           |
 | **Direction**       | **Client → Server** or **Server → Client**                  |
 | **Size**            | The message's true size, even when the payload was truncated|
-| **Session**         | A link to the session                                       |
+| **Session**         | The first characters of the session id; hover for the whole id |
 | **Seq**             | The message's sequence number within the session            |
-| **Payload Preview** | The first bytes of the payload                              |
+| **Payload Preview** | The first bytes of the payload, or **(empty)** / **[Binary data]** |
 
-Filters: **URL**, **Payload** (text in the payload), **Min Size** and
-**Max Size**, **Session ID**, **Direction** and **Type** (**Text**,
-**Binary**, **Close**, **Ping**, **Pong**). The list shows 20 messages
-per page, newest first, with **Previous** and **Next** below it; the page
-size is fixed.
+Filters: **URL**, **Payload** (text anywhere in the stored payload; live
+rows are matched on their preview only), **Min Size** and **Max Size**
+(one comparison each, such as `>100`, `>=1MB` or `<500KB`; a bare number
+means at least that many bytes for Min and at most for Max), **Session
+ID** (the full id), **Direction** and **Type** (**Text** or **Binary**).
 
-An expanded message shows **Message Details** (ids, timestamp, sequence,
-direction, **Message Type**, **Opcode**, **Flags**, and the session's URL,
-query parameters and headers) and the **Payload** with its size. Payloads
-are stored inline up to the tenant's inline threshold (64 KiB by default)
-and the remainder is counted, so a large message shows a truncated prefix
-with its total size.
+An expanded message loads on demand and shows **Message Details** (ids,
+timestamp, sequence, direction, **Message Type**, **Opcode**, **Flags** —
+**Masked**, **Compressed**, **Fragmented** or **None** — and the
+session's URL, query parameters, headers and metadata) and the
+**Payload** with its size and the same **Prettify**, **Raw**, **Expand
+nested** and copy controls as an HTTP body. Payloads are stored inline
+up to the installation's inline threshold (64 KiB unless
+`REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES` says otherwise) and the
+remainder is counted, so a large message shows a truncated prefix with
+its total size. With more than 50 rows expanded, the next live insert
+collapses them.
 
 Masking is applied to WebSocket payloads before they are written, so what
 you see is what was stored; the tenant's redaction patterns do not apply
@@ -87,36 +111,59 @@ to WebSocket traffic. See [masking](recording.md#masking).
 
 The tab has two sub-tabs. **Inbound** lists connections from clients to
 the proxy; **Outbound** lists connections from the proxy to upstreams.
-The **Connection Statistics** panel shows **Active** connections,
-**Requests**, **Data Transferred** and **Avg Handshake** (TLS
-negotiation time) for the sub-tab.
+The sub-tab buttons sit in the filter panel's header and stay there
+whether the panel is expanded or collapsed. Expanded rows are remembered
+per sub-tab.
+The **Connection Statistics** panel shows **Active** connections (green,
+amber above 100, red above 1000), **Requests**, **Data Transferred** and
+**Avg Handshake** (TLS negotiation time; a dash without TLS rows) for
+the sub-tab, narrowed by its filters. There is no scan cap on this tab.
 
 Inbound columns: **Connected**, **Type** (HTTP, HTTPS, HTTP/2, WebSocket
 or Passthrough), **Client IP**, **Target Host**, **TLS** (the version
-negotiated with the client), **To proxy** (**plain**,
+negotiated with the client, a dash for plain), **To proxy** (**plain**,
 **TLS** or **mTLS** — how the client reached the proxy port itself, see
 [TLS to the proxy](connecting-clients.md#tls-to-the-proxy)),
-**Handshake**, **Duration**, **Status** and **Close Reason**.
+**Handshake**, **Duration** (ticking in yellow while the connection is
+open), **Status** (a pulsing **Active** or **Closed**; a live close
+updates the row even under a **Status: Active** filter) and **Close
+Reason** in words.
 
 Outbound columns: **Connected**, **Pool** (HTTP/1 or HTTP/2), **Host**,
-**Type**, **TLS**, **Handshake**, **Duration**, **Status** and **Close
-Reason**.
+**Type** (the scheme, `http` or `https`), **TLS**, **Handshake**,
+**Duration**, **Status** and **Close Reason**.
 
-Filters: **Target Host** / **Host**, **Connection ID**, **Close Reason**,
-**Status** (**Active** / **Closed**) and, on the inbound side, **Type**
-and **Proxy User**; on the outbound side, **Pool Type**.
+Filters: **Target Host** / **Host**, **Connection ID** (the numeric id
+shown in an inbound row's details, which finds inbound rows only, or a
+full UUID), **Close Reason** (matched against the raw reason), **Status**
+(**Active** / **Closed**) and, on the inbound side, **Type** (with **All
+HTTP** for the three HTTP kinds together) and **Proxy User**; on the
+outbound side, **Pool Type**.
 
-An expanded row shows **Connection Details** (addresses, close reason,
-**Closed By**, the HTTP/2 **GOAWAY Code**, the **Instance**), **Client
-Identity** (inbound: **Auth Method**, **Proxy User**, **To Proxy** and
-the **Client Cert Fingerprint** when a client certificate was presented),
-**Traffic** (requests, bytes, HTTP/2 stream limits, **Streams Refused**;
-outbound: **Connection Reuses**) and **TLS Details** (**TLS Version**,
-**Cipher Suite**, **ALPN Protocol**, **SNI Hostname**, **Handshake
-Duration**, **Session Resumption** and the certificates on each side).
+An expanded inbound row shows **Connection Details** (connection id,
+local and client addresses, target, first request after connect, idle
+time at close, close reason, **Closed By**, the HTTP/2 **GOAWAY Code**,
+the **Instance**), **Client Identity** (**Auth Method**, **Proxy User**,
+**To Proxy** and the **Client Cert Fingerprint** when a client
+certificate was presented; the group is omitted when nothing was
+identified), **Traffic** (requests, bytes in each direction, the
+client's **Client Max Streams** and **Client Window Size** for HTTP/2,
+and **Streams Refused** with its reasons on a closed HTTP/2 connection)
+and **TLS Details** (**TLS Version**, **Cipher Suite**, **ALPN
+Protocol**, **SNI Hostname**, **Handshake Duration**, **Session
+Resumption** as **Resumed (abbreviated handshake)** or **Full
+handshake**, the proxy's certificate subject, fingerprint and validity
+and the client's certificate subject, issuer and fingerprint; a plain
+connection reads **No TLS (plain HTTP connection)**). An outbound row
+adds **TCP Connect**, **Connection Reuses**, the upstream's **Max
+Concurrent Streams** and **Initial Window Size**, and the server
+certificate's subject, issuer, fingerprint, validity, **Subject Alt
+Names** and **Key**.
 
-From an exchange's expanded row, the links under **Transport** open the
-inbound and outbound connection it travelled on.
+Each row ends with buttons that open the related lists filtered to that
+connection: **HTTP Traffic** on both sides, plus **WebSocket Sessions**
+and **SSL Errors** on an inbound row. From an exchange's expanded row,
+the **Show →** links under **Transport** come back the other way.
 
 ## Passthrough
 
@@ -129,23 +176,38 @@ while the tenant's recording rate limit was at its ceiling (forwarded in
 full, only the exchange row is skipped). The proxy keeps aggregate
 statistics instead of exchanges.
 
-The **Passthrough Traffic Statistics** panel splits the window into
-**HTTPS Passthrough** (connections and bytes), **HTTP Passthrough**
-(requests, average response time, requests per second and a status-code
-breakdown), **HTTPS Fallback** (count, rate and **Failure Reasons** such
-as a failed certificate generation or handshake) and **Rate Limited**
-(HTTP requests the proxy served but did not record because a rate limit
-was at its ceiling, with their share of all HTTP passthrough). A manual
-recording pause is not a rate limit and is not counted here, and neither
-are WebSocket messages: those show as **Messages Not Recorded** on their
-session.
+The **Passthrough Traffic Statistics** panel splits the window into four
+cards, each with an empty message when it has nothing to show:
+**HTTPS Passthrough** (badge **Ignored**; connections and bytes each
+way), **HTTP Passthrough** (badge **Ignored**; requests, average
+response time, requests per second and a status-code breakdown),
+**HTTPS Fallback** (badge **MITM Failed**, amber from a 5 % fallback
+rate and red from 10 %; count, rate and **Failure Reasons** — in
+practice **No active ca** or **Certificate generation failed**) and
+**Rate Limited** (badge **Not Recorded**, amber above 10 requests and
+red above 100; the HTTP requests the proxy served but did not record
+because a rate limit was at its ceiling, their **% of Total** HTTP
+passthrough and the **Rate Limit Reasons**). A manual recording pause is
+not a rate limit and is not counted here, and neither are WebSocket
+messages: those show as **Messages Not Recorded** on their session. The
+cards freeze while the monitor is paused.
 
-The table below lists hosts with **Last Accessed**, **Host**, **Type**,
-**Connections**, **Requests** and **Traffic**. Filters: **Host**, **Type**
-(**HTTPS**, **HTTP**, **Fallback**) and **Reason** (**Rate Limited**,
-**Normal**). Each row's menu starts recording the host again: it adds the
-exact host or its whole domain to the recorded list, or removes it from
-the ignored list, depending on the tenant's recording mode.
+The table below lists hosts with **Last Accessed**, **Host** (with a
+badge per type seen: **HTTPS** green, **HTTP** blue, **Fallback**
+yellow), **Type**, **Connections**, **Requests**, **Traffic** and, on a
+wide window, **Fallbacks** (the host's fallback share, yellow, amber
+from 5 % and red from 10 %). **Last Accessed**, **Host** and
+**Connections** sort the table, most connections first by default, and
+it pages 20 hosts at a time with numbered pages and "Showing X to Y of Z
+hosts". Filters: **Host**, **Type** (**HTTPS**, **HTTP**, **Fallback**; a
+host seen with several types matches any of them) and **Reason** (**Rate
+Limited**, **Normal**); **Clear** is enabled by Host or Type only.
+
+Each row's **Actions** menu starts recording the host again. In **Record Selected**
+mode it offers **Record Host** and **Record Domain**, which add the exact
+host or its registrable domain to the recorded list; in **Record All**
+mode it offers **Stop Ignoring Host** and **Stop Ignoring Domain**, which
+remove from the ignored list every entry the host or domain falls under.
 
 ## SSL errors
 
@@ -156,24 +218,50 @@ proxy will not accept both show up here.
 | Column            | Shows                                                          |
 |-------------------|----------------------------------------------------------------|
 | **Timestamp**     | When the handshake failed                                      |
-| **Direction**     | **Upstream** (proxy to server) or **Client** (client to proxy) |
+| **Direction**     | **↑ Upstream** (proxy to server) or **↓ Client** (client to proxy) |
 | **Host**, **Port**| The peer                                                       |
-| **Error Type**    | The class of failure                                           |
+| **Error Type**    | The class of failure, see below                                |
 | **Error Message** | The TLS alert or verification error                            |
 
-Filters: **Host**, **Error Message**, **Inbound Conn ID** and
-**Direction**.
+Upstream error types are **Unknown CA**, **Hostname Mismatch**,
+**Expired**, **Not Yet Valid**, **Self-Signed**, **Chain Invalid**,
+**Revoked**, **Handshake Timeout**, **Protocol Version** and **Cipher
+Mismatch**; client-side ones are **Client: Unknown CA**, **Client: Bad
+Certificate**, **Client: Expired** and **Client Cert Rejected** (a
+client certificate the proxy port did not accept, see [client
+certificates](connecting-clients.md#client-certificates)); anything else
+is **Unknown**.
 
-An expanded row shows **Error Details** (the **Full Error Message**, the
-**HTTP Exchange ID** when the failure belongs to a recorded exchange, and
-the **Instance**) and **Certificate Information** with the **Server
-Certificate** the peer presented, when one was received.
+Filters: **Host**, **Error Message**, **Inbound Conn ID** (a full id) and
+**Direction** (**All**, **Upstream** or **Client**). On this tab the
+filter panel's collapsed state is not kept in the URL.
 
-Upstream verification failures are usually fixed under the tenant's
-**SSL Verification** tab — by trusting a private CA or, for a known host,
-skipping verification — see [SSL verification](certificates.md#ssl-verification).
-Client-side failures almost always mean the client does not trust the
-tenant CA; see [trusting the tenant CA](connecting-clients.md#trusting-the-tenant-ca).
+An expanded row shows **Error Details** (the **Error ID** with a copy
+button, **Occurred At**, the copyable host and port, the **Full Error
+Message**, the **HTTP Exchange ID** when the failure belongs to a
+recorded exchange, and the **Instance**), a **Connection** line whose
+**Show →** opens the connection, and **Certificate Information** with the
+**Server Certificate** the peer presented as a collapsible PEM with a
+copy button and its **Certificate Chain**, when one was received.
+
+### Fixing an upstream error from the row
+
+An expanded **Upstream** row carries an **Actions** menu with the three
+usual remedies, so the SSL Verification tab is rarely needed:
+
+- **Skip Verification for Host** adds the host to the tenant's skip list
+  (see [SSL verification](certificates.md#ssl-verification)). It is not
+  offered for a **Revoked** certificate.
+- **Import Certificate** saves the certificate the upstream presented as
+  an upstream CA named "<host> CA Certificate", described "Imported from
+  SSL error". Offered only when the certificate was captured.
+- **Extract Cert from Host** connects to the host again, fetches its
+  certificate and saves it the same way.
+
+Each of them deletes the error row once it succeeds, returns the list to
+page 1 and confirms with a toast. Client-side failures almost always mean
+the client does not trust the tenant CA; see
+[trusting the tenant CA](connecting-clients.md#trusting-the-tenant-ca).
 
 ## Metrics [pro]
 
@@ -186,48 +274,99 @@ Hot paths emit telemetry events; a collector aggregates them in memory
 and writes a snapshot every 60 seconds. Nothing on a request path waits
 for the collector. The tab reads those snapshots for the selected time
 range and labels every section with its source: **aggregated** sections
-cover every instance sharing the database, while sections badged with a
-node name are that node's live process state and do not follow the time
-range or the node filter.
+(blue badge) cover every instance sharing the database and reload at
+most once a minute, while sections badged **<node>, live** (green) are
+that node's process state and do not follow the time range. A section
+with rows but nothing in the window says **no activity in this window**;
+one that has never written a row says **No data yet**. **Refresh**
+re-reads everything and the header shows **Last updated**.
+
+### Nodes
+
+When more than one instance wrote rows in the window, a node picker
+beside the time range (**All nodes** plus each node) narrows the timeline
+and the aggregated tiles to that node. The live sections cannot follow
+it: picking another instance frames them in amber as **<node>, live —
+not filtered**, because live state can only be read on the instance
+serving the page, and the **Current minute** cards are hidden until the
+picker is back on this instance or all nodes.
+
+### The cards
 
 The cards, top to bottom:
 
 - **Traffic** — **Total Requests**, **Requests/sec**, **Peak
   Requests/sec** and the **HTTP/1.1 / HTTP/2** split, plus response
-  outcomes by class.
-- **Speed** — latency cards (avg, p50, p95, p99, max) for **Total
-  Request Time**, **HTTP/1.1 Pool Checkout**, **HTTP/2 Connection
-  Acquire**, the **Client TLS Handshake**, **Upstream TLS Handshake** and
-  **Reverse Proxy Handshake**, and the **Authentication**, **Routing
-  Rules** and **Test Matching** stages.
-- **Front Doors** — handshakes and refusals at the secure ingress, the
-  reverse-proxy listener and connection admission.
+  outcomes by class; a 1xx tile (**WebSocket upgrades (101)**) appears
+  only when there were any.
+- **Speed** — **Total Request Time** with avg, p50, p95, p99 and max;
+  **HTTP/1.1 Pool Checkout** with p50 and p95; **HTTP/2 Connection
+  Acquire**, **Client TLS Handshake**, **Upstream TLS Handshake** and
+  **Reverse Proxy Handshake** with p95 (the last two only when they had
+  samples); a **Samples** row, the **Worst minute P95**, and the
+  **Authentication**, **Routing Rules** and **Test Matching** stages under
+  **Stage overhead**.
+- **Front Doors** — handshakes and refusals at the secure ingress
+  (including client-certificate and plaintext refusals and the relay
+  preamble), the reverse-proxy listener (accepts, completed handshakes,
+  handshake and unattributed refusals) and connection admission
+  (rejections, accept-worker rejections, refusals and quota rejections).
+  Rows carry a scope chip, since the card mixes installation-wide and
+  this-tenant counters, and a **Current minute** block shows the live
+  counters.
 - **Outbound Connections** — HTTP/2 connections opened, closed and
-  failed, streams opened and refused, bridge decisions and pool
-  checkouts on a full pool.
-- **Adaptive Systems**, **Instance Health**, **Pool Statistics**,
-  **Current Pool Configuration** and **Pools by Host** — live readings
-  from the node that served the page.
+  failed, streams opened and refused, bridge decisions (allowed and
+  refused), send queue overflows and drain failures, and **HTTP/1.1 Pool
+  Pressure** with checkouts on a full pool and checkout samples.
+- **Adaptive Systems** — the **H2 Inbound Window** against available and
+  total RAM, and the **Stream Budget** (active, budget, initial and
+  reclaimed; red when the budget is below its initial value or anything
+  was reclaimed). Live.
+- **Instance Health** — CPU (normal, dirty CPU and dirty IO
+  schedulers), host load per core, **Runtime Memory** (total,
+  processes, binary, ETS) against its **Ceiling** (the container limit or
+  host total), ports and processes against their limits, sockets, and
+  sockets per open connection. Live; "unavailable" until two samples
+  exist.
+- **Pool Statistics** and **Pools by Host** — live pool readings from
+  the node that served the page; Pools by Host searches, sorts and pages
+  10 hosts at a time.
+- **Current Pool Configuration** — the tenant's pool settings as
+  configured, not a live reading.
 - **WebSocket** — sessions opened and closed, upgrade failures and
-  latency, messages and bytes per direction.
+  **Upgrade Latency**, messages and bytes per direction (a tenant with
+  WebSocket recording off still reports sessions and bytes, not message
+  counts).
 - **Recording Pipeline** — per-buffer queue depth (min, avg, max) and
-  error counts. There is no drop counter, because recording applies
-  backpressure and never drops rows.
+  error counts for the HTTP exchange, WebSocket message, WebSocket
+  session and test execution buffers, installation-wide, a **Database
+  Queue Time** card and **DB Queue Timeouts** tiles for the traffic and
+  main pools, and a **Current minute** block. There is no drop counter,
+  because recording applies backpressure and never drops rows.
 
-The timeline chart plots one series at a time, chosen from the picker:
+### The timeline
+
+The timeline chart draws one graph at a time, chosen from the picker:
 **Req/sec**, **Response Time**, **Errors**, **WebSocket**, **TLS
 Handshake**, **Recording Queue**, **Queues**, **Pools**, **Stream
 Budget**, **Memory / Window**, **CPU**, **Runtime Memory** and **Ports /
-Processes**. The current minute is appended as a provisional bucket and
-refreshed every five seconds unless the window is paused or a custom
-range is set. When more than one node wrote rows in the window, a node
-picker beside the time range narrows the timeline and the aggregated
-tiles to that node.
+Processes**. A graph can hold several lines, toggled in its legend, and a
+caption under it says what the lines measure. It plots one-minute
+buckets (the **1m buckets** chip) for this tenant or the installation
+(the scope chip). The current minute is appended as a hollow,
+provisional bucket and refreshed every five seconds unless the window is
+paused, a custom range is set, another node is picked or the chart is
+collapsed with its chevron (collapsing stops live appends; expanding
+reloads). Drag on the chart to zoom into a time range: the selection
+becomes a **Custom Range** in the URL, and the way back out is the
+**Time Range** select. The chosen graph and node are URL parameters, so a
+link reproduces the view.
 
 Per-tenant snapshots follow the tenant's performance-metrics retention
-setting; installation-wide snapshots follow the installation default.
-See `docs/METRICS.md` in the source tree for the full description of
-what each series measures.
+setting; installation-wide rows follow the installation default
+(`PERFORMANCE_METRICS_RETENTION_DEFAULT_WEEKS`) and are pruned by the
+data-cleanup job. See `docs/METRICS.md` in the source tree for the full
+description of what each series measures.
 
 ## Screenshots
 
