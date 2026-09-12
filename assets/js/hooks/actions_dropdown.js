@@ -29,10 +29,18 @@
 // Expects, inside the hook element:
 //   [data-actions-trigger]  the button that opens the menu
 //   [data-actions-menu]     the menu, hidden with Tailwind's `hidden`
+//
+// With data-actions-fixed on the hook element, the menu is positioned against
+// the trigger in viewport coordinates each time it opens. That is for a menu
+// escaping a clipping ancestor, where absolute positioning would be cut off.
+// It replaces the old DropdownPosition hook, which found the trigger and menu
+// by guessing ("the last child div") and could only be one hook per element —
+// the reason this behaviour had to move in here rather than sit alongside.
 export default {
   mounted() {
     this.menu = this.el.querySelector("[data-actions-menu]");
     this.trigger = this.el.querySelector("[data-actions-trigger]");
+    this.fixed = this.el.hasAttribute("data-actions-fixed");
 
     this.onClick = (event) => {
       if (!this.menu) return;
@@ -64,7 +72,10 @@ export default {
     // menu is inside this element, so it cannot be replaced without the hook
     // remounting with it.
     if (this.menu) {
-      this.observer = new MutationObserver(() => this.syncExpanded());
+      this.observer = new MutationObserver(() => {
+        this.syncExpanded();
+        if (this.fixed && this.isOpen()) this.positionMenu();
+      });
       this.observer.observe(this.menu, {
         attributes: true,
         attributeFilter: ["class"],
@@ -75,6 +86,24 @@ export default {
 
   destroyed() {
     if (this.observer) this.observer.disconnect();
+  },
+
+  positionMenu() {
+    if (!this.trigger || !this.menu) return;
+
+    const rect = this.trigger.getBoundingClientRect();
+    const menuWidth = this.menu.offsetWidth || 224; // w-56
+
+    let top = rect.bottom + 4;
+    let left = Math.max(8, rect.right - menuWidth);
+
+    // Not enough room below: flip above the trigger.
+    if (top + this.menu.offsetHeight > window.innerHeight) {
+      top = rect.top - this.menu.offsetHeight - 4;
+    }
+
+    this.menu.style.top = `${top}px`;
+    this.menu.style.left = `${left}px`;
   },
 
   isOpen() {

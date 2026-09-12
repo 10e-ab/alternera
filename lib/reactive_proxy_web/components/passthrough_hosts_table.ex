@@ -16,16 +16,18 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
     ~H"""
     <div
       class="relative actions-dropdown"
-      phx-click-away={JS.hide(to: "#passthrough_menu_#{@id_prefix}")}
+      phx-click-away={JS.add_class("hidden", to: {:inner, "[data-actions-menu]"})}
       data-no-expand="true"
-      id={"passthrough_dropdown_wrapper_#{@id_prefix}"}
-      phx-hook="DropdownPosition"
+      id={"passthrough_actions_dropdown_#{@id_prefix}"}
+      phx-hook="ActionsDropdown"
+      data-actions-fixed
     >
       <button
         type="button"
-        phx-click={JS.toggle(to: "#passthrough_menu_#{@id_prefix}")}
+        data-actions-trigger
+        aria-haspopup="true"
+        aria-expanded="false"
         class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
-        id={"passthrough_button_#{@id_prefix}"}
         data-no-expand="true"
       >
         <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
@@ -33,7 +35,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
       </button>
 
       <div
-        id={"passthrough_menu_#{@id_prefix}"}
+        data-actions-menu
         class="hidden fixed w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700"
         style="z-index: 9999;"
       >
@@ -41,10 +43,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         <div :if={@recording_mode == :record_selected} class="py-1">
           <button
             type="button"
-            phx-click={
-              JS.push("record_passthrough_host", value: %{host: @host}, target: @target)
-              |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
-            }
+            phx-click="record_passthrough_host"
+            phx-value-host={@host}
+            phx-target={@target}
             class="rp-menu-item"
             title="Add exact host to recorded list"
           >
@@ -54,10 +55,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
 
           <button
             type="button"
-            phx-click={
-              JS.push("record_passthrough_domain", value: %{host: @host}, target: @target)
-              |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
-            }
+            phx-click="record_passthrough_domain"
+            phx-value-host={@host}
+            phx-target={@target}
             class="rp-menu-item"
             title="Add entire domain to recorded list (includes all subdomains)"
           >
@@ -69,10 +69,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         <div :if={@recording_mode == :record_all} class="py-1">
           <button
             type="button"
-            phx-click={
-              JS.push("stop_ignoring_host", value: %{host: @host}, target: @target)
-              |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
-            }
+            phx-click="stop_ignoring_host"
+            phx-value-host={@host}
+            phx-target={@target}
             class="rp-menu-item"
             title="Remove exact host from ignored list to start recording"
           >
@@ -82,10 +81,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
 
           <button
             type="button"
-            phx-click={
-              JS.push("stop_ignoring_domain", value: %{host: @host}, target: @target)
-              |> JS.hide(to: "#passthrough_menu_#{@id_prefix}")
-            }
+            phx-click="stop_ignoring_domain"
+            phx-value-host={@host}
+            phx-target={@target}
             class="rp-menu-item"
             title="Remove domain from ignored list (stops ignoring all subdomains)"
           >

@@ -480,13 +480,17 @@
         <div class="relative">
           <div
             class="absolute -top-12 right-0 actions-dropdown"
-            phx-click-away={JS.hide(to: "#actions_menu_#{test.id}")}
+            id={"actions_dropdown_#{test.id}"}
+            phx-hook="ActionsDropdown"
+            phx-click-away={JS.add_class("hidden", to: {:inner, "[data-actions-menu]"})}
             data-no-expand
           >
             <button
               type="button"
               data-no-expand
-              phx-click={JS.toggle(to: "#actions_menu_#{test.id}")}
+              data-actions-trigger
+              aria-haspopup="true"
+              aria-expanded="false"
               class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
             >
               <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
@@ -494,7 +498,7 @@
             </button>
 
             <div
-              id={"actions_menu_#{test.id}"}
+              data-actions-menu
               class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
             >
               <div class="py-1">

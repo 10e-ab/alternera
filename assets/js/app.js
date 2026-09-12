@@ -1697,69 +1697,6 @@ const Dropdown = {
   }
 };
 
-// DropdownPosition Hook - positions fixed dropdowns relative to trigger button
-const DropdownPosition = {
-  mounted() {
-    this.button = this.el.querySelector('button');
-    this.menu = this.el.querySelector('[id$="_menu_"]') || this.el.querySelector('div[class*="fixed"]');
-
-    if (!this.menu) {
-      // Find menu by looking for the second child div
-      const divs = this.el.querySelectorAll(':scope > div');
-      if (divs.length > 0) {
-        this.menu = divs[divs.length - 1];
-      }
-    }
-
-    if (this.button && this.menu) {
-      // Create a MutationObserver to watch for class changes (hidden toggle)
-      this.observer = new MutationObserver((mutations) => {
-        mutations.forEach((mutation) => {
-          if (mutation.attributeName === 'class') {
-            if (!this.menu.classList.contains('hidden')) {
-              this.positionMenu();
-            }
-          }
-        });
-      });
-
-      this.observer.observe(this.menu, { attributes: true, attributeFilter: ['class'] });
-
-      // Also position on button click
-      this.button.addEventListener('click', () => {
-        requestAnimationFrame(() => this.positionMenu());
-      });
-    }
-  },
-
-  positionMenu() {
-    if (!this.button || !this.menu) return;
-
-    const buttonRect = this.button.getBoundingClientRect();
-    const menuWidth = this.menu.offsetWidth || 224; // w-56 = 224px
-
-    // Position below the button, aligned to the right edge
-    let top = buttonRect.bottom + 4;
-    let left = buttonRect.right - menuWidth;
-
-    // Ensure menu doesn't go off screen
-    if (left < 8) left = 8;
-    if (top + 200 > window.innerHeight) {
-      // Position above if not enough space below
-      top = buttonRect.top - this.menu.offsetHeight - 4;
-    }
-
-    this.menu.style.top = `${top}px`;
-    this.menu.style.left = `${left}px`;
-  },
-
-  destroyed() {
-    if (this.observer) {
-      this.observer.disconnect();
-    }
-  }
-};
-
 // Modal Hook to handle reactive show/hide
 // Returns an action <select> to its placeholder after it fires.
 //
@@ -2333,7 +2270,6 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ModalFocus: ModalFocus,
     ResetSelect: ResetSelect,
     Dropdown: Dropdown,
-    DropdownPosition: DropdownPosition,
     SortableConditions: SortableConditions,
     SortableGroupBy: SortableGroupBy,
     AddLabel: AddLabel,
