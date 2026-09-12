@@ -327,23 +327,34 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
     short_id = Naming.short_tenant_id(tenant.id)
 
-    # Map from table type atom to {prefix, retention_value}
+    # Map from table type atom to {prefix, retention_value}. Without
+    # advanced_retention the cleanup worker applies http_exchanges_retention
+    # to every table, so that is what the tab shows.
+    retention = fn value ->
+      if ReactiveProxy.Licensing.feature_enabled?(:advanced_retention),
+        do: value,
+        else: tenant.http_exchanges_retention
+    end
+
     table_configs = [
-      {:http_exchanges, Naming.table_prefix(:http_exchanges), tenant.http_exchanges_retention},
+      {:http_exchanges, Naming.table_prefix(:http_exchanges),
+       retention.(tenant.http_exchanges_retention)},
       {:websocket_sessions, Naming.table_prefix(:websocket_sessions),
-       tenant.websocket_sessions_retention},
+       retention.(tenant.websocket_sessions_retention)},
       {:websocket_messages, Naming.table_prefix(:websocket_messages),
-       tenant.websocket_sessions_retention},
-      {:rule_executions, Naming.table_prefix(:rule_executions), tenant.rule_executions_retention},
+       retention.(tenant.websocket_sessions_retention)},
+      {:rule_executions, Naming.table_prefix(:rule_executions),
+       retention.(tenant.rule_executions_retention)},
       {:passthrough_stats, Naming.table_prefix(:passthrough_stats),
-       tenant.passthrough_stats_retention},
+       retention.(tenant.passthrough_stats_retention)},
       {:certificate_errors, Naming.table_prefix(:certificate_errors),
-       tenant.certificate_errors_retention},
-      {:test_executions, Naming.table_prefix(:test_executions), tenant.test_executions_retention},
+       retention.(tenant.certificate_errors_retention)},
+      {:test_executions, Naming.table_prefix(:test_executions),
+       retention.(tenant.test_executions_retention)},
       {:inbound_connections, Naming.table_prefix(:inbound_connections),
-       tenant.inbound_connections_retention},
+       retention.(tenant.inbound_connections_retention)},
       {:outbound_connections, Naming.table_prefix(:outbound_connections),
-       tenant.outbound_connections_retention}
+       retention.(tenant.outbound_connections_retention)}
     ]
 
     # Single query: get estimated row counts + disk sizes for ALL tenant partitions

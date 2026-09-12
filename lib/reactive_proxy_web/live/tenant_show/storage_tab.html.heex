@@ -323,20 +323,20 @@
                   <dd class="text-sm text-gray-900 dark:text-white">
                     <span class={[
                       "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
-                      (@tenant.partition_interval == :day &&
+                      (effective_interval(@tenant) == :day &&
                          "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200") ||
-                        (@tenant.partition_interval == :month &&
+                        (effective_interval(@tenant) == :month &&
                            "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200") ||
                         "bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-200"
                     ]}>
-                      {format_partition_interval(@tenant.partition_interval)}
+                      {format_partition_interval(effective_interval(@tenant))}
                     </span>
                     <span class="ml-1 text-xs text-gray-600 dark:text-gray-300">
                       (affects new partitions only)
                     </span>
                   </dd>
                 </div>
-                <% unit = retention_unit(@tenant.partition_interval) %>
+                <% unit = retention_unit(effective_interval(@tenant)) %>
                 <%= for {key, label} <- retention_table_configs() do %>
                   <div>
                     <dt class="text-xs font-medium text-gray-500 dark:text-gray-300">
@@ -481,13 +481,13 @@
               </h2>
               <span class={[
                 "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-                (@tenant.partition_interval == :day &&
+                (effective_interval(@tenant) == :day &&
                    "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200") ||
-                  (@tenant.partition_interval == :month &&
+                  (effective_interval(@tenant) == :month &&
                      "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200") ||
                   "bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-200"
               ]}>
-                {format_partition_interval(@tenant.partition_interval)} partitions
+                {format_partition_interval(effective_interval(@tenant))} partitions
               </span>
             </div>
             <span class="text-xs text-gray-600 dark:text-gray-300">
@@ -603,7 +603,7 @@
                     </td>
                     <td class="hidden sm:table-cell py-2 px-3 text-right text-gray-700 dark:text-gray-300">
                       <%= if stats[:retention] && stats.retention > 0 do %>
-                        {stats.retention} {retention_unit(@tenant.partition_interval)}
+                        {stats.retention} {retention_unit(effective_interval(@tenant))}
                       <% else %>
                         <span class="text-gray-400">—</span>
                       <% end %>

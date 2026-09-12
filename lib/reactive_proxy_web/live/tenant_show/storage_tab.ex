@@ -654,6 +654,11 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     end
   end
 
+  # The pill, the retention units and the partition labels follow the
+  # interval that is actually in force: weekly without advanced_retention,
+  # whatever the stored value says.
+  defp effective_interval(tenant), do: Tenant.effective_partition_interval(tenant)
+
   defp format_partition_interval(:day), do: "Daily"
   defp format_partition_interval(:week), do: "Weekly"
   defp format_partition_interval(:month), do: "Monthly"
