@@ -397,7 +397,7 @@ defmodule ReactiveProxy.Mcp do
          ReactiveProxy.Mcp.SettingsTools,
          :update_tenant_connection_quota do
       description """
-      Update max concurrent proxy connections. Set to null/0 for unlimited.
+      Update max concurrent proxy connections. Set to null for unlimited; the minimum is 1.
       """
     end
 
