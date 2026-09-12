@@ -531,9 +531,10 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       read_timeout_ms: parse_integer_field(params["read_timeout_ms"]),
       inbound_body_min_rate_bytes_per_sec:
         parse_integer_field(params["inbound_body_min_rate_bytes_per_sec"]),
-      upstream_connect_timeout_ms: parse_integer_field(params["upstream_connect_timeout_ms"]),
-      inbound_http2_max_concurrent_streams:
-        parse_integer_field(params["inbound_http2_max_concurrent_streams"])
+      upstream_connect_timeout_ms: parse_integer_field(params["upstream_connect_timeout_ms"])
+      # inbound_http2_max_concurrent_streams is rendered disabled (per-tenant
+      # enforcement is not implemented), so the browser never submits it;
+      # casting the absent param would reset the stored value on every save.
     }
   end
 
@@ -747,11 +748,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp pool_tuning_settings_changed?(params, tenant) do
-    Enum.any?(@pool_tuning_fields, fn field ->
-      new_value = Map.get(params, field)
-      old_value = Map.get(tenant, field)
-      new_value != old_value
-    end)
+    Enum.any?(params, fn {field, new_value} -> new_value != Map.get(tenant, field) end)
   end
 
   defp parse_list_field(string) when is_binary(string) do

@@ -218,4 +218,31 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
       assert html =~ ~r/Streaming H1 Pool Size.*?7/s
     end
   end
+
+  describe "saving the card" do
+    # The Inbound Max Concurrent Streams input is rendered disabled, so the
+    # browser never submits it; casting the absent param used to reset the
+    # stored value on every save.
+    test "keeps the stored inbound max concurrent streams", %{conn: conn, tenant: tenant} do
+      tenant
+      |> Ash.Changeset.for_update(:update_pool_settings, %{
+        inbound_http2_max_concurrent_streams: 64
+      })
+      |> Ash.update!(authorize?: false)
+
+      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+
+      view
+      |> element("button[phx-click='edit_section'][phx-value-section='pool_tuning']")
+      |> render_click()
+
+      view
+      |> form("#edit-pool-tuning-form", %{"form" => %{"http1_pool_size" => "25"}})
+      |> render_submit()
+
+      reloaded = Ash.get!(Tenant, tenant.id, authorize?: false)
+      assert reloaded.http1_pool_size == 25
+      assert reloaded.inbound_http2_max_concurrent_streams == 64
+    end
+  end
 end
