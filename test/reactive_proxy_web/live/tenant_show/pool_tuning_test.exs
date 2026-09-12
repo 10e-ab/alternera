@@ -194,4 +194,28 @@ defmodule ReactiveProxyWeb.TenantShow.PoolTuningTest do
       assert match?({:error, _}, result)
     end
   end
+
+  describe "read-only pool summary" do
+    # The summary used to omit two fields the form edits, so a value saved
+    # there disappeared from view until the form was reopened.
+    test "lists the streaming pool size and upstream connect timeout", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      tenant
+      |> Ash.Changeset.for_update(:update_pool_settings, %{
+        streaming_h1_pool_size: 7,
+        upstream_connect_timeout_ms: 4321
+      })
+      |> Ash.update!(authorize?: false)
+
+      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      html = render(view)
+
+      assert html =~ "Streaming H1 Pool Size"
+      assert html =~ "Upstream Connect Timeout"
+      assert html =~ "4321 ms"
+      assert html =~ ~r/Streaming H1 Pool Size.*?7/s
+    end
+  end
 end
