@@ -1210,13 +1210,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   def method_badge(assigns) do
     ~H"""
-    <.badge
-      color={method_color(@method)}
-      variant="solid"
-      class="text-xs"
-    >
-      {@method}
-    </.badge>
+    <span role="status" class="rp-tbadge">
+      <span class="rp-tbadge-text">{@method}</span>
+    </span>
     """
   end
 
@@ -1227,13 +1223,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   def protocol_badge(assigns) do
     ~H"""
-    <.badge
-      color={protocol_color(@protocol)}
-      variant="solid"
-      class="text-xs font-mono"
-    >
-      {format_protocol(@protocol)}
-    </.badge>
+    <span role="status" class="rp-tbadge font-mono">
+      <span class="rp-tbadge-text">{format_protocol(@protocol)}</span>
+    </span>
     """
   end
 
@@ -1265,15 +1257,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       )
 
     ~H"""
-    <.badge
-      color={if @reverse?, do: "purple", else: "gray"}
-      variant="outline"
-      class="text-xs whitespace-nowrap"
-      title={@label}
-    >
-      {if @reverse?, do: "IN", else: "OUT"}
-      <span class="sr-only">{@label}</span>
-    </.badge>
+    <span role="status" class="rp-tbadge whitespace-nowrap" title={@label}>
+      <span class="rp-tbadge-text">
+        {if @reverse?, do: "IN", else: "OUT"}
+        <span class="sr-only">{@label}</span>
+      </span>
+    </span>
     """
   end
 
@@ -1483,21 +1472,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         :title,
         if(aborted?, do: termination_label(assigns.outcome) <> " — did not complete")
       )
-      |> assign(:aborted_variant, termination_chip_classes(:client_aborted))
 
     ~H"""
     <span id={@id} title={@title} class="inline-flex">
-      <%!-- Aborted: the same square badge in the "client aborted" chip's pale
-            amber. `Badge` passes an unknown variant string through as classes,
-            which is the only way to give it a colour outside its palette. --%>
-      <.badge
-        color={status_color(@status_code)}
-        variant={status_variant(@aborted?, @aborted_variant, @status_code)}
-        border={if @aborted?, do: "none", else: "extra_small"}
-        class="text-xs"
-      >
-        {format_status_code(@status_code)}
-      </.badge>
+      <span role="status" class={["rp-tbadge", status_badge_class(@aborted?, @status_code)]}>
+        <span class="rp-tbadge-text">{format_status_code(@status_code)}</span>
+      </span>
     </span>
     """
   end
@@ -1518,23 +1498,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp protocol_family(p), do: p
 
   # Helper functions
-  defp method_color("CONNECT"), do: "purple"
-  defp method_color("GET"), do: "green"
-  defp method_color("POST"), do: "blue"
-  defp method_color("PUT"), do: "yellow"
-  defp method_color("PATCH"), do: "orange"
-  defp method_color("DELETE"), do: "red"
-  defp method_color("HEAD"), do: "indigo"
-  defp method_color("OPTIONS"), do: "cyan"
-  defp method_color(_), do: "gray"
-
-  defp protocol_color("HTTP/2"), do: "blue"
-  defp protocol_color("h2"), do: "blue"
-  defp protocol_color("h2c"), do: "indigo"
-  defp protocol_color("HTTP/1.1"), do: "gray"
-  defp protocol_color("HTTP/1.0"), do: "orange"
-  defp protocol_color(_), do: "gray"
-
   defp format_protocol("HTTP/2"), do: "HTTP/2"
   defp format_protocol("h2"), do: "HTTP/2"
   defp format_protocol("H2"), do: "HTTP/2"
@@ -1546,23 +1509,25 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp format_protocol(nil), do: "HTTP/1.1"
   defp format_protocol(protocol), do: protocol
 
-  # `Badge`'s own colour vocabulary ("solid"/"green" were never variants it
-  # knew, so status badges rendered uncoloured for a long time).
   # An aborted row keeps the chip's pale amber. A 2xx is the overwhelming
-  # majority and the uninteresting case, so it gets NO colour — an outlined
-  # badge that reads like the method column, leaving the eye to land on the
-  # codes that need attention. Everything else keeps its filled badge.
-  defp status_variant(true, aborted_variant, _status_code), do: aborted_variant
-  defp status_variant(false, _aborted_variant, code) when code in 200..299, do: "outline"
-  defp status_variant(false, _aborted_variant, _code), do: "default"
+  # majority and the uninteresting case, so it gets NO fill — an outlined badge
+  # that reads like the method column, leaving the eye to land on the codes that
+  # need attention. Everything else is filled.
+  #
+  # These name CSS classes rather than Badge variants: see .rp-tbadge in
+  # app.css for why the markup no longer goes through <.badge>.
+  defp status_badge_class(true, _code), do: "rp-tbadge-aborted"
+  defp status_badge_class(false, 0), do: "rp-tbadge-danger"
+  defp status_badge_class(false, code) when code in 200..299, do: "rp-tbadge-natural"
+  defp status_badge_class(false, code) when code in 300..399, do: "rp-tbadge-info"
+  defp status_badge_class(false, code) when code in 400..499, do: "rp-tbadge-warning"
 
-  defp status_color(0), do: "danger"
-  # Under the transparent variant this is the TEXT colour, not a fill.
-  defp status_color(code) when code in 200..299, do: "natural"
-  defp status_color(code) when code in 300..399, do: "info"
-  defp status_color(code) when code in 400..499, do: "warning"
-  defp status_color(code) when code >= 500, do: "danger"
-  defp status_color(_), do: "natural"
+  defp status_badge_class(false, code) when is_integer(code) and code >= 500,
+    do: "rp-tbadge-danger"
+
+  # No status recorded at all: a filled neutral badge, as Badge's
+  # ("default", "natural") pair rendered it.
+  defp status_badge_class(false, _code), do: "rp-tbadge-natural-filled"
 
   defp format_status_code(0), do: "Failed"
   defp format_status_code(code), do: to_string(code)

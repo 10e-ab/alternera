@@ -219,6 +219,111 @@
     width: 2.5rem;
     height: 2.5rem;
   }
+
+  /* Table badges: the method, status, direction and protocol cells, each
+   * carrying one short word. They are the hottest markup in the app — a
+   * monitor row is streamed twice per exchange and streams turn change
+   * tracking off, so the whole cell travels every time — and going through
+   * <.badge> cost 1740 of a row's 2602 column bytes. Two thirds of that was
+   * not even the colours: it was an empty dynamic for every icon, indicator
+   * and dismiss slot none of these four ever use.
+   *
+   * These rules are exact translations of what Badge emitted for those calls,
+   * checked by comparing computed styles in both themes. `[&>.indicator]:`
+   * colours are simply gone: a table badge never renders an indicator, so
+   * they styled nothing, and they HTML-escape to `[&amp;&gt;.indicator]:`,
+   * costing three times their own length.
+   *
+   * .rp-tbadge carries the border the outlined variants want; the filled
+   * status colours turn it off, which is what border_size/2 did for them. */
+  .rp-tbadge {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 1px 0.5rem;
+    font-size: 12px;
+    line-height: 1rem;
+    font-weight: 400;
+    border-radius: 0.25rem;
+    border-width: 1px;
+  }
+
+  /* Badge put its content in an inner `leading-5` div. The line box decides
+   * the pill's height, so it has to stay 1.25rem and not the 1rem above. */
+  .rp-tbadge-text {
+    display: block;
+    line-height: 1.25rem;
+  }
+
+  /* A 2xx is the overwhelming, uninteresting majority, so it stays outlined
+   * and lets the eye land on the codes that need attention. Was
+   * Badge's ("outline", "natural"). */
+  .rp-tbadge-natural {
+    background-color: transparent;
+    color: #4b4b4b;
+    border-color: #4b4b4b;
+  }
+  [data-theme="dark"] .rp-tbadge-natural {
+    color: #dddddd;
+    border-color: #dddddd;
+  }
+
+  /* Badge's ("default", <colour>): filled, no border. */
+  .rp-tbadge-info,
+  .rp-tbadge-warning,
+  .rp-tbadge-danger,
+  .rp-tbadge-natural-filled {
+    border-width: 0;
+    color: #ffffff;
+  }
+  [data-theme="dark"] .rp-tbadge-info,
+  [data-theme="dark"] .rp-tbadge-warning,
+  [data-theme="dark"] .rp-tbadge-danger,
+  [data-theme="dark"] .rp-tbadge-natural-filled {
+    color: #000000;
+  }
+
+  .rp-tbadge-natural-filled {
+    background-color: #4b4b4b;
+  }
+  [data-theme="dark"] .rp-tbadge-natural-filled {
+    background-color: #dddddd;
+  }
+
+  .rp-tbadge-info {
+    background-color: #0b84ba;
+  }
+  [data-theme="dark"] .rp-tbadge-info {
+    background-color: #3eb7ed;
+  }
+
+  .rp-tbadge-warning {
+    background-color: #ca8d01;
+  }
+  [data-theme="dark"] .rp-tbadge-warning {
+    background-color: #fdc034;
+  }
+
+  .rp-tbadge-danger {
+    background-color: #de1135;
+  }
+  [data-theme="dark"] .rp-tbadge-danger {
+    background-color: #fc7f79;
+  }
+
+  /* An aborted exchange keeps its real status code but wears the "client
+   * aborted" chip's pale amber. Was the chip's utilities passed through
+   * Badge's unknown-variant escape hatch, with border="none". */
+  .rp-tbadge-aborted {
+    border-width: 0;
+    background-color: var(--color-amber-100);
+    color: var(--color-amber-800);
+  }
+  [data-theme="dark"] .rp-tbadge-aborted {
+    background-color: var(--color-amber-900);
+    color: var(--color-amber-200);
+  }
 }
 
 /* JSON Syntax Highlighting */
