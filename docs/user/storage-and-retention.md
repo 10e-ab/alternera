@@ -40,7 +40,7 @@ exchange rows stay, with their body pointers dangling — and it cannot
 be undone.
 
 **Database Storage** lists the partitioned tables with **Rows (est.)**,
-**Disk Size**, **Retention** and **Beyond Retention**, and a badge
+**Disk Size** and **Retention**, and a badge
 naming the partition interval. The counts are PostgreSQL catalogue
 estimates, not `COUNT(*)`, which is why they carry a `~`; after a drop
 or truncate the tenant's tables are analysed so the estimate catches

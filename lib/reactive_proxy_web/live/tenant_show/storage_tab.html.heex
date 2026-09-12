@@ -556,15 +556,12 @@
                   <th class="hidden sm:table-cell text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-300">
                     Retention
                   </th>
-                  <th class="hidden sm:table-cell text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-300">
-                    Beyond Retention
-                  </th>
                   <th class="w-8 py-2 px-2 sm:px-3"><span class="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
                 <%= for {key, label} <- table_config do %>
-                  <% stats = Map.get(@data_stats, key, %{total: 0, old: 0, total_bytes: 0}) %>
+                  <% stats = Map.get(@data_stats, key, %{total: 0, total_bytes: 0}) %>
                   <% partitions = Map.get(stats, :partitions, []) %>
                   <% has_partitions = length(partitions) > 0 %>
                   <% expanded = MapSet.member?(@expanded_tables, key) %>
@@ -604,13 +601,6 @@
                     <td class="hidden sm:table-cell py-2 px-3 text-right text-gray-700 dark:text-gray-300">
                       <%= if stats[:retention] && stats.retention > 0 do %>
                         {stats.retention} {retention_unit(@tenant.partition_interval)}
-                      <% else %>
-                        <span class="text-gray-400">—</span>
-                      <% end %>
-                    </td>
-                    <td class="hidden sm:table-cell py-2 px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums">
-                      <%= if stats[:retention] && stats.retention > 0 do %>
-                        {format_number(stats.old)}
                       <% else %>
                         <span class="text-gray-400">—</span>
                       <% end %>

@@ -397,7 +397,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
       entry = %{
         total: total_rows,
-        old: 0,
         total_bytes: total_bytes,
         partitions: partitions
       }
