@@ -1037,6 +1037,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         )
 
       {:spy, spy_info} ->
+        # The verdict headers echo the request's REACTIVE-PROXY-TEST-SEQ; the
+        # H1 paths read it off the parsed head, here it rides on spy_info.
+        spy_info =
+          Map.put(spy_info, :request_seq, h2_header_value(decoded, "reactive-proxy-test-seq"))
+
         state = put_spy_info(state, sid, spy_info)
 
         if phase_b_eligible?(state, decoded, end_stream?) do
@@ -1616,7 +1621,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state = stash_spy_result(state, sid, status, assertion_results, response_time_us)
 
         decoded =
-          SpyInjection.finalize_response_headers(decoded, spy_info, status, assertion_results)
+          SpyInjection.finalize_response_headers(
+            decoded,
+            spy_info,
+            status,
+            assertion_results,
+            Map.get(spy_info, :request_seq)
+          )
 
         {state, decoded}
 
