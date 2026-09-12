@@ -114,7 +114,9 @@ creation. Only super admins create tenants.
 **Disable Tenant** on the tenant's page refuses the tenant's proxy traffic
 from the next request on (the authentication caches are refreshed
 immediately, not when they expire), and nobody can switch into the tenant
-while it is disabled. Its data is untouched. **Enable Tenant** reverses it.
+while it is disabled. Its data is untouched, and so are its API keys and
+proxy users: each keeps its own enabled state, so **Enable Tenant** restores
+exactly what was there before.
 
 ### Deleting a tenant
 

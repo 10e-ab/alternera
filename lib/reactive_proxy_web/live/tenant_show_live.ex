@@ -8,7 +8,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   import ReactiveProxyWeb.ReactiveInfoCard
   require Logger
-  alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Accounts.{ProxyUser, Tenant, TenantRole, UserTenantMembership}
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
 
@@ -846,9 +845,12 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
+  # Disabling a tenant does not touch its API keys or proxy users: the proxy
+  # authenticator and the MCP tenant plug already refuse a disabled tenant on
+  # every lookup, so each key and proxy user keeps its own enabled state and
+  # Enable Tenant restores exactly what was there before.
   defp handle_tenant_toggle_success(socket, tenant, updated_tenant) do
     current_user = socket.assigns.current_user
-    if updated_tenant.disabled, do: disable_tenant_cascade(updated_tenant.id, current_user)
 
     case load_tenant(updated_tenant.id, current_user) do
       {:ok, fresh_tenant} ->
@@ -874,59 +876,6 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   defp load_tenant(tenant_id, current_user) do
     Ash.get(Tenant, tenant_id, actor: current_user)
-  end
-
-  defp disable_tenant_cascade(tenant_id, current_user) do
-    require Logger
-
-    try do
-      # Disable all API keys for this tenant using bulk_update (single query instead of N+1)
-      api_key_query =
-        ApiKey
-        |> Ash.Query.filter(tenant_id == ^tenant_id)
-
-      case Ash.bulk_update(api_key_query, :update, %{disabled: true},
-             actor: current_user,
-             return_errors?: true
-           ) do
-        %Ash.BulkResult{status: :success, records: records} ->
-          Logger.info("Bulk disabled #{length(records || [])} API keys for tenant #{tenant_id}")
-
-        %Ash.BulkResult{status: :error, errors: errors} ->
-          Logger.error(
-            "Failed to bulk disable API keys for tenant #{tenant_id}: #{inspect(errors)}"
-          )
-
-        result ->
-          Logger.warning("Unexpected bulk update result for API keys: #{inspect(result)}")
-      end
-
-      # Disable all proxy users for this tenant using bulk_update (single query instead of N+1)
-      proxy_user_query =
-        ProxyUser
-        |> Ash.Query.filter(tenant_id == ^tenant_id)
-
-      case Ash.bulk_update(proxy_user_query, :update, %{active: false},
-             actor: current_user,
-             return_errors?: true
-           ) do
-        %Ash.BulkResult{status: :success, records: records} ->
-          Logger.info(
-            "Bulk disabled #{length(records || [])} proxy users for tenant #{tenant_id}"
-          )
-
-        %Ash.BulkResult{status: :error, errors: errors} ->
-          Logger.error(
-            "Failed to bulk disable proxy users for tenant #{tenant_id}: #{inspect(errors)}"
-          )
-
-        result ->
-          Logger.warning("Unexpected bulk update result for proxy users: #{inspect(result)}")
-      end
-    rescue
-      error ->
-        Logger.error("Error in disable_tenant_cascade: #{inspect(error)}")
-    end
   end
 
   defp build_tenant_uri(tenant_id, params) do
