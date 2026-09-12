@@ -24,23 +24,32 @@ case-insensitively against the request host without its port:
 |---------------------------|--------------------------------------------|
 | `api.example.com`         | Exactly that host                          |
 | `*.example.com`           | `*` stands for any run of characters       |
-| `^api-\d+\.example\.com$` | A pattern starting with `^` is a regex     |
-| `api.example.com:8443`    | The host, and only requests on port 8443   |
+| `^api-\d+\.example\.com$` | A pattern starting with `^` is a regex; one that does not compile is treated as a wildcard pattern |
+| `api.example.com:8443`    | The host, and only requests on port 8443; works with wildcard and regex patterns too |
+
+The editor offers seven condition types:
 
 | Condition        | What it compares                                                     |
 |------------------|----------------------------------------------------------------------|
-| Path Pattern     | The path, with Equals, Starts with, Contains or Regex; leading slashes are ignored for the first two |
+| Path Pattern     | The path, with **Equals**, **Starts with**, **Contains** or **Regex**. Equals and Starts with ignore leading slashes; Contains is a substring test; Regex matches anywhere in the path unless you anchor it |
 | Method           | One HTTP method (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS)       |
 | Protocol         | HTTP or HTTPS                                                        |
-| Headers          | A header name; a trailing `*` matches a name prefix                  |
-| Query Parameters | A query parameter name                                               |
+| Headers          | A header name, compared case-insensitively; a trailing `*` matches a name prefix |
+| Query Parameters | A query parameter name, exactly                                      |
 | Port             | The request port                                                     |
-| Client IP        | The client address with Equals, Starts with, Contains, Regex or In List (comma-separated) |
+| Client IP        | The client address with **Equals**, **Starts with**, **Contains**, **Regex** or **In List** (comma-separated, each entry an exact address) |
 
 Headers and Query Parameters conditions test presence only: the header
 or parameter has to be there, whatever its value. A condition on the
-value itself (`equals` with a `value`) can be written through the API or
-an import, and the editor keeps it when you save the rule again.
+value itself (`equals` with a `value`) can be written through the API, an
+MCP tool or an import, and the editor keeps it when you save the rule
+again. The same channels accept `negate: true` on any condition, which
+inverts it; the rules list prefixes such a condition with **NOT**. They
+also accept condition types the editor does not offer: `url` (equals,
+starts_with, contains, regex, wildcard, equals_without_query), `boolean`
+(ssl, has_request_body, has_query_params), a list of methods, and the
+path operator `matches`, which takes a wildcard or `^` regex like a host
+pattern.
 
 Conditions see the request as earlier rules left it, so a rule with
 **Continue Processing** can feed a later one.
@@ -56,6 +65,37 @@ Conditions see the request as earlier rules left it, so a rule with
 | Header Manipulation | **Add Headers** and **Modify Headers** (JSON objects), **Remove Headers** (comma-separated) |
 | Path Transformation | **New path** — the path is replaced by this literal value    |
 | Query Parameters    | Add, modify and remove query parameters, like headers        |
+
+What each one does exactly:
+
+- **Protocol Rewrite** sets the scheme. The port is swapped only between
+  the defaults, 80 for HTTP and 443 for HTTPS; any other port stays.
+- **Host Rewrite** replaces the host and port and rewrites the value of
+  the `Host` header, keeping the name's casing as the client sent it. The
+  scheme is kept, with one exception: a target of `localhost`, a
+  `*.internal` or a `*.local` name on port 443, or on a port above 8000
+  that ends in 443 such as 8443, is dialled over HTTPS.
+- **Header Manipulation** runs Add, then Remove, then Modify. Add sets
+  the header under the exact name you type, so an existing header with
+  different casing is left in place next to it. Modify only changes a
+  header that is already there, found case-insensitively, and stores it
+  under the name you typed. Remove is case-insensitive. Add and Modify
+  values may use `${client_ip}`, `${request_id}`, `${timestamp}` (Unix
+  seconds), `${method}` and `${path}`; these are the only placeholders
+  rules support, and they are not the `{{VAR}}` syntax of
+  [variables](variables-and-auth-profiles.md).
+- **Path Transformation** replaces the whole path with the literal you
+  type, adding the leading `/` if it is missing, and keeps the query
+  string. The field's placeholder text shows `$1`, but there are no
+  capture groups: the value is taken as written.
+- **Query Parameters** Add sets a parameter, Remove drops it, and Modify
+  sets it whether or not it exists — unlike Modify for headers.
+  Placeholders are not substituted in query values.
+
+Through the API, an MCP tool or an import a rule can also carry
+`rewrite_url` (a full `target_url`), a `path` transformation with action
+`prefix`, `strip_prefix` or `rewrite`, and a header `set`, which replaces
+a header case-insensitively.
 
 **Response transformations** offer Header Manipulation only, applied to
 the header list as it arrives so duplicate headers such as `Set-Cookie`
@@ -90,41 +130,35 @@ contributed to each request.
 
 In the default *interpreted* mode the engine keeps each tenant's enabled
 rules in an in-memory cache and walks them in priority order for every
-request whose host matches at least one host pattern. Saving, enabling or
-disabling a rule clears the cache, so a change applies to the next
-request without a restart.
+request whose host matches at least one host pattern. Saving, enabling,
+disabling or deleting a rule clears the cache, so a change applies to the
+next request without a restart.
 
 Compiling rules is gated by the `compiled_rules` licensing feature; without
 it a tenant stays on the interpreted matcher, which is the default and needs
 no configuration. The rest of this section describes what compilation adds.
 
-With compiled rules the same rules become one module per version. Each
-rule is a function clause whose head carries what the matcher can prove
-up front — the downcased host, the port, the path and the method — and
-the runtime builds a decision tree, so matching costs the same whether
-the first rule or the last one fires:
-
-```elixir
-defmodule ReactiveProxy.CompiledRules.Tenant42_v3 do
-  defp do_match("GET", "v1/status", "api.example.com", _port, _request) do
-    {:match, %{rule_id: "…", priority: 10, continue: false,
-               request_transformations: [%{"type" => "headers", "add" => %{"X-Env" => "staging"}}]}}
-  end
-
-  defp do_match(_method, _path, _host, _port, _request), do: nil
-end
-```
-
-Conditions a clause head cannot express stay in the clause body and are
-checked by the interpreted matcher's code, so both modes agree.
+With compiled rules the same rules become one Elixir module per version.
+Each rule is a function clause whose head carries what can be proved
+before any code runs — an exact host, an explicit port, a path equality
+or prefix, a single method, and header or query equality with a concrete
+value — and the runtime turns those heads into a decision tree, so
+matching costs about the same whether the first rule or the last one
+fires. Everything else — wildcard and regex hosts, Contains and Regex
+operators, client IP, protocol, a header or parameter presence check, a
+negated condition — is checked in the clause body by the same code the
+interpreted matcher runs, so both modes agree by construction. A
+**Continue** cascade is compiled too: a matched rule's transformations are
+applied and the remaining rules are matched against the transformed
+request.
 
 ## Order and versions
 
-Rules are sorted by **Priority**, lowest number first. The first rule
-that matches applies its transformations and, unless it has **Continue
-Processing** on, ends the evaluation. With Continue on, the transformed
-request is matched against the remaining rules, and every rule that
-fired is listed on the exchange.
+Rules are sorted by **Priority**, lowest number first; rules with the
+same priority run in name order. The first rule that matches applies its
+transformations and, unless it has **Continue Processing** on, ends the
+evaluation. With Continue on, the transformed request is matched against
+the remaining rules, and every rule that fired is listed on the exchange.
 
 ```mermaid
 flowchart LR
@@ -139,54 +173,108 @@ flowchart LR
   G -- yes --> C
 ```
 
-Every save records a version of the rule. With the `version_history`
-feature licensed, the editor shows a **History** button for an existing
-rule, from which an earlier version can be inspected and restored.
-Compiled rule sets are versioned separately — see below.
+Every save records a version of the rule, and so does clicking the
+Enabled/Disabled toggle in the list. With the `version_history` feature
+licensed, the editor shows a **History** button for an existing rule. The
+**Rule History** panel lists one row per version with its action, the
+number of fields it changed and its time; expanding a row shows those
+fields. **Restore this version** re-applies only the fields that version
+changed and records the restore as a new version. Tick two rows to
+**Compare Selected**; **Load more...** fetches twenty more. Compiled rule
+sets are versioned separately — see below.
 
 ## The rules list
 
 The **Rules** tab of the Routing Rules page lists the tenant's rules.
-The filter panel narrows them by **Name/Description**, **Pattern**,
-**Status** and **Continue**; **New Rule** opens the editor; **Export**
-downloads the rules as YAML and **Import** leads to the
-[import page](import-export.md#importing).
+**New Rule** opens the editor, **Export** downloads a ZIP with one YAML
+file per rule and **Import** leads to the
+[import page](import-export.md#importing). The filter panel, which
+collapses to a bar showing how many filters are active, narrows the list
+by **Name/Description** (a substring of either), **Pattern** (a substring
+of the host pattern), **Status** and **Continue**.
 
-**Table** shows **Name / Description** (with badges for configuration
-overrides), **Pattern**, **Priority**, **Status** — **Enabled** or
-**Disabled**, click to toggle — and **Continue** (**Continue** or
-**Terminal**). **Tree** groups rules by the label keys you pick; a label
-in the tree filters the list to rules carrying it.
+**Tree** is the default view. It groups rules by a key you pick: the
+synthetic keys `host` (the host pattern, the default) and `name`, plus
+every label key your rules carry. **+ Add level** nests another key
+below; rules without the key gather under **(no key)**. **Collapse all**
+folds the tree, and Alt-clicking a chevron folds or opens a whole branch.
+Each group has **Enable all**, **Disable all** and **Delete all** buttons;
+the delete asks for confirmation, and a toast reports the outcome. A leaf
+shows the priority as `P100`, a green or grey status dot, the host
+pattern, a **Continue** badge when set, and inline buttons: pause or play
+to toggle it, a beaker to open the [rule tester](#the-rule-tester), a
+pencil to edit and a bin to delete. Clicking a label on a rule adds a
+`key: value` chip under **Labels:** that filters the list; **Clear all**
+removes the chips. The tree always shows every matching rule.
 
-Expanding a row shows the rule's details and an **Actions** menu:
-**Enable**/**Disable**, **Test Rule**, **Edit**, **Delete**. **Test
-Rule** runs the engine against a request you type in and shows the
-original request, the transformed request and the transformations
-applied, without sending anything. A disabled rule is skipped by the
-interpreted engine at once; a compiled version keeps it until recompiled.
+**Table** shows twenty rules per page with **Name / Description** (and a
+badge per configuration override), **Pattern**, **Priority**, **Status**
+— **Enabled** or **Disabled**, click to toggle — and **Continue**
+(**Continue** or **Terminal**). Every column header sorts; the default
+order is priority ascending. Expanding a row shows the rule's **ID** with
+a copy button, its description, a **Settings:** line with priority,
+Continue or Terminal and Enabled or Disabled, its labels and override
+badges, **Match Conditions** (the host pattern first, then one line per
+condition, `NOT` in front of a negated one), the request and response
+transformations, and its created and updated times in UTC. A header or
+parameter whose name looks like a credential — it contains `auth`,
+`token`, `secret`, `passw`, `api-key`/`api_key` or `cookie` — is shown as
+`•••` here. The expanded row also has the **Actions** menu:
+**Enable**/**Disable**, **Test Rule**, **Edit**, **Delete**. Deleting a
+rule also deletes its rows on the Executions tab.
+
+The view, grouping, expanded rows and sort order are kept in the URL, so
+a bookmarked or shared link opens the list the same way. A disabled rule
+is skipped by the interpreted engine at once; a compiled version keeps
+it until recompiled.
+
+## The rule tester
+
+**Test Rule** opens a modal with a request to run through the engine:
+**Protocol** (HTTP or HTTPS), **Method** (GET, POST, PUT, PATCH or
+DELETE), **Host** (pre-filled with the host pattern), **Path** (the
+rule's first path condition, or `/test`), **Query Parameters** and
+**Headers**, one `Name: value` per line, pre-filled with the Host header.
+The client address is always `127.0.0.1`. The run uses every enabled rule
+of the tenant in the tenant's current mode, so an active compiled version
+answers for its compiled rules, not for an edit you have not recompiled.
+Nothing is sent upstream.
+
+The result shows the original request, the transformed request and
+**Transformations Applied**: the URL change, if any, and the names of
+headers added or removed. "Rule matched" means the request came out
+different from how it went in — a rule that only sets a response
+transformation, or transforms nothing, reports **Rule did not match**
+even when its conditions held.
 
 ## The rule editor
 
 **New Rule** and **Edit** open the editor at `/routing-rules/new` and
 `/routing-rules/<id>/edit`. On the left: **Name** (unique within the
-tenant), **Description (Optional)**, **Host Pattern**, **Priority (lower
-= higher priority)** from 1 to 1000 (default 100), **Enabled**,
-**Continue Processing**, **Labels** (key, value, **Add**) and **Match
-Conditions**, added from **Add condition...**. On the right:
+tenant, up to 255 characters), **Description (Optional)** (up to 1000),
+**Host Pattern** (up to 255), **Priority (lower = higher priority)** from
+1 to 1000 (default 100), **Enabled**, **Continue Processing**, **Labels**
+(key, value, **Add**; a blank key is ignored, the bin removes a label) and
+**Match Conditions**, added from **Add condition...**. On the right:
 **Configuration Overrides (Optional)**, **Request Transformations** and
 **Response Transformations**, each added from a drop-down. Header and
-query manipulations take JSON such as `{"X-Env": "staging"}` for add
-and modify and a comma-separated list for remove.
+query manipulations take JSON such as `{"X-Env": "staging"}` for add and
+modify and a comma-separated list for remove; a value that is not a JSON
+object is stored as an empty one, without a warning, so check the
+expanded row in the list after saving. Picking **Host Rewrite** a second
+time is refused at once with "Only one host rewrite is allowed per rule".
 
-**Save** validates the rule and clears the tenant's rule cache. A problem
-— a duplicate name, a second host rewrite — is shown above the form and
-nothing is saved.
+**Create Rule** or **Update Rule** validates the rule — a duplicate name,
+a condition without a type, a retired body-mutating transformation — and
+shows a problem above the form without saving. A successful save clears
+the tenant's rule cache.
 
 ## Executions
 
 The **Executions** tab lists one row per rule that fired on a request.
-In interpreted mode every firing is recorded; a compiled version records
-them only when compiled with **Record rule execution**.
+In interpreted mode every firing is recorded, written in the background
+after the request has gone on; a compiled version records them only when
+compiled with **Record rule execution**.
 
 | Column      | Meaning                                                      |
 |-------------|--------------------------------------------------------------|
@@ -195,45 +283,74 @@ them only when compiled with **Record rule execution**.
 | Mode        | Interpreted, or compiled with the version number             |
 | Engine time | The whole evaluation's time, repeated on every row of a cascade |
 
-Filters: **Rule Name**, **Host** and **Path** (a `|` separates
-alternatives), **Exchange ID**, **Status**, **Time Range**. Rows stream
-in live and the list can be paused. An expanded row shows the
-**Original URL** and **Transformed URL**, the execution details and any
-**Execution Error**; **View Exchange** opens the exchange in
-[search](search.md#simple-search) and **Edit Rule** opens the editor.
+Filters: **Rule Name** (a substring of the rule's current name), **Host**
+and **Path** (both a substring of the full original URL), **Exchange ID**
+(exact), **Status** (All, Success, Error) and **Time Range**, from
+**Last 5 minutes** to **Last 7 days** plus **Custom Range**; the default
+is **Last 1 hour**. In the three text filters a `|` separates
+alternatives. Rows arrive live, twenty per page; **Pause** freezes the
+window and counts what arrives as **N pending**, **Resume** reloads. A
+banner offers **Go to Page 1** when new rows land while you are on a
+later page. With text filters set, the scan is capped to the most recent
+rows and a notice names the cap and points to Search for older history; a
+query that takes longer than five seconds is abandoned with a message.
+
+An expanded row shows the **Original URL** and **Transformed URL**,
+**Transformations Applied** (collapsible), the match **Status**
+(**Conditions Matched** or **No Match**), **Result**, when it ran, the
+method, the **Evaluation Mode** badge, **Total Rule Engine Time** against
+**Rule Evaluation Time**, the execution, exchange and request IDs with
+copy buttons, the rule's priority, name and description, and any
+**Execution Error**. **View Exchange** opens the exchange in
+[search](search.md#simple-search) and **Edit Rule** opens the editor. A
+rule that has since been deleted shows as `Rule 1234abcd...`. The same
+details open from the monitor's HTTP tab and from Search.
 
 ## Compilation status [pro]
 
 With the `compiled_rules` feature licensed, a tenant admin or super
-admin sees a compilation bar above the list. **Compile Rules** opens
-**Compilation Options**: **Version Name**, **Record rule execution**
-(write Executions rows), **Record HTTP exchanges** (shown as the
-**Recording** badge; the streaming forwarders record according to the
-tenant's recording settings regardless) and **Enable debug mode**.
+admin sees a compilation bar above the list; other members do not see it
+at all. **Compile Rules** is disabled while a compile is running or while
+the tenant has no enabled rule. It opens **Compilation Options**:
+**Version Name** (optional), **Record rule execution** (on by default;
+write Executions rows), **Record HTTP exchanges** (on by default; shown
+as the **Recording** badge, while the streaming forwarders record
+according to the tenant's recording settings regardless) and **Enable
+debug mode** (off by default; it adds two log lines and nothing else).
 
 ### Compiling a version
 
 Compiling takes the tenant's enabled rules and stores a new version with
 its bytecode and source. Nothing changes for live traffic yet: a fresh
 version is inert until it is activated, so compiling is always safe to do
-on a running tenant.
+on a running tenant. A compile is given sixty seconds, one tenant
+compiles one version at a time ("Compilation already in progress"), and a
+single rule still carrying a retired body-mutating transformation fails
+the whole compile.
 
 ### Selecting a version
 
-The version picker lists every version, plus **None (Use Interpreted)**,
-which returns the tenant to the interpreted matcher. Selecting one does
-not switch to it — **Activate** does. **Source** downloads the generated
-Elixir for the selected version, and the trash button deletes it.
-Activating is how you roll back too: pick the previous version and
-activate it.
+The version picker lists the newest versions up to the tenant's
+`compiled_versions_to_keep` (200 by default), always including the active
+one, plus **None (Use Interpreted)**, which returns the tenant to the
+interpreted matcher. Selecting one does not switch to it — **Activate**
+does. **Source** downloads the generated Elixir for the selected version
+as `routing_rules_<tenant>_v<N>.ex`, and the bin deletes it; deleting the
+active version switches the tenant to interpreted first. The cleanup
+worker prunes versions beyond the retention count but never the active
+one or one pinned to a proxy user. Activating is how you roll back too:
+pick the previous version and activate it.
 
-Badges show the state: **Active**, **Metrics**, **Recording**, **Debug**
-or **No Recording** for the selected version; **Last compile failed**;
-and **Rules changed** when a rule was saved after the active version
-was compiled — that version keeps serving the old rules until you
-recompile. **Last compiled** shows the time of the last success. On a
-multi-instance installation another node picks up an activation within
-a few minutes, through its own cache, rather than at once.
+Badges describe the selected version: **Active**, **Metrics** (rule
+executions recorded), **Recording**, **Debug** or **No Recording**. Two
+warnings show whichever version is selected: **Last compile failed**
+(hover for the error; the **Last compiled** time keeps showing the last
+success) and **Rules changed**, meaning a rule was saved after the active
+version was compiled — that version keeps serving the old rules until you
+recompile. Without an active version the badge compares against the
+latest compile. On a multi-instance installation another node picks up
+an activation within five minutes, through its own cache, rather than at
+once.
 
 Which version a given client gets can also be pinned per proxy user — see
 [Pinning a version to one proxy user](members-and-proxy-users.md#pinning-a-version-to-one-proxy-user).

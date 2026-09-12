@@ -27,7 +27,7 @@ underscores only, such as `{{BASE_URL}}` or `{{API_KEY_V2}}`.
 | A probe's target URL, request headers and request body | Yes             |
 | An auth profile's token URL, client ID, scope and username | Yes         |
 | Mock response bodies and headers        | No — served as stored          |
-| Routing rule transformations            | No                             |
+| Routing rule transformations            | No — header values take `${…}` placeholders instead, see [writing rules](writing-rules.md#actions) |
 
 An unresolvable reference is left as written, except in an auth
 profile, where it is an error and no token request is sent.

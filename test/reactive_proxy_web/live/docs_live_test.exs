@@ -59,11 +59,11 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
   describe "/docs/:slug" do
     setup %{conn: conn, user: user}, do: {:ok, conn: log_in_user(conn, user)}
 
-    test "writing-rules carries highlighted code", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/docs/writing-rules")
+    test "recording carries highlighted code", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/docs/recording")
 
       assert has_element?(view, "#docs-content pre.highlight")
-      assert has_element?(view, "#docs-nav-writing-rules[aria-current=page]")
+      assert has_element?(view, "#docs-nav-recording[aria-current=page]")
     end
 
     test "getting-started carries a mermaid hook and a heading toc", %{conn: conn} do
