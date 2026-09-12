@@ -562,17 +562,9 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
 
   defp parse_integer_field(value) when is_integer(value), do: value
 
-  defp format_changeset_errors(%Ash.Changeset{errors: errors}) when errors != [] do
-    Enum.map_join(errors, ", ", fn error ->
-      case error do
-        %{field: field, message: message} -> "#{field}: #{message}"
-        %{message: message} -> message
-        _ -> "Unknown error"
-      end
-    end)
-  end
-
-  defp format_changeset_errors(_), do: "Unknown error"
+  # `Tenant.update/3` returns an `Ash.Error.Invalid`, never a changeset;
+  # ErrorMessage renders its inner errors with their field names.
+  defp format_changeset_errors(error), do: ReactiveProxy.ErrorMessage.human(error)
 
   defp format_number(n) when is_integer(n) do
     n |> Integer.to_string() |> insert_commas()
