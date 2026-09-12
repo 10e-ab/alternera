@@ -44,6 +44,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   require Logger
 
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.RoutingRules.Overrides
 
   # Feature 024 / FR-027 / T064: body-mutating transformations are
   # retired. Refused at the changeset layer
@@ -269,8 +270,22 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   # -- Entry / head construction ----------------------------------------------
 
   # The matched-rule payload the evaluator returns, identical to what the
-  # previous cascade loop built.
+  # previous cascade loop built, plus the rule's configuration overrides
+  # parsed once here so the generated module carries the parsed form and
+  # the request path never re-reads the metadata map. `metadata` itself
+  # stays empty in the payload: it is free-form and only the inventory
+  # (`rules_metadata/0`) needs it.
   defp matched_rule_data(rule) do
+    {overrides, invalid} = Overrides.parse(rule["metadata"])
+
+    if invalid != [] do
+      Logger.warning(
+        "Routing rule #{inspect(rule["id"])} (#{inspect(rule["name"])}) has configuration " <>
+          "overrides that cannot be read and are compiled as absent: " <>
+          Enum.map_join(invalid, ", ", &Overrides.describe_invalid/1)
+      )
+    end
+
     %{
       rule_id: rule["id"],
       rule_name: rule["name"] || "",
@@ -278,7 +293,8 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       continue: rule["continue"] == true,
       request_transformations: rule["request_transformations"] || [],
       response_transformations: rule["response_transformations"] || [],
-      metadata: %{}
+      metadata: %{},
+      overrides: overrides
     }
   end
 

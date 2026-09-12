@@ -141,6 +141,31 @@ baked in as `record_execution?/0`, so a tenant that compiled with
 execution recording off gets rule evaluation without the per-exchange
 rows.
 
+A rule can also carry *configuration overrides* in its free-form
+`metadata` map, read by `RoutingRules.Overrides`: `retry_policy`
+(`disabled`, `safe`, `idempotent`, `all_methods`), `timeout_ms` (1000 to
+600000) and `protocol_preference` (`http1` or `http2`), each standing in
+for the tenant's `retry_policy`, `read_timeout_ms` and
+`outbound_protocol_preference` on the requests the rule matches. Both
+evaluators attach the same `rule_overrides` map to the request: the
+compiled module carries each rule's overrides parsed at compile time in
+its matched-rule payload, so a tenant running a version compiled before
+the field existed gets none until it recompiles; the interpreter parses
+them once when the engine fills its rule cache. When several rules of a
+`continue` cascade set the same key, the first matched rule's value wins,
+key by key. The map is empty unless the `rule_overrides` licence feature
+is enabled, and that check runs only when a matched rule actually carries
+an override, so it costs nothing on the common path. A stored value the
+parser cannot read (the 2025 vocabulary, `safe_methods`, `none`,
+`http2_only`, `http2_preferred` and `http1_only`, is still read and
+mapped; anything else is not) is logged at cache fill or compile time and
+treated as absent, never guessed at; the resource refuses such a value on
+write, and rewrites the old vocabulary into today's on every save. What
+the forwarders do with the map is in <<streaming-path>>. The
+rule-execution row records, per rule, the subset of its overrides that
+made it into the request's set as `overrides`, or the whole set as
+`overrides_unlicensed` while the feature is off.
+
 Compiled rule evaluation degrades rather than fails. A version whose
 bytecode the VM refuses to load resolves to interpreted, and that answer
 is cached; a version whose bytecode could not be *read* (a database blip)

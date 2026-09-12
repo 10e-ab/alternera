@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
   alias ReactiveProxy.RoutingRules
+  alias ReactiveProxy.RoutingRules.Overrides
   alias ReactiveProxy.RoutingRules.RuleEvaluator
   alias ReactiveProxy.TrafficRepo
 
@@ -194,7 +195,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     :rule_evaluation_mode,
     :record_execution,
     :routing_rules_applied,
-    :matching_rules
+    :matching_rules,
+    :rule_overrides
   ]
 
   defp transformed_equivalent?(transformed, request) do
@@ -360,15 +362,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
         applied_rules_with_execution =
           Enum.with_index(applied_rules, fn rule, index ->
-            execution_data = %{
-              routing_rule_id: rule.id,
-              tenant_id: tenant_id,
-              request_id: request[:request_id],
-              method: request[:method],
-              original_url: build_url(request),
-              transformed_url: build_url(transformed_request),
-              conditions_matched: true,
-              transformations_applied: %{
+            transformations_applied =
+              %{
                 transformations: rule.request_transformations || [],
                 cascaded: length(applied_rules) > 1,
                 rule_order: index,
@@ -379,7 +374,18 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
                 evaluation_time_us: evaluation_time_us,
                 evaluation_mode: evaluation_mode,
                 compiled_rules_version: transformed_request[:compiled_rules_version]
-              },
+              }
+              |> put_overrides_execution_data(rule, transformed_request)
+
+            execution_data = %{
+              routing_rule_id: rule.id,
+              tenant_id: tenant_id,
+              request_id: request[:request_id],
+              method: request[:method],
+              original_url: build_url(request),
+              transformed_url: build_url(transformed_request),
+              conditions_matched: true,
+              transformations_applied: transformations_applied,
               execution_time_us: execution_time_us,
               success: true
             }
@@ -809,10 +815,23 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     # Compile the host pattern to regex for faster matching
     compiled_pattern = RoutingRuleMatcher.compile_pattern(rule.host_pattern)
 
+    # Parse the configuration overrides once per cache fill, so the
+    # interpreted request path reads a parsed map like the compiled one does.
+    {overrides, invalid} = Overrides.parse(rule.metadata)
+
+    if invalid != [] do
+      Logger.warning(
+        "Routing rule #{rule.id} (#{inspect(rule.name)}) has configuration overrides " <>
+          "that cannot be read and are ignored: " <>
+          Enum.map_join(invalid, ", ", &Overrides.describe_invalid/1)
+      )
+    end
+
     # Convert struct to map and add compiled pattern
     rule
     |> Map.from_struct()
     |> Map.put(:compiled_pattern, compiled_pattern)
+    |> Map.put(:overrides, overrides)
   end
 
   defp process_request(request, rules, tenant_id, start_time) do
@@ -832,6 +851,18 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         # Add execution data to each applied rule for later processing
         applied_rules_with_execution =
           Enum.with_index(applied_rules, fn rule, index ->
+            transformations_applied =
+              %{
+                transformations: rule.request_transformations || [],
+                cascaded: length(applied_rules) > 1,
+                rule_order: index,
+                engine_time_us: execution_time_us,
+                evaluation_time_us: evaluation_time_us,
+                evaluation_mode: evaluation_mode,
+                compiled_rules_version: transformed_request[:compiled_rules_version]
+              }
+              |> put_overrides_execution_data(rule, transformed_request)
+
             execution_data = %{
               routing_rule_id: rule.id,
               tenant_id: tenant_id,
@@ -840,15 +871,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
               original_url: build_url(request),
               transformed_url: build_url(transformed_request),
               conditions_matched: true,
-              transformations_applied: %{
-                transformations: rule.request_transformations || [],
-                cascaded: length(applied_rules) > 1,
-                rule_order: index,
-                engine_time_us: execution_time_us,
-                evaluation_time_us: evaluation_time_us,
-                evaluation_mode: evaluation_mode,
-                compiled_rules_version: transformed_request[:compiled_rules_version]
-              },
+              transformations_applied: transformations_applied,
               execution_time_us: execution_time_us,
               success: true
             }
@@ -862,6 +885,28 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
   defp build_url(request) do
     HttpUtils.build_url(request)
+  end
+
+  # What the rule-execution row says about configuration overrides, only
+  # when the rule carries any: `overrides` is the part of this rule's set
+  # that made it into the request's effective set (per-key first match
+  # wins across a cascade); when the feature is not enabled the same values
+  # are recorded under `overrides_unlicensed` so the Executions tab can
+  # show why a saved override did nothing.
+  defp put_overrides_execution_data(applied, rule, transformed_request) do
+    rule_overrides = Overrides.of_rule(rule)
+
+    cond do
+      rule_overrides == %{} ->
+        applied
+
+      Overrides.licensed?() ->
+        effective = Map.get(transformed_request, :rule_overrides) || %{}
+        Map.put(applied, :overrides, Overrides.applied_by(rule, effective))
+
+      true ->
+        Map.put(applied, :overrides_unlicensed, rule_overrides)
+    end
   end
 
   # Store request rules in ETS with size limit enforcement

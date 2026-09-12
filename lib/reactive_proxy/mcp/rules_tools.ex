@@ -183,7 +183,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
       end
 
       argument :metadata, :map do
-        description "Optional metadata map"
+        description "Optional metadata map. The keys retry_policy (disabled|safe|idempotent|all_methods), timeout_ms (1000..600000) and protocol_preference (http1|http2) are configuration overrides applied to matching requests; they require the rule_overrides licence feature."
         default %{}
       end
 
@@ -281,7 +281,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
       end
 
       argument :metadata, :map do
-        description "Updated metadata"
+        description "Updated metadata (see create_rule for the configuration-override keys)"
       end
 
       run fn input, context ->

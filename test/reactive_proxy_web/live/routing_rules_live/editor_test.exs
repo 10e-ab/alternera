@@ -3,6 +3,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.RoutingRules.RoutingRule
 
   describe "routing rule editor conditions" do
@@ -104,6 +105,78 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.EditorTest do
 
       headers_condition = Enum.find(saved_rule.conditions, fn c -> c["type"] == "headers" end)
       assert headers_condition["name"] == "X-API-Key"
+    end
+  end
+
+  describe "configuration overrides" do
+    setup %{conn: conn} do
+      tenant = create_tenant()
+
+      user =
+        create_user(%{
+          email: "overrides_#{System.unique_integer([:positive])}@example.com",
+          password: "Password123!",
+          password_confirmation: "Password123!",
+          current_tenant_id: tenant.id
+        })
+
+      rule =
+        RoutingRule
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            name: "Overrides Rule",
+            host_pattern: "*.test.com",
+            priority: 50,
+            metadata: %{"timeout_ms" => 2000, "protocol_preference" => "http2_only"}
+          },
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.create!(tenant: tenant.id)
+
+      {:ok, conn: log_in_user(conn, user), tenant: tenant, rule: rule}
+    end
+
+    test "licensed: the stored overrides are selected and editable", %{conn: conn, rule: rule} do
+      {:ok, _view, html} = live(conn, "/routing-rules/#{rule.id}/edit")
+
+      assert html =~ ~s(name="routing_rule[metadata][timeout_ms]")
+      assert html =~ ~s(value="2000")
+      # The 2025-10 spelling saved as `http2_only` renders as today's `http2`.
+      assert html =~ ~s(<option value="http2" selected)
+      refute html =~ "rule-overrides-gate"
+      refute html =~ ~s(name="routing_rule[metadata][websocket_enabled]")
+    end
+
+    test "unlicensed: the fields are disabled with the reason and a save keeps the overrides",
+         %{conn: conn, rule: rule, tenant: tenant} do
+      Licensing.put_test_override(:features, %{rule_overrides: false})
+
+      {:ok, view, html} = live(conn, "/routing-rules/#{rule.id}/edit")
+
+      assert html =~ "rule-overrides-gate"
+      assert html =~ "rule_overrides"
+      assert html =~ ~s(name="routing_rule[metadata][timeout_ms]" value="2000" min=)
+      assert html =~ ~s(type="hidden" name="routing_rule[metadata][timeout_ms]" value="2000")
+
+      # The disabled controls are not submitted; the hidden inputs are.
+      view
+      |> form("form[phx-submit='save']", %{
+        "routing_rule" => %{
+          "name" => "renamed",
+          "host_pattern" => rule.host_pattern,
+          "priority" => "50",
+          "metadata" => %{"timeout_ms" => "2000", "protocol_preference" => "http2"}
+        }
+      })
+      |> render_submit()
+
+      saved = RoutingRule |> Ash.get!(rule.id, authorize?: false, tenant: tenant.id)
+      assert saved.name == "renamed"
+      assert saved.metadata["timeout_ms"] == 2000
+      assert saved.metadata["protocol_preference"] == "http2"
     end
   end
 end

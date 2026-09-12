@@ -253,7 +253,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       inbound_socket: sock,
       inbound_transport: :tcp,
       recv_buffer: recv_buffer,
-      read_timeout_ms: 1_000
+      read_timeout_ms: 1_000,
+      effective_read_timeout_ms: 1_000
     }
   end
 
@@ -1763,6 +1764,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     defp floor_state(sock, min_rate) do
       drain_state(<<>>, sock)
       |> Map.put(:read_timeout_ms, 400)
+      |> Map.put(:effective_read_timeout_ms, 400)
       |> Map.put(:body_min_rate, min_rate)
     end
 

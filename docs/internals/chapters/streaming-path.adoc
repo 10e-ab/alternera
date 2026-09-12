@@ -180,7 +180,13 @@ The outbound protocol is decided by two facts: the upstream scheme, and
 whether this exchange bridges. Bridging is on when the tenant sets
 `streaming_bridge_h1_to_h2` to `:force_on`, when its
 `outbound_protocol_preference` names HTTP/2, or when it is required
-because the tenant's outbound set has no HTTP/1.1 variant. Without
+because the tenant's outbound set has no HTTP/1.1 variant. A matched
+routing rule's `protocol_preference` override replaces the tenant
+preference in that decision for its one request, and nothing more: the
+outbound set, the bridge control and the policy check below still apply,
+so an `http2` override on a tenant whose outbound set has no HTTP/2
+variant earns the same 403 the tenant setting would, and `:force_on`
+still bridges over an `http1` override. Without
 bridging the target is `http1` or `https1`; with it, `h2c` or `h2`. A
 tenant that set the control to `:disabled` is refused with 403 before any
 upstream is contacted, but only on the exchanges that would actually have
@@ -327,11 +333,20 @@ monitor and the wire agree.
   the body, plus a `certificate_errors` row carrying host, port and error
   type (<<tls>>).
 * An upstream that produces no response head within the tenant's
-  `read_timeout_ms`: 504, not 502, so "upstream slow" and "upstream
-  broken" stay distinguishable in the monitor. A reused pooled connection
-  that times out on an idempotent, bodyless request is retried once on a
+  `read_timeout_ms`, or within a matched rule's `timeout_ms` override:
+  504, not 502, so "upstream slow" and "upstream broken" stay
+  distinguishable in the monitor. A reused pooled connection that times
+  out on a bodyless request the retry policy allows is retried once on a
   fresh one first, since a keep-alive flow reaped inside the idle window
-  looks identical to a slow origin.
+  looks identical to a slow origin. The same policy decides whether a
+  transport error on the response head is retried. `Streaming.RetryPolicy`
+  reads the tenant's `retry_policy`, or a matched rule's override:
+  `disabled` re-sends nothing, `safe` (the tenant default) the RFC 9110
+  safe methods GET, HEAD, OPTIONS and TRACE, `idempotent` those plus PUT
+  and DELETE, `all_methods` anything; a request whose body already went
+  upstream is never re-sent under any policy, since bodies are streamed,
+  not buffered. Re-dialling when the first write to a pooled socket fails
+  is not governed by the policy: the upstream never saw that request.
 * A request body the client stops sending, or drips below the tenant's
   rate floor: 408, with the reason (`inbound_body_timeout` or
   `inbound_body_too_slow`) in the log and the exchange row. On HTTP/2 the
@@ -348,7 +363,12 @@ incident, and the 502 body would quote the upstream's address on a
 failure it had no part in.
 
 The request-body deadline is one value that bounds two things. The idle
-bound is the tenant's `read_timeout_ms`, the gap allowed between two
+bound is the tenant's `read_timeout_ms` (a matched rule's `timeout_ms`
+override replaces it for that request, as it does for every bound scoped
+to one exchange: the response reads, the body floor, the bridge
+translator's idle guard and its completion backstop; the read of the next
+request head on a keep-alive connection keeps the tenant value, since no
+rule has run for it yet), the gap allowed between two
 chunks; on its own it does not stop a slow drip, since one real byte
 inside every idle window holds an upstream pool worker forever at a cost
 of a few bytes a minute. `Streaming.BodyRateFloor` adds a throughput
@@ -433,7 +453,17 @@ into the connection accounting so the shared window cannot leak.
 The connection idle timeout is 30 seconds, or the tenant's
 `read_timeout_ms` when that is larger, since a tenant configured for
 long-poll or sparse-SSE upstreams must not have its connection reaped at
-30 seconds mid-exchange. Each stream claims a slot from the tenant's
+30 seconds mid-exchange. A holder stream has no per-stream response
+deadline of its own, so a matched rule's `timeout_ms` override reaches
+HTTP/2 traffic in two places only: the idle window of the request-body
+floor the codec arms for the streams it reads itself, and the bridge
+translator's idle guard when the stream bridges to HTTP/1.1. A rule's
+`protocol_preference` override decides the bridge-or-holder question
+ahead of the auto-engage conditions in <<Bridging>>: `http1` bridges
+(the policy check inside the bridge still refuses an HTTP/1.1 atom the
+tenant's outbound set lacks), `http2` keeps the holder path even for a
+plaintext reverse upstream or an explicit cross-protocol policy, unless
+the outbound set has no HTTP/2 variant at all. Each stream claims a slot from the tenant's
 `StreamBudget`; exhaustion is answered with
 `RST_STREAM(REFUSED_STREAM)`, and the codec sweeps its claims at teardown.
 

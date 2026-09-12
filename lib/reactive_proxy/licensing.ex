@@ -67,6 +67,7 @@ defmodule ReactiveProxy.Licensing do
     version_history
     auth_profiles
     advanced_retention
+    rule_overrides
   )a
 
   # Features enabled by default even on the free tier. They keep their flag —

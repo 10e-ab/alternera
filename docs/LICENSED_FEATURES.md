@@ -105,6 +105,7 @@ Every feature falls into one of three categories:
 | `version_history` | Read-gated (UI + MCP + JSON:API) | Reading paper-trail *version history* for settings, tests, and rules across every surface | History still recorded; UI hidden; MCP returns `feature_not_licensed`; JSON:API reads filter to empty |
 | `auth_profiles` | Fully gated | Host-bound authorization profiles — UI tab, MCP tools, data-layer writes, and the runtime token path | No Authorization tab; MCP returns `feature_not_licensed`; writes forbidden; runtime applies no profile token (upstream auth stops) |
 | `advanced_retention` | Config surface | Per-table retention, non-week partition intervals, cleanup-cadence tuning | Free: one weekly retention value (0–12, 0 = keep forever) for **all** tables + fixed 1h cleanup; the worker drives every table from it |
+| `rule_overrides` | Config surface + runtime | A routing rule's configuration overrides (`retry_policy`, `timeout_ms`, `protocol_preference` in its `metadata`): writing them and applying them on the request path | Rules match and transform as before; the editor shows the override fields disabled; stored overrides (from a licensed period, an import or the API) are kept but never applied |
 
 ## Per-feature detail
 
@@ -580,6 +581,50 @@ that table (keep forever); the size-based `max_*_storage_mb` caps
   `http_exchanges_retention` on free.
 - Regression tests: `test/reactive_proxy/licensing_enforcement_test.exs`
   (`describe "advanced_retention"`).
+
+### `rule_overrides` — Config surface + runtime
+
+Gates a routing rule's *configuration overrides*: the three `metadata` keys
+`RoutingRules.Overrides` reads — `retry_policy` (disabled | safe | idempotent |
+all_methods), `timeout_ms` (1000–600000) and `protocol_preference` (http1 |
+http2) — which replace the tenant's `retry_policy`, `read_timeout_ms` and
+`outbound_protocol_preference` for the requests the rule matches. Rules
+themselves (matching, request and response transformations) stay free.
+
+**Free tier:** the editor shows the three fields disabled with the reason; a
+rule that already carries overrides keeps them through a save (hidden inputs)
+and can drop them, but cannot introduce or change one. Whatever is stored is
+inert on the request path: both evaluators hand the forwarders `%{}`.
+
+**Pro:** the fields are editable; the evaluators hand the forwarders the
+per-key first-match merge of the matched rules' overrides and the forwarders
+apply them per request.
+
+**Enforcement:**
+- Data layer: `lib/reactive_proxy/routing_rules/changes/validate_overrides.ex`
+  on the rule resource's `create`, `update` and `update_internal` actions —
+  canonicalises the vocabulary, refuses unreadable values, and refuses a write
+  that introduces or changes an override without the feature (keeping or
+  removing one stays allowed, so a downgraded install is never locked into a
+  licensed override). Covers the editor, JSON:API and MCP `create_rule` /
+  `update_rule`.
+- Import: `lib/reactive_proxy/export_import/importer.ex` — `import_rule_metadata/1`
+  strips the override keys with a warning when unlicensed, so the rest of the
+  rule lands (same treatment as `Tenant.strip_unlicensed_settings/1`).
+- Runtime: `lib/reactive_proxy/routing_rules/overrides.ex` — `effective/1` is
+  the one place the merged set reaches the request (`RuleEvaluator` attaches it
+  as `rule_overrides`), and it returns `%{}` when the feature is off; the
+  licence is consulted only when a matched rule actually carries an override.
+  The forwarders (`H1PoolForwarder`, `H2HolderCodec`) read only that set.
+- UI: `lib/reactive_proxy_web/live/routing_rules_live/editor.ex`
+  (`configuration_overrides/1`, disabled fields + reason) and `index.ex`
+  (`rule_metadata_badges/1`, badges muted with the reason). Rule-execution rows
+  record `overrides_unlicensed` instead of `overrides` while the feature is off.
+- Regression tests: `test/reactive_proxy/routing_rules/overrides_test.exs`,
+  `overrides_validation_test.exs`, and the forwarder-level
+  `test/reactive_proxy/proxy/streaming/h1_pool_forwarder_overrides_test.exs` /
+  `h2_holder_codec_overrides_test.exs` (each override with the feature on and
+  off).
 
 ## Enforcement audit — is each feature actually blocked?
 

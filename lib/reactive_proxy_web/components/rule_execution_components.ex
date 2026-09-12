@@ -801,6 +801,29 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
     render_transformation_list(details)
   end
 
+  # Configuration overrides the rule contributed to the request
+  # (`RoutingRules.Overrides.applied_by/2`), or carried while the
+  # `rule_overrides` feature was not licensed. Keys arrive as strings after
+  # the JSONB round trip and as atoms on a live broadcast; both render.
+  defp render_transformation(type, details)
+       when type in ["overrides", "overrides_unlicensed"] and is_map(details) do
+    assigns = %{
+      label: if(type == "overrides", do: "Overrides applied", else: "Overrides not licensed"),
+      details: Enum.sort_by(details, fn {key, _value} -> to_string(key) end)
+    }
+
+    ~H"""
+    <div>
+      <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">{@label}</span>
+      <div class="mt-1 space-y-1 text-sm">
+        <div :for={{key, value} <- @details} class="ml-4 font-mono text-xs">
+          {key}: {value}
+        </div>
+      </div>
+    </div>
+    """
+  end
+
   defp render_transformation(type, details) when is_map(details) do
     case type do
       "headers" ->

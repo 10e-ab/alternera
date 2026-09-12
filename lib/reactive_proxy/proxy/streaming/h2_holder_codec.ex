@@ -1539,9 +1539,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       compiled_rules_version: nil,
       rule_evaluation_time_us: nil,
       rule_evaluation_mode: nil,
-      record_execution: false
+      record_execution: false,
+      overrides: %{}
     }
   end
+
+  # A matched rule's configuration override for this stream, out of the
+  # rule meta stashed at dispatch (`%{}` unless a rule carries one and the
+  # feature is licensed — `Overrides.effective/1`). Consulted where the
+  # tenant setting it replaces is read: the request-body floor, the bridge
+  # translator's idle guard, and the bridge-or-holder decision.
+  defp stream_override(state, sid, key) do
+    case pending_meta_for(state, sid).rule_meta do
+      %{overrides: %{} = overrides} -> Map.get(overrides, key)
+      _ -> nil
+    end
+  end
+
+  defp entry_override(%{rule_meta: %{overrides: %{} = overrides}}, key),
+    do: Map.get(overrides, key)
+
+  defp entry_override(_entry, _key), do: nil
 
   # Apply response-side header transformations (add/set/remove/modify)
   # from applied rules to the decoded H2 response headers list. Pseudo-
@@ -1933,7 +1951,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       compiled_rules_version: Map.get(tracked || %{}, :compiled_rules_version),
       rule_evaluation_time_us: Map.get(tracked || %{}, :rule_evaluation_time_us),
       rule_evaluation_mode: Map.get(tracked || %{}, :rule_evaluation_mode),
-      record_execution: Map.get(tracked || %{}, :record_execution, false)
+      record_execution: Map.get(tracked || %{}, :record_execution, false),
+      # The matched rules' configuration overrides (`Overrides.effective/1`):
+      # `%{}` unless a rule carries one AND the feature is licensed.
+      overrides: Map.get(tracked || %{}, :rule_overrides) || %{}
     }
   end
 
@@ -3787,7 +3808,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # like `:auto` does when no bridge condition holds. (A bare
       # `bridge_setting == :disabled` here refused ALL inbound H2 streams.)
       bridge_setting == :disabled and
-          bridge_auto_engages?(state, scheme, inbound_atom, outbound_atom) ->
+          bridge_auto_engages?(state, inbound_sid, scheme, inbound_atom, outbound_atom) ->
         :telemetry.execute(
           [:reactive_proxy, :streaming, :bridge, :refused],
           %{system_time: System.system_time()},
@@ -3838,8 +3859,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           scheme
         )
 
-      # Any auto-engage condition (see bridge_auto_engages?/4) → bridge.
-      bridge_auto_engages?(state, scheme, inbound_atom, outbound_atom) ->
+      # Any auto-engage condition (see bridge_auto_engages?/5) → bridge.
+      bridge_auto_engages?(state, inbound_sid, scheme, inbound_atom, outbound_atom) ->
         open_bridged_h2_to_h1_stream(
           state,
           inbound_sid,
@@ -3887,10 +3908,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   #     PathSelector accepts the H2 inbound connection (so requests with
   #     mocks/rules can be served and so we can return clean 403s on policy
   #     refusal); the bridge is the only viable serving path here.
-  defp bridge_auto_engages?(state, scheme, inbound_atom, outbound_atom) do
-    reverse_plaintext_upstream?(state, scheme) or
-      explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, outbound_atom) or
-      h2_outbound_disallowed?(state.tenant_id)
+  #
+  # A matched rule's `protocol_preference` override decides ahead of those:
+  # `http1` engages the bridge (BridgePolicy inside it still refuses an H1
+  # atom the tenant's outbound set lacks), `http2` keeps the holder path
+  # even for a plaintext reverse upstream or an explicit cross-protocol
+  # policy, except when the outbound set has no H2 variant at all — an
+  # override never enables a protocol the tenant forbids.
+  defp bridge_auto_engages?(state, inbound_sid, scheme, inbound_atom, outbound_atom) do
+    case stream_override(state, inbound_sid, :protocol_preference) do
+      :http1 ->
+        true
+
+      :http2 ->
+        h2_outbound_disallowed?(state.tenant_id)
+
+      nil ->
+        reverse_plaintext_upstream?(state, scheme) or
+          explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, outbound_atom) or
+          h2_outbound_disallowed?(state.tenant_id)
+    end
   end
 
   # Skip enforcement when we have no tenant context.
@@ -4451,9 +4488,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
                    :upstream_connect_timeout_ms
                  ),
                # Honour the tenant's read timeout for the translator's per-event idle
-               # guard (was silently using the translator's 30s default).
+               # guard (was silently using the translator's 30s default), or a
+               # matched rule's `timeout_ms` override for this stream.
                recv_timeout_ms:
-                 ReactiveProxy.Settings.get_pool_setting(state.tenant_id, :read_timeout_ms),
+                 stream_override(state, inbound_sid, :timeout_ms) ||
+                   ReactiveProxy.Settings.get_pool_setting(state.tenant_id, :read_timeout_ms),
                # Throughput floor on the inbound request body (bytes/sec, 0 = off);
                # the translator reads the bridged body itself, so it owns the
                # floor for this stream (see `arm_body_floor/4` for the rest).
@@ -5397,7 +5436,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp arm_body_floor(_state, _sid, entry, true = _inbound_done?), do: entry
 
   defp arm_body_floor(state, sid, entry, false = _inbound_done?) do
-    floor = BodyRateFloor.new(state.body_floor_idle_ms, state.body_min_rate)
+    # A matched rule's `timeout_ms` override bounds this stream's idle
+    # window instead of the tenant's read timeout.
+    idle_ms = entry_override(entry, :timeout_ms) || state.body_floor_idle_ms
+    floor = BodyRateFloor.new(idle_ms, state.body_min_rate)
     token = make_ref()
     schedule_body_floor_check(sid, token, BodyRateFloor.remaining(floor))
     Map.merge(entry, %{body_floor: floor, body_floor_token: token})

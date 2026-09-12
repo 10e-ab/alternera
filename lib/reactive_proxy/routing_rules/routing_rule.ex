@@ -119,6 +119,12 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       change {ReactiveProxy.RoutingRules.Changes.ValidateTransformations, []} do
         only_when_valid? true
       end
+
+      # Configuration overrides in `metadata`: canonical vocabulary, refused
+      # when unreadable, licence-gated on their way in.
+      change {ReactiveProxy.RoutingRules.Changes.ValidateOverrides, []} do
+        only_when_valid? true
+      end
     end
 
     update :update_internal do
@@ -148,6 +154,12 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       end
 
       change {ReactiveProxy.RoutingRules.Changes.ValidateTransformations, []} do
+        only_when_valid? true
+      end
+
+      # Configuration overrides in `metadata`: canonical vocabulary, refused
+      # when unreadable, licence-gated on their way in.
+      change {ReactiveProxy.RoutingRules.Changes.ValidateOverrides, []} do
         only_when_valid? true
       end
     end
@@ -224,6 +236,12 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
 
       # Clear routing rule cache after update
       change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
+
+      # Configuration overrides in `metadata`: canonical vocabulary, refused
+      # when unreadable, licence-gated on their way in.
+      change {ReactiveProxy.RoutingRules.Changes.ValidateOverrides, []} do
+        only_when_valid? true
+      end
     end
 
     destroy :destroy do

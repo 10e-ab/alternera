@@ -5,9 +5,10 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   """
 
   require Logger
+
   alias ReactiveProxy.Proxy.{RoutingRuleMatcher, RoutingRuleTransformer}
   alias ReactiveProxy.RoutingRules
-  alias ReactiveProxy.RoutingRules.{RulesCompiler, Runtime, Storage}
+  alias ReactiveProxy.RoutingRules.{Overrides, RulesCompiler, Runtime, Storage}
   alias ReactiveProxy.Settings.TenantFlags
 
   # Evaluation-mode cache timings.
@@ -527,7 +528,8 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
               compiled_rules_version: version,
               rule_evaluation_time_us: evaluation_time,
               rule_evaluation_mode: :compiled,
-              record_execution: record_execution
+              record_execution: record_execution,
+              rule_overrides: %{}
             })
 
           {:ok, tracked_request, []}
@@ -554,7 +556,8 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
               compiled_rules_version: version,
               rule_evaluation_time_us: evaluation_time,
               rule_evaluation_mode: :compiled,
-              record_execution: record_execution
+              record_execution: record_execution,
+              rule_overrides: Overrides.effective(applied_rules)
             })
 
           {:ok, tracked_request, applied_rules}
@@ -575,7 +578,8 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
               compiled_rules_version: version,
               rule_evaluation_time_us: evaluation_time,
               rule_evaluation_mode: :compiled,
-              record_execution: record_execution
+              record_execution: record_execution,
+              rule_overrides: Overrides.effective(applied_rules)
             })
 
           {:ok, tracked_request, applied_rules}
@@ -617,14 +621,17 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
       total_match_us: total_match_time
     })
 
-    # Add tracking data to transformed request
+    # Add tracking data to transformed request. `rule_overrides` is the
+    # licence-gated merge of the matched rules' configuration overrides
+    # (`Overrides.effective/1`), which the forwarders apply per request.
     tracked_request =
       Map.merge(transformed_request, %{
         compiled_rules_version: nil,
         rule_evaluation_time_us: evaluation_time,
         rule_evaluation_mode: :interpreted,
         # Always record for interpreted mode
-        record_execution: true
+        record_execution: true,
+        rule_overrides: Overrides.effective(applied_rules)
       })
 
     {:ok, tracked_request, applied_rules}
@@ -682,7 +689,11 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   # Normalize a compiled rule map to match the expected format for downstream processing
   # The compiled module returns maps like:
   # %{rule_id: "...", rule_name: "...", priority: 100, continue: false,
-  #   request_transformations: [...], response_transformations: [...], metadata: %{}}
+  #   request_transformations: [...], response_transformations: [...],
+  #   metadata: %{}, overrides: %{}}
+  # `overrides` is the rule's configuration overrides, parsed at compile
+  # time by `RulesCompiler`; a module compiled before the field existed has
+  # none and its rules contribute no overrides until the tenant recompiles.
   defp normalize_compiled_rule(rule_map) when is_map(rule_map) do
     %{
       id: get_rule_field(rule_map, :rule_id),
@@ -691,7 +702,8 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
       continue: get_rule_field(rule_map, :continue, false),
       request_transformations: get_rule_field(rule_map, :request_transformations, []),
       response_transformations: get_rule_field(rule_map, :response_transformations, []),
-      metadata: get_rule_field(rule_map, :metadata, %{})
+      metadata: get_rule_field(rule_map, :metadata, %{}),
+      overrides: get_rule_field(rule_map, :overrides, %{})
     }
   end
 
