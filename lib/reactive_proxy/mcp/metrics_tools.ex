@@ -122,11 +122,12 @@ defmodule ReactiveProxy.Mcp.MetricsTools do
 
     action :get_partition_stats, :map do
       description """
-      Get partition row counts for the current tenant.
+      Count the rows sitting in the current tenant's default (catch-all) partitions.
 
       Returns estimated row counts per table type (http_exchanges, websocket_sessions,
-      rule_executions, etc.) using fast pg_class statistics. Useful for monitoring
-      storage growth and planning cleanup.
+      rule_executions, etc.) for the tenant's default partitions only, using fast
+      pg_class statistics. Rows there are never expired by retention, so a non-zero
+      count is worth a look; the whole-table figures are on the Storage tab.
       """
 
       run fn _input, context ->
