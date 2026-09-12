@@ -2,46 +2,81 @@
 title: Getting started
 section: Basics
 order: 1
-summary: Point a client at the proxy and watch the first exchange arrive in the monitor.
+summary: Sign in, point a client at the proxy, watch the first exchange arrive, and find your way around the application.
 verified: "0.1.0"
 ---
 
 Reactive Proxy sits between your client and the services it talks to. It
 records every request and response, lets you inspect them live, and can
-rewrite, mock or replay traffic with rules. This page gets one request
-through the proxy and onto the monitor.
+rewrite, mock or replay traffic with rules. This page signs you in, gets
+one request through the proxy and onto the monitor, and shows how the
+application is laid out.
 
 ## What you need
 
 - A running proxy. The forward proxy listens on port `8888`; the web
   application on port `4000`.
-- A user account with access to at least one tenant. The tenant is the
-  unit everything is recorded under.
+- A user account that is a member of at least one tenant. The tenant is
+  the unit everything is recorded under; an account with no membership
+  signs in to an empty application.
 - A client that honours proxy settings. `curl` is enough for this page.
+
+## Sign in
+
+A fresh installation opens on **First-run setup** at `/setup` until
+someone claims it. The form takes an optional **License key** (verified
+as you type; a key that does not verify blocks the claim, and one that
+does is saved when you finish), then the login it creates:
+
+- Without a full key the installation runs in free mode. The
+  **Username** is fixed to `admin` and cannot be changed.
+- With a full key you sign in by email. The **Email (your login)** field
+  is pre-filled with a placeholder address to replace with your own.
+
+Set the **Administrator password** (at least 8 characters), confirm it
+and click **Set password and finish setup**. The key can also be pasted
+later on the tenant page; see [Licensing](admin-users-and-tenants.md).
+
+After that, `/sign-in` asks for the username or email and the password.
+On a licensed installation **Forgot your password?** emails a reset link.
+In free mode there is no email reset: the sign-in page shows the server
+console command that resets the admin password instead. A console reset
+prints a new password and forces you to replace it at the next sign-in,
+on `/change-password`, before anything else is reachable. Changing your
+password, whether forced or from **Settings → Security**, signs you out
+of every session, including the one you did it from.
+
+You land on your account's default tenant. A super admin who is not a
+member of the tenant they want can reach it through the Admin Panel; see
+[Users and tenants](admin-users-and-tenants.md).
 
 ## Send the first request
 
 Point the client at the proxy and make a plain HTTP request:
 
 ```bash
-curl -x http://localhost:8888 http://httpbin.org/get
+curl -x http://localhost:8888 http://www.example.com/
 ```
 
 The proxy forwards the request upstream, returns the response to `curl`,
-and records both as one **exchange**. Open the [monitor](recording.md) and
-the exchange is the top row.
+and records both as one **exchange**. Open the [monitor](recording.md)
+(the **Live** link) and the exchange is the top row.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant P as Reactive Proxy
     participant U as Upstream
-    C->>P: GET http://httpbin.org/get
-    P->>U: GET /get
+    C->>P: GET http://www.example.com/
+    P->>U: GET /
     U-->>P: 200 OK
     P-->>C: 200 OK
     Note over P: exchange recorded
 ```
+
+The monitor shows the current tenant's traffic and nothing else. A
+request the proxy attributed to another tenant, or to none, does not
+appear there for you.
 
 ## HTTPS traffic
 
@@ -50,16 +85,20 @@ terminates TLS with a certificate minted under the tenant's own
 certificate authority, so your client has to trust that CA once:
 
 ```bash
-curl -x http://localhost:8888 --cacert tenant-ca.pem https://httpbin.org/get
+curl -x http://localhost:8888 --cacert tenant-ca.pem https://www.example.com/
 ```
 
-Download the CA from the tenant's **Certificates** tab. Without it the
-handshake fails and `curl` reports an unknown issuer.
+Any member downloads the CA from **Settings → SSL Certificates** (see
+[Your account](your-account.md#ssl-certificates)); a tenant admin also
+finds it on the tenant's **Certificates** tab. Without it the handshake
+fails and `curl` reports an unknown issuer. [Connecting
+clients](connecting-clients.md) covers browsers, language runtimes and
+trusting the CA system-wide.
 
 ## How the proxy knows the tenant
 
 Every inbound connection is attributed to a tenant through one of the
-methods enabled for a proxy user:
+authentication methods enabled on a proxy user:
 
 | Method        | What the proxy checks                        |
 |---------------|----------------------------------------------|
@@ -67,5 +106,70 @@ methods enabled for a proxy user:
 | `password`    | `Proxy-Authorization: Basic …` on the request |
 | `client_cert` | A pinned client certificate on the TLS leg   |
 
-A user can require any one of them or all of them. See
-[writing rules](writing-rules.md) for what happens once the tenant is known.
+A proxy user can require any one of them or all of them; see
+[Authentication methods](connecting-clients.md#authentication-methods).
+See [writing rules](writing-rules.md) for what happens once the tenant is
+known.
+
+## Finding your way
+
+### The navigation bar
+
+The bar at the top of every page carries **Live** (the monitor),
+**Search**, **Tests**, **Rules**, **Settings**, **Docs** (this guide),
+**Admin** and **Sign Out**. On a narrow window the labels collapse to
+icons; hover for the name. **Admin** opens the Admin Panel for a super
+admin on an installation with the `super_admin_bypass` gate, and your
+current tenant's page otherwise; without a current tenant the link is
+not shown. The links keep the current page's query string, which is how
+a tenant chosen for one browser tab follows you from page to page.
+
+### The tenant switcher
+
+With the `multi_tenant` gate on, a button at the left of the links names
+the current tenant (**Select Tenant** when there is none). It lists every
+enabled membership with its role. Picking one reloads the current page
+with `?tenant_id=` set, so the choice belongs to that browser tab: two
+tabs can sit on two tenants, and your account's default tenant is
+unchanged. The Live, Search, Tests, Rules and Settings pages accept
+`?tenant_id=` for a tenant you are a member of; a tenant you cannot
+access falls back to the default. The list is read when the page loads,
+so a membership added meanwhile appears after a reload.
+
+### The command palette
+
+**Command K** (**Control K** elsewhere), or the search button next to
+the **Reactive Proxy** name, opens a palette that fuzzy-searches everything visible on the current
+page: links, buttons, fields, checkboxes and table rows, grouped into
+**Actions**, **Navigation**, **Filters** and **Docs**. Type to filter,
+move with the arrow keys, **Enter** activates, **Escape** closes. Three
+prefixes narrow the list:
+
+| Prefix | Shows                                                     |
+|--------|-----------------------------------------------------------|
+| `/`    | Navigation only                                           |
+| `?`    | Filters only; a collapsed filter panel is expanded first  |
+| `.`    | Table rows and pagination only                            |
+
+Every page of this guide is listed as **Docs: <title>**, so the palette
+is the quickest way into the documentation from anywhere.
+
+### Keyboard shortcuts
+
+Press **G**, then within one second a second key:
+
+| Keys      | Goes to                                          |
+|-----------|--------------------------------------------------|
+| `G L`     | Live                                             |
+| `G S`     | Search                                           |
+| `G T`     | Tests                                            |
+| `G R`     | Rules                                            |
+| `G A`     | Admin (the same target as the link)              |
+| `G ,`     | Settings                                         |
+| `G /`     | The palette in Navigation mode                   |
+| `G ?`     | The palette in Filters mode                      |
+| `G .`     | The palette in table-rows mode                   |
+| `G 1`–`G 9` | The first to ninth tab of the current page     |
+
+Tab buttons show their `G N` hint. Shortcuts do nothing while a field
+has focus or a modifier key is held, so typing `g` into a filter is safe.
